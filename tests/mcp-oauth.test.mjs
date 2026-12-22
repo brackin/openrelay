@@ -1,8 +1,7 @@
-import { test, before, beforeEach, afterEach } from 'node:test';
+import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, readdir } from 'node:fs/promises';
-import { build } from 'esbuild';
-import { openDatabase } from '../server/sqlite.mjs';
+import { importSource } from '../scripts/source-bundle.mjs';
+import { migrate, openDatabase } from '../server/sqlite.mjs';
 
 const origin = 'https://oauth.test',
   resource = origin + '/mcp',
@@ -11,33 +10,19 @@ const verifier = 'a'.repeat(64);
 const challenge = Buffer.from(
   await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)),
 ).toString('base64url');
-let worker, helpers, migrationSql, db, env, owner, cookie, client;
-before(async () => {
-  const bundle = await build({
-    stdin: {
-      contents:
-        "export {default} from './src/index.ts'; export {validateMcpOAuthAccess} from './src/mcp-oauth-tokens.ts'; export {authenticate} from './src/security.ts';",
-      resolveDir: process.cwd(),
-    },
-    bundle: true,
-    format: 'esm',
-    platform: 'node',
-    write: false,
-  });
-  helpers = await import(
-    'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64')
-  );
-  worker = helpers.default;
-  migrationSql = await Promise.all(
-    (await readdir('migrations'))
-      .filter((f) => f.endsWith('.sql'))
-      .sort()
-      .map((f) => readFile('migrations/' + f, 'utf8')),
-  );
-});
+const {
+  default: worker,
+  validateMcpOAuthAccess,
+  authenticate,
+} = await importSource(`
+  export {default} from './src/index.ts';
+  export {validateMcpOAuthAccess} from './src/mcp-oauth-tokens.ts';
+  export {authenticate} from './src/security.ts';
+`);
+let db, env, owner, cookie, client;
 beforeEach(async () => {
   db = openDatabase(':memory:');
-  for (const sql of migrationSql) await db.exec(sql);
+  migrate(db, 'migrations');
   env = {
     DB: db,
     SETUP_SECRET: 'mcp-oauth-private-test-secret',
@@ -149,11 +134,11 @@ function refresh(value, extra = {}) {
   });
 }
 async function identity(token) {
-  return helpers.authenticate(new Request(resource, { headers: bearer(token) }), env);
+  return authenticate(new Request(resource, { headers: bearer(token) }), env);
 }
 async function validate(token, target = resource) {
   const authenticated = await identity(token);
-  return helpers.validateMcpOAuthAccess(
+  return validateMcpOAuthAccess(
     new Request(target, { headers: bearer(token) }),
     env,
     authenticated.tokenId,

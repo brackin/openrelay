@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { conversationFixture } from './helpers/conversation-api.mjs';
+import { conversationFixture, seedLegacyDirect } from './helpers/conversation-api.mjs';
 import { migrate } from '../server/sqlite.mjs';
 
 async function fixture(t, { previousSchema = false } = {}) {
@@ -306,26 +306,7 @@ test('100 returned replies and their root stay within 100 bound parameters', asy
 
 test('migration preserves historical handling without inventing a read time', async (t) => {
   const f = await fixture(t, { previousSchema: true });
-  // Seed the old schema directly; today's send implementation requires today's migrations.
-  f.db
-    .prepare(
-      "INSERT INTO threads(id,title,created_by,kind) VALUES ('legacy-reads','Legacy',?,'direct')",
-    )
-    .run(f.owner.id);
-  for (const id of [f.owner.id, f.a.id])
-    f.db
-      .prepare("INSERT INTO thread_members(thread_id,principal_id) VALUES ('legacy-reads',?)")
-      .run(id);
-  f.db
-    .prepare(
-      "INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash) VALUES ('legacy-read-message','legacy-reads',?,'text','\"Context\"','legacy-read-key','legacy-read-hash')",
-    )
-    .run(f.owner.id);
-  const message =
-    f.db.prepare("SELECT id,seq FROM messages WHERE id='legacy-read-message'").get() ?? null;
-  f.db
-    .prepare('INSERT INTO deliveries(message_seq,recipient_id,wake_requested) VALUES (?,?,1)')
-    .run(message.seq, f.a.id);
+  const message = seedLegacyDirect(f, f.owner, f.a);
   const ack = await f.call('/messages/' + message.id + '/ack', { body: {} });
   assert.equal(ack.status, 200);
   const before = f.db.prepare('SELECT * FROM deliveries WHERE message_seq=?').all(message.seq);

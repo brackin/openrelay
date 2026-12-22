@@ -1,17 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
+import { importSource } from '../scripts/source-bundle.mjs';
 
-const built = await build({
-  entryPoints: ['src/wake-webhook.ts'],
-  bundle: true,
-  format: 'esm',
-  platform: 'node',
-  write: false,
-});
-const { privateWebhookTarget } = await import(
-  'data:text/javascript;base64,' + Buffer.from(built.outputFiles[0].text).toString('base64')
-);
+const { privateWebhookTarget } = await importSource("export * from './src/wake-webhook.ts';");
 
 const privateTarget = {
   provider: 'grokbot',

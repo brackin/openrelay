@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
+import { importSource } from '../scripts/source-bundle.mjs';
 import {
   seedLegacyDirect,
   conversationFixture,
@@ -10,19 +10,8 @@ import {
 import { migrate } from '../server/sqlite.mjs';
 
 // The access test also runs the query for an agent viewer, which no browser route can do.
-const bundle = await build({
-  stdin: {
-    contents: "export { agentsWorking, WORKING_MS, HEARTBEAT_MS } from './src/agent-working.ts';",
-    resolveDir: process.cwd(),
-    loader: 'ts',
-  },
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  write: false,
-});
-const { agentsWorking, WORKING_MS, HEARTBEAT_MS } = await import(
-  'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64')
+const { agentsWorking, WORKING_MS, HEARTBEAT_MS } = await importSource(
+  "export * from './src/agent-working.ts';",
 );
 
 /** The fixture, a signed-in owner and its working read. */

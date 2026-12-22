@@ -7,28 +7,17 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { build } from 'esbuild';
+import { importSource } from '../scripts/source-bundle.mjs';
 import { migrate, openDatabase } from '../server/sqlite.mjs';
 import { ROUTES } from '../scripts/client-routes.mjs';
 import { initializeOwner } from '../scripts/owner-init.mjs';
 import { runSmoke } from '../deploy/google/smoke-test.mjs';
 import { READ_TOOLS, OPENRELAY_ROUTES } from '../deploy/hermes/run-hermes.mjs';
 
-const bundle = await build({
-  stdin: {
-    contents:
-      "export { default as worker } from './src/index.ts'; export { operations } from './src/registry.ts';",
-    resolveDir: process.cwd(),
-    loader: 'ts',
-  },
-  bundle: true,
-  format: 'esm',
-  platform: 'node',
-  write: false,
-});
-const { worker, operations } = await import(
-  'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64')
-);
+const { worker, operations } = await importSource(`
+  export { default as worker } from './src/index.ts';
+  export { operations } from './src/registry.ts';
+`);
 
 /** Whether a registry operation serves this method and path (under /api/v1). */
 function served(method, path) {

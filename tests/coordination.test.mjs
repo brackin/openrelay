@@ -1,31 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { build } from 'esbuild';
+import { importSource } from '../scripts/source-bundle.mjs';
 import { migrate, openDatabase } from '../server/sqlite.mjs';
 import pkg from '../package.json' with { type: 'json' };
 
-const bundled = await build({
-  stdin: {
-    contents:
-      "export {coordinationOperations} from './src/coordination.ts'; export {authenticate,ApiError,hash,owner} from './src/security.ts';",
-    resolveDir: process.cwd(),
-    loader: 'ts',
-  },
-  bundle: true,
-  format: 'esm',
-  platform: 'node',
-  write: false,
-});
 const {
   coordinationOperations,
   authenticate,
   ApiError,
   hash,
   owner: requireOwner,
-} = await import(
-  'data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64')
-);
+} = await importSource(`
+  export {coordinationOperations} from './src/coordination.ts';
+  export {authenticate, ApiError, hash, owner} from './src/security.ts';
+`);
 const origin = 'https://coordination.test';
 
 test('new workspaces start with neutral, immutable instructions and a matching hash', async (t) => {

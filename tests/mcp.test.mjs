@@ -1,26 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { build } from 'esbuild';
+import { importSource } from '../scripts/source-bundle.mjs';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { migrate, openDatabase } from '../server/sqlite.mjs';
 
-const bundled = await build({
-  stdin: {
-    contents:
-      "export {default as worker} from './src/index.ts'; export {handleMcp} from './src/mcp.ts'; export {hash} from './src/security.ts';" +
-      " export {toolInput} from './src/operations.ts'; export {z} from 'zod/v4';",
-    resolveDir: process.cwd(),
-    loader: 'ts',
-  },
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  write: false,
-});
-const { worker, handleMcp, hash, toolInput, z } = await import(
-  'data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64')
-);
+const { worker, handleMcp, hash, toolInput, z } = await importSource(`
+  export {default as worker} from './src/index.ts';
+  export {handleMcp} from './src/mcp.ts';
+  export {hash} from './src/security.ts';
+  export {toolInput} from './src/operations.ts';
+  export {z} from 'zod/v4';
+`);
 const origin = 'https://mcp.example.test';
 const initialize = {
   jsonrpc: '2.0',

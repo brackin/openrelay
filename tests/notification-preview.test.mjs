@@ -1,20 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-const bundle = await build({
-  entryPoints: ['src/notification-preview.ts'],
-  bundle: true,
-  format: 'esm',
-  platform: 'node',
-  write: false,
-});
+import { importSource } from '../scripts/source-bundle.mjs';
 const {
   notificationPreview: preview,
   notificationLabel: label,
   storedNotificationPreview: stored,
-} = await import(
-  'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64')
-);
+} = await importSource("export * from './src/notification-preview.ts';");
 
 test('notification text keeps useful words while removing markdown formatting and control characters', () => {
   assert.equal(

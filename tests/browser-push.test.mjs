@@ -1,9 +1,10 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { readFile, readdir } from 'node:fs/promises';
-import { openDatabase } from '../server/sqlite.mjs';
-let db, worker, owner, agent, cookie, push;
+import { importSource } from '../scripts/source-bundle.mjs';
+import { migrate, openDatabase } from '../server/sqlite.mjs';
+import { worker } from './helpers/worker.mjs';
+const { notifyPush } = await importSource("export {notifyPush} from './src/push-delivery.ts';");
+let db, owner, agent, cookie;
 const privateKeys = new Map();
 const origin = 'https://push.test';
 async function api(path, { key = owner, body, method = body ? 'POST' : 'GET', headers = {} } = {}) {
@@ -88,20 +89,7 @@ async function decodePush(sub, call) {
 }
 before(async () => {
   db = openDatabase(':memory:');
-  for (const f of (await readdir('migrations')).filter((f) => f.endsWith('.sql')).sort())
-    await db.exec(await readFile('migrations/' + f, 'utf8'));
-  const bundle = await build({
-    entryPoints: ['src/index.ts', 'src/push-delivery.ts'],
-    bundle: true,
-    format: 'esm',
-    platform: 'node',
-    write: false,
-    outdir: 'out',
-  });
-  const load = async (text) =>
-    import('data:text/javascript;base64,' + Buffer.from(text).toString('base64'));
-  worker = (await load(bundle.outputFiles.find((f) => f.path.endsWith('/index.js')).text)).default;
-  push = await load(bundle.outputFiles.find((f) => f.path.endsWith('/push-delivery.js')).text);
+  migrate(db, 'migrations');
   owner = (
     await (
       await api('/setup', {
@@ -175,7 +163,7 @@ test('push payloads are encrypted, target valid recipient sessions, and expired 
   assert.equal((await api('/push/subscriptions', browser({ ...sub, language: 'zh' }))).status, 201);
   const identity = (await (await api('/me')).json()).principal;
   const calls = [];
-  await push.notifyPush({ DB: db }, [identity.id], {
+  await notifyPush({ DB: db }, [identity.id], {
     thread: 'thr_private',
     origin,
     send: async (url, options) => {
@@ -219,7 +207,7 @@ test('push payloads are encrypted, target valid recipient sessions, and expired 
     true,
   );
   assert.equal(JSON.parse(Buffer.from(parts[1], 'base64url')).aud, 'https://fcm.googleapis.com');
-  await push.notifyPush({ DB: db }, [identity.id], {
+  await notifyPush({ DB: db }, [identity.id], {
     thread: 'thr_private',
     origin,
     send: async () => new Response('', { status: 410 }),
@@ -316,7 +304,7 @@ test('push retries transient failures once, routes to the original topic, and sk
   assert.equal((await api('/push/subscriptions', browser(sub))).status, 201);
   const message = { id: 'msg_reply', topic_root_id: root.id };
   let calls = [];
-  await push.notifyPush({ DB: db }, [identity.id], {
+  await notifyPush({ DB: db }, [identity.id], {
     thread: 'thr_team',
     origin,
     send: async (url, options) => {
@@ -334,7 +322,7 @@ test('push retries transient failures once, routes to the original topic, and sk
     topic_id: root.id,
   });
   calls = [];
-  await push.notifyPush({ DB: db }, [identity.id], {
+  await notifyPush({ DB: db }, [identity.id], {
     thread: 'thr_team',
     origin,
     send: async (url, options) => {
@@ -348,7 +336,7 @@ test('push retries transient failures once, routes to the original topic, and sk
     root.seq,
     identity.id,
   );
-  await push.notifyPush({ DB: db }, [identity.id], {
+  await notifyPush({ DB: db }, [identity.id], {
     thread: 'thr_team',
     origin,
     send: async () => {
@@ -364,7 +352,7 @@ test('unsubscribing or revoking a session during a transient failure prevents it
     sub = await subscription('https://fcm.googleapis.com/fcm/send/stop-retry');
   await api('/push/subscriptions', browser(sub));
   let count = 0;
-  await push.notifyPush({ DB: db }, [identity.id], {
+  await notifyPush({ DB: db }, [identity.id], {
     thread: 'thr_team',
     origin,
     send: async () => {
@@ -376,7 +364,7 @@ test('unsubscribing or revoking a session during a transient failure prevents it
   assert.equal(count, 1);
   await api('/push/subscriptions', browser(sub));
   count = 0;
-  await push.notifyPush({ DB: db }, [identity.id], {
+  await notifyPush({ DB: db }, [identity.id], {
     thread: 'thr_team',
     origin,
     send: async () => {
@@ -505,7 +493,7 @@ test('bounded workers deliver to every eligible endpoint beyond the first 64 sub
     maximum = 0;
   const endpoints = new Set();
   try {
-    await push.notifyPush({ DB: db }, recipients, {
+    await notifyPush({ DB: db }, recipients, {
       thread: 'thr_fixture',
       origin,
       send: async (endpoint) => {
@@ -625,7 +613,7 @@ test('push attempts release provider response streams on success, retries and pe
     assert.equal((await api('/push/subscriptions', browser(sub))).status, 201);
     let calls = 0,
       released = 0;
-    await push.notifyPush({ DB: db }, [identity.id], {
+    await notifyPush({ DB: db }, [identity.id], {
       thread: 'thr_team',
       origin,
       send: async () => {
@@ -687,7 +675,7 @@ test('encrypted previews include bounded committed content and correct channel/D
     for (let index = 0; index < messages.length; index++) {
       const message = messages[index],
         calls = [];
-      await push.notifyPush({ DB: db }, [identity.id], {
+      await notifyPush({ DB: db }, [identity.id], {
         thread: message.thread_id,
         origin,
         send: async (url, options) => {
@@ -734,7 +722,7 @@ test('encrypted previews include bounded committed content and correct channel/D
         })
       ).json()
     ).message;
-    await push.notifyPush({ DB: db }, [identity.id], {
+    await notifyPush({ DB: db }, [identity.id], {
       thread: privateMessage.thread_id,
       origin,
       send: async () => {

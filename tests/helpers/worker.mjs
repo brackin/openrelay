@@ -1,18 +1,8 @@
-// Bundle the current API source once per test process. Each fixture supplies its own DB and env.
-import { build } from 'esbuild';
+// The CLI fixtures also write this bundle to disk for their subprocesses.
+import { bundleSource } from '../../scripts/source-bundle.mjs';
 
-const bundle = await build({
-  stdin: {
-    contents: "export {default} from './src/index.ts'; export {hash} from './src/security.ts';",
-    resolveDir: process.cwd(),
-    loader: 'ts',
-  },
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  write: false,
-});
-export const workerSource = bundle.outputFiles[0].text;
-export const { default: worker, hash } = await import(
-  'data:text/javascript;base64,' + Buffer.from(workerSource).toString('base64')
+const { source: workerSource, module } = await bundleSource(
+  "export {default} from './src/index.ts'; export {hash} from './src/security.ts';",
 );
+export { workerSource };
+export const { default: worker, hash } = module;

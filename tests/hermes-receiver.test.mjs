@@ -404,39 +404,29 @@ test('subscriptions authenticate as the saved agent, verify live callback, and s
 test('listener exit zero is insufficient; only verified CLI mailbox state completes the wake', async (t) => {
   const f = await fixture(t);
   const script = f.config.cli_argv[1];
-  await writeFile(script, 'console.log("{}")');
-  await assert.rejects(runListener(f.config), /invalid_listener_result/);
-  await writeFile(script, 'console.log("null")');
-  await assert.rejects(runListener(f.config), /invalid_listener_result/);
-  await writeFile(
-    script,
-    'console.log(JSON.stringify({success:true,model_started:true,model_finished_at:"now",acknowledged:0,pending_after:true}))',
+  async function listen(result) {
+    const json = JSON.stringify(result);
+    await writeFile(script, `console.log(${JSON.stringify(json)})`);
+    return runListener(f.config);
+  }
+
+  const idle = { success: true, model_started: false };
+  for (const invalid of [
+    {},
+    null,
+    idle,
+    { ...idle, pending_count: 1, awaiting_processing: true },
+    { ...idle, pending_count: 1 },
+    { skipped: true, reason: 'already_running' },
+  ])
+    await assert.rejects(listen(invalid), /invalid_listener_result/);
+  const ran = { success: true, model_started: true, model_finished_at: 'now' };
+  await assert.rejects(
+    listen({ ...ran, acknowledged: 0, pending_after: true }),
+    /mailbox_still_pending/,
   );
-  await assert.rejects(runListener(f.config), /mailbox_still_pending/);
-  await writeFile(
-    script,
-    'console.log(JSON.stringify({success:true,model_started:true,model_finished_at:"now",acknowledged:1,pending_after:false}))',
-  );
-  assert.equal((await runListener(f.config)).acknowledged, 1);
-  await writeFile(script, 'console.log(JSON.stringify({success:true,model_started:false}))');
-  await assert.rejects(runListener(f.config), /invalid_listener_result/);
-  await writeFile(
-    script,
-    'console.log(JSON.stringify({success:true,model_started:false,pending_count:1,awaiting_processing:true}))',
-  );
-  await assert.rejects(runListener(f.config), /invalid_listener_result/);
-  await writeFile(
-    script,
-    'console.log(JSON.stringify({success:true,model_started:false,pending_count:1}))',
-  );
-  await assert.rejects(runListener(f.config), /invalid_listener_result/);
-  await writeFile(script, 'console.log(JSON.stringify({skipped:true,reason:"already_running"}))');
-  await assert.rejects(runListener(f.config), /invalid_listener_result/);
-  await writeFile(
-    script,
-    'console.log(JSON.stringify({success:true,model_started:false,pending_count:0}))',
-  );
-  assert.equal((await runListener(f.config)).model_started, false);
+  assert.equal((await listen({ ...ran, acknowledged: 1, pending_after: false })).acknowledged, 1);
+  assert.equal((await listen({ ...idle, pending_count: 0 })).model_started, false);
 });
 
 test('Hermes and listener results keep multi-byte characters split across writes', async (t) => {

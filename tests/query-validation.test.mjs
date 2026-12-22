@@ -1,22 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { build } from 'esbuild';
+import { importSource } from '../scripts/source-bundle.mjs';
 
-const bundle = await build({
-  stdin: {
-    contents: "export {queryReader,refuse} from './src/validation.ts';export {z} from 'zod/v4';",
-    resolveDir: process.cwd(),
-    loader: 'ts',
-  },
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  write: false,
-  logLevel: 'error',
-});
-const { queryReader, refuse, z } = await import(
-  'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64')
-);
+const { queryReader, refuse, z } = await importSource(`
+  export {queryReader, refuse} from './src/validation.ts';
+  export {z} from 'zod/v4';
+`);
 
 test('query transforms run once per request and values cannot leak between requests', () => {
   let calls = 0;

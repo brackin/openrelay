@@ -105,26 +105,23 @@ export async function conversationFixture(t, { beforeMigration, onlyOwner = fals
   return { db, env, owner, a, b, c, identity, call, callDuringBody, send, session };
 }
 
-export function seedLegacyDirect(f) {
+export function seedLegacyDirect({ db, a, b }, sender = a, recipient = b) {
   // Seed legacy rows without running a newer send implementation on an older schema.
-  f.db
-    .prepare(
-      "INSERT INTO threads(id,title,created_by,kind) VALUES ('thr_legacy','Legacy',?,'direct')",
-    )
-    .run(f.a.id);
-  for (const id of [f.a.id, f.b.id])
-    f.db
-      .prepare("INSERT INTO thread_members(thread_id,principal_id) VALUES ('thr_legacy',?)")
-      .run(id);
-  f.db
-    .prepare(
-      "INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash) VALUES ('msg_legacy','thr_legacy',?,'text','\"Context\"','legacy-reaction-key','legacy-reaction-hash')",
-    )
-    .run(f.a.id);
+  db.prepare(
+    "INSERT INTO threads(id,title,created_by,kind) VALUES ('thr_legacy','Legacy',?,'direct')",
+  ).run(sender.id);
+  for (const id of [sender.id, recipient.id])
+    db.prepare("INSERT INTO thread_members(thread_id,principal_id) VALUES ('thr_legacy',?)").run(
+      id,
+    );
+  db.prepare(
+    "INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash) VALUES ('msg_legacy','thr_legacy',?,'text','\"Context\"','legacy-reaction-key','legacy-reaction-hash')",
+  ).run(sender.id);
   const message =
-    f.db.prepare("SELECT id,thread_id,seq FROM messages WHERE id='msg_legacy'").get() ?? null;
-  f.db
-    .prepare('INSERT INTO deliveries(message_seq,recipient_id,wake_requested) VALUES (?,?,1)')
-    .run(message.seq, f.b.id);
+    db.prepare("SELECT id,thread_id,seq FROM messages WHERE id='msg_legacy'").get() ?? null;
+  db.prepare('INSERT INTO deliveries(message_seq,recipient_id,wake_requested) VALUES (?,?,1)').run(
+    message.seq,
+    recipient.id,
+  );
   return message;
 }

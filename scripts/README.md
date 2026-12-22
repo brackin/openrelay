@@ -84,6 +84,7 @@ Three kinds of script live here, marked in the Kind column.
 | `build-icons.mjs` | Build | Generates the app, Apple, maskable and notification icons from `design/openrelay-mark.svg` (`npm run build:icons`). |
 | `build-emoji-catalog.mjs` | Build | Maintainer-only generator that turns a pinned Unicode 17 `emoji-test.txt` into the emoji catalog. |
 | `documentation.mjs` | Build | The published-docs registry (source, output, title) and the Markdown rendering and link rewriting used by build-docs. |
+| `source-bundle.mjs` | Build | Bundles TypeScript exports in memory for OpenAPI generation and tests. Resolves paths from the repository root. |
 | `openapi.mjs` | Build | Builds the OpenAPI document from the operation registry and the root OAuth and MCP operations. |
 | `package-server.py` | Build | Checks the runtime allowlist, verifies aliases byte for byte and writes a reproducible server archive and manifest to `dist/runtime/`. |
 | `verify.mjs` | Tool | `npm run verify`: lint, build, tests, package and smoke test for the chosen scope, with a report in `test-results/`. |

@@ -1,17 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
+import { importSource } from '../scripts/source-bundle.mjs';
 
-const bundle = await build({
-  entryPoints: ['src/store.ts'],
-  bundle: true,
-  format: 'esm',
-  platform: 'node',
-  write: false,
-});
-const { decodeMessage, messagePage } = await import(
-  'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64')
-);
+const { decodeMessage, messagePage } = await importSource("export * from './src/store.ts';");
 const row = (seq, extra = {}) => ({
   id: 'message-' + seq,
   seq,

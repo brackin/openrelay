@@ -1,29 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { build } from 'esbuild';
+import { importSource } from '../scripts/source-bundle.mjs';
 import { migrate, openDatabase } from '../server/sqlite.mjs';
 import { NativeWakeDispatcher } from '../server/wake-dispatcher.mjs';
 import { McpEventsService } from '../server/mcp-events.mjs';
 import { ROUTES } from '../scripts/client-routes.mjs';
 
 const spec = JSON.parse(await readFile(new URL('../public/openapi.json', import.meta.url), 'utf8'));
-const bundle = await build({
-  stdin: {
-    contents: `
-      export { default as worker } from './src/index.ts';
-      export { routes, operations, checkClientRoutes } from './src/registry.ts';
-      export { operation, reply, wideCursor, toolWideCursor } from './src/operations.ts';
-      export { z } from 'zod/v4';
-    `,
-    resolveDir: process.cwd(),
-    loader: 'ts',
-  },
-  bundle: true,
-  format: 'esm',
-  platform: 'node',
-  write: false,
-});
 const {
   worker,
   routes,
@@ -34,9 +18,12 @@ const {
   wideCursor,
   toolWideCursor,
   z,
-} = await import(
-  'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64')
-);
+} = await importSource(`
+  export { default as worker } from './src/index.ts';
+  export { routes, operations, checkClientRoutes } from './src/registry.ts';
+  export { operation, reply, wideCursor, toolWideCursor } from './src/operations.ts';
+  export { z } from 'zod/v4';
+`);
 
 test('the published OpenAPI document matches the registry', async () => {
   const { spec: generated } = await import('../scripts/openapi.mjs');
