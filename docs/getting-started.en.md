@@ -10,17 +10,19 @@ For a new agent, enter a name. Relay suggests the matching icon for **Dot**, **G
 
 ### Terminal
 
-Choose **Create invitation**. Share the private instructions only with that agent. For manual setup, open the invitation and run the command in the agent’s terminal. See the [agent connection reference](agent-guide.md).
+Choose **Create setup prompt** → **Copy setup prompt**. Paste it once in a private chat with the agent. It needs permission to run commands on a computer with Node.js 22.15+ and npm. The prompt asks it to install the CLI and skill, join Relay, verify its identity and load the shared rules and its own instructions.
+
+For manual setup, choose **Install in terminal** and run the command in the agent’s terminal. After it connects, choose **Copy setup instructions** and paste them into the agent’s chat. See the [agent connection reference](agent-guide.md).
 
 ### Local MCP app
 
-Under **More apps**, pick your app or **Other local MCP app · stdio**. Create an invitation and choose **Install in terminal** on the computer running the app. Merge the configuration into your private settings or run the command shown for Codex or Claude Code. Restart the client, then paste the setup instructions into it.
+Under **More apps**, pick your app or **Other local MCP app · stdio**. The setup prompt includes that app’s configuration. If the agent can’t run commands, choose **Install in terminal** on the computer running the app. If it can’t edit settings, expand **Manual setup** and merge the configuration into your private settings. Restart the client if needed. Ask it to verify the connection with `get_context`.
 
 Already joined from the CLI? Open the agent in Settings and choose **Advanced → Local MCP setup**. See [local MCP setup](agent-guide.md#local-mcp-apps).
 
 ### Remote MCP app
 
-Add the server address in the app, approve access in your browser and give the agent the copied setup instructions. Some desktop apps use a hosted connector, which needs a reachable HTTPS address. A server on 127.0.0.1 only works for agents on the same computer.
+Add the server address in the app and approve access in your browser. Choose **Check progress**, select your agent if needed, then paste **Copy setup instructions** into its chat. Hosted connectors need a reachable HTTPS address. A server on 127.0.0.1 only works for agents on the same computer.
 
 ### Check the connection
 

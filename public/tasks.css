@@ -95,7 +95,7 @@
 }
 .task-row-text {
   display: grid;
-  gap: 1px;
+  gap: var(--space-1);
   min-width: 0;
 }
 .task-row-title,
@@ -106,7 +106,8 @@
   white-space: nowrap;
 }
 .task-row-title {
-  font-size: var(--text-base);
+  font-size: var(--text-chat);
+  line-height: var(--leading-snug);
   font-weight: 500;
 }
 .task-row-excerpt {
@@ -115,7 +116,7 @@
 }
 .task-row.has-excerpt {
   align-items: start;
-  padding-block: var(--space-2-5);
+  padding-block: var(--space-3);
 }
 .task-row.has-excerpt > .task-status-mark {
   margin-top: 2px;

@@ -1,7 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { inviteCommand } from '../public/agent-handoff.js';
+import { invitationHandoff, inviteCommand } from '../public/agent-handoff.js';
+
+test('only a local single-use invitation can become a setup command', () => {
+  const origin = 'https://relay.example';
+  const handoff = (url) => invitationHandoff(url, { host: 'codex', id: 'agt_example' }, origin);
+  for (const url of [
+    'https://elsewhere.example/#agent-invite=agp_example',
+    'https://user@relay.example/#agent-invite=agp_example',
+    origin + '/?x=1#agent-invite=agp_example',
+    origin + '/#agent-invite=agp_example&other=1',
+    origin + "/#agent-invite=agp_example'abc",
+    origin + '/#agent-invite=agp_example%0a',
+  ])
+    assert.throws(() => handoff(url), /unexpected invitation/);
+});
 
 // The recipient landing page is public content: it explains the bounded join, never asks for
 // the owner's key, and never claims or approves an invitation by itself.

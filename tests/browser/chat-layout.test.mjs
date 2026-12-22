@@ -123,7 +123,8 @@ test(
       'the row is named by its name and full activity',
     );
     const rowBox = await box(row);
-    assert.ok(rowBox.height <= 32.5, 'a desktop row is one 32px line: ' + rowBox.height);
+    assert.equal(rowBox.height, 34, 'the desktop DM fits one standard navigation row');
+    assert.equal(rowBox.height, (await box(page.locator('#team-link'))).height);
     assert.equal(
       await row
         .locator('.thread-activity')

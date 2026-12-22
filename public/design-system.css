@@ -184,7 +184,7 @@ samp {
   /* Sizes and motion */
   --app-header-height: 48px;
   --rail-width: 232px;
-  --rail-row: 32px;
+  --rail-row: 34px;
   --rail-inset: var(--space-2-5);
   --rail-hover: color-mix(in srgb, var(--selected) 55%, var(--canvas));
   --safe-top: env(safe-area-inset-top, 0px);
@@ -216,6 +216,11 @@ samp {
 @media (max-width: 960px) {
   :root {
     --rail-width: 196px;
+  }
+}
+@media (max-width: 720px) {
+  :root {
+    --text-chat: 15px;
   }
 }
 @media (max-height: 560px) {

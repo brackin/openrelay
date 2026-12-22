@@ -83,7 +83,7 @@ export function agentStatus(agent) {
   if (wake.state === 'waiting')
     return {
       label: 'Manual',
-      help: 'Manual receiving. Ask the agent to check its Relay inbox in the app where it runs. Connecting alone won’t wake it.',
+      help: 'Manual delivery. Ask the agent to check its Relay inbox when you want a reply.',
     };
   const methods = wake.connections
     .filter((c) => c.configured)

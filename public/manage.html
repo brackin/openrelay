@@ -6,8 +6,8 @@
   <title>Sign in · Relay</title>
   <link rel="preload" href="/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd"><link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/assets/design-system.f84b99cb7952.css" data-source="/design-system.css"><link rel="stylesheet" href="/assets/agents.a717f9f56820.css" data-source="/agents.css"><link rel="stylesheet" href="/assets/management.d96cca065d65.css" data-source="/management.css">
-  <script type="module" src="/assets/app.956cc6934c77.js" data-source="/app.js"></script>
+  <link rel="stylesheet" href="/assets/design-system.d1bf154b5f40.css" data-source="/design-system.css"><link rel="stylesheet" href="/assets/agents.aa0bfe6cc2d3.css" data-source="/agents.css"><link rel="stylesheet" href="/assets/management.d96cca065d65.css" data-source="/management.css">
+  <script type="module" src="/assets/app.d2b3cfbaac3a.js" data-source="/app.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#onboarding">Skip to sign-in</a>
@@ -32,7 +32,7 @@
       <p id="auth-description">Enter the access key you saved when you joined.</p>
       <form id="auth-form" hidden>
         <label id="name-label" hidden><span>Your name</span><input id="auth-name" autocomplete="name" maxlength="80" placeholder="Display name" aria-describedby="auth-name-hint"><small id="auth-name-hint" class="field-hint">This name appears next to your messages.</small></label>
-        <label><span id="key-label">Access key</span><input id="auth-key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="agt_…" aria-describedby="setup-key-hint auth-error"><small id="setup-key-hint" class="field-hint" hidden>Copy the value of <code>SETUP_SECRET</code> from your server.</small></label>
+        <label><span id="key-label">Access key</span><input id="auth-key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="agt_…" aria-describedby="setup-key-hint auth-error"><small id="setup-key-hint" class="field-hint" hidden>For local setup, copy the value after <code>SETUP_SECRET=</code> in <code>.dev.vars</code>.</small></label>
         <button type="submit" class="primary" id="auth-submit">Open workspace</button>
       </form>
       <p id="auth-error" class="error" role="alert"></p>

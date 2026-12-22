@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { proofDirectory } from '../helpers/browser.mjs';
 import { nativeBrowserFixture, waitForAppIdle } from '../helpers/native-browser.mjs';
+
+async function captureReactions(page, layout) {
+  const directory = proofDirectory('message-reactions');
+  await mkdir(directory, { recursive: true });
+  await page.screenshot({ path: join(directory, layout + '.png'), animations: 'disabled' });
+}
 
 async function fixture(t) {
   const f = await nativeBrowserFixture(t);
@@ -519,10 +528,7 @@ test(
       () => document.querySelectorAll('#reaction-tooltip .reaction-person').length === 3,
     );
     assert.equal(await card.isVisible(), true);
-    await page.screenshot({
-      path: '/private/tmp/apc-reaction-hover-desktop.png',
-      animations: 'disabled',
-    });
+    await captureReactions(page, 'desktop');
     await f.react(message, grok.token.token, '🤣', 'DELETE');
     await count(page, message, '🤣', 2);
     assert.deepEqual((await card.locator('.reaction-person-name').allTextContents()).sort(), [
@@ -645,10 +651,7 @@ test(
       }),
       true,
     );
-    await page.screenshot({
-      path: '/private/tmp/apc-reaction-hover-mobile.png',
-      animations: 'disabled',
-    });
+    await captureReactions(page, 'mobile');
     await list.focus();
     await page.keyboard.press('Escape');
     assert.equal(await card.isHidden(), true);

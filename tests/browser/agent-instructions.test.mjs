@@ -51,6 +51,9 @@ test(
     assert.equal(await read(grok), undefined);
     await page.click('#agent-detail-close');
     await open(grok);
+    // Simulate a delayed close event from the previous agent after the next dialog opens.
+    await page.dispatchEvent('#agent-dialog', 'close');
+    assert.equal(await page.isVisible('#role-text:enabled'), true);
     assert.equal(await page.inputValue('#role-text'), '');
     assert.equal(await page.inputValue('#voice-text'), '');
     await page.click('#agent-detail-close');

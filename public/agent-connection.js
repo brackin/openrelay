@@ -2,7 +2,12 @@
 // Own the private invitation only while its connection dialog is open.
 import { rejected } from './api-client.js';
 import { createIconPicker, copyField } from './settings-content.js';
-import { connectionPath, localMcp, showConnectionPath } from './agent-setup.js';
+import {
+  connectionPath,
+  localMcp,
+  showConnectionPath,
+  wireConnectionCopies,
+} from './agent-setup.js';
 import { invitationWatch } from './invitation-watch.js';
 import { invitationHandoff, setupInstructions } from './agent-handoff.js';
 import { $ } from './dom.js';
@@ -29,6 +34,7 @@ export class AgentConnection {
     this.wireHost();
     this.wireSelection();
     this.wireInvitation();
+    wireConnectionCopies();
   }
   invitations = invitationWatch({
     api,
@@ -79,8 +85,15 @@ export class AgentConnection {
   wireInvitation() {
     $('#add-agent').addEventListener('click', () => this.openConnection());
     $('#new-invitation').addEventListener('click', () => {
-      $('#new-agent-form').hidden = false;
-      $('input#agent-name').focus();
+      // Switching to the terminal path should not also show the URL setup.
+      const host = $('select#setup-host');
+      host.value = 'terminal';
+      if (!this.invitation) {
+        this.invitations.remember('');
+        this.setupId = '';
+      }
+      host.dispatchEvent(new Event('change'));
+      $(this.invitation ? '#copy-invitation' : '#agent-name').focus();
     });
     $('#cancel-agent').addEventListener('click', () => {
       $('#new-agent-form').hidden = true;
@@ -105,29 +118,14 @@ export class AgentConnection {
           'This invitation has expired. Create a fresh one from the agent card.';
         return;
       }
-      void copyField($('textarea#invitation-packet'), $('#invitation-feedback'), {
-        copied: `Copied. Paste it into ${invitation.principal.name}.`,
+      const input = $('textarea#invitation-packet');
+      const prompt = input.value;
+      void copyField(input, $('#invitation-feedback'), {
+        copied: `Copied for ${invitation.principal.name}.`,
+        fallback: 'Select and copy the private prompt below.',
+        current: () => this.invitation === invitation && input.value === prompt,
       });
     });
-    $('#copy-local').addEventListener('click', () => {
-      const input = $('textarea#local-config');
-      const value = input.value;
-      if (value)
-        void copyField(input, $('#local-result'), {
-          copied: 'Copied',
-          current: () => input.value === value,
-        });
-    });
-    $('input#mcp-url').value = location.origin + '/mcp';
-    $('#copy-mcp').addEventListener(
-      'click',
-      () =>
-        void copyField($('input#mcp-url'), $('#mcp-copy-result'), {
-          copied:
-            'Connection address copied. Add it in your app, then choose its identity when you approve access.',
-          fallback: 'Select and copy the connection address above.',
-        }),
-    );
   }
   wireHost() {
     $('#connect-dialog').addEventListener('cancel', (event) => {
@@ -135,9 +133,8 @@ export class AgentConnection {
     });
     $('#connect-close').addEventListener('click', () => $('dialog#connect-dialog').close());
     $('#connect-dialog').addEventListener('close', () => {
+      if ($('dialog#connect-dialog').open) return;
       this.clearInvitation();
-      $('#new-agent-form').hidden = true;
-      $('input#agent-name').value = '';
       this.invitations.stop();
       this.setupId = this.retryId = '';
       this.connectionBaseline = null;
@@ -157,10 +154,11 @@ export class AgentConnection {
     $('#setup-host').addEventListener('change', () => {
       const host = $('select#setup-host'),
         cli = connectionPath(host.value, location).path === 'cli';
+      if (this.invitation && !cli) this.clearPrompt();
       $('#new-agent-form').hidden = !cli || !!this.invitation || !!this.setupId;
-      $('details#advanced-connections').open = !!this.invitation;
+      $('details#advanced-connections').open = cli;
       $('#mcp-copy-result').textContent = $('#setup-copy-result').textContent = '';
-      if (this.invitation) this.renderInvitation(this.invitation);
+      if (this.invitation && cli) this.renderInvitation(this.invitation);
       this.updateSetupProgress();
     });
   }
@@ -193,13 +191,6 @@ export class AgentConnection {
       const agent = this.selectedAgent();
       if (agent) this.actions.notify(agent);
     });
-    $('#copy-setup').addEventListener(
-      'click',
-      () =>
-        void copyField($('textarea#setup-instructions'), $('#setup-copy-result'), {
-          copied: 'Copied. Send these instructions to your connected agent.',
-        }),
-    );
   }
   selectedAgent() {
     return state.agents.find((item) => item.id === $('select#setup-agent').value);
@@ -213,6 +204,9 @@ export class AgentConnection {
   }
   clearInvitation() {
     this.invitation = null;
+    this.clearPrompt();
+  }
+  clearPrompt() {
     $('#invitation').hidden = true;
     $('#open-invitation').removeAttribute('href');
     $('details#private-instructions').open = false;
@@ -223,15 +217,19 @@ export class AgentConnection {
   renderInvitation(invitation) {
     const { id, name } = invitation.principal;
     const host = $('select#setup-host').value;
-    const { href, prompt } = invitationHandoff(invitation.pairing.url, host, id);
+    const { href, prompt } = invitationHandoff(
+      invitation.pairing.url,
+      { host, id },
+      location.origin,
+    );
     $('#invitation').hidden = false;
     $('a#open-invitation').href = href;
     $('#invitation-feedback').textContent = '';
-    $('#invitation-title').textContent = `Connect ${name}`;
+    $('#invitation-title').textContent = `Set up ${name}`;
     $('#invitation-description').textContent =
-      `Paste the instructions into ${name}, or run the install command in its terminal. Keep this link private.`;
+      'Paste this prompt in a private chat with your agent. It needs terminal access to install Relay and load instructions.';
     $('#invitation-expiry').textContent =
-      `Expires ${dateText(invitation.pairing.expires_at)}. The private link is kept only in this open page.`;
+      `Single use · Expires ${dateText(invitation.pairing.expires_at)}`;
     $('textarea#invitation-packet').value = prompt;
   }
   /** @param {string} name */
@@ -294,7 +292,7 @@ export class AgentConnection {
       $('#new-agent-form').hidden = true;
       $('input#agent-name').value = '';
       this.newAgentIcon.set();
-      $('#invitation').scrollIntoView({ behavior: 'auto', block: 'nearest' });
+      $('#copy-invitation').focus();
     } catch (error) {
       if (!current()) return;
       await this.recoverInvitation(error, request_id);
@@ -305,8 +303,12 @@ export class AgentConnection {
       }
     }
   }
-  /** @param {Agent} agent */
+  /** @param {Agent | undefined} agent */
   setupStatus(agent) {
+    if (!agent) {
+      if (this.invitation) return 'Waiting for connection';
+      return state.agents.length ? '' : 'Waiting for approval';
+    }
     if (!state.statusLoaded) return 'Status unavailable. Check progress to retry.';
     if (agent.connection_state === 'disabled') return 'Agent disabled';
     if (this.invitation?.principal.active) return 'Waiting for the new device';
@@ -353,28 +355,27 @@ export class AgentConnection {
   }
   updateSetupProgress() {
     const agent = this.setupSelection();
-    $('#setup-status').textContent = agent
-      ? this.setupStatus(agent)
-      : state.agents.length
-        ? 'Select the agent you want to verify.'
-        : 'New agents appear here.';
     const connection = state.statusLoaded ? agent?.connection_state : null;
     const connected = connection === 'connected' && !this.invitation?.principal.active,
       invited = connection === 'invited';
-    // An existing connected agent can have an additional, unused invitation.
     // Only a previously inactive identity becoming connected proves first access.
     this.clearClaimedInvitation(connected, agent);
+    const profileId = this.selectedProfile(agent);
+    $('#setup-status').textContent = this.setupStatus(agent);
+    $('#new-invitation').textContent = this.invitation
+      ? 'Return to setup prompt'
+      : 'Create command-line invitation';
     showConnectionPath({
-      profileId: this.selectedProfile(agent),
+      profileId,
       selected: !!agent,
       returning: location.hash === '#first-agent' && state.agents.length > 1,
       connected,
       invited,
-      hasPacket: !!this.invitation,
+      hasPacket: !$('#invitation').hidden,
       canReplace: invited || connection === 'not_connected',
     });
     $('#setup-mode').textContent = this.setupHelp(agent);
-    this.renderSetupInstructions(this.selectedProfile(agent));
+    this.renderSetupInstructions(profileId);
   }
   /** @param {string} id */
   renderSetupInstructions(id) {
@@ -396,6 +397,9 @@ export class AgentConnection {
   /** @param {Agent | null} [agent] */
   openConnection(agent = null) {
     if (!isOwner()) return;
+    this.clearInvitation();
+    $('#new-agent-form').hidden = true;
+    $('input#agent-name').value = '';
     this.connectionBaseline = state.statusLoaded
       ? new Set(state.agents.map((item) => item.id))
       : null;

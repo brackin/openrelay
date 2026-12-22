@@ -170,12 +170,18 @@ test('sign-in, app connections, Help and Settings render the same bundled type a
     ['/mcp-connect.html', '#page-title'],
     ['/guide.html', '.help-content h1'],
     ['/agents.html', '.agent-info strong'],
+    ['/agents.html#connect-agent', '#connect-title'],
     ['/agents.html#instructions', '.instruction-preview p'],
     ['/agents.html#access', '#account-name'],
   ]) {
     if (path === '/agents.html') await start();
     await page.goto(base + path);
     await assertInter(page, selector);
+    if (path.endsWith('#connect-agent')) {
+      await page.click('[data-host="codex"]');
+      await assertInter(page, '#create-agent');
+      await assertInter(page, '#new-agent-form label');
+    }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path);
   }
 });
