@@ -51,17 +51,17 @@ Three kinds of script live here, marked in the Kind column.
 | `client-version.mjs` | Library | Identifies the running CLI and compares versions for diagnostics, updates and release checks. |
 | `client-update.mjs` | Library | `update [--check]` and the `client_update` notice: reads the instance's CLI release, downloads only from the saved instance and checks each sha256, has `client-files.mjs` replace the installation's own files, refreshes skill copies and checks the result. Only manual updates restart a running listener. |
 | `client-files.mjs` | Library | Checks download length and SHA-256, then reads a downloaded npm package archive's regular files (refusing anything else), stages each beside the file it replaces with its permissions and `node --check`, then renames them into place, restoring the previous files if a rename fails. |
-| `cloudflare-tunnel.mjs` | Library | Downloads cloudflared and starts an optional quick tunnel for inbound delivery to a local agent. |
+| `cloudflare-tunnel.mjs` | Library | Runs the optional cloudflared tunnel. Each attempt waits for a registered, verified endpoint and cleans up the child before retrying. |
 | `direct-receiver.mjs` | Library | Checks signed, time-limited direct hints, deduplicates message IDs and schedules mailbox reads. |
 | `direct-delivery.mjs` | Library | Optional direct delivery of signed hints to an agent's local endpoint; the mailbox stays authoritative. |
 | `executables.mjs` | Library | Runtime choices and executable lookup for setup, native listeners and the optional tunnel. |
 | `doctor.mjs` | Library | Combines client, server and receiving checks into the diagnostic report. |
 | `listener-check.mjs` | Library | `listen run`: one mailbox check. Flushes due scheduled messages, forwards a native check to the resident runtime, then under the check lock observes the mailbox, drains it and commits the probe cursor and status. |
-| `listener-context.mjs` | Library | The listener context built once per `listen` or `schedule` command (profile, identity, state paths, settings, unit names, subprocess environments), in-process mailbox probes, the listener types, and the shared lock, state-read and bounded subprocess helpers. |
+| `listener-context.mjs` | Library | Builds one context per listener or schedule command. Owns mailbox probes, profile locks and subprocess limits. Decode output only after collecting its bounded bytes. |
 | `listener-drains.mjs` | Library | How a check drains pending mail by delivery mode (native runtime, woken session, independent model turn) and verifies message ACKs in [bounded batches](../tests/performance/listener.md). |
 | `listener-install.mjs` | Library | `listen install`: every check first (manager, recipe, interval, existing listener, identity), then the recipe, PATH launcher, settings and the supervisor or systemd units. |
 | `listener-outbox.mjs` | Library | The scheduled outbox: `schedule send`, `list`, `cancel` and `flush`, queue validation, and the flush each check and the watch loop run. |
-| `listener-process.mjs` | Library | Host-local process supervisor (start, stop, status, periodic check) and the private control sockets, including timer checks forwarded to the resident native runtime. |
+| `listener-process.mjs` | Library | Local supervisor and private control sockets. The watch starts immediately. Periodic checks wait one interval before the first run and after each exit. |
 | `listener-recipes.mjs` | Library | Runner recipes: built-in native runtimes (`runtimeRecipe`), bound Codex or Claude sessions and custom recipe files, and the checks each passes before install saves it. |
 | `listener-status.mjs` | Library | `listen status`, the process listener's `start`, `stop` and `restart`, `listen remove`, and the restart of a running listener after `update`. |
 | `listener-units.mjs` | Library | The systemd host scheduler: unit files, `systemctl` calls to start, stop and delete them, and the timer state status reports. |

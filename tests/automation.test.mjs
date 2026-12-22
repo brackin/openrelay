@@ -7,6 +7,15 @@ import { createServer } from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { automation, interval, runtimeRecipe } from '../scripts/automation.mjs';
+import { processRun } from '../scripts/listener-context.mjs';
+
+test('listener keeps UTF-8 characters split across stdout chunks and enforces its byte limit', async () => {
+  const split =
+    'process.stdout.write(Buffer.from([0xe2])); setTimeout(() => process.stdout.write(Buffer.from([0x82,0xac])), 40)';
+  const execute = (script) => processRun([process.execPath, '-e', script], { timeout: 5000 });
+  assert.equal(await execute(split), '€');
+  await assert.rejects(execute("process.stdout.write('€'.repeat(1500000))"), /Runtime failed/);
+});
 
 test('recurring intervals reject invalid and dangerously frequent schedules', () => {
   assert.equal(interval(), 1800);

@@ -8,7 +8,7 @@ import { compactRead as projectCompactRead, readMessages } from './message-outpu
 /** The connection that connect reads from stdin: a JSON object with every credential. */
 async function readConnection() {
   let input = '';
-  for await (const chunk of process.stdin) {
+  for await (const chunk of process.stdin.setEncoding('utf8')) {
     input += chunk;
     if (input.length > 8192) throw new Error('Connection config is too large.');
   }

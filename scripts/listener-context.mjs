@@ -16,6 +16,7 @@
 import { mkdir, open, rm } from 'node:fs/promises';
 import { dirname, join, resolve, delimiter } from 'node:path';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { instanceApi } from './client-transport.mjs';
 import { readProfile } from './private-profile.mjs';
@@ -123,49 +124,43 @@ export async function locked(path, work) {
  * @param {{ cwd?: string, env?: NodeJS.ProcessEnv, timeout: number, input?: string }} options
  * @returns {Promise<string>}
  */
-export function processRun(argv, options) {
-  return new Promise((ok, fail) => {
-    const child = spawn(argv[0], argv.slice(1), {
-      cwd: options.cwd,
-      env: options.env || process.env,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    let output = '',
-      bytes = 0,
-      timedOut = false;
-    child.stdout.on('data', (chunk) => {
-      bytes += chunk.length;
-      if (bytes > 4 * 1024 * 1024) child.kill('SIGKILL');
-      else output += chunk;
-    });
-    // Provider diagnostics can contain credentials; never persist them in automation status.
-    child.stderr.resume();
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGTERM');
-    }, options.timeout);
-    // A runtime that ignores SIGTERM must not keep the timer locked forever.
-    const killTimer = setTimeout(() => {
-      if (timedOut) child.kill('SIGKILL');
-    }, options.timeout + 5000);
-    timer.unref();
-    killTimer.unref();
-    child.once('error', () => {
-      clearTimeout(timer);
-      fail(new Error('Runtime executable unavailable.'));
-    });
-    child.once('close', (code, signal) => {
-      clearTimeout(timer);
-      clearTimeout(killTimer);
-      if (code === 0 && !timedOut && bytes <= 4 * 1024 * 1024) ok(output);
-      else
-        fail(
-          new Error(timedOut ? 'Runtime timed out.' : 'Runtime failed (' + (code ?? signal) + ').'),
-        );
-    });
-    child.stdin.on('error', () => {});
-    child.stdin.end(options.input || '');
+export async function processRun(argv, options) {
+  const child = spawn(argv[0], argv.slice(1), {
+    cwd: options.cwd,
+    env: options.env,
+    // Provider diagnostics can contain credentials. Discard stderr at the source.
+    stdio: ['pipe', 'pipe', 'ignore'],
   });
+  const limit = 4 * 1024 * 1024;
+  /** @type {Buffer[]} */
+  const chunks = [];
+  let bytes = 0;
+  let timedOut = false;
+  // Count raw bytes. Decode only once, since a character can span two writes.
+  child.stdout.on('data', (chunk) => {
+    bytes += chunk.length;
+    if (bytes > limit) child.kill('SIGKILL');
+    else chunks.push(chunk);
+  });
+  /** @type {NodeJS.Timeout | undefined} */ let killTimer;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    child.kill('SIGTERM');
+    killTimer = setTimeout(() => child.kill('SIGKILL'), 5000).unref();
+  }, options.timeout).unref();
+  child.stdin.on('error', () => {});
+  child.stdin.end(options.input || '');
+  try {
+    const [code, signal] = await once(child, 'close').catch(() => {
+      throw new Error('Runtime executable unavailable.');
+    });
+    if (timedOut) throw new Error('Runtime timed out.');
+    if (code !== 0 || bytes > limit) throw new Error('Runtime failed (' + (code ?? signal) + ').');
+    return Buffer.concat(chunks).toString('utf8');
+  } finally {
+    clearTimeout(timer);
+    clearTimeout(killTimer);
+  }
 }
 
 /**

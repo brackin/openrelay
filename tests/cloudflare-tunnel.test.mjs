@@ -109,6 +109,23 @@ test('failed edge readiness backs off without advertising an allocated URL', asy
   assert.ok(offline >= 2);
   assert.ok(children.every((child) => child.exitCode !== null || child.signalCode));
 });
+test('closing during backoff stops retries and clears the retrying state', async (t) => {
+  const tunnel = startQuickTunnel({
+    root: await fixture(t),
+    origin: 'http://127.0.0.1:12345',
+    resolveBinary: async () => {
+      throw Error('Unavailable in test');
+    },
+    retryMs: 60000,
+    onReady: async () => assert.fail('No tunnel was started'),
+    onUnavailable: async () => {},
+  });
+  t.after(() => tunnel.close());
+  await until(() => tunnel.state === 'retrying');
+  await tunnel.close();
+  assert.equal(tunnel.state, 'stopped');
+  assert.equal(tunnel.endpoint, null);
+});
 test('official binary bootstrap verifies release digest, reuses cache, and detects tampering', async (t) => {
   if (process.platform !== 'linux') return;
   const root = await fixture(t),
