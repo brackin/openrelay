@@ -1,56 +1,29 @@
 // Wake webhook compatibility: native wake target validation and the legacy status envelope.
+import type { z } from 'zod/v4';
+import type { WakeWebhookStatus as WebhookSchema } from './status-schemas';
+import { WEBHOOK_STATES } from '../scripts/client-routes.mjs';
 import { literal } from './db';
-import { wakeTarget, type WakeProvider, type WakeTarget } from '../server/wake-target.mjs';
+import { wakeTarget, type WakeTarget } from '../server/wake-target.mjs';
 
-const states = [
-  'ready',
-  'queued',
-  'sending',
-  'retrying',
-  'accepted',
-  'idle',
-  'failed',
-  'invalid',
-  'unsupported',
-  'disabled',
-] as const;
-const knownState = literal(...states);
-type State = (typeof states)[number] | 'unknown';
-export interface WakeWebhookStatus {
-  provider: WakeProvider;
-  state: State;
-  attempts: number;
-  last_attempt_at: string | null;
-  last_accepted_at: string | null;
-  next_attempt_at: string | null;
-  last_http_status: number | null;
-}
-const empty = (state: State): WakeWebhookStatus => ({
-  provider: 'grokbot',
-  state,
-  attempts: 0,
-  last_attempt_at: null,
-  last_accepted_at: null,
-  next_attempt_at: null,
-  last_http_status: null,
-});
-
-const providerOf = (value: unknown): WakeProvider => (value === 'claude' ? 'claude' : 'grokbot');
+const timestamp = (value: unknown) => (typeof value === 'string' ? value : null);
+const knownState = literal(...WEBHOOK_STATES);
+export type WakeWebhookStatus = z.infer<typeof WebhookSchema>;
 
 // Installed clients read this webhook envelope. Translate native observations
 // only; the native queue remains the sole store and dispatcher.
 export function nativeWebhookStatus(value: Record<string, unknown>): WakeWebhookStatus | null {
   // The native wake service reports both flags as booleans.
-  if (value.load_error === true) return empty('unknown');
-  if (value.configured !== true) return null;
+  // A failed configuration read has no trustworthy state or delivery evidence.
+  if (value.load_error === true) value = {};
+  else if (value.configured !== true) return null;
   const state = value.state === 'rate_limited' ? 'retrying' : value.state;
   return {
-    provider: providerOf(value.provider),
+    provider: value.provider === 'claude' ? 'claude' : 'grokbot',
     state: knownState(state) ? state : 'unknown',
     attempts: typeof value.attempts === 'number' ? value.attempts : 0,
-    last_attempt_at: typeof value.last_attempt_at === 'string' ? value.last_attempt_at : null,
-    last_accepted_at: typeof value.last_accepted_at === 'string' ? value.last_accepted_at : null,
-    next_attempt_at: typeof value.next_attempt_at === 'string' ? value.next_attempt_at : null,
+    last_attempt_at: timestamp(value.last_attempt_at),
+    last_accepted_at: timestamp(value.last_accepted_at),
+    next_attempt_at: timestamp(value.next_attempt_at),
     last_http_status: typeof value.last_http_status === 'number' ? value.last_http_status : null,
   };
 }

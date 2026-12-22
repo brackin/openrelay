@@ -124,20 +124,14 @@ export class McpEventDelivery extends Outbox {
    * @param {string} principal @param {number} [through] @returns {Pending}
    */
   pending(principal, through = Number.MAX_SAFE_INTEGER) {
-    const count = /** @type {{ n: number }} */ (
-      this.db
-        .prepare(
-          'SELECT COUNT(*) AS n FROM deliveries WHERE recipient_id=? AND acked_at IS NULL AND wake_requested=1 AND message_seq<=?',
-        )
-        .get(principal, through)
-    );
+    const count = this.pendingWake(principal, 'count', through);
     const latest = /** @type {Pending['latest']} */ (
       this.db
         .prepare(`SELECT m.id,m.seq,m.created_at FROM deliveries d JOIN messages m ON m.seq=d.message_seq
       WHERE d.recipient_id=? AND d.acked_at IS NULL AND d.wake_requested=1 AND d.message_seq<=? ORDER BY d.message_seq DESC LIMIT 1`)
         .get(principal, through)
     );
-    return { count: count.n, latest };
+    return { count, latest };
   }
   /** @param {number} stamp */
   beforeTick(stamp) {

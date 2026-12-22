@@ -8,17 +8,17 @@ export const units = (min: number, max: number) =>
     .string()
     .refine((value) => value.length >= min && value.length <= max)
     .meta({ minLength: min, maxLength: max });
-/** A nonempty string of at most `max` characters, trimmed (the limit counts the untrimmed text). */
-export const text = (field: string, max = 120) =>
+/** Validate the untrimmed input. Task retries hash exactly what the caller sent. */
+export const words = (field: string, max: number) =>
   refuse(
-    units(1, max)
-      .refine((value) => !!value.trim())
-      .transform((value) => value.trim()),
+    units(1, max).refine((value) => !!value.trim()),
     {
       code: 'invalid_field',
       message: `${field} must be a nonempty string of at most ${max} characters.`,
     },
   );
+export const text = (field: string, max = 120) =>
+  words(field, max).transform((value) => value.trim());
 /** 1–32 principal IDs, without duplicates and sorted. */
 export const principalIds = (field: string) =>
   refuse(
@@ -116,6 +116,7 @@ export const compact = flag('compact must be supplied once as 0 or 1.', false, t
 
 // MCP tool arguments. Each operation validates the request a tool makes, so these describe its inputs.
 export const identifier = z.string().min(1).max(80);
+export const toolMembers = z.array(identifier).min(1).max(32);
 // Models often pass a cursor as a number; a nonnegative safe integer is taken as its decimal string.
 const decimal = (value: unknown) =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : value;

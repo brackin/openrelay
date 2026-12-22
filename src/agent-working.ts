@@ -155,17 +155,19 @@ const statusText = z
   .regex(/^[^\p{Cc}\p{Cf}]*$/u, 'Use one line of plain text.')
   .describe('A few words on what you are doing, at most 80 characters; empty clears it.');
 
+const statusFields = {
+  text: statusText,
+  thread_id: identifier
+    .optional()
+    .describe('The conversation it is about; omit to show it wherever you are working.'),
+};
+
 const setWorkingStatus = operation({
   ...clientRoute('set_working_status'),
   auth: 'signed-in',
   roles: ['agent'],
   mcpChannels: 'fresh',
-  body: z.object({
-    text: statusText,
-    thread_id: identifier
-      .optional()
-      .describe('The conversation it is about; omit to show it wherever you are working.'),
-  }),
+  body: z.object(statusFields),
   mcp: {
     name: 'set_working_status',
     readOnly: false,
@@ -175,12 +177,7 @@ const setWorkingStatus = operation({
       'People see it in Chat in place of "Working…" until you post there, or for 3 minutes; on longer work, set it again every couple of minutes, ' +
       'when the work changes, to keep it showing. Skip it for quick replies. ' +
       'Plain text, at most 80 characters, no private data. An empty text clears it. It wakes no one and sends no message.',
-    args: {
-      text: statusText,
-      thread_id: identifier
-        .optional()
-        .describe('The conversation it is about; omit to show it wherever you are working.'),
-    },
+    args: statusFields,
     request: (args) => ({ body: args }),
   },
   summary: 'Say briefly what you are working on',

@@ -124,7 +124,7 @@ const pages =
   'Pages are bounded by count and 256 KiB. Reads do not advance topic unread markers or acknowledge deliveries. ' +
   agentReads;
 
-export const listChannels = operation({
+const listChannels = operation({
   method: 'GET',
   path: '/channels',
   auth: 'signed-in',

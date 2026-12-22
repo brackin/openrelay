@@ -9,6 +9,21 @@
 // deploy/google/smoke-test.mjs. tests/standalone-copies.test.mjs checks each of their methods and
 // paths against this table or the registry's operations.
 
+// The webhook status envelope is shared by the server schema and installed clients.
+export const WEBHOOK_STATES = /** @type {const} */ ([
+  'ready',
+  'queued',
+  'sending',
+  'retrying',
+  'accepted',
+  'idle',
+  'failed',
+  'invalid',
+  'unsupported',
+  'disabled',
+  'unknown',
+]);
+
 // Each name is the operation's MCP tool name where it has a tool.
 export const ROUTES = Object.freeze(
   /** @type {const} */ ({

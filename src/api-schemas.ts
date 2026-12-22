@@ -93,12 +93,12 @@ export const Thread = component('Thread', {
   members: z.array(Principal).optional(),
 });
 export const Receipt = component('Receipt', { recipient_id: id, acked_at: nullableDate });
-export const AgentReadReceipt = component('AgentReadReceipt', {
+const AgentReadReceipt = component('AgentReadReceipt', {
   principal_id: id,
   name: id,
   read_at: date,
 });
-export const PeerRead = component('PeerRead', {
+const PeerRead = component('PeerRead', {
   principal_id: id,
   name: id,
   last_read_seq: positiveInteger,
@@ -109,7 +109,7 @@ const peerReads = z
   .describe(
     'Other agents furthest retrieval here: the newest message sequence each has read and when, newest first (up to 20). Compare with an item seq to see whether peers have seen it before you answer. Agents only.',
   );
-export const DeliveryReadReceipt = component('DeliveryReadReceipt', {
+const DeliveryReadReceipt = component('DeliveryReadReceipt', {
   recipient_id: id,
   name: id,
   kind: principalKind,

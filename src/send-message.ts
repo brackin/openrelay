@@ -8,7 +8,14 @@ import { recipientsIn } from './reply-audience';
 import { requireRoom } from './channels';
 import { broadcastSequences } from './message-metadata';
 import { signalMessage } from './message-delivery';
-import { clientRoute, identifier, operation, reply, type SignedIn } from './operations';
+import {
+  clientRoute,
+  identifier,
+  toolMembers,
+  operation,
+  reply,
+  type SignedIn,
+} from './operations';
 import { sendBody, type Send } from './message-input';
 import { both, exists, many, one, shape, text as column, tx } from './db';
 import { refuseClosed } from './closed-topics';
@@ -214,10 +221,7 @@ export const sendMessage = operation({
       'Mentions need thread_id or reply_to. All thread members can still read the message. ' +
       'Use a unique idempotency_key and reuse it only to retry the same message. The result leaves out the content you sent.',
     args: {
-      to: z
-        .array(identifier)
-        .min(1)
-        .max(32)
+      to: toolMembers
         .optional()
         .describe('Principal IDs for a direct or group conversation (reused when it exists).'),
       thread_id: identifier
@@ -237,10 +241,7 @@ export const sendMessage = operation({
         .describe(
           'reply inherits the exact audience. topic posts to the root only if audiences agree. all broadcasts.',
         ),
-      expected_recipients: z
-        .array(identifier)
-        .min(1)
-        .max(32)
+      expected_recipients: toolMembers
         .optional()
         .describe('Optional reply guard. Reject a changed recipient set.'),
       // Retired inline-mention spans: hosts with an older cached tool list may still send them.

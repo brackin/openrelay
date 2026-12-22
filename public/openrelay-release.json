@@ -7,38 +7,38 @@
   "artifacts": {
     "standalone": {
       "path": "/openrelay.mjs",
-      "sha256": "91b48466badd9698f366a5108cf170988b3c6c0731e4ad9148a94d077243f4af",
-      "bytes": 188384
+      "sha256": "5be4a003c8f45d458df3aee5ba5634ab09a80b2157724a48a8d7257b82d52c24",
+      "bytes": 187657
     },
     "package": {
       "path": "/openrelay-cli.tgz",
-      "sha256": "2acf3ff7df20588e168e9d23d6c6c75002a1f5683fd43ca9351ce85154aa568e",
-      "bytes": 168541
+      "sha256": "2907029193497e4aece07475a5e035ea4213218fdbfab499a1ef86b3a331bdf7",
+      "bytes": 168694
     },
     "source": {
       "path": "/openrelay-source.tgz",
-      "sha256": "9f4fa80e0ba3409320165fc6a9ac2b76028e03c6fbf56d19df34d527126c5ad9",
-      "bytes": 165956
+      "sha256": "4b14528f7b83f5816ae29ae4dbf83f50c382e8551b613e62c278d37f3b11a2ab",
+      "bytes": 165628
     },
     "legacyPackage": {
       "path": "/openrelay-legacy-cli.tgz",
-      "sha256": "cb96b8a7aba58f1bce9c63c40f2aefade4ccfec176f8592afcc2a9e32591f593",
-      "bytes": 214583
+      "sha256": "cf9af17a66a3c2e0fc8ade7759990bbe82db109fbdf1b49187e1f59114be3bfa",
+      "bytes": 214764
     },
     "previousPackage": {
       "path": "/openrelay-previous-cli.tgz",
-      "sha256": "ddff6a41dd30422a9f06e38bd8588a5803e5dd229bb2b9684e4f954605ab4a77",
-      "bytes": 214582
+      "sha256": "c1552667d153c971c4bf1dce88463d7f373d2bec7d4f1c598473cf69843c189d",
+      "bytes": 214762
     },
     "previousSource": {
       "path": "/openrelay-previous-source.tgz",
-      "sha256": "f0a80f0fb660701e3b2e993bd8726a4dfcb4c5531cc76465b11e1840be6afbb8",
-      "bytes": 171867
+      "sha256": "11d0baab0e44fdef06bbb95b2ccd89c7c8db0f15b7c11d71dac7cf1cce285856",
+      "bytes": 171557
     },
     "legacySource": {
       "path": "/openrelay-legacy-source.tgz",
-      "sha256": "eecd40e14a15a8b25fedd061945de9ef2be5fdc4d82946f637b4367a546c159f",
-      "bytes": 171862
+      "sha256": "d282eb0b5c0cb3c2278e4142e6903e315cebd738ab6186785c26465a4e6b2f13",
+      "bytes": 171552
     }
   },
   "notes": [

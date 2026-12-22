@@ -4,6 +4,7 @@ import { route } from './client-routes.mjs';
 import { directory } from './cli-session.mjs';
 import {
   safeCount,
+  requireArgs,
   messageInput,
   recordId,
   readOptions,
@@ -54,9 +55,13 @@ function requireReplyId(command, id) {
     );
   if (!recordId(id)) throw new Error('Provide a valid message ID.');
 }
+async function resolveAttention(session, all, mentions) {
+  if (all) return { notify: 'all' };
+  return mentions.length ? { mentions: await recipients(session, mentions) } : null;
+}
 /** team-send, reply and topic-reply: one text source, recipient options and a retry key. */
-async function textSendInput(session) {
-  const { command, args } = session;
+async function sendText(session) {
+  const { command, args, request } = session;
   const team = command === 'team-send';
   if (!team) requireReplyId(command, args[0]);
   const usage = `Use ${command}${team ? '' : ' MESSAGE_ID'} TEXT or --file FILE (- for stdin), with optional --mention ID|@NAME or --all. Use -- before literal option-looking text.`;
@@ -67,31 +72,29 @@ async function textSendInput(session) {
     usage,
   );
 
-  if (all) return { content, key, attention: { notify: 'all' } };
-  return {
-    content,
-    key,
-    attention: mentions.length ? { mentions: await recipients(session, mentions) } : null,
-  };
-}
-/** @param {Session} session @param {boolean} topic */
-const reply = (session, topic) => async () => {
-  const { args, request } = session;
-  const input = await textSendInput(session);
+  const attention = await resolveAttention(session, all, mentions);
+  if (team)
+    return sendMessage(
+      session,
+      { thread_id: 'thr_team', type: 'text', content, ...attention },
+      key,
+    );
+
+  const topic = command === 'topic-reply';
   const message = (await request(route('read_message', args[0]))).message;
-  const selected = input.attention ?? { notify: topic ? 'topic' : 'reply' };
+  const selected = attention ?? { notify: topic ? 'topic' : 'reply' };
   return sendMessage(
     session,
     {
       thread_id: message.thread_id,
-      reply_to: topic && input.attention ? message.topic_root_id || message.id : message.id,
+      reply_to: topic && attention ? message.topic_root_id || message.id : message.id,
       type: 'text',
-      content: input.content,
+      content,
       ...selected,
     },
-    input.key,
+    key,
   );
-};
+}
 /**
  * edit MESSAGE_ID TEXT, or --file FILE (- for stdin): replaces the text of a message this agent
  * sent. Several words join with spaces, as reply joins them.
@@ -105,11 +108,11 @@ async function editMessage(session) {
   return request(route('edit_message', args[0]), { body: { content } });
 }
 /** @param {Session} session @param {boolean} following */
-const follow = (session, following) => () => {
+function follow(session, following) {
   const { args, request } = session;
   if (args.length !== 1) throw new Error('Use follow TOPIC_ID or unfollow TOPIC_ID.');
   return request(route('follow_topic', args[0]), { body: { following } });
-};
+}
 /** working TEXT [--thread ID], or working --clear: what this agent says it is doing, for Chat. */
 function workingStatus(session) {
   const { command, args, request } = session;
@@ -160,7 +163,7 @@ function clearOwnerQuestion(session) {
   return request(route('clear_owner_question', args[0]));
 }
 /** @param {Session} session @param {'json' | 'text'} type */
-const sendFile = (session, type) => async () => {
+async function sendFile(session, type) {
   const { args, command } = session;
   if (args.length !== 2) throw new Error(`Use ${command} THREAD_ID FILE (use - for stdin).`);
   return sendMessage(session, {
@@ -168,9 +171,9 @@ const sendFile = (session, type) => async () => {
     type,
     content: await fileContent(type, args[1]),
   });
-};
+}
 /** @param {Session} session @param {boolean} remove */
-const react = (session, remove) => () => {
+function react(session, remove) {
   const { args, request } = session;
   if (args.length !== 2 || !recordId(args[0]) || !args[1] || args[1].length > 64)
     throw new Error(
@@ -179,7 +182,7 @@ const react = (session, remove) => () => {
   return request(route(remove ? 'remove_reaction' : 'add_reaction', args[0]), {
     body: { emoji: args[1] },
   });
-};
+}
 const reactions = async ({ args, request }) => {
   if (args.length !== 1 || !recordId(args[0])) throw new Error('Use reactions MESSAGE_ID.');
   return request(route('get_message_reactions', args[0]));
@@ -191,6 +194,7 @@ const reactions = async ({ args, request }) => {
  */
 function plainWords(session, shape) {
   const { args, command } = session;
+  requireArgs(args, 2);
   const option = args.find(looksLikeOption);
   if (option !== undefined)
     throw new Error(
@@ -200,131 +204,101 @@ function plainWords(session, shape) {
   return args.slice(1).join(' ');
 }
 
-/** @param {Session} session @returns {Record<string,import('./cli-session.mjs').Command>} */
-function sendCommands(session) {
-  const { args } = session;
-  /** @param {'text'|'json'} type */
-  const threadSend = (type) => ({
-    minimum: 2,
-    run: async () => {
-      const value = plainWords(session, type === 'json' ? 'THREAD_ID JSON' : 'THREAD_ID TEXT');
-      return sendMessage(session, {
-        thread_id: args[0],
-        type,
-        content: type === 'json' ? JSON.parse(value) : value,
-      });
-    },
-  });
-  return {
-    'team-send': {
-      run: async () => {
-        const input = await textSendInput(session);
-        return sendMessage(
-          session,
-          {
-            thread_id: 'thr_team',
-            type: 'text',
-            content: input.content,
-            ...input.attention,
-          },
-          input.key,
-        );
-      },
-    },
-    reply: { run: reply(session, false) },
-    'topic-reply': { run: reply(session, true) },
-    edit: { run: () => editMessage(session) },
-    edit_message: { run: () => editMessage(session) },
-    'send-file': { run: sendFile(session, 'text') },
-    'json-file': { run: sendFile(session, 'json') },
-    send: threadSend('text'),
-    json: threadSend('json'),
-    direct: {
-      minimum: 2,
-      run: async () => {
-        const content = plainWords(session, 'ID|@NAME TEXT');
-        return sendMessage(session, {
-          to: await recipients(session, [args[0]]),
-          type: 'text',
-          content,
-        });
-      },
-    },
-  };
-}
-/** @param {Session} session @returns {Record<string,import('./cli-session.mjs').Command>} */
-function receiptCommands(session) {
+/** @param {Session} session */
+async function changeGroup(session) {
   const { args, request } = session;
-  return {
-    receipts: {
-      run: async () => {
-        if (args.length !== 1 || !recordId(args[0])) throw new Error('Use receipts MESSAGE_ID.');
-        return request(route('get_message_receipts', args[0]));
-      },
-    },
-    react: { run: react(session, false) },
-    add_reaction: { run: react(session, false) },
-    unreact: { run: react(session, true) },
-    remove_reaction: { run: react(session, true) },
-    reactions: { run: () => reactions(session) },
-    get_message_reactions: { run: () => reactions(session) },
-    ack: {
-      run: async () => {
-        if (
-          !args.length ||
-          args.length > 50 ||
-          args.some((id) => !recordId(id) || /^\d+$/.test(id))
-        )
-          throw new Error(
-            'Use ack MESSAGE_ID [MESSAGE_ID…] (up to 50 msg_… IDs), not inbox cursors or sequences.',
-          );
-        // One message keeps the original route; several go in one request.
-        const receipt = await (args.length === 1
-          ? request(route('ack_message', args[0]))
-          : request(route('acknowledge_message'), { body: { message_ids: args } }));
-        // A receipt is one line whether or not it is piped, as send receipts are.
-        session.compactOutput = true;
-        return receipt;
-      },
-    },
-  };
+  requireArgs(args, 2);
+  const members = await recipients(session, args.slice(1));
+  return session.command === 'group'
+    ? request(route('create_thread'), { body: { title: args[0], members } })
+    : request(route('add_participants', args[0]), { body: { members } });
+}
+/** @param {Session} session */
+function threadSend(session) {
+  const { args } = session;
+  const json = session.command === 'json';
+  const value = plainWords(session, json ? 'THREAD_ID JSON' : 'THREAD_ID TEXT');
+  return sendMessage(session, {
+    thread_id: args[0],
+    type: json ? 'json' : 'text',
+    content: json ? JSON.parse(value) : value,
+  });
+}
+
+/** @param {Session} session */
+async function acknowledge(session) {
+  const { args, request } = session;
+  if (!args.length || args.length > 50 || args.some((id) => !recordId(id) || /^\d+$/.test(id)))
+    throw new Error(
+      'Use ack MESSAGE_ID [MESSAGE_ID…] (up to 50 msg_… IDs), not inbox cursors or sequences.',
+    );
+  // One message keeps the original route; several go in one request.
+  const receipt = await (args.length === 1
+    ? request(route('ack_message', args[0]))
+    : request(route('acknowledge_message'), { body: { message_ids: args } }));
+  // A receipt is one line whether or not it is piped, as send receipts are.
+  session.compactOutput = true;
+  return receipt;
 }
 
 /** @param {Session} session @returns {Record<string,import('./cli-session.mjs').Command>} */
 export function messageCommands(session) {
   const { args, request } = session;
+
+  const groupMembers = () => changeGroup(session);
+  const send = () => threadSend(session);
+  const text = () => sendText(session);
+  const edit = () => editMessage(session);
+  const working = () => workingStatus(session);
+  const ask = () => askOwner(session);
+  const addReaction = () => react(session, false);
+  const removeReaction = () => react(session, true);
+  const listReactions = () => reactions(session);
+
   return {
-    group: {
-      minimum: 2,
-      run: async () =>
-        request(route('create_thread'), {
-          body: { title: args[0], members: await recipients(session, args.slice(1)) },
-        }),
+    group: groupMembers,
+    add: groupMembers,
+    working,
+    set_working_status: working,
+    'ask-owner': ask,
+    ask_owner: ask,
+    clear_owner_question: () => clearOwnerQuestion(session),
+    follow: () => follow(session, true),
+    unfollow: () => follow(session, false),
+    'topic-read'() {
+      if (args.length !== 2 || !safeCount(args[1]))
+        throw new Error('Use topic-read TOPIC_ID LAST_READ_SEQUENCE.');
+      return request(route('mark_topic_read', args[0]), {
+        body: { through_seq: Number(args[1]) },
+      });
     },
-    add: {
-      minimum: 2,
-      run: async () =>
-        request(route('add_participants', args[0]), {
-          body: { members: await recipients(session, args.slice(1)) },
-        }),
+    'team-send': text,
+    reply: text,
+    'topic-reply': text,
+    edit,
+    edit_message: edit,
+    'send-file': () => sendFile(session, 'text'),
+    'json-file': () => sendFile(session, 'json'),
+    send,
+    json: send,
+    async direct() {
+      const content = plainWords(session, 'ID|@NAME TEXT');
+      return sendMessage(session, {
+        to: await recipients(session, [args[0]]),
+        type: 'text',
+        content,
+      });
     },
-    working: { run: () => workingStatus(session) },
-    set_working_status: { run: () => workingStatus(session) },
-    'ask-owner': { run: () => askOwner(session) },
-    ask_owner: { run: () => askOwner(session) },
-    clear_owner_question: { run: () => clearOwnerQuestion(session) },
-    follow: { run: follow(session, true) },
-    unfollow: { run: follow(session, false) },
-    'topic-read': {
-      run: async () => {
-        if (args.length !== 2 || !safeCount(args[1]))
-          throw new Error('Use topic-read TOPIC_ID LAST_READ_SEQUENCE.');
-        return request(route('mark_topic_read', args[0]), {
-          body: { through_seq: Number(args[1]) },
-        });
-      },
+    receipts() {
+      if (args.length !== 1 || !recordId(args[0])) throw new Error('Use receipts MESSAGE_ID.');
+      return request(route('get_message_receipts', args[0]));
     },
-    ...sendCommands(session),
-    ...receiptCommands(session),
+    react: addReaction,
+    add_reaction: addReaction,
+    unreact: removeReaction,
+    remove_reaction: removeReaction,
+    reactions: listReactions,
+    get_message_reactions: listReactions,
+    ack: () => acknowledge(session),
   };
 }

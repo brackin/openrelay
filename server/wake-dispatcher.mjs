@@ -11,7 +11,7 @@ import { COALESCE_MS, LEASE_MS, MAX_ATTEMPTS, Outbox, WINDOW_MS, activeStates } 
  * @typedef {import('./outbox.mjs').QueueRow} QueueRow
  * @typedef {import('./outbox.mjs').Claim & { eventId: string }} WakeClaim
  * @typedef {{ start: number, attempts: number }} Window
- * @typedef {{ agent: { active: number }, target: { provider: string } | undefined, queued: QueueRow | undefined, pending: { n: number } }} WakeFacts
+ * @typedef {{ agent: { active: number }, target: { provider: string } | undefined, queued: QueueRow | undefined, pending: number }} WakeFacts
  */
 
 const STALLED_MS = 5 * 60000;
@@ -64,7 +64,7 @@ const transport = {
 function wakeState({ agent, target, pending, queued }) {
   if (!agent.active) return 'disabled';
   if (!target) return 'waiting_for_connection';
-  if (!pending.n) return 'idle';
+  if (!pending) return 'idle';
   return queued?.state ?? 'ready';
 }
 // The queue row's attempt history, or empty values before the first wake.
@@ -77,7 +77,7 @@ const attemptHistory = (queued) => ({
 });
 /** @param {WakeFacts} facts */
 const nextAttempt = ({ target, pending, queued }) =>
-  target && pending.n && queued?.next_attempt_at != null ? iso(queued.next_attempt_at) : null;
+  target && pending && queued?.next_attempt_at != null ? iso(queued.next_attempt_at) : null;
 // Only a mailbox-change signal is sent; message bodies and private context stay here. A Claude
 // routine receives fixed text, which it sees as untrusted context beside its saved prompt.
 export const CLAUDE_FIRE_TEXT =
@@ -101,7 +101,7 @@ export class NativeWakeDispatcher extends Outbox {
       state,
       stalled: this.stalled(facts.queued, state),
       manual_retry_available: this.manualRetry(facts, state),
-      pending_wake_count: pending.n,
+      pending_wake_count: pending,
       ...attemptHistory(facts.queued),
       next_attempt_at: nextAttempt(facts),
       cooldown_seconds: limits(target?.provider).cooldownMs / 1000,
@@ -115,10 +115,7 @@ export class NativeWakeDispatcher extends Outbox {
    * @param {string} principal @returns {WakeFacts}
    */
   wakeFacts(principal) {
-    const agent = /** @type {WakeFacts['agent'] | undefined} */ (
-      this.db.prepare("SELECT active FROM principals WHERE id=? AND kind='agent'").get(principal)
-    );
-    if (!agent) throw new Error('Agent not found.');
+    const agent = this.requireAgent(principal);
     const target = /** @type {WakeFacts['target']} */ (
       this.db
         .prepare('SELECT provider FROM native_wake_targets WHERE principal_id=?')
@@ -127,13 +124,7 @@ export class NativeWakeDispatcher extends Outbox {
     const queued = /** @type {QueueRow | undefined} */ (
       this.db.prepare('SELECT * FROM native_wake_queue WHERE principal_id=?').get(principal)
     );
-    const pending = /** @type {WakeFacts['pending']} */ (
-      this.db
-        .prepare(
-          'SELECT COUNT(*) AS n FROM deliveries WHERE recipient_id=? AND acked_at IS NULL AND wake_requested=1',
-        )
-        .get(principal)
-    );
+    const pending = this.pendingWake(principal, 'count');
     return { agent, target, queued, pending };
   }
   /**
@@ -155,17 +146,14 @@ export class NativeWakeDispatcher extends Outbox {
     return (
       !!target &&
       !!agent.active &&
-      pending.n > 0 &&
+      pending > 0 &&
       !activeStates.includes(state) &&
       !(queued?.lease_id && queued.lease_until > this.clock())
     );
   }
   /** @param {string} principal @param {unknown} value A target, or null to disconnect. */
   async configure(principal, value) {
-    const agent = this.db
-      .prepare("SELECT active FROM principals WHERE id=? AND kind='agent'")
-      .get(principal);
-    if (!agent) throw new Error('Agent not found.');
+    const agent = this.requireAgent(principal);
     if (value !== null && !agent.active) throw new Error('Choose an enabled agent.');
     const target = value === null ? null : validateNativeWakeTarget(value),
       stamp = this.clock();
@@ -310,34 +298,24 @@ export class NativeWakeDispatcher extends Outbox {
    * @returns {number | null}
    */
   pendingBatchSeq(record, principal, stamp) {
-    const pending = /** @type {{ seq: number | null }} */ (
-      this.db
-        .prepare(`SELECT MAX(message_seq) AS seq FROM deliveries
-      WHERE recipient_id=? AND acked_at IS NULL AND wake_requested=1`)
-        .get(principal)
-    );
-    if (pending.seq == null || pending.seq <= record.accepted_seq) {
+    const pending = this.pendingWake(principal, 'latest');
+    if (!pending || pending <= record.accepted_seq) {
       this.stop(record, 'idle', stamp);
       return null;
     }
-    if (record.batch_seq == null) return pending.seq;
+    if (record.batch_seq == null) return pending;
     const batch =
-      pending.seq <= record.batch_seq
+      pending <= record.batch_seq
         ? pending
-        : /** @type {{ seq: number | null }} */ (
-            this.db
-              .prepare(`SELECT MAX(message_seq) AS seq FROM deliveries
-      WHERE recipient_id=? AND acked_at IS NULL AND wake_requested=1 AND message_seq<=?`)
-              .get(principal, record.batch_seq)
-          );
-    if (batch.seq == null || batch.seq <= record.accepted_seq) {
+        : this.pendingWake(principal, 'latest', record.batch_seq);
+    if (!batch || batch <= record.accepted_seq) {
       this.retire(record, stamp);
       return null;
     }
     // Before the first attempt, or after a single explicit rate-limit rejection,
     // an ACK can safely narrow the batch. Preserve identity on uncertain retries.
     if (!record.attempts || (record.attempts === 1 && record.last_http_status === 429))
-      return batch.seq;
+      return batch;
     return record.batch_seq;
   }
   /**

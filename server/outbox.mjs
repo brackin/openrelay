@@ -51,6 +51,30 @@ export class Outbox {
     this.stopped = false;
     /** @type {Set<AbortController>} */ this.controllers = new Set();
   }
+  /** @param {string} principal */
+  requireAgent(principal) {
+    const agent = /** @type {{ active: number } | undefined} */ (
+      this.db.prepare("SELECT active FROM principals WHERE id=? AND kind='agent'").get(principal)
+    );
+    if (!agent) throw new Error('Agent not found.');
+    return agent;
+  }
+
+  /** Only unacknowledged deliveries that requested a wake, optionally through a claimed batch.
+   * @param {string} principal @param {'count' | 'latest'} metric @param {number} [through] */
+  pendingWake(principal, metric, through) {
+    const field = metric === 'count' ? 'COUNT(*)' : 'MAX(message_seq)';
+    const sql = `SELECT ${field} AS value FROM deliveries
+      WHERE recipient_id=? AND acked_at IS NULL AND wake_requested=1`;
+    const row =
+      through === undefined
+        ? this.db.prepare(sql).get(principal)
+        : this.db.prepare(sql + ' AND message_seq<=?').get(principal, through);
+    if (row?.value === null) return 0;
+    if (typeof row?.value !== 'number') throw new Error('Invalid pending delivery result.');
+    return row.value;
+  }
+
   start() {
     if (this.timer || this.stopped) return;
     const now = this.clock();

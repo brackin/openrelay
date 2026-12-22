@@ -7,7 +7,7 @@ import { operation, refuse, reply, type Operation, type SignedIn } from './opera
 import { agentPath, wakeAgent } from './native-wake';
 import { EventWakeStatus } from './status-schemas';
 
-export interface McpEventContext {
+interface McpEventContext {
   principalId: string;
   tokenId: string;
   origin: string;

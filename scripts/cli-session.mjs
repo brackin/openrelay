@@ -41,11 +41,7 @@ async function profileFor(command) {
   return profile;
 }
 
-/**
- * Reads support compact projection. Tasks parse their own options. Commands marked compact always
- * print compact JSON (and their errors as JSON), and `minimum` counts required arguments.
- * @typedef {{ run: () => Promise<unknown>, read?: true, task?: true, compact?: true, minimum?: number }} Command
- */
+/** @typedef {() => Promise<unknown>} Command */
 /** @typedef {Awaited<ReturnType<typeof openSession>>} Session */
 /** @param {string} command @param {string[]} args @param {string} entry */
 export async function openSession(command, args, entry) {

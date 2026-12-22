@@ -3,7 +3,7 @@ import { z } from 'zod/v4';
 import type { Principal } from './types';
 import { fail, id } from './security';
 import { ensureSharedChannels, requireRoom } from './channels';
-import { compactOutput } from './agent-output';
+import { queryReader } from './validation';
 import {
   clientRoute,
   identifier,
@@ -39,7 +39,7 @@ import {
   bodies,
   createBody,
   digest,
-  taskCompact,
+  taskQuery,
   taskKey,
   taskPath,
   taskRequest,
@@ -94,7 +94,7 @@ function draft(principal: Principal, input: z.output<typeof createBody>): Task {
 const createTask = operation({
   ...clientRoute('create_task'),
   auth: 'signed-in',
-  query: z.object({ compact: taskCompact }),
+  query: taskQuery,
   body: createBody,
   key: taskKey,
   fence: true,
@@ -183,7 +183,7 @@ function taskChange(action: Action, summary: string, description = ownership) {
     ...clientRoute(`${action}_task`),
     auth: 'signed-in',
     params: taskPath,
-    query: z.object({ compact: taskCompact }),
+    query: taskQuery,
     body: bodies[action],
     key: taskKey,
     fence: true,
@@ -269,9 +269,10 @@ export const taskOperations: Operation[] = [
   readRevision,
   ...Object.values(transitions),
 ];
+const readTaskQuery = queryReader(taskQuery);
 /** Any other task path: an invalid compact flag, an unknown path, then a missing task, before the method. */
 export function taskFallback({ env, url, path, p }: SignedIn): never {
-  compactOutput(url);
+  readTaskQuery(url.searchParams);
   for (const route of taskOperations) {
     const id = route.match(path)?.id;
     if (id === undefined) continue;

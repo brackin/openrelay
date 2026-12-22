@@ -38,6 +38,9 @@ const CONNECTION_STATE = `CASE WHEN p.active = 1 AND EXISTS (SELECT 1 FROM token
   WHEN EXISTS (SELECT 1 FROM pairings q WHERE q.principal_id = p.id AND q.status = 'invited'
     AND q.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now') AND q.created_by IN (SELECT id FROM principals WHERE kind = 'owner')) THEN 'invited'
   ELSE 'not_connected' END`;
+const RECENT_ACTIVITY = `(SELECT MAX(d.acked_at) FROM deliveries d WHERE d.recipient_id=p.id) AS last_ack_at,
+    (SELECT m.created_at FROM messages m WHERE m.sender_id=p.id ORDER BY m.seq DESC LIMIT 1) AS last_sent_at`;
+
 export async function receivingStatus(env: Env) {
   const results = many(
     env.DB,
@@ -55,28 +58,33 @@ export async function receivingStatus(env: Env) {
     }),
     `SELECT p.id, p.name, p.active, p.avatar, ${CONNECTION_STATE} AS connection_state, a.last_checked_at,
     (SELECT COUNT(*) FROM deliveries d WHERE d.recipient_id=p.id AND d.acked_at IS NULL) AS pending_count,
-    (SELECT MAX(d.acked_at) FROM deliveries d WHERE d.recipient_id=p.id) AS last_ack_at,
-    (SELECT m.created_at FROM messages m WHERE m.sender_id=p.id ORDER BY m.seq DESC LIMIT 1) AS last_sent_at,
+    ${RECENT_ACTIVITY},
     (SELECT d.message_seq FROM deliveries d WHERE d.recipient_id=p.id AND d.acked_at IS NULL ORDER BY d.message_seq LIMIT 1) AS oldest_pending_seq
     FROM principals p LEFT JOIN agent_receiving_activity a ON a.principal_id=p.id
     WHERE p.kind='agent' ORDER BY p.active DESC, p.created_at, p.id LIMIT 200`,
   );
-  const pending = many(
+  // Use the sequence already selected per agent. Several agents can share the same oldest message.
+  const oldest = results.flatMap(({ oldest_pending_seq }) =>
+    oldest_pending_seq === null ? [] : [oldest_pending_seq],
+  );
+  const messages = many(
     env.DB,
     shape({ seq: num, id: text, thread_id: text, topic_root_id: maybe(text), created_at: text }),
-    `SELECT m.seq, m.id, m.thread_id, m.topic_root_id, m.created_at FROM messages m
-    WHERE m.seq IN (SELECT MIN(d.message_seq) FROM deliveries d JOIN principals p ON p.id=d.recipient_id
-      WHERE p.kind='agent' AND d.acked_at IS NULL GROUP BY d.recipient_id)`,
+    `SELECT seq, id, thread_id, topic_root_id, created_at FROM messages
+    WHERE seq IN (SELECT value FROM json_each(?))`,
+    JSON.stringify(oldest),
   );
+  const pending = new Map(messages.map((message) => [message.seq, message]));
+  const unavailable = () => ({ supported: true, load_error: true, state: 'unavailable' });
   const items = await Promise.all(
     results.map(async ({ oldest_pending_seq, ...p }) => {
       // A failed observation cannot prove that a saved connection is absent.
-      const unavailable = () => ({ supported: true, load_error: true, state: 'unavailable' });
       const native = env.NATIVE_WAKE ? await env.NATIVE_WAKE.status(p.id).catch(unavailable) : null;
       const events = env.MCP_EVENTS ? await env.MCP_EVENTS.status(p.id).catch(unavailable) : null;
       return {
         ...p,
-        oldest_pending: pending.find((m) => m.seq === oldest_pending_seq) ?? null,
+        oldest_pending:
+          oldest_pending_seq === null ? null : (pending.get(oldest_pending_seq) ?? null),
         notification: notificationStatus(p.active),
         receiving_mode: null,
         fallback_interval_seconds: null,
@@ -102,8 +110,7 @@ export function agentPresence(env: Env) {
       last_reacted_at: maybe(text),
     }),
     `SELECT p.id, p.active, a.last_checked_at,
-    (SELECT m.created_at FROM messages m WHERE m.sender_id=p.id ORDER BY m.seq DESC LIMIT 1) AS last_sent_at,
-    (SELECT MAX(d.acked_at) FROM deliveries d WHERE d.recipient_id=p.id) AS last_ack_at,
+    ${RECENT_ACTIVITY},
     (SELECT MAX(r.created_at) FROM reaction_events r WHERE r.principal_id=p.id) AS last_reacted_at
     FROM principals p LEFT JOIN agent_receiving_activity a ON a.principal_id=p.id
     WHERE p.kind='agent' ORDER BY p.created_at, p.id LIMIT 200`,

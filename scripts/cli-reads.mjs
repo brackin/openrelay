@@ -2,7 +2,7 @@
 // Page options belong to the read that consumes them. Keep compact projection after validation.
 import { route } from './client-routes.mjs';
 import { emitReactionUpdates } from './reaction-cursor.mjs';
-import { bigCursor, readOptions, recordId, between, safeCount } from './cli-input.mjs';
+import { requireArgs, bigCursor, readOptions, recordId, between, safeCount } from './cli-input.mjs';
 import { pages, compactRead } from './cli-session.mjs';
 /** @typedef {import('./cli-session.mjs').Session} Session */
 /** @typedef {import('./client-routes.mjs').Target} Target */
@@ -211,40 +211,32 @@ export function readCommands(session) {
       compact: session.compactOutput,
     });
   return {
-    team: { read: true, run: async () => topic(route('list_team_topics'), args) },
-    topics: {
-      read: true,
-      run: async () => {
-        const thread =
-          args[0] && !args[0].startsWith('--') ? /** @type {string} */ (args.shift()) : 'thr_team';
-        return topic(route('list_topics', thread), args);
-      },
+    team: () => topic(route('list_team_topics'), args),
+    topics() {
+      const thread =
+        args[0] && !args[0].startsWith('--') ? /** @type {string} */ (args.shift()) : 'thr_team';
+      return topic(route('list_topics', thread), args);
     },
-    topic: {
-      read: true,
-      minimum: 1,
-      run: async () => topic(route('read_topic', args[0]), args.slice(1)),
+    topic() {
+      requireArgs(args, 1);
+      return topic(route('read_topic', args[0]), args.slice(1));
     },
-    'topic-catch-up': {
-      read: true,
-      run: async () => {
-        if (!recordId(args[0])) throw new Error('Provide a valid topic root message ID.');
-        return present(
-          request(route('catch_up_topic', args[0]), {
-            query: '?' + boundedTopicQuery(command, args.slice(1)) + session.compactQuery,
-          }),
-        );
-      },
+    'topic-catch-up'() {
+      if (!recordId(args[0])) throw new Error('Provide a valid topic root message ID.');
+      return present(
+        request(route('catch_up_topic', args[0]), {
+          query: '?' + boundedTopicQuery(command, args.slice(1)) + session.compactQuery,
+        }),
+      );
     },
-    principals: { run: async () => request(route('list_principals')) },
-    chats: { read: true, run: async () => listing(route('list_threads'), args) },
-    'reaction-updates': { run: reactionFeed },
-    get_reaction_updates: { run: reactionFeed },
-    inbox: { read: true, run: () => inbox(session) },
-    thread: {
-      read: true,
-      minimum: 1,
-      run: async () => present(threadPage(session, args[0], args.slice(1))),
+    principals: () => request(route('list_principals')),
+    chats: () => listing(route('list_threads'), args),
+    'reaction-updates': reactionFeed,
+    get_reaction_updates: reactionFeed,
+    inbox: () => inbox(session),
+    thread() {
+      requireArgs(args, 1);
+      return present(threadPage(session, args[0], args.slice(1)));
     },
   };
 }

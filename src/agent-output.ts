@@ -1,15 +1,7 @@
-// Agent-facing read shaping: the compact=0|1 flag and compact message output for agents.
+// Agent-facing read shaping: resolve sender names for compact messages.
 import type { Env } from './types';
-import { fail } from './security';
 import { compactRead, readMessages } from '../scripts/message-output.mjs';
 import { many, shape, text } from './db';
-
-export function compactOutput(url: URL): boolean {
-  const values = url.searchParams.getAll('compact');
-  if (values.length > 1 || values.some((value) => value !== '0' && value !== '1'))
-    fail(400, 'invalid_field', 'compact must be supplied once as 0 or 1.');
-  return values[0] === '1';
-}
 
 // Call after access checks and normal body pagination. Resolve only authors of
 // the bodies actually returned, never the directory or authors beyond the page.

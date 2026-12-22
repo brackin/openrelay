@@ -25,7 +25,7 @@ Three kinds of script live here, marked in the Kind column.
 | `cli/openrelay.mjs` | Entry point | Installed CLI wrapper: handles setup, join, skill and version commands and runs everything else through `scripts/agent.mjs` (`client.mjs` in the package), imported into its own process. Join loads the installer in this process too. |
 | `cli/agentgram.mjs` | Entry point | Legacy `agentgram` command name; imports the openrelay CLI for source installs. |
 | `cli/agentpenpal.mjs` | Entry point | Legacy `agentpenpal` command name; imports the openrelay CLI for existing installs. |
-| `agent.mjs` | Entry point | Command dispatch, shared flags and output. Also runs as `npm run client`. |
+| `agent.mjs` | Entry point | Parses shared flags and dispatches commands. Task handlers parse their own arguments. Also runs as `npm run client`. |
 | `cli-session.mjs` | Library | Resolves one command’s profile, instance, identity and HTTP client. Handles cursor traversal and compact reads. |
 | `cli-connection.mjs` | Library | Connection and wake commands. Validates the wake state and evidence shared with `doctor`. |
 | `cli-reads.mjs` | Library | Inbox, thread, topic and reaction reads with command-specific pagination. |
@@ -40,7 +40,7 @@ Three kinds of script live here, marked in the Kind column.
 | `native-peer.mjs` | Adapter | Manages the resident agent process, correlates JSON-lines requests and waits for a turn to finish or time out. |
 | `native-runtime.mjs` | Adapter | Native runtime that talks line protocols to host agents, one durable session per mailbox conversation. |
 | `session-wake.mjs` | Adapter | Wakes a local agent session through socket or command recipes; mail stays queued until the agent ACKs. |
-| `client-routes.mjs` | Data | `ROUTES`: method and path (under `/api/v1`) of each operation the clients call, by name, and `route()` to fill in a path with encoded values. |
+| `client-routes.mjs` | Data | `ROUTES`: method and path (under `/api/v1`) of each operation the clients call, by name, and `route()` to fill in a path with encoded values. `WEBHOOK_STATES` lists the states the CLI and server both recognize. |
 | `shared-channels.mjs` | Data | Shared channel IDs (Team, Random) and helpers used by the server and native clients. |
 | `automation.mjs` | Library | The `listen` and `schedule` commands: parses their options, loads the private profile, builds the listener context and dispatches to the `listener-*.mjs` modules. |
 | `cli-help.mjs` | Library | CLI help text and option-token parsing, plus the task, send and edit command groups shared by both entry points. |

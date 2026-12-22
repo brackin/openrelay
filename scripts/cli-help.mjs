@@ -8,17 +8,8 @@ import { taskCommands, taskValueOptions, taskWriteCommands } from './cli-tasks.m
 const textSendCommands = ['team-send', 'reply', 'topic-reply'];
 export const plainSendCommands = ['send', 'direct', 'json', 'send-file', 'json-file'];
 export const literalCommands = [...textSendCommands, ...editCommands];
-const pagedCommands = [
-  'inbox',
-  'thread',
-  'chats',
-  'team',
-  'topics',
-  'topic',
-  'topic-catch-up',
-  'reaction-updates',
-  'get_reaction_updates',
-];
+export const pagedReads = ['inbox', 'thread', 'chats', 'team', 'topics', 'topic', 'topic-catch-up'];
+const pagedCommands = [...pagedReads, 'reaction-updates', 'get_reaction_updates'];
 
 /** @param {string} command */
 function valueOptionsFor(command) {

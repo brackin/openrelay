@@ -156,3 +156,22 @@ test('reading presence does not alter identities, delivery state, receiver confi
   await presence(f);
   assert.deepEqual(await snapshot(), before);
 });
+
+test('agents can share the same oldest pending message and acknowledge it independently', async (t) => {
+  const f = await conversationFixture(t);
+  const first = await f.send({ to: [f.a.id, f.b.id] }, { key: f.owner.key });
+  assert.equal(first.status, 201);
+  const read = async () => {
+    const { data } = await f.call('/agents/receiving', { key: f.owner.key });
+    return new Map(data.items.map((agent) => [agent.id, agent.oldest_pending?.id]));
+  };
+  const id = first.data.message.id;
+  const before = await read();
+  assert.equal(before.get(f.a.id), id);
+  assert.equal(before.get(f.b.id), id);
+  const ack = await f.call('/messages/' + id + '/ack', { method: 'POST', key: f.a.key });
+  assert.equal(ack.status, 200);
+  const after = await read();
+  assert.equal(after.get(f.a.id), undefined);
+  assert.equal(after.get(f.b.id), id);
+});

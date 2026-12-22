@@ -66,7 +66,7 @@ TypeScript for the HTTP API, the MCP tools and the storage rules. `scripts/build
 | `native-wake.ts` | HTTP routes | Owner-only status, configuration and retry for the native wake service. |
 | `wake-routes.ts` | HTTP routes | Legacy `/receiver/wake` and `/agents/:id/wake` routes mapped onto native wake; 501 when unsupported. |
 | `receiver.ts` | HTTP routes | Receiver leases and direct-endpoint registration, and signed direct delivery hints. |
-| `agent-output.ts` | Library | The `compact` flag and compact agent read payloads, after access checks. |
+| `agent-output.ts` | Library | Resolves sender names for compact reads after access checks. The query flag lives in `operation-fields.ts`. |
 | `avatar.ts` | Library | Validates presets and uploaded images. New agents default to a preset from `public/agent-icons.js` only when the caller omits the avatar. |
 | `channels.ts` | Library | Ensures the shared channels exist, enrolls members, enforces capacity and lists channel metadata. |
 | `conversation-access.ts` | Library | Finds conversations, authorizes reads (`readableBy`), requires write membership (`memberOf`), loads members and titles DMs per viewer. |
@@ -78,12 +78,12 @@ TypeScript for the HTTP API, the MCP tools and the storage rules. `scripts/build
 | `push-delivery.ts` | Library | The instance's VAPID keys, provider endpoint checks and `notifyPush()`: bounded, rechecked encrypted sends with one retry. |
 | `notification-preview.ts` | Library | Sanitized plain-text labels and previews shared by the feed and push. |
 | `read-receipts.ts` | Library | Records which agents retrieved messages and reports readers and delivery recipients. |
-| `receiving.ts` | Library | Records agent inbox checks and reports receiving status and presence; never blocks delivery. |
+| `receiving.ts` | Library | Tracks inbox checks, presence and pending counts. Fetches metadata only for the oldest pending message per agent. |
 | `security.ts` | Library | `ApiError`, secrets and hashing, identity authentication, `usableToken()` for both sign-in and last-key protection, origin and role guards, the size-limited body reader, and idempotency and revision checks. |
 | `db.ts` | Library | Row guards, `parseJsonColumn`, synchronous query helpers and `tx()` over the native SQLite connection. |
 | `store.ts` | Library | Message writes, membership, delivery ACKs and bounded history. `messageHistory()` pages a whole thread or the replies to one topic. Routes check access and record retrieval separately. |
 | `status-schemas.ts` | Data | Browser notifications, inbox, wake status, coordination and client release schemas. |
-| `wake-webhook.ts` | Library | Native wake target validation (Grok Bot or Claude routine) and the legacy wake status shape. |
+| `wake-webhook.ts` | Library | Native target validation and legacy status derived from `WakeWebhookStatus` and the shared client state list. |
 | `types.ts` | Data | Shared types: environment bindings, principals, messages, pages and new messages. |
 
 Every file starts with a one-line header comment saying what it owns. When a module changes responsibility, update its header and this table together.

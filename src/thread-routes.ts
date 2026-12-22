@@ -34,6 +34,7 @@ import {
   clientRoute,
   compact,
   identifier,
+  toolMembers,
   operation,
   historyQuery,
   parse,
@@ -63,7 +64,6 @@ const threadKind = refuse(z.enum(['group', 'direct']), {
   code: 'invalid_kind',
   message: 'Choose direct or group.',
 });
-const members = z.array(identifier).min(1).max(32);
 
 const createThread = operation({
   ...clientRoute('create_thread'),
@@ -112,7 +112,7 @@ const createThread = operation({
     description:
       'Create a separate group when a restricted audience is needed. For ordinary shared discussions, send a new top-level message to Team instead. ' +
       'You are included automatically; creation is not idempotent.',
-    args: { title: z.string().min(1).max(120), members },
+    args: { title: z.string().min(1).max(120), members: toolMembers },
     request: (args) => ({ body: { ...args, kind: 'group' } }),
     present: (result) => ({ thread: threadSummary(result.thread) }),
   },
@@ -154,7 +154,7 @@ const addMembers = operation({
     idempotent: true,
     description:
       'Add relevant principal IDs to a group you belong to. Added members can read its entire history. Direct conversations cannot be expanded; create a group instead.',
-    args: { thread_id: identifier, members },
+    args: { thread_id: identifier, members: toolMembers },
     request: (args) => ({ params: { id: args.thread_id }, body: { members: args.members } }),
     present: (result) => ({ members: result.members.map(principalSummary) }),
   },

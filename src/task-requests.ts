@@ -1,7 +1,16 @@
 // Task requests: write bodies, shared query and path parameters, MCP arguments and request digests.
 import { z } from 'zod/v4';
 import { hash } from './security';
-import { compact, flagValue, identifier, refuse, strict, units, type SignedIn } from './operations';
+import {
+  compact,
+  flagValue,
+  identifier,
+  refuse,
+  strict,
+  units,
+  words,
+  type SignedIn,
+} from './operations';
 import { canonical, requireTask } from './task-records';
 
 // Write bodies: each field is checked in the order the API always has, and unknown fields first.
@@ -13,15 +22,6 @@ const unknownField = (fields: z.ZodRawShape) => (key: string) => ({
       : `Unknown task field ${JSON.stringify(key)}.`,
 });
 const writeBody = <S extends z.ZodRawShape>(fields: S) => strict(fields, unknownField(fields));
-/** Required text, trimmed by run(); the hash covers the text as sent. */
-const words = (field: string, max: number) =>
-  refuse(
-    units(1, max).refine((value) => !!value.trim()),
-    {
-      code: 'invalid_field',
-      message: `${field} must be a nonempty string of at most ${max} characters.`,
-    },
-  );
 const prose = (field: string, max: number) =>
   refuse(units(0, max), {
     code: 'invalid_field',
@@ -116,6 +116,7 @@ export const taskCompact = compact
       'Reads include nonempty excerpts up to 240 characters; use a full read before doing work. Omitted/0 keeps existing full responses. ' +
       'Presentation only: does not change the idempotency hash or original retry snapshot. Invalid/duplicate values fail before writes.',
   );
+export const taskQuery = z.object({ compact: taskCompact });
 export const taskPath = z.object({ id: z.string().regex(/^tsk_[A-Za-z0-9_-]{1,76}$/) });
 export const writes =
   'The saved UTF-8 task snapshot is bounded to 60,000 bytes. Supply the current expected_revision and an idempotency_key in the JSON body or Idempotency-Key header. ' +

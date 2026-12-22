@@ -278,7 +278,7 @@ export const readPolicy = operation({
   },
   run: (c, { query: { since } }) => policy(c, false, since),
 });
-export const readPolicyVersion = operation({
+const readPolicyVersion = operation({
   ...clientRoute('read_coordination_version'),
   auth: 'signed-in',
   headers: revalidation,

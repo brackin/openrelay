@@ -1,4 +1,5 @@
 // Inbox, notifications, agent connections, coordination and client releases.
+import { WEBHOOK_STATES } from '../scripts/client-routes.mjs';
 import { z } from 'zod/v4';
 import {
   date,
@@ -93,19 +94,7 @@ export const AgentNotification = z
   .meta({ id: 'AgentNotification' });
 export const WakeWebhookStatus = component('WakeWebhookStatus', {
   provider: z.enum(['grokbot', 'claude']),
-  state: z.enum([
-    'ready',
-    'queued',
-    'sending',
-    'retrying',
-    'accepted',
-    'idle',
-    'failed',
-    'invalid',
-    'unsupported',
-    'disabled',
-    'unknown',
-  ]),
+  state: z.enum(WEBHOOK_STATES),
   attempts: z.int().min(0),
   last_attempt_at: nullableDate,
   last_accepted_at: nullableDate,

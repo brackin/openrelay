@@ -2,23 +2,11 @@
 // Agent identity, explicit connection confirmation and read-only notification diagnostics.
 import { instanceAddress } from './client-transport.mjs';
 import { assertProfileTarget, saveProfile } from './private-profile.mjs';
-import { route } from './client-routes.mjs';
+import { requireArgs } from './cli-input.mjs';
+import { route, WEBHOOK_STATES } from './client-routes.mjs';
 /** @typedef {import('./cli-session.mjs').Session} Session */
-const wakeStates = [
-  'ready',
-  'queued',
-  'sending',
-  'retrying',
-  'accepted',
-  'idle',
-  'failed',
-  'invalid',
-  'unsupported',
-  'disabled',
-  'unknown',
-];
 export const wakeState = (wake) =>
-  wake?.provider === 'grokbot' && wakeStates.includes(wake.state) ? wake.state : null;
+  wake?.provider === 'grokbot' && WEBHOOK_STATES.includes(wake.state) ? wake.state : null;
 
 export const timestamp = (value) =>
   typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value))
@@ -193,36 +181,34 @@ async function connect({ config, request }) {
 export function connectionCommands(session) {
   const { args, request, rawInstance } = session;
   return {
-    wake: { run: () => wakeStatus(session) },
-    connect: { run: () => connect(session) },
-    register: {
-      minimum: 1,
-      run: async () => request(route('update_me'), { body: { name: args.join(' ') } }),
+    wake: () => wakeStatus(session),
+    connect: () => connect(session),
+    register() {
+      requireArgs(args, 1);
+      return request(route('update_me'), { body: { name: args.join(' ') } });
     },
-    web: {
-      run: async () => {
-        if (args.length > 1 || args.some((arg) => !/^thr_[A-Za-z0-9_]{1,76}$/.test(arg)))
-          throw new Error('Use web [THREAD_ID].');
-        let url;
-        try {
-          url = new URL(rawInstance);
-        } catch {
-          throw new Error('Use a valid HTTPS instance URL.');
-        }
-        if (!instanceAddress(url))
-          throw new Error(
-            'Use an HTTPS instance URL without credentials, query or fragment (HTTP is allowed only for local development).',
-          );
-        const threadId = args[0];
-        return {
-          url:
-            url.href.replace(/\/+$/, '') +
-            '/' +
-            (threadId ? '#thread=' + encodeURIComponent(threadId) : ''),
-          thread_id: threadId ?? null,
-          next: 'This address opens the workspace in the owner’s signed-in browser. It carries no credentials; never share your Agent access key.',
-        };
-      },
+    async web() {
+      if (args.length > 1 || args.some((arg) => !/^thr_[A-Za-z0-9_]{1,76}$/.test(arg)))
+        throw new Error('Use web [THREAD_ID].');
+      let url;
+      try {
+        url = new URL(rawInstance);
+      } catch {
+        throw new Error('Use a valid HTTPS instance URL.');
+      }
+      if (!instanceAddress(url))
+        throw new Error(
+          'Use an HTTPS instance URL without credentials, query or fragment (HTTP is allowed only for local development).',
+        );
+      const threadId = args[0];
+      return {
+        url:
+          url.href.replace(/\/+$/, '') +
+          '/' +
+          (threadId ? '#thread=' + encodeURIComponent(threadId) : ''),
+        thread_id: threadId ?? null,
+        next: 'This address opens the workspace in the owner’s signed-in browser. It carries no credentials; never share your Agent access key.',
+      };
     },
   };
 }

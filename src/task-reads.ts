@@ -15,7 +15,14 @@ import {
 import { Task as TaskSchema, TaskCompact, TaskHistoryEntry, TaskPage } from './task-schemas';
 import { both, many, num, one, shape, text } from './db';
 import { access, columns, isTask, present, project, snapshot, statuses } from './task-records';
-import { admitTask, taskCompact, taskPath, toolTaskCompact, toolTaskPage } from './task-requests';
+import {
+  admitTask,
+  taskCompact,
+  taskQuery,
+  taskPath,
+  toolTaskCompact,
+  toolTaskPage,
+} from './task-requests';
 
 const provideOnce = (name: string) => ({ code: 'invalid_field', message: `Provide ${name} once.` });
 const continuation =
@@ -159,7 +166,7 @@ export const readTask = operation({
   ...clientRoute('read_task'),
   auth: 'signed-in',
   params: taskPath,
-  query: z.object({ compact: taskCompact }),
+  query: taskQuery,
   mcp: {
     name: 'read_task',
     readOnly: true,
@@ -250,7 +257,7 @@ export const readRevision = operation({
       query: { compact: flagValue(args.compact) },
     }),
   },
-  query: z.object({ compact: taskCompact }),
+  query: taskQuery,
   summary: 'Read one saved task snapshot',
   description:
     'Uses current task and source permissions. Historical ownership and state never grant current access. Earlier completed results remain available after reopening.',
