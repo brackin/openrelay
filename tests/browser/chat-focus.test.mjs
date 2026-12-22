@@ -1,22 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
-import { nativeBrowserFixture as fixture, waitForAppIdle } from '../helpers/native-browser.mjs';
-
-async function holdRequest(page, matcher) {
-  const { promise: held, resolve: release } = Promise.withResolvers();
-  const { promise: requested, resolve: arrived } = Promise.withResolvers();
-  await page.route(
-    matcher,
-    async (route) => {
-      arrived();
-      await held;
-      await route.continue();
-    },
-    { times: 1 },
-  );
-  return { release, requested };
-}
+import {
+  nativeBrowserFixture as fixture,
+  holdRequest,
+  waitForAppIdle,
+} from '../helpers/native-browser.mjs';
 
 async function sent(page, prefix) {
   await page.waitForFunction(

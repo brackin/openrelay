@@ -1,68 +1,26 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, mkdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { createServer } from 'node:net';
-import { worker } from '../helpers/worker.mjs';
-import { launchBrowser, proofDirectory } from '../helpers/browser.mjs';
+import { nativeBrowserFixture } from '../helpers/native-browser.mjs';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { proofDirectory } from '../helpers/browser.mjs';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { createApplication } from '../../server/app.mjs';
 
 test(
   'native HTTP: official OAuth clients approve separate identities in browser and collaborate through MCP',
   { timeout: 90000 },
   async (t) => {
-    const reservation = createServer();
-    await new Promise((r) => reservation.listen(0, '127.0.0.1', r));
-    const port = reservation.address().port;
-    await new Promise((r) => reservation.close(r));
-    const base = `http://127.0.0.1:${port}`;
-    const directory = await mkdtemp(join(tmpdir(), 'apc-mcp-native-'));
-    const app = await createApplication({
-      worker,
-      databasePath: join(directory, 'store.sqlite'),
-      setupSecret: 'native-mcp-test-only-setup-secret',
-      publicUrl: base,
-      assetsDirectory: resolve('public'),
-      migrationsDirectory: resolve('migrations'),
-    });
-    await new Promise((r) => app.server.listen(port, '127.0.0.1', r));
-    let browser;
     const clients = [];
-    t.after(async () => {
-      await Promise.allSettled(clients.map((c) => c.close()));
-      await browser?.close();
-      app.server.closeAllConnections();
-      await app.close();
-      await rm(directory, { recursive: true, force: true });
+    t.after(() => Promise.allSettled(clients.map((client) => client.close())));
+    const { page, base, api, setupSecret } = await nativeBrowserFixture(t, {
+      initialize: false,
+      pageOptions: {},
     });
-    browser = await launchBrowser();
-    const context = await browser.newContext();
-    const page = await context.newPage();
-    const errors = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    async function api(path, { key, body, method = body ? 'POST' : 'GET' } = {}) {
-      const response = await fetch(base + '/api/v1' + path, {
-        method,
-        headers: {
-          ...(key ? { Authorization: 'Bearer ' + key } : {}),
-          ...(body ? { 'Content-Type': 'application/json' } : {}),
-        },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      });
-      assert.ok(response.ok, path + ': ' + response.status);
-      return response.json();
-    }
-    const owner = await api('/setup', {
-      body: { name: 'Fixture owner', setup_secret: 'native-mcp-test-only-setup-secret' },
-    });
+    const owner = await api('/setup', null, { name: 'Fixture owner', setup_secret: setupSecret });
     const names = ['Fixture Muse', 'Fixture Grok Bot', 'Fixture Claude'];
     const identities = [];
     for (const name of names.slice(0, 2))
-      identities.push(
-        (await api('/pairings', { key: owner.access_key, body: { name } })).principal,
-      );
+      identities.push((await api('/pairings', owner.access_key, { name })).principal);
     const proof = proofDirectory('mcp');
     await mkdir(proof, { recursive: true });
     async function connect(index) {
@@ -176,7 +134,7 @@ test(
       };
       const loaded = await call('get_context');
       if (!identities[index]) {
-        const roster = await api('/principals', { key: owner.access_key });
+        const roster = await api('/principals', owner.access_key);
         identities[index] = roster.items.find((person) => person.name === 'Grok Bot');
         assert.equal(identities[index].avatar, 'preset:muse');
         await page.setViewportSize({ width: 1280, height: 800 });
@@ -253,6 +211,5 @@ test(
       false,
     );
     await page.screenshot({ path: join(proof, 'agents-mobile.png') });
-    assert.deepEqual(errors, []);
   },
 );

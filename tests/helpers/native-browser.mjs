@@ -75,6 +75,22 @@ export async function waitForAppIdle(page) {
   }
 }
 
+// Pause one outgoing request until the test has exercised the intermediate UI state.
+export async function holdRequest(page, matcher) {
+  const { promise: held, resolve: release } = Promise.withResolvers();
+  const { promise: requested, resolve: arrived } = Promise.withResolvers();
+  await page.route(
+    matcher,
+    async (route) => {
+      arrived();
+      await held;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  return { release, requested };
+}
+
 export async function nativeBrowserFixture(
   t,
   {

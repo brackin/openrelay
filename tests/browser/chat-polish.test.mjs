@@ -2,25 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   nativeBrowserFixture as fixture,
+  holdRequest,
   trackRequests,
   waitForAppIdle,
 } from '../helpers/native-browser.mjs';
 
-// Holds the next request whose path matches until released.
-async function hold(page, matches) {
-  const reached = Promise.withResolvers(),
-    released = Promise.withResolvers();
-  await page.route(
-    (url) => matches(url),
-    async (route) => {
-      reached.resolve();
-      await released.promise;
-      await route.continue();
-    },
-    { times: 1 },
-  );
-  return { reached: reached.promise, release: released.resolve };
-}
 // Records every Web Animations effect, with the element it ran on.
 async function recordAnimations(page) {
   await page.addInitScript(() => {
@@ -127,10 +113,10 @@ test(
             });
       }).observe({ type: 'layout-shift' });
     });
-    const posted = await hold(page, (url) => url.pathname === '/api/v1/messages');
+    const posted = await holdRequest(page, (url) => url.pathname === '/api/v1/messages');
     await page.locator('#main-message').fill('A slow but steady message');
     await page.locator('#main-message').press('Enter');
-    await posted.reached;
+    await posted.requested;
     const pending = page.locator('#messages .message.is-pending');
     await pending.waitFor();
     assert.equal(await style(pending, 'opacity'), '0.7');
@@ -181,11 +167,11 @@ test(
       pane.scrollTop = 0;
     });
     await page.locator('#jump-latest').waitFor();
-    const posted = await hold(page, (url) => url.pathname === '/api/v1/messages');
+    const posted = await holdRequest(page, (url) => url.pathname === '/api/v1/messages');
     try {
       const receipts = page.waitForRequest('**/api/v1/threads/' + f.team.id + '/receipts?*');
       await page.locator('#main-message').press('Enter');
-      await posted.reached;
+      await posted.requested;
       await page.locator('#messages .message.is-pending').waitFor();
       const ids = new URL((await receipts).url()).searchParams.get('message_ids');
       assert.ok(ids.split(',').includes(latest.id));
@@ -520,9 +506,9 @@ test(
     await page.locator(`[data-action="thread"][data-id="${direct.thread_id}"]`).click();
     await row(page, direct).waitFor();
     await waitForAppIdle(page);
-    const loading = await hold(page, (url) => url.pathname === '/api/v1/team');
+    const loading = await holdRequest(page, (url) => url.pathname === '/api/v1/team');
     await page.locator('#team-link').click();
-    await loading.reached;
+    await loading.requested;
     try {
       assert.equal(await row(page, teamMessage).isVisible(), true, 'the kept rows show at once');
       assert.doesNotMatch(await pill(), /New/, 'the cached day label dropped the old unread mark');

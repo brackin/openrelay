@@ -204,6 +204,25 @@ test(
   },
 );
 
+// A stale server error must not replace the newer conversation on screen.
+async function delayedFailure(page, path, message) {
+  const arrived = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  await page.route('**/api/v1/' + path + '?*', async (route) => {
+    arrived.resolve();
+    await release.promise;
+    await route.fulfill({ status: 500, json: { error: { message } } });
+  });
+  return {
+    requested: arrived.promise,
+    async finish() {
+      const response = page.waitForResponse((r) => r.url().includes('/api/v1/' + path + '?'));
+      release.resolve();
+      await response;
+    },
+  };
+}
+
 test(
   'late failures from previous conversations cannot overwrite the current view',
   { timeout: 30000 },
@@ -211,57 +230,29 @@ test(
     const f = await fixture(t),
       { page } = f;
     await f.start();
-    let release, arrived;
-    const waiting = new Promise((done) => {
-      arrived = done;
-    });
-    await page.route('**/api/v1/threads/dm_muse?*', async (route) => {
-      arrived();
-      await new Promise((done) => {
-        release = done;
-      });
-      await route.fulfill({
-        status: 500,
-        json: { error: { message: 'Old conversation failure.' } },
-      });
-    });
+    const thread = await delayedFailure(page, 'threads/dm_muse', 'Old conversation failure.');
     await page.locator('[data-action="thread"][data-id="dm_muse"]').click();
-    await waiting;
+    await thread.requested;
     await page.locator('[data-action="thread"][data-id="dm_grok"]').click();
     await page.waitForFunction(
       () => document.querySelector('#thread-title').textContent === 'Grok',
     );
-    const finished = page.waitForResponse((response) =>
-      response.url().includes('/threads/dm_muse?'),
-    );
-    release();
-    await finished;
+    await thread.finish();
     await page.waitForFunction(
       () => document.querySelector('#messages').getAttribute('aria-busy') === 'false',
     );
     assert.equal(await page.locator('#workspace-error').isHidden(), true);
     assert.equal(await page.locator('#thread-title').innerText(), 'Grok');
     await page.locator('#team-link').click();
-    let releaseTopic, arrivedTopic;
-    const waitingTopic = new Promise((done) => {
-      arrivedTopic = done;
-    });
-    await page.route('**/api/v1/topics/a?*', async (route) => {
-      arrivedTopic();
-      await new Promise((done) => {
-        releaseTopic = done;
-      });
-      await route.fulfill({ status: 500, json: { error: { message: 'Old topic failure.' } } });
-    });
+    const topic = await delayedFailure(page, 'topics/a', 'Old topic failure.');
     await page.locator('[data-action="open-topic"][data-id="a"]').click();
-    await waitingTopic;
+    await topic.requested;
     await page.locator('[data-action="open-topic"][data-id="b"]').click();
     await page.waitForFunction(() =>
       document.querySelector('#topic-root').textContent.includes('Topic b'),
     );
-    const topicFinished = page.waitForResponse((response) => response.url().includes('/topics/a?'));
-    releaseTopic();
-    await topicFinished;
+    await topic.finish();
+
     await page.waitForFunction(
       () => document.querySelector('#topic-messages').getAttribute('aria-busy') === 'false',
     );

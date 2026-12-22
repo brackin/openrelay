@@ -1,54 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { createServer } from 'node:net';
-import { worker } from '../helpers/worker.mjs';
-import { createApplication } from '../../server/app.mjs';
-import { launchBrowser } from '../helpers/browser.mjs';
+import { nativeBrowserFixture } from '../helpers/native-browser.mjs';
 
 test('saved links preserve onboarding, route conversations to main chat, and clear identity drafts on sign-out', async (t) => {
-  const socket = createServer();
-  await new Promise((done) => socket.listen(0, '127.0.0.1', done));
-  const port = socket.address().port;
-  await new Promise((done) => socket.close(done));
-  const base = `http://127.0.0.1:${port}`;
-  const directory = await mkdtemp(join(tmpdir(), 'apc-legacy-links-'));
-  let app, browser;
-  t.after(async () => {
-    await browser?.close();
-    if (app) {
-      app.server.closeAllConnections();
-      await app.close();
-    }
-    await rm(directory, { recursive: true, force: true });
+  const { page, base, api, setupSecret } = await nativeBrowserFixture(t, {
+    initialize: false,
+    pageOptions: {},
   });
-  app = await createApplication({
-    worker,
-    databasePath: join(directory, 'store.sqlite'),
-    setupSecret: 'legacy-browser-fixture-secret-32',
-    publicUrl: base,
-    assetsDirectory: resolve('public'),
-    migrationsDirectory: resolve('migrations'),
-  });
-  await new Promise((done) => app.server.listen(port, '127.0.0.1', done));
-  async function api(path, key, body, method = 'POST') {
-    const response = await fetch(base + '/api/v1' + path, {
-      method,
-      headers: {
-        'Content-Type': 'application/json',
-        'Idempotency-Key': crypto.randomUUID(),
-        ...(key ? { Authorization: `Bearer ${key}` } : {}),
-      },
-      body: JSON.stringify(body),
-    });
-    assert.ok(response.ok, path + ': ' + response.status);
-    return response.json();
-  }
   const owner = await api('/setup', null, {
     name: 'Fixture owner',
-    setup_secret: 'legacy-browser-fixture-secret-32',
+    setup_secret: setupSecret,
   });
   const invite = await api('/pairings', owner.access_key, { name: 'Fixture pending agent' });
   const agent = await api('/agents', owner.access_key, { name: 'Fixture trusted agent' });
@@ -67,10 +28,6 @@ test('saved links preserve onboarding, route conversations to main chat, and cle
       content: 'An existing reply.',
     })
   ).message;
-  browser = await launchBrowser();
-  const page = await browser.newPage();
-  const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(base + '/#agent-invite=' + encodeURIComponent(invite.pairing.code));
   await page.locator('#agent-invite').waitFor({ state: 'visible' });
   assert.equal(new URL(page.url()).pathname, '/manage.html');
@@ -151,5 +108,4 @@ test('saved links preserve onboarding, route conversations to main chat, and cle
     ),
     [null, null, null, null, 'other draft'],
   );
-  assert.deepEqual(errors, []);
 });

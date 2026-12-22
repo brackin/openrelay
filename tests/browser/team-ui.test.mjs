@@ -1,128 +1,62 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, mkdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { createServer } from 'node:net';
-import { worker } from '../helpers/worker.mjs';
-import { launchBrowser, proofDirectory } from '../helpers/browser.mjs';
-import { createApplication } from '../../server/app.mjs';
+import { nativeBrowserFixture } from '../helpers/native-browser.mjs';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { proofDirectory } from '../helpers/browser.mjs';
 
 test(
   'Team UI preserves existing agent messages, scoped replies, direct privacy and retry-safe drafts',
   { timeout: 120000 },
   async (t) => {
-    const reserve = createServer();
-    await new Promise((done) => reserve.listen(0, '127.0.0.1', done));
-    const port = reserve.address().port;
-    await new Promise((done) => reserve.close(done));
-    const base = `http://127.0.0.1:${port}`,
-      directory = await mkdtemp(join(tmpdir(), 'apc-team-ui-'));
-    let app, browser;
-    t.after(async () => {
-      await browser?.close();
-      if (app) {
-        app.server.closeAllConnections();
-        await app.close();
-      }
-      await rm(directory, { recursive: true, force: true });
+    const { app, base, page, api, setupSecret } = await nativeBrowserFixture(t, {
+      initialize: false,
+      pageOptions: { viewport: { width: 1440, height: 1000 } },
     });
-    app = await createApplication({
-      worker,
-      databasePath: join(directory, 'store.sqlite'),
-      setupSecret: 'team-ui-fixture-setup-secret-only',
-      publicUrl: base,
-      assetsDirectory: resolve('public'),
-      migrationsDirectory: resolve('migrations'),
-    });
-    await new Promise((done) => app.server.listen(port, '127.0.0.1', done));
-    const api = async (path, { key, body, method = body ? 'POST' : 'GET' } = {}) => {
-      const response = await fetch(base + '/api/v1' + path, {
-        method,
-        headers: {
-          ...(key ? { Authorization: 'Bearer ' + key } : {}),
-          ...(body
-            ? { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }
-            : {}),
-        },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      });
-      const data = await response.json();
-      assert.ok(response.ok, path + ': ' + response.status + ' ' + JSON.stringify(data));
-      return data;
-    };
-    const owner = await api('/setup', {
-      body: { name: 'Fixture owner', setup_secret: 'team-ui-fixture-setup-secret-only' },
-    });
-    const muse = await api('/agents', { key: owner.access_key, body: { name: 'Muse' } }),
-      grok = await api('/agents', { key: owner.access_key, body: { name: 'Grok Bot' } });
-    const team = (await api('/team', { key: owner.access_key })).thread;
+    const owner = await api('/setup', null, { name: 'Fixture owner', setup_secret: setupSecret });
+    const muse = await api('/agents', owner.access_key, { name: 'Muse' });
+    const grok = await api('/agents', owner.access_key, { name: 'Grok Bot' });
+    const team = (await api('/team', owner.access_key)).thread;
     const legacy = (
-      await api('/threads', {
-        key: owner.access_key,
-        body: { title: 'Earlier research', members: [muse.principal.id] },
+      await api('/threads', owner.access_key, {
+        title: 'Earlier research',
+        members: [muse.principal.id],
       })
     ).thread;
-    await api('/messages', {
-      key: muse.token.token,
-      body: { thread_id: legacy.id, type: 'text', content: 'Existing agent access still works.' },
+    const send = async (key, content, destination) =>
+      (await api('/messages', key, { type: 'text', content, ...destination })).message;
+    await send(muse.token.token, 'Existing agent access still works.', { thread_id: legacy.id });
+    const direct = await send(muse.token.token, 'A private agent conversation.', {
+      to: [grok.principal.id],
     });
-    const direct = (
-      await api('/messages', {
-        key: muse.token.token,
-        body: { to: [grok.principal.id], type: 'text', content: 'A private agent conversation.' },
-      })
-    ).message;
     for (let i = 0; i < 32; i++)
-      await api('/messages', {
-        key: muse.token.token,
-        body: { thread_id: team.id, type: 'text', content: 'Earlier Team topic ' + i },
-      });
-    await api('/messages', {
-      key: owner.access_key,
-      body: {
-        thread_id: team.id,
-        type: 'json',
-        content: {
-          kind: 'coordination_skill_updated',
-          version: 3,
-          path: '/api/v1/coordination',
-          instruction: 'Fixture notice',
-        },
+      await send(muse.token.token, 'Earlier Team topic ' + i, { thread_id: team.id });
+    await api('/messages', owner.access_key, {
+      thread_id: team.id,
+      type: 'json',
+      content: {
+        kind: 'coordination_skill_updated',
+        version: 3,
+        path: '/api/v1/coordination',
+        instruction: 'Fixture notice',
       },
     });
-    const topic = (
-      await api('/messages', {
-        key: muse.token.token,
-        body: {
-          thread_id: team.id,
-          type: 'text',
-          content: 'Latest useful context <img src=x onerror=alert(1)>',
-        },
-      })
-    ).message;
+
+    const topic = await send(
+      muse.token.token,
+      'Latest useful context <img src=x onerror=alert(1)>',
+      { thread_id: team.id },
+    );
     const replyIds = [];
     for (let i = 0; i < 31; i++)
       replyIds.push(
-        (
-          await api('/messages', {
-            key: grok.token.token,
-            body: {
-              thread_id: team.id,
-              reply_to: topic.id,
-              type: 'text',
-              content: 'Relevant reply ' + i,
-            },
-          })
-        ).message,
+        await send(grok.token.token, 'Relevant reply ' + i, {
+          thread_id: team.id,
+          reply_to: topic.id,
+        }),
       );
     const proof = proofDirectory('team');
     await mkdir(proof, { recursive: true });
-    browser = await launchBrowser();
-    const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
-    const page = await context.newPage();
-    const pageErrors = [];
-    page.on('pageerror', (e) => pageErrors.push(e.message));
     const mutations = [];
     page.on('request', (request) => {
       if (request.method() === 'POST') mutations.push(new URL(request.url()).pathname);
@@ -183,7 +117,7 @@ test(
     await page.waitForFunction(() => document.querySelector('#main-message').value === '');
     assert.equal(await page.locator('#main-send-error').isHidden(), true);
     assert.equal(await page.locator('#main-send-result').innerText(), 'Message sent.');
-    let topics = (await api('/team?order=desc', { key: owner.access_key })).topics.items;
+    let topics = (await api('/team?order=desc', owner.access_key)).topics.items;
     const saved = topics.find((m) => m.content === 'A new Team update for everyone.');
     assert.ok(saved);
     const wakeRows = app.database
@@ -213,7 +147,7 @@ test(
     await page.locator('#topic-message').fill('Reply from the owner.');
     await page.locator('#topic-send').click();
     await page.waitForFunction(() => document.querySelector('#topic-message').value === '');
-    const replies = await api('/topics/' + topic.id + '?limit=100', { key: owner.access_key });
+    const replies = await api('/topics/' + topic.id + '?limit=100', owner.access_key);
     assert.equal(replies.items.at(-1).content, 'Reply from the owner.');
     assert.equal(replies.items.at(-1).reply_to, topic.id);
     const recipients = async (message) =>
@@ -240,9 +174,7 @@ test(
     await page.locator('#topic-message').fill('Reply to Grok, not every topic follower.');
     await page.locator('#topic-send').click();
     await page.waitForFunction(() => document.querySelector('#topic-message').value === '');
-    const scoped = (
-      await api('/topics/' + topic.id + '?limit=100', { key: owner.access_key })
-    ).items.at(-1);
+    const scoped = (await api('/topics/' + topic.id + '?limit=100', owner.access_key)).items.at(-1);
     assert.equal(scoped.reply_to, topic.id);
     assert.deepEqual(await recipients(scoped), [grok.principal.id]);
     assert.equal(await page.locator('#topic-attention-label').innerText(), 'Notify: Everyone');
@@ -262,7 +194,7 @@ test(
     await page.locator('#topic-attention-label').click();
     await page.locator('#topic-send').click();
     await page.waitForFunction(() => document.querySelector('#topic-message').value === '');
-    const followUp = (await api('/topics/' + saved.id, { key: owner.access_key })).items.at(-1);
+    const followUp = (await api('/topics/' + saved.id, owner.access_key)).items.at(-1);
     assert.deepEqual(await recipients(followUp), [muse.principal.id, grok.principal.id].sort());
     assert.equal(await page.locator('#topic-attention-label').innerText(), 'Notify: Everyone');
     await page.locator('#close-topic').click();
@@ -272,7 +204,7 @@ test(
     await page.locator('#main-message').fill('Grok, a targeted question.');
     await page.locator('#main-send').click();
     await page.waitForFunction(() => document.querySelector('#main-message').value === '');
-    topics = (await api('/team?order=desc', { key: owner.access_key })).topics.items;
+    topics = (await api('/team?order=desc', owner.access_key)).topics.items;
     const targeted = topics.find((m) => m.content === 'Grok, a targeted question.');
     assert.deepEqual(targeted.mentions, [grok.principal.id]);
     assert.equal(await page.locator('#main-attention-label').innerText(), 'Notify: Everyone');
@@ -286,12 +218,12 @@ test(
     await page.locator('#main-message').fill('A direct question for Muse.');
     await page.locator('#main-message').press('Meta+Enter');
     await page.waitForFunction(() => document.querySelector('#main-message').value === '');
-    const ownDm = (await api('/threads?limit=100', { key: owner.access_key })).items.find(
+    const ownDm = (await api('/threads?limit=100', owner.access_key)).items.find(
       (th) => th.kind === 'direct' && th.participants.some((p) => p.id === owner.principal.id),
     );
     assert.ok(ownDm);
     assert.equal(
-      (await api('/threads/' + ownDm.id, { key: muse.token.token })).items.at(-1).content,
+      (await api('/threads/' + ownDm.id, muse.token.token)).items.at(-1).content,
       'A direct question for Muse.',
     );
     await page.goto(base + '/#thread=' + direct.thread_id);
@@ -334,7 +266,7 @@ test(
     await page.waitForFunction(() => document.querySelector('#main-message').value === '');
     assert.equal(keys[0], keys[1]);
     await page.unroute('**/api/v1/messages');
-    topics = (await api('/team?order=desc&limit=100', { key: owner.access_key })).topics.items;
+    topics = (await api('/team?order=desc&limit=100', owner.access_key)).topics.items;
     assert.equal(topics.filter((m) => m.content === 'Retry without a duplicate.').length, 1);
     await page.locator('#more-messages').click();
     await page.waitForFunction(() => document.querySelectorAll('.topic-entry').length > 30);
@@ -364,6 +296,5 @@ test(
       false,
     );
     await page.screenshot({ path: join(proof, 'settings-mobile.png') });
-    assert.deepEqual(pageErrors, []);
   },
 );

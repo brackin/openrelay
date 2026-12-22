@@ -1,64 +1,34 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { createServer } from 'node:net';
-import { worker } from '../helpers/worker.mjs';
-import { createApplication } from '../../server/app.mjs';
-import { launchBrowser, proofDirectory } from '../helpers/browser.mjs';
+import { nativeBrowserFixture } from '../helpers/native-browser.mjs';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { proofDirectory } from '../helpers/browser.mjs';
 
 test(
   'Help shares app navigation, contents anchors and usable mobile developer documentation',
   { timeout: 60000 },
   async (t) => {
-    const socket = createServer();
-    await new Promise((done) => socket.listen(0, '127.0.0.1', done));
-    const port = socket.address().port;
-    await new Promise((done) => socket.close(done));
-    const base = `http://127.0.0.1:${port}`;
-    const directory = await mkdtemp(join(tmpdir(), 'apc-documentation-'));
-    let app, browser;
-    t.after(async () => {
-      await browser?.close();
-      if (app) {
-        app.server.closeAllConnections();
-        await app.close();
-      }
-      await rm(directory, { recursive: true, force: true });
+    const { page, base, setupSecret } = await nativeBrowserFixture(t, {
+      initialize: false,
+      pageOptions: { viewport: { width: 390, height: 844 } },
     });
-    const setupSecret = 'documentation-fixture-setup-secret-only';
-    app = await createApplication({
-      worker,
-      databasePath: join(directory, 'store.sqlite'),
-      setupSecret,
-      publicUrl: base,
-      assetsDirectory: resolve('public'),
-      migrationsDirectory: resolve('migrations'),
-    });
-    await new Promise((done) => app.server.listen(port, '127.0.0.1', done));
-
-    browser = await launchBrowser();
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
-    const setup = await context.request.post(base + '/api/v1/setup', {
+    const setup = await page.request.post(base + '/api/v1/setup', {
       data: { name: 'Documentation fixture owner', setup_secret: setupSecret },
     });
     assert.equal(setup.status(), 201);
     const owner = await setup.json();
-    const agent = await context.request.post(base + '/api/v1/agents', {
+    const agent = await page.request.post(base + '/api/v1/agents', {
       headers: { Authorization: `Bearer ${owner.access_key}` },
       data: { name: 'Documentation fixture agent' },
     });
     assert.equal(agent.status(), 201);
-    const session = await context.request.post(base + '/api/v1/session', {
+    const session = await page.request.post(base + '/api/v1/session', {
       headers: { Origin: base },
       data: { access_key: owner.access_key },
     });
     assert.equal(session.status(), 200);
 
-    const page = await context.newPage();
-    const pageErrors = [];
-    page.on('pageerror', (error) => pageErrors.push(error.message));
     const assertFits = async (name) => {
       const dimensions = await page.evaluate(() => ({
         width: innerWidth,
@@ -158,6 +128,5 @@ test(
     await page.goto(base + '/guide.html');
     await assertFits('Desktop Help');
     await page.screenshot({ path: join(proof, 'guide-desktop.png'), fullPage: true });
-    assert.deepEqual(pageErrors, []);
   },
 );
