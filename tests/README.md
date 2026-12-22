@@ -16,6 +16,8 @@ See [Measuring OpenRelay performance](performance/README.md) for repeatable brow
 ## Conventions
 
 - Run focused tests with `node --test` after `npm run build:server`; browser and installed-client tests need current generated assets.
+- Use `importSource` from `scripts/source-bundle.mjs` for TypeScript exports. Put dependencies that share classes or state in the same bundle. For a complete API use `helpers/worker.mjs`.
+- Run CLI workflows on the source launcher, standalone download and extracted package. Exercise exhaustive parser cases once through the source launcher. Keep separate checks for packaging, launchers, older clients and retry behavior.
 - API tests use `helpers/conversation-api.mjs`: in-memory SQLite, migrations, seeded owner and agent identities and the bundled `src/`.
 - Browser tests use `helpers/native-browser.mjs`: a disposable native server on a free port, temporary SQLite and fresh identities.
 - Wait with `waitForAppIdle(page)` or a visible-state assertion, never network idle: the event stream keeps the network busy.
@@ -64,13 +66,15 @@ For a first install, start with `setup-local.test.mjs` and `package-release.test
 | `helpers/browser.mjs` | Test helper | Playwright browser launcher, isolated component pages and the proof directory path. |
 | `helpers/chat-browser.mjs` | Test helper | Shared browser steps for composing messages, checking wake recipients and waiting for unread state. |
 | `helpers/inbox.mjs` | Test helper | Reads the notification feed, opens the Inbox and holds a mark-read request for race tests. |
-| `helpers/cli.mjs` | Test helper | Isolated CLI home, loopback server and process runner for help, pagination and input tests. |
+| `helpers/cli.mjs` | Test helper | Isolated environment and subprocess runner. `cliFixture` starts a loopback server for tests that supply HTTP responses. |
+| `helpers/cli-api.mjs` | Test helper | Runs CLI distributions against a temporary SQLite database and checks that commands preserve profiles and keep keys private. |
+| `helpers/cli-fetch.mjs` | Test helper | Subprocess preload that sends requests to the test worker, records them and can simulate losing a committed response. |
 | `helpers/conversation-api.mjs` | Test helper | API fixture with seeded identities, authenticated calls, an owner-only option and optional pre-migration schema. |
 | `helpers/frontend.mjs` | Test helper | Rebuilds edited frontend sources into an isolated temporary `public/` directory. |
 | `helpers/hermes-routing.mjs` | Test helper | Local Hermes routing ledger, simulated model calls and acknowledgments. |
 | `helpers/mcp-client.mjs` | Test helper | Connects a real MCP client to an in-memory API fixture for the selected protocol version. |
 | `helpers/worker.mjs` | Test helper | Bundles `src/index.ts` once per test process. Exposes the API worker, hash helper and bundle source for CLI subprocesses. |
-| `helpers/native-browser.mjs` | Test helper | Starts an isolated native app and browser per test; tracks requests and waits for app idleness. |
+| `helpers/native-browser.mjs` | Test helper | Starts an isolated app and browser, tracks requests and detects page errors. Use `initialize: false` to seed custom identities and `holdRequest` to pause the next request. |
 | `helpers/native-server.mjs` | Test helper | Temporary loopback server and owner setup for CLI and delivery tests. |
 | `helpers/setup-api.mjs` | Test helper | In-memory API before owner creation, with a replaceable default access key. |
 | `visual-snapshots.mjs` | Tool | Not part of `npm test`: screenshots every main surface of a seeded workspace at desktop and phone sizes, and compares two runs. |

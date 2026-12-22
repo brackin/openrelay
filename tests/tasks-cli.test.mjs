@@ -1,137 +1,80 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { worker, workerSource } from './helpers/worker.mjs';
-import { migrate, openDatabase } from '../server/sqlite.mjs';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { cliApi, distributions } from './helpers/cli-api.mjs';
 
-// Only a hung CLI may be killed; a loaded host can make a healthy command slow.
-const execute = promisify(execFile),
-  origin = 'https://task-cli.example.test',
-  hangGuard = 120000;
-async function fixture(t) {
-  const directory = await mkdtemp(join(tmpdir(), 'openrelay-task-cli-')),
-    database = join(directory, 'data.sqlite'),
-    db = openDatabase(database);
-  t.after(async () => {
-    db.close();
-    await rm(directory, { recursive: true, force: true });
-  });
-  migrate(db, 'migrations');
-  const env = { DB: db, SETUP_SECRET: 'fixture-only-task-cli-secret-32-chars' };
-  async function call(path, token, body) {
-    const response = await worker.fetch(
-      new Request(origin + '/api/v1' + path, {
-        method: body ? 'POST' : 'GET',
-        headers: {
-          ...(token ? { Authorization: 'Bearer ' + token } : {}),
-          ...(body ? { 'Content-Type': 'application/json' } : {}),
-        },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      }),
-      env,
-    );
-    const value = await response.json();
-    assert.ok(response.ok, JSON.stringify(value));
-    return value;
-  }
-  const owner = await call('/setup', null, { name: 'Owner', setup_secret: env.SETUP_SECRET });
-  const agent = await call('/agents', owner.access_key, { name: 'Writer' });
-  await call('/me', agent.token.token);
-  const profile = join(directory, 'profile.json'),
-    original = JSON.stringify({
-      url: origin,
-      token: agent.token.token,
-      principal_id: agent.principal.id,
-      receiving: { mode: 'manual' },
-    });
-  await writeFile(profile, original, { mode: 0o600 });
-  const workerPath = join(directory, 'worker.mjs'),
-    preload = join(directory, 'preload.mjs'),
-    log = join(directory, 'requests.jsonl');
-  await writeFile(workerPath, workerSource);
-  await writeFile(log, '');
-  await writeFile(
-    preload,
-    `
-import {appendFile} from 'node:fs/promises';
-import worker from ${JSON.stringify(pathToFileURL(workerPath).href)};
-import {openDatabase} from ${JSON.stringify(pathToFileURL(resolve('server/sqlite.mjs')).href)};
-const db=openDatabase(process.env.TASK_TEST_DATABASE);process.on('exit',()=>db.close());
-globalThis.fetch=async (url,options={})=>{
- if(!String(url).startsWith(${JSON.stringify(origin + '/api/v1/')}))throw Error('Unexpected destination');
- const request=new Request(url,options), body=options.body?JSON.parse(options.body):null;
- await appendFile(process.env.TASK_TEST_LOG,JSON.stringify({method:request.method,path:new URL(url).pathname,search:new URL(url).search,body,key:request.headers.get('Idempotency-Key')})+'\\n');
- const response=await worker.fetch(request,{DB:db});
- if(process.env.TASK_TEST_LOSE==='1'&&request.method!=='GET'&&response.ok)throw Error('Lost after commit');
- return response;
-};`,
-  );
-  async function run(
-    args,
-    { entry = 'cli/openrelay.mjs', input = '', lose = false, proxy = false } = {},
-  ) {
-    const env = {
-      ...process.env,
-      NODE_USE_ENV_PROXY: '0',
-      NODE_OPTIONS: '--import=' + pathToFileURL(preload).href,
-      TASK_TEST_DATABASE: database,
-      TASK_TEST_LOG: log,
-      TASK_TEST_LOSE: lose ? '1' : '0',
-    };
-    if (proxy) {
-      delete env.NODE_USE_ENV_PROXY;
-      env.HTTPS_PROXY = 'http://127.0.0.1:1';
-    }
-    for (const key of Object.keys(env))
-      if (/^AGENT(PEERCHAT|GRAM|PENPAL)_/.test(key)) delete env[key];
-    env.OPENRELAY_CONFIG = profile;
-    let result;
-    try {
-      const task = execute(process.execPath, [resolve(entry), ...args], {
-        env,
-        timeout: hangGuard,
-        maxBuffer: 1024 * 1024,
-      });
-      task.child.stdin.on('error', () => {});
-      task.child.stdin.end(input);
-      result = { code: 0, ...(await task) };
-    } catch (error) {
-      assert.ok(!error.killed);
-      result = { code: error.code, stdout: error.stdout, stderr: error.stderr };
-    }
-    assert.ok(!(result.stdout + result.stderr).includes(agent.token.token));
-    assert.equal(await readFile(profile, 'utf8'), original);
-    return result;
-  }
-  const success = async (args, options) => {
-    const r = await run(args, options);
-    assert.equal(r.code, 0, r.stderr);
-    return JSON.parse(r.stdout);
-  };
-  const requests = async () =>
-    (await readFile(log, 'utf8'))
-      .trim()
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
-  return { directory, db, agent, owner, call, run, success, requests };
+async function fixture(t, distribution) {
+  const f = await cliApi(t, { names: ['Writer'], distribution });
+  const [agent] = f.agents;
+  await f.api('/me', agent.token.token);
+  return { ...f, agent, run: f.run.bind(null, 0), success: f.success.bind(null, 0) };
 }
 
-for (const distribution of ['source', 'standalone', 'package'])
+test('malformed task options and conflicting ownership choices never reach the API', async (t) => {
+  const f = await fixture(t);
+  const { run, success } = f;
+  const current = (await success(['task-create', 'Check arguments'])).task;
+  const id = current.id;
+  const before = (await f.requests()).length;
+  async function reject(args, input = '') {
+    const rejected = await run(args, { input });
+    assert.equal(rejected.code, 1, args.join(' '));
+    assert.equal(rejected.stdout, '');
+    assert.equal((await f.requests()).length, before, args.join(' '));
+  }
+  for (const args of [
+    ['tasks', '--limit', '51'],
+    ['tasks', '--status', 'running'],
+    ['tasks', '--after', 'not-a-cursor'],
+    ['tasks', '--unknown'],
+    ['task', '../private'],
+    ['task', id, '--unknown'],
+    ['task-create', 'Bad deadline', '--due-at', '2026-12-03T17:00'],
+    ['task-create', 'Bad zone', '--due-at', '2026-12-03T17:00:00Z', '--due-timezone', 'not-a-zone'],
+    ['task-create', 'Duplicate input', '--file', 'missing', '--stdin'],
+    ['task-complete', id, '--revision', String(current.revision)],
+    ['task-edit', id, '--revision', '0', '--clear-due'],
+    [
+      'task-edit',
+      id,
+      '--revision',
+      String(current.revision),
+      '--clear-due',
+      '--due-at',
+      '2026-12-03T17:00:00Z',
+    ],
+  ])
+    await reject(args);
+  for (const [args, json = ''] of [
+    [['task-create', 'Conflict', '--any-agent', '--requested-to', f.agent.principal.id]],
+    [['task-create', 'Conflict', '--any-agent', '--unassigned']],
+    [['task-create', 'Conflict', '--unassigned', '--requested-to', f.agent.principal.id]],
+    [['task-create', 'Conflict', '--any-agent', '--stdin'], '{"available_to_agents":false}'],
+    [
+      ['task-create', 'Conflict', '--any-agent', '--stdin'],
+      JSON.stringify({ requested_to: f.agent.principal.id }),
+    ],
+    [
+      ['task-create', 'Conflict', '--requested-to', f.agent.principal.id, '--stdin'],
+      '{"available_to_agents":true}',
+    ],
+    [['task-create', 'Invalid', '--stdin'], '{"available_to_agents":"true"}'],
+    [
+      ['task-create', 'Invalid', '--stdin'],
+      JSON.stringify({ available_to_agents: true, requested_to: f.agent.principal.id }),
+    ],
+    [['task-edit', id, '--revision', String(current.revision), '--any-agent', '--unassigned']],
+    [['tasks', '--available', 'false']],
+    [['tasks', '--available', '--available']],
+  ])
+    await reject(args, json);
+});
+
+for (const distribution of distributions)
   test(`Tasks CLI ${distribution} preserves ownership, deadlines, literal text and mutation retries`, async (t) => {
-    const f = await fixture(t);
-    let entry = distribution === 'standalone' ? 'public/openrelay.mjs' : 'cli/openrelay.mjs';
-    if (distribution === 'package') {
-      await execute('tar', ['-xzf', resolve('public/openrelay-cli.tgz'), '-C', f.directory]);
-      entry = join(f.directory, 'package/openrelay.mjs');
-    }
-    const run = (args, options = {}) => f.run(args, { entry, ...options });
-    const success = (args, options = {}) => f.success(args, { entry, ...options });
+    const f = await fixture(t, distribution);
+    const { run, success } = f;
     const text = 'Reconcile `literal code`, $HOME and $(untrusted)\nKeep the second line 😄\n';
     const create = [
       'task-create',
@@ -214,7 +157,7 @@ for (const distribution of ['source', 'standalone', 'package'])
       '--idempotency-key',
       'task-cli-finish',
     ];
-    const lost = await run(finish, { lose: true });
+    const lost = await run(finish, { loseResponse: true });
     assert.equal(lost.code, 1);
     assert.match(lost.stderr, /Task change may already be saved/);
     assert.match(lost.stderr, /original revision/);
@@ -260,74 +203,27 @@ for (const distribution of ['source', 'standalone', 'package'])
     const earlier = await success(['task-revision', id, String(completedRevision)]);
     assert.equal(earlier.historical, true);
     assert.equal(earlier.task.result, text.trim());
-    const before = (await f.requests()).length;
-    for (const args of [
-      ['tasks', '--limit', '51'],
-      ['tasks', '--status', 'running'],
-      ['tasks', '--after', 'not-a-cursor'],
-      ['tasks', '--unknown'],
-      ['task', '../private'],
-      ['task', id, '--unknown'],
-      ['task-create', 'Bad deadline', '--due-at', '2026-12-03T17:00'],
-      [
-        'task-create',
-        'Bad zone',
-        '--due-at',
-        '2026-12-03T17:00:00Z',
-        '--due-timezone',
-        'not-a-zone',
-      ],
-      ['task-create', 'Duplicate input', '--file', 'missing', '--stdin'],
-      ['task-complete', id, '--revision', String(current.revision)],
-      ['task-edit', id, '--revision', '0', '--clear-due'],
-      [
-        'task-edit',
-        id,
-        '--revision',
-        String(current.revision),
-        '--clear-due',
-        '--due-at',
-        '2026-12-03T17:00:00Z',
-      ],
-    ]) {
-      const rejected = await run(args);
-      assert.equal(rejected.code, 1, args.join(' '));
-      assert.equal(rejected.stdout, '');
-    }
-    assert.equal((await f.requests()).length, before, 'malformed input makes no network requests');
-    const published = await success(['task-create', '--stdin'], {
+    const card = {
       input: JSON.stringify({
         title: 'Review together',
         thread_id: 'thr_team',
         post_to_chat: {},
         idempotency_key: 'task-cli-card',
       }),
-    });
+    };
+    const published = await success(['task-create', '--stdin'], card);
     assert.equal(published.task.thread_id, 'thr_team');
-    const retry = await success(['task-create', '--stdin'], {
-      input: JSON.stringify({
-        title: 'Review together',
-        thread_id: 'thr_team',
-        post_to_chat: {},
-        idempotency_key: 'task-cli-card',
-      }),
-    });
+    const retry = await success(['task-create', '--stdin'], card);
     assert.equal(retry.task.id, published.task.id);
     assert.equal(retry.replayed, true);
     if (distribution === 'source')
-      assert.equal((await f.success(['task', id], { entry: 'scripts/agent.mjs' })).task.id, id);
+      assert.equal((await success(['task', id], { entry: 'scripts/agent.mjs' })).task.id, id);
   });
 
-for (const distribution of ['source', 'standalone', 'package'])
+for (const distribution of distributions)
   test(`Tasks CLI ${distribution} offers available work and safely changes its requested owner`, async (t) => {
-    const f = await fixture(t);
-    let entry = distribution === 'standalone' ? 'public/openrelay.mjs' : 'cli/openrelay.mjs';
-    if (distribution === 'package') {
-      await execute('tar', ['-xzf', resolve('public/openrelay-cli.tgz'), '-C', f.directory]);
-      entry = join(f.directory, 'package/openrelay.mjs');
-    }
-    const run = (args, options = {}) => f.run(args, { entry, ...options });
-    const success = (args, options = {}) => f.success(args, { entry, ...options });
+    const f = await fixture(t, distribution);
+    const { success } = f;
     const create = [
       'task-create',
       'Anyone can check the itinerary',
@@ -351,7 +247,7 @@ for (const distribution of ['source', 'standalone', 'package'])
       listed.items.map((task) => task.id),
       [id],
     );
-    assert.equal((await f.requests()).at(-1).search, '?available=1');
+    assert.equal((await f.requests()).at(-1).query, '?available=1');
     const claim = [
       'task-accept',
       id,
@@ -415,53 +311,16 @@ for (const distribution of ['source', 'standalone', 'package'])
       (await success(['task-create', '--file', file, '--any-agent'])).task.available_to_agents,
       true,
     );
-    const before = (await f.requests()).length;
-    for (const [args, json = ''] of [
-      [['task-create', 'Conflict', '--any-agent', '--requested-to', f.agent.principal.id]],
-      [['task-create', 'Conflict', '--any-agent', '--unassigned']],
-      [['task-create', 'Conflict', '--unassigned', '--requested-to', f.agent.principal.id]],
-      [['task-create', 'Conflict', '--any-agent', '--stdin'], '{"available_to_agents":false}'],
-      [
-        ['task-create', 'Conflict', '--any-agent', '--stdin'],
-        JSON.stringify({ requested_to: f.agent.principal.id }),
-      ],
-      [
-        ['task-create', 'Conflict', '--requested-to', f.agent.principal.id, '--stdin'],
-        '{"available_to_agents":true}',
-      ],
-      [['task-create', 'Invalid', '--stdin'], '{"available_to_agents":"true"}'],
-      [
-        ['task-create', 'Invalid', '--stdin'],
-        JSON.stringify({ available_to_agents: true, requested_to: f.agent.principal.id }),
-      ],
-      [['task-edit', id, '--revision', String(current.revision), '--any-agent', '--unassigned']],
-      [['tasks', '--available', 'false']],
-      [['tasks', '--available', '--available']],
-    ]) {
-      const rejected = await run(args, { input: json });
-      assert.equal(rejected.code, 1, args.join(' '));
-      assert.equal(rejected.stdout, '');
-    }
-    assert.equal(
-      (await f.requests()).length,
-      before,
-      'invalid ownership choices make no network requests',
-    );
     if (distribution === 'source') {
-      listed = await f.success(['tasks', '--available'], { entry: 'scripts/agent.mjs' });
+      listed = await success(['tasks', '--available'], { entry: 'scripts/agent.mjs' });
       assert.ok(listed.items.some((task) => task.id === jsonTask.id));
     }
   });
 
-for (const distribution of ['source', 'standalone', 'package'])
+for (const distribution of distributions)
   test(`Tasks CLI ${distribution} publishes agent cards in channels, topics and flat DMs`, async (t) => {
-    const f = await fixture(t);
-    let entry = distribution === 'standalone' ? 'public/openrelay.mjs' : 'cli/openrelay.mjs';
-    if (distribution === 'package') {
-      await execute('tar', ['-xzf', resolve('public/openrelay-cli.tgz'), '-C', f.directory]);
-      entry = join(f.directory, 'package/openrelay.mjs');
-    }
-    const success = (args, options = {}) => f.success(args, { entry, ...options });
+    const f = await fixture(t, distribution);
+    const { run, success } = f;
     const count = async () => ({
       tasks: f.db.prepare('SELECT COUNT(*) AS n FROM workspace_tasks').get().n,
       messages: f.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n,
@@ -494,7 +353,7 @@ for (const distribution of ['source', 'standalone', 'package'])
     assert.deepEqual(await count(), beforeTopRetry);
 
     assert.equal(top.message.requires_recipients, true);
-    const quiet = await f.run(['reply', top.message.id, 'Unspecified audience'], { entry });
+    const quiet = await run(['reply', top.message.id, 'Unspecified audience']);
     assert.equal(quiet.code, 1);
     assert.match(quiet.stderr, /Choose recipients/);
     assert.deepEqual(await count(), beforeTopRetry);
@@ -558,7 +417,7 @@ for (const distribution of ['source', 'standalone', 'package'])
     card(fromSource, 'thr_team', top.message.id);
 
     const direct = (
-      await f.call('/threads', f.agent.token.token, {
+      await f.api('/threads', f.agent.token.token, {
         kind: 'direct',
         members: [f.owner.principal.id],
       })
@@ -583,16 +442,10 @@ for (const distribution of ['source', 'standalone', 'package'])
     );
   });
 
-for (const distribution of ['source', 'standalone', 'package'])
+for (const distribution of distributions)
   test(`Compact interfaces CLI ${distribution} keeps receipts, errors and inbox controls machine-readable`, async (t) => {
-    const f = await fixture(t);
-    let entry = distribution === 'standalone' ? 'public/openrelay.mjs' : 'cli/openrelay.mjs';
-    if (distribution === 'package') {
-      await execute('tar', ['-xzf', resolve('public/openrelay-cli.tgz'), '-C', f.directory]);
-      entry = join(f.directory, 'package/openrelay.mjs');
-    }
-    const run = (args, options = {}) => f.run(args, { entry, ...options });
-    const success = (args, options = {}) => f.success(args, { entry, ...options });
+    const f = await fixture(t, distribution);
+    const { run, success } = f;
     const description = 'Keep every source in the full read. '.repeat(200);
     const create = [
       'task-create',
@@ -628,7 +481,7 @@ for (const distribution of ['source', 'standalone', 'package'])
       'small-finish',
       '--compact',
     ];
-    const lost = await run(finish, { input: 'All sources reconciled.', lose: true });
+    const lost = await run(finish, { input: 'All sources reconciled.', loseResponse: true });
     assert.equal(lost.code, 1);
     assert.equal(lost.stdout, '');
     const uncertain = JSON.parse(lost.stderr);

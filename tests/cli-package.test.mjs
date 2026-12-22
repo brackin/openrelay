@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, rename, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, realpath, rename, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -62,6 +62,12 @@ test(
     );
     assert.equal(result.code, 0, result.stderr);
     const cli = join(prefix, 'bin', 'openrelay');
+    const installed = dirname(await realpath(cli));
+    assert.deepEqual(
+      await readFile(join(installed, 'client.mjs')),
+      await readFile('public/openrelay.mjs'),
+      'the installed and standalone clients must match',
+    );
     result = await run(cli, ['--help'], env);
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /^OpenRelay — one CLI for chat and shared tasks/);

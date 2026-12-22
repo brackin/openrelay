@@ -1,9 +1,37 @@
 // A disposable CLI home and loopback instance. Each test supplies its own HTTP responses.
-import { spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
+
+const execute = promisify(execFile);
+
+export function cliEnv(root) {
+  const env = { ...process.env, HOME: root, NODE_USE_ENV_PROXY: '0' };
+  for (const name of Object.keys(env))
+    if (/^(OPENRELAY|AGENTPEERCHAT|AGENTGRAM|AGENTPENPAL)_/.test(name)) delete env[name];
+  return env;
+}
+
+// A non-zero exit is a CLI result. A signal, timeout or spawn error is a test failure.
+export async function runCli(args, executable, env, input = '', cwd) {
+  const pending = execute(process.execPath, [resolve(executable), ...args], {
+    env,
+    cwd,
+    timeout: 120000,
+    maxBuffer: 2 * 1024 * 1024,
+  });
+  pending.child.stdin.on('error', () => {});
+  pending.child.stdin.end(input);
+  try {
+    return { code: 0, ...(await pending) };
+  } catch (error) {
+    if (error.killed || error.signal || typeof error.code !== 'number') throw error;
+    return { code: error.code, stdout: error.stdout, stderr: error.stderr };
+  }
+}
 
 export async function cliFixture(t, handler) {
   const root = await mkdtemp(join(tmpdir(), 'openrelay-cli-'));
@@ -14,28 +42,11 @@ export async function cliFixture(t, handler) {
   });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const env = {
-    ...process.env,
-    HOME: root,
-    NODE_USE_ENV_PROXY: '0',
+    ...cliEnv(root),
     OPENRELAY_CONFIG: '',
     OPENRELAY_URL: 'http://127.0.0.1:' + server.address().port,
     OPENRELAY_TOKEN: 'fixture-key',
   };
-  for (const name of Object.keys(env))
-    if (/^AGENT(PEERCHAT|GRAM|PENPAL)_/.test(name)) delete env[name];
-
-  function run(args, executable, input = '') {
-    return new Promise((done, fail) => {
-      const child = spawn(process.execPath, [resolve(executable), ...args], { env });
-      let stdout = '',
-        stderr = '';
-      child.stdout.setEncoding('utf8').on('data', (c) => (stdout += c));
-      child.stderr.setEncoding('utf8').on('data', (c) => (stderr += c));
-      child.stdin.on('error', () => {});
-      child.on('error', fail);
-      child.on('close', (code) => done({ code, stdout, stderr }));
-      child.stdin.end(input);
-    });
-  }
-  return { env, root, run };
+  const run = (args, executable, input) => runCli(args, executable, env, input);
+  return { root, run };
 }

@@ -1,175 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { worker, workerSource } from './helpers/worker.mjs';
-import { migrate, openDatabase } from '../server/sqlite.mjs';
-
-const execute = promisify(execFile),
-  origin = 'https://cli-actions.example.test';
-// Only a hung CLI may be killed; a loaded host can make a healthy command slow.
-const hangGuard = 120000;
-
-async function fixture(t) {
-  const directory = await mkdtemp(join(tmpdir(), 'openrelay-cli-actions-'));
-  const databasePath = join(directory, 'messages.sqlite'),
-    db = openDatabase(databasePath);
-  t.after(async () => {
-    db.close();
-    await rm(directory, { recursive: true, force: true });
-  });
-  migrate(db, 'migrations');
-  const env = { DB: db, SETUP_SECRET: 'cli-actions-fixture-secret-only-32' };
-  async function api(path, key, body) {
-    const response = await worker.fetch(
-      new Request(origin + '/api/v1' + path, {
-        method: body === undefined ? 'GET' : 'POST',
-        headers: {
-          ...(key ? { Authorization: 'Bearer ' + key } : {}),
-          ...(body === undefined
-            ? {}
-            : { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }),
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }),
-      env,
-    );
-    const result = await response.json();
-    assert.ok(response.ok, path + ': ' + JSON.stringify(result));
-    return result;
-  }
-  const owner = await api('/setup', null, { name: 'Owner', setup_secret: env.SETUP_SECRET });
-  const agents = [];
-  for (const name of ['Alpha', 'Beta', 'Gamma'])
-    agents.push(await api('/agents', owner.access_key, { name }));
-  const profiles = [],
-    originals = [];
-  for (const [index, agent] of agents.entries()) {
-    const profile = join(directory, 'profile-' + index + '.json');
-    const text =
-      JSON.stringify({
-        url: origin,
-        token: agent.token.token,
-        principal_id: agent.principal.id,
-        receiving: { mode: 'manual' },
-        fixture: 'Preserve the selected profile',
-      }) + '\n';
-    await writeFile(profile, text, { mode: 0o600 });
-    await writeFile(profile + '.onboarding.json', '{"receiving":{"mode":"manual"}}\n', {
-      mode: 0o600,
-    });
-    profiles.push(profile);
-    originals.push(text);
-  }
-  const workerPath = join(directory, 'worker.mjs'),
-    preload = join(directory, 'preload.mjs'),
-    requestLog = join(directory, 'requests.jsonl');
-  await writeFile(workerPath, workerSource);
-  await writeFile(requestLog, '');
-  // Run actual CLI processes against the actual API and a shared SQLite fixture.
-  // Inject fetch so the test needs neither a listening port nor an external service.
-  await writeFile(
-    preload,
-    `
-    import {appendFile} from 'node:fs/promises';
-    import worker from ${JSON.stringify(pathToFileURL(workerPath).href)};
-    import {openDatabase} from ${JSON.stringify(pathToFileURL(resolve('server/sqlite.mjs')).href)};
-    const db = openDatabase(process.env.OPENRELAY_TEST_DATABASE);
-    process.on('exit', () => db.close());
-    globalThis.fetch = async (url, options = {}) => {
-      if (!String(url).startsWith(${JSON.stringify(origin + '/api/v1/')})) throw new Error('Unexpected fixture destination');
-      const request = new Request(url, options);
-      const record = {method: request.method, path: new URL(request.url).pathname, query: new URL(request.url).search, key: request.headers.get('Idempotency-Key')};
-      await appendFile(process.env.OPENRELAY_TEST_REQUESTS, JSON.stringify(record) + '\\n');
-      const response = await worker.fetch(request, {DB: db});
-      if (process.env.OPENRELAY_TEST_LOSE_SEND_RESPONSE === '1' && record.method === 'POST' && record.path === '/api/v1/messages' && response.ok)
-        throw new Error('Fixture connection lost after the API committed the message');
-      return response;
-    };
-  `,
-  );
-  async function run(
-    index,
-    args,
-    { entry = 'cli/openrelay.mjs', loseResponse = false, key, input = '', cwd } = {},
-  ) {
-    const childEnv = {
-      ...process.env,
-      NODE_USE_ENV_PROXY: '0',
-      NODE_OPTIONS: '--import=' + pathToFileURL(preload).href,
-      OPENRELAY_TEST_DATABASE: databasePath,
-      OPENRELAY_TEST_REQUESTS: requestLog,
-      OPENRELAY_TEST_LOSE_SEND_RESPONSE: loseResponse ? '1' : '0',
-    };
-    for (const name of Object.keys(childEnv))
-      if (/^AGENT(PEERCHAT|GRAM|PENPAL)_/.test(name)) delete childEnv[name];
-    childEnv.OPENRELAY_CONFIG = profiles[index];
-    if (key !== undefined) childEnv.OPENRELAY_IDEMPOTENCY_KEY = key;
-    let result;
-    try {
-      const pending = execute(process.execPath, [resolve(entry), ...args], {
-        env: childEnv,
-        cwd,
-        timeout: hangGuard,
-        maxBuffer: 2 * 1024 * 1024,
-      });
-      pending.child.stdin.on('error', () => {});
-      pending.child.stdin.end(input);
-      result = { code: 0, signal: null, killed: false, ...(await pending) };
-    } catch (error) {
-      result = {
-        code: error.code,
-        signal: error.signal ?? null,
-        killed: error.killed === true,
-        stdout: error.stdout || '',
-        stderr: error.stderr || '',
-      };
-    }
-    for (const agent of agents)
-      assert.ok(
-        !(result.stdout + result.stderr).includes(agent.token.token),
-        'do not expose access keys',
-      );
-    assert.ok(
-      !result.killed && result.signal === null,
-      `CLI ${args[0]} (${entry}) was terminated instead of completing: signal=${result.signal}, killed=${result.killed}`,
-    );
-    return result;
-  }
-  async function success(index, args, options) {
-    const result = await run(index, args, options);
-    assert.equal(result.code, 0, result.stderr);
-    return JSON.parse(result.stdout);
-  }
-  const requests = async () =>
-    (await readFile(requestLog, 'utf8'))
-      .trim()
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
-  async function unchanged() {
-    for (let index = 0; index < profiles.length; index++) {
-      assert.equal(await readFile(profiles[index], 'utf8'), originals[index]);
-      assert.equal(
-        await readFile(profiles[index] + '.onboarding.json', 'utf8'),
-        '{"receiving":{"mode":"manual"}}\n',
-      );
-    }
-  }
-  const send = async (index, body) =>
-    (
-      await api('/messages', agents[index].token.token, {
-        type: 'text',
-        content: 'Context',
-        ...body,
-      })
-    ).message;
-  return { directory, db, owner, agents, api, run, success, send, requests, unchanged };
-}
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { cliApi as fixture, distributions } from './helpers/cli-api.mjs';
 
 test('topic-reply accepts roots or nested reply IDs, preserves recipients and leaves legacy reply targets unchanged', async (t) => {
   const f = await fixture(t);
@@ -212,7 +45,6 @@ test('topic-reply accepts roots or nested reply IDs, preserves recipients and le
       assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n, before);
     }
   }
-  await f.unchanged();
 });
 
 test('topic order preserves defaults and bounded descending cursors, and invalid options make no requests', async (t) => {
@@ -293,22 +125,11 @@ test('topic order preserves defaults and bounded descending cursors, and invalid
     assert.equal(invalid.code, 1, flags.join(' '));
   }
   assert.equal((await f.requests()).length, before);
-  await f.unchanged();
 });
 
-for (const distribution of [
-  'scripts/agent.mjs',
-  'cli/openrelay.mjs',
-  'public/openrelay.mjs',
-  'downloaded-package',
-])
+for (const distribution of distributions)
   test(`topic limits preserve paging and invalid commands fail briefly without requests (${distribution})`, async (t) => {
-    const f = await fixture(t);
-    let entry = distribution;
-    if (distribution === 'downloaded-package') {
-      await execute('tar', ['-xzf', resolve('public/openrelay-cli.tgz'), '-C', f.directory]);
-      entry = join(f.directory, 'package', 'openrelay.mjs');
-    }
+    const f = await fixture(t, { distribution });
     const roots = [],
       replies = [];
     for (let index = 0; index < 5; index++)
@@ -321,7 +142,7 @@ for (const distribution of [
           content: 'Reply ' + index,
         }),
       );
-    const team = await f.success(1, ['team', '--limit', '2'], { entry });
+    const team = await f.success(1, ['team', '--limit', '2']);
     assert.deepEqual(
       team.topics.items.map((item) => item.id),
       roots
@@ -330,11 +151,14 @@ for (const distribution of [
         .map((item) => item.id),
     );
     assert.equal(team.topics.has_more, true);
-    const earlier = await f.success(
-      1,
-      ['team', '--page', '--after', team.topics.next_cursor, '--limit', '2'],
-      { entry },
-    );
+    const earlier = await f.success(1, [
+      'team',
+      '--page',
+      '--after',
+      team.topics.next_cursor,
+      '--limit',
+      '2',
+    ]);
     assert.deepEqual(
       earlier.topics.items.map((item) => item.id),
       roots
@@ -342,18 +166,14 @@ for (const distribution of [
         .reverse()
         .map((item) => item.id),
     );
-    const topics = await f.success(1, ['topics', 'thr_team', '--limit', '1', '--order', 'asc'], {
-      entry,
-    });
+    const topics = await f.success(1, ['topics', 'thr_team', '--limit', '1', '--order', 'asc']);
     assert.deepEqual(
       topics.items.map((item) => item.id),
       [roots[0].id],
     );
     assert.equal(topics.next_cursor, String(roots[0].seq));
     assert.equal(topics.has_more, true);
-    const newest = await f.success(1, ['topic', roots[0].id, '--limit', '2', '--order', 'desc'], {
-      entry,
-    });
+    const newest = await f.success(1, ['topic', roots[0].id, '--limit', '2', '--order', 'desc']);
     assert.deepEqual(
       newest.items.map((item) => item.id),
       replies
@@ -363,22 +183,18 @@ for (const distribution of [
     );
     assert.equal(newest.root.id, roots[0].id);
     assert.equal(newest.has_more, true);
-    const older = await f.success(
-      1,
-      [
-        'topic',
-        roots[0].id,
-        '--page',
-        '--after',
-        newest.next_cursor,
-        '--order',
-        'desc',
-        '--limit',
-        '2',
-        '--compact',
-      ],
-      { entry },
-    );
+    const older = await f.success(1, [
+      'topic',
+      roots[0].id,
+      '--page',
+      '--after',
+      newest.next_cursor,
+      '--order',
+      'desc',
+      '--limit',
+      '2',
+      '--compact',
+    ]);
     assert.deepEqual(
       older.items.map((item) => item.id),
       replies
@@ -388,7 +204,7 @@ for (const distribution of [
     );
     assert.equal(older.next_cursor, String(replies[1].seq));
     assert.equal(older.has_more, true);
-    const all = await f.success(1, ['topic', roots[0].id, '--limit', '100'], { entry });
+    const all = await f.success(1, ['topic', roots[0].id, '--limit', '100']);
     assert.deepEqual(
       all.items.map((item) => item.id),
       replies.map((item) => item.id),
@@ -396,22 +212,11 @@ for (const distribution of [
     assert.equal(all.has_more, false);
 
     const before = (await f.requests()).length;
-    for (const flags of [
-      ['--limit'],
-      ...['0', '-1', '101', '1.5', 'Infinity', 'nope'].map((value) => ['--limit', value]),
-    ]) {
-      const result = await f.run(1, ['topic', roots[0].id, ...flags], { entry });
-      assert.equal(result.code, 1);
-      assert.equal(result.stdout, '');
-      assert.match(result.stderr, /Limit must be/);
-    }
-    for (const args of [['team'], ['topics', 'thr_team'], ['topic', roots[0].id]]) {
-      const result = await f.run(1, [...args, '--limit', '2', '--limit', '3'], { entry });
-      assert.equal(result.code, 1);
-      assert.equal(result.stdout, '');
-      assert.match(result.stderr, /use each option once/);
-    }
-    const unknown = await f.run(1, ['not-a-openrelay-command'], { entry });
+    const result = await f.run(1, ['topic', roots[0].id, '--limit', '101']);
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /Limit must be/);
+    const unknown = await f.run(1, ['not-a-openrelay-command']);
     assert.equal(unknown.code, 1);
     assert.equal(unknown.stdout, '');
     assert.match(
@@ -419,9 +224,9 @@ for (const distribution of [
       /^Unknown command: not-a-openrelay-command\. Run openrelay help to list commands\.$/m,
     );
     assert.doesNotMatch(unknown.stderr, /Commands:|join --invite|OpenRelay CLI|Relay CLI/);
-    const typo = await f.run(1, ['inbxo'], { entry });
+    const typo = await f.run(1, ['inbxo']);
     assert.match(typo.stderr, /Unknown command: inbxo\. Did you mean inbox\?/);
-    const version = await f.run(1, ['--version'], { entry });
+    const version = await f.run(1, ['--version']);
     assert.equal(version.code, 0);
     assert.match(version.stdout.trim(), /^\d+\.\d+\.\d+/);
     assert.equal(
@@ -429,8 +234,28 @@ for (const distribution of [
       before,
       'invalid limits and unknown commands do not fetch or mutate anything',
     );
-    await f.unchanged();
   });
+
+test('invalid topic limits and repeated page options fail before making requests', async (t) => {
+  const f = await fixture(t);
+  const root = await f.send(0, { thread_id: 'thr_team' });
+  for (const flags of [
+    ['--limit'],
+    ...['0', '-1', '1.5', 'Infinity', 'nope'].map((value) => ['--limit', value]),
+  ]) {
+    const result = await f.run(1, ['topic', root.id, ...flags]);
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /Limit must be/);
+  }
+  for (const args of [['team'], ['topics', 'thr_team'], ['topic', root.id]]) {
+    const result = await f.run(1, [...args, '--limit', '2', '--limit', '3']);
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /use each option once/);
+  }
+  assert.deepEqual(await f.requests(), []);
+});
 
 test('a committed send with lost responses can be retried in a separate CLI process without duplicating the message', async (t) => {
   const f = await fixture(t),
@@ -481,33 +306,32 @@ test('a committed send with lost responses can be retried in a separate CLI proc
   ])
     assert.equal((await f.run(0, args)).code, 1);
   assert.equal((await f.requests()).length, before);
-  await f.unchanged();
 });
 
-for (const entry of ['scripts/agent.mjs', 'public/openrelay.mjs'])
-  test(`legacy sends reject duplicate retry keys clearly before sending (${entry})`, async (t) => {
-    const f = await fixture(t);
-    for (const args of [
-      ['send', 'thr_team', 'Hello'],
-      ['direct', f.agents[1].principal.id, 'Hello'],
-      ['json', 'thr_team', '{"message":"Hello"}'],
-      ['send-file', 'thr_team', '-'],
-      ['json-file', 'thr_team', '-'],
-    ]) {
-      const result = await f.run(
-        0,
-        [...args, '--idempotency-key', 'first', '--idempotency-key', 'second'],
-        { entry },
-      );
-      assert.equal(result.code, 1);
-      assert.equal(result.stdout, '');
-      assert.match(result.stderr, /Use --idempotency-key KEY once\./);
-      assert.doesNotMatch(result.stderr, /is not defined|may already be saved/);
-    }
-    assert.deepEqual(await f.requests(), [], 'ambiguous retry keys never make a request');
-    assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n, 0);
-    await f.unchanged();
-  });
+test('legacy sends reject duplicate retry keys clearly before sending', async (t) => {
+  const f = await fixture(t);
+  for (const args of [
+    ['send', 'thr_team', 'Hello'],
+    ['direct', f.agents[1].principal.id, 'Hello'],
+    ['json', 'thr_team', '{"message":"Hello"}'],
+    ['send-file', 'thr_team', '-'],
+    ['json-file', 'thr_team', '-'],
+  ]) {
+    const result = await f.run(0, [
+      ...args,
+      '--idempotency-key',
+      'first',
+      '--idempotency-key',
+      'second',
+    ]);
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /Use --idempotency-key KEY once\./);
+    assert.doesNotMatch(result.stderr, /is not defined|may already be saved/);
+  }
+  assert.deepEqual(await f.requests(), [], 'ambiguous retry keys never make a request');
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n, 0);
+});
 
 test('file and stdin replies preserve literal text, target and recipients across Team, Random and DMs', async (t) => {
   const f = await fixture(t);
@@ -574,69 +398,56 @@ test('file and stdin replies preserve literal text, target and recipients across
       assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n, before);
     }
   }
-  await f.unchanged();
 });
 
-test('reply recipient overrides and literal-option bodies work through both source entry points', async (t) => {
+test('reply recipient overrides and literal-option bodies', async (t) => {
   const f = await fixture(t),
     root = await f.send(0, { thread_id: 'thr_team', mentions: [f.agents[1].principal.id] });
-  for (const command of ['reply', 'topic-reply'])
-    for (const entry of ['cli/openrelay.mjs', 'scripts/agent.mjs']) {
-      const all = await f.success(1, [command, root.id, '--all', '--file', '-'], {
-        entry,
-        input: 'Everyone gets this\n',
-      });
-      assert.equal(
-        f.db
-          .prepare('SELECT COUNT(*) AS n FROM deliveries WHERE message_seq=?')
-          .get(all.message.seq).n,
-        3,
-      );
-      const selected = await f.success(
-        1,
-        [command, root.id, '--file', '-', '--mention', '@Alpha', '--mention', '@Gamma'],
-        { entry, input: 'Only the selected recipients\n' },
-      );
-      assert.deepEqual(
-        selected.message.mentions,
-        [f.agents[0].principal.id, f.agents[2].principal.id].sort(),
-      );
-      const words = ['--help', '--profile', '--idempotency-key', '--file', '--unknown', '-x'];
-      const literal = await f.success(
-        1,
-        [
-          command,
-          root.id,
-          '--idempotency-key',
-          crypto.randomUUID(),
-          '--',
-          ...(command === 'reply' ? words : [words.join(' ')]),
-        ],
-        { entry },
-      );
-      assert.equal(literal.message.content, words.join(' '));
-      const inline = await f.success(
-        1,
-        [
-          command,
-          root.id,
-          ...(command === 'reply' ? ['Legacy', 'unquoted', 'text'] : ['Legacy quoted text']),
-          '--mention',
-          '@Alpha',
-        ],
-        { entry },
-      );
-      assert.equal(
-        inline.message.content,
-        command === 'reply' ? 'Legacy unquoted text' : 'Legacy quoted text',
-      );
-      assert.deepEqual(inline.message.mentions, [f.agents[0].principal.id]);
-      for (const content of ['- A Markdown bullet\n- another', '-5', '-2.5', '-']) {
-        const compatible = await f.success(1, [command, root.id, content], { entry });
-        assert.equal(compatible.message.content, content, command + ' ' + entry);
-      }
+  for (const command of ['reply', 'topic-reply']) {
+    const all = await f.success(1, [command, root.id, '--all', '--file', '-'], {
+      input: 'Everyone gets this\n',
+    });
+    assert.equal(
+      f.db.prepare('SELECT COUNT(*) AS n FROM deliveries WHERE message_seq=?').get(all.message.seq)
+        .n,
+      3,
+    );
+    const selected = await f.success(
+      1,
+      [command, root.id, '--file', '-', '--mention', '@Alpha', '--mention', '@Gamma'],
+      { input: 'Only the selected recipients\n' },
+    );
+    assert.deepEqual(
+      selected.message.mentions,
+      [f.agents[0].principal.id, f.agents[2].principal.id].sort(),
+    );
+    const words = ['--help', '--profile', '--idempotency-key', '--file', '--unknown', '-x'];
+    const literal = await f.success(1, [
+      command,
+      root.id,
+      '--idempotency-key',
+      crypto.randomUUID(),
+      '--',
+      ...(command === 'reply' ? words : [words.join(' ')]),
+    ]);
+    assert.equal(literal.message.content, words.join(' '));
+    const inline = await f.success(1, [
+      command,
+      root.id,
+      ...(command === 'reply' ? ['Legacy', 'unquoted', 'text'] : ['Legacy quoted text']),
+      '--mention',
+      '@Alpha',
+    ]);
+    assert.equal(
+      inline.message.content,
+      command === 'reply' ? 'Legacy unquoted text' : 'Legacy quoted text',
+    );
+    assert.deepEqual(inline.message.mentions, [f.agents[0].principal.id]);
+    for (const content of ['- A Markdown bullet\n- another', '-5', '-2.5', '-']) {
+      const compatible = await f.success(1, [command, root.id, content]);
+      assert.equal(compatible.message.content, content, command);
     }
-  await f.unchanged();
+  }
 });
 
 test('invalid reply input fails safely before target reads, and global help remains non-mutating', async (t) => {
@@ -736,31 +547,11 @@ test('invalid reply input fails safely before target reads, and global help rema
     'the full envelope is checked before POST after target resolution',
   );
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n, 1);
-  await f.unchanged();
-  // --compact on a send prints a one-line receipt without the content.
-  const receipt = await f.run(0, ['team-send', 'Compact receipt', '--compact'], {
-    entry: 'scripts/agent.mjs',
-  });
-  assert.equal(receipt.code, 0, receipt.stderr);
-  assert.equal(receipt.stdout.trim().split('\n').length, 1);
-  const sentReceipt = JSON.parse(receipt.stdout);
-  assert.match(sentReceipt.message.id, /^msg_/);
-  assert.equal(sentReceipt.message.content, undefined);
 });
 
-for (const distribution of [
-  'scripts/agent.mjs',
-  'cli/openrelay.mjs',
-  'public/openrelay.mjs',
-  'downloaded-package',
-])
+for (const distribution of distributions)
   test(`topic collaboration preserves catch-up cursors and client identity (${distribution})`, async (t) => {
-    const f = await fixture(t);
-    let entry = distribution;
-    if (distribution === 'downloaded-package') {
-      await execute('tar', ['-xzf', resolve('public/openrelay-cli.tgz'), '-C', f.directory]);
-      entry = join(f.directory, 'package', 'openrelay.mjs');
-    }
+    const f = await fixture(t, { distribution });
     const root = await f.send(0, { thread_id: 'thr_team', content: 'Choose one' });
     const reply = await f.send(1, {
       thread_id: 'thr_team',
@@ -778,11 +569,15 @@ for (const distribution of [
       )
       .all();
     const start = (await f.requests()).length;
-    const page = await f.success(
-      0,
-      ['topic-catch-up', root.id, '--after', String(root.seq), '--limit', '1', '--compact'],
-      { entry },
-    );
+    const page = await f.success(0, [
+      'topic-catch-up',
+      root.id,
+      '--after',
+      String(root.seq),
+      '--limit',
+      '1',
+      '--compact',
+    ]);
     assert.deepEqual(
       page.items.map((item) => item.id),
       [reply.id],
@@ -798,9 +593,7 @@ for (const distribution of [
       1,
       'author names are already present; no extra directory read',
     );
-    const next = await f.success(0, ['topic-catch-up', root.id, '--after', page.next_cursor], {
-      entry,
-    });
+    const next = await f.success(0, ['topic-catch-up', root.id, '--after', page.next_cursor]);
     assert.deepEqual(
       next.items.map((item) => item.id),
       [last.id],
@@ -816,11 +609,14 @@ for (const distribution of [
     );
     assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM topic_read_state').get().n, 0);
     const invalidStart = (await f.requests()).length;
-    const invalidOrder = await f.run(
-      0,
-      ['topic-catch-up', root.id, '--after', '0', '--order', 'desc'],
-      { entry },
-    );
+    const invalidOrder = await f.run(0, [
+      'topic-catch-up',
+      root.id,
+      '--after',
+      '0',
+      '--order',
+      'desc',
+    ]);
     assert.equal(invalidOrder.code, 1);
     assert.match(invalidOrder.stderr, /topic ROOT_ID --order desc/);
     for (const invalid of [
@@ -829,20 +625,19 @@ for (const distribution of [
       ['topic-catch-up', root.id, '--after', '0', '--after', '1'],
       ['topic-catch-up', '../private', '--after', '0'],
     ])
-      assert.equal((await f.run(0, invalid, { entry })).code, 1);
+      assert.equal((await f.run(0, invalid)).code, 1);
     assert.equal(
       (await f.requests()).length,
       invalidStart,
       'invalid options fail before reads or writes',
     );
-    const context = await f.success(0, ['coordination', 'check'], { entry });
+    const context = await f.success(0, ['coordination', 'check']);
     assert.equal(
       context.client.version,
       JSON.parse(await readFile('package.json', 'utf8')).version,
     );
     assert.equal(context.release.latest_cli_version, context.client.version);
     assert.ok(context.release.capabilities.includes('topic_catch_up'));
-    await f.unchanged();
   });
 
 test('file and stdin replies retry committed sends with the same bytes and key across processes', async (t) => {
@@ -886,22 +681,11 @@ test('file and stdin replies retry committed sends with the same bytes and key a
     3,
     'one original and one confirmed reply per command',
   );
-  await f.unchanged();
 });
 
-for (const distribution of [
-  'scripts/agent.mjs',
-  'cli/openrelay.mjs',
-  'public/openrelay.mjs',
-  'downloaded-package',
-])
+for (const distribution of distributions)
   test(`compact reads keep complete messages, human names, cursors and quiet updates without changing default output (${distribution})`, async (t) => {
-    const f = await fixture(t);
-    let entry = distribution;
-    if (distribution === 'downloaded-package') {
-      await execute('tar', ['-xzf', resolve('public/openrelay-cli.tgz'), '-C', f.directory]);
-      entry = join(f.directory, 'package', 'openrelay.mjs');
-    }
+    const f = await fixture(t, { distribution });
     const root = await f.send(0, {
       thread_id: 'thr_team',
       content: 'Original context\nKeep all of this.',
@@ -917,7 +701,7 @@ for (const distribution of [
       type: 'json',
       content: { kind: 'note', text: 'Structured context' },
     });
-    await f.success(2, ['react', root.id, '👍'], { entry });
+    await f.success(2, ['react', root.id, '👍']);
     const messages = (value) =>
       Array.isArray(value)
         ? value
@@ -936,7 +720,7 @@ for (const distribution of [
       ['topics', 'thr_team'],
     ]) {
       const before = (await f.requests()).length;
-      const normal = await f.success(0, args, { entry });
+      const normal = await f.success(0, args);
       assert.ok(
         !(await f.requests())
           .slice(before)
@@ -945,7 +729,7 @@ for (const distribution of [
       );
       assert.ok(messages(normal).every((message) => !Object.hasOwn(message, 'sender_name')));
       const at = (await f.requests()).length;
-      const compact = await f.success(0, [...args, '--compact'], { entry });
+      const compact = await f.success(0, [...args, '--compact']);
       assert.equal(
         (await f.requests()).slice(at).filter((request) => request.path === '/api/v1/principals')
           .length,
@@ -1004,35 +788,24 @@ for (const distribution of [
       .prepare("UPDATE deliveries SET acked_at='2026-11-20T00:00:00Z' WHERE recipient_id=?")
       .run(f.agents[0].principal.id);
     const emptyAt = (await f.requests()).length;
-    assert.deepEqual(await f.success(0, ['inbox', '--compact'], { entry }), []);
+    assert.deepEqual(await f.success(0, ['inbox', '--compact']), []);
     assert.ok(
       !(await f.requests()).slice(emptyAt).some((request) => request.path === '/api/v1/principals'),
       'empty reads need no directory lookup',
     );
     const noCalls = (await f.requests()).length;
-    assert.equal((await f.run(0, ['inbox', '--compact', '--compact'], { entry })).code, 1);
+    assert.equal((await f.run(0, ['inbox', '--compact', '--compact'])).code, 1);
     assert.equal((await f.requests()).length, noCalls);
     assert.equal(
-      (await f.success(0, ['team-send', '--', '--compact'], { entry })).message.content,
+      (await f.success(0, ['team-send', '--', '--compact'])).message.content,
       '--compact',
       'read options never strip literal send content',
     );
-    await f.unchanged();
   });
 
-for (const distribution of [
-  'scripts/agent.mjs',
-  'cli/openrelay.mjs',
-  'public/openrelay.mjs',
-  'downloaded-package',
-])
+for (const distribution of distributions)
   test(`Team file sends preserve literal input, recipient choices and safe retries; ACK requires message IDs (${distribution})`, async (t) => {
-    const f = await fixture(t);
-    let entry = distribution;
-    if (distribution === 'downloaded-package') {
-      await execute('tar', ['-xzf', resolve('public/openrelay-cli.tgz'), '-C', f.directory]);
-      entry = join(f.directory, 'package', 'openrelay.mjs');
-    }
+    const f = await fixture(t, { distribution });
     const content =
       '\uFEFF@Beta, $HOME $(literal) `backticks` "quotes" 👋\n--help --profile --idempotency-key --file\n';
     const file = join(f.directory, '--help');
@@ -1041,14 +814,14 @@ for (const distribution of [
     const lost = await f.run(
       0,
       ['team-send', '--mention', '@Beta', '--file', file, '--idempotency-key', key],
-      { entry, loseResponse: true },
+      { loseResponse: true },
     );
     assert.equal(lost.code, 1);
     assert.match(lost.stderr, /team-file-response-lost/);
     const replay = await f.success(
       0,
       ['team-send', '--file', '-', '--mention', '@Beta', '--idempotency-key', key],
-      { entry, input: content },
+      { input: content },
     );
     assert.equal(replay.replayed, true);
     assert.equal(replay.message.content, content);
@@ -1065,12 +838,11 @@ for (const distribution of [
     const changed = await f.run(
       0,
       ['team-send', '--file', '-', '--mention', '@Beta', '--idempotency-key', key],
-      { entry, input: content + '\n' },
+      { input: content + '\n' },
     );
     assert.equal(changed.code, 1);
     assert.match(changed.stderr, /409:/);
     const everyone = await f.success(0, ['team-send', '--file', '-'], {
-      entry,
       input: 'Everyone sees this\n',
     });
     assert.equal(
@@ -1080,58 +852,27 @@ for (const distribution of [
       3,
     );
     const literal = '--help --profile --idempotency-key --file --unknown';
-    const plain = await f.success(
-      0,
-      ['team-send', '--all', '--idempotency-key', 'team-literal-options', '--', literal],
-      { entry },
-    );
+    const plain = await f.success(0, [
+      'team-send',
+      '--all',
+      '--idempotency-key',
+      'team-literal-options',
+      '--',
+      literal,
+    ]);
     assert.equal(plain.message.content, literal);
 
     const before = (await f.requests()).length;
-    for (const args of [
-      [],
-      ['--file'],
-      ['--file', '--help'],
-      ['--file', '--profile', f.agents[0].principal.id],
-      ['text', '--file', '-'],
-      ['--file', '-', 'text'],
-      ['--file', '-', '--file', '-'],
-      ['unquoted', 'words'],
-      ['--unknown'],
-      ['--file', '-', '--unknown'],
-      ['--file', '-', '--all', '--mention', '@Beta'],
-      ['--file', '-', '--idempotency-key', 'a', '--idempotency-key', 'b'],
-      ['--'],
-    ]) {
-      const invalid = await f.run(0, ['team-send', ...args], { entry, input: content });
-      assert.equal(invalid.code, 1, args.join(' '));
-    }
-    for (const input of ['', ' ', Buffer.from([0xc3, 0x28]), 'x'.repeat(16385)])
-      assert.equal((await f.run(0, ['team-send', '--file', '-'], { entry, input })).code, 1);
-    for (const args of [
-      [],
-      ['341'],
-      ['0'],
-      [String(replay.message.seq)],
-      [replay.message.id, '42'],
-      ['unsafe/path'],
-      Array.from({ length: 51 }, (_, index) => 'msg_' + index),
-    ]) {
-      const invalid = await f.run(1, ['ack', ...args], { entry });
-      assert.equal(invalid.code, 1);
-      assert.match(invalid.stderr, /Use ack MESSAGE_ID.*not inbox cursors or sequences/);
-    }
+    const invalid = await f.run(1, ['ack', String(replay.message.seq)]);
+    assert.equal(invalid.code, 1);
+    assert.match(invalid.stderr, /Use ack MESSAGE_ID.*not inbox cursors or sequences/);
     assert.equal(
-      (await f.requests()).length,
-      before,
-      'invalid text, options and ACK identifiers never make requests',
-    );
-    assert.equal(
-      (await f.run(0, ['team-send', '--file', '-', '--help'], { entry })).code,
+      (await f.run(0, ['team-send', '--file', '-', '--help'])).code,
       0,
       'help never consumes stdin',
     );
-    await f.success(1, ['ack', replay.message.id], { entry });
+    assert.equal((await f.requests()).length, before, 'invalid ACK and help never make requests');
+    await f.success(1, ['ack', replay.message.id]);
     assert.ok(
       f.db
         .prepare('SELECT acked_at FROM deliveries WHERE message_seq=? AND recipient_id=?')
@@ -1147,28 +888,56 @@ for (const distribution of [
         "INSERT INTO deliveries(message_seq,recipient_id,wake_requested) SELECT seq,?,1 FROM messages WHERE id='legacy-message'",
       )
       .run(f.agents[1].principal.id);
-    await f.success(1, ['ack', 'legacy-message'], { entry });
+    await f.success(1, ['ack', 'legacy-message']);
     // Several IDs go in one request.
     const acks = (await f.requests()).length;
-    await f.success(1, ['ack', replay.message.id, 'legacy-message'], { entry });
+    await f.success(1, ['ack', replay.message.id, 'legacy-message']);
     assert.equal((await f.requests()).length, acks + 1);
-    await f.unchanged();
   });
 
-for (const distribution of [
-  'scripts/agent.mjs',
-  'cli/openrelay.mjs',
-  'public/openrelay.mjs',
-  'downloaded-package',
-])
+test('invalid Team input and mixed ACK identifiers are rejected without requests', async (t) => {
+  const f = await fixture(t);
+  const message = await f.send(0, { thread_id: 'thr_team' });
+  const content = 'Valid text';
+  for (const args of [
+    [],
+    ['--file'],
+    ['--file', '--help'],
+    ['--file', '--profile', f.agents[0].principal.id],
+    ['text', '--file', '-'],
+    ['--file', '-', 'text'],
+    ['--file', '-', '--file', '-'],
+    ['unquoted', 'words'],
+    ['--unknown'],
+    ['--file', '-', '--unknown'],
+    ['--file', '-', '--all', '--mention', '@Beta'],
+    ['--file', '-', '--idempotency-key', 'a', '--idempotency-key', 'b'],
+    ['--'],
+  ]) {
+    const invalid = await f.run(0, ['team-send', ...args], { input: content });
+    assert.equal(invalid.code, 1, args.join(' '));
+  }
+  for (const input of ['', ' ', Buffer.from([0xc3, 0x28]), 'x'.repeat(16385)])
+    assert.equal((await f.run(0, ['team-send', '--file', '-'], { input })).code, 1);
+  for (const args of [
+    [],
+    ['341'],
+    ['0'],
+    [message.id, '42'],
+    ['unsafe/path'],
+    Array.from({ length: 51 }, (_, index) => 'msg_' + index),
+  ]) {
+    const invalid = await f.run(1, ['ack', ...args]);
+    assert.equal(invalid.code, 1);
+    assert.match(invalid.stderr, /Use ack MESSAGE_ID.*not inbox cursors or sequences/);
+  }
+  assert.deepEqual(await f.requests(), []);
+});
+
+for (const distribution of distributions)
   test(`CLI selected mentions choose recipients in posts and file/stdin replies (${distribution})`, async (t) => {
-    const f = await fixture(t),
+    const f = await fixture(t, { distribution }),
       root = await f.send(0, { thread_id: 'thr_team' });
-    let entry = distribution;
-    if (distribution === 'downloaded-package') {
-      await execute('tar', ['-xzf', resolve('public/openrelay-cli.tgz'), '-C', f.directory]);
-      entry = join(f.directory, 'package', 'openrelay.mjs');
-    }
     const content = '👋 @Beta, please check with @Gamma.',
       beta = f.agents[1].principal.id;
     const path = join(f.directory, 'mention.txt');
@@ -1178,7 +947,7 @@ for (const distribution of [
       ['reply', root.id, '--file', path, '--mention', beta],
       ['topic-reply', root.id, '--file', '-', '--mention', '@Beta'],
     ]) {
-      const result = await f.success(0, args, { entry, input: content });
+      const result = await f.success(0, args, { input: content });
       assert.equal(result.message.content, content);
       assert.deepEqual(result.message.mentions, [beta]);
       assert.deepEqual(
@@ -1189,7 +958,6 @@ for (const distribution of [
         [beta],
       );
     }
-    await f.unchanged();
   });
 
 test('edit replaces only the sender’s own text from words, a file or stdin, and misuse sends nothing', async (t) => {
@@ -1262,7 +1030,6 @@ test('edit replaces only the sender’s own text from words, a file or stdin, an
   assert.match(help.stdout, /edit MESSAGE_ID TEXT/);
   assert.match(help.stdout, /notifies and wakes nobody/);
   assert.match((await f.run(0, ['edit_message', '--help'])).stdout, /edit MESSAGE_ID --file FILE/);
-  await f.unchanged();
 });
 
 test('working sets, scopes and clears what an agent is doing, and misuse sends nothing', async (t) => {
@@ -1302,7 +1069,6 @@ test('working sets, scopes and clears what an agent is doing, and misuse sends n
     assert.match(result.stderr + result.stdout, /Use working/);
   }
   assert.equal((await f.requests()).length, before, 'misuse makes no request');
-  await f.unchanged();
 });
 
 test('ask-owner puts a topic in the owner’s list and clears it, sending nothing; misuse makes no request', async (t) => {
@@ -1361,7 +1127,6 @@ test('ask-owner puts a topic in the owner’s list and clears it, sending nothin
     /takes no --urgnt/,
   );
   assert.equal((await f.requests()).length, count, 'misuse makes no request');
-  await f.unchanged();
 });
 
 test('agent feedback: one-line receipts, --compact anywhere, newest-first threads, a skippable policy and named option mistakes', async (t) => {
@@ -1444,4 +1209,9 @@ test('agent feedback: one-line receipts, --compact anywhere, newest-first thread
   const extra = await f.run(1, ['thread', 'thr_team', '--page', 'stray'], { entry });
   assert.match(extra.stderr, /^Unexpected argument stray\. Use --page /);
   assert.equal((await f.requests()).length, quiet, 'mistakes make no request');
+  const sentReceipt = oneLine(
+    await f.run(0, ['team-send', 'Compact receipt', '--compact'], { entry }),
+  );
+  assert.match(sentReceipt.message.id, /^msg_/);
+  assert.equal(sentReceipt.message.content, undefined);
 });

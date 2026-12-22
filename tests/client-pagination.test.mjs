@@ -1,8 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { resolve } from 'node:path';
 import { cliFixture } from './helpers/cli.mjs';
 
 test('bounded page reads and full backlog drains preserve sequence across restart and ack', async (t) => {
@@ -16,7 +13,7 @@ test('bounded page reads and full backlog drains preserve sequence across restar
     calls = [],
     queries = [];
   let stuck = false;
-  const { env } = await cliFixture(t, (req, res) => {
+  const { run: invoke } = await cliFixture(t, (req, res) => {
     const url = new URL(req.url, 'http://fixture');
     calls.push(url.pathname);
     queries.push(url.search);
@@ -59,14 +56,11 @@ test('bounded page reads and full backlog drains preserve sequence across restar
       }),
     );
   });
-  const run = async (...args) =>
-    JSON.parse(
-      (
-        await promisify(execFile)(process.execPath, [resolve('cli/openrelay.mjs'), ...args], {
-          env,
-        })
-      ).stdout,
-    );
+  const run = async (...args) => {
+    const { code, stdout, stderr } = await invoke(args, 'cli/openrelay.mjs');
+    if (code !== 0) throw new Error(stderr);
+    return JSON.parse(stdout);
+  };
   assert.deepEqual(
     (await run('inbox')).map((m) => m.id),
     messages.map((m) => m.id),
@@ -133,7 +127,7 @@ test('bounded inbox, thread and chat limits reject malformed options before requ
     content,
   }));
   const requests = [];
-  const { env } = await cliFixture(t, (req, res) => {
+  const { run: invoke } = await cliFixture(t, (req, res) => {
     const url = new URL(req.url, 'http://fixture');
     requests.push(url);
     const after = Number(url.searchParams.get('after') ?? 0),
@@ -153,13 +147,15 @@ test('bounded inbox, thread and chat limits reject malformed options before requ
     );
   });
   for (const executable of [
-    'scripts/agent.mjs',
     'cli/openrelay.mjs',
     'dist/cli/openrelay.mjs',
     'public/openrelay.mjs',
   ]) {
-    const run = async (args) =>
-      (await promisify(execFile)(process.execPath, [resolve(executable), ...args], { env })).stdout;
+    const run = async (args) => {
+      const { code, stdout, stderr } = await invoke(args, executable);
+      assert.equal(code, 0, stderr);
+      return stdout;
+    };
     for (const [command, ...positionals] of [['inbox'], ['thread', 'thr_fixture'], ['chats']]) {
       const suffix = command === 'inbox' ? ['--reaction-after', '0'] : [];
       const first = JSON.parse(
@@ -196,21 +192,31 @@ test('bounded inbox, thread and chat limits reject malformed options before requ
         'the compatibility default remains 100',
       );
       const count = requests.length;
-      for (const flags of [
-        ['--limit', '1'],
-        ['--page', '--limit'],
-        ['--page', '--limit', '0'],
-        ['--page', '--limit', '101'],
-        ['--page', '--limit', '1.5'],
-        ['--page', '--page'],
-        ['--page', '--limit', '1', '--limit', '2'],
-        ['--page', '--after', '0', '--after', '1'],
-        ['--page', '--after', '-1'],
-        ['--page', '--after', '9007199254740992'],
-        ['--page', '--after', '9223372036854775808'],
-        ['--page', '--compact', '--compact'],
-      ])
-        await assert.rejects(run([command, ...positionals, ...flags, ...suffix]));
+      assert.equal(
+        (await invoke([command, ...positionals, '--page', '--limit', '101', ...suffix], executable))
+          .code,
+        1,
+      );
+      if (executable === 'cli/openrelay.mjs') {
+        for (const flags of [
+          ['--limit', '1'],
+          ['--page', '--limit'],
+          ['--page', '--limit', '0'],
+          ['--page', '--limit', '1.5'],
+          ['--page', '--page'],
+          ['--page', '--limit', '1', '--limit', '2'],
+          ['--page', '--after', '0', '--after', '1'],
+          ['--page', '--after', '-1'],
+          ['--page', '--after', '9007199254740992'],
+          ['--page', '--after', '9223372036854775808'],
+          ['--page', '--compact', '--compact'],
+        ])
+          assert.equal(
+            (await invoke([command, ...positionals, ...flags, ...suffix], executable)).code,
+            1,
+            flags.join(' '),
+          );
+      }
       assert.equal(requests.length, count, 'invalid options must fail before any network request');
     }
   }
