@@ -1,39 +1,8 @@
+import { row, open, feed, refresh, untilFeed, holdMarkRead } from '../helpers/inbox.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomChannelFixture as fixture } from '../helpers/chat-browser.mjs';
 import { waitForAppIdle } from '../helpers/native-browser.mjs';
-
-const row = (page, message) => page.locator(`.inbox-item[data-inbox-message="${message.id}"]`);
-async function open(page) {
-  await page.locator('#inbox-link').click();
-  await page.locator('#inbox-panel').waitFor({ state: 'visible' });
-  await page.waitForFunction(
-    () => document.querySelector('.inbox-list').getAttribute('aria-busy') === 'false',
-  );
-}
-async function feed(f) {
-  const response = await f.page.request.get(f.base + '/api/v1/browser/notifications?limit=100');
-  assert.equal(response.status(), 200);
-  return response.json();
-}
-async function refresh(page, count) {
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
-  await page.waitForFunction(
-    (count) =>
-      document.querySelector('#inbox-link').getAttribute('aria-label') ===
-      (count ? `Inbox, ${count} unread` : 'Inbox'),
-    count,
-  );
-}
-async function untilFeed(f, predicate) {
-  let current;
-  for (let count = 0; count < 100; count++) {
-    current = await feed(f);
-    if (predicate(current)) return current;
-    await new Promise((done) => setTimeout(done, 80));
-  }
-  assert.fail('Feed did not settle: ' + JSON.stringify(current));
-}
 
 test(
   'Inbox shares addressed notifications, keeps previews unread and opens exact replies and DMs without losing drafts',
@@ -180,26 +149,10 @@ test(
     });
     await row(page, second).waitFor();
     await refresh(page, 2);
-    let release, entered, sent;
-    const held = new Promise((done) => {
-        release = done;
-      }),
-      waiting = new Promise((done) => {
-        entered = done;
-      });
-    await page.route(
-      '**/api/v1/browser/notifications/read',
-      async (route) => {
-        sent = route.request().postDataJSON();
-        entered();
-        await held;
-        await route.continue();
-      },
-      { times: 1 },
-    );
+    const { sent: request, release } = await holdMarkRead(page);
     try {
       await page.locator('.inbox-mark').click();
-      await waiting;
+      const sent = await request;
       assert.equal(sent.through_seq, String(second.seq));
       assert.equal(sent.expected_principal_id, f.owner.principal.id);
       const later = await f.send(f.muse.token.token, 'Arrived after the action began', {
@@ -279,13 +232,8 @@ test(
     }
     await page.setViewportSize({ width: 1280, height: 900 });
     await waitForAppIdle(page);
-    let release, entered;
-    const held = new Promise((done) => {
-        release = done;
-      }),
-      waiting = new Promise((done) => {
-        entered = done;
-      });
+    const { promise: held, resolve: release } = Promise.withResolvers();
+    const { promise: waiting, resolve: entered } = Promise.withResolvers();
     await page.route('**/api/v1/browser/notifications?*', async (route) => {
       if (new URL(route.request().url()).searchParams.get('unread_only') !== 'true') {
         await route.continue();
@@ -324,16 +272,9 @@ test(
     await open(page);
     await row(page, first).waitFor();
     await waitForAppIdle(page);
-    let releaseOld, enteredOld, completeOld;
-    const heldOld = new Promise((done) => {
-        releaseOld = done;
-      }),
-      waitingOld = new Promise((done) => {
-        enteredOld = done;
-      }),
-      finishedOld = new Promise((done) => {
-        completeOld = done;
-      });
+    const { promise: heldOld, resolve: releaseOld } = Promise.withResolvers();
+    const { promise: waitingOld, resolve: enteredOld } = Promise.withResolvers();
+    const { promise: finishedOld, resolve: completeOld } = Promise.withResolvers();
     let captured = false;
     await page.route('**/api/v1/browser/notifications?*', async (route) => {
       if (captured || new URL(route.request().url()).searchParams.get('unread_only') !== 'true') {

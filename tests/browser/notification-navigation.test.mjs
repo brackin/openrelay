@@ -14,13 +14,8 @@ test(
       { thread_id: f.team.id, notify: 'all' },
     );
     await f.start();
-    let release, arrived;
-    const held = new Promise((done) => {
-      release = done;
-    });
-    const waiting = new Promise((done) => {
-      arrived = done;
-    });
+    const { promise: held, resolve: release } = Promise.withResolvers();
+    const { promise: waiting, resolve: arrived } = Promise.withResolvers();
     await page.route(`**/api/v1/messages/${message.id}`, async (route) => {
       arrived();
       await held;

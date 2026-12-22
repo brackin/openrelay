@@ -338,13 +338,8 @@ test(
     await page.evaluate((id) => {
       window.savedBody = document.querySelector(`.message[data-message="${id}"] .message-text`);
     }, message.id);
-    let release, intercepted;
-    const held = new Promise((done) => {
-        release = done;
-      }),
-      captured = new Promise((done) => {
-        intercepted = done;
-      });
+    const { promise: held, resolve: release } = Promise.withResolvers();
+    const { promise: captured, resolve: intercepted } = Promise.withResolvers();
     await page.route(
       '**/api/v1/threads/' + team.id + '/reactions?*',
       async (route) => {

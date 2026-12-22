@@ -285,13 +285,8 @@ test(
       to: [grok.principal.id],
     });
     await f.start('thread=' + first.thread_id);
-    let release, arrived;
-    const held = new Promise((resolve) => {
-        release = resolve;
-      }),
-      requested = new Promise((resolve) => {
-        arrived = resolve;
-      });
+    const { promise: held, resolve: release } = Promise.withResolvers();
+    const { promise: requested, resolve: arrived } = Promise.withResolvers();
     let intercept = true;
     await page.route('**/api/v1/threads/' + first.thread_id + '/receipts?*', async (route) => {
       if (!intercept) return route.continue();

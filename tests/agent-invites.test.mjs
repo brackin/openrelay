@@ -1,23 +1,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { worker } from './helpers/worker.mjs';
-import { openDatabase, migrate } from '../server/sqlite.mjs';
+import { setupApi, setup } from './helpers/setup-api.mjs';
 
 // Owner-issued Agent invitations: a single-use link binds and activates exactly one device.
-let app, db, ownerKey, ownerId, dots;
-const setup = 'local-test-setup-secret-with-32-bytes';
-const origin = 'https://openrelay.test';
-async function call(path, { method = 'GET', key = ownerKey, body } = {}) {
-  const response = await app(`${origin}/api/v1${path}`, {
-    method,
-    headers: {
-      ...(key ? { Authorization: `Bearer ${key}` } : {}),
-      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  return { status: response.status, data: await response.json() };
-}
+let call, db, ownerKey, ownerId, dots;
 const tokenHash = async (token) =>
   Array.from(
     new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))),
@@ -26,19 +12,10 @@ const tokenHash = async (token) =>
 const proof = () => 'agt_' + crypto.randomUUID().replaceAll('-', '');
 const invite = async (body) => (await call('/pairings', { method: 'POST', body })).data;
 
-before(async () => {
-  db = openDatabase(':memory:');
-  app = (url, options) =>
-    worker.fetch(new Request(url, options), {
-      DB: db,
-      SETUP_SECRET: setup,
-      ASSETS: { fetch: async () => new Response('static assets') },
-    });
-  migrate(db, 'migrations');
+before(() => {
+  ({ call, db } = setupApi(() => ownerKey));
 });
-after(() => {
-  db?.close();
-});
+after(() => db?.close());
 
 test('only the owner creates invitations, and the approval routes are gone', async () => {
   const initialized = await call('/setup', {

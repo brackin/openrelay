@@ -84,13 +84,8 @@ test('failed and superseded channel loads mark nothing seen', { timeout: 45000 }
   await page.unroute(path);
   await page.locator('#team-link').click();
   await waitForAppIdle(page);
-  let requested, release;
-  const started = new Promise((resolve) => {
-      requested = resolve;
-    }),
-    held = new Promise((resolve) => {
-      release = resolve;
-    });
+  const { promise: started, resolve: requested } = Promise.withResolvers();
+  const { promise: held, resolve: release } = Promise.withResolvers();
   await page.route(
     path,
     async (route) => {

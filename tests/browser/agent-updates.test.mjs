@@ -110,16 +110,9 @@ test(
     const f = await fixture(t),
       { page } = f;
     await details(f);
-    let release, entered, finished;
-    const waiting = new Promise((resolve) => {
-      entered = resolve;
-    });
-    const held = new Promise((resolve) => {
-      release = resolve;
-    });
-    const handled = new Promise((resolve) => {
-      finished = resolve;
-    });
+    const { promise: waiting, resolve: entered } = Promise.withResolvers();
+    const { promise: held, resolve: release } = Promise.withResolvers();
+    const { promise: handled, resolve: finished } = Promise.withResolvers();
     await page.route('**/api/v1/status', async (route) => {
       entered();
       await held;

@@ -3,14 +3,12 @@
 // that uses the real CLI; no model or provider is called.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { worker } from './helpers/worker.mjs';
-import { createApplication } from '../server/app.mjs';
+import { deliveryFixture } from './helpers/native-server.mjs';
 import { automation } from '../scripts/automation.mjs';
 import { requestJSON } from '../scripts/client-transport.mjs';
 import { startDirect } from '../scripts/direct-delivery.mjs';
@@ -25,25 +23,7 @@ const execute = promisify(execFile),
 const openrelay = 'https://openrelay.example.test';
 
 async function fixture(t) {
-  const root = await mkdtemp(join(tmpdir(), 'apc-hermes-task-')),
-    secret = 'hermes-task-wake-private-setup-fixture';
-  const app = await createApplication({
-    worker,
-    databasePath: join(root, 'db.sqlite'),
-    setupSecret: secret,
-    publicUrl: 'http://127.0.0.1',
-    assetsDirectory: resolve('public'),
-    migrationsDirectory: resolve('migrations'),
-  });
-  await new Promise((done) => app.server.listen(0, '127.0.0.1', done));
-  t.after(async () => {
-    await app.close();
-    await rm(root, { recursive: true, force: true });
-  });
-  const url = 'http://127.0.0.1:' + app.server.address().port;
-  const call = (path, token, body, extra = {}) =>
-    requestJSON(url + '/api/v1' + path, { token, method: body ? 'POST' : 'GET', body, ...extra });
-  const owner = await call('/setup', null, { name: 'Owner', setup_secret: secret });
+  const { root, app, url, call, owner } = await deliveryFixture(t);
   const planner = await call('/agents', owner.access_key, { name: 'Planner' });
   const atlas = await call('/agents', owner.access_key, { name: 'Atlas' }),
     muse = await call('/agents', owner.access_key, { name: 'Muse' });
@@ -114,10 +94,7 @@ test(
       automation('listen', ['run'], { cli, env: { ...f.env, OPENRELAY_CONFIG: atlasProfile } });
 
     // Direct ingress runs a listener check when a signed hint arrives, as `listen watch` does.
-    let finish;
-    const woken = new Promise((done) => {
-      finish = done;
-    });
+    const { promise: woken, resolve: finish } = Promise.withResolvers();
     const endpoint = 'http://127.0.0.1:' + (await freePort()) + '/openrelay/direct';
     const receiver = await startDirect({
       identity: { url: f.url, principal_id: atlasId, token: f.atlas.token.token },

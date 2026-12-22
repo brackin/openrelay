@@ -340,13 +340,8 @@ test(
   { timeout: 20000 },
   async (t) => {
     const { page, base } = await fixture(t);
-    let release, arrived;
-    const held = new Promise((done) => {
-        release = done;
-      }),
-      requested = new Promise((done) => {
-        arrived = done;
-      });
+    const { promise: held, resolve: release } = Promise.withResolvers();
+    const { promise: requested, resolve: arrived } = Promise.withResolvers();
     await page.route('**/api/v1/tokens', async (route) => {
       if (route.request().method() !== 'POST') return route.continue();
       // Signing out leaves Settings, which cancels the request; fulfilling it may then fail.

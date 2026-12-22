@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { promisify } from 'node:util';
 import { worker } from './helpers/worker.mjs';
-import { createApplication } from '../server/app.mjs';
+import { nativeServer } from './helpers/native-server.mjs';
 import { emitReactionUpdates } from '../scripts/reaction-cursor.mjs';
 
 const exec = promisify(execFile);
@@ -29,30 +29,22 @@ after(async () => {
 });
 
 async function fixture(t) {
-  const scratch = await mkdtemp(join(tmpdir(), 'apc-reaction-cli-'));
   let responseOverride;
-  const app = await createApplication({
-    worker: {
+  const {
+    root: scratch,
+    app,
+    url,
+    secret,
+  } = await nativeServer(t, {
+    handler: {
       // An override answers a request itself, or null to let the instance answer; it may also
       // call `answer` to have the instance answer later.
       fetch: (request, ...args) =>
         responseOverride?.(request, () => worker.fetch(request, ...args)) ??
         worker.fetch(request, ...args),
     },
-    databasePath: join(scratch, 'db.sqlite'),
-    setupSecret: 'reaction-cli-fixture-secret-32-chars',
-    publicUrl: 'http://127.0.0.1',
-    assetsDirectory: resolve('public'),
-    migrationsDirectory: resolve('migrations'),
   });
-  await new Promise((done) => app.server.listen(0, '127.0.0.1', done));
-  t.after(async () => {
-    app.server.closeAllConnections();
-    await app.close();
-    await rm(scratch, { recursive: true, force: true });
-  });
-  const url = 'http://127.0.0.1:' + app.server.address().port,
-    requests = [];
+  const requests = [];
   app.server.on('request', (request) =>
     requests.push({ method: request.method, url: request.url }),
   );
@@ -72,7 +64,7 @@ async function fixture(t) {
   }
   const owner = await api('/setup', null, {
     name: 'Owner',
-    setup_secret: 'reaction-cli-fixture-secret-32-chars',
+    setup_secret: secret,
   });
   const agents = [];
   for (const name of ['Muse', 'Grok Bot', 'Claude'])
@@ -724,13 +716,8 @@ test('concurrent reaction checks may repeat output but a late older commit canno
   await f.run(1, ['unreact', message.id, '👍']);
   await f.run(1, ['react', message.id, '🔥']);
   const page = await f.api('/reactions/updates?after=0&limit=1', f.agents[0].token.token);
-  let release, started;
-  const pending = new Promise((resolve) => {
-      release = resolve;
-    }),
-    entered = new Promise((resolve) => {
-      started = resolve;
-    });
+  const { promise: pending, resolve: release } = Promise.withResolvers();
+  const { promise: entered, resolve: started } = Promise.withResolvers();
   f.override((request) => {
     if (new URL(request.url).pathname === '/api/v1/reactions/updates') {
       started();

@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { worker } from './helpers/worker.mjs';
-import { createApplication } from '../server/app.mjs';
+import { deliveryFixture } from './helpers/native-server.mjs';
 import { drainNative } from '../scripts/native-mailbox.mjs';
 import { automation } from '../scripts/automation.mjs';
 import { requestJSON } from '../scripts/client-transport.mjs';
@@ -12,25 +11,7 @@ import { startDirect, deliverDirect } from '../scripts/direct-delivery.mjs';
 import { NativeRuntime, readState, writeState } from '../scripts/native-runtime.mjs';
 import { setupOptions, legacyBuiltin } from '../scripts/onboarding.mjs';
 async function fixture(t) {
-  const root = await mkdtemp(join(tmpdir(), 'apc-native-contract-'));
-  const secret = 'native-delivery-private-setup-fixture';
-  const app = await createApplication({
-    worker,
-    databasePath: join(root, 'db.sqlite'),
-    setupSecret: secret,
-    publicUrl: 'http://127.0.0.1',
-    assetsDirectory: resolve('public'),
-    migrationsDirectory: resolve('migrations'),
-  });
-  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
-  t.after(async () => {
-    await app.close();
-    await rm(root, { recursive: true, force: true });
-  });
-  const url = 'http://127.0.0.1:' + app.server.address().port;
-  const call = (path, token, body, extra = {}) =>
-    requestJSON(url + '/api/v1' + path, { token, method: body ? 'POST' : 'GET', body, ...extra });
-  const owner = await call('/setup', null, { name: 'Owner', setup_secret: secret });
+  const { root, app, url, call, owner } = await deliveryFixture(t);
   const a = await call('/agents', owner.access_key, { name: 'Grok Bot' }),
     b = await call('/agents', owner.access_key, { name: 'Muse' });
   const identity = { url, principal_id: b.principal.id, token: b.token.token };

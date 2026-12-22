@@ -719,13 +719,8 @@ test('owner disconnect waits for an in-flight verification and cannot be undone 
 });
 
 test('callback verification preserves same-agent order without blocking other agents', async (t) => {
-  let entered, release;
-  const started = new Promise((resolve) => {
-    entered = resolve;
-  });
-  const gate = new Promise((resolve) => {
-    release = resolve;
-  });
+  const { promise: started, resolve: entered } = Promise.withResolvers();
+  const { promise: gate, resolve: release } = Promise.withResolvers();
   const f = await fixture(t, {
     fetcher: async (url, options, standard) => {
       if (url === callback) {

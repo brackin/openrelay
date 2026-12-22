@@ -158,10 +158,7 @@ test(
       'an inbox fetch and its read receipts do not imply activity',
     );
     await page.locator('#main-message').fill('Still drafting');
-    let release;
-    const blocked = new Promise((resolve) => {
-      release = resolve;
-    });
+    const { promise: blocked, resolve: release } = Promise.withResolvers();
     await page.route('**/api/v1/agents/presence', async (route) => {
       await blocked;
       await route.fulfill({

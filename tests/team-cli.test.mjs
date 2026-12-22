@@ -1,12 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { worker } from './helpers/worker.mjs';
-import { createApplication } from '../server/app.mjs';
+import { cliFixture } from './helpers/native-server.mjs';
 // Only a hung CLI may be killed; a loaded host can make a healthy command slow.
 const hangGuard = 120000;
 const current = resolve('dist/cli/openrelay.mjs');
@@ -24,38 +22,7 @@ if (process.env.OPENRELAY_LEGACY_CLI)
   });
 for (const client of clients)
   test(`${client.name}: saved keys, DMs, replies and Team remain interoperable`, async (t) => {
-    const directory = await mkdtemp(join(tmpdir(), 'apc-team-cli-'));
-    const app = await createApplication({
-      worker,
-      databasePath: join(directory, 'db.sqlite'),
-      setupSecret: 'team-cli-test-secret-with-32-chars',
-      publicUrl: 'http://127.0.0.1',
-      assetsDirectory: resolve('public'),
-      migrationsDirectory: resolve('migrations'),
-    });
-    await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
-    t.after(async () => {
-      app.server.closeAllConnections();
-      await app.close();
-      await rm(directory, { recursive: true, force: true });
-    });
-    const url = 'http://127.0.0.1:' + app.server.address().port;
-    const api = async (path, key, body) => {
-      const r = await fetch(url + '/api/v1' + path, {
-        method: body ? 'POST' : 'GET',
-        headers: {
-          ...(key ? { Authorization: 'Bearer ' + key } : {}),
-          ...(body ? { 'Content-Type': 'application/json' } : {}),
-        },
-        body: body ? JSON.stringify(body) : undefined,
-      });
-      assert.ok(r.ok, path + ' ' + r.status);
-      return r.json();
-    };
-    const owner = await api('/setup', null, {
-      name: 'Owner',
-      setup_secret: 'team-cli-test-secret-with-32-chars',
-    });
+    const { root: directory, app, url, api, owner } = await cliFixture(t);
     const a = await api('/agents', owner.access_key, { name: 'Alpha' }),
       b = await api('/agents', owner.access_key, { name: 'Beta' });
     const profiles = [];

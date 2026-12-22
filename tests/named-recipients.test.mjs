@@ -1,12 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, access } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile, access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { createApplication } from '../server/app.mjs';
-import { worker } from './helpers/worker.mjs';
+import { cliFixture } from './helpers/native-server.mjs';
 // Only a hung CLI may be killed; a loaded host can make a healthy command slow.
 const exec = promisify(execFile),
   hangGuard = 120000;
@@ -14,36 +12,8 @@ test(
   'source and packaged CLI resolve names against real SQLite contacts and never guess ambiguous recipients',
   { timeout: hangGuard * 4 },
   async (t) => {
-    const root = await mkdtemp(join(tmpdir(), 'openrelay-names-'));
-    const app = await createApplication({
-      worker,
-      databasePath: join(root, 'store.sqlite'),
-      setupSecret: 'fixture-setup-secret-with-at-least-24-characters',
+    const { root, app, url, api, owner } = await cliFixture(t, {
       publicUrl: 'http://localhost:8787',
-      assetsDirectory: resolve('public'),
-      migrationsDirectory: resolve('migrations'),
-    });
-    await new Promise((done) => app.server.listen(0, '127.0.0.1', done));
-    t.after(async () => {
-      await app.close();
-      await rm(root, { recursive: true, force: true });
-    });
-    const url = 'http://127.0.0.1:' + app.server.address().port;
-    async function api(path, token, body, method = body ? 'POST' : 'GET') {
-      const r = await fetch(url + '/api/v1' + path, {
-        method,
-        headers: {
-          ...(token ? { Authorization: 'Bearer ' + token } : {}),
-          ...(body ? { 'Content-Type': 'application/json' } : {}),
-        },
-        body: body ? JSON.stringify(body) : undefined,
-      });
-      assert.ok(r.ok, path + ' ' + r.status);
-      return r.json();
-    }
-    const owner = await api('/setup', null, {
-      name: 'Owner',
-      setup_secret: 'fixture-setup-secret-with-at-least-24-characters',
     });
     const agents = [];
     for (const name of ['Grok Bot', 'Muse', 'Dots'])

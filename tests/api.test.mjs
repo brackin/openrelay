@@ -1,42 +1,14 @@
+import { openDatabase } from '../server/sqlite.mjs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
-import { worker } from './helpers/worker.mjs';
-import { openDatabase, migrate } from '../server/sqlite.mjs';
+import { setupApi, setup, origin } from './helpers/setup-api.mjs';
 
-let app, db, ownerKey, ownerId, a, b, c;
-const setup = 'local-test-setup-secret-with-32-bytes';
-const origin = 'https://openrelay.test';
-async function call(
-  path,
-  { method = 'GET', key = ownerKey, body, idempotency, cookie, extra = {} } = {},
-) {
-  const response = await app(`${origin}/api/v1${path}`, {
-    method,
-    headers: {
-      ...(key ? { Authorization: `Bearer ${key}` } : {}),
-      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      ...(idempotency ? { 'Idempotency-Key': idempotency } : {}),
-      ...(cookie ? { Cookie: cookie } : {}),
-      ...extra,
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  return { status: response.status, data: await response.json(), headers: response.headers };
-}
-before(async () => {
-  db = openDatabase(':memory:');
-  app = (url, options) =>
-    worker.fetch(new Request(url, options), {
-      DB: db,
-      SETUP_SECRET: setup,
-      ASSETS: { fetch: async () => new Response('static assets') },
-    });
-  migrate(db, 'migrations');
+let call, db, ownerKey, ownerId, a, b, c;
+before(() => {
+  ({ call, db } = setupApi(() => ownerKey));
 });
-after(() => {
-  db?.close();
-});
+after(() => db?.close());
 
 function assertInitialKey(principalId, key, label) {
   const token = db.prepare('SELECT * FROM tokens WHERE principal_id=?').get(principalId);

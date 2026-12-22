@@ -74,13 +74,8 @@ test(
     await page.locator('#main-message').dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
     await page.locator('#main-message').dispatchEvent('keydown', { key: 'Enter', repeat: true });
     assert.equal(requests, 0);
-    let release, arrived;
-    const held = new Promise((done) => {
-        release = done;
-      }),
-      requested = new Promise((done) => {
-        arrived = done;
-      });
+    const { promise: held, resolve: release } = Promise.withResolvers();
+    const { promise: requested, resolve: arrived } = Promise.withResolvers();
     await page.route('**/api/v1/messages', async (route) => {
       arrived();
       await held;

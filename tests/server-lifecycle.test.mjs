@@ -29,16 +29,9 @@ async function fixture(t, worker) {
 }
 
 test('server stops listening before draining callbacks and closes storage only after requests finish', async (t) => {
-  let entered, releaseRequest, releaseEvents;
-  const started = new Promise((resolveStarted) => {
-    entered = resolveStarted;
-  });
-  const pendingRequest = new Promise((resolveRequest) => {
-    releaseRequest = resolveRequest;
-  });
-  const pendingEvents = new Promise((resolveEvents) => {
-    releaseEvents = resolveEvents;
-  });
+  const { promise: started, resolve: entered } = Promise.withResolvers();
+  const { promise: pendingRequest, resolve: releaseRequest } = Promise.withResolvers();
+  const { promise: pendingEvents, resolve: releaseEvents } = Promise.withResolvers();
   t.after(() => {
     releaseRequest();
     releaseEvents();
@@ -86,16 +79,9 @@ test('closing before listen or more than once still releases the database', asyn
 });
 
 test('shutdown waits for a disconnected client handler before closing its database', async (t) => {
-  let entered, releaseRequest, handled;
-  const started = new Promise((resolveStarted) => {
-    entered = resolveStarted;
-  });
-  const pendingRequest = new Promise((resolveRequest) => {
-    releaseRequest = resolveRequest;
-  });
-  const result = new Promise((resolveHandled) => {
-    handled = resolveHandled;
-  });
+  const { promise: started, resolve: entered } = Promise.withResolvers();
+  const { promise: pendingRequest, resolve: releaseRequest } = Promise.withResolvers();
+  const { promise: result, resolve: handled } = Promise.withResolvers();
   t.after(() => releaseRequest());
   const app = await fixture(t, {
     async fetch(_request, env) {

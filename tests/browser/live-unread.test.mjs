@@ -330,13 +330,8 @@ test(
     const root = await f.send(muse.token.token, 'Slow reply branch', { thread_id: team.id });
     await f.send(muse.token.token, 'Inside slow branch', { thread_id: team.id, reply_to: root.id });
     await f.start();
-    let release, arrived;
-    const held = new Promise((done) => {
-        release = done;
-      }),
-      requested = new Promise((done) => {
-        arrived = done;
-      });
+    const { promise: held, resolve: release } = Promise.withResolvers();
+    const { promise: requested, resolve: arrived } = Promise.withResolvers();
     let first = true,
       checks = 0;
     page.on('request', (request) => {

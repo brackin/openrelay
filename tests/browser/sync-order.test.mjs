@@ -26,13 +26,8 @@ const transcript = (request) =>
 
 // Holds the first request that matches until released, then sends it on or fails it.
 async function holdFirst(page, matches) {
-  let arrived, release;
-  const reached = new Promise((done) => {
-      arrived = done;
-    }),
-    outcome = new Promise((done) => {
-      release = done;
-    });
+  const { promise: reached, resolve: arrived } = Promise.withResolvers();
+  const { promise: outcome, resolve: release } = Promise.withResolvers();
   let held = null;
   await page.route('**/api/v1/**', async (route) => {
     if (held || !matches(route.request())) return route.fallback();

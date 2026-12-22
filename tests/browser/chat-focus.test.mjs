@@ -4,13 +4,8 @@ import { mkdir } from 'node:fs/promises';
 import { nativeBrowserFixture as fixture, waitForAppIdle } from '../helpers/native-browser.mjs';
 
 async function holdRequest(page, matcher) {
-  let release, arrived;
-  const held = new Promise((done) => {
-    release = done;
-  });
-  const requested = new Promise((done) => {
-    arrived = done;
-  });
+  const { promise: held, resolve: release } = Promise.withResolvers();
+  const { promise: requested, resolve: arrived } = Promise.withResolvers();
   await page.route(
     matcher,
     async (route) => {

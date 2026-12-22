@@ -50,13 +50,8 @@ for (const prefix of ['main', 'topic'])
       const selected = history[4],
         selectedQuery = `${scope} .message[data-message="${selected.id}"]`,
         outgoing = 'A pending ' + prefix + ' update';
-      let release, arrived;
-      const held = new Promise((done) => {
-          release = done;
-        }),
-        waiting = new Promise((done) => {
-          arrived = done;
-        });
+      const { promise: held, resolve: release } = Promise.withResolvers();
+      const { promise: waiting, resolve: arrived } = Promise.withResolvers();
       await page.route('**/api/v1/messages', async (route) => {
         if (
           route.request().method() !== 'POST' ||
@@ -180,13 +175,8 @@ test(
       0,
       'the older notification is outside the loaded window',
     );
-    let release, arrived;
-    const held = new Promise((done) => {
-        release = done;
-      }),
-      waiting = new Promise((done) => {
-        arrived = done;
-      });
+    const { promise: held, resolve: release } = Promise.withResolvers();
+    const { promise: waiting, resolve: arrived } = Promise.withResolvers();
     const olderHistory = (url) =>
       url.pathname === '/api/v1/threads/' + older.thread_id &&
       url.searchParams.get('order') === 'desc' &&

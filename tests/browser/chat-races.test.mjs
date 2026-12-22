@@ -9,13 +9,8 @@ const posted = (response) =>
 
 // Holds the first API request that matches until released, then sends it on unchanged.
 async function holdFirst(page, matches) {
-  let arrived, release;
-  const reached = new Promise((done) => {
-      arrived = done;
-    }),
-    released = new Promise((done) => {
-      release = done;
-    });
+  const { promise: reached, resolve: arrived } = Promise.withResolvers();
+  const { promise: released, resolve: release } = Promise.withResolvers();
   let held = null;
   const handler = async (route) => {
     const request = route.request();

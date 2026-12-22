@@ -101,10 +101,7 @@ test(
     assert.equal(await row.locator('.thread-when').getAttribute('aria-hidden'), 'true');
     assert.equal(await row.getAttribute('title'), 'Hello Muse', "the preview is the row's tooltip");
     // The cached activity ages while the next lookup is held.
-    let release;
-    const held = new Promise((resolve) => {
-      release = resolve;
-    });
+    const { promise: held, resolve: release } = Promise.withResolvers();
     t.after(() => release());
     await page.route('**/api/v1/agents/presence', async (route) => {
       await held;
