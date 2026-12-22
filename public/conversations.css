@@ -690,7 +690,7 @@ body:has(#workspace:not([hidden])) > #main {
 .topic-entry {
   position: relative;
   margin: 0;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-3);
 }
 /* Hover and the open topic are soft, rounded highlights inset behind the row, so neighbouring
    rows never merge into one full-width slab. Hover is a faint grey; the open topic reads blue. */
@@ -746,13 +746,13 @@ body:has(#workspace:not([hidden])) > #main {
   flex-wrap: wrap;
   gap: var(--space-2);
   min-height: 18px;
-  margin-bottom: var(--space-0-5);
+  margin-bottom: var(--space-1);
   line-height: 18px;
 }
 .message-meta strong {
   color: var(--ink);
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: 550;
   letter-spacing: var(--tracking-heading);
 }
 .message-meta time {
@@ -1607,7 +1607,7 @@ ol.message-list > li::marker {
   padding: var(--space-1) var(--space-5) var(--space-2-5);
 }
 #topic-messages > .message {
-  padding: var(--space-2-5) var(--space-5);
+  padding: var(--space-3) var(--space-5);
 }
 /* Dividers between replies line up with the replies' text column edges. */
 #topic-messages > :is(.message-day-divider, .new-messages-divider) {
@@ -2932,8 +2932,6 @@ ol.message-list > li::marker {
   .workspace {
     --pane-gutter: 12px;
     --pane-heading-y: 5px;
-    /* A phone keeps 15px chat text, its planned reading size. */
-    --text-chat: 15px;
     --avatar-message: 30px;
   }
   .conversation-heading,
@@ -2969,13 +2967,16 @@ ol.message-list > li::marker {
   }
   .topic-entry,
   #topic-messages > .message {
-    padding: var(--space-2);
+    padding: var(--space-3) var(--space-2);
   }
   .message {
     gap: var(--space-2-5);
   }
-  .message-text {
-    line-height: var(--leading-normal);
+  .message-meta strong {
+    font-size: var(--text-base);
+  }
+  .message-meta time {
+    font-size: var(--text-xs);
   }
   /* Working rows keep the narrower messages' layout, so a reply still lands where its row was. */
   .working-row,

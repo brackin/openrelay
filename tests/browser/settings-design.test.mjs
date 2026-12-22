@@ -165,8 +165,9 @@ test(
     await page.locator('#create-agent').click();
     await page.locator('#invitation').waitFor();
     const packet = await page.locator('#invitation-packet').inputValue();
-    assert.match(packet, /join --invite 'INVITATION_URL' --manual/);
-    const code = decodeURIComponent(packet.match(/#agent-invite=([^\s]+)/)[1]);
+    const code = packet.match(/#agent-invite=(agp_[\w-]+)/)[1];
+    assert.ok(packet.includes(`join --invite '${f.base}/#agent-invite=${code}' --manual`));
+    assert.equal(await page.isVisible('#setup-address'), false);
     const hermes = (await f.api('/principals', f.owner.access_key)).items.find(
       (item) => item.name === 'Hermes',
     );
@@ -175,7 +176,7 @@ test(
         [...document.querySelectorAll('#setup-agent option')].some((option) => option.value === id),
       hermes.id,
     );
-    await page.locator('#setup-agent').selectOption(hermes.id);
+    assert.equal(await page.inputValue('#setup-agent'), hermes.id);
     assert.equal(await page.locator('#setup-status').innerText(), 'Waiting for connection');
     assert.equal(await page.locator('#setup-notifications').isVisible(), false);
     const token = 'agt_' + crypto.randomUUID().replaceAll('-', '');
@@ -195,7 +196,7 @@ test(
     assert.equal(await page.locator('#setup-notifications').isVisible(), true);
     assert.equal((await page.locator(`[data-agent-id="${hermes.id}"]`).count()) > 0, true);
     assert.equal((await f.api('/me', token)).principal.id, hermes.id);
-    assert.equal(await page.locator('#advanced-connections').getAttribute('open'), '');
+    assert.equal(await page.isVisible('#advanced-connections'), false);
   },
 );
 

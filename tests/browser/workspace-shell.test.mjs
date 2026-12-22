@@ -316,9 +316,11 @@ test(
       'open, each row shows its own dot',
     );
     assert.deepEqual(
-      (await row.locator('.conversation-avatar-stack .avatar').allTextContents()).sort(),
-      ['G', 'M'],
-      'each agent shows one initial on its small tile',
+      await row
+        .locator('.conversation-avatar-stack .avatar img')
+        .evaluateAll((images) => images.map((image) => image.getAttribute('src')).sort()),
+      ['/avatars/grok.svg', '/avatars/muse.svg'],
+      'the conversation uses the agent icons selected at setup',
     );
     await page.reload();
     await page.locator('#workspace').waitFor({ state: 'visible' });

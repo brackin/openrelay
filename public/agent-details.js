@@ -219,6 +219,8 @@ export class AgentDetails {
     $('#agent-detail-disable').addEventListener('click', () => this.toggleAccess());
     $('#agent-detail-close').addEventListener('click', () => $('dialog#agent-dialog').close());
     $('#agent-dialog').addEventListener('close', () => {
+      // The close event is queued. A newer route may already be editing another agent.
+      if ($('dialog#agent-dialog').open) return;
       this.detailEpoch++;
       this.detailAgent = null;
       this.agentInstructions.select(null);

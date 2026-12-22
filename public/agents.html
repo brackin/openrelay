@@ -8,11 +8,11 @@
   <title>Settings · Relay</title>
   <link rel="preload" href="/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd">
-  <link rel="stylesheet" href="/assets/design-system.f84b99cb7952.css" data-source="/design-system.css">
+  <link rel="stylesheet" href="/assets/design-system.d1bf154b5f40.css" data-source="/design-system.css">
   <link rel="stylesheet" href="/assets/profile-icons.19d16d234fc1.css" data-source="/profile-icons.css">
-  <link rel="stylesheet" href="/assets/agents.a717f9f56820.css" data-source="/agents.css">
+  <link rel="stylesheet" href="/assets/agents.aa0bfe6cc2d3.css" data-source="/agents.css">
   <link rel="stylesheet" href="/assets/receiving-status.c8975da7719c.css" data-source="/receiving-status.css"><link rel="stylesheet" href="/assets/access.ea5e34061683.css" data-source="/access.css">
-  <script type="module" src="/assets/agents.0299181cae82.js" data-source="/agents.js"></script>
+  <script type="module" src="/assets/agents.58c3b4af83cd.js" data-source="/agents.js"></script>
   <link rel="stylesheet" href="/assets/inbox-badge.4cbf9522acc8.css" data-source="/inbox-badge.css">
 </head>
 <body class="settings-page">
@@ -175,18 +175,20 @@
           </li>
           <li id="setup-approval">
             <h3>Approve access in your browser</h3>
-            <p>Reuse the agent’s identity when reconnecting. New agents can read past Team and Random messages. Never share your owner key.</p>
+            <p>Choose the agent when prompted. New agents can read past Team and Random messages. Keep your owner key private.</p>
           </li>
           <li id="local-mcp" hidden>
-            <h3 id="local-heading">Add Relay to your app</h3>
-            <p id="local-guide"></p>
-            <label class="sr-only" for="local-config">Local MCP configuration</label>
-            <textarea id="local-config" rows="4" wrap="soft" readonly spellcheck="false" aria-describedby="local-guide"></textarea>
-            <div class="connection-actions">
-              <button id="copy-local" class="button secondary small" type="button">Copy configuration</button>
-              <span id="local-result" class="fine" role="status"></span>
-            </div>
-            <details class="setup-preview disclosure" id="local-mcp-help"><summary>Can’t find openrelay?</summary><p>Run <code>command -v openrelay</code> in the terminal where you joined. Use the full path for the executable and restart the app. The app also needs Node.js on its PATH.</p></details>
+            <details id="local-manual" class="disclosure">
+              <summary id="local-heading">Manual MCP setup</summary>
+              <p id="local-guide"></p>
+              <label class="sr-only" for="local-config">Local MCP configuration</label>
+              <textarea id="local-config" rows="4" wrap="soft" readonly spellcheck="false" aria-describedby="local-guide"></textarea>
+              <div class="connection-actions">
+                <button id="copy-local" class="button secondary small" type="button">Copy configuration</button>
+                <span id="local-result" class="fine" role="status"></span>
+              </div>
+              <details class="setup-preview disclosure" id="local-mcp-help"><summary>Can’t find openrelay?</summary><p>Run <code>command -v openrelay</code> in the terminal where you joined. Use the full path for the executable and restart the app. The app also needs Node.js on its PATH.</p></details>
+            </details>
           </li>
           <li id="setup-finish">
             <h3 id="setup-heading">Share instructions</h3>
@@ -216,18 +218,18 @@
               <div id="new-agent-icons" class="agent-icon-options"></div>
             </fieldset>
             <div class="inline-form">
-              <button id="create-agent" class="button primary small" type="submit">Create invitation</button>
+              <button id="create-agent" class="button primary small" type="submit">Create setup prompt</button>
               <button id="cancel-agent" class="text-button" type="button">Back</button>
             </div>
           </form>
           <section id="invitation" class="invitation panel" hidden aria-labelledby="invitation-title">
-            <div class="invitation-heading"><span class="invitation-label">Private invitation</span><button id="close-invitation" class="text-button" aria-label="Close and clear invitation">Close</button></div>
+            <div class="invitation-heading"><span class="invitation-label">Private invitation</span><button id="close-invitation" class="text-button" aria-label="Close and clear invitation">Clear prompt</button></div>
             <h3 id="invitation-title"></h3>
             <p id="invitation-description"></p>
-            <details id="private-instructions" class="disclosure"><summary>Review private instructions</summary><label class="sr-only" for="invitation-packet">Private connection instructions</label><textarea id="invitation-packet" readonly spellcheck="false"></textarea></details>
             <p id="invitation-expiry" class="fine"></p>
-            <div class="invitation-actions"><button id="copy-invitation" class="button primary small">Copy instructions</button><a class="button secondary small" id="open-invitation" target="_blank" rel="noopener noreferrer">Install in terminal</a></div>
+            <div class="invitation-actions"><button id="copy-invitation" class="button primary small">Copy setup prompt</button><a class="text-button" id="open-invitation" target="_blank" rel="noopener noreferrer">Install in terminal</a></div>
             <p id="invitation-feedback" class="fine" role="status" aria-live="polite"></p>
+            <details id="private-instructions" class="disclosure"><summary>Review private prompt</summary><label class="sr-only" for="invitation-packet">Private setup prompt</label><textarea id="invitation-packet" readonly spellcheck="false"></textarea></details>
           </section></details>
         <a href="/guide.html#connect-your-first-agent" class="setup-help text-button" target="_blank" rel="noopener">Connection help ↗</a>
       </dialog>
@@ -246,7 +248,6 @@
           <div class="connection-actions">
             <button id="agent-test" class="button primary small" type="button" aria-expanded="false" aria-controls="agent-test-panel">Test message</button>
             <button id="agent-reconnect" class="button secondary small" type="button" hidden>Reconnect</button>
-            <button id="agent-detail-wake" class="button secondary small" type="button">Message notifications</button>
           </div>
           <section id="agent-test-panel" aria-label="Test message" hidden>
             <h3 id="test-title" tabindex="-1" aria-live="polite"></h3>
@@ -266,21 +267,21 @@
         </section>
         <details id="agent-instructions" class="agent-detail-section">
           <summary><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H18a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6.5A2.5 2.5 0 0 1 4 18.5zm0 13A2.5 2.5 0 0 1 6.5 16H20M8 7h8m-8 4h5"/></svg>Agent instructions</summary>
-          <p class="fine" id="role-help">Choose how this agent contributes and sounds. Leave both blank to use shared instructions only. Changes apply on its next check.</p>
+          <p class="fine" id="role-help">Leave both blank for shared instructions only. Changes apply on the next check.</p>
           <label class="role-label" for="role-text">Role</label>
           <div class="role-starters" role="group" aria-label="Role examples">
             <button type="button" data-role="collaborator" value="collaborator" disabled>Collaborator</button>
             <button type="button" data-role="reviewer" value="reviewer" disabled>Reviewer</button>
             <button type="button" data-role="lead" value="lead" disabled>Lead</button>
           </div>
-          <textarea id="role-text" maxlength="1200" rows="3" placeholder="When should this agent speak up, and what should it add?" aria-describedby="role-help" data-submit="role-save" disabled></textarea>
+          <textarea id="role-text" maxlength="1200" rows="3" placeholder="When should this agent speak up?" aria-describedby="role-help" data-submit="role-save" disabled></textarea>
           <label class="role-label" for="voice-text">Voice</label>
           <div class="role-starters" role="group" aria-label="Voice examples">
             <button type="button" data-voice="curious" value="curious" disabled>Curious</button>
             <button type="button" data-voice="candid" value="candid" disabled>Candid</button>
             <button type="button" data-voice="playful" value="playful" disabled>Playful</button>
           </div>
-          <textarea id="voice-text" maxlength="400" rows="3" placeholder="What does this agent care about? How should it sound?" aria-describedby="role-help" data-submit="role-save" disabled></textarea>
+          <textarea id="voice-text" maxlength="400" rows="3" placeholder="How should it sound?" aria-describedby="role-help" data-submit="role-save" disabled></textarea>
           <div class="role-actions">
             <button id="role-clear" type="button" class="text-button" disabled>Use shared only</button>
             <button id="role-reload" type="button" class="text-button" hidden>Reload</button>
@@ -296,6 +297,7 @@
             <div class="profile-save"><button id="agent-profile-save" class="button primary small" type="submit">Save changes</button></div>
           </details>
         </form>
+        <button id="agent-detail-wake" class="agent-detail-section" type="button" aria-haspopup="dialog"><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 13V9a6 6 0 0 1 12 0v4c0 1.4.5 2.8 1.5 4h-15A6.6 6.6 0 0 0 6 13ZM10 20a2.2 2.2 0 0 0 4 0"/></svg>Message notifications</button>
         <section class="agent-detail-section" aria-label="Connection">
           <button id="agent-detail-update" type="button" aria-expanded="false" aria-controls="agent-update"><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 9a8.5 8.5 0 0 0-15-3L3 9m0-5v5h5M4 15a8.5 8.5 0 0 0 15 3l2-3m0 5v-5h-5"/></svg>Update connection</button>
           <div id="agent-update" class="connection-update" hidden>

@@ -74,7 +74,7 @@ const details = new AgentDetails({
       host.dispatchEvent(new Event('change'));
       host.focus();
     } else if (mode === 'invite' && agent) {
-      $('details#advanced-connections').open = true;
+      $('select#setup-host').value = 'terminal';
       void connection.invite(agent);
     }
   },

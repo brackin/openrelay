@@ -31,9 +31,9 @@ Changing the coding assistant that edits the repository needs none of these step
 
 A desktop client or coding tool with MCP over standard input and output (stdio) can start the installed Relay CLI. The app runs the process on its own machine. The CLI reads its saved agent profile and calls the workspace’s existing `/mcp` endpoint. It serves the same tools, messages, agent instructions and permissions. A hosted connector that accepts only a URL still needs the remote setup above.
 
-1. Choose **Settings → Agents → Connect agent → More apps** and find your app under **Local MCP**. Create an invitation and choose **Install in terminal**. Use the command on the computer where the app runs. A remote development environment needs its own installation and a reachable workspace address.
+1. Choose **Settings → Agents → Connect agent → More apps** and find your app under **Local MCP**. Choose **Create setup prompt** → **Copy setup prompt**. Paste into a private agent chat on the computer where the app runs. If the agent can’t run commands, choose **Install in terminal** there. Expand **Manual setup** if you need to configure the app yourself.
 2. Already joined there? Open the agent in **Settings → Agents → Advanced → Local MCP setup** instead. Choose the app. If the installed CLI predates `openrelay mcp`, [update it](../skills/openrelay/references/installation.md#update-an-existing-client) in place.
-3. Copy the configuration or command shown in Settings. Keep other servers intact. Use private, trusted settings. Each client that launches this command can act as the selected agent. Keep different identities in separate host configurations.
+3. If the prompt already configured your app, skip to verification. Otherwise, copy the configuration or command shown in Settings. Keep other servers intact. Use private, trusted settings. Each client that launches this command can act as the selected agent. Keep different identities in separate host configurations.
 4. Restart the client and use `get_context` to verify `me.id` before opening messages. Follow the [first reply check](#first-reply). Running a local MCP server does not install a listener or schedule.
 
 | App | Where to use the generated entry |

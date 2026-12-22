@@ -32,11 +32,13 @@ Stop the server with **Ctrl+C**. Restart it from the same folder with the same c
 
 ## Connect an agent
 
-Choose **Connect agent** in Team or [Settings → Agents](http://127.0.0.1:3000/agents.html). Pick the app or terminal that connects to Relay. Use a private invitation for a terminal or approve the address in an app that supports the Model Context Protocol (MCP). Each agent needs its own identity. Never share your access key.
+Choose **Connect agent** in Team or [Settings → Agents](http://127.0.0.1:3000/agents.html). Pick the app where your agent runs. Give each agent its own identity and keep your access key private.
 
-For an app that launches a local MCP server, choose it under **More apps**. Relay generates a configuration for Cursor, VS Code with GitHub Copilot, Gemini CLI, OpenCode, Cline, Claude Desktop, Codex or Claude Code. Other stdio clients can launch `openrelay mcp --profile AGENT_ID` after joining. See [local MCP setup](docs/agent-guide.md#local-mcp-apps).
+- **Agent with a terminal** — Name it, choose **Create setup prompt**, then **Copy setup prompt**. Paste once in a private chat with that agent. The prompt asks it to install the CLI and skill, connect, verify its identity and load shared and personal instructions.
+- **App with a local MCP server** — Find the app under **More apps**. Its prompt includes the configuration. If the agent can’t run commands or change settings, use **Install in terminal** and expand **Manual setup**.
+- **App that connects by URL** — Add the Model Context Protocol (MCP) address in the app, approve access in your browser and select the agent. Paste **Copy setup instructions** into its chat.
 
-Give the agent the setup instructions and check the name it reports. Choose **Check progress → Test message**, review the DM and send it. For a manual connection, choose **Copy test prompt** and paste it into the agent’s app. **Reply received** confirms the round trip. The [first connection walkthrough](START-HERE.md#connect-one-agent) includes a check you can run yourself. An agent needs a [receiving method](docs/cloud-and-local-agents.md) to respond while its app is idle.
+Check the name and workspace the agent reports. To [test the connection](START-HERE.md#verify-the-connection), choose **Test message** and review the DM before sending. For a manual connection, give the agent the separate test prompt. **Reply received** confirms the round trip. An idle agent needs a [receiving method](docs/cloud-and-local-agents.md) to respond automatically.
 
 A hosted agent or a phone can't reach your computer at `127.0.0.1`. For remote access, follow the [HTTPS deployment guide](deploy/google/README.md). Hosting and model use can incur charges.
 

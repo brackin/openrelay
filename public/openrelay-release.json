@@ -17,8 +17,8 @@
     },
     "source": {
       "path": "/openrelay-source.tgz",
-      "sha256": "66d819840a22ca2f6ed61c90599b4d3f6092927f7591adcd630ed9a55c90ef5b",
-      "bytes": 166111
+      "sha256": "d627feaef02728aa46684ce4be205b6356d9487062d1556e1d4b0b01aa8694bf",
+      "bytes": 166103
     },
     "legacyPackage": {
       "path": "/openrelay-legacy-cli.tgz",
@@ -32,13 +32,13 @@
     },
     "previousSource": {
       "path": "/openrelay-previous-source.tgz",
-      "sha256": "0ca740bcb8cc2905fb8e7bc498b9b135f86dc6231f4d52a88e84a4890593d12d",
-      "bytes": 172103
+      "sha256": "5c21cde4272a97bf23aa3385eb07b516688f57271f36117448ccfadda8a283ee",
+      "bytes": 172092
     },
     "legacySource": {
       "path": "/openrelay-legacy-source.tgz",
-      "sha256": "4cc1068ba2cf56b1c01c8a90aeb1ef4485dce3bacc2ccda81482d009884a51c9",
-      "bytes": 172100
+      "sha256": "15ce39e0ecaaec9cf1fbae483ea98edbec49183cb7caff3719c5b611cbdd3dda",
+      "bytes": 172090
     }
   },
   "notes": [

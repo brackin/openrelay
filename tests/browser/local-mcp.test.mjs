@@ -91,6 +91,10 @@ test('new local MCP invitation separates the executable config from the private 
   assert.equal(await page.isVisible('#local-config'), false);
   await page.fill('#agent-name', 'Desk');
   await page.click('#create-agent');
+  await page.waitForSelector('#invitation');
+  assert.equal(await page.isVisible('#local-config'), false);
+  assert.equal(await page.isVisible('#copy-setup'), false);
+  await page.click('#local-heading');
   await page.waitForSelector('#local-config');
   const packet = await page.inputValue('#invitation-packet');
   assert.match(packet, /#agent-invite=/);
@@ -98,6 +102,8 @@ test('new local MCP invitation separates the executable config from the private 
   const id = await page.inputValue('#setup-agent');
   const config = await page.inputValue('#local-config');
   assert.equal(config, localConfig('cursor', id).text);
+  assert.ok(packet.includes(config));
+  assert.ok(packet.includes('~/.cursor/mcp.json'));
   assert.ok(!config.includes('#agent-invite'));
   await page.evaluate(() =>
     Object.defineProperty(navigator, 'clipboard', {
@@ -111,6 +117,10 @@ test('new local MCP invitation separates the executable config from the private 
   assert.equal(await page.evaluate(() => window.copied), config);
   await page.selectOption('#setup-host', 'vscode');
   assert.equal(await page.innerText('#local-result'), '');
-  assert.equal(await page.inputValue('#invitation-packet'), packet);
+  const updated = await page.inputValue('#invitation-packet');
+  assert.ok(updated.includes(packet.match(/#agent-invite=agp_[\w-]+/)[0]));
+  assert.ok(updated.includes(localConfig('vscode', id).text));
+  assert.ok(!updated.includes('~/.cursor'));
+  assert.equal(await page.isVisible('#local-config'), false);
   assert.equal(await page.inputValue('#local-config'), localConfig('vscode', id).text);
 });

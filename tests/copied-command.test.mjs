@@ -6,7 +6,12 @@ import { join, resolve, delimiter } from 'node:path';
 import { spawn } from 'node:child_process';
 import { worker } from './helpers/worker.mjs';
 import { createApplication } from '../server/app.mjs';
-import { inviteCommand, testInstructions, testMessage } from '../public/agent-handoff.js';
+import {
+  invitationHandoff,
+  inviteCommand,
+  testInstructions,
+  testMessage,
+} from '../public/agent-handoff.js';
 
 test(
   'copied connection command works when npm global binaries are absent from PATH',
@@ -70,7 +75,14 @@ test(
     }
     const owner = await api('/setup', null, 'POST', { name: 'Owner', setup_secret: secret });
     const invitation = await api('/pairings', owner.access_key, 'POST', { name: 'Muse' });
-    const script = inviteCommand(url, invitation.pairing.code);
+    // The fixture binds an ephemeral port after the app's public URL has been set.
+    const { prompt: setupPrompt } = invitationHandoff(
+      url + '/' + new URL(invitation.pairing.url).hash,
+      { host: 'terminal', id: invitation.principal.id },
+      url,
+    );
+    const script = setupPrompt.split('```sh\n')[1].split('\n```')[0];
+    assert.ok(script === inviteCommand(url, invitation.pairing.code));
     const env = { ...process.env, HOME: home, PATH: minimalBin, NODE_USE_ENV_PROXY: '0' };
     for (const key of Object.keys(env))
       if (
@@ -120,7 +132,7 @@ test(
     ]) {
       env[variable] = join(home, host + ' custom');
       const command = inviteCommand(url, invitation.pairing.code, host);
-      const joined = await runShell(command.slice(command.indexOf('export PATH')));
+      const joined = await runShell(command);
       assert.equal(joined.code, 0, joined.stderr);
       const dir = join(env[variable], host === 'opencode' ? 'opencode' : '', 'skills', 'openrelay');
       assert.equal(
@@ -133,7 +145,7 @@ test(
       );
     }
     // A repeated command keeps the identity and credential instead of consuming the invite again.
-    const second = await runShell(script.slice(script.indexOf('export PATH')));
+    const second = await runShell(script);
     assert.equal(second.code, 0, second.stderr);
     assert.equal(JSON.parse(await readFile(profile, 'utf8')).token, original.token);
     const saved = JSON.parse(await readFile(profile, 'utf8'));
@@ -187,10 +199,16 @@ test(
       assert.equal(result.code, 0, result.stderr);
       return JSON.parse(result.stdout);
     }
-    const setup = first.stdout.match(/^openrelay .+$/gm);
-    assert.equal(setup.length, 2);
-    assert.equal((await check(setup[0])).principal.id, agent);
-    const rules = await check(setup[1]);
+    const [identity, skill, coordination] = setupPrompt.match(
+      /^openrelay (?:me|skill|coordination) .+$/gm,
+    );
+    assert.deepEqual(first.stdout.match(/^openrelay .+$/gm), [identity, coordination]);
+    assert.equal((await check(identity)).principal.id, agent);
+    assert.equal(
+      await nextTool(skill.split(' ').slice(1)),
+      (await readFile('skills/openrelay/SKILL.md', 'utf8')) + '\n',
+    );
+    const rules = await check(coordination);
     assert.ok(rules.instructions);
     assert.equal(rules.agent_instructions.instructions, guidance.instructions);
     assert.equal(rules.agent_instructions.voice, guidance.voice);

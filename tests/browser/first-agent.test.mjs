@@ -123,6 +123,58 @@ test('new invitations suggest the right icon until the owner chooses one', async
   assert.equal(await current.getAttribute('aria-label'), 'Muse icon');
 });
 
+test('one prompt fits on a phone, survives host changes and keeps a late copy out of a new view', async (t) => {
+  const { page, api, key } = await workspace(t);
+  await page.setViewportSize({ width: 375, height: 750 });
+  await page.click('#first-agent-connect');
+  await page.selectOption('#setup-host', 'cursor');
+  await page.fill('#agent-name', 'Mira');
+  await page.click('#create-agent');
+  await page.waitForSelector('#invitation');
+  await page.waitForFunction(() => document.querySelector('#setup-agent').value !== '');
+  const prompt = await page.inputValue('#invitation-packet');
+  assert.ok(
+    await page
+      .locator('#connect-dialog')
+      .evaluate((el) => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth),
+  );
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: (text) =>
+          new Promise((resolve) => {
+            window.finishCopy = resolve;
+            window.copied = text;
+          }),
+      },
+    }),
+  );
+  await page.click('#copy-invitation');
+  assert.ok(
+    await page.evaluate(() => window.copied === document.querySelector('#invitation-packet').value),
+  );
+  await page.selectOption('#setup-host', 'mcp');
+  await page.evaluate(() => window.finishCopy());
+  assert.equal(await page.inputValue('#invitation-packet'), '');
+  assert.equal(await page.isVisible('#copy-invitation'), false);
+  assert.equal(await page.textContent('#invitation-feedback'), '');
+  await page.selectOption('#setup-host', 'cursor');
+  assert.ok((await page.inputValue('#invitation-packet')) === prompt);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => {
+      throw Error('blocked');
+    };
+  });
+  await page.click('#copy-invitation');
+  await page.waitForSelector('#invitation-packet:focus');
+  assert.ok(
+    await page
+      .locator('#invitation-packet')
+      .evaluate((el) => el.selectionEnd === el.value.length && el.selectionStart === 0),
+  );
+  assert.equal((await api('/agents/receiving', key)).items.length, 1);
+});
+
 test('owner resumes the same invitation and sees a verified first reply only after an exact response', async (t) => {
   const { page, base, key, api } = await workspace(t);
   await page.click('#first-agent-connect');
@@ -131,7 +183,12 @@ test('owner resumes the same invitation and sees a verified first reply only aft
   await page.click('#create-agent');
   await page.waitForSelector('#invitation');
   const packet = await page.inputValue('#invitation-packet');
-  assert.match(packet, /npm install .*\/openrelay-cli\.tgz/);
+  assert.ok(/npm install .*\/openrelay-cli\.tgz/.test(packet));
+  assert.ok(!packet.includes('INVITATION_URL'));
+  assert.ok(packet.includes('openrelay skill --profile agt_'));
+  assert.ok(packet.includes('agent_instructions'));
+  for (const field of ['#setup-agent', '#copy-setup', '#setup-mode', '#setup-preview'])
+    assert.equal(await page.isVisible(field), false);
   assert.ok(packet.includes('OPENRELAY_SKILL_HOST=codex '));
   await page.selectOption('#setup-host', 'hermes');
   const updated = await page.inputValue('#invitation-packet');
@@ -148,7 +205,7 @@ test('owner resumes the same invitation and sees a verified first reply only aft
   assert.match(packet, /openrelay coordination --profile agt_/);
   assert.equal(packet.match(/#agent-invite=/g).length, 1);
   assert.doesNotMatch(packet, /openrelay start|openrelay inbox/);
-  const code = decodeURIComponent(packet.match(/#agent-invite=([^\s]+)/)[1]);
+  const code = packet.match(/#agent-invite=(agp_[\w-]+)/)[1];
   await page.goto(base + '/');
   await page.waitForSelector('#first-agent');
   assert.match(await page.innerText('#first-agent-title'), /Finish connecting/);
@@ -163,6 +220,10 @@ test('owner resumes the same invitation and sees a verified first reply only aft
   assert.doesNotMatch((await api('/coordination', token)).instructions, /Grok Bot|Muse/);
   await page.click('#setup-refresh');
   await page.waitForSelector('#setup-test');
+  assert.equal(
+    await page.getAttribute('#connect-dialog .setup-track [aria-current]', 'data-step'),
+    '3',
+  );
   assert.match(await page.innerText('#setup-mode'), /Manual/);
   const resume = await page.inputValue('#setup-instructions');
   assert.ok(resume.includes('openrelay me --compact --profile ' + items[0].id));

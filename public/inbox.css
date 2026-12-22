@@ -69,7 +69,7 @@
   width: calc(100% + 2 * var(--space-3));
   min-width: 0;
   margin: 0 calc(-1 * var(--space-3));
-  padding: var(--space-3-5) var(--space-3);
+  padding: var(--space-4) var(--space-3);
   border: 0;
   border-radius: var(--radius-dialog);
   background: transparent;
@@ -180,7 +180,7 @@
   white-space: pre-wrap;
   color: var(--ink-secondary);
   font-size: var(--text-chat);
-  line-height: var(--leading-normal);
+  line-height: var(--leading-chat);
 }
 .inbox-item.is-unread .inbox-preview {
   color: var(--ink);
