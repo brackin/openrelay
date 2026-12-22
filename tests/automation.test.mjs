@@ -6,7 +6,9 @@ import { join, resolve } from 'node:path';
 import { createServer } from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { automation, interval, runtimeRecipe } from '../scripts/automation.mjs';
+import { automation } from '../scripts/automation.mjs';
+import { interval } from '../scripts/listener-context.mjs';
+import { runtimeRecipe } from '../scripts/listener-recipes.mjs';
 import { processRun } from '../scripts/listener-context.mjs';
 
 test('listener keeps UTF-8 characters split across stdout chunks and enforces its byte limit', async () => {

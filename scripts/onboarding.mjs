@@ -1,34 +1,35 @@
 // @ts-check
 // Connect an existing profile to the host's skill directory and message receiver.
-import { access, readFile, writeFile, mkdir, cp } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, cp } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
-import { createHash } from 'node:crypto';
-import { nativeHosts, runtimeExecutable, setupRuntimes } from './executables.mjs';
-import { automation } from './automation.mjs';
+import { nativeHosts, runtimeExecutable, setupRuntimes, profileCommand } from './executables.mjs';
+import { listenerContext } from './listener-context.mjs';
+import { install } from './listener-install.mjs';
+import { status, control, remove } from './listener-status.mjs';
 import { readState as read, writeState as save } from './private-state.mjs';
-const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
 
 // A plan for the host's scheduler, not proof that a task has been installed.
 // Keep credentials in the profile; only paths and the original Agent ID belong here.
-function workbuddyWakePlan({ profile, cli, skill, workspace, principalId, minutes }) {
-  const key =
-    'openrelay-' + createHash('sha256').update(resolve(profile)).digest('hex').slice(0, 16);
-  const command = `OPENRELAY_CONFIG=${quote(resolve(profile))} ${quote(process.execPath)} ${quote(resolve(cli))}`;
-  return {
+function workbuddyReceiver(skill, choice, { unit: key, profile, cli, env, identity }) {
+  const principalId = identity.principal_id;
+  if (!/^agt_[A-Za-z0-9_]+$/.test(principalId)) throw Error('Invalid Agent identity.');
+  const command = profileCommand(profile, resolve(cli));
+  const plan = {
     task_key: key,
     runtime: 'workbuddy',
     execution: 'local',
-    interval_minutes: minutes,
+    interval_minutes: receivingMinutes(choice),
     installed: false,
     verified: false,
     realtime: 'requires_host_wake_adapter',
-    workspace: resolve(workspace),
-    prompt: `This is the existing authorized Relay receiving task ${key}. Do not create another task. Read the skill at ${JSON.stringify(resolve(skill))}. Use this command prefix for every CLI call: ${command}
+    workspace: resolve(env.OPENRELAY_WORKSPACE || process.cwd()),
+    prompt: `This is the existing authorized Relay receiving task ${key}. Do not create another task. Read the skill at ${JSON.stringify(resolve(skill, 'SKILL.md'))}. Use this command prefix for every CLI call: ${command}
 First run start --attention-only --limit 10 and require me.principal.id to equal ${JSON.stringify(principalId)}. Stop on a mismatch. Never print the profile, environment, credentials, or avatars. Apply the shared rules and current coordination.agent_instructions. Use the returned inbox first, then inbox --page --attention-only --after CURSOR --limit 10 --compact with next_cursor while has_more. Read relevant thread context, do only authorized work assigned to this Agent, answer direct asks and join open group questions with your own view, then ack each successfully handled message (ack takes several IDs at once). A useful update may need no reply. Deduplicate side effects by message ID. ACK completed acknowledgement-only messages without reply loops. Leave failed or unfinished work pending. Inspect chats --page for newly joined conversations and run schedule flush. End quietly when idle. Do not use a polling loop. Do not invoke another model CLI. Keep the same identity and task across runs.`,
     next: 'Only when the owner has requested scheduled receiving, create or reuse this task in WorkBuddy 定时任务 with local execution and the saved private workspace. Use the requested interval, or the host minimum if larger. Record the actual task ID and enabled state privately beside the profile. Verify a real reply and ACK. Realtime receiving additionally requires a supported WorkBuddy wake adapter; this plan does not provide one.',
   };
+  return { status: 'native_wake_required', native_wake: plan, next: plan.next };
 }
 
 const usage =
@@ -139,12 +140,7 @@ export async function installSkill({ source, target, env = process.env, runtime 
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, 'SKILL.md'), await readFile(source, 'utf8'));
   const references = join(dirname(source), 'references');
-  if (
-    await access(references).then(
-      () => true,
-      () => false,
-    )
-  )
+  if (existsSync(references))
     await cp(references, join(directory, 'references'), { recursive: true });
   return directory;
 }
@@ -221,85 +217,60 @@ function receivingMinutes(choice) {
 
 // Only bind a session the host identifies as persistent. A custom runner owns its own session.
 async function sessionFlags(runtime, env) {
-  if (env.OPENRELAY_RUNNER_FILE) return [];
+  if (env.OPENRELAY_RUNNER_FILE) return null;
   const persistent = env.OPENRELAY_SESSION_PERSISTENT === '1';
   if (runtime === 'claude' && persistent && env.CLAUDE_CODE_MESSAGING_SOCKET)
-    return ['--session-socket', 'current'];
-  if (runtime !== 'codex' || !env.CODEX_THREAD_ID) return [];
-  if (persistent) return ['--thread', 'current'];
+    return { 'session-socket': 'current' };
+  if (runtime !== 'codex' || !env.CODEX_THREAD_ID) return null;
+  if (persistent) return { thread: 'current' };
   const hosted = await readFile('/proc/1/comm', 'utf8').then(
     (value) => value.trim() === 'codex',
     () => false,
   );
-  return hosted ? ['--thread', 'current'] : [];
+  return hosted ? { thread: 'current' } : null;
 }
 
 async function installListener(runtime, minutes, context) {
   const { env } = context;
   const runner = env.OPENRELAY_RUNNER_FILE;
   const workspace = env.OPENRELAY_WORKSPACE;
-  const args = [
-    'install',
-    ...(runner ? ['--runner-file', resolve(runner)] : ['--runtime', runtime]),
-    ...(runtime === 'openclaw' && !workspace
-      ? []
-      : ['--workspace', resolve(workspace || process.cwd())]),
-    '--every',
-    minutes + 'm',
-  ];
-  const flags = await sessionFlags(runtime, env);
-  if (flags.length) {
+  const options = {
+    positionals: [],
+    ...(runner ? { 'runner-file': resolve(runner) } : { runtime }),
+    workspace:
+      runtime === 'openclaw' && !workspace ? undefined : resolve(workspace || process.cwd()),
+    every: minutes + 'm',
+  };
+  const session = await sessionFlags(runtime, env);
+  if (session) {
     try {
-      return await automation('listen', [...args, ...flags], context);
+      return await install(await listenerContext(context, true), { ...options, ...session });
     } catch {
       // If the host rejects the current session, retry with the ordinary runtime.
     }
   }
-  return automation('listen', args, context);
+  return install(await listenerContext(context, true), options);
 }
 
-async function resumeListener(runtime, status, context) {
-  const profile = context.env.OPENRELAY_CONFIG;
-  const settings = await read(join(profile + '.automation', 'listener.json'));
-  const recipe = settings?.runner_file ? await read(settings.runner_file) : null;
+async function resumeListener(runtime, current, context) {
+  const { settings } = context;
+  const recipe = settings.runner_file ? await read(settings.runner_file) : null;
   // Upgrade only built-in runners. Preserve custom commands and exact-session bindings.
   if (legacyBuiltin(recipe, runtime)) {
-    await automation(
-      'listen',
-      [
-        'install',
-        '--runtime',
-        runtime,
-        '--workspace',
-        recipe.cwd,
-        '--every',
-        (settings.every_seconds || 1800) + 's',
-        '--manager',
-        status.manager,
-        ...(settings.system ? ['--system'] : []),
-      ],
-      context,
-    );
+    if (typeof recipe.cwd !== 'string' || !recipe.cwd || recipe.cwd.startsWith('--'))
+      throw Error('Missing --workspace value.');
+    await install(await listenerContext(context, true), {
+      positionals: [],
+      runtime,
+      workspace: recipe.cwd,
+      every: (settings.every_seconds || 1800) + 's',
+      manager: current.manager,
+      system: settings.system || undefined,
+    });
   }
-  if (!status.active && status.manager === 'process')
-    await automation('listen', ['start'], context);
-  return automation('listen', ['status'], context);
-}
-
-async function workbuddyReceiver(skill, choice, { cli, env }) {
-  const profile = env.OPENRELAY_CONFIG;
-  const identity = await read(profile);
-  if (!/^agt_[A-Za-z0-9_]+$/.test(identity?.principal_id || ''))
-    throw Error('Invalid Agent identity.');
-  const plan = workbuddyWakePlan({
-    profile,
-    cli,
-    skill: join(skill, 'SKILL.md'),
-    workspace: env.OPENRELAY_WORKSPACE || process.cwd(),
-    principalId: identity.principal_id,
-    minutes: receivingMinutes(choice),
-  });
-  return { status: 'native_wake_required', native_wake: plan, next: plan.next };
+  if (!current.active && current.manager === 'process')
+    await control(await listenerContext(context, true), 'start');
+  return status(await listenerContext(context));
 }
 
 function listenerReport(listener) {
@@ -311,14 +282,15 @@ function listenerReport(listener) {
  * @param {{cli: string, env: NodeJS.ProcessEnv}} context
  */
 async function configureReceiving({ runtime, choice, skill }, context) {
-  const status = await automation('listen', ['status'], context);
+  const ctx = await listenerContext(context);
+  const current = await status(ctx);
   if (choice.mode === 'manual') {
-    if (status.installed) await automation('listen', ['remove'], context);
+    if (current.installed) await remove(await listenerContext(context, true));
     return { status: 'manual' };
   }
-  if (status.installed) return listenerReport(await resumeListener(runtime, status, context));
+  if (current.installed) return listenerReport(await resumeListener(runtime, current, ctx));
   const runner = context.env.OPENRELAY_RUNNER_FILE;
-  if (runtime === 'workbuddy' && !runner) return workbuddyReceiver(skill, choice, context);
+  if (runtime === 'workbuddy' && !runner) return workbuddyReceiver(skill, choice, ctx);
   if (runtime || runner)
     return listenerReport(await installListener(runtime, receivingMinutes(choice), context));
   return {

@@ -13,6 +13,7 @@ const source = await readFile(sourcePath, 'utf8'),
 assert.match(source, /^# Version: 17\.0$/m);
 assert.match(license, /UNICODE LICENSE/);
 const groups = [];
+const names = [];
 let group;
 for (const line of source.split('\n')) {
   if (line.startsWith('# group: ')) {
@@ -27,33 +28,29 @@ for (const line of source.split('\n')) {
     };
     groups.push(group);
   }
-  const match = /^([0-9A-F ]+)\s*;\s*fully-qualified\s*#\s*\S+\s+E[\d.]+\s+(.+)$/u.exec(line);
+  const match = /^[0-9A-F ]+;\s*fully-qualified\s*#\s*(\S+)\s+E[\d.]+\s+(.+)$/u.exec(line);
   if (!match) continue;
   assert.ok(group);
-  group.emoji.push({
-    emoji: String.fromCodePoint(
-      ...match[1]
-        .trim()
-        .split(/\s+/)
-        .map((value) => parseInt(value, 16)),
-    ),
-    name: match[2],
-  });
+  group.emoji.push(match[1]);
+  names.push(match[2]);
 }
 const result = groups.filter((group) => group.emoji.length);
-const count = result.reduce((sum, group) => sum + group.emoji.length, 0);
+const count = names.length;
 assert.ok(count > 3500 && count < 5000);
-assert.equal(new Set(result.flatMap((group) => group.emoji.map((item) => item.emoji))).size, count);
+assert.equal(new Set(result.flatMap((group) => group.emoji)).size, count);
 const hash = createHash('sha256').update(source).digest('hex');
 const header = `// Generated from ${sourceURL}\n// Source SHA-256: ${hash}\n// Copyright © 2025 Unicode, Inc. Licensed under Unicode License V3; see Unicode-LICENSE.txt.\n`;
 await writeFile(
   'public/emoji-data.js',
-  header + 'export const EMOJI_GROUPS = ' + JSON.stringify(result) + ';\n',
+  // Keep labels in catalog order. The server only imports groups, so it ships no picker text.
+  header +
+    `export const EMOJI_GROUPS = ${JSON.stringify(result)};\n` +
+    `export const EMOJI_NAMES = ${JSON.stringify(names)};\n`,
 );
 await writeFile('public/Unicode-LICENSE.txt', license);
 await writeFile(
   'public/emoji-data.d.ts',
-  'export const EMOJI_GROUPS: readonly { readonly id: string; readonly name: string; readonly emoji: readonly { readonly emoji: string; readonly name: string }[] }[];\n',
+  'export const EMOJI_GROUPS: readonly { readonly id: string; readonly name: string; readonly emoji: readonly string[] }[];\nexport const EMOJI_NAMES: readonly string[];\n',
 );
 console.log(
   JSON.stringify({ version: '17.0', groups: result.length, emoji: count, source_sha256: hash }),

@@ -92,11 +92,11 @@ The wake compatibility tests run both the current built client and the previous 
 | Pinned Unicode 17 `emoji-test.txt` and its license | `public/emoji-data.js`, `emoji-data.d.ts` and `Unicode-LICENSE.txt` | `scripts/build-emoji-catalog.mjs`, run by hand only |
 | The built tree | `dist/runtime/openrelay-server.tar.gz` and `manifest.json` (ignored) | `scripts/package-server.py`, from `npm run verify` or `npm run build:release` |
 
-The build creates the Help pages, downloadable guides and skills, CLI files, runtime scripts and OpenAPI document locally. Git ignores those copies. Keep `public/openrelay-release.json` tracked because TypeScript reads it before the build.
+The build creates the Help pages, downloadable guides and skills, CLI files, runtime scripts and OpenAPI document locally. Git ignores those copies. Keep `public/openrelay-release.json` tracked because TypeScript reads it before the build. The server and CLI bundles are minified with function and class names retained for diagnostics. Compare parsed OpenAPI documents because the download uses compact JSON.
 
 **Keeping old download links working.** Static builds copy the aliases listed in `server/download-aliases.json`. The packager checks both files and omits the duplicate. The packaged server serves the original bytes at either URL. When inspecting an unpacked archive, use the filename on the right of the mapping. Packages with distinct manifests still ship separately. Run `node scripts/smoke-server-package.mjs` after `npm run build:release` to check every mapped URL.
 
-The emoji catalog is a checked-in input to normal builds. Regenerate it with `node scripts/build-emoji-catalog.mjs /path/to/emoji-test.txt /path/to/license.txt` only to update its pinned data; the generator records the source hash and keeps the license.
+The emoji catalog is a checked-in input to normal builds. The browser matches glyphs to names in catalog order. The server imports only the grouped glyphs for validation. Regenerate it with `node scripts/build-emoji-catalog.mjs /path/to/emoji-test.txt /path/to/license.txt` only to update its pinned data; the generator records the source hash and keeps the license.
 
 **Rebuild after changing browser sources, before previewing.** HTML loads the bundles, not the modules. Reload the page after the build, and restart the local server if the API changed. There is no watcher.
 

@@ -17,6 +17,7 @@ async function fixture(t) {
   for (const [path, value] of Object.entries({
     'server/download-aliases.json': '{"agentgram.mjs":"openrelay.mjs"}',
     'public/openrelay.mjs': 'fixture client',
+    'public/sw.js': 'fixture service worker',
     'public/agentgram.mjs': 'fixture client',
     'server/start.mjs': 'fixture server',
     'dist/server/worker.mjs': 'fixture worker',
@@ -51,6 +52,7 @@ test('release packaging is deterministic, excludes private paths and binds the c
   assert.equal(status.file_count, f.manifest.file_count);
   const listing = (await exec('tar', ['-tzf', f.archive])).stdout;
   assert.match(listing, /release-manifest.json/);
+  assert.match(listing, /public\/sw\.js/);
   assert.match(listing, /public\/openrelay\.mjs/);
   assert.doesNotMatch(listing, /public\/agentgram\.mjs/);
   for (const name of [
@@ -135,7 +137,8 @@ test('deployment invokes content verification before extraction, configuration c
 
 test('runtime folders reject stray config and backups and omit unrelated build files', async (t) => {
   const f = await fixture(t);
-  await writeFile(join(f.root, 'public/.DS_Store'), 'metadata');
+  for (const input of ['.DS_Store', 'app.js', 'design-system.css', 'types.d.ts'])
+    await writeFile(join(f.root, 'public', input), 'build input');
   await writeFile(join(f.root, 'dist/server/local.sqlite'), 'not part of the worker');
   assert.deepEqual(await f.pack(), f.manifest);
   for (const name of [

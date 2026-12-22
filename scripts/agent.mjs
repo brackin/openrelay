@@ -2,6 +2,7 @@
 // @ts-check
 // No runtime dependencies. Bearer keys come from environment variables, never command-line arguments.
 import { fileURLToPath } from 'node:url';
+import { shellQuote } from './executables.mjs';
 import { adoptLegacyEnvironment, relaunchWithProxy } from './client-transport.mjs';
 import { doctor } from './doctor.mjs';
 import { clientMetadata } from './client-version.mjs';
@@ -296,7 +297,7 @@ try {
         }),
       );
     if (uncertain) {
-      const key = "'" + error.idempotencyKey.replaceAll("'", "'\\''") + "'";
+      const key = shellQuote(error.idempotencyKey);
       console.error(
         command === 'connect'
           ? 'The connection confirmation may already be saved. Retry connect with the identical connection input; its confirmation key is reused automatically.'

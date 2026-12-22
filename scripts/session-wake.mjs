@@ -6,10 +6,9 @@ import { isAbsolute, resolve } from 'node:path';
 import { constants } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { profileCommand } from './executables.mjs';
 const exec = promisify(execFile);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** @type {(value: string) => string} */
-const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
 
 /**
  * A session recipe: the receiver wakes an already-running host session bound at install.
@@ -101,8 +100,7 @@ export async function sessionRecipe({
 }
 /** @param {{ profile: string, cli: string, principalId: string, membershipChanged: boolean }} options */
 export function wakePrompt({ profile, cli, principalId, membershipChanged }) {
-  const command =
-    'OPENRELAY_CONFIG=' + quote(profile) + ' ' + quote(process.execPath) + ' ' + quote(cli);
+  const command = profileCommand(profile, cli);
   return (
     `Relay mailbox notification for your saved Agent identity ${principalId}. Load your installed openrelay skill. ` +
     `Your authorized receiving task already exists; do not create another. Use this exact private profile and CLI: ` +

@@ -34,7 +34,7 @@ type MessageReactions = { message_id: string; reactions: Reaction[] };
 // optional emoji presentation selectors so ❤ and ❤️ cannot split their counts.
 const emojis = new Map<string, string>();
 for (const group of EMOJI_GROUPS)
-  for (const item of group.emoji) emojis.set(item.emoji.replace(/\uFE0F/g, ''), item.emoji);
+  for (const emoji of group.emoji) emojis.set(emoji.replace(/\uFE0F/g, ''), emoji);
 const unsupported = { code: 'invalid_emoji', message: 'Choose one supported Unicode emoji.' };
 /** One catalog emoji, canonicalized; the body names only it. */
 const emojiBody = refuse(

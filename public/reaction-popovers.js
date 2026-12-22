@@ -2,12 +2,12 @@
 // The reaction picker and the people card share a single active button.
 import { el, button as domButton, icon, reconcileChildren } from './dom.js';
 import { fitPopover, watchMessageAnchor } from './message-popover.js';
-import { EMOJI_GROUPS } from './emoji-data.js';
+import { EMOJI_GROUPS, EMOJI_NAMES } from './emoji-data.js';
 
 export const QUICK = ['👍', '‼️', '🤣'];
 const POPULAR = [...QUICK, '❤️', '🔥', '🎉', '👀', '😂', '🙏', '🤔', '✅', '🙌'];
 const ALL = EMOJI_GROUPS.flatMap((group) => group.emoji);
-const names = new Map(ALL.map((item) => [item.emoji, item.name]));
+const names = new Map(ALL.map((emoji, index) => [emoji, EMOJI_NAMES[index]]));
 export const nameOf = (emoji) => names.get(emoji) || emoji;
 // The picker shows this many emoji at first and adds this many for each Show more.
 const PAGE = 240;
@@ -27,12 +27,12 @@ let searchTerms;
 // The emoji matching a search, or else those in the chosen category.
 export function emojiChoices(query, categoryId) {
   if (query) {
-    const terms = (searchTerms ??= ALL.map(({ name, emoji }) =>
-      (name + ' ' + emoji).toLocaleLowerCase(),
+    const terms = (searchTerms ??= ALL.map((emoji, index) =>
+      (EMOJI_NAMES[index] + ' ' + emoji).toLocaleLowerCase(),
     ));
     return ALL.filter((_, index) => terms[index].includes(query));
   }
-  if (categoryId === 'popular') return POPULAR.map((emoji) => ({ emoji, name: nameOf(emoji) }));
+  if (categoryId === 'popular') return POPULAR;
   return EMOJI_GROUPS.find((group) => group.id === categoryId)?.emoji || [];
 }
 // How many emoji a search found, and how many of them show.
@@ -262,17 +262,17 @@ export class ReactionPopovers {
       ? searchSummary(choices.length, visible.length)
       : category.selectedOptions[0]?.textContent || '';
     results.replaceChildren(
-      ...visible.map((item) => {
-        const choice = button(item.name, 'emoji-choice', () => {
+      ...visible.map((emoji) => {
+        const choice = button(nameOf(emoji), 'emoji-choice', () => {
           if (this.anchor?.dataset.reactionAdd !== id) return;
           this.hide(true);
-          this.actions.toggle(id, item.emoji);
+          this.actions.toggle(id, emoji);
         });
-        choice.textContent = item.emoji;
-        choice.dataset.emoji = item.emoji;
+        choice.textContent = emoji;
+        choice.dataset.emoji = emoji;
         choice.setAttribute(
           'aria-pressed',
-          String(Boolean(this.actions.lookup(id, item.emoji)?.reacted)),
+          String(Boolean(this.actions.lookup(id, emoji)?.reacted)),
         );
         return choice;
       }),

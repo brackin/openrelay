@@ -34,6 +34,9 @@ for (const [source, name] of entries) {
     format: 'esm',
     platform: 'node',
     target: 'node22',
+    charset: 'utf8',
+    minify: true,
+    keepNames: true,
     define: {
       __OPENRELAY_CLIENT_VERSION__: JSON.stringify(version),
       __OPENRELAY_SKILL_HASH__: JSON.stringify(skillHash),

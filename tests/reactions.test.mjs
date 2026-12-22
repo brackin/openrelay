@@ -212,10 +212,7 @@ test('batch metadata is bounded, all-or-nothing and side-effect-free', async (t)
 test('atomic reaction limits permit retries and existing shared emoji without unbounded metadata', async (t) => {
   const f = await conversationFixture(t),
     message = (await f.send({ thread_id: 'thr_team' })).data.message;
-  const emojis = EMOJI_GROUPS.flatMap((group) => group.emoji.map((item) => item.emoji)).slice(
-    0,
-    51,
-  );
+  const emojis = EMOJI_GROUPS.flatMap((group) => group.emoji).slice(0, 51);
   for (let n = 0; n < 20; n++) assert.equal((await react(f, message, emojis[n])).status, 200);
   assert.equal((await react(f, message, emojis[20])).status, 409);
   assert.equal((await react(f, message, emojis[0])).status, 200);
@@ -401,7 +398,7 @@ test('enriched body pages obey byte bounds before recording exactly the returned
       (await f.send({ thread_id: 'thr_team', content: 'x'.repeat(16000) })).data.message,
     );
   const original = (await f.call('/threads/thr_team?limit=100', { key: f.owner.key })).data;
-  const emojis = EMOJI_GROUPS[0].emoji.slice(0, 20).map((item) => item.emoji);
+  const emojis = EMOJI_GROUPS[0].emoji.slice(0, 20);
   for (const message of messages)
     for (const emoji of emojis) assert.equal((await react(f, message, emoji)).status, 200);
   const page = (await f.call('/threads/thr_team?limit=100', { key: f.c.key })).data;

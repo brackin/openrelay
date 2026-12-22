@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, readFile, rm, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { onboard, detectRuntime, installSkill } from '../scripts/onboarding.mjs';
-import { runtimeRecipe } from '../scripts/automation.mjs';
+import { runtimeRecipe } from '../scripts/listener-recipes.mjs';
 import { validateRuntimeResult } from '../scripts/runtime-result.mjs';
 
 test('WorkBuddy host selects native tasks even when unrelated model CLIs exist', async () => {

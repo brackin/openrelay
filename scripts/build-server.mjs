@@ -14,6 +14,9 @@ await build({
   format: 'esm',
   platform: 'node',
   target: 'node24',
+  charset: 'utf8',
+  minify: true,
+  keepNames: true,
   outfile: 'dist/server/worker.mjs',
 });
 console.log('Built the shared API for Node.js + persistent SQLite.');

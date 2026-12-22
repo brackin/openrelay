@@ -3,7 +3,7 @@
 // The listen and schedule commands: this module parses the options, loads the private profile,
 // builds the listener context once (listener-context.mjs lists the listener modules) and
 // dispatches the action.
-import { loadProfile, createContext } from './listener-context.mjs';
+import { loadProfile, createContext, listenerContext } from './listener-context.mjs';
 import { schedule } from './listener-outbox.mjs';
 import { install } from './listener-install.mjs';
 import { status, control, remove, restartRunning } from './listener-status.mjs';
@@ -11,9 +11,6 @@ import { foreground, watch } from './listener-watch.mjs';
 import { advertisedCliVersion } from './client-transport.mjs';
 import { scheduleUpdate } from './client-auto-update.mjs';
 import { check } from './listener-check.mjs';
-
-export { interval } from './listener-context.mjs';
-export { runtimeRecipe } from './listener-recipes.mjs';
 
 // Parse without reading profiles or changing receiving, so callers can validate
 // an installation request before writing skill files.
@@ -98,8 +95,5 @@ export async function automation(command, args, { cli, env = process.env, native
  */
 export async function restartListener({ cli, env = process.env }) {
   if (!env.OPENRELAY_CONFIG) return { installed: false, restarted: false };
-  const { profile, identity } = await loadProfile(env);
-  return restartRunning(
-    await createContext({ cli, env, nativeEngine: undefined, profile, identity }, false),
-  );
+  return restartRunning(await listenerContext({ cli, env }));
 }

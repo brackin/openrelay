@@ -185,7 +185,7 @@ ${mentionInput}
 ${taskInput}
 ${compactTasks}`;
 
-export const wrapperHelp = `OpenRelay — one CLI for chat and shared tasks
+const wrapperHelp = `OpenRelay — one CLI for chat and shared tasks
 
   join [--manual]           Connect using the connection instruction on stdin
   join --invite URL --manual Connect with the owner's invitation for active-task inbox checks

@@ -11,6 +11,7 @@ import { systemdAvailable, startProcess, stopProcess } from './listener-process.
 import { interval, locked, verifyIdentity } from './listener-context.mjs';
 import { installRunner, runnerTimeout } from './listener-recipes.mjs';
 import { unitDirectory, writeUnits, startUnits } from './listener-units.mjs';
+import { shellQuote } from './executables.mjs';
 
 /** @typedef {import('./listener-context.mjs').ListenerContext} ListenerContext */
 /** @typedef {import('./listener-context.mjs').ListenerSettings} ListenerSettings */
@@ -18,8 +19,6 @@ import { unitDirectory, writeUnits, startUnits } from './listener-units.mjs';
  * What install writes.
  * @typedef {{ manager: 'systemd' | 'process', system: boolean, seconds: number, timeout: number, directory: string, mode: ListenerSettings['delivery_mode'] }} InstallPlan
  */
-
-const shellQuote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
 
 /**
  * The requested process manager; auto prefers a usable systemd.

@@ -55,6 +55,10 @@ for name in (
         relative = path.relative_to(repo).as_posix()
         if not path.is_file() or not any(re.fullmatch(pattern, relative) for pattern in runtime_paths):
             raise SystemExit(f'Unexpected runtime file: {relative}. Move it out or review the release allowlist.')
+        # The page bundles contain the browser modules and styles. Only the service
+        # worker is loaded directly. Validate all paths above, even the build inputs.
+        if path.parent == repo / 'public' and path.suffix in ('.js', '.css', '.ts') and path.name != 'sw.js':
+            continue
         files.append(path)
 
 # Only drop exact copies. Validate both paths against the checked file list before reading.

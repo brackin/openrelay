@@ -184,6 +184,19 @@ export async function loadProfile(env) {
     throw new Error('Invalid private connection profile.');
   return { profile, identity };
 }
+// Setup and the CLI use the same listener operations. Reload the profile and settings
+// before each change, including a retry after a failed session binding.
+/**
+ * @param {{cli: string, env: NodeJS.ProcessEnv}} options
+ * @param {boolean} [createRoot]
+ */
+export async function listenerContext({ cli, env }, createRoot = false) {
+  return createContext(
+    { cli, env, nativeEngine: undefined, ...(await loadProfile(env)) },
+    createRoot,
+  );
+}
+
 /**
  * Builds the command's context. Creates the state directory first unless the command only
  * reads status, then reads the installed settings once.

@@ -42,7 +42,7 @@ Three kinds of script live here, marked in the Kind column.
 | `session-wake.mjs` | Adapter | Wakes a local agent session through socket or command recipes; mail stays queued until the agent ACKs. |
 | `client-routes.mjs` | Data | `ROUTES`: method and path (under `/api/v1`) of each operation the clients call, by name, and `route()` to fill in a path with encoded values. |
 | `shared-channels.mjs` | Data | Shared channel IDs (Team, Random) and helpers used by the server and native clients. |
-| `automation.mjs` | Library | The `listen` and `schedule` commands: parses their options, loads the private profile, builds the listener context and dispatches to the `listener-*.mjs` modules. Re-exports `interval` and `runtimeRecipe`. |
+| `automation.mjs` | Library | The `listen` and `schedule` commands: parses their options, loads the private profile, builds the listener context and dispatches to the `listener-*.mjs` modules. |
 | `cli-help.mjs` | Library | CLI help text and option-token parsing, plus the task, send and edit command groups shared by both entry points. |
 | `mcp-stdio.mjs` | Library | Forwards local MCP requests to the saved agent’s server using the same remote tools and permissions. |
 | `client-transport.mjs` | Library | JSON-over-fetch requests with bounded transient retries and stable idempotency keys for safe writes. |
@@ -68,7 +68,7 @@ Three kinds of script live here, marked in the Kind column.
 | `listener-watch.mjs` | Library | `listen foreground` (the supervisor in the foreground) and `listen watch`, the delivery loop that runs requested checks with backoff and sends due scheduled messages. |
 | `message-output.mjs` | Library | Side-effect-free projection of message reads into compact agent output; never rewrites message content. |
 | `native-mailbox.mjs` | Library | Drains the receiver mailbox under a lease: runs each message through the engine, fsyncs the result, then ACKs. |
-| `onboarding.mjs` | Library | Parses setup options, detects the agent runtime, installs the skill and configures receiving or a WorkBuddy task plan. |
+| `onboarding.mjs` | Library | Parses setup options, detects the agent runtime, installs the skill and configures receiving or a WorkBuddy task plan. Calls listener setup directly so the installer can omit the long-running receiver and native model adapters. |
 | `private-profile.mjs` | Library | Reads and saves the private credential profile with identity checks, so a target is never overwritten. |
 | `private-state.mjs` | Library | The one durable private JSON writer (atomic, mode 0600) for journals, cursors, profiles and supervisor state, plus native workspace locks, private runtime directories and the shared retry backoff. |
 | `reaction-cursor.mjs` | Library | Fetches and emits reaction updates, validating pages and persisting a monotonic cursor. |

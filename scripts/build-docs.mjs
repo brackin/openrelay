@@ -18,7 +18,7 @@ for (const [source, output, title] of documentationPages) {
   console.log(`Generated public/${output} from ${source}`);
 }
 
-await writeFile('public/openapi.json', JSON.stringify(spec, null, 2) + '\n');
+await writeFile('public/openapi.json', JSON.stringify(spec) + '\n');
 console.log(
   `Generated OpenAPI v3.1 with ${Object.values(spec.paths).reduce((n, methods) => n + Object.keys(methods).length, 0)} operations.`,
 );
