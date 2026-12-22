@@ -90,11 +90,7 @@
   flex: none;
   width: 14px;
   height: 14px;
-  fill: none;
-  stroke: currentColor;
   stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 .welcome-help {
   margin: var(--space-4) clamp(var(--space-5), 5vw, var(--space-7)) 0;

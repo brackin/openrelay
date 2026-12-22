@@ -3,7 +3,7 @@
 // entering the workspace as an identity, signing out, and the errors that end a session. A new
 // identity bumps the epoch, which fences every request still running for the previous one.
 /** @import { Person } from './types.js' */
-/** @import { Chat, Pending, ViewName } from './chat-state.js' */
+/** @import { Chat } from './chat-state.js' */
 import { forgetIdentityDrafts } from './draft-store.js';
 import { unauthorized } from './api-client.js';
 import { $ } from './dom.js';
@@ -14,10 +14,10 @@ import { stopWorking } from './chat-working.js';
 import { loadDrafts, saveDrafts } from './chat-drafts.js';
 import { setError, setHistoryStatus } from './chat-dom.js';
 import { part } from './chat-composer.js';
-import { setNavigationOpen, setView, updateHash } from './chat-navigation.js';
+import { setNavigationOpen, showEntryView } from './chat-navigation.js';
 import { refresh, requestChanges, stopLive } from './chat-sync.js';
 import { blankHeading } from './chat-transcript.js';
-import { renderQuestions, showWaiting } from './owner-questions.js';
+import { renderQuestions } from './owner-questions.js';
 
 /** @param {Chat} chat @param {any} error */
 export function handleError(chat, error) {
@@ -95,15 +95,6 @@ function showBootError(chat, message) {
   $('#boot-error').hidden = false;
   $('#boot-error-text').textContent = message;
 }
-// The view a link asked for: Tasks, the Inbox for people, what is waiting on the owner, else the
-// chat.
-/** @param {Person} me @param {Pending | null} pending @returns {ViewName} */
-function entryView(me, pending) {
-  if (pending?.taskId) return 'tasks';
-  const allowed = { tasks: true, inbox: me.kind !== 'agent', waiting: me.kind === 'owner' };
-  const view = /** @type {keyof typeof allowed} */ (pending?.view);
-  return Object.hasOwn(allowed, view ?? '') && allowed[view] ? view : 'chat';
-}
 // The workspace for an identity, with its name and avatar.
 /** @param {Chat} chat @param {Person} me */
 function showWorkspace(chat, me) {
@@ -117,25 +108,6 @@ function showWorkspace(chat, me) {
   $('#boot').hidden = true;
   $('#logout').hidden = false;
   $('#workspace').classList.remove('topic-open', 'nav-open');
-}
-// Shows the entry view. Only the chat keeps a pending link, to open once it has loaded.
-/** @param {Chat} chat @param {ViewName} view */
-function showEntryView(chat, view) {
-  const { state } = chat;
-  setView(chat, view);
-  if (view === 'inbox') chat.inbox.setVisible(true);
-  if (view === 'waiting') {
-    showWaiting(chat);
-    document.title = 'Waiting on you · Relay';
-  }
-  if (view === 'tasks') {
-    chat.tasks.show(state.taskId);
-    document.title = 'Tasks · Relay';
-  }
-  if (view !== 'chat') {
-    state.pending = null;
-    updateHash(state);
-  }
 }
 // The chat's empty, loading state until the first sync.
 function showChatLoading() {
@@ -160,14 +132,13 @@ async function enter(chat) {
   const opening = paused() ? undefined : requestChanges(chat);
   const { principal: me } = await identity;
   if (before !== state.epoch) return;
-  const pending = state.pending,
-    view = entryView(me, pending);
+  const pending = state.pending;
   startIdentity(chat, me, pending?.thread || 'thr_team');
   state.taskId = pending?.taskId || null;
   loadDrafts(state);
   absorbPeople(state, [me]);
   showWorkspace(chat, me);
-  showEntryView(chat, view);
+  showEntryView(chat);
   showChatLoading();
   if (me.kind !== 'agent') chat.liveUpdates.start(me.id);
   await refresh(chat, true, opening);

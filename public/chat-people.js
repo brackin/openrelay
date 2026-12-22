@@ -6,6 +6,7 @@
 /** @import { ChatState, PaneName } from './chat-state.js' */
 import { messageTextPreview } from './message-formatting.js';
 import { profileIcon } from './conversation-view.js';
+import { clockTime } from './time.js';
 import { el } from './dom.js';
 import { PANES, sharedChannel } from './chat-state.js';
 
@@ -114,7 +115,7 @@ export function timeElement(value) {
   element.dateTime = date.toISOString();
   element.title = date.toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'long' });
   element.setAttribute('aria-label', element.title);
-  element.textContent = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  element.textContent = clockTime(date);
   return element;
 }
 

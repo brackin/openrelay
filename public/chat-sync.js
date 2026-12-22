@@ -122,36 +122,33 @@ async function refreshMetadata(chat, { includeThreads = true } = {}) {
   refreshActivity(state, { force: true });
   return listed !== false;
 }
-/**
- * One details refresh asked for: the snapshot it covers, whether everything must be read, and
- * whether the sync just read the metadata.
- * @typedef {{ snapshot: Changes | null, force: boolean, metadataFresh: boolean }} DetailsRequest
- * Which details to read, from what changed since the snapshot last kept.
- * @typedef {{ metadata: boolean, content: boolean, taskChanges: boolean, shown: boolean, reads: boolean,
- *   changed: (key: string) => boolean }} DetailsWanted
- */
-// Takes the reply-count flag: what the reader may see changed with new content, new metadata or a
-// scrolled transcript.
-/** @param {ChatState} state @param {DetailsRequest & { previous: Changes | null }} request @returns {DetailsWanted} */
-function wantedDetails(state, { snapshot, force, metadataFresh, previous }) {
-  const changed = (key) => force || !snapshot || !previous || snapshot[key] !== previous[key];
+// Each refresh lane compares against its own last successful snapshot.
+/** @param {Changes | null | undefined} previous @param {Changes | null} snapshot @param {boolean} force */
+function changesSince(previous, snapshot, force) {
+  /** @param {...string} keys */
+  return (...keys) =>
+    force || !snapshot || !previous || keys.some((key) => snapshot[key] !== previous[key]);
+}
+// Decide all lookups before starting any of them. A scrolled transcript also needs new reply counts.
+/** @param {ChatState} state @param {NonNullable<ChatState['detailsPending']>} request */
+function detailChanges(state, { snapshot, force, metadataFresh }) {
+  const changed = changesSince(state.detailsChanges, snapshot, force);
   const metadata =
     !metadataFresh &&
-    (changed('threads') ||
-      changed('memberships') ||
-      Date.now() - state.metadataAt >= METADATA_INTERVAL);
-  const content = changed('messages') || changed('memberships'),
-    taskChanges = changed('tasks') || changed('memberships');
+    (changed('threads', 'memberships') || Date.now() - state.metadataAt >= METADATA_INTERVAL);
+  const content = changed('messages', 'memberships'),
+    taskChanges = changed('tasks', 'memberships');
   // Anything shown may have changed: new content, new metadata or a scrolled transcript.
   const shown = content || metadata || state.rootStatusDirty;
   state.rootStatusDirty = false;
-  const reads = shown || changed('browser_reads');
-  return { metadata, content, taskChanges, shown, reads, changed };
+  return { changed, metadata, content, taskChanges, shown };
 }
-// Starts every wanted lookup at once. Whether each is wanted is decided before any starts.
-/** @param {Chat} chat @param {DetailsWanted} wanted */
-function startDetails(chat, { metadata, content, taskChanges, shown, reads, changed }) {
-  const { receipts, reactions, unread, tasks, taskCards } = chat;
+
+/** @param {Chat} chat @param {NonNullable<ChatState['detailsPending']>} request */
+function startDetails(chat, request) {
+  const { state, receipts, reactions, unread, tasks, taskCards } = chat;
+  const { changed, metadata, content, taskChanges, shown } = detailChanges(state, request);
+  const reads = shown || changed('browser_reads');
   return /** @satisfies {[unknown, () => unknown][]} */ ([
     [metadata, () => refreshMetadata(chat, { includeThreads: false })],
     [reads, () => refreshRootStatus(chat)],
@@ -162,7 +159,7 @@ function startDetails(chat, { metadata, content, taskChanges, shown, reads, chan
     [reads, () => unread.refreshAndCount()],
     [taskChanges || metadata, tasks.refresh],
     // Asking, replacing or resolving a question moves its own cursor.
-    [changed('owner_questions') || changed('threads'), () => refreshQuestions(chat)],
+    [changed('owner_questions', 'threads'), () => refreshQuestions(chat)],
     [
       taskChanges || content || taskCards.needsRefresh(),
       () => taskCards.refresh({ force: taskChanges }),
@@ -195,20 +192,14 @@ function settleDetails(chat, snapshot, { results, same, current }) {
 async function runDetails(chat, current) {
   const { state } = chat;
   while (current() && state.detailsPending && !paused()) {
-    const { snapshot, force, metadataFresh } = state.detailsPending;
+    const request = state.detailsPending;
     state.detailsPending = null;
-    // Captured before any lookup starts, so a switch during them is noticed.
-    const same = stillOpen(state, { thread: true }),
-      previous = state.detailsChanges;
-    const jobs = startDetails(
-      chat,
-      wantedDetails(state, { snapshot, force, metadataFresh, previous }),
-    );
+    const same = stillOpen(state, { thread: true });
     // Every component gets a chance to settle. One failed lookup cannot skip
     // unrelated updates; its snapshot remains unconsumed for the next retry.
-    const results = await Promise.allSettled(jobs);
+    const results = await Promise.allSettled(startDetails(chat, request));
     if (!current()) return;
-    settleDetails(chat, snapshot, { results, same, current });
+    settleDetails(chat, request.snapshot, { results, same, current });
   }
 }
 // Message bodies have a short, independent reconciliation path. Sidebar, reads
@@ -222,17 +213,17 @@ function refreshDetails(chat, { snapshot, force = false, metadataFresh = false }
     metadataFresh,
   };
   if (state.detailsRunning) return;
-  const token = {},
-    epoch = state.epoch;
-  state.detailsRunning = token;
-  const current = () => epoch === state.epoch && state.detailsRunning === token;
+  // Only a change of identity resets this lane while it is running.
+  const epoch = state.epoch;
+  state.detailsRunning = true;
+  const current = () => epoch === state.epoch;
   void runDetails(chat, current)
     .catch((error) => {
       if (current()) chat.actions.handleError(error);
     })
     .finally(() => {
       if (!current()) return;
-      state.detailsRunning = null;
+      state.detailsRunning = false;
       if (state.detailsPending && !paused()) refreshDetails(chat, state.detailsPending);
     });
 }
@@ -267,14 +258,8 @@ async function readChanges(chat, request = requestChanges(chat)) {
 // failed is retried even when nothing changed), and the thread list.
 /** @param {ChatState} state @param {Changes | null} snapshot @param {{ forced: boolean, listed: boolean }} sync */
 function snapshotChanges(state, snapshot, { forced, listed }) {
-  const previous = state.changes,
-    changed = (key) => !previous || snapshot?.[key] !== previous[key];
-  const content =
-    forced ||
-    !snapshot ||
-    (viewingChat(state) && !state.feed.loaded) ||
-    changed('messages') ||
-    changed('memberships');
+  const changed = changesSince(state.changes, snapshot, forced);
+  const content = (viewingChat(state) && !state.feed.loaded) || changed('messages', 'memberships');
   return { content, threads: !listed && (content || changed('threads') || state.threadListDirty) };
 }
 // Whether both transcripts loaded; a failed load throws its error.
@@ -331,11 +316,9 @@ function commitSync(chat, snapshot, { same, forced, complete, metadataFresh }) {
 // working_statuses counter.
 /** @param {Chat} chat @param {Changes | null} snapshot @param {boolean} forced */
 function refreshWorkingLane(chat, snapshot, forced) {
-  const working = chat.state.working,
-    previous = working.changes;
-  const changed = (/** @type {string} */ key) =>
-    forced || !snapshot || !previous || snapshot[key] !== previous[key];
-  if (!['messages', 'memberships', 'reads', 'working_statuses'].some(changed)) return;
+  const working = chat.state.working;
+  const changed = changesSince(working.changes, snapshot, forced);
+  if (!changed('messages', 'memberships', 'reads', 'working_statuses')) return;
   void refreshWorking(chat).then((done) => {
     if (done && snapshot) working.changes = snapshot;
   });

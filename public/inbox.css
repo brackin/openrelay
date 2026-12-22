@@ -16,19 +16,6 @@
   line-height: 18px;
   font-variant-numeric: tabular-nums;
 }
-.inbox-mark {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-height: 30px;
-  padding: 0 var(--space-2-5);
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--text-sm);
-  font-weight: 500;
-}
 .inbox-mark:not(:disabled):hover {
   background: var(--accent-tint);
   color: var(--accent);
@@ -121,30 +108,30 @@
   margin: 0 0 var(--space-1);
 }
 .inbox-item-heading strong,
-.waiting-item-heading strong {
+.waiting-item-heading strong,
+.inbox-context,
+.waiting-context {
   min-width: 0;
-  max-width: 40%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-base);
   font-weight: 500;
+}
+.inbox-item-heading strong,
+.waiting-item-heading strong {
+  max-width: 40%;
+  font-size: var(--text-base);
   letter-spacing: var(--tracking-heading);
 }
 /* Where it was sent, as the conversation header's quiet chip. */
 .inbox-context,
 .waiting-context {
   max-width: 100%;
-  min-width: 0;
-  overflow: hidden;
   padding: 1px var(--space-2);
   border-radius: var(--radius-sm);
   background: var(--wash);
   color: var(--muted);
   font-size: var(--text-2xs);
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .inbox-item.is-unread .inbox-context {
   color: var(--accent-hover);

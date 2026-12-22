@@ -56,7 +56,7 @@ Rebuild with `npm run build:server` before previewing: HTML loads the bundles, n
 | `chat-jumps.js` | Library | Chat: opening a message from a link, notification, the Inbox, a task or Jump to unread, and stopping when the user moves on. |
 | `chat-messages.js` | Library | Chat: a message's row, reused while unchanged or being edited, its shared desktop and touch actions, the reply summary, the day dividers and, on a phone, which message shows its actions. |
 | `chat-motion.js` | Library | Chat motion from the design-system motion tokens: arrivals, a confirmed send, panels, crossfades, the jump control, reactions and a quiet line fading out; the reduced-motion preference; and the guard that keeps updates from disturbing selection. |
-| `chat-navigation.js` | Library | Chat: the URL hash, views, selecting a conversation (showing its kept rows at once when opened again), opening and closing a reply thread, and the phone drawer. |
+| `chat-navigation.js` | Library | Chat view permissions for saved links and sidebar clicks, URL updates, selecting a conversation (showing its kept rows at once when opened again), opening and closing a reply thread, and the phone drawer. |
 | `chat-people.js` | Library | Chat: the roster, names, conversation titles, membership, who a message can notify, avatars, times and message previews. |
 | `chat-presence.js` | Library | Chat: the agent presence lookup and activity on avatars and conversation rows, including a row's short activity time. |
 | `chat-scroll.js` | Library | Chat: scroll anchors, pinning to the end, keeping the reader's place through a change outside a render, the channel's place beside a thread, and scrolling one pane to a message. |
@@ -69,7 +69,7 @@ Rebuild with `npm run build:server` before previewing: HTML loads the bundles, n
 | `chat-transcript.js` | Library | Chat: rendering the conversation and reply thread, their heading (title, members stack and phone subtitle), pending send, arrival count and my latest message's receipt. |
 | `chat-working.js` | Library | The separate working refresh, a single live row per pane, the nine-tile indicator, DM activity, collapsed thread hints and local expiry. |
 | `thread-closing.js` | Library | Owner close and reopen actions, the closed label and the reply composer state. |
-| `time.js` | Library | Short dates and elapsed times for activity, tasks, questions, the Inbox and read receipts. |
+| `time.js` | Library | Local clock times, short dates and elapsed labels for chat, tasks, questions, the Inbox and read receipts. |
 | `conversation-view.js` | Library | Saved or preset avatars and the stable fallback profile icon. |
 | `direct-drafts.js` | Library | Recovers legacy direct-message reply drafts into the current composer. |
 | `dom.js` | Library | Shared DOM helpers (`$`, `el`, `button`, `icon`, the nine-tile activity mark, child reconciliation); runs nothing at import. |

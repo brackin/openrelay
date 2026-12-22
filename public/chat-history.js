@@ -206,18 +206,10 @@ export async function refreshRootStatus(chat) {
 }
 /** @param {Chat} chat */
 export function wireOlderHistory(chat) {
-  $('#more-messages').addEventListener('click', async () => {
-    try {
-      await loadFeed(chat, 'older');
-    } catch (error) {
-      chat.actions.handleError(error);
-    }
-  });
-  $('#more-replies').addEventListener('click', async () => {
-    try {
-      await loadBranch(chat, 'older');
-    } catch (error) {
-      chat.actions.handleError(error);
-    }
-  });
+  $('#more-messages').addEventListener('click', () =>
+    loadFeed(chat, 'older').catch(chat.actions.handleError),
+  );
+  $('#more-replies').addEventListener('click', () =>
+    loadBranch(chat, 'older').catch(chat.actions.handleError),
+  );
 }

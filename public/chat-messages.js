@@ -5,6 +5,7 @@
 // between messages.
 /** @import { Message, Thread } from './types.js' */
 /** @import { Chat } from './chat-state.js' */
+import { messageTime } from './time.js';
 import { chooseReply } from './chat-composer.js';
 import { collapseLong } from './message-collapse.js';
 import { linkMentions } from './mention-links.js';
@@ -72,7 +73,7 @@ function messageContent(chat, message) {
       people: chat.state.people.values(),
       recipients: message.inherited ? [] : message.notify === 'all' ? undefined : message.mentions,
       me: chat.state.me?.id,
-      open: (id) => void openDirect(chat, id).catch((error) => chat.actions.handleError(error)),
+      open: (id) => void openDirect(chat, id).catch(chat.actions.handleError),
     });
     collapseLong(content, message.id);
   }
@@ -213,15 +214,6 @@ function replyPortraits({ state }, message, count) {
   symbol.classList.add('thread-link-icon');
   return symbol;
 }
-// When the last reply came: its time today, else its date.
-/** @param {string | undefined} value */
-function lastReplyLabel(value) {
-  const date = new Date(/** @type {string} An invalid date shows nothing. */ (value));
-  if (!Number.isFinite(date.getTime())) return '';
-  return messageDay(date) === messageDay(new Date())
-    ? date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-    : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
 /** @param {Chat} chat @param {Message} message */
 function topicReplyButton(chat, message) {
   const count = Number(message.reply_count || 0);
@@ -257,7 +249,7 @@ function topicReplyButton(chat, message) {
 }
 /** What follows the count: when the last reply came, and Closed once the owner closed the thread. @param {Message} message @param {number} count */
 function replyTrailer(message, count) {
-  const last = count ? lastReplyLabel(message.last_activity) : '';
+  const last = count ? messageTime(message.last_activity, { includeYear: false }) : '';
   return [
     ...(last ? [el('span', 'reply-last', 'Last reply ' + last)] : []),
     ...(message.closed_at ? [el('span', 'reply-closed', 'Closed')] : []),

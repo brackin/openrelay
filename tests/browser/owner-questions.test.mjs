@@ -151,6 +151,13 @@ test(
     await other.goto(f.base + '/#access_key=' + person.access_key);
     await other.locator('#workspace').waitFor({ state: 'visible' });
     await waitForAppIdle(other);
+    // Neither a restricted view nor an inherited object key can open a panel from a saved URL.
+    for (const view of ['waiting', 'constructor']) {
+      await other.goto(f.base + '/#view=' + view);
+      await waitForAppIdle(other);
+      assert.equal(await other.locator('#waiting-panel').isHidden(), true);
+      assert.equal(await other.locator('#thread-title').innerText(), 'Team');
+    }
     await other.evaluate(
       (hash) => {
         location.hash = hash;

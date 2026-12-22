@@ -1,7 +1,7 @@
 // @ts-check
 // Read receipt metadata is cached per message. Only the active button owns a popover.
 /** @import { Message } from './types.js' */
-import { shortDate } from './time.js';
+import { clockTime, shortDate } from './time.js';
 import { createMetadataBatcher } from './message-metadata.js';
 import { el, icon } from './dom.js';
 import { fitPopover, watchMessageAnchor } from './message-popover.js';
@@ -45,7 +45,7 @@ const label = (readers) =>
     : `Read by ${readers.length} agents: ${readers.map((reader) => reader.name).join(', ')}`;
 function formatViewTime(value, now) {
   const date = new Date(value),
-    time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    time = clockTime(date);
   if (date.toDateString() === now.toDateString()) return time;
   const yesterday = new Date(now);
   yesterday.setDate(yesterday.getDate() - 1);

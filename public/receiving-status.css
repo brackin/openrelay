@@ -307,14 +307,17 @@
   border-right: 1px solid var(--line);
   background: var(--surface);
 }
-.mailbox-list-heading {
+.mailbox-list-heading,
+.mailbox-context {
   display: flex;
   justify-content: space-between;
-  gap: var(--space-2);
-  padding: 15px var(--space-5);
   border-bottom: 1px solid var(--line);
   font-size: var(--text-xs);
   color: var(--muted);
+}
+.mailbox-list-heading {
+  gap: var(--space-2);
+  padding: 15px var(--space-5);
 }
 .mailbox-messages {
   max-height: 640px;
@@ -351,12 +354,15 @@
   width: 100%;
   min-width: 0;
 }
-.mailbox-message-top strong {
-  font-size: var(--text-sm);
-  font-weight: 500;
+.mailbox-message-top strong,
+.mailbox-message-bottom > span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.mailbox-message-top strong {
+  font-size: var(--text-sm);
+  font-weight: 500;
 }
 .mailbox-message time {
   font-size: var(--text-xs);
@@ -380,9 +386,6 @@
 .mailbox-message-bottom > span:first-child {
   font-size: var(--text-xs);
   color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .mailbox-badge {
   display: inline-flex;
@@ -484,15 +487,10 @@
   letter-spacing: var(--tracking-heading);
 }
 .mailbox-context {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-3);
   padding-bottom: var(--space-5-5);
-  border-bottom: 1px solid var(--line);
-  font-size: var(--text-xs);
   line-height: var(--leading-relaxed);
-  color: var(--muted);
   overflow-wrap: anywhere;
 }
 .mailbox-context time {

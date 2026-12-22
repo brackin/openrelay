@@ -67,7 +67,7 @@ export const SHARED_CHANNELS = [
  *   channelErrors: Map<string, { thread_id: string, message: string }>, threadPages: { next: string, hasMore: boolean }[],
  *   threadBusy: boolean, threadRefreshQueued: boolean, threadListDirty: boolean, feed: Feed, transcripts: Map<string, Element[]>, branch: Branch | null, pollPage: number,
  *   drafts: Map<string, Draft>, sending: Set<string | null>, syncing: boolean, forceSync: boolean, changes: Changes | null,
- *   changesSupported: boolean, detailsRunning: object | null, detailsChanges: Changes | null,
+ *   changesSupported: boolean, detailsRunning: boolean, detailsChanges: Changes | null,
  *   detailsPending: { snapshot: Changes | null, force: boolean, metadataFresh: boolean } | null, metadataAt: number, retryDelay: number,
  *   working: Working, questions: Questions, edits: EditsLane }} IdentityState
  * The page's own state, which outlives identities.
@@ -193,7 +193,7 @@ export function identityState(me, selected) {
     forceSync: false,
     changes: null,
     changesSupported: true,
-    detailsRunning: null,
+    detailsRunning: false,
     detailsPending: null,
     detailsChanges: null,
     metadataAt: 0,

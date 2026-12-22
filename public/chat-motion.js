@@ -26,31 +26,29 @@ function inView(element, view) {
 }
 
 // The motion tokens in design-system.css, read once; the defaults here match them.
-const DURATIONS = /** @type {const} */ ({
-  fast: ['--motion-fast', 120],
-  base: ['--motion-base', 200],
-  enter: ['--motion-enter', 240],
-});
-const EASE = 'cubic-bezier(0.23, 1, 0.32, 1)';
 /** @param {Document} doc */
 function readTokens(doc) {
   const style = doc.documentElement && doc.defaultView?.getComputedStyle?.(doc.documentElement);
-  const tokens = { fast: 120, base: 200, enter: 240, ease: EASE };
-  for (const [name, [property, fallback]] of Object.entries(DURATIONS)) {
-    const value = parseFloat(style?.getPropertyValue(property) || '');
-    tokens[/** @type {keyof typeof DURATIONS} */ (name)] = Number.isFinite(value)
-      ? value
-      : fallback;
+  /** @param {string} name @param {number} fallback */
+  function duration(name, fallback) {
+    const value = parseFloat(style?.getPropertyValue('--motion-' + name) || '');
+    return Number.isFinite(value) ? value : fallback;
   }
-  tokens.ease = style?.getPropertyValue('--ease-out-quint').trim() || EASE;
-  return tokens;
+  return {
+    fast: duration('fast', 120),
+    base: duration('base', 200),
+    enter: duration('enter', 240),
+    ease: style?.getPropertyValue('--ease-out-quint').trim() || 'cubic-bezier(0.23, 1, 0.32, 1)',
+  };
 }
 
-// New items rise 3px and grow from 98% as they fade in; a confirmed send only firms up.
-const ENTER_FRAMES = [
-  { opacity: 0, transform: 'translateY(3px) scale(0.98)' },
+/** @param {string} transform */
+const entrance = (transform) => [
+  { opacity: 0, transform },
   { opacity: 1, transform: 'none' },
 ];
+// New items rise 3px and grow from 98% as they fade in; a confirmed send only firms up.
+const ENTER_FRAMES = entrance('translateY(3px) scale(0.98)');
 const CONFIRM_FRAMES = [{ opacity: 0.7 }, { opacity: 1 }];
 
 // The page's stylesheets as one constructed sheet, for a closing panel's stand-in.
@@ -238,14 +236,7 @@ export class ChatMotion {
   }
   // A few pixels establish floating layers: menus settle toward their anchor as they fade in.
   surface(panel, { from = 'bottom' } = {}) {
-    this.play(
-      panel,
-      [
-        { opacity: 0, transform: `translateY(${from === 'top' ? -4 : 4}px)` },
-        { opacity: 1, transform: 'none' },
-      ],
-      this.timing.base,
-    );
+    this.play(panel, entrance(`translateY(${from === 'top' ? -4 : 4}px)`), this.timing.base);
   }
   // A quiet line leaving fades and sinks the few pixels it rose, then done() takes it away; at
   // once when it cannot move. Stopping it, as reusing the element does, calls done() too.
@@ -279,14 +270,7 @@ export class ChatMotion {
       return;
     }
     if (!previous.shown)
-      this.play(
-        button,
-        [
-          { opacity: 0, transform: 'translateY(6px) scale(0.96)' },
-          { opacity: 1, transform: 'none' },
-        ],
-        this.timing.base,
-      );
+      this.play(button, entrance('translateY(6px) scale(0.96)'), this.timing.base);
     else if (count > previous.count) this.open(button.querySelector('[data-jump-count]') || button);
   }
   // A reaction you added pops once: 1, 1.12, then back.
@@ -305,14 +289,7 @@ export class ChatMotion {
   // A changed count rolls in from the direction it moved.
   /** @param {Element} number @param {number} direction */
   tick(number, direction) {
-    this.play(
-      number,
-      [
-        { opacity: 0, transform: `translateY(${direction > 0 ? 5 : -5}px)` },
-        { opacity: 1, transform: 'none' },
-      ],
-      this.timing.base,
-    );
+    this.play(number, entrance(`translateY(${direction > 0 ? 5 : -5}px)`), this.timing.base);
   }
   // Another conversation's transcript replaces the last one with a short crossfade.
   /** @param {Element} list */
@@ -322,15 +299,7 @@ export class ChatMotion {
   // A side panel slides in from the right edge.
   /** @param {Element} panel */
   slideIn(panel) {
-    if (this.armed)
-      this.play(
-        panel,
-        [
-          { opacity: 0, transform: 'translateX(24px)' },
-          { opacity: 1, transform: 'none' },
-        ],
-        this.timing.base,
-      );
+    if (this.armed) this.play(panel, entrance('translateX(24px)'), this.timing.base);
   }
   // A closing panel is hidden at once, so the page and its tests see it gone at once. An inert
   // copy in a closed shadow root slides out over where it was. Call it before hiding the panel.

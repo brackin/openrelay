@@ -209,11 +209,13 @@ export async function copyField(
     onFallback = () => {},
   },
 ) {
+  const value = input.value;
+  const relevant = () => input.value === value && current();
   try {
-    await navigator.clipboard.writeText(input.value);
-    if (current()) output.textContent = copied;
+    await navigator.clipboard.writeText(value);
+    if (relevant()) output.textContent = copied;
   } catch {
-    if (!current()) return;
+    if (!relevant()) return;
     onFallback();
     input.closest('details')?.setAttribute('open', '');
     input.focus();

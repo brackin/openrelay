@@ -222,18 +222,9 @@ wireMessageReveal();
 // conversation with the thread or message it names, once that conversation has loaded.
 /** @param {URLSearchParams} route */
 function followRoute(route) {
-  if (route.has('task') || route.get('view') === 'tasks') {
-    selectView(chat, 'tasks', { taskId: route.get('task'), hash: false });
+  const taskId = route.get('task');
+  if (selectView(chat, taskId === null ? route.get('view') : 'tasks', { taskId, hash: false }))
     return;
-  }
-  if (route.get('view') === 'inbox' && state.me?.kind !== 'agent') {
-    selectView(chat, 'inbox', { hash: false });
-    return;
-  }
-  if (route.get('view') === 'waiting' && state.me?.kind === 'owner') {
-    selectView(chat, 'waiting', { hash: false });
-    return;
-  }
   const threadId = route.get('thread') || 'thr_team',
     target = { thread: threadId, topic: route.get('topic'), message: route.get('message') };
   // The fence is made after selecting, which moves the selection on.

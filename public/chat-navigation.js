@@ -20,6 +20,7 @@ import { renderQuestionBanners, showWaiting } from './owner-questions.js';
 
 // The workspace shows a conversation, the Inbox, Tasks or what is waiting on the owner. Each view
 // has a sidebar link and a button that opens the navigation on a phone.
+const PANELS = /** @type {const} */ (['inbox', 'tasks', 'waiting']);
 const VIEWS = {
   chat: { link: '#team-link', menu: '#open-nav' },
   inbox: {
@@ -40,28 +41,18 @@ const VIEWS = {
     link: '#waiting-link',
     menu: '#waiting-open-nav',
     title: 'Waiting on you · Relay',
-    /** @param {Chat} chat */
-    show: (chat) => showWaiting(chat),
+    show: showWaiting,
   },
 };
 // The hash names the open task or view, else the conversation (Team by default) and thread.
 /** @param {ChatState} state */
 export function updateHash(state) {
   const params = new URLSearchParams();
-  if (!viewingChat(state)) {
-    history.replaceState(
-      null,
-      '',
-      location.pathname +
-        location.search +
-        (state.view === 'tasks' && state.taskId
-          ? '#task=' + encodeURIComponent(state.taskId)
-          : '#view=' + state.view),
-    );
-    return;
-  }
-  if (state.selected && state.selected !== 'thr_team') params.set('thread', state.selected);
-  if (state.branch) params.set('topic', state.branch.root.id);
+  if (viewingChat(state)) {
+    if (state.selected && state.selected !== 'thr_team') params.set('thread', state.selected);
+    if (state.branch) params.set('topic', state.branch.root.id);
+  } else if (state.view === 'tasks' && state.taskId) params.set('task', state.taskId);
+  else params.set('view', state.view);
   history.replaceState(
     null,
     '',
@@ -103,11 +94,9 @@ export function closeTopic(chat, { hash = true, focus = false } = {}) {
 }
 // Hides the panels of the other views.
 /** @param {Chat} chat @param {ViewName} view */
-export function setView({ state, tasks, inbox }, view) {
+function setView({ state, tasks, inbox }, view) {
   state.view = view;
-  $('#workspace').classList.toggle('inbox-open', view === 'inbox');
-  $('#workspace').classList.toggle('tasks-open', view === 'tasks');
-  $('#workspace').classList.toggle('waiting-open', view === 'waiting');
+  for (const name of PANELS) $('#workspace').classList.toggle(name + '-open', name === view);
   if (view !== 'tasks') tasks.hide();
   if (view !== 'inbox') inbox.setVisible(false);
   if (view !== 'waiting') $('#waiting-panel').hidden = true;
@@ -288,21 +277,36 @@ export function openNavigation(state) {
   setNavigationOpen(true);
   $(VIEWS[state.view].link).focus({ preventScroll: true });
 }
-// Only people have an Inbox, and only the owner has questions waiting on them.
-/** @param {ChatState} state @param {'inbox' | 'tasks' | 'waiting'} view */
-function canShow(state, view) {
-  if (view === 'waiting') return state.me?.kind === 'owner';
-  return Boolean(state.me) && !(view === 'inbox' && state.me?.kind === 'agent');
+// Resolve links and sidebar clicks against the same permissions. A deep link can name
+// any string, including a property inherited from Object.
+/** @param {ChatState} state @param {string | null | undefined} view @returns {view is typeof PANELS[number]} */
+function canShow({ me }, view) {
+  if (!me) return false;
+  return (
+    view === 'tasks' ||
+    (view === 'inbox' && me.kind !== 'agent') ||
+    (view === 'waiting' && me.kind === 'owner')
+  );
 }
-// Opens the Inbox (people only), what is waiting on the owner, or Tasks, with one task's details
-// when taskId is set.
+// A new session has no transcript to leave. Keep a pending chat link until its messages load.
+/** @param {Chat} chat */
+export function showEntryView(chat) {
+  const { state } = chat;
+  const view = state.taskId ? 'tasks' : state.pending?.view;
+  if (!canShow(state, view)) return setView(chat, 'chat');
+  setView(chat, view);
+  VIEWS[view].show(chat);
+  if (view !== 'inbox') document.title = VIEWS[view].title;
+  state.pending = null;
+  updateHash(state);
+}
 /**
- * @param {Chat} chat @param {'inbox' | 'tasks' | 'waiting'} view
+ * @param {Chat} chat @param {string | null} view
  * @param {{ taskId?: string | null, hash?: boolean, focus?: boolean }} [options]
  */
 export function selectView(chat, view, { taskId = null, hash = true, focus = false } = {}) {
   const { state } = chat;
-  if (!canShow(state, view)) return;
+  if (!canShow(state, view)) return false;
   state.taskId = taskId || null;
   leaveTranscript(chat, view);
   VIEWS[view].show(chat);
@@ -310,6 +314,7 @@ export function selectView(chat, view, { taskId = null, hash = true, focus = fal
   document.title = VIEWS[view].title;
   if (hash) updateHash(state);
   if (focus) $(`#${view}-panel h1`)?.focus({ preventScroll: true });
+  return true;
 }
 function focusTopicHeading() {
   const heading = $('#topic-panel h2');
@@ -321,11 +326,7 @@ function focusTopicHeading() {
 async function reopenTopic(chat, focus) {
   if (focus) focusTopicHeading();
   if (!(/** @type {Branch} The open thread. */ (chat.state.branch).loaded)) {
-    try {
-      await loadBranch(chat, 'initial');
-    } catch (error) {
-      chat.actions.handleError(error);
-    }
+    await loadBranch(chat, 'initial').catch(chat.actions.handleError);
   }
 }
 // A new reply thread replaces the open one. Its root is the channel's copy until it loads.
@@ -401,7 +402,7 @@ export function wireNavigation(chat) {
     $(channel.link).addEventListener('click', () => {
       void selectConversation(chat, channel.id);
     });
-  for (const view of /** @type {const} */ (['inbox', 'tasks', 'waiting']))
+  for (const view of PANELS)
     $(VIEWS[view].link).addEventListener('click', (event) =>
       selectView(chat, view, { focus: event.detail === 0 }),
     );

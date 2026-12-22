@@ -16,13 +16,11 @@ function createTestPrompt() {
     prompt.value = feedback.textContent = '';
   }
   copy.addEventListener('click', () => {
-    const value = prompt.value;
-    if (!value) return;
-    const current = () => value === prompt.value && !copy.hidden;
+    if (!prompt.value) return;
     void copyField(prompt, feedback, {
       copied: 'Copied. Paste into the agent’s app.',
       fallback: 'Select and copy the test prompt below.',
-      current,
+      current: () => !copy.hidden,
       onFallback: () => {
         $('#test-prompt').hidden = false;
       },

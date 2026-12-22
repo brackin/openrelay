@@ -4,7 +4,7 @@
 // heading with the filters, rows under day dividers, and mentions marked in each preview.
 import { getChatMotion } from './chat-motion.js';
 import { button, reconcileChildren } from './dom.js';
-import { shortDate } from './time.js';
+import { messageTime } from './time.js';
 import { dayDivider, messageDay } from './chat-messages.js';
 import { linkMentions } from './mention-links.js';
 import { appendPage } from './paged-feed.js';
@@ -24,15 +24,6 @@ const FILTERS = {
     limit: 'Showing the latest 100 messages.',
   },
 };
-function timeLabel(value) {
-  const date = new Date(value),
-    today = new Date();
-  if (!Number.isFinite(date.getTime())) return '';
-  return date.toDateString() === today.toDateString()
-    ? date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-    : shortDate(date, today);
-}
-
 // Where an item was sent: the conversation, or "Direct message" for a DM named after its sender,
 // marked as a reply in a channel thread.
 function contextLabel(item) {
@@ -51,7 +42,7 @@ function paintRow(row, item, { avatar, members, renamed }) {
   row.querySelector('strong').textContent = item.sender.name;
   row.querySelector('.inbox-context').textContent = contextLabel(item);
   const time = row.querySelector('time');
-  time.textContent = timeLabel(item.created_at);
+  time.textContent = messageTime(item.created_at);
   time.dateTime = item.created_at;
   time.title = new Date(item.created_at).toLocaleString();
   const preview = row.querySelector('.inbox-preview');

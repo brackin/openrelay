@@ -45,11 +45,16 @@
   font-size: var(--text-sm);
   line-height: var(--leading-relaxed);
 }
-.table-card > summary {
+.table-card > summary,
+#key-filter,
+.account-profile,
+.invite-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-3);
+}
+.table-card > summary {
+  justify-content: space-between;
   list-style: none;
   font-size: var(--text-chat);
   font-weight: 500;
@@ -58,11 +63,14 @@
 .table-card[open] > summary {
   margin-bottom: var(--space-3-5);
 }
-.card-toolbar {
+.card-toolbar,
+.setting-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
+}
+.card-toolbar {
   margin-bottom: var(--space-3);
 }
 .card-toolbar p {
@@ -70,10 +78,7 @@
   max-width: 55ch;
 }
 #key-filter {
-  display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-3);
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
@@ -81,11 +86,6 @@
   border: 0;
   padding: 0;
   margin-top: var(--space-2);
-}
-.account-profile {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
 }
 #account-name {
   font-size: var(--text-chat);
@@ -146,10 +146,7 @@
   color: var(--muted);
 }
 .invite-row {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
   flex-wrap: wrap;
   padding: var(--space-3-5) 0;
   border-bottom: 1px solid var(--line);
@@ -245,12 +242,7 @@
 .person-avatar {
   position: relative;
 }
-.access-export {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-5);
-}
+.access-export,
 .card-heading {
   display: flex;
   justify-content: space-between;
@@ -284,10 +276,6 @@
 }
 /* Account and app: one row per setting, its control on the right. */
 .setting-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
   margin-top: var(--space-5);
   padding-top: var(--space-6);
   border-top: 1px solid var(--line-soft);

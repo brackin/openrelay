@@ -685,15 +685,12 @@ textarea:focus-visible {
   background: var(--wash);
   box-shadow: inset 0 1px 2px #1c19170a;
 }
+.inbox-mark,
+.task-list-back,
+.task-list-more,
 .inbox-filters button,
 .tasks-tab {
-  display: flex;
-  position: relative;
-  isolation: isolate;
   align-items: center;
-  justify-content: center;
-  gap: var(--space-1-5);
-  min-height: 30px;
   padding: 0 var(--space-2-5);
   border: 0;
   border-radius: var(--radius-md);
@@ -701,6 +698,25 @@ textarea:focus-visible {
   color: var(--muted);
   font-size: var(--text-sm);
   font-weight: 500;
+}
+.task-list-back,
+.task-list-more {
+  display: inline-flex;
+  gap: var(--space-1);
+  min-height: 32px;
+}
+.inbox-mark,
+.inbox-filters button,
+.tasks-tab {
+  display: flex;
+  gap: var(--space-1-5);
+  min-height: 30px;
+}
+.inbox-filters button,
+.tasks-tab {
+  position: relative;
+  isolation: isolate;
+  justify-content: center;
   transition: color var(--motion-fast) var(--ease-out-quint);
 }
 .inbox-filters button:hover,
@@ -736,26 +752,8 @@ textarea:focus-visible {
     min-width: var(--touch-target);
   }
 }
-/* Line icons: inline SVGs stroked in the current text color; each sets its own size and weight. */
-.workspace-link > svg,
-.workspace-links svg,
-.thread-link-icon,
-.close-icon,
-.attention-icon,
-.attention-chevron,
-.mobile-nav svg,
-.message-receipt svg,
-.inbox-empty-mark svg,
-.waiting-empty-mark svg,
-.connection-symbol svg,
-.inbox-badge svg,
-.reaction-add svg,
-.tasks-panel svg,
-.task-dialog svg,
-.task-card svg,
-.message-task-action svg,
-.message-edit-action svg,
-.dialog-close svg {
+/* Inline controls use outline icons. Illustrations with their own fill and stroke opt out. */
+:where(svg:not([fill], .help-jump svg)) {
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;

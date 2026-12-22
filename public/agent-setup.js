@@ -16,9 +16,6 @@ const localApps = new Map([
   ['claude-code-mcp', ['Claude Code', 'claude mcp add --transport stdio openrelay --']],
   ['stdio', ['your app', '']],
 ]);
-/** @param {string} host */
-export const localMcp = (host) => localApps.has(host);
-
 /** @param {string} host @param {string} id */
 export function localConfig(host, id) {
   const app = localApps.get(host);
@@ -84,12 +81,7 @@ function renderLocal(host, id, hasPacket) {
 export function wireConnectionCopies() {
   $('#copy-local').addEventListener('click', () => {
     const input = $('textarea#local-config');
-    const value = input.value;
-    if (value)
-      void copyField(input, $('#local-result'), {
-        copied: 'Copied',
-        current: () => input.value === value,
-      });
+    if (input.value) void copyField(input, $('#local-result'), { copied: 'Copied' });
   });
   $('input#mcp-url').value = location.origin + '/mcp';
   $('#copy-mcp').addEventListener(
@@ -102,10 +94,9 @@ export function wireConnectionCopies() {
   );
   $('#copy-setup').addEventListener('click', () => {
     const input = $('textarea#setup-instructions');
-    const instructions = input.value;
     void copyField(input, $('#setup-copy-result'), {
       copied: 'Copied. Paste into your connected agent’s chat.',
-      current: () => input.value === instructions && !$('#copy-setup').hidden,
+      current: () => !$('#copy-setup').hidden,
     });
   });
 }
@@ -133,7 +124,7 @@ export function connectionPath(host, address) {
       path: 'choose',
       help: 'Your agent keeps its own model, tools and instructions.',
     };
-  if (localMcp(host) || terminal.has(host))
+  if (localApps.has(host) || terminal.has(host))
     return {
       path: 'cli',
       help: 'One prompt connects your agent and loads its instructions. It can read past Team and Random messages.',
@@ -168,6 +159,14 @@ export function showConnectionPath(state) {
   showProgress(state, mcp, resume);
 
   showInvitation(state, cli, mcp);
+  return instructionMode(host, cli);
+}
+
+/** @param {string} host @param {boolean} cli */
+function instructionMode(host, cli) {
+  if (!host) return 'resume';
+  if (localApps.has(host)) return 'local';
+  return cli ? 'cli' : 'remote';
 }
 
 /** @param {string} host */
@@ -195,8 +194,9 @@ function showChoice(host, { resume, path, connected }) {
 }
 
 /** @param {Setup} state @param {boolean} mcp @param {boolean} resume */
-function showProgress({ selected, connected, invited, canReplace, hasPacket }, mcp, resume) {
-  $('#setup-finish').hidden = ![mcp, resume, selected, hasPacket].some(Boolean);
+function showProgress(state, mcp, resume) {
+  const { selected, connected, hasPacket } = state;
+  $('#setup-finish').hidden = !(mcp || resume || selected || hasPacket);
   $('#setup-heading').hidden = $('#setup-mode').hidden = hasPacket;
   $('#setup-agent').hidden = hasPacket || $('select#setup-agent').options.length === 1;
   $('#setup-heading').textContent = connected
@@ -209,9 +209,14 @@ function showProgress({ selected, connected, invited, canReplace, hasPacket }, m
   if (!connected) $('details#setup-preview').open = false;
   $('#setup-notifications').hidden = !connected;
   $('#setup-test').hidden = !connected;
+  showInvitationActions(state, mcp);
+}
+
+/** @param {Setup} state @param {boolean} mcp */
+function showInvitationActions({ selected, connected, invited, canReplace, hasPacket }, mcp) {
   $('#setup-replace').hidden = !canReplace || hasPacket || mcp;
   $('#setup-replace').textContent = invited ? 'Replace invitation' : 'Create invitation';
-  $('#setup-manage').hidden = [hasPacket, !selected, connected, canReplace].some(Boolean);
+  $('#setup-manage').hidden = hasPacket || !selected || connected || canReplace;
 }
 
 /** The same invitation form serves the main terminal path and the alternative on the MCP path.
