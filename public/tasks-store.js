@@ -37,6 +37,17 @@ function readSaved(storage, key) {
     return null;
   return { drafts: savedDrafts(saved), pending: saved.pending || null };
 }
+/** @param {Pick<Storage,'setItem'> | undefined} storage @param {string} key @param {State} state */
+function writeSaved(storage, key, state) {
+  try {
+    if (!storage) throw new Error('Storage unavailable');
+    storage.setItem(key, JSON.stringify(state));
+  } catch {
+    throw new Error(
+      'Your edit is still here, but browser storage is unavailable. Copy it before leaving.',
+    );
+  }
+}
 // An explicit chat context only resumes its own draft. The generic New task button
 // prefers a standalone draft, then the first unfinished creation from a message.
 function creationDraft(drafts, context) {
@@ -58,44 +69,49 @@ function creationDraft(drafts, context) {
   return { draft, draftScope: scope, context };
 }
 
+/** @param {State["drafts"]} drafts @param {{id:string} | null} task @param {Record<string, any>} [context] */
+function editorDraft(drafts, task, context = {}) {
+  if (!task) return creationDraft(drafts, context);
+  const scope = draftScope(task.id);
+  const saved = drafts[scope];
+  const draft = saved?.task_id === task.id ? saved.value : null;
+  return { draft: draft || task, draftScope: scope, context };
+}
+
+/** @param {State} state @param {Attempt} attempt */
+function consumesDraft(state, attempt) {
+  const draft = state.drafts[attempt.draft_scope];
+  return (
+    draft &&
+    ((attempt.method === 'POST' && attempt.path === '/tasks' && !draft.task_id) ||
+      (attempt.method === 'PATCH' && attempt.path === '/tasks/' + draft.task_id))
+  );
+}
+
 // Access to sessionStorage itself can throw in a restricted browser. Reads
 // still work, but no write may be sent if its retry record cannot be saved.
-/** @param {{api:(path:string,options:any)=>Promise<any>,identity:{id:string},storage?:Pick<Storage,'getItem'|'setItem'>}} options */
+/** @param {{api:(path:string,options:any)=>Promise<any>,identity:{id:string,name?:string},storage?:Pick<Storage,'getItem'|'setItem'>}} options */
 export function createTasksStore({ api, identity, storage }) {
   const key = 'openrelay.task-edits.v1:' + encodeURIComponent(identity.id);
   /** @type {State} */ let state = { drafts: {}, pending: null };
-  let active = true;
   try {
     storage ??= sessionStorage;
     state = readSaved(storage, key) || state;
   } catch {
     /* Empty storage does not block reads. */
   }
+  let active = true;
+  /** @param {State} next */
   function persist(next) {
     if (!active) return;
-    try {
-      if (!storage) throw new Error('Storage unavailable');
-      storage.setItem(key, JSON.stringify(next));
-      state = next;
-    } catch {
-      throw new Error(
-        'Your edit is still here, but browser storage is unavailable. Copy it before leaving.',
-      );
-    }
-  }
-  function consumesDraft(attempt) {
-    const draft = state.drafts[attempt.draft_scope];
-    return (
-      draft &&
-      ((attempt.method === 'POST' && attempt.path === '/tasks' && !draft.task_id) ||
-        (attempt.method === 'PATCH' && attempt.path === '/tasks/' + draft.task_id))
-    );
+    writeSaved(storage, key, next);
+    state = next;
   }
   async function send(attempt) {
     try {
       const result = await api(attempt.path, { method: attempt.method, data: attempt.data });
       const drafts = { ...state.drafts };
-      if (consumesDraft(attempt)) delete drafts[attempt.draft_scope];
+      if (consumesDraft(state, attempt)) delete drafts[attempt.draft_scope];
       persist({ drafts, pending: null });
       return result;
     } catch (error) {
@@ -104,16 +120,11 @@ export function createTasksStore({ api, identity, storage }) {
     }
   }
   return {
+    identity,
     draft: (/** @type {string | null} */ scope = null) =>
       scope ? state.drafts[scope] || null : Object.values(state.drafts)[0] || null,
     /** @param {{id:string} | null} task @param {Record<string, any>} [context] */
-    editorDraft(task, context = {}) {
-      if (!task) return creationDraft(state.drafts, context);
-      const scope = draftScope(task.id);
-      const saved = state.drafts[scope];
-      const draft = saved?.task_id === task.id ? saved.value : null;
-      return { draft: draft || task, draftScope: scope, context };
-    },
+    editorDraft: (task, context) => editorDraft(state.drafts, task, context),
     pending: () => state.pending,
     invalidate: () => {
       active = false;
@@ -122,8 +133,8 @@ export function createTasksStore({ api, identity, storage }) {
       const scope = draftScope(draft.task_id, draft.context);
       persist({ ...state, drafts: { ...state.drafts, [scope]: draft } });
     },
-    /** @param {string} path @param {Record<string, any>} data @param {string | null} [scope] */
-    async mutate(path, data, method = 'POST', scope = null) {
+    /** @param {string} path @param {Record<string, any>} data @param {{method?:string, scope?:string}} [options] */
+    async mutate(path, data, { method = 'POST', scope } = {}) {
       if (state.pending)
         throw new Error('Retry your unconfirmed change before making another change.');
       const draft_scope = scope || draftScope(method === 'PATCH' ? path.split('/')[2] : null);

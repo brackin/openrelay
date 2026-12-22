@@ -16,7 +16,7 @@ import { getChatMotion } from './chat-motion.js';
 import { MessageReactions } from './message-reactions.js';
 import { createInbox } from './inbox.js';
 import { createInboxBadge } from './inbox-badge.js';
-import { createTasks } from './tasks.js';
+import { Tasks } from './tasks.js';
 import { wireSubmitShortcut } from './submit-shortcut.js';
 import { createTaskCards } from './task-cards.js';
 import { createLiveUpdates } from './live-updates.js';
@@ -114,7 +114,7 @@ const inbox = createInbox({
     await refreshRootStatus(chat);
   },
 });
-const tasks = createTasks({
+const tasks = new Tasks({
   panel: $('#tasks-panel'),
   api,
   getPeople: () => state.people,

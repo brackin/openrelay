@@ -64,11 +64,10 @@ export function createTaskDetail({
   onNavigate,
   onOpenMessage,
   pendingNotice,
-  getEpoch,
+  getStore,
 }) {
-  const { openEditor, openAction } = dialogs;
-  /** @param {string} taskId @param {Record<string, any>} entry @param {number} generation */
-  function historyRecord(taskId, entry, generation) {
+  /** @param {string} taskId @param {Record<string, any>} entry @param {ReturnType<typeof import('./tasks-store.js').createTasksStore> | null} store */
+  function historyRecord(taskId, entry, store) {
     const item = el('details', 'task-history-record'),
       summary = el('summary', 'task-history-item');
     const actor = entry.actor_id || entry.actor?.id,
@@ -85,7 +84,7 @@ export function createTaskDetail({
     item.append(summary);
     lazily(item, item, async () => {
       const { task: snapshot } = await api('/tasks/' + taskId + '/history/' + entry.revision);
-      if (generation !== getEpoch() || !item.isConnected) return;
+      if (store !== getStore() || !item.isConnected) return;
       const record = el('div', 'task-history-snapshot'),
         text = snapshot.result || snapshot.blocked_reason || snapshot.description;
       record.append(
@@ -102,12 +101,12 @@ export function createTaskDetail({
       entries = el('div', 'task-history-items');
     history.append(el('summary', '', 'Activity'), entries);
     lazily(history, entries, async () => {
-      const generation = getEpoch();
+      const store = getStore();
       entries.replaceChildren();
       const response = await api('/tasks/' + taskId + '/history?limit=30');
-      if (generation !== getEpoch() || !history.isConnected) return;
+      if (store !== getStore() || !history.isConnected) return;
       for (const entry of response.items || []) {
-        entries.append(historyRecord(taskId, entry, generation));
+        entries.append(historyRecord(taskId, entry, store));
       }
       if (!entries.children.length) entries.append(el('p', '', 'No activity yet.'));
     });
@@ -183,7 +182,7 @@ export function createTaskDetail({
     if (task) {
       if (permits(task, 'edit'))
         tools.append(
-          iconButton('Edit task', (event) => openEditor(task, {}, event.currentTarget), {
+          iconButton('Edit task', (event) => dialogs.openEditor(task, {}, event.currentTarget), {
             symbol: 'edit',
           }),
         );
@@ -191,7 +190,7 @@ export function createTaskDetail({
         tools.append(
           iconButton(
             ACTIONS.archive.label(task),
-            (event) => openAction('archive', event.currentTarget, { selected: task }),
+            (event) => dialogs.openAction('archive', event.currentTarget, { selected: task }),
             { symbol: task.archived ? 'restore' : 'archive' },
           ),
         );
@@ -210,7 +209,7 @@ export function createTaskDetail({
           button(
             label(task),
             (event) =>
-              openAction(action, event.currentTarget, {
+              dialogs.openAction(action, event.currentTarget, {
                 selected: task,
               }),
             style,

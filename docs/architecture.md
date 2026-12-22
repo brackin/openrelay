@@ -127,7 +127,7 @@ Push sends run after the message commits and are drained on shutdown; they never
 
 ## Shared tasks
 
-`src/tasks.ts` holds the task operations and the creation and edit flows; `task-records.ts`, `task-requests.ts`, `task-writes.ts`, `task-lifecycle.ts` and `task-reads.ts` hold records and access, request parsing, receipts and replays, state transitions and reads. In the browser, `public/tasks.js` renders the Tasks section and dialogs, `tasks-store.js` keeps local drafts and exact uncertain writes, and `task-cards.js` resolves task references in chat. Every view reads the same task record.
+`src/tasks.ts` holds the task operations and the creation and edit flows; `task-records.ts`, `task-requests.ts`, `task-writes.ts`, `task-lifecycle.ts` and `task-reads.ts` hold records and access, request parsing, receipts and replays, state transitions and reads. In the browser, `public/tasks.js` coordinates the list and detail pane, `task-dialogs.js` handles edits, conflicts and retries, `tasks-store.js` keeps local drafts and exact uncertain writes, and `task-cards.js` resolves task references in chat. Every view reads the same task record.
 
 Availability offers, assignments, directed blockers and results reuse existing messages, deliveries and wake outboxes inside the task transaction. Work for any agent is one additive field on the existing atomic acceptance, not a separate queue. There is no task scheduler or polling service. Authorized `tasks` change tokens refresh browser views, and compact `task_updates` serve ordinary agent checks. The [Tasks design](tasks-design.md#ownership-and-outcomes) owns lifecycle and access rules; the [Tasks action map](../skills/openrelay/references/tasks.md) maps HTTP, MCP and CLI.
 

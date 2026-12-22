@@ -26,10 +26,10 @@ export const emptyHistory = () => ({
  * @param {T[]} items
  * @param {T[]} page
  */
-export const appendPage = (items, page) => [
-  ...items,
-  ...page.filter((item) => !items.some((old) => old.id === item.id)),
-];
+export const appendPage = (items, page) => {
+  const existing = new Set(items.map((item) => item.id));
+  return [...items, ...page.filter((item) => !existing.has(item.id))];
+};
 
 /**
  * The mode a load runs in, or its result when there is nothing to load: false while another load

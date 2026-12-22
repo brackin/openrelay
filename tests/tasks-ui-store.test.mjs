@@ -1,6 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTasksStore } from '../public/tasks-store.js';
+import { appendPage } from '../public/paged-feed.js';
+
+test('overlapping task pages retain existing rows and append unseen tasks in server order', () => {
+  const saved = { id: 'tsk_current', title: 'Live title' };
+  const next = { id: 'tsk_next' };
+  const items = [saved];
+  const result = appendPage(items, [{ ...saved, title: 'Stale title' }, next]);
+  assert.deepEqual(result, [saved, next]);
+  assert.equal(result[0], saved);
+  assert.deepEqual(items, [saved]);
+});
+
 function memory() {
   const data = new Map();
   return {
@@ -31,7 +43,7 @@ test('task retries retain the original body, key and revision across reopening',
     first.mutate(
       '/tasks/tsk_once',
       { title: 'Draft', available_to_agents: true, requested_to: null, expected_revision: 2 },
-      'PATCH',
+      { method: 'PATCH' },
     ),
   );
   // Simulate an upgrade between the interrupted write and the retry.
@@ -82,11 +94,19 @@ test('conflicts retain the edit draft but permit a new reviewed operation', asyn
   const store = createTasksStore({ api, identity: { id: 'person' }, storage });
   store.saveDraft({ task_id: 'tsk_edit', value: { title: 'Keep this edit' } });
   await assert.rejects(
-    store.mutate('/tasks/tsk_edit', { title: 'Keep this edit', expected_revision: 1 }, 'PATCH'),
+    store.mutate(
+      '/tasks/tsk_edit',
+      { title: 'Keep this edit', expected_revision: 1 },
+      { method: 'PATCH' },
+    ),
   );
   assert.equal(store.pending(), null);
   assert.equal(store.draft().value.title, 'Keep this edit');
-  await store.mutate('/tasks/tsk_edit', { title: 'Keep this edit', expected_revision: 2 }, 'PATCH');
+  await store.mutate(
+    '/tasks/tsk_edit',
+    { title: 'Keep this edit', expected_revision: 2 },
+    { method: 'PATCH' },
+  );
   assert.equal(store.draft(), null);
 });
 
@@ -111,7 +131,7 @@ test('task actions and unrelated edits preserve an existing draft, including unc
   await store.mutate(
     '/tasks/tsk_other',
     { title: 'Unrelated edit', expected_revision: 3 },
-    'PATCH',
+    { method: 'PATCH' },
   );
   assert.deepEqual(store.draft(), draft);
   await store.mutate('/tasks/tsk_edit/accept', { expected_revision: 1 });
@@ -156,7 +176,7 @@ test('a new task prefers its own context and never borrows an edit or another me
   const { draft, draftScope, context } = resumed.editorDraft(null, linked);
   assert.deepEqual(context, linked);
   assert.equal(draft.title, 'From chat');
-  await resumed.mutate('/tasks', draft, 'POST', draftScope);
+  await resumed.mutate('/tasks', draft, { scope: draftScope });
   assert.equal(resumed.editorDraft(null, linked).draft.title, '');
   assert.equal(resumed.editorDraft(null).draft.title, 'Standalone');
   assert.equal(resumed.editorDraft(task).draft.title, 'Unfinished edit');

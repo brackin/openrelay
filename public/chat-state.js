@@ -105,7 +105,7 @@ export const SHARED_CHANNELS = [
  *   reactions: import('./message-reactions.js').MessageReactions,
  *   badge: ReturnType<typeof import('./inbox-badge.js').createInboxBadge>,
  *   inbox: ReturnType<typeof import('./inbox.js').createInbox>,
- *   tasks: ReturnType<typeof import('./tasks.js').createTasks>,
+ *   tasks: import('./tasks.js').Tasks,
  *   taskCards: ReturnType<typeof import('./task-cards.js').createTaskCards>,
  *   liveUpdates: ReturnType<typeof import('./live-updates.js').createLiveUpdates>,
  *   directDrafts: ReturnType<typeof import('./direct-drafts.js').createDirectDraftRecovery>,

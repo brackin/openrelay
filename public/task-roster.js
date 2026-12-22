@@ -1,11 +1,39 @@
 // @ts-check
+import { profileIcon } from './conversation-view.js';
+import { taskOwnerSymbol } from './task-cards.js';
+
+function personVersion(p) {
+  return [p.id, p.active, p.name, p.avatar];
+}
+
+export function taskDirectory({ directoryReady, getPeople, getThread }, getIdentity) {
+  const people = () =>
+    directoryReady() ? [...getPeople().values()].filter((person) => Boolean(person.active)) : [];
+  const name = (/** @type {string | null} */ id) => {
+    if (!id) return 'Unassigned';
+    const identity = getIdentity();
+    return getPeople().get(id)?.name || (id === identity?.id && identity.name) || 'Team member';
+  };
+  const me = () => getIdentity()?.id;
+  const who = (/** @type {string | null} */ id) => (id === me() ? 'you' : name(id));
+  /** @param {string | null} id */
+  const face = (id, available = false) => {
+    if (!id) return taskOwnerSymbol(available);
+    const person = getPeople().get(id);
+    const node = person ? profileIcon(person, { images: true }) : taskOwnerSymbol();
+    node.dataset.taskFace = id;
+    node.setAttribute('aria-hidden', 'true');
+    return node;
+  };
+  const version = () => JSON.stringify([...getPeople().values()].map(personVersion));
+  return { people, name, who, face, getThread, me, version };
+}
+
 // A task linked to a conversation can be assigned to its active members or the owner.
 // An open draft may predate the sidebar. A direct metadata read supersedes that snapshot.
 function rosterVersion(roster, current) {
   return JSON.stringify(
-    [roster, current?.members ?? current?.participants].map((list) =>
-      list?.map((p) => [p.id, p.active, p.name, p.avatar]),
-    ),
+    [roster, current?.members ?? current?.participants].map((list) => list?.map(personVersion)),
   );
 }
 

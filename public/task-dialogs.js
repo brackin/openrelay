@@ -36,64 +36,88 @@ function restoreControls(node, uncertain) {
       control.tagName !== 'BUTTON' && (uncertain || control.dataset.locked === 'true');
   }
 }
-/**
- * @param {{api:(path:string)=>Promise<any>,getStore:()=>Store|null,
- * directory:{getThread:(id:string)=>any,me:()=>string|undefined,people:()=>any[],name:(id:string|null)=>string,face:(id:string|null)=>HTMLElement},
- * tell:(message:string,error?:boolean)=>void,onSaved:(response:any)=>void,onConflict:()=>void}} options
- */
-export function createTaskDialogs({ api, getStore, directory, tell, onSaved, onConflict }) {
-  const { name, people, face } = directory;
-  let busy = false;
-  /** @type {((reload?: boolean) => void) | null} */ let refreshEditor = null;
-  /** @type {HTMLDialogElement | null} */ let dialog = null;
-  /** @type {HTMLElement|null} */ let opener = null;
-  const assignmentLabel = (/** @type {Task} */ task) =>
-    task.accepted_by
+/** @typedef {ReturnType<TaskDialogs['footer']>} Dialog */
+/** @param {HTMLElement} form @param {string} label @param {{input:HTMLElement,id:string}} field */
+function field(form, label, { input, id }) {
+  const group = el('div', 'task-field'),
+    title = el('label', '', label);
+  input.id = id;
+  title.htmlFor = id;
+  group.append(title, input);
+  form.append(group);
+  return group;
+}
+/** @param {Dialog} parts @param {string} message */
+function explain({ error }, message) {
+  error.hidden = false;
+  error.textContent = message;
+}
+
+export class TaskDialogs {
+  busy = false;
+  /** @type {((reload?: boolean) => void) | null} */ refreshEditor = null;
+  /** @type {HTMLDialogElement | null} */ dialog = null;
+  /** @type {HTMLElement|null} */ opener = null;
+  /**
+   * @param {{api:(path:string)=>Promise<any>,getStore:()=>Store|null,
+   * directory:{getThread:(id:string)=>any,me:()=>string|undefined,people:()=>any[],name:(id:string|null)=>string,face:(id:string|null)=>HTMLElement},
+   * tell:(message:string,error?:boolean)=>void,onSaved:(response:any)=>void,onConflict:()=>void}} options
+   */
+  constructor(options) {
+    this.options = options;
+  }
+
+  reset() {
+    this.busy = false;
+    this.dismiss({ force: true });
+  }
+
+  refreshPeople() {
+    this.refreshEditor?.();
+  }
+
+  assignmentLabel(/** @type {Task} */ task) {
+    const { name } = this.options.directory;
+    return task.accepted_by
       ? `${name(task.accepted_by)} · accepted`
       : task.available_to_agents
         ? 'Any agent · Available for pickup'
         : task.requested_to
           ? `Requested from ${name(task.requested_to)}`
           : 'Unassigned';
-  // Dialogs: one at a time, each a heading, a form, its error line and a footer.
-  function dismiss({ force = false } = {}) {
-    if (busy && !force) return;
-    refreshEditor = null;
-    const old = dialog;
-    dialog = null;
-    if (old) {
-      old.close();
-      old.remove();
-    }
-    if (!force && opener?.isConnected) opener.focus({ preventScroll: true });
-    opener = null;
+  }
+  dismiss({ force = false } = {}) {
+    if (this.busy && !force) return;
+    this.refreshEditor = null;
+    this.dialog?.close();
+    this.dialog?.remove();
+    this.dialog = null;
+    if (!force && this.opener?.isConnected) this.opener.focus({ preventScroll: true });
+    this.opener = null;
   }
   /** @param {string} heading @param {EventTarget | null} source */
-  function dialogShell(heading, source) {
-    dismiss();
-    opener = source instanceof HTMLElement ? source : null;
+  dialogShell(heading, source) {
+    this.dismiss();
+    this.opener = source instanceof HTMLElement ? source : null;
     const node = el('dialog', 'task-dialog', undefined, { 'aria-labelledby': 'task-dialog-title' }),
       head = el('header', 'task-dialog-heading'),
       form = el('form', 'task-form');
     head.append(
       el('h2', '', heading, { id: 'task-dialog-title' }),
-      iconButton('Close task dialog', () => dismiss(), { symbol: 'close' }),
+      iconButton('Close task dialog', () => this.dismiss(), { symbol: 'close' }),
     );
     node.append(head, form);
-    dialog = node;
+    this.dialog = node;
     node.addEventListener('cancel', (event) => {
       event.preventDefault();
-      dismiss();
+      this.dismiss();
     });
     document.body.append(node);
     return { node, form };
   }
-  /**
-   * Ends the form with its error line and footer. A dialog you type in says Command-Enter
-   * submits it, which the page's shortcut does from any of its fields.
-   * @param {{ node: HTMLDialogElement, form: HTMLFormElement }} shell @param {string} label
+  /** @param {{ node: HTMLDialogElement, form: HTMLFormElement }} shell @param {string} label
    */
-  function footer(shell, label, verb = label.split(' ')[0].toLowerCase()) {
+  footer(shell, label) {
     const error = el('p', 'task-form-error', undefined, { role: 'alert' }),
       foot = el('footer', 'task-dialog-footer'),
       actions = el('div', 'task-dialog-actions');
@@ -102,10 +126,11 @@ export function createTaskDialogs({ api, getStore, directory, tell, onSaved, onC
     submit.dataset.taskSubmit = 'true';
     error.hidden = true;
     actions.append(
-      button('Cancel', () => dismiss(), 'task-button'),
+      button('Cancel', () => this.dismiss(), 'task-button'),
       submit,
     );
     if (shell.form.querySelector('input:not([readonly]), textarea:not([readonly])')) {
+      const verb = label.split(' ')[0].toLowerCase();
       const shortcut = el('span', 'task-submit-hint');
       shortcut.append(el('kbd', '', submitKeys()), document.createTextNode(` to ${verb}`));
       foot.append(shortcut);
@@ -113,41 +138,18 @@ export function createTaskDialogs({ api, getStore, directory, tell, onSaved, onC
     }
     foot.append(actions);
     shell.form.append(error, foot);
-    return { ...shell, error, submit, foot };
+    return { ...shell, error, submit };
   }
-  /** @typedef {ReturnType<typeof footer>} Dialog */
-  /** @param {Dialog} parts @param {HTMLElement} focus */
-  function show({ node }, focus) {
-    node.showModal();
-    focus.focus({ preventScroll: true });
-    getChatMotion().open(node);
-  }
-  /** @param {HTMLElement} form @param {string} label @param {{input:HTMLElement,id:string}} field */
-  function field(form, label, { input, id }) {
-    const group = el('div', 'task-field'),
-      title = el('label', '', label);
-    input.id = id;
-    title.htmlFor = id;
-    group.append(title, input);
-    form.append(group);
-    return group;
-  }
-  /** @param {Dialog} parts @param {string} message */
-  function explain({ error }, message) {
-    error.hidden = false;
-    error.textContent = message;
-  }
-
   /** @param {Dialog} parts @param {any} reason @param {{uncertain:boolean, review?:()=>Promise<void>}} options */
-  async function recover(parts, reason, { uncertain, review }) {
+  async recover(parts, reason, { uncertain, review }) {
     const { node, error, submit } = parts;
-    if (!node.isConnected) return tell(reason.message, true);
+    if (!node.isConnected) return this.options.tell(reason.message, true);
     const conflict = reason.status === 409 && !uncertain;
     restoreControls(node, uncertain);
     explain(parts, failureMessage(reason, uncertain, Boolean(review)));
     submit.textContent = uncertain ? 'Retry save' : 'Save';
     submit.disabled = conflict;
-    if (!uncertain && reason.code === 'invalid_task_context') refreshEditor?.(true);
+    if (!uncertain && reason.code === 'invalid_task_context') this.refreshEditor?.(true);
     if (!conflict || !review) return;
     try {
       await review();
@@ -155,39 +157,51 @@ export function createTaskDialogs({ api, getStore, directory, tell, onSaved, onC
       error.textContent += ' Couldn’t load the latest version.';
     }
   }
+
+  // Capture the store when the form opens. A retry must reuse the exact saved payload and key.
+  /** @param {Dialog} parts @param {HTMLElement} focus
+   * @param {{store: Store, build?:()=>void | (()=>Promise<any>), review?:()=>Promise<void>}} options */
+  show(parts, focus, { store, build, review }) {
+    parts.form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (this.busy || store !== this.options.getStore() || parts.node !== this.dialog) return;
+      const run = store.pending() || !build ? () => store.retry() : build();
+      if (run) void this.finishWrite(parts, run, review);
+    });
+    parts.node.showModal();
+    focus.focus({ preventScroll: true });
+    getChatMotion().open(parts.node);
+  }
+
   /**
-   * Runs a write from a dialog. On success it closes and shows the result; on failure the dialog keeps its
-   * text, and a revision conflict shows the latest saved version when the dialog can review it.
    * @param {Dialog} parts @param {() => Promise<any>} run @param {() => Promise<void>} [review]
    */
-  async function finishWrite(parts, run, review) {
-    const store = getStore();
+  async finishWrite(parts, run, review) {
+    const store = this.options.getStore();
     if (!store) return;
-    busy = true;
+    this.busy = true;
     for (const control of controls(parts.node)) control.disabled = true;
     parts.error.hidden = true;
     try {
       const response = await run();
-      if (getStore() !== store) return;
-      busy = false;
-      dismiss({ force: true });
-      onSaved(response);
+      if (this.options.getStore() !== store) return;
+      this.busy = false;
+      this.dismiss({ force: true });
+      this.options.onSaved(response);
     } catch (reason) {
-      if (getStore() !== store || unauthorized(reason)) return;
-      await recover(parts, reason, { uncertain: Boolean(store.pending()), review });
-      if (reason.status === 409 && getStore() === store) onConflict();
+      if (this.options.getStore() !== store || unauthorized(reason)) return;
+      await this.recover(parts, reason, { uncertain: Boolean(store.pending()), review });
+      if (reason.status === 409 && this.options.getStore() === store) this.options.onConflict();
     } finally {
-      if (getStore() === store) busy = false;
+      if (this.options.getStore() === store) this.busy = false;
     }
   }
-  /**
-   * After a conflict, shows the latest saved version of a task above the dialog's choices.
-   * @param {Dialog} parts @param {string} taskId @param {(latest: Task, close: () => void) => Node[]} choices
+  /** @param {Dialog} parts @param {string} taskId @param {(latest: Task, close: () => void) => Node[]} choices
    */
-  async function review({ node, error }, taskId, choices) {
-    const store = getStore(),
-      latest = (await api('/tasks/' + taskId)).task;
-    if (store !== getStore() || !node.isConnected) return;
+  async review({ node, error }, taskId, choices) {
+    const store = this.options.getStore(),
+      latest = (await this.options.api('/tasks/' + taskId)).task;
+    if (store !== this.options.getStore() || !node.isConnected) return;
     node.querySelector('.task-conflict-review')?.remove();
     const section = el('section', 'task-conflict-review');
     section.append(
@@ -198,10 +212,10 @@ export function createTaskDialogs({ api, getStore, directory, tell, onSaved, onC
     error.after(section);
   }
   /** @param {Dialog} parts @param {string} taskId @param {(latest: Task) => void} apply */
-  function reviewEdit(parts, taskId, apply) {
-    return review(parts, taskId, (latest, close) => [
+  reviewEdit(parts, taskId, apply) {
+    return this.review(parts, taskId, (latest, close) => [
       el('p', '', latest.description || 'No description'),
-      el('p', '', assignmentLabel(latest)),
+      el('p', '', this.assignmentLabel(latest)),
       button('Keep my edits on this version', () => {
         apply(latest);
         close();
@@ -211,90 +225,79 @@ export function createTaskDialogs({ api, getStore, directory, tell, onSaved, onC
     ]);
   }
   // A pending write must be retried using its exact payload before any other change.
-  function writableStore(source) {
-    const store = getStore();
-    if (!store || busy) return null;
+  writableStore(source) {
+    const store = this.options.getStore();
+    if (!store || this.busy) return null;
     if (!store.pending()) return store;
-    openRetry(source);
+    this.openRetry(source);
     return null;
   }
-  function watchDraft(form, store, { task, context, fields }) {
+  watchDraft(form, store, { task, context, fields }) {
     const saveDraft = () => {
       try {
         store.saveDraft({ task_id: task?.id || null, context, value: fields.data() });
       } catch (error) {
-        tell(error.message, true);
+        this.options.tell(error.message, true);
       }
     };
     form.addEventListener('input', saveDraft);
     form.addEventListener('change', saveDraft);
     return saveDraft;
   }
-  function editorThread(task, context, draft) {
-    return task?.thread_id || context.thread_id || draft.thread_id;
-  }
   /** @param {Task | null} task @param {Record<string, any>} initialContext @param {EventTarget | null} source */
-  function openEditor(task = null, initialContext = {}, source = null) {
-    const store = writableStore(source);
+  openEditor(task, initialContext, source) {
+    const store = this.writableStore(source);
     if (!store) return;
     const { draft, draftScope, context } = store.editorDraft(task, initialContext);
-    const shell = dialogShell(task ? 'Edit task' : 'New task', source),
+    const shell = this.dialogShell(task ? 'Edit task' : 'New task', source),
       { node, form } = shell;
     node.classList.add('task-editor');
-    const threadId = editorThread(task, context, draft);
+
+    const { api, directory } = this.options;
+    const { people, name, face } = directory;
+    const threadId = task?.thread_id || context.thread_id || draft.thread_id;
     const fields = taskFields(form, { task, draft, context }, { name, face, me: directory.me() });
-    refreshEditor = editorRoster({
+    this.refreshEditor = editorRoster({
       fields,
       threadId,
       api,
       people,
       getThread: directory.getThread,
-      isCurrent: () => store === getStore() && dialog === node,
-      isBusy: () => busy,
+      isCurrent: () => store === this.options.getStore() && this.dialog === node,
+      isBusy: () => this.busy,
       pending: () => Boolean(store.pending()),
     });
-    const saveDraft = watchDraft(form, store, { task, context, fields });
-    const parts = footer(shell, task ? 'Save changes' : 'Create task', task ? 'save' : 'create');
+    const saveDraft = this.watchDraft(form, store, { task, context, fields });
+    const parts = this.footer(shell, task ? 'Save changes' : 'Create task');
     const reviewLatest = task
       ? () =>
-          reviewEdit(parts, task.id, (latest) => {
+          this.reviewEdit(parts, task.id, (latest) => {
             fields.rebase(latest);
             saveDraft();
           })
       : undefined;
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      if (busy) return;
-      const payload = fields.data();
-      if (!payload.title) {
-        fields.title.focus();
-        return;
-      }
-      if (!store.pending()) saveDraft();
-      void finishWrite(
-        parts,
-        () =>
-          store.pending()
-            ? store.retry()
-            : store.mutate(
-                task ? '/tasks/' + task.id : '/tasks',
-                payload,
-                task ? 'PATCH' : 'POST',
-                draftScope,
-              ),
-        reviewLatest,
-      );
+
+    this.refreshEditor();
+    this.show(parts, fields.title, {
+      store,
+      review: reviewLatest,
+      build: () => {
+        const payload = fields.data();
+        if (!payload.title) return fields.title.focus();
+        saveDraft();
+        return () =>
+          store.mutate(task ? '/tasks/' + task.id : '/tasks', payload, {
+            method: task ? 'PATCH' : 'POST',
+            scope: draftScope,
+          });
+      },
     });
-    refreshEditor();
-    show(parts, fields.title);
   }
-  /**
-   * Reviews the latest version for a task action: its status, owner and text, and whether the action still applies.
-   * @param {Dialog} parts @param {{taskId:string,action:ActionName,archived:boolean}} options @param {(latest: any) => void} approved
+  /** @param {Dialog} parts @param {{taskId:string,action:ActionName,archived:boolean}} options @param {(latest: any) => void} approved
    */
-  function reviewAction(parts, { taskId, action, archived }, approved) {
-    return review(parts, taskId, (latest, close) => [
-      el('p', '', `${taskStatus(latest)} · ${assignmentLabel(latest)}`),
+  reviewAction(parts, { taskId, action, archived }, approved) {
+    return this.review(parts, taskId, (latest, close) => [
+      el('p', '', `${taskStatus(latest)} · ${this.assignmentLabel(latest)}`),
       ...(latest.result || latest.blocked_reason || latest.description
         ? [el('p', '', latest.result || latest.blocked_reason || latest.description)]
         : []),
@@ -315,15 +318,15 @@ export function createTaskDialogs({ api, getStore, directory, tell, onSaved, onC
     ]);
   }
   /** @param {EventTarget | null} source */
-  function openRetry(source) {
-    const store = getStore();
-    if (!store || busy) return;
+  openRetry(source) {
+    const store = this.options.getStore();
+    if (!store || this.busy) return;
     const attempt = store.pending();
     if (!attempt) return;
     const match = /^\/tasks\/(tsk_[\w-]+)\/(accept|release|unblock|complete|reopen|archive)$/.exec(
       attempt.path,
     );
-    const shell = dialogShell('Finish your last change', source);
+    const shell = this.dialogShell('Finish your last change', source);
     shell.form.append(
       el(
         'p',
@@ -338,33 +341,30 @@ export function createTaskDialogs({ api, getStore, directory, tell, onSaved, onC
       saved.rows = 4;
       field(shell.form, 'Your saved text', { input: saved, id: 'task-retry-text' });
     }
-    const parts = footer(shell, 'Retry save'),
+    const parts = this.footer(shell, 'Retry save'),
       action = /** @type {ActionName | undefined} */ (match?.[2]);
     const reviewLatest =
       match && action
         ? () =>
-            reviewAction(
+            this.reviewAction(
               parts,
               { taskId: match[1], action, archived: attempt.data.archived },
-              (latest) => openAction(action, source, { selected: latest, values: attempt.data }),
+              (latest) =>
+                this.openAction(action, source, { selected: latest, values: attempt.data }),
             )
         : undefined;
-    shell.form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      if (!busy) void finishWrite(parts, () => store.retry(), reviewLatest);
-    });
-    show(parts, parts.submit);
-  }
 
+    this.show(parts, parts.submit, { store, review: reviewLatest });
+  }
   /** @param {ActionName} action @param {EventTarget | null} source @param {{selected:Task,values?:Record<string,any>}} options */
-  function openAction(action, source, { selected, values = {} }) {
-    const store = writableStore(source);
+  openAction(action, source, { selected, values = {} }) {
+    const store = this.writableStore(source);
     if (!store) return;
     let task = selected;
     const { label, title = label, text: ask, note } = ACTIONS[action];
     const archived = typeof values.archived === 'boolean' ? values.archived : !task.archived,
       heading = title(task, archived);
-    const shell = dialogShell(heading, source);
+    const shell = this.dialogShell(heading, source);
     shell.form.append(el('p', 'task-action-title', task.title));
     const text = el('textarea');
     if (ask) {
@@ -375,49 +375,27 @@ export function createTaskDialogs({ api, getStore, directory, tell, onSaved, onC
       text.placeholder = ask.placeholder;
       field(shell.form, ask.label, { input: text, id: 'task-action-text' });
     } else shell.form.append(el('p', '', note));
-    const parts = footer(shell, heading);
+    const parts = this.footer(shell, heading);
     const reviewLatest = () =>
-      reviewAction(parts, { taskId: task.id, action, archived }, (latest) => {
+      this.reviewAction(parts, { taskId: task.id, action, archived }, (latest) => {
         task = latest;
         parts.submit.textContent = heading;
         parts.submit.disabled = false;
         parts.error.textContent = 'Latest version reviewed. Confirm to apply your change.';
       });
-    shell.form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      if (busy) return;
-      const payload = {
-        expected_revision: task.revision,
-        ...(action === 'complete'
-          ? { result: text.value.trim() }
-          : action === 'archive'
-            ? { archived }
-            : {}),
-      };
-      if (ask && !text.value.trim()) {
-        text.focus();
-        return;
-      }
-      void finishWrite(
-        parts,
-        () =>
-          store.pending()
-            ? store.retry()
-            : store.mutate('/tasks/' + task.id + '/' + action, payload),
-        reviewLatest,
-      );
-    });
-    show(parts, ask ? text : parts.submit);
-  }
 
-  return {
-    openEditor,
-    openAction,
-    openRetry,
-    refreshPeople: () => refreshEditor?.(),
-    reset() {
-      busy = false;
-      dismiss({ force: true });
-    },
-  };
+    this.show(parts, ask ? text : parts.submit, {
+      store,
+      review: reviewLatest,
+      build: () => {
+        const result = text.value.trim();
+        if (ask && !result) return text.focus();
+        const payload = {
+          expected_revision: task.revision,
+          ...(action === 'complete' ? { result } : action === 'archive' ? { archived } : {}),
+        };
+        return () => store.mutate('/tasks/' + task.id + '/' + action, payload);
+      },
+    });
+  }
 }

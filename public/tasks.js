@@ -1,14 +1,14 @@
 // @ts-check
 // Tasks coordinates navigation, the list, and reads for the signed-in identity.
 import { el } from './dom.js';
-import { taskIcon as icon, taskOwnerSymbol } from './task-cards.js';
+import { taskIcon as icon } from './task-cards.js';
 import { rowOwner, taskRow } from './task-row.js';
-import { profileIcon } from './conversation-view.js';
+import { taskDirectory } from './task-roster.js';
 import { createTasksStore } from './tasks-store.js';
 import { appendPage } from './paged-feed.js';
 import { unauthorized } from './api-client.js';
 import { button, iconButton } from './task-controls.js';
-import { createTaskDialogs } from './task-dialogs.js';
+import { TaskDialogs } from './task-dialogs.js';
 import { createTaskDetail } from './task-detail.js';
 /** @import {Task} from './task-actions.js' */
 /** @import {Click} from './task-controls.js' */
@@ -43,35 +43,31 @@ const FILTERS = {
 };
 /** Whether `after` is the moment someone picked up `before`. @param {Task | undefined | null} before @param {Task} after */
 const pickedUp = (before, after) => Boolean(before && !before.accepted_by && after.accepted_by);
-/**
- * @param {{ panel: HTMLElement, api: (path: string, options?: any) => Promise<any>, getPeople: () => Map<string, import('./types.js').Person>, directoryReady:()=>boolean, getThread: (id:string)=>any, onNavigate: (id: string | null) => void,
- *   onOpenNavigation: Click, onOpenMessage: (message: { id: string, thread_id: string }) => void, onPosted?: (message: any) => void, onChange?: () => void }} options
- */
-export function createTasks({
-  panel,
-  api,
-  getPeople,
-  directoryReady,
-  getThread,
-  onNavigate,
-  onOpenNavigation,
-  onOpenMessage,
-  onPosted = () => {},
-  onChange = () => {},
-}) {
-  /** @type {Filter} */ let filter = 'open';
-  /** @type {{ id: string, name?: string } | null} */ let identity = null;
-  /** @type {Store | null} */ let store = null;
-  /** @type {Task | null} */ let current = null;
-  /** @type {Task[]} */ let items = [];
-  /** @type {string | null} */ let selectedId = null,
-    cursor = null;
-  /** @type {Promise<boolean> | null} */ let refreshing = null;
-  let visible = false,
-    loaded = false,
-    epoch = 0,
-    request = 0,
-    detailRequest = 0;
+
+/** @param {Filter} filter @param {Task[]} items @param {string | undefined} me
+ * @returns {[string, Task[]][]} */
+function groups(filter, items, me) {
+  if (filter !== 'open') return [[FILTERS[filter].label, items]];
+  /** @type {Record<string, Task[]>} */
+  const buckets = { mine: [], accepted: [], blocked: [], open: [] };
+  for (const task of items) {
+    const mine =
+      me &&
+      task.status !== 'done' &&
+      (task.blocked_on === me ||
+        task.accepted_by === me ||
+        (task.status === 'open' && task.requested_to === me));
+    buckets[mine ? 'mine' : task.status]?.push(task);
+  }
+  return [
+    ['Needs you', buckets.mine],
+    ['In progress', buckets.accepted],
+    ['Blocked', buckets.blocked],
+    ['Not started', buckets.open],
+  ];
+}
+
+function buildPanel({ panel, onOpenNavigation }, choose, onCreate) {
   const menu = iconButton('Open conversations', onOpenNavigation, {
     className: 'icon-button mobile-nav',
     symbol: 'menu',
@@ -82,22 +78,6 @@ export function createTasks({
   const title = el('h1', '', 'Tasks'),
     header = el('header', 'tasks-heading');
   title.tabIndex = -1;
-  // Rows and cursors belong to one filter and identity, even if its next read fails.
-  /** @param {Filter} next */
-  function resetList(next) {
-    request++;
-    refreshing = cursor = selectedId = current = null;
-    loaded = false;
-    items = [];
-    filter = next;
-    tell();
-  }
-  /** @param {Filter} next */
-  function choose(next) {
-    resetList(next);
-    onNavigate(null);
-  }
-  // Open and Done switch like the Inbox's filters; Archived belongs to Done.
   const tabs = /** @type {Filter[]} */ (['open', 'done']).map((id) => {
     const tab = button(FILTERS[id].label, () => choose(id), 'tasks-tab');
     tab.dataset.filter = id;
@@ -109,7 +89,7 @@ export function createTasks({
     menu,
     title,
     group,
-    button('New task', (event) => openEditor(null, {}, event.currentTarget), {
+    button('New task', onCreate, {
       className: 'task-button task-primary tasks-new',
       symbol: 'plus',
     }),
@@ -121,165 +101,183 @@ export function createTasks({
   layout.append(list, detail);
   const status = el('p', 'tasks-status', undefined, { role: 'status', 'aria-live': 'polite' });
   panel.replaceChildren(header, layout, status);
-  const people = () =>
-    directoryReady() ? [...getPeople().values()].filter((person) => Boolean(person.active)) : [];
-  const name = (/** @type {string | null} */ id) =>
-    (id && getPeople().get(id)?.name) ||
-    (id === identity?.id && identity.name ? identity.name : id ? 'Team member' : 'Unassigned');
-  // A person as the task pane and rows name them: "you" for me.
-  const who = (/** @type {string | null} */ id) => (id && id === identity?.id ? 'you' : name(id));
-  // Whether a task waits on me: blocked on me, asked of me, or mine and unfinished.
-  const forMe = (/** @type {Task} */ task) =>
-    Boolean(identity) &&
-    task.status !== 'done' &&
-    (task.blocked_on === identity?.id ||
-      task.accepted_by === identity?.id ||
-      (task.status === 'open' && task.requested_to === identity?.id));
-  /** @param {string | null} id */
-  const face = (id, available = false) => {
-    if (!id) return taskOwnerSymbol(available);
-    const person = getPeople().get(id);
-    const node = person ? profileIcon(person, { images: true }) : taskOwnerSymbol();
-    node.dataset.taskFace = id;
-    node.setAttribute('aria-hidden', 'true');
-    return node;
-  };
-  // A deep link can render before the directory. Keep focus, scroll and expanded activity intact.
-  let directoryVersion = '';
-  function refreshPeople() {
-    const version = JSON.stringify(
-      [...getPeople().values()].map(({ id, name, avatar, active }) => [id, name, avatar, active]),
+  return { list, detail, status, tabs };
+}
+
+export class Tasks {
+  /** @type {Filter} */ filter = 'open';
+  /** @type {Store | null} */ store = null;
+  /** @type {Task | null} */ current = null;
+  /** @type {Task[] | null} */ items = null;
+  /** @type {string | null} */ selectedId = null;
+  /** @type {string | null} */ cursor = null;
+  /** @type {Promise<boolean> | null} */ refreshing = null;
+  request = 0;
+  detailRequest = 0;
+  directoryVersion = '';
+  /**
+   * @param {{ panel: HTMLElement, api: (path: string, options?: any) => Promise<any>, getPeople: () => Map<string, import('./types.js').Person>, directoryReady:()=>boolean, getThread: (id:string)=>any, onNavigate: (id: string | null) => void,
+   *   onOpenNavigation: Click, onOpenMessage: (message: { id: string, thread_id: string }) => void, onPosted?: (message: any) => void, onChange?: () => void }} options
+   */
+  constructor(options) {
+    this.options = options;
+
+    const { api, onNavigate, onOpenMessage, onPosted, onChange } = options;
+    this.directory = taskDirectory(options, () => this.store?.identity);
+    this.dialogs = new TaskDialogs({
+      api,
+      getStore: () => this.store,
+      directory: this.directory,
+      tell: (message, error) => this.tell(message, error),
+      onConflict: () => void this.loadDetail(),
+      onSaved: (response) => {
+        this.tell('Saved');
+        // A pre-save read can no longer satisfy the list or detail. Navigation refreshes both.
+        this.refreshing = null;
+        onPosted?.(response.message);
+        if (response.task) {
+          this.selectedId = response.task.id;
+          this.current = response.task;
+          onNavigate(this.selectedId);
+        } else void this.refresh();
+        onChange?.();
+      },
+    });
+
+    this.view = buildPanel(
+      options,
+      (id) => this.choose(id),
+      (event) => this.openCreate({}, event.currentTarget),
     );
-    // A channel can gain a member without any directory entry changing.
-    dialogs.refreshPeople();
-    if (version === directoryVersion) return;
-    directoryVersion = version;
-    if (!visible) return;
-    refreshLabels();
+    this.showDetail = createTaskDetail({
+      panel: options.panel,
+      detail: this.view.detail,
+      api,
+      who: this.directory.who,
+      face: this.directory.face,
+      dialogs: this.dialogs,
+      onNavigate,
+      onOpenMessage,
+      pendingNotice: () => this.pendingNotice(),
+      getStore: () => this.store,
+    });
   }
-  function refreshLabels() {
-    for (const node of panel.querySelectorAll('[data-task-face]'))
+
+  renderDetail(claimed = false) {
+    this.showDetail(this.selectedId, this.current, claimed);
+  }
+  // Rows and cursors belong to one filter and identity, even if its next read fails.
+  /** @param {Filter} next */
+  resetList(next) {
+    this.request++;
+    this.refreshing = this.cursor = this.selectedId = this.current = null;
+    this.items = null;
+    this.filter = next;
+    this.tell();
+  }
+  /** @param {Filter} next */
+  choose(next) {
+    this.resetList(next);
+    this.options.onNavigate(null);
+  }
+  // A deep link can render before the directory. Keep focus, scroll and expanded activity intact.
+  refreshPeople() {
+    const version = this.directory.version();
+    // A channel can gain a member without any directory entry changing.
+    this.dialogs.refreshPeople();
+    if (version === this.directoryVersion) return;
+    this.directoryVersion = version;
+    if (!this.options.panel.hidden) this.refreshLabels();
+  }
+  refreshLabels() {
+    const { face, who } = this.directory;
+    for (const node of this.options.panel.querySelectorAll('[data-task-face]'))
       node.replaceWith(face(node.getAttribute('data-task-face')));
-    for (const node of detail.querySelectorAll('[data-task-person]')) {
+    for (const node of this.view.detail.querySelectorAll('[data-task-person]')) {
       const label = who(node.getAttribute('data-task-person'));
       node.textContent = label.charAt(0).toUpperCase() + label.slice(1);
     }
-    const blocked = detail.querySelector('.task-outcome.is-blocked h3 span');
-    if (blocked && current?.blocked_on)
-      blocked.textContent = 'Needs input from ' + who(current.blocked_on);
+    const blocked = this.view.detail.querySelector('.task-outcome.is-blocked h3 span');
+    if (blocked && this.current?.blocked_on)
+      blocked.textContent = 'Needs input from ' + who(this.current.blocked_on);
+    if (this.items) this.refreshOwners(this.items);
+  }
+  /** @param {Task[]} items */
+  refreshOwners(items) {
     const byId = new Map(items.map((task) => [task.id, task]));
-    for (const row of list.querySelectorAll('[data-task-row]')) {
+    for (const row of this.view.list.querySelectorAll('[data-task-row]')) {
       const task = byId.get(row.getAttribute('data-task-row') || '');
       const label = row.querySelector('.task-row-owner > span:last-child');
-      if (task && label) label.textContent = rowOwner(task, { name, who }).text;
+      if (task && label) label.textContent = rowOwner(task, this.directory).text;
     }
   }
-  // A note shows briefly and fades; an error stays until the next one.
-  const tell = (message = '', error = false) => {
-    status.textContent = message;
-    status.classList.toggle('is-error', error);
-    status.classList.remove('is-fleeting');
+  tell(message = '', error = false) {
+    this.view.status.textContent = message;
+    this.view.status.classList.toggle('is-error', error);
+    this.view.status.classList.remove('is-fleeting');
     // Restart the fade on the next frame, so a repeated note shows again.
-    if (message && !error) requestAnimationFrame(() => status.classList.add('is-fleeting'));
-  };
-  const fail = (error) => {
-    if (!unauthorized(error)) tell(error.message, true);
-  };
-  const pendingNotice = () =>
-    store?.pending()
+    if (message && !error)
+      requestAnimationFrame(() => this.view.status.classList.add('is-fleeting'));
+  }
+  fail(error) {
+    if (!unauthorized(error)) this.tell(error.message, true);
+  }
+  pendingNotice() {
+    return this.store?.pending()
       ? [
           button(
             'Finish an unconfirmed change',
-            (event) => openRetry(event.currentTarget),
+            (event) => this.dialogs.openRetry(event.currentTarget),
             'task-draft-notice',
           ),
         ]
       : [];
-
-  const dialogs = createTaskDialogs({
-    api,
-    getStore: () => store,
-    directory: { people, name, face, getThread, me: () => identity?.id },
-    tell,
-    onConflict: () => void loadDetail(),
-    onSaved(response) {
-      tell('Saved');
-      // A pre-save read can no longer satisfy the list or detail. Navigation refreshes both.
-      refreshing = null;
-      onPosted(response.message);
-      if (response.task) {
-        selectedId = response.task.id;
-        current = response.task;
-        onNavigate(selectedId);
-      } else void refresh();
-      onChange();
-    },
-  });
-  const { openEditor, openRetry } = dialogs;
-  const showDetail = createTaskDetail({
-    panel,
-    detail,
-    api,
-    who,
-    face,
-    dialogs,
-    onNavigate,
-    onOpenMessage,
-    pendingNotice,
-    getEpoch: () => epoch,
-  });
-  const renderDetail = (claimed = false) => showDetail(selectedId, current, claimed);
-  // The open list groups what waits on me first, then work under way, blocked work and work not
-  // started; Done and Archived list theirs in one group.
-  /** @returns {[string, Task[]][]} */
-  function groups() {
-    if (filter !== 'open') return [[FILTERS[filter].label, items]];
-    const mine = items.filter(forMe),
-      rest = items.filter((task) => !forMe(task));
-    return [
-      ['Needs you', mine],
-      ['In progress', rest.filter((task) => task.status === 'accepted')],
-      ['Blocked', rest.filter((task) => task.status === 'blocked')],
-      ['Not started', rest.filter((task) => task.status === 'open')],
-    ];
   }
-  function appendListActions() {
-    if (cursor)
-      list.append(
-        button('Load more tasks', () => void loadList(true), 'task-button task-load-more'),
+
+  appendListActions() {
+    if (this.cursor)
+      this.view.list.append(
+        button('Load more tasks', () => void this.loadList(true), 'task-button task-load-more'),
       );
-    else if (filter === 'done')
-      (list.querySelector('.tasks-empty') ?? list).append(
-        button('Archived tasks', () => choose('archived'), {
+    else if (this.filter === 'done')
+      (this.view.list.querySelector('.tasks-empty') ?? this.view.list).append(
+        button('Archived tasks', () => this.choose('archived'), {
           className: 'task-list-more',
           symbol: 'arrow',
         }),
       );
   }
-  function selectTab() {
-    const shown = filter === 'archived' ? 'done' : filter;
-    for (const tab of tabs) {
+  selectTab() {
+    const shown = this.filter === 'archived' ? 'done' : this.filter;
+    for (const tab of this.view.tabs) {
       tab.classList.toggle('selected', tab.dataset.filter === shown);
       tab.setAttribute('aria-pressed', String(tab.dataset.filter === shown));
     }
   }
-  function renderList(before) {
-    selectTab();
-    const view = { name, who, selectedId, onNavigate, face };
-    const scroll = list.scrollTop,
-      focus = list.querySelector(':focus')?.getAttribute('data-task-row'),
+  renderList(before) {
+    this.selectTab();
+    const view = {
+      ...this.directory,
+      selectedId: this.selectedId,
+      onNavigate: this.options.onNavigate,
+    };
+    const scroll = this.view.list.scrollTop,
+      focus = this.view.list.querySelector(':focus')?.getAttribute('data-task-row'),
       rows = new Map();
-    list.replaceChildren(...pendingNotice());
-    if (filter === 'archived')
-      list.append(
-        button('Done tasks', () => choose('done'), { className: 'task-list-back', symbol: 'back' }),
+    this.view.list.replaceChildren(...this.pendingNotice());
+    if (this.filter === 'archived')
+      this.view.list.append(
+        button('Done tasks', () => this.choose('done'), {
+          className: 'task-list-back',
+          symbol: 'back',
+        }),
       );
-    if (!loaded) return;
-    if (!items.length) {
-      const [heading, hint] = FILTERS[filter].empty;
-      list.append(empty(icon(), el('h2', '', heading), el('p', '', hint)));
+    if (!this.items) return;
+    if (!this.items.length) {
+      const [heading, hint] = FILTERS[this.filter].empty;
+      this.view.list.append(empty(icon(), el('h2', '', heading), el('p', '', hint)));
     }
-    for (const [label, tasks] of groups()) {
+    for (const [label, tasks] of groups(this.filter, this.items, this.directory.me())) {
       if (!tasks.length) continue;
       const group = el('section', 'task-group'),
         heading = el('h2');
@@ -290,135 +288,132 @@ export function createTasks({
         rows.set(task.id, row);
         group.append(row);
       }
-      list.append(group);
+      this.view.list.append(group);
     }
-    appendListActions();
-    list.scrollTop = scroll;
+    this.appendListActions();
+    this.view.list.scrollTop = scroll;
     rows.get(focus)?.focus({ preventScroll: true });
   }
-  function displayPage(response, more) {
-    const before = new Map(items.map((task) => [task.id, task]));
-    items = more ? appendPage(items, response.items) : response.items;
-    cursor = response.has_more ? response.next_cursor : null;
-    if (!loaded) tell();
-    loaded = true;
-    renderList(before);
+  displayPage(response, more) {
+    if (!this.items) this.tell();
+    const before = new Map((this.items ?? []).map((task) => [task.id, task]));
+    this.items = more && this.items ? appendPage(this.items, response.items) : response.items;
+    this.cursor = response.has_more ? response.next_cursor : null;
+
+    this.renderList(before);
   }
-  async function loadList(more = false) {
-    if (!visible || !identity) return true;
-    const ticket = ++request;
-    const query = new URLSearchParams({ limit: '50', ...FILTERS[filter].query });
-    if (more && cursor) query.set('after', cursor);
+  async loadList(more = false) {
+    if (this.options.panel.hidden || !this.store) return true;
+    const ticket = ++this.request;
+    const query = new URLSearchParams({ limit: '50', ...FILTERS[this.filter].query });
+    if (more && this.cursor) query.set('after', this.cursor);
     try {
-      const response = await api('/tasks?' + query);
-      if (ticket !== request) return true;
-      displayPage(response, more);
+      const response = await this.options.api('/tasks?' + query);
+      if (ticket !== this.request) return true;
+      this.displayPage(response, more);
       return true;
     } catch (error) {
-      if (ticket === request) fail(error);
+      if (ticket === this.request) this.fail(error);
       return false;
     }
   }
-  function detailFailure(error) {
+  detailFailure(error) {
     if ([403, 404].includes(error.status)) {
-      current = null;
-      detail.replaceChildren(
+      this.current = null;
+      this.view.detail.replaceChildren(
         empty(
           el('h2', '', 'Task unavailable'),
           el('p', '', 'It may be private, or your access may have changed.'),
-          button('Back to Tasks', () => onNavigate(null)),
+          button('Back to Tasks', () => this.options.onNavigate(null)),
         ),
       );
-    } else fail(error);
+    } else this.fail(error);
   }
-  async function loadDetail() {
-    if (!visible || !selectedId || !identity) return true;
-    const id = selectedId,
-      ticket = ++detailRequest;
-    const isCurrent = () => selectedId === id && ticket === detailRequest;
+  async loadDetail() {
+    if (this.options.panel.hidden || !this.selectedId || !this.store) return true;
+    const id = this.selectedId,
+      ticket = ++this.detailRequest;
+    const isCurrent = () => this.selectedId === id && ticket === this.detailRequest;
     try {
-      const { task } = await api('/tasks/' + id);
+      const { task } = await this.options.api('/tasks/' + id);
       if (!isCurrent()) return true;
-      if (JSON.stringify(task) !== JSON.stringify(current)) {
-        const claimed = current?.id === task.id && pickedUp(current, task);
-        current = task;
-        renderDetail(claimed);
+      if (JSON.stringify(task) !== JSON.stringify(this.current)) {
+        const claimed = this.current?.id === task.id && pickedUp(this.current, task);
+        this.current = task;
+        this.renderDetail(claimed);
       }
       return true;
     } catch (error) {
-      if (isCurrent()) detailFailure(error);
+      if (isCurrent()) this.detailFailure(error);
       return [403, 404].includes(error.status);
     }
   }
-  async function refresh() {
-    if (!visible || !identity || document.hidden) return true;
-    if (refreshing) return refreshing;
-    const work = Promise.all([loadList(), loadDetail()]).then((results) => results.every(Boolean));
-    refreshing = work;
+  refresh = async () => {
+    if (this.options.panel.hidden || !this.store || document.hidden) return true;
+    if (this.refreshing) return this.refreshing;
+    const work = Promise.all([this.loadList(), this.loadDetail()]).then((results) =>
+      results.every(Boolean),
+    );
+    this.refreshing = work;
     try {
       return await work;
     } finally {
-      if (refreshing === work) refreshing = null;
+      if (this.refreshing === work) this.refreshing = null;
     }
-  }
-  return {
-    /** @param {Record<string, any>} [context] @param {EventTarget | null} [source] */
-    openCreate: (context = {}, source = null) => openEditor(null, context, source),
-    refresh,
-    refreshPeople,
-    setIdentity(value) {
-      directoryVersion = '';
-      this.reset();
-      if (!value?.id) return;
-      identity = value;
-      store = createTasksStore({ api, identity: value });
-    },
-    /** @param {string | null} [id] */
-    show(id = null) {
-      const changed = selectedId !== id;
-      const movingWithinList = visible && changed;
-      visible = true;
-      panel.hidden = false;
-      selectedId = id;
-      if (changed) {
-        current = null;
-        detail.scrollTop = 0;
-      }
-      renderDetail();
-      if (movingWithinList) {
-        refreshing = null;
-        // The list is already live. Keep its pagination, focus and scroll position.
-        // A pending refresh for another task must never hold up this selection.
-        for (const row of list.querySelectorAll('[data-task-row]')) {
-          const selected = row.getAttribute('data-task-row') === id;
-          if (row.classList.contains('selected') === selected) continue;
-          row.classList.toggle('selected', selected);
-          row.setAttribute('aria-current', String(selected));
-        }
-        void loadDetail();
-        return;
-      }
-      renderList(new Map());
-      void refresh();
-    },
-    hide() {
-      refreshing = null;
-      visible = false;
-      request++;
-      detailRequest++;
-      panel.hidden = true;
-    },
-    reset() {
-      store?.invalidate();
-      epoch++;
-      resetList('open');
-      detailRequest++;
-      visible = false;
-      identity = store = null;
-      dialogs.reset();
-      panel.hidden = true;
-      list.replaceChildren();
-      detail.replaceChildren();
-    },
   };
+
+  /** @param {Record<string, any>} [context] @param {EventTarget | null} [source] */
+  openCreate(context = {}, source = null) {
+    this.dialogs.openEditor(null, context, source);
+  }
+  setIdentity(value) {
+    this.reset();
+    if (value?.id) this.store = createTasksStore({ api: this.options.api, identity: value });
+  }
+  /** @param {string | null} [id] */
+  show(id = null) {
+    const changed = this.selectedId !== id;
+    const movingWithinList = !this.options.panel.hidden && changed;
+
+    this.options.panel.hidden = false;
+    this.selectedId = id;
+    if (changed) {
+      this.current = null;
+      this.view.detail.scrollTop = 0;
+    }
+    this.renderDetail();
+    if (movingWithinList) {
+      this.refreshing = null;
+      // The list is already live. Keep its pagination, focus and scroll position.
+      // A pending refresh for another task must never hold up this selection.
+      for (const row of this.view.list.querySelectorAll('[data-task-row]')) {
+        const selected = row.getAttribute('data-task-row') === id;
+        if (row.classList.contains('selected') === selected) continue;
+        row.classList.toggle('selected', selected);
+        row.setAttribute('aria-current', String(selected));
+      }
+      void this.loadDetail();
+      return;
+    }
+    this.renderList(new Map());
+    void this.refresh();
+  }
+  hide() {
+    this.refreshing = null;
+
+    this.request++;
+    this.detailRequest++;
+    this.options.panel.hidden = true;
+  }
+  reset() {
+    this.store?.invalidate();
+    this.directoryVersion = '';
+    this.resetList('open');
+    this.detailRequest++;
+    this.store = null;
+    this.dialogs.reset();
+    this.options.panel.hidden = true;
+    this.view.list.replaceChildren();
+    this.view.detail.replaceChildren();
+  }
 }

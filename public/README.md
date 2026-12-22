@@ -102,16 +102,16 @@ Rebuild with `npm run build:server` before previewing: HTML loads the bundles, n
 | `settings-session.js` | Library | Signed-in Settings snapshot, API client, error display and shared agent status labels. |
 | `settings-content.js` | Library | Settings content and controls: instruction text, the profile icon picker, status text, copy fields and focus-keeping re-renders. |
 | `task-actions.js` | Library | Task action labels, allowed transitions and permission checks shared by the detail pane and conflict review. |
-| `task-roster.js` | Library | Refreshes eligible assignees from conversation metadata without loading messages or replacing a newer roster with stale sidebar data. |
+| `task-roster.js` | Library | Task names, avatars and eligible assignees. Refreshes membership from conversation metadata without loading messages. |
 | `task-row.js` | Library | Renders task rows and formats assignee and blocker labels. |
 | `task-refresh.js` | Library | Groups visible task links by ID, limits concurrency and discards results after an identity change. |
 | `task-cards.js` | Library | Task cards in chat, plus the task DOM, icon, status and due helpers shared with the Tasks section. |
 | `task-controls.js` | Library | Accessible text and icon buttons used across Tasks. |
 | `task-detail.js` | Library | Selected task, available actions and lazy activity history. |
-| `task-dialogs.js` | Library | Dialog lifecycle, submission, conflict review and retry. |
+| `task-dialogs.js` | Library | Editor, action and retry dialogs share one submission path. Pending saves reuse the original payload and key. Changing accounts invalidates the open form. |
 | `task-editor.js` | Library | Title, details, assignment and the fields to save after an edit or reviewed conflict. |
 | `tasks-store.js` | Library | Session-stored task drafts and exact uncertain writes, keyed by identity. |
-| `tasks.js` | Library | Coordinates task navigation, list filters, refreshes and signed-in state. |
+| `tasks.js` | Library | Task navigation, grouping and refreshes. The panel owns visibility and the store owns identity. A null list means the first page has yet to load. |
 | `wake-dialog.js` | Library | Settings dialog for configuring and testing agent wake notifications. |
 | `wake-status.js` | Library | Wake and subscription status summaries for Settings and the wake dialog. |
 | `working-agents.js` | Library | Pure helpers for agents working: entries moved onto the page's clock, expiry, the "Muse and Grok Bot are working" sentence and the picked-up count. |
