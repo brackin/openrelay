@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture as fixture } from '../helpers/native-browser.mjs';
+import { nativeBrowserFixture as fixture, waitForAppIdle } from '../helpers/native-browser.mjs';
 
 const reply = (route, status, body) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -12,6 +12,39 @@ async function contact(f) {
   const invitation = await f.api('/invites', f.owner.access_key, {});
   return f.api('/invites/redeem', null, { code: invitation.invite.code, name: 'Contact fixture' });
 }
+
+test('a directory refresh started before a profile save cannot restore the old account name', async (t) => {
+  const f = await fixture(t);
+  const { page } = f;
+  await f.start();
+  await page.goto(f.base + '/agents.html#access');
+  await waitForAppIdle(page);
+  const snapshot = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  await page.route(
+    '**/api/v1/principals',
+    async (route) => {
+      const response = await route.fetch();
+      snapshot.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await snapshot.promise;
+  try {
+    await page.click('#edit-account');
+    await page.fill('#field-name', 'New name');
+    await page.click('#modal-submit');
+    await page.locator('#account-name').filter({ hasText: 'New name' }).waitFor({ timeout: 4000 });
+  } finally {
+    release.resolve();
+  }
+  await waitForAppIdle(page);
+  assert.equal(await page.innerText('#account-name'), 'New name');
+  assert.equal(await page.innerText('#settings-name'), 'New name');
+});
 
 test('contact messaging reports failures, suppresses duplicate attempts and can retry successfully', async (t) => {
   const f = await fixture(t),

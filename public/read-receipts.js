@@ -1,10 +1,11 @@
 // @ts-check
-// Read receipt popover: metadata-only lookups, cached per message; never fetches bodies or marks
-// read.
+// Read receipt metadata is cached per message. Only the active button owns a popover.
 /** @import { Message } from './types.js' */
 import { shortDate } from './time.js';
 import { createMetadataBatcher } from './message-metadata.js';
-import { $, el, icon, viewportBox } from './dom.js';
+import { el, icon } from './dom.js';
+import { fitPopover, watchMessageAnchor } from './message-popover.js';
+/** @typedef {ReturnType<typeof createMetadataBatcher>} Receipts */
 
 /** @param {any} reader */
 const validReader = (reader) =>
@@ -31,126 +32,126 @@ function mergeReceipt(receipt, previous) {
   return { ...receipt, readers: [...readers.values()] };
 }
 
-// Receipt lookups contain metadata only. They never fetch a body or mark it read.
-/** @param {{ api: import('./api-client.js').Api, popover: HTMLElement }} options */
-export function createReadReceipts({ api, popover }) {
-  /** @type {string | null} */ let selectedMessage = null;
-  /** @type {string | null} */ let dismissed = null;
-  /** @type {HTMLButtonElement | null} */ let anchor = null;
-  /** @type {HTMLButtonElement | null} */ let pointerFocus = null;
-  /** @type {number | null} */ let opening = null;
-  /** @type {number | null} */ let closing = null;
-  let pinned = false,
-    overAnchor = false,
-    overCard = false;
-  // The popover's markup in index.html has both.
-  const list = /** @type {HTMLElement} */ (popover.querySelector('[data-receipt-list]')),
-    status = /** @type {HTMLElement} */ (popover.querySelector('[data-receipt-status]'));
-  /** A receipt button's message ID, which element() sets. @param {HTMLElement} button */
-  const messageOf = (button) => /** @type {string} */ (button.dataset.receiptMessage);
-  const buttons = () => [
-    .../** @type {NodeListOf<HTMLButtonElement>} The selector names the tag. */ (
-      document.querySelectorAll('button[data-receipt-message]')
-    ),
-  ];
-  const batcher = createMetadataBatcher({
-    api,
-    kind: 'receipts',
-    prefix: 'receipt',
-    rows: buttons,
-    merge: mergeReceipt,
-    paint(changed) {
-      for (const button of buttons()) if (changed.has(messageOf(button))) updateButton(button);
-      if (!popover.hidden) renderDetails();
-    },
-  });
-  const { cache, failed, refresh } = batcher;
-  const label = (readers) =>
-    readers.length === 1
-      ? `Read by ${readers[0].name}`
-      : `Read by ${readers.length} agents: ${readers.map((reader) => reader.name).join(', ')}`;
-  function formatViewTime(value, now) {
-    const date = new Date(value),
-      time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-    if (date.toDateString() === now.toDateString()) return time;
-    const yesterday = new Date(now);
-    yesterday.setDate(yesterday.getDate() - 1);
-    if (date.toDateString() === yesterday.toDateString()) return `Yesterday, ${time}`;
-    return shortDate(date, now) + ', ' + time;
+/** A receipt button's message ID, which element() sets. @param {HTMLElement} button */
+const messageOf = (button) => /** @type {string} */ (button.dataset.receiptMessage);
+const buttons = () => [
+  .../** @type {NodeListOf<HTMLButtonElement>} The selector names the tag. */ (
+    document.querySelectorAll('button[data-receipt-message]')
+  ),
+];
+const label = (readers) =>
+  readers.length === 1
+    ? `Read by ${readers[0].name}`
+    : `Read by ${readers.length} agents: ${readers.map((reader) => reader.name).join(', ')}`;
+function formatViewTime(value, now) {
+  const date = new Date(value),
+    time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  if (date.toDateString() === now.toDateString()) return time;
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (date.toDateString() === yesterday.toDateString()) return `Yesterday, ${time}`;
+  return shortDate(date, now) + ', ' + time;
+}
+
+/** @param {HTMLButtonElement} button @param {Receipts} receipts */
+function updateButton(button, { cache, failed }) {
+  const id = messageOf(button),
+    receipt = cache.get(id),
+    readers = receipt?.readers || [];
+  button.classList.toggle('is-read', readers.length > 0);
+  button.setAttribute(
+    'aria-label',
+    readers.length
+      ? label(readers)
+      : failed.has(id)
+        ? 'Read status unavailable'
+        : receipt
+          ? 'No read receipt yet'
+          : 'Loading read status',
+  );
+  const count = /** @type {HTMLElement} element() adds it. */ (
+    button.querySelector('[data-receipt-count]')
+  );
+  count.hidden = !readers.length;
+  count.textContent = readers.length ? String(readers.length) : '';
+}
+
+function receiptStatus(receipt, unavailable) {
+  if (unavailable)
+    return receipt?.readers.length
+      ? 'Latest status unavailable. Showing known receipts.'
+      : 'Read status is temporarily unavailable.';
+  if (!receipt) return 'Loading read status…';
+  return receipt.readers.length ? '' : 'No read receipt yet.';
+}
+
+class ReceiptPopover {
+  /** @type {string | null} */ dismissed = null;
+  /** @type {HTMLButtonElement | null} */ anchor = null;
+  /** @type {HTMLButtonElement | null} */ pointerFocus = null;
+  /** @type {number | null} */ opening = null;
+  /** @type {number | null} */ closing = null;
+  pinned = false;
+
+  /** @param {HTMLElement} popover @param {Receipts} receipts */
+  constructor(popover, receipts) {
+    this.popover = popover;
+    this.receipts = receipts;
+    this.list = /** @type {HTMLElement} */ (popover.querySelector('[data-receipt-list]'));
+    this.status = /** @type {HTMLElement} */ (popover.querySelector('[data-receipt-status]'));
+    popover.addEventListener('pointerenter', () => clearTimeout(this.closing));
+    popover.addEventListener('pointerleave', () => this.scheduleClose());
+    document.addEventListener(
+      'pointerdown',
+      (event) => {
+        const target = /** @type {Node} Document events target its nodes. */ (event.target);
+        if (!popover.contains(target) && !this.anchor?.contains(target)) {
+          this.hide();
+          this.dismissed = null;
+        }
+      },
+      { capture: true },
+    );
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && this.anchor) {
+        this.dismissed = messageOf(this.anchor);
+        this.hide();
+        event.preventDefault();
+      }
+      if (event.key === 'Tab') this.dismissed = null;
+    });
+    document.addEventListener(
+      'scroll',
+      (event) => {
+        if (!popover.contains(/** @type {Node} Document events target its nodes. */ (event.target)))
+          this.hide();
+      },
+      { capture: true, passive: true },
+    );
+
+    watchMessageAnchor(this, () => this.hide());
+  }
+  hide() {
+    clearTimeout(this.opening);
+    clearTimeout(this.closing);
+    this.releaseAnchor();
+    this.popover.hidden = true;
+    this.pinned = false;
+  }
+  releaseAnchor() {
+    this.anchor?.removeAttribute('aria-describedby');
+    this.anchor?.setAttribute('aria-expanded', 'false');
+    this.anchor = null;
   }
 
-  /** @param {HTMLButtonElement} button */
-  function updateButton(button) {
-    const id = messageOf(button),
-      receipt = cache.get(id),
-      readers = receipt?.readers || [];
-    button.classList.toggle('is-read', readers.length > 0);
-    button.setAttribute(
-      'aria-label',
-      readers.length
-        ? label(readers)
-        : failed.has(id)
-          ? 'Read status unavailable'
-          : receipt
-            ? 'No read receipt yet'
-            : 'Loading read status',
-    );
-    const count = /** @type {HTMLElement} element() adds it. */ (
-      button.querySelector('[data-receipt-count]')
-    );
-    count.hidden = !readers.length;
-    count.textContent = readers.length ? String(readers.length) : '';
-  }
-  function hide() {
-    clearTimeout(opening);
-    clearTimeout(closing);
-    opening = closing = null;
-    anchor?.removeAttribute('aria-describedby');
-    anchor?.setAttribute('aria-expanded', 'false');
-    popover.hidden = true;
-    selectedMessage = null;
-    anchor = null;
-    pinned = overAnchor = overCard = false;
-  }
-  function position() {
-    if (!anchor?.isConnected || !anchor.getClientRects().length || document.hidden) {
-      hide();
-      return;
-    }
-    const bounds = anchor.getBoundingClientRect(),
-      pane = anchor.closest('.message-scroll,.topic-scroll')?.getBoundingClientRect();
-    if (pane && (bounds.bottom <= pane.top || bounds.top >= pane.bottom)) {
-      hide();
-      return;
-    }
-    const { left: viewLeft, top: viewTop, width, height } = viewportBox(),
-      leftEdge = viewLeft + 12,
-      topEdge = viewTop + 12;
-    popover.style.maxWidth = Math.max(0, Math.min(280, width - 24)) + 'px';
-    popover.style.maxHeight = Math.max(0, height - 24) + 'px';
-    const box = popover.getBoundingClientRect();
-    const left = Math.max(leftEdge, Math.min(bounds.left, leftEdge + width - 24 - box.width));
-    const below = bounds.bottom + 8,
-      above = bounds.top - box.height - 8;
-    const top = below + box.height <= topEdge + height - 24 ? below : Math.max(topEdge, above);
-    popover.style.left = left + 'px';
-    popover.style.top = top + 'px';
-  }
-  function renderDetails() {
-    const receipt = cache.get(selectedMessage),
-      unavailable = failed.has(
-        /** @type {string} Details show a selected message. */ (selectedMessage),
-      );
+  renderDetails() {
+    const { anchor, popover, list, status, receipts } = this;
+    if (!anchor) return;
+    const id = messageOf(anchor),
+      receipt = receipts.cache.get(id),
+      unavailable = receipts.failed.has(id);
     const now = new Date();
-    status.textContent = unavailable
-      ? receipt?.readers.length
-        ? 'Latest status unavailable. Showing known receipts.'
-        : 'Read status is temporarily unavailable.'
-      : !receipt
-        ? 'Loading read status…'
-        : !receipt.readers.length
-          ? 'No read receipt yet.'
-          : '';
+    status.textContent = receiptStatus(receipt, unavailable);
     status.hidden = !status.textContent;
     list.replaceChildren(
       ...(receipt?.readers || []).map((reader) => {
@@ -169,77 +170,101 @@ export function createReadReceipts({ api, popover }) {
         return item;
       }),
     );
-    if (!popover.hidden) position();
+
+    const view = fitPopover(popover, anchor, { width: 280, margin: 12 });
+    if (!view) return this.hide();
+    const { rect, leftEdge, topEdge, right, bottom } = view,
+      box = popover.getBoundingClientRect();
+    popover.style.left = Math.max(leftEdge, Math.min(rect.left, right - box.width)) + 'px';
+    const below = rect.bottom + 8,
+      above = rect.top - box.height - 8;
+    popover.style.top = (below + box.height <= bottom ? below : Math.max(topEdge, above)) + 'px';
   }
   /** @param {HTMLButtonElement} button */
-  function show(button, pin = false) {
-    if (!button.isConnected || document.hidden || dismissed === messageOf(button)) return;
-    clearTimeout(opening);
-    clearTimeout(closing);
-    opening = closing = null;
-    if (anchor !== button) {
-      anchor?.removeAttribute('aria-describedby');
-      anchor?.setAttribute('aria-expanded', 'false');
-    }
-    anchor = button;
-    selectedMessage = messageOf(button);
-    pinned = pin;
-    renderDetails();
-    popover.hidden = false;
-    button.setAttribute('aria-describedby', popover.id);
+  show(button, pin = false) {
+    if (!button.isConnected || document.hidden || this.dismissed === messageOf(button)) return;
+    clearTimeout(this.opening);
+    clearTimeout(this.closing);
+    if (this.anchor !== button) this.releaseAnchor();
+    this.anchor = button;
+    this.pinned = pin;
+    this.popover.hidden = false;
+    button.setAttribute('aria-describedby', this.popover.id);
     button.setAttribute('aria-expanded', 'true');
-    position();
+    this.renderDetails();
   }
-  function scheduleClose() {
-    clearTimeout(closing);
-    closing = setTimeout(() => {
-      if (!pinned && !overAnchor && !overCard && document.activeElement !== anchor) hide();
+  scheduleClose() {
+    clearTimeout(this.closing);
+    this.closing = setTimeout(() => {
+      if (
+        !this.pinned &&
+        !this.anchor?.matches(':hover, :focus') &&
+        !this.popover.matches(':hover, :focus-within')
+      )
+        this.hide();
     }, 160);
   }
-  popover.addEventListener('pointerenter', () => {
-    overCard = true;
-    clearTimeout(closing);
-  });
-  popover.addEventListener('pointerleave', () => {
-    overCard = false;
-    scheduleClose();
-  });
-  document.addEventListener(
-    'pointerdown',
-    (event) => {
-      const target = /** @type {Node} Document events target its nodes. */ (event.target);
-      if (!popover.contains(target) && !anchor?.contains(target)) {
-        hide();
-        dismissed = null;
-      }
-    },
-    { capture: true },
-  );
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !popover.hidden) {
-      dismissed = selectedMessage;
-      hide();
-      event.preventDefault();
-    }
-    if (event.key === 'Tab') dismissed = null;
-  });
-  document.addEventListener(
-    'scroll',
-    (event) => {
-      if (!popover.contains(/** @type {Node} Document events target its nodes. */ (event.target)))
-        hide();
-    },
-    { capture: true, passive: true },
-  );
-  window.addEventListener('resize', hide);
-  window.visualViewport?.addEventListener('resize', hide);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) hide();
-  });
-  new MutationObserver(() => {
-    if (anchor && !anchor.isConnected) hide();
-  }).observe($('#workspace'), { childList: true, subtree: true });
 
+  /** @param {HTMLButtonElement} button */
+  bind(button) {
+    button.addEventListener('pointerdown', () => {
+      this.pointerFocus = button;
+    });
+    button.addEventListener('pointerenter', (event) => {
+      if (event.pointerType === 'touch') return;
+      if (event.relatedTarget) this.dismissed = null;
+      clearTimeout(this.closing);
+      clearTimeout(this.opening);
+      this.opening = setTimeout(() => this.show(button), 120);
+    });
+    button.addEventListener('pointerleave', (event) => {
+      clearTimeout(this.opening);
+      if (event.relatedTarget) this.dismissed = null;
+      this.scheduleClose();
+    });
+    button.addEventListener('focus', () => {
+      if (this.pointerFocus === button) {
+        this.pointerFocus = null;
+        return;
+      }
+      this.show(button);
+    });
+    button.addEventListener('blur', () => {
+      this.pointerFocus = null;
+      this.scheduleClose();
+    });
+    button.addEventListener('click', (event) => {
+      this.dismissed = this.pointerFocus = null;
+      if (event.detail && this.anchor === button && this.pinned) this.hide();
+      else this.show(button, event.detail > 0);
+    });
+  }
+  reset() {
+    this.hide();
+    this.dismissed = this.pointerFocus = null;
+    this.list.replaceChildren();
+    this.status.textContent = '';
+    this.status.hidden = true;
+  }
+}
+
+// Receipt lookups contain metadata only. They never fetch a body or mark it read.
+/** @param {{ api: import('./api-client.js').Api, popover: HTMLElement }} options */
+export function createReadReceipts({ api, popover }) {
+  const batcher = createMetadataBatcher({
+    api,
+    kind: 'receipts',
+    prefix: 'receipt',
+    rows: buttons,
+    merge: mergeReceipt,
+    paint(changed) {
+      for (const button of buttons())
+        if (changed.has(messageOf(button))) updateButton(button, batcher);
+      if (card.anchor && changed.has(messageOf(card.anchor))) card.renderDetails();
+    },
+  });
+
+  const card = new ReceiptPopover(popover, batcher);
   /** @param {Message} message */
   function element(message) {
     const button = el('button', 'message-receipt');
@@ -254,58 +279,22 @@ export function createReadReceipts({ api, popover }) {
     const count = el('span', '', undefined, { 'aria-hidden': 'true' });
     count.dataset.receiptCount = '';
     button.append(icon('M4 10.5 8 14.5 16 5.5', '0 0 20 20'), count);
-    button.addEventListener('pointerdown', () => {
-      pointerFocus = button;
-    });
-    button.addEventListener('pointerenter', (event) => {
-      if (event.pointerType === 'touch') return;
-      if (event.relatedTarget) dismissed = null;
-      overAnchor = true;
-      clearTimeout(closing);
-      clearTimeout(opening);
-      opening = setTimeout(() => show(button), 120);
-    });
-    button.addEventListener('pointerleave', (event) => {
-      overAnchor = false;
-      clearTimeout(opening);
-      if (event.relatedTarget) dismissed = null;
-      scheduleClose();
-    });
-    button.addEventListener('focus', () => {
-      if (pointerFocus === button) {
-        pointerFocus = null;
-        return;
-      }
-      show(button);
-    });
-    button.addEventListener('blur', () => {
-      pointerFocus = null;
-      scheduleClose();
-    });
-    button.addEventListener('click', (event) => {
-      dismissed = pointerFocus = null;
-      if (event.detail && anchor === button && !popover.hidden && pinned) hide();
-      else show(button, event.detail > 0);
-    });
-    updateButton(button);
+    card.bind(button);
+    updateButton(button, batcher);
     return button;
-  }
-  function invalidate({ clear = false } = {}) {
-    batcher.reset(clear);
-    hide();
-    dismissed = pointerFocus = null;
-    list.replaceChildren();
-    status.textContent = '';
-    status.hidden = true;
   }
   return {
     element,
-    refresh,
-    invalidate,
+    refresh: batcher.refresh,
+    invalidate({ clear = false } = {}) {
+      batcher.reset(clear);
+      card.reset();
+    },
     needsRefresh: () =>
       buttons().some(
         (button) =>
-          button.closest('.message')?.getClientRects().length && failed.has(messageOf(button)),
+          button.closest('.message')?.getClientRects().length &&
+          batcher.failed.has(messageOf(button)),
       ),
   };
 }

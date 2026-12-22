@@ -102,7 +102,7 @@ export const SHARED_CHANNELS = [
  *   receipts: ReturnType<typeof import('./read-receipts.js').createReadReceipts>,
  *   unread: ReturnType<typeof import('./human-unread.js').createHumanUnread>,
  *   motion: ReturnType<typeof import('./chat-motion.js').createChatMotion>,
- *   reactions: ReturnType<typeof import('./message-reactions.js').createMessageReactions>,
+ *   reactions: import('./message-reactions.js').MessageReactions,
  *   badge: ReturnType<typeof import('./inbox-badge.js').createInboxBadge>,
  *   inbox: ReturnType<typeof import('./inbox.js').createInbox>,
  *   tasks: ReturnType<typeof import('./tasks.js').createTasks>,

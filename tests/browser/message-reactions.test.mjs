@@ -719,3 +719,27 @@ test('toggling one reaction leaves unrelated reaction controls untouched', async
   await count(page, target, '👍', 1);
   assert.equal(await changes.evaluate((records) => records.length), 0);
 });
+
+test('switching the open picker targets only the new message and returns focus to its button', async (t) => {
+  const f = await fixture(t),
+    { page, muse, team } = f;
+  const send = (content) => f.send(muse.token.token, content, { thread_id: team.id });
+  const first = await send('First message'),
+    second = await send('Second message');
+  await f.start();
+  await ready(page, first);
+  await ready(page, second);
+  const add = (message) => row(page, message).locator('.reaction-tools [data-reaction-add]');
+  await row(page, first).locator('..').hover();
+  await add(first).click();
+  await page.locator('.emoji-search').fill('woman technologist');
+  // Activate the second button without a pointerdown that dismisses the first picker.
+  await add(second).evaluate((button) => button.click());
+  assert.equal(await add(first).getAttribute('aria-expanded'), 'false');
+  assert.equal(await add(second).getAttribute('aria-expanded'), 'true');
+  assert.equal(await page.locator('.emoji-search').inputValue(), '');
+  await page.locator('.emoji-choice[data-emoji="🎉"]').click();
+  await count(page, second, '🎉', 1);
+  assert.equal(await row(page, first).locator('[data-reaction-emoji]').count(), 0);
+  assert.equal(await add(second).evaluate((button) => document.activeElement === button), true);
+});

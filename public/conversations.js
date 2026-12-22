@@ -13,7 +13,7 @@ import { createReadReceipts } from './read-receipts.js';
 import { createHumanUnread } from './human-unread.js';
 import { createDirectDraftRecovery } from './direct-drafts.js';
 import { getChatMotion } from './chat-motion.js';
-import { createMessageReactions } from './message-reactions.js';
+import { MessageReactions } from './message-reactions.js';
 import { createInbox } from './inbox.js';
 import { createInboxBadge } from './inbox-badge.js';
 import { createTasks } from './tasks.js';
@@ -80,7 +80,7 @@ const unread = createHumanUnread({
   refreshInbox: () => inbox.refresh(),
 });
 const motion = getChatMotion();
-const reactions = createMessageReactions({
+const reactions = new MessageReactions({
   api,
   avatar: (name, id) => avatar(state, name, id),
   onLayout: () => unread.refresh(),

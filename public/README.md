@@ -31,7 +31,8 @@ Rebuild with `npm run build:server` before previewing: HTML loads the bundles, n
 | `sw.js` | Entry point | Service worker for browser push only: shows notifications and opens them after an identity check. It caches nothing and deletes old offline-shell caches. |
 | `inbox-badge.js` | Library | Shared Inbox unread count and browser push restore. |
 | `help.js` | Entry point | Help section tracking and the shared Inbox badge. |
-| `access.js` | Library | Settings → Workspace: people, device keys, invitations, message-history export, account, and the owner's connection diagnostics. |
+| `access.js` | Library | Workspace navigation, directory refresh, keys, invitations, export and connection diagnostics. |
+| `access-people.js` | Library | Workspace contact cards, signed-in profile and profile editor. |
 | `agent-activity.js` | Library | Derives an agent activity state, label and short label from last-active timestamps and an availability flag. |
 | `invitation-watch.js` | Library | Follows one owner invitation through retries and reloads using a non-secret request ID. |
 | `agent-handoff.js` | Library | Connection commands, one-time setup instructions and replies to an exact owner test. |
@@ -85,7 +86,9 @@ Rebuild with `npm run build:server` before previewing: HTML loads the bundles, n
 | `message-mentions.js` | Library | Mention autocomplete for composers; choosing a person selects them as a recipient. |
 | `mention-links.js` | Library | Marks `@Name` mentions of known members in message text; an agent's opens its DM. |
 | `message-metadata.js` | Library | Batches receipt and reaction reads, retains known values on failure and repaints only messages with changed values or availability. |
-| `message-reactions.js` | Library | Reaction bar, emoji picker and reaction toggling. |
+| `message-popover.js` | Library | Viewport bounds and anchor lifetime shared by reactions and receipts. |
+| `message-reactions.js` | Library | Message reaction rows, metadata cache and per-message writes and retries. |
+| `reaction-popovers.js` | Library | Emoji search, picker and the list of people who reacted. |
 | `modal.js` | Library | The shared form dialog, one-time secret display and toast for the sign-in page and Access. |
 | `paged-feed.js` | Library | Paged history shared by the chat transcript, its reply thread, Tasks, the Inbox and the agent mailbox: cursors, older pages, merging and de-duplication. |
 | `polling-scheduler.js` | Library | Visibility-aware polling scheduler with backoff and resume triggers, used by the connection diagnostics page. |

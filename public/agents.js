@@ -17,7 +17,7 @@ import { badge, resetPreferences } from './settings-preferences.js';
 import { AgentConnection } from './agent-connection.js';
 import { AgentDetails } from './agent-details.js';
 /** @typedef {import('./settings-session.js').Agent} Agent */
-import { createAccess } from './access.js';
+import * as access from './access.js';
 import { forgetIdentityDrafts } from './draft-store.js';
 import { createSharedInstructions } from './shared-instructions.js';
 import { createWakeDialog } from './wake-dialog.js';
@@ -42,13 +42,10 @@ const wakeDialog = createWakeDialog({
   onChange: () => refresh({ force: true }),
   formatDate: dateText,
 });
-const access = createAccess({
-  api,
-  onSignOut: () => {
-    const id = state.me?.id;
-    showSignedOut();
-    forgetIdentityDrafts(id);
-  },
+access.init(() => {
+  const id = state.me?.id;
+  showSignedOut();
+  forgetIdentityDrafts(id);
 });
 
 const reload = () => refresh({ force: true });
@@ -83,9 +80,9 @@ const details = new AgentDetails({
 function showSignedOut(message = '') {
   shared.reset();
   resetPreferences();
-  access.setIdentity(null);
   state.epoch++;
   state.me = null;
+  access.reset();
   state.agents = [];
   state.statusLoaded = false;
   details.reset();
@@ -320,7 +317,7 @@ async function boot() {
       connection.invitations.start(principal.id);
     }
     badge.setIdentity(principal);
-    access.setIdentity(principal);
+    access.reset();
     void badge.refresh();
     $('#browser-push').hidden = principal.kind === 'agent';
     state.epoch++;

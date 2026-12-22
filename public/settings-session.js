@@ -7,7 +7,7 @@ import { $ } from './dom.js';
 import { agentWake, agentWakeSummary } from './wake-status.js';
 import { ago } from './time.js';
 /**
- * @typedef {{ id: string, name: string, kind: 'owner' | 'human' | 'agent' }} Principal
+ * @typedef {import('./types.js').Person & { active: number, description?: string }} Principal
  * @typedef {{ id: string, name: string, active: number, avatar?: string | null,
  *   connection_state: 'connected' | 'invited' | 'disabled' | 'not_connected',
  *   pending_count?: number, last_checked_at?: string | null, last_sent_at?: string | null,
