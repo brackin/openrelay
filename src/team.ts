@@ -23,7 +23,7 @@ import {
 import { both, many, maybe, shape, text, num } from './db';
 import { withClosedAt } from './closed-topics';
 import { withOwnerQuestions } from './owner-questions';
-import { CompactThread, Thread, TopicPage, TopicStatus } from './api-schemas';
+import { id, CompactThread, Thread, TopicPage, TopicStatus } from './api-schemas';
 
 // Call after access checks and pagination. One bounded metadata query supplies
 // avatar stacks without fetching reply bodies or recording additional reads.
@@ -142,7 +142,7 @@ export const listChannels = operation({
     errors: z
       .array(
         z.object({
-          thread_id: z.string().min(1).max(80),
+          thread_id: id,
           code: z.string().min(1),
           message: z.string().min(1),
           status: z.literal(409),

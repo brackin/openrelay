@@ -119,26 +119,27 @@ test('a credential that depends on the revoked key is not a recovery replacement
   f.db
     .prepare('UPDATE tokens SET parent_id=? WHERE id=?')
     .run(f.ownerToken.id, child.data.token.id);
-  assert.equal(
-    (await f.call('/tokens/' + f.ownerToken.id, { method: 'DELETE', key: f.owner.access_key }))
-      .status,
-    409,
-  );
-  const revokedParent = await f.call('/tokens', {
+  const revokeOwner = () =>
+    f.call('/tokens/' + f.ownerToken.id, { method: 'DELETE', key: f.owner.access_key });
+  assert.equal((await revokeOwner()).status, 409);
+  const parent = await f.call('/tokens', {
     method: 'POST',
     key: f.owner.access_key,
-    body: { label: 'Revoked parent' },
+    body: { label: 'Parent fixture' },
   });
   f.db
-    .prepare('UPDATE tokens SET revoked_at=? WHERE id=?')
-    .run('2000-01-01T00:00:00.000Z', revokedParent.data.token.id);
-  f.db
     .prepare('UPDATE tokens SET parent_id=? WHERE id=?')
-    .run(revokedParent.data.token.id, child.data.token.id);
-  assert.equal(
-    (await f.call('/tokens/' + f.ownerToken.id, { method: 'DELETE', key: f.owner.access_key }))
-      .status,
-    409,
-  );
+    .run(parent.data.token.id, child.data.token.id);
+  const past = '2000-01-01T00:00:00.000Z';
+  for (const [revoked, expires] of [
+    [past, null],
+    [null, past],
+  ]) {
+    f.db
+      .prepare('UPDATE tokens SET revoked_at=?,expires_at=? WHERE id=?')
+      .run(revoked, expires, parent.data.token.id);
+    assert.equal((await f.call('/me', { key: child.data.token.token })).status, 401);
+    assert.equal((await revokeOwner()).status, 409);
+  }
   assert.equal((await f.call('/me', { key: f.owner.access_key })).status, 200);
 });

@@ -19,17 +19,17 @@ import {
   identifier,
   limit,
   operation,
-  pageQuery,
+  historyQuery,
   refuse,
   reply,
   pathId,
   toolCompact,
   toolCursor,
-  toolPage,
+  historyPage,
   type Operation,
 } from './operations';
 import { both, exists, many, one, run, shape, text, num, maybe } from './db';
-import { TopicBranch, TopicCatchUp } from './api-schemas';
+import { id, TopicBranch, TopicCatchUp } from './api-schemas';
 import { ownerQuestionField } from './owner-questions';
 
 /** A message's edited_at, as reads carry it: only once the sender edited it. */
@@ -221,13 +221,11 @@ const readTopic = operation({
       'Keep order unchanged with next_cursor. All members can read targeted replies. Records retrieval without changing topic markers or delivery ACKs.',
     args: {
       topic_root_id: identifier,
-      order: z.enum(['asc', 'desc']).default('asc'),
-      ...toolPage,
-      ...toolCompact,
+      ...historyPage('asc'),
     },
     request: (args) => ({
       params: { id: args.topic_root_id },
-      query: { ...pageQuery(args), order: args.order, compact: flagValue(args.compact) },
+      query: historyQuery(args),
     }),
   },
   query: z.object({ compact, ...topicPaging }),
@@ -306,7 +304,7 @@ const followTopic = operation({
     'Retained group-topic preference; accessible direct-conversation roots return 400 invalid_thread_kind, while missing/private roots return 404. ' +
     'Updates only the caller’s context preference. Following does not select notification or inbox recipients. Messages use explicit recipients, Everyone, or the replied-to author. ' +
     'Reading permission and older deliveries are unchanged.',
-  responses: z.object({ topic_root_id: z.string().min(1).max(80), following: z.boolean() }),
+  responses: z.object({ topic_root_id: id, following: z.boolean() }),
   run({ env, p }, { params, body: { following } }) {
     const root = rootAccess(env, params.id, p);
     if (conversationAccess(env, root.thread_id, p).kind === 'direct')
@@ -351,7 +349,7 @@ const markTopicRead = operation({
     'through_seq must be 0 or the sequence of this root or one of its replies. The marker is monotonic. ' +
     'This does not create an agent read receipt, clear human browser unread state, ACK any inbox message or adopt a policy.',
   responses: z.object({
-    topic_root_id: z.string().min(1).max(80),
+    topic_root_id: id,
     read_seq: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
   }),
   run({ env, p }, { params, body: { through_seq: through } }) {

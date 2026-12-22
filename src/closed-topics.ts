@@ -6,6 +6,7 @@ import type { Env } from './types';
 import { fail } from './security';
 import { exists, one, run, shape, text, tx } from './db';
 import { operation, refuse, reply, pathId, type Operation } from './operations';
+import { id, nullableDate } from './api-schemas';
 import { rootAccess } from './topics';
 import { resolveOwnerQuestion } from './owner-questions';
 
@@ -66,9 +67,9 @@ const closeTopic = operation({
     'every agent delivery of its root and replies still waiting to be handled, so no agent is woken to continue it. ' +
     'Reopening allows replies again; deliveries settled by closing stay settled. Missing and non-root IDs return 404.',
   responses: z.object({
-    topic_root_id: z.string().min(1).max(80),
+    topic_root_id: id,
     closed: z.boolean(),
-    closed_at: z.string().nullable().meta({ format: 'date-time' }),
+    closed_at: nullableDate,
   }),
   run({ env, p }, { params, body: { closed } }) {
     const root = rootAccess(env, params.id, p);

@@ -17,14 +17,12 @@ import { record } from './db';
 import { operations } from './registry';
 import {
   signedIn,
-  flagValue,
   identifier,
   mcpTool,
-  pageQuery,
+  historyQuery,
   publicOperation,
   reply,
-  toolCompact,
-  toolPage,
+  historyPage,
   type SignedIn,
   type ToolCall,
 } from './operations';
@@ -94,12 +92,10 @@ const listTopics = mcpTool({
     'Keep order unchanged with next_cursor. Read one branch with read_topic. Returned roots record retrieval.',
   args: {
     thread_id: identifier.optional(),
-    order: z.enum(['asc', 'desc']).default('desc'),
-    ...toolPage,
-    ...toolCompact,
+    ...historyPage('desc'),
   },
   run: async (caller, args): Promise<unknown> => {
-    const query = { ...pageQuery(args, 10), order: args.order, compact: flagValue(args.compact) };
+    const query = historyQuery(args, 10);
     if (args.thread_id !== undefined)
       return listConversationTopics.invoke(caller, { params: { id: args.thread_id }, query });
     // Without metadata_only, the Team read always carries its topic page.

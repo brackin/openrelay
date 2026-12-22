@@ -76,7 +76,7 @@ const setup = publicOperation({
     const setupSecret = parse(text('setup_secret', 512), body.setup_secret);
     if (!equalsSecret(setupSecret, env.SETUP_SECRET))
       fail(403, 'invalid_setup_secret', 'Incorrect setup secret.');
-    const ownerName = parse(text('name', 80), body.name),
+    const ownerName = parse(name, body.name),
       principalId = id('hum');
     const { token } = tx(env.DB, () => {
       if (exists(env.DB, "SELECT 1 FROM principals WHERE kind = 'owner'"))
@@ -203,7 +203,7 @@ const probe = operation({
     'Authenticated Agent-only idle check. Use attention_only=1 for automatic receiving. membership_cursor tracks the latest membership insertion for this principal. ' +
     'No message is acknowledged. Supported membership additions include joins to older threads; external SQL deletions require local cache invalidation.',
   responses: z.object({
-    agent: z.object({ id: z.string().min(1).max(80), name: z.string().min(1).max(80) }),
+    agent: Principal.pick({ id: true, name: true }),
     pending: z.boolean(),
     membership_cursor: z.string().min(1),
   }),

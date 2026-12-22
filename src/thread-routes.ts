@@ -33,22 +33,22 @@ import {
 import {
   clientRoute,
   compact,
-  flagValue,
   identifier,
   operation,
-  pageQuery,
+  historyQuery,
   parse,
   principalIds,
   refuse,
   reply,
   pathId,
   text,
-  toolCompact,
-  toolPage,
+  historyPage,
   type Operation,
 } from './operations';
 import { many, parseJsonColumn, run, tx, shape, text as column } from './db';
 import {
+  date,
+  id as idSchema,
   CompactThread,
   MessageReceipts,
   Principal as PrincipalSchema,
@@ -170,9 +170,7 @@ const readReceiving = operation({
     'Same access rules as thread history. ' +
     'There is no agent push stream, so connected is null for enabled Agents and false for disabled ones; Agents receive through periodic checks and wake services.',
   responses: z.object({
-    items: z.array(
-      z.object({ principal_id: z.string().min(1).max(80), connected: z.boolean().nullable() }),
-    ),
+    items: z.array(z.object({ principal_id: idSchema, connected: z.boolean().nullable() })),
   }),
   run({ env, p }, { params }) {
     threadAccess(env, params.id, p);
@@ -216,11 +214,11 @@ const readActivity = operation({
   responses: z.object({
     items: z.array(
       z.object({
-        message_id: z.string().min(1).max(80),
+        message_id: idSchema,
         seq: z.int(),
-        sender_id: z.string().min(1).max(80),
+        sender_id: idSchema,
         type: z.enum(['text', 'json', 'url', 'artifact']),
-        created_at: z.string().meta({ format: 'date-time' }),
+        created_at: date,
         recipients: z.array(Receipt),
       }),
     ),
@@ -318,13 +316,11 @@ const readThread = operation({
       'Keep order unchanged with next_cursor. Prefer read_topic for one channel discussion. Records retrieval only.',
     args: {
       thread_id: identifier,
-      order: z.enum(['asc', 'desc']).default('asc'),
-      ...toolPage,
-      ...toolCompact,
+      ...historyPage('asc'),
     },
     request: (args) => ({
       params: { id: args.thread_id },
-      query: { ...pageQuery(args), order: args.order, compact: flagValue(args.compact) },
+      query: historyQuery(args),
     }),
     present: (result, args) =>
       args.compact === true

@@ -2,11 +2,19 @@
 // manage their access keys.
 import { z } from 'zod/v4';
 import { isPrincipal, type Env } from './types';
-import { fail, hash, id, mintToken, owner, secret } from './security';
+import { fail, hash, id, mintToken, owner, secret, usableToken } from './security';
 import { avatarValue, newAgentAvatar, newAgentAvatarField } from './avatar';
 import { documented, operation, parse, reply, pathId, text, type Operation } from './operations';
 import { count, one, rows, run, tx, shape, text as column } from './db';
-import { Ok, Principal, PrincipalResponse, Token } from './api-schemas';
+import {
+  date,
+  nullableDate,
+  id as idSchema,
+  Ok,
+  Principal,
+  PrincipalResponse,
+  Token,
+} from './api-schemas';
 
 const now = () => new Date().toISOString();
 /** The principal with this id; 404 when there is none. */
@@ -138,14 +146,14 @@ const listTokens = operation({
   responses: z.object({
     items: z.array(
       z.object({
-        id: z.string().min(1).max(80),
-        principal_id: z.string().min(1).max(80),
-        principal_name: z.string().min(1).max(80),
+        id: idSchema,
+        principal_id: idSchema,
+        principal_name: Principal.shape.name,
         label: z.string().min(1).max(80),
         kind: z.literal('access'),
-        expires_at: z.string().nullable().meta({ format: 'date-time' }),
-        revoked_at: z.string().nullable().meta({ format: 'date-time' }),
-        created_at: z.string().meta({ format: 'date-time' }),
+        expires_at: nullableDate,
+        revoked_at: nullableDate,
+        created_at: date,
       }),
     ),
   }),
@@ -212,10 +220,8 @@ const revokeToken = operation({
       `UPDATE tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE (id = ? OR parent_id = ?)
       AND (? != ? OR EXISTS (SELECT 1 FROM tokens replacement
         WHERE replacement.principal_id = ? AND replacement.id <> ? AND replacement.kind = 'access'
-        AND replacement.revoked_at IS NULL AND (replacement.expires_at IS NULL OR replacement.expires_at > ?)
-        AND (replacement.parent_id IS NULL OR (replacement.parent_id <> ? AND EXISTS (
-          SELECT 1 FROM tokens parent WHERE parent.id = replacement.parent_id AND parent.revoked_at IS NULL
-          AND (parent.expires_at IS NULL OR parent.expires_at > ?))))))`,
+        AND (replacement.parent_id IS NULL OR replacement.parent_id <> ?)
+        AND ${usableToken('replacement', '?')}))`,
       stamp,
       token.id,
       token.id,
@@ -223,8 +229,8 @@ const revokeToken = operation({
       p.id,
       p.id,
       token.id,
-      stamp,
       token.id,
+      stamp,
       stamp,
     );
     if (!changed)
@@ -240,11 +246,11 @@ const listInvites = operation({
   responses: z.object({
     items: z.array(
       z.object({
-        id: z.string().min(1).max(80),
-        expires_at: z.string().meta({ format: 'date-time' }),
+        id: idSchema,
+        expires_at: date,
         claimed_by: z.string().nullable(),
-        revoked_at: z.string().nullable().meta({ format: 'date-time' }),
-        created_at: z.string().meta({ format: 'date-time' }),
+        revoked_at: nullableDate,
+        created_at: date,
       }),
     ),
   }),
@@ -265,10 +271,10 @@ const createInvite = operation({
     201: {
       schema: z.object({
         invite: z.object({
-          id: z.string().min(1).max(80),
+          id: idSchema,
           code: z.string().min(1).max(256),
           url: z.string().meta({ format: 'uri' }),
-          expires_at: z.string().meta({ format: 'date-time' }),
+          expires_at: date,
         }),
       }),
     },

@@ -326,46 +326,43 @@ const readMessageReactions = operation({
   run: ({ env, p }, { params }) =>
     reply(messageReactions(env, [reactionTarget(env, params.id, p)], p)[0]),
 });
-const addReaction = operation({
-  ...clientRoute('add_reaction'),
-  auth: 'signed-in',
-  params: pathId,
-  body: emojiBody,
-  mcp: {
-    name: 'add_reaction',
-    readOnly: false,
-    idempotent: true,
-    description:
-      'Add your emoji reaction to a message in a conversation you belong to. Supports Unicode emoji including skin tones, flags and joined emoji. ' +
-      'Repeating the same reaction is safe and does not increase its count. Does not send a message, acknowledge a delivery or wake anyone.',
-    args: { message_id: identifier, emoji: z.string().min(1).max(64) },
-    request: (args) => ({ params: { id: args.message_id }, body: { emoji: args.emoji } }),
-  },
-  summary: 'Add your emoji reaction idempotently',
-  description: quiet + access + writes,
-  responses: MessageReactionsSchema,
-  run: (c, { params, body }) => react(c, params.id, body.emoji),
-});
-const removeReaction = operation({
-  ...clientRoute('remove_reaction'),
-  auth: 'signed-in',
-  params: pathId,
-  body: emojiBody,
-  mcp: {
-    name: 'remove_reaction',
-    readOnly: false,
-    idempotent: true,
-    destructive: true,
-    description:
-      'Remove only your own matching emoji reaction. Safe to repeat, including when absent. Does not remove other people’s reactions or acknowledge a delivery.',
-    args: { message_id: identifier, emoji: z.string().min(1).max(64) },
-    request: (args) => ({ params: { id: args.message_id }, body: { emoji: args.emoji } }),
-  },
-  summary: 'Remove only your own emoji reaction idempotently',
-  description: quiet + access + writes,
-  responses: MessageReactionsSchema,
-  run: (c, { params, body }) => react(c, params.id, body.emoji),
-});
+
+function reactionWrite(
+  name: 'add_reaction' | 'remove_reaction',
+  summary: string,
+  description: string,
+) {
+  return operation({
+    ...clientRoute(name),
+    auth: 'signed-in',
+    params: pathId,
+    body: emojiBody,
+    mcp: {
+      name,
+      readOnly: false,
+      idempotent: true,
+      ...(name === 'remove_reaction' ? { destructive: true as const } : {}),
+      description,
+      args: { message_id: identifier, emoji: z.string().min(1).max(64) },
+      request: (args) => ({ params: { id: args.message_id }, body: { emoji: args.emoji } }),
+    },
+    summary,
+    description: quiet + access + writes,
+    responses: MessageReactionsSchema,
+    run: (c, { params, body }) => react(c, params.id, body.emoji),
+  });
+}
+const addReaction = reactionWrite(
+  'add_reaction',
+  'Add your emoji reaction idempotently',
+  'Add your emoji reaction to a message in a conversation you belong to. Supports Unicode emoji including skin tones, flags and joined emoji. ' +
+    'Repeating the same reaction is safe and does not increase its count. Does not send a message, acknowledge a delivery or wake anyone.',
+);
+const removeReaction = reactionWrite(
+  'remove_reaction',
+  'Remove only your own emoji reaction idempotently',
+  'Remove only your own matching emoji reaction. Safe to repeat, including when absent. Does not remove other people’s reactions or acknowledge a delivery.',
+);
 
 export const reactionOperations: Operation[] = [
   readUpdates,

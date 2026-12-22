@@ -147,8 +147,21 @@ export const toolCompact = {
 /** A boolean argument as a 0/1 query flag; omitted keeps the API default. */
 export const flagValue = (value: boolean | undefined) =>
   value === undefined ? undefined : value ? '1' : '0';
+type PageArgs = { after?: string | undefined; limit?: number | undefined };
 /** A page as MCP reads it: from the start, `size` (20 unless the tool says) at a time unless asked. */
-export const pageQuery = (
-  args: { after?: string | undefined; limit?: number | undefined },
-  size = 20,
-) => ({ after: args.after ?? '0', limit: String(args.limit ?? size) });
+export const pageQuery = (args: PageArgs, size = 20) => ({
+  after: args.after ?? '0',
+  limit: String(args.limit ?? size),
+});
+
+/** Thread and topic histories page forward by default. Listing topics starts with the newest. */
+export const historyPage = (order: 'asc' | 'desc') => ({
+  order: z.enum(['asc', 'desc']).default(order),
+  ...toolPage,
+  ...toolCompact,
+});
+export const historyQuery = (args: PageArgs & { order: string; compact: boolean }, size = 20) => ({
+  ...pageQuery(args, size),
+  order: args.order,
+  compact: flagValue(args.compact),
+});

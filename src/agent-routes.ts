@@ -6,7 +6,7 @@ import { receivingStatus, agentPresence } from './receiving';
 import { agentMailbox } from './mailbox';
 import { withPageMetadata } from './message-metadata';
 import { cursor, limit, operation, refuse, reply, pathId, type Operation } from './operations';
-import { editedAt, ErrorBody, ReactionSummary } from './api-schemas';
+import { date, decimal, ErrorBody, id, Message, nullableDate, nullableId } from './api-schemas';
 import {
   AgentNotification,
   EventWakeStatus,
@@ -27,20 +27,16 @@ const presence = operation({
   responses: z.object({
     items: z.array(
       z.object({
-        id: z.string().min(1).max(80),
+        id,
         active: z.literal([0, 1]),
-        last_checked_at: z.string().nullable().meta({ format: 'date-time' }),
-        last_active_at: z
-          .string()
-          .nullable()
-          .describe(
-            'Latest send, reaction change or handled-message ACK. Inbox checks and body retrieval alone do not advance it. This is observed Relay activity, not model-running telemetry.',
-          )
-          .meta({ format: 'date-time' }),
+        last_checked_at: nullableDate,
+        last_active_at: nullableDate.describe(
+          'Latest send, reaction change or handled-message ACK. Inbox checks and body retrieval alone do not advance it. This is observed Relay activity, not model-running telemetry.',
+        ),
         notification: AgentNotification,
       }),
     ),
-    observed_at: z.string().meta({ format: 'date-time' }),
+    observed_at: date,
   }),
   run({ env, p }) {
     if (p.kind === 'agent') fail(403, 'human_required', 'Use a signed-in workspace viewer.');
@@ -59,8 +55,8 @@ const receiving = operation({
   responses: z.object({
     items: z.array(
       z.object({
-        id: z.string().min(1).max(80),
-        name: z.string().min(1).max(80),
+        id,
+        name: id,
         active: z.literal([0, 1]),
         avatar: z.string().nullable(),
         connection_state: z
@@ -68,18 +64,18 @@ const receiving = operation({
           .describe(
             'Connected means an active identity has a usable access key; it does not prove the app is awake or processing mail.',
           ),
-        last_checked_at: z.string().nullable().meta({ format: 'date-time' }),
-        last_sent_at: z.string().nullable().meta({ format: 'date-time' }),
-        last_ack_at: z.string().nullable().meta({ format: 'date-time' }),
+        last_checked_at: nullableDate,
+        last_sent_at: nullableDate,
+        last_ack_at: nullableDate,
         pending_count: z.int().min(0),
         oldest_pending: z.union([
           z.null(),
           z.object({
-            id: z.string().min(1).max(80),
+            id,
             seq: z.int(),
-            thread_id: z.string().min(1).max(80),
-            topic_root_id: z.string().max(80).nullable(),
-            created_at: z.string().meta({ format: 'date-time' }),
+            thread_id: id,
+            topic_root_id: nullableId,
+            created_at: date,
           }),
         ]),
         notification: AgentNotification,
@@ -100,7 +96,7 @@ const receiving = operation({
           .optional(),
       }),
     ),
-    observed_at: z.string().meta({ format: 'date-time' }),
+    observed_at: date,
     check_resolution_seconds: z.literal(30),
   }),
   run: async ({ env }) => reply(await receivingStatus(env)),
@@ -140,42 +136,27 @@ const mailbox = operation({
     'Pages are bounded to 256 KiB of items, with at least one item for progress. No credentials or receiver metadata.',
   responses: z.object({
     agent: z.object({
-      id: z.string().min(1).max(80),
-      name: z.string().min(1).max(80),
+      id,
+      name: id,
       avatar: z.string().nullable(),
       active: z.literal([0, 1]),
     }),
     totals: z.object({ total: z.int().min(0), pending: z.int().min(0), acked: z.int().min(0) }),
     items: z.array(
+      // The mailbox always includes the sender's name and delivery status.
       z.object({
-        id: z.string().min(1).max(80),
-        seq: z.int().min(1),
-        thread_id: z.string().min(1).max(80),
-        sender_id: z.string().min(1).max(80),
-        sender_name: z.string().min(1).max(80),
-        type: z.enum(['text', 'json', 'url', 'artifact']),
-        content: z.unknown(),
-        reply_to: z.string().min(1).max(80).optional(),
-        topic_root_id: z.string().min(1).max(80).optional(),
+        ...Message.shape,
+        sender_name: id,
         notify: z.literal('all').optional(),
         inherited: z.literal(true).optional(),
         requires_recipients: z.literal(true).optional(),
-        mentions: z
-          .array(z.string().min(1).max(80))
-          .min(0)
-          .max(32)
-          .meta({ uniqueItems: true })
-          .optional(),
-        created_at: z.string().meta({ format: 'date-time' }),
-        edited_at: editedAt,
-        acked_at: z.string().nullable().meta({ format: 'date-time' }),
-        reactions: z.array(ReactionSummary).optional(),
+        acked_at: nullableDate,
         sender_avatar: z.string().nullable(),
         thread_title: z.string().min(0).max(120),
         thread_kind: z.enum(['direct', 'group']),
       }),
     ),
-    next_cursor: z.string().regex(/^\d+$/),
+    next_cursor: decimal,
     has_more: z.boolean(),
   }),
   run({ env, p }, { params, query }) {

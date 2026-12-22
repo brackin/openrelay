@@ -73,6 +73,7 @@ export function authenticate(request: Request, env: Env): Identity {
   const token =
     auth === '' ? (browserSessionToken(request) ?? '') : (/^Bearer (\S+)$/.exec(auth)?.[1] ?? '');
   if (token === '') fail(401, 'unauthorized', 'Sign in or provide a Bearer access key.');
+  const now = new Date().toISOString();
   const row = one(
     env.DB,
     both(isPrincipal, shape({ token_id: text, token_kind: literal('access', 'session') })),
@@ -80,8 +81,8 @@ export function authenticate(request: Request, env: Env): Identity {
     JOIN principals p ON p.id = t.principal_id
     WHERE t.hash = ? AND p.active = 1 AND ${usableToken('t', '?')}`,
     hash(token),
-    new Date().toISOString(),
-    new Date().toISOString(),
+    now,
+    now,
   );
   if (!row) fail(401, 'unauthorized', 'Access key is invalid, expired, or revoked.');
   if (auth === '' && !['GET', 'HEAD', 'OPTIONS'].includes(request.method)) checkOrigin(request);

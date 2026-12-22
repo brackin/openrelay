@@ -12,7 +12,7 @@ import {
   reply,
   type Operation,
 } from './operations';
-import { date } from './api-schemas';
+import { date, nullableId } from './api-schemas';
 import { BrowserWorkingThread } from './status-schemas';
 import { fail } from './security';
 
@@ -193,7 +193,7 @@ const setWorkingStatus = operation({
     'It sends no message, wakes no one and acknowledges nothing.',
   responses: z.object({
     text: z.string().max(80),
-    thread_id: z.string().max(80).nullable(),
+    thread_id: nullableId,
     updated_at: date,
   }),
   run({ env, p }, { body }) {

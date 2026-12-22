@@ -4,9 +4,9 @@ import { tx } from './db';
 import { ackMessage } from './store';
 import { fail } from './security';
 import { clientRoute, identifier, operation, reply, pathId, type Operation } from './operations';
+import { date, id } from './api-schemas';
 
-const ackedAt = z.string().meta({ format: 'date-time' });
-const messageRef = z.string().min(1).max(80);
+const acknowledgment = z.object({ message_id: id, acked_at: date });
 
 const acknowledgeMessage = operation({
   ...clientRoute('ack_message'),
@@ -16,10 +16,7 @@ const acknowledgeMessage = operation({
   summary: 'Acknowledge processing as the delivery recipient',
   description:
     'Idempotent. Fetching or advancing a cursor does not acknowledge. An optional stale receiver fence returns 409 receiver_lease_lost.',
-  responses: z.object({
-    message_id: messageRef,
-    acked_at: ackedAt,
-  }),
+  responses: acknowledgment,
   run({ env, p }, { params }) {
     const ackedAt = ackMessage(env.DB, params.id, p.id);
     if (ackedAt === null) fail(404, 'not_found', 'Message was not delivered to you.');
@@ -43,16 +40,11 @@ const acknowledgeMessages = operation({
     'not_delivered lists IDs that were never delivered to you (or do not exist), which acknowledge nothing. Duplicates count once. ' +
     'An optional stale receiver fence returns 409 receiver_lease_lost.',
   responses: z.object({
-    acked: z.array(
-      z.object({
-        message_id: messageRef,
-        acked_at: ackedAt,
-      }),
-    ),
-    not_delivered: z.array(messageRef),
+    acked: z.array(acknowledgment),
+    not_delivered: z.array(id),
   }),
   run({ env, p }, { body }) {
-    const acked: { message_id: string; acked_at: string }[] = [],
+    const acked: z.infer<typeof acknowledgment>[] = [],
       notDelivered: string[] = [];
     const ids = new Set(body.message_ids);
     const acknowledge = () => {

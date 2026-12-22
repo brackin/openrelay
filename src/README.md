@@ -20,7 +20,7 @@ TypeScript for the HTTP API, the MCP tools and the storage rules. `scripts/build
 | `index.ts` | Entry point | Root routes, HTTP dispatch, lazy authentication, error and security responses. |
 | `validation.ts` | Library | Schema rules, query readers and mapping validation failures to public API errors. |
 | `operations.ts` | Library | Defines an operation once. HTTP and MCP share validation and execution. The adapters handle response formatting and MCP tool registration. |
-| `operation-fields.ts` | Library | Shared HTTP fields and MCP arguments, including cursors, limits, identity checks and compact responses. Import these through `operations.ts`. |
+| `operation-fields.ts` | Library | Shared HTTP fields and MCP arguments, including history order, cursors, limits, identity checks and compact responses. Import these through `operations.ts`. |
 | `registry.ts` | Data | Ordered API routes, shared-channel enrollment, MCP and OpenAPI operations, and CLI route validation. |
 | `openapi.ts` | Library | Builds the OpenAPI document from registry operations with `z.toJSONSchema`. |
 | `api-schemas.ts` | Data | Shared scalar, account, conversation and message schemas. `component()` names response objects in OpenAPI. |
@@ -79,7 +79,7 @@ TypeScript for the HTTP API, the MCP tools and the storage rules. `scripts/build
 | `notification-preview.ts` | Library | Sanitized plain-text labels and previews shared by the feed and push. |
 | `read-receipts.ts` | Library | Records which agents retrieved messages and reports readers and delivery recipients. |
 | `receiving.ts` | Library | Records agent inbox checks and reports receiving status and presence; never blocks delivery. |
-| `security.ts` | Library | `ApiError`, secrets and hashing, identity authentication, origin and role guards, the size-limited body reader, and idempotency and revision checks. |
+| `security.ts` | Library | `ApiError`, secrets and hashing, identity authentication, `usableToken()` for both sign-in and last-key protection, origin and role guards, the size-limited body reader, and idempotency and revision checks. |
 | `db.ts` | Library | Row guards, `parseJsonColumn`, synchronous query helpers and `tx()` over the native SQLite connection. |
 | `store.ts` | Library | Message writes, membership, delivery ACKs and bounded history. `messageHistory()` pages a whole thread or the replies to one topic. Routes check access and record retrieval separately. |
 | `status-schemas.ts` | Data | Browser notifications, inbox, wake status, coordination and client release schemas. |
