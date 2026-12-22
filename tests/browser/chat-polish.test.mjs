@@ -102,7 +102,15 @@ test(
   async (t) => {
     const f = await fixture(t),
       { page } = f;
-    await f.send(f.owner.access_key, 'An earlier message from me', { thread_id: f.team.id });
+    const earlier = await f.send(f.owner.access_key, 'An earlier message from me', {
+      thread_id: f.team.id,
+    });
+    // Hold the two clocks on opposite sides of a minute, including on runs near midnight.
+    const sentAt = '2026-11-19T12:34:59.000Z';
+    f.app.database.prepare('UPDATE messages SET created_at=? WHERE id=?').run(sentAt, earlier.id);
+    f.app.database.exec(`CREATE TEMP TRIGGER confirm_next_minute AFTER INSERT ON messages
+      BEGIN UPDATE messages SET created_at='2026-11-19T12:35:00.000Z' WHERE id=NEW.id; END`);
+    await page.clock.setFixedTime(new Date(sentAt));
     await f.start();
     await page.evaluate(() => {
       window.shifts = [];
@@ -129,6 +137,10 @@ test(
     assert.equal(await pending.locator('.message-send-state').innerText(), '');
     await pending.locator('.message-send-state', { hasText: 'Sending…' }).waitFor();
     const before = await pending.boundingBox();
+    assert.equal(
+      await pending.evaluate((element) => element.classList.contains('is-same-minute')),
+      true,
+    );
     const saved = page.waitForResponse(
       (response) => new URL(response.url()).pathname === '/api/v1/messages',
     );
@@ -137,6 +149,10 @@ test(
     await row(page, message).waitFor();
     await pending.waitFor({ state: 'detached' });
     const after = await row(page, message).boundingBox();
+    assert.equal(message.created_at, '2026-11-19T12:35:00.000Z');
+    const stamp = row(page, message).locator('.message-meta time');
+    assert.equal(await stamp.getAttribute('datetime'), message.created_at);
+    assert.equal(await style(stamp, 'opacity'), '1');
     assert.ok(Math.abs(after.y - before.y) < 1, 'the saved row is where the preview was');
     assert.ok(Math.abs(after.height - before.height) < 1, 'and the same height');
     await page.waitForTimeout(300);

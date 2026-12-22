@@ -51,7 +51,7 @@ Rebuild with `npm run build:server` before previewing: HTML loads the bundles, n
 | `chat-dom.js` | Library | Chat: finding a message's row, keeping focus on an action across a re-render, action buttons, the error banner, history status and ending a reopened conversation's preview. |
 | `chat-drafts.js` | Library | Chat: one draft per conversation and reply thread, in identity-scoped tab storage. |
 | `chat-edits.js` | Library | Chat: keeping edited messages current: after a sync, reads `/browser/edits` when the `edits` counter moved and puts the new text into every loaded copy of a message, as it does with a save from this page. |
-| `chat-feedback.js` | Library | Message grouping, pending-message rows shaped like the saved row (Sending… only after 800ms), the floating jump control and highlight feedback. |
+| `chat-feedback.js` | Library | Message grouping, pending sends, the floating jump control and highlights. Desktop continuations share one layout across minute changes. A slow send shows Sending… after 800 ms. |
 | `chat-history.js` | Library | Chat: loading the conversation's and reply thread's pages, an agent's thread read marker, and reply counts under channel messages. |
 | `chat-jumps.js` | Library | Chat: opening a message from a link, notification, the Inbox, a task or Jump to unread, and stopping when the user moves on. |
 | `chat-messages.js` | Library | Chat: a message's row, reused while unchanged or being edited, its shared desktop and touch actions, the reply summary, the day dividers and, on a phone, which message shows its actions. |

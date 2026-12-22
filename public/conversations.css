@@ -3065,8 +3065,8 @@ ol.message-list > li::marker {
     padding: var(--space-2-5) var(--space-3);
   }
 }
-/* Same-minute messages share a header. Exact time stays in the avatar gutter
-   on hover/focus; each message keeps its own live receipt and actions. */
+/* A grouped message keeps its time in the avatar gutter even if confirmation
+   crosses a minute boundary. Only a repeated minute waits for hover or focus. */
 @media (min-width: 721px) and (pointer: fine) {
   /* Keep a thread’s hover actions above metadata, including compact message runs. */
   .topic-scroll {
@@ -3083,26 +3083,28 @@ ol.message-list > li::marker {
     bottom: -4px;
     height: 4px;
   }
-  .message.is-same-minute:not(.is-unread-boundary) .message-body {
+  .message.is-continuation:not(.is-unread-boundary) .message-body {
     position: relative;
   }
   /* The receipt floats beside the first line, so long text wraps back to the full width under it
     instead of staying squeezed into a narrower column for its whole height. */
-  .message.is-same-minute:not(.is-unread-boundary) .message-meta {
+  .message.is-continuation:not(.is-unread-boundary) .message-meta {
     float: right;
     min-height: 22px;
     margin: 0 0 0 var(--space-2);
     align-items: center;
     padding: 0;
   }
-  .message.is-same-minute:not(.is-unread-boundary) .message-meta time {
+  .message.is-continuation:not(.is-unread-boundary) .message-send-label:not(:empty),
+  .message.is-continuation:not(.is-unread-boundary) .message-meta time {
     position: absolute;
-    left: -46px;
+    right: calc(100% + var(--space-2));
     top: 3px;
-    width: 38px;
     font-size: var(--text-4xs);
     line-height: 18px;
-    text-align: right;
+    white-space: nowrap;
+  }
+  .message.is-same-minute:not(.is-unread-boundary) .message-meta time {
     opacity: 0;
     transition: opacity var(--motion-fast) var(--ease-out-quint);
   }
@@ -3110,25 +3112,17 @@ ol.message-list > li::marker {
   .message.is-same-minute:not(.is-unread-boundary):focus-within .message-meta time {
     opacity: 1;
   }
-  /* Here the receipt floats beside the text, so a slow send's "Sending…" takes the time's place
-     in the gutter instead of widening the receipt and moving the line beside it. */
-  .message.is-same-minute:not(.is-unread-boundary) .message-send-label:not(:empty) {
-    position: absolute;
-    right: calc(100% + var(--space-2));
-    top: 3px;
-    font-size: var(--text-4xs);
-    line-height: 18px;
-  }
-  .message.is-same-minute.is-slow:not(.is-unread-boundary) .message-meta time {
+  /* A slow send temporarily replaces the time in the gutter. */
+  .message.is-continuation.is-slow:not(.is-unread-boundary) .message-meta time {
     opacity: 0;
   }
-  .message.is-same-minute:not(.is-unread-boundary)
+  .message.is-continuation:not(.is-unread-boundary)
     .message-body
     > :not(.message-meta, .message-text) {
     clear: both;
   }
   /* The editor takes the text's place beside the floating receipt, so nothing moves down. */
-  .message.is-same-minute:not(.is-unread-boundary) .message-body > .message-editor {
+  .message.is-continuation:not(.is-unread-boundary) .message-body > .message-editor {
     clear: none;
   }
 }
