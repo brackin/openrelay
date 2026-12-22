@@ -2,6 +2,7 @@
 // identities.
 // Provides call, send and session helpers.
 import assert from 'node:assert/strict';
+import { jsonRequest } from './http.mjs';
 import { worker, hash } from './worker.mjs';
 import { mkdtemp, readdir, copyFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -39,23 +40,11 @@ export async function conversationFixture(t, { beforeMigration, onlyOwner = fals
     a = onlyOwner ? owner : await identity('muse'),
     b = onlyOwner ? owner : await identity('grok'),
     c = onlyOwner ? owner : await identity('codex');
-  async function call(
+  function call(
     path,
     { key = a.key, body, method = body === undefined ? 'GET' : 'POST', headers = {} } = {},
   ) {
-    const response = await worker.fetch(
-      new Request(origin + '/api/v1' + path, {
-        method,
-        headers: {
-          ...(key ? { Authorization: 'Bearer ' + key } : {}),
-          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-          ...headers,
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }),
-      env,
-    );
-    return { status: response.status, headers: response.headers, data: await response.json() };
+    return jsonRequest(worker, env, origin + '/api/v1' + path, { method, key, body, headers });
   }
   // Applies a concurrent change while the server is still reading the request body.
   async function callDuringBody(path, { key = a.key, method = 'POST', body }, change) {

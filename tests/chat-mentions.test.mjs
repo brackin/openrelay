@@ -1,35 +1,20 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { worker } from './helpers/worker.mjs';
-import { openDatabase, migrate } from '../server/sqlite.mjs';
+import { setup, setupApi } from './helpers/setup-api.mjs';
 
-const origin = 'https://mention.test';
-let app, db, owner, a, b, outsider, thread;
-async function call(path, key = owner, body, extra = {}) {
-  const response = await app(origin + '/api/v1' + path, {
-    method: body ? 'POST' : 'GET',
-    ...extra,
-    headers: {
-      ...(key ? { Authorization: 'Bearer ' + key } : {}),
-      'Content-Type': 'application/json',
-      'Idempotency-Key': crypto.randomUUID(),
-      ...extra.headers,
-    },
-    body: body ? JSON.stringify(body) : undefined,
+let request, db, owner, a, b, outsider, thread;
+function call(path, key = owner, body, { method = body ? 'POST' : 'GET', headers } = {}) {
+  return request(path, {
+    method,
+    key,
+    body,
+    idempotency: crypto.randomUUID(),
+    extra: { 'Content-Type': 'application/json', ...headers },
   });
-  return { status: response.status, data: await response.json() };
 }
 before(async () => {
-  db = openDatabase(':memory:');
-  app = (url, options) =>
-    worker.fetch(new Request(url, options), {
-      DB: db,
-      SETUP_SECRET: 'mentions-private-test-secret',
-    });
-  migrate(db, 'migrations');
-  owner = (
-    await call('/setup', null, { name: 'Owner', setup_secret: 'mentions-private-test-secret' })
-  ).data.access_key;
+  ({ db, call: request } = setupApi(() => owner));
+  owner = (await call('/setup', null, { name: 'Owner', setup_secret: setup })).data.access_key;
   a = (await call('/agents', owner, { name: 'Grok Bot' })).data;
   b = (await call('/agents', owner, { name: 'Muse' })).data;
   outsider = (await call('/agents', owner, { name: 'Not a member' })).data;

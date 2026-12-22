@@ -64,9 +64,10 @@ For a first install, start with `setup-local.test.mjs` and `package-release.test
 | File | Kind | Responsibility |
 | --- | --- | --- |
 | `helpers/browser.mjs` | Test helper | Playwright browser launcher, isolated component pages and the proof directory path. |
-| `helpers/chat-browser.mjs` | Test helper | Shared browser steps for composing messages, checking wake recipients and waiting for unread state. |
+| `helpers/chat-browser.mjs` | Test helper | Shared browser steps for composing messages, checking drafts, observing sends and wake recipients, and waiting for unread state. |
+| `helpers/http.mjs` | Test helper | Shared JSON requests to the in-memory worker and status-only assertions. |
 | `helpers/inbox.mjs` | Test helper | Reads the notification feed, opens the Inbox and holds a mark-read request for race tests. |
-| `helpers/cli.mjs` | Test helper | Isolated environment and subprocess runner. `cliFixture` starts a loopback server for tests that supply HTTP responses. |
+| `helpers/cli.mjs` | Test helper | Isolated CLI environment, offline package installation and subprocess runner. `cliFixture` starts a loopback server for tests that supply HTTP responses. |
 | `helpers/cli-api.mjs` | Test helper | Runs CLI distributions against a temporary SQLite database and checks that commands preserve profiles and keep keys private. |
 | `helpers/cli-fetch.mjs` | Test helper | Subprocess preload that sends requests to the test worker, records them and can simulate losing a committed response. |
 | `helpers/conversation-api.mjs` | Test helper | API fixture with seeded identities, authenticated calls, an owner-only option and optional pre-migration schema. |

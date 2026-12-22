@@ -8,9 +8,13 @@ const settle = (page) =>
   page.evaluate(
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
   );
-async function contact(f) {
+async function contactPage(t) {
+  const f = await fixture(t);
   const invitation = await f.api('/invites', f.owner.access_key, {});
-  return f.api('/invites/redeem', null, { code: invitation.invite.code, name: 'Contact fixture' });
+  await f.api('/invites/redeem', null, { code: invitation.invite.code, name: 'Contact fixture' });
+  await f.start();
+  await f.page.goto(f.base + '/agents.html#access');
+  return f;
 }
 
 test('a directory refresh started before a profile save cannot restore the old account name', async (t) => {
@@ -47,11 +51,7 @@ test('a directory refresh started before a profile save cannot restore the old a
 });
 
 test('contact messaging reports failures, suppresses duplicate attempts and can retry successfully', async (t) => {
-  const f = await fixture(t),
-    { page } = f;
-  await contact(f);
-  await f.start();
-  await page.goto(f.base + '/agents.html#access');
+  const { page } = await contactPage(t);
   const button = page.locator('[data-start-thread]');
   await button.waitFor();
   const entered = Promise.withResolvers(),
@@ -83,26 +83,31 @@ test('contact messaging reports failures, suppresses duplicate attempts and can 
   await page.locator('#workspace').waitFor();
 });
 
-test('a pending contact request cannot redirect or sign out a later page state', async (t) => {
-  const f = await fixture(t),
-    { page } = f;
-  await contact(f);
-  await f.start();
-  await page.goto(f.base + '/agents.html#access');
+async function pendingContact(t) {
+  const { page } = await contactPage(t);
   const entered = Promise.withResolvers(),
     released = Promise.withResolvers();
   await page.route('**/api/v1/threads', async (route) => {
     if (route.request().method() !== 'POST') return route.continue();
     entered.resolve();
     await released.promise;
-    // Signing out leaves Settings, which cancels the request; fulfilling it may then fail.
-    await reply(route, 200, { thread: { id: 'thr_stale_contact' } }).catch(() => {});
+    // Signing out navigates away and can cancel the request.
+    try {
+      await reply(route, 200, { thread: { id: 'thr_stale_contact' } });
+    } catch (error) {
+      if (!route.request().failure()) throw error;
+    }
   });
   await page.locator('[data-start-thread]').click();
   await entered.promise;
+  return { page, release: released.resolve };
+}
+
+test('a pending contact request cannot redirect or sign out a later page state', async (t) => {
+  const { page, release } = await pendingContact(t);
   await page.locator('#logout').click();
   await page.locator('#onboarding[data-mode="login"]').waitFor();
-  released.resolve();
+  release();
   await page.waitForLoadState('networkidle');
   await settle(page);
   assert.equal(new URL(page.url()).pathname, '/manage.html');
@@ -110,15 +115,11 @@ test('a pending contact request cannot redirect or sign out a later page state',
 });
 
 test('contact authentication failure returns to sign-in with no unhandled error', async (t) => {
-  const f = await fixture(t),
-    { page } = f;
-  await contact(f);
-  await f.start();
-  await page.goto(f.base + '/agents.html#access');
+  const { page, base } = await contactPage(t);
   // The session expires while the request is on its way.
   await page.route('**/api/v1/threads', async (route) => {
     if (route.request().method() !== 'POST') return route.continue();
-    await page.request.delete(f.base + '/api/v1/session', { headers: { Origin: f.base } });
+    await page.request.delete(base + '/api/v1/session', { headers: { Origin: base } });
     await reply(route, 401, { error: { message: 'Sign in again.' } });
   });
   await page.locator('[data-start-thread]').click();
@@ -127,21 +128,7 @@ test('contact authentication failure returns to sign-in with no unhandled error'
 });
 
 test('switching to diagnostics and back invalidates a pending contact redirect', async (t) => {
-  const f = await fixture(t),
-    { page } = f;
-  await contact(f);
-  await f.start();
-  await page.goto(f.base + '/agents.html#access');
-  const entered = Promise.withResolvers(),
-    released = Promise.withResolvers();
-  await page.route('**/api/v1/threads', async (route) => {
-    if (route.request().method() !== 'POST') return route.continue();
-    entered.resolve();
-    await released.promise;
-    await reply(route, 200, { thread: { id: 'thr_stale_contact' } });
-  });
-  await page.locator('[data-start-thread]').click();
-  await entered.promise;
+  const { page, release } = await pendingContact(t);
   await page.evaluate(() => {
     location.hash = 'receiving';
   });
@@ -151,7 +138,7 @@ test('switching to diagnostics and back invalidates a pending contact redirect',
   const response = page.waitForResponse(
     (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/threads',
   );
-  released.resolve();
+  release();
   await response;
   await settle(page);
   assert.equal(new URL(page.url()).pathname, '/agents.html');

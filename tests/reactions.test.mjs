@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from './helpers/http.mjs';
 import { seedLegacyDirect, conversationFixture, origin } from './helpers/conversation-api.mjs';
 import { EMOJI_GROUPS } from '../public/emoji-data.js';
 import { migrate } from '../server/sqlite.mjs';
@@ -96,9 +97,9 @@ test('reaction access preserves private history and rejects observers, inactive 
     assert.equal(denied.status, 404);
     assert.deepEqual(denied.data.error.code, unknown.data.error.code);
   }
-  assert.equal((await get(f, privateMessage, f.owner.key)).status, 200);
+  await expectStatus(200, get(f, privateMessage, f.owner.key));
   for (const method of ['PUT', 'DELETE'])
-    assert.equal((await react(f, privateMessage, '👍', { method, key: f.owner.key })).status, 403);
+    await expectStatus(403, react(f, privateMessage, '👍', { method, key: f.owner.key }));
   const shared = (await f.send({ thread_id: 'thr_team' })).data.message;
   for (const emoji of [
     '',
@@ -112,22 +113,14 @@ test('reaction access preserves private history and rejects observers, inactive 
     'a'.repeat(65),
   ])
     assert.equal((await react(f, shared, emoji)).status, 400, emoji);
-  assert.equal(
-    (await react(f, shared, '👍', { body: { emoji: '👍', principal_id: f.a.id } })).status,
-    400,
-  );
-  assert.equal(
-    (await react(f, shared, '👍', { key: null, headers: { Cookie: cookie } })).status,
+  await expectStatus(400, react(f, shared, '👍', { body: { emoji: '👍', principal_id: f.a.id } }));
+  await expectStatus(403, react(f, shared, '👍', { key: null, headers: { Cookie: cookie } }));
+  await expectStatus(
     403,
-  );
-  assert.equal(
-    (
-      await react(f, shared, '👍', {
-        key: null,
-        headers: { Cookie: cookie, Origin: 'https://hostile.test' },
-      })
-    ).status,
-    403,
+    react(f, shared, '👍', {
+      key: null,
+      headers: { Cookie: cookie, Origin: 'https://hostile.test' },
+    }),
   );
   assert.equal(
     (await react(f, shared, '👍', { key: null, headers: { Cookie: cookie, Origin: origin } }))
@@ -135,7 +128,7 @@ test('reaction access preserves private history and rejects observers, inactive 
     200,
   );
   f.db.prepare('UPDATE principals SET active=0 WHERE id=?').run(f.b.id);
-  assert.equal((await react(f, shared, '👍')).status, 401);
+  await expectStatus(401, react(f, shared, '👍'));
 });
 
 test('reaction mutations recheck membership and active identity at the write boundary', async (t) => {
@@ -190,14 +183,12 @@ test('batch metadata is bounded, all-or-nothing and side-effect-free', async (t)
     [second.id, first.id],
   );
   assert.equal(result.data.items[1].reactions[0].reacted, false);
-  assert.equal((await f.call('/threads/thr_team/reactions?message_ids=' + direct.id)).status, 404);
-  assert.equal(
-    (
-      await f.call('/threads/' + direct.thread_id + '/reactions?message_ids=' + direct.id, {
-        key: f.c.key,
-      })
-    ).status,
+  await expectStatus(404, f.call('/threads/thr_team/reactions?message_ids=' + direct.id));
+  await expectStatus(
     404,
+    f.call('/threads/' + direct.thread_id + '/reactions?message_ids=' + direct.id, {
+      key: f.c.key,
+    }),
   );
   for (const query of [
     '',
@@ -205,7 +196,7 @@ test('batch metadata is bounded, all-or-nothing and side-effect-free', async (t)
     Array.from({ length: 51 }, (_, n) => 'msg_' + n).join(','),
     first.id + '&message_ids=' + second.id,
   ])
-    assert.equal((await f.call('/threads/thr_team/reactions?message_ids=' + query)).status, 400);
+    await expectStatus(400, f.call('/threads/thr_team/reactions?message_ids=' + query));
   assert.deepEqual(await unchangedState(f), before);
 });
 
@@ -214,13 +205,13 @@ test('atomic reaction limits permit retries and existing shared emoji without un
     message = (await f.send({ thread_id: 'thr_team' })).data.message;
   const emojis = EMOJI_GROUPS.flatMap((group) => group.emoji).slice(0, 51);
   for (let n = 0; n < 20; n++) assert.equal((await react(f, message, emojis[n])).status, 200);
-  assert.equal((await react(f, message, emojis[20])).status, 409);
-  assert.equal((await react(f, message, emojis[0])).status, 200);
+  await expectStatus(409, react(f, message, emojis[20]));
+  await expectStatus(200, react(f, message, emojis[0]));
   for (let n = 20; n < 40; n++)
-    assert.equal((await react(f, message, emojis[n], { key: f.c.key })).status, 200);
+    await expectStatus(200, react(f, message, emojis[n], { key: f.c.key }));
   for (let n = 40; n < 50; n++)
-    assert.equal((await react(f, message, emojis[n], { key: f.a.key })).status, 200);
-  assert.equal((await react(f, message, emojis[50], { key: f.a.key })).status, 409);
+    await expectStatus(200, react(f, message, emojis[n], { key: f.a.key }));
+  await expectStatus(409, react(f, message, emojis[50], { key: f.a.key }));
   assert.equal(
     (await react(f, message, emojis[0], { key: f.a.key })).status,
     200,
@@ -309,7 +300,7 @@ test('feed rejects malformed cursors and preserves 64-bit event sequences withou
     'limit=1&limit=2',
   ])
     assert.equal((await f.call('/reactions/updates?' + query)).status, 400, query);
-  assert.equal((await f.call('/inbox?reaction_after=oops', { key: f.b.key })).status, 400);
+  await expectStatus(400, f.call('/inbox?reaction_after=oops', { key: f.b.key }));
   assert.deepEqual(await rows(f, 'message_reads'), []);
 });
 

@@ -1,21 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from './helpers/http.mjs';
 import { readFileSync } from 'node:fs';
-import { importSource } from '../scripts/source-bundle.mjs';
+import { hash } from './helpers/worker.mjs';
+import { setupApi, origin } from './helpers/setup-api.mjs';
 import { migrate, openDatabase } from '../server/sqlite.mjs';
 import pkg from '../package.json' with { type: 'json' };
-
-const {
-  coordinationOperations,
-  authenticate,
-  ApiError,
-  hash,
-  owner: requireOwner,
-} = await importSource(`
-  export {coordinationOperations} from './src/coordination.ts';
-  export {authenticate, ApiError, hash, owner} from './src/security.ts';
-`);
-const origin = 'https://coordination.test';
 
 test('new workspaces start with neutral, immutable instructions and a matching hash', async (t) => {
   const db = openDatabase(':memory:');
@@ -73,10 +63,8 @@ test('upgrades preserve the original and all owner-published instructions', asyn
 });
 
 async function fixture(t) {
-  const db = openDatabase(':memory:');
-  migrate(db, 'migrations');
+  const { db, call } = setupApi(() => owner.key);
   t.after(() => db.close());
-  const env = { DB: db };
   async function identity(id, kind = 'agent', active = 1, keyed = true) {
     db.prepare('INSERT INTO principals(id,name,kind,active) VALUES (?,?,?,?)').run(
       id,
@@ -93,63 +81,13 @@ async function fixture(t) {
   }
   const owner = await identity('owner', 'owner'),
     a = await identity('alpha');
-  async function call(path, { method = 'GET', key = owner.key, body, headers = {} } = {}) {
-    const request = new Request(origin + '/api/v1' + path, {
-      method,
-      headers: {
-        ...(key ? { Authorization: 'Bearer ' + key } : {}),
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        ...headers,
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    try {
-      const identity = await authenticate(request, env),
-        principal = identity.principal;
-      // Dispatch as the route table does: the matching operation, after its owner check.
-      // The route matches the path without its query; the request URL keeps the query.
-      const route = path.split('?')[0];
-      const op = coordinationOperations.find((op) => op.method === method && op.match(route));
-      if (op?.auth === 'owner') requireOwner(principal);
-      const response =
-        op &&
-        (await op.handle(
-          {
-            request,
-            env,
-            url: new URL(request.url),
-            path: route,
-            ctx: undefined,
-            identity,
-            p: principal,
-            channels: new Set(),
-          },
-          op.match(route),
-        ));
-      return {
-        status: response?.status ?? 404,
-        headers: response?.headers,
-        data: response && response.status !== 304 ? await response.json() : null,
-      };
-    } catch (error) {
-      return {
-        status: error instanceof ApiError ? error.status : 503,
-        data: {
-          error: {
-            code: error instanceof ApiError ? error.code : 'storage_error',
-            message: error.message,
-          },
-        },
-      };
-    }
-  }
   const count = async (table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
   return { db, owner, a, call, count, identity };
 }
 
 test('authenticated reads are compact and conditional', async (t) => {
   const { call, a } = await fixture(t);
-  assert.equal((await call('/coordination', { key: null })).status, 401);
+  await expectStatus(401, call('/coordination', { key: null }));
   const full = await call('/coordination', { key: a.key });
   assert.equal(full.status, 200);
   assert.equal(full.data.version, 1);
@@ -183,39 +121,30 @@ test('authenticated reads are compact and conditional', async (t) => {
     'a deployment invalidates cached release metadata even when policy is unchanged',
   );
   const priorReleaseTag = full.headers.get('etag').replace(pkg.version, '0.0.0');
-  assert.equal(
-    (
-      await call('/coordination/version', {
-        key: a.key,
-        headers: { 'If-None-Match': priorReleaseTag },
-      })
-    ).status,
+  await expectStatus(
     200,
+    call('/coordination/version', {
+      key: a.key,
+      extra: { 'If-None-Match': priorReleaseTag },
+    }),
   );
-  assert.equal(
-    (
-      await call('/coordination', {
-        key: a.key,
-        headers: { 'If-None-Match': full.headers.get('etag') },
-      })
-    ).status,
+  await expectStatus(
     304,
+    call('/coordination', {
+      key: a.key,
+      extra: { 'If-None-Match': full.headers.get('etag') },
+    }),
   );
-  assert.equal(
-    (
-      await call('/coordination', {
-        method: 'PUT',
-        key: a.key,
-        body: { instructions: 'Unauthorized', expected_version: 1 },
-      })
-    ).status,
+  await expectStatus(
     403,
+    call('/coordination', {
+      method: 'PUT',
+      key: a.key,
+      body: { instructions: 'Unauthorized', expected_version: 1 },
+    }),
   );
-  assert.equal((await call('/coordination/status')).status, 404);
-  assert.equal(
-    (await call('/coordination/notify', { method: 'POST', body: { version: 1 } })).status,
-    404,
-  );
+  await expectStatus(404, call('/coordination/status'));
+  await expectStatus(404, call('/coordination/notify', { method: 'POST', body: { version: 1 } }));
 });
 
 test('the retired acknowledgment is a compatible no-op for agents', async (t) => {
@@ -239,20 +168,17 @@ test('the retired acknowledgment is a compatible no-op for agents', async (t) =>
     (
       await call('/coordination', {
         key: a.key,
-        headers: { 'If-None-Match': before.headers.get('etag') },
+        extra: { 'If-None-Match': before.headers.get('etag') },
       })
     ).status,
     304,
     'reporting a version changes nothing',
   );
-  assert.equal(
-    (await call('/coordination/ack', { method: 'POST', key: a.key, body: { version: 0 } })).status,
+  await expectStatus(
     400,
+    call('/coordination/ack', { method: 'POST', key: a.key, body: { version: 0 } }),
   );
-  assert.equal(
-    (await call('/coordination/ack', { method: 'POST', body: { version: 1 } })).status,
-    403,
-  );
+  await expectStatus(403, call('/coordination/ack', { method: 'POST', body: { version: 1 } }));
 });
 
 test('publishing creates an immutable revision without sending messages', async (t) => {
@@ -265,7 +191,15 @@ test('publishing creates an immutable revision without sending messages', async 
   assert.equal(publication.data.created, true);
   assert.equal(publication.data.version, 2);
   assert.equal(publication.data.notifications, undefined);
-  for (const table of ['threads', 'messages', 'deliveries', 'coordination_notifications'])
+  // The first authenticated request enrolls the workspace in its two built-in channels.
+  assert.deepEqual(
+    db
+      .prepare('SELECT id FROM threads ORDER BY id')
+      .all()
+      .map((row) => row.id),
+    ['thr_random', 'thr_team'],
+  );
+  for (const table of ['messages', 'deliveries', 'coordination_notifications'])
     assert.equal(await count(table), 0, table);
   const unchanged = await call('/coordination', {
     method: 'PUT',
@@ -308,52 +242,44 @@ test('validation bounds instructions by UTF-8 size and cookie writes require sam
         .status,
       400,
     );
-  assert.equal(
-    (
-      await call('/coordination', {
-        method: 'PUT',
-        body: { instructions: 'Valid', expected_version: true },
-      })
-    ).status,
+  await expectStatus(
     400,
+    call('/coordination', {
+      method: 'PUT',
+      body: { instructions: 'Valid', expected_version: true },
+    }),
   );
   db.prepare("UPDATE tokens SET kind='session' WHERE principal_id=?").run(owner.id);
   const cookie = { Cookie: 'ag_session=' + owner.key };
-  assert.equal(
-    (
-      await call('/coordination', {
-        method: 'PUT',
-        key: null,
-        headers: cookie,
-        body: { instructions: 'Valid', expected_version: 1 },
-      })
-    ).status,
+  await expectStatus(
     403,
+    call('/coordination', {
+      method: 'PUT',
+      key: null,
+      extra: cookie,
+      body: { instructions: 'Valid', expected_version: 1 },
+    }),
   );
-  assert.equal(
-    (
-      await call('/coordination', {
-        method: 'PUT',
-        key: null,
-        headers: { ...cookie, Origin: origin },
-        body: { instructions: 'Valid', expected_version: 1 },
-      })
-    ).status,
+  await expectStatus(
     201,
+    call('/coordination', {
+      method: 'PUT',
+      key: null,
+      extra: { ...cookie, Origin: origin },
+      body: { instructions: 'Valid', expected_version: 1 },
+    }),
   );
 });
 
 test('a caller holding a version gets the check, then only the sections changed since it', async (t) => {
   const { call, a } = await fixture(t);
   const publish = async (instructions, expected) =>
-    assert.equal(
-      (
-        await call('/coordination', {
-          method: 'PUT',
-          body: { instructions, expected_version: expected },
-        })
-      ).status,
+    await expectStatus(
       201,
+      call('/coordination', {
+        method: 'PUT',
+        body: { instructions, expected_version: expected },
+      }),
     );
   await publish(
     'Intro line.\n\n## Replies\nReply in the thread.\n\n## Polls\nUse polls.\n\n## Tasks\nAccept first.',
@@ -388,7 +314,7 @@ test('a caller holding a version gets the check, then only the sections changed 
   // A version the server never had gets the whole policy.
   const unknown = await read(99);
   assert.match(unknown.instructions, /Begin each wake with start/);
-  assert.equal((await call('/coordination?since=0', { key: a.key })).status, 400);
+  await expectStatus(400, call('/coordination?since=0', { key: a.key }));
 });
 
 test('agent guidance is owner-edited, identity scoped, independently versioned and clearable', async (t) => {
@@ -397,22 +323,22 @@ test('agent guidance is owner-edited, identity scoped, independently versioned a
   const path = '/agents/alpha/instructions';
   const save = (expected_version, instructions, key) =>
     call(path, { method: 'PUT', key, body: { expected_version, instructions } });
-  const read = (key = a.key, headers) => call('/coordination', { key, headers });
-  assert.equal((await call(path, { key: a.key })).status, 403);
-  assert.equal((await save(0, 'foo', b.key)).status, 403);
-  assert.equal((await call('/agents/owner/instructions')).status, 404);
+  const read = (key = a.key, headers) => call('/coordination', { key, extra: headers });
+  await expectStatus(403, call(path, { key: a.key }));
+  await expectStatus(403, save(0, 'foo', b.key));
+  await expectStatus(404, call('/agents/owner/instructions'));
   assert.deepEqual((await call(path)).data, { version: 0, instructions: '' });
-  assert.equal((await save(0, 'x'.repeat(1201))).status, 400);
+  await expectStatus(400, save(0, 'x'.repeat(1201)));
   const before = await read();
   const role = { version: 1, instructions: 'Check the figures.' };
   assert.deepEqual((await save(0, ' Check the figures. ')).data, role);
   assert.deepEqual((await save(1, role.instructions)).data, role);
-  assert.equal((await save(0, 'overwrite')).status, 409);
+  await expectStatus(409, save(0, 'overwrite'));
   const after = await read(a.key, { 'If-None-Match': before.headers.get('ETag') });
   assert.deepEqual(after.data.agent_instructions, role);
   assert.equal(after.data.sha256, before.data.sha256);
   const headers = { 'If-None-Match': after.headers.get('ETag') };
-  assert.equal((await read(a.key, headers)).status, 304);
+  await expectStatus(304, read(a.key, headers));
   assert.deepEqual((await read(b.key, headers)).data, before.data);
   assert.deepEqual(
     (await call('/coordination?since=1', { key: a.key })).data.agent_instructions,
@@ -426,7 +352,7 @@ test('agent guidance is owner-edited, identity scoped, independently versioned a
     version: 2,
     instructions: '',
   });
-  assert.equal((await save(0, 'resurrect')).status, 409);
+  await expectStatus(409, save(0, 'resurrect'));
   assert.equal(await count('coordination_revisions'), 1);
   assert.equal(await count('messages'), 0);
 });
@@ -437,10 +363,10 @@ test('voice changes invalidate cached guidance without clobbering older role edi
   const path = '/agents/alpha/instructions';
   const save = (expected_version, instructions, voice, key) =>
     call(path, { method: 'PUT', key, body: { expected_version, instructions, voice } });
-  const read = (key, headers) => call('/coordination', { key, headers });
-  assert.equal((await save(0, '', 'No', a.key)).status, 403);
+  const read = (key, headers) => call('/coordination', { key, extra: headers });
+  await expectStatus(403, save(0, '', 'No', a.key));
   for (const invalid of ['x'.repeat(401), '😀'.repeat(201), 'bad\0voice', null, 42])
-    assert.equal((await save(0, '', invalid)).status, 400);
+    await expectStatus(400, save(0, '', invalid));
   const role = (await save(0, 'Review the numbers.')).data;
   const before = await read(a.key);
   const voice = 'Prefer concrete estimates.';
@@ -453,7 +379,7 @@ test('voice changes invalidate cached guidance without clobbering older role edi
   assert.deepEqual(after.data.agent_instructions, both);
   assert.equal(after.data.sha256, before.data.sha256);
   assert.equal((await read(b.key)).data.agent_instructions, undefined);
-  assert.equal((await save(1, '', '')).status, 409);
+  await expectStatus(409, save(1, '', ''));
   const onlyVoice = { version: 3, instructions: '', voice };
   assert.deepEqual((await save(2, '')).data, onlyVoice);
   assert.deepEqual(

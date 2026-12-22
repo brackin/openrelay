@@ -1,5 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from './helpers/http.mjs';
 import { importSource } from '../scripts/source-bundle.mjs';
 import { migrate, openDatabase } from '../server/sqlite.mjs';
 import { worker } from './helpers/worker.mjs';
@@ -114,9 +115,9 @@ const browser = (body, method) => ({
   headers: { Cookie: cookie, Origin: origin },
 });
 test('only authenticated browsers can subscribe; invalid endpoints, redirects and keys cannot become outbound requests', async () => {
-  assert.equal((await api('/push/key', { key: null })).status, 401);
-  assert.equal((await api('/push/key')).status, 403);
-  assert.equal((await api('/push/key', { key: agent.token.token })).status, 403);
+  await expectStatus(401, api('/push/key', { key: null }));
+  await expectStatus(403, api('/push/key'));
+  await expectStatus(403, api('/push/key', { key: agent.token.token }));
   for (const endpoint of [
     'http://fcm.googleapis.com/send',
     'https://127.0.0.1/',
@@ -124,25 +125,20 @@ test('only authenticated browsers can subscribe; invalid endpoints, redirects an
     'https://fcm.googleapis.com:444/send',
     'https://user:password@fcm.googleapis.com/send',
   ])
-    assert.equal(
-      (await api('/push/subscriptions', browser(await subscription(endpoint)))).status,
-      400,
-    );
-  assert.equal(
-    (
-      await api(
-        '/push/subscriptions',
-        browser({
-          endpoint: 'https://fcm.googleapis.com/fcm/send/a',
-          keys: { p256dh: 'invalid', auth: 'invalid' },
-        }),
-      )
-    ).status,
+    await expectStatus(400, api('/push/subscriptions', browser(await subscription(endpoint))));
+  await expectStatus(
     400,
+    api(
+      '/push/subscriptions',
+      browser({
+        endpoint: 'https://fcm.googleapis.com/fcm/send/a',
+        keys: { p256dh: 'invalid', auth: 'invalid' },
+      }),
+    ),
   );
   const foreign = browser(await subscription());
   foreign.headers.Origin = 'https://foreign.test';
-  assert.equal((await api('/push/subscriptions', foreign)).status, 403);
+  await expectStatus(403, api('/push/subscriptions', foreign));
 });
 test('per-instance keys remain stable across simultaneous first use and never expose the private key', async () => {
   const values = await Promise.all(
@@ -160,7 +156,7 @@ test('per-instance keys remain stable across simultaneous first use and never ex
 });
 test('push payloads are encrypted, target valid recipient sessions, and expired subscriptions are removed', async () => {
   const sub = await subscription();
-  assert.equal((await api('/push/subscriptions', browser({ ...sub, language: 'zh' }))).status, 201);
+  await expectStatus(201, api('/push/subscriptions', browser({ ...sub, language: 'zh' })));
   const identity = (await (await api('/me')).json()).principal;
   const calls = [];
   await notifyPush({ DB: db }, [identity.id], {
@@ -213,10 +209,10 @@ test('push payloads are encrypted, target valid recipient sessions, and expired 
     send: async () => new Response('', { status: 410 }),
   });
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_subscriptions').get().n, 0);
-  assert.equal((await api('/push/subscriptions', browser(sub))).status, 201);
+  await expectStatus(201, api('/push/subscriptions', browser(sub)));
   await api('/session', browser(undefined, 'DELETE'));
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_subscriptions').get().n, 0);
-  assert.equal((await api('/push/key', browser())).status, 401);
+  await expectStatus(401, api('/push/key', browser()));
 });
 
 async function renewBrowser() {
@@ -232,31 +228,18 @@ async function renewBrowser() {
 test('subscription mutations reject an identity that changed across tabs without modifying the stored browser endpoint', async () => {
   const identity = await renewBrowser(),
     sub = await subscription('https://fcm.googleapis.com/fcm/send/identity-fence');
-  assert.equal(
-    (await api('/push/key?expected_principal_id=different-human', browser())).status,
-    409,
-  );
-  assert.equal(
-    (await api('/push/key?expected_principal_id=' + identity.id, browser())).status,
-    200,
-  );
-  assert.equal(
-    (
-      await api(
-        '/push/key?expected_principal_id=' + identity.id + '&expected_principal_id=' + identity.id,
-        browser(),
-      )
-    ).status,
+  await expectStatus(409, api('/push/key?expected_principal_id=different-human', browser()));
+  await expectStatus(200, api('/push/key?expected_principal_id=' + identity.id, browser()));
+  await expectStatus(
     400,
+    api(
+      '/push/key?expected_principal_id=' + identity.id + '&expected_principal_id=' + identity.id,
+      browser(),
+    ),
   );
-  assert.equal(
-    (
-      await api(
-        '/push/subscriptions',
-        browser({ ...sub, expected_principal_id: 'different-human' }),
-      )
-    ).status,
+  await expectStatus(
     409,
+    api('/push/subscriptions', browser({ ...sub, expected_principal_id: 'different-human' })),
   );
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_subscriptions').get().n, 0);
   assert.equal(
@@ -264,14 +247,12 @@ test('subscription mutations reject an identity that changed across tabs without
       .status,
     201,
   );
-  assert.equal(
-    (
-      await api(
-        '/push/subscriptions',
-        browser({ endpoint: sub.endpoint, expected_principal_id: 'different-human' }, 'DELETE'),
-      )
-    ).status,
+  await expectStatus(
     409,
+    api(
+      '/push/subscriptions',
+      browser({ endpoint: sub.endpoint, expected_principal_id: 'different-human' }, 'DELETE'),
+    ),
   );
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_subscriptions').get().n, 1);
   assert.equal(
@@ -279,14 +260,12 @@ test('subscription mutations reject an identity that changed across tabs without
     403,
     'session bearer tokens are not browser sessions',
   );
-  assert.equal(
-    (
-      await api(
-        '/push/subscriptions',
-        browser({ endpoint: sub.endpoint, expected_principal_id: identity.id }, 'DELETE'),
-      )
-    ).status,
+  await expectStatus(
     200,
+    api(
+      '/push/subscriptions',
+      browser({ endpoint: sub.endpoint, expected_principal_id: identity.id }, 'DELETE'),
+    ),
   );
 });
 
@@ -301,7 +280,7 @@ test('push retries transient failures once, routes to the original topic, and sk
       })
     ).json()
   ).message;
-  assert.equal((await api('/push/subscriptions', browser(sub))).status, 201);
+  await expectStatus(201, api('/push/subscriptions', browser(sub)));
   const message = { id: 'msg_reply', topic_root_id: root.id };
   let calls = [];
   await notifyPush({ DB: db }, [identity.id], {
@@ -519,7 +498,7 @@ test('bounded workers deliver to every eligible endpoint beyond the first 64 sub
 test('registration reclaims invalid sessions without evicting live devices or bypassing the browser limit', async () => {
   const identity = await renewBrowser(),
     seed = await subscription('https://fcm.googleapis.com/fcm/send/live-device');
-  assert.equal((await api('/push/subscriptions', browser(seed))).status, 201);
+  await expectStatus(201, api('/push/subscriptions', browser(seed)));
   const live =
     db.prepare('SELECT token_id FROM push_subscriptions WHERE endpoint=?').get(seed.endpoint) ??
     null;
@@ -610,7 +589,7 @@ test('push attempts release provider response streams on success, retries and pe
   const identity = await renewBrowser(),
     sub = await subscription('https://fcm.googleapis.com/fcm/send/response-lifecycle');
   for (const statuses of [[503, 201], [400], [410]]) {
-    assert.equal((await api('/push/subscriptions', browser(sub))).status, 201);
+    await expectStatus(201, api('/push/subscriptions', browser(sub)));
     let calls = 0,
       released = 0;
     await notifyPush({ DB: db }, [identity.id], {
@@ -670,7 +649,7 @@ test('encrypted previews include bounded committed content and correct channel/D
     assert.equal(response.status, 201);
     messages.push((await response.json()).message);
   }
-  assert.equal((await api('/push/subscriptions', browser(sub))).status, 201);
+  await expectStatus(201, api('/push/subscriptions', browser(sub)));
   try {
     for (let index = 0; index < messages.length; index++) {
       const message = messages[index],

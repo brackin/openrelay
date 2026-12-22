@@ -1,5 +1,6 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from './helpers/http.mjs';
 import { importSource } from '../scripts/source-bundle.mjs';
 import { migrate, openDatabase } from '../server/sqlite.mjs';
 
@@ -186,68 +187,54 @@ test('registration validates redirect schemes and metadata, preserving exact cal
     'http://localhost:8123/callback',
     'http://[::1]:8123/callback',
   ])
-    assert.equal((await register({ redirect_uris: [uri] })).status, 201);
-  assert.equal((await register({ token_endpoint_auth_method: 'client_secret_post' })).status, 400);
-  assert.equal((await register({ response_types: ['token'] })).status, 400);
-  assert.equal(
-    (await begin({ redirect_uri: 'https://app.example.test/connected?flow=other' })).status,
-    400,
-  );
+    await expectStatus(201, register({ redirect_uris: [uri] }));
+  await expectStatus(400, register({ token_endpoint_auth_method: 'client_secret_post' }));
+  await expectStatus(400, register({ response_types: ['token'] }));
+  await expectStatus(400, begin({ redirect_uri: 'https://app.example.test/connected?flow=other' }));
   assert.equal(
     (await begin({ redirect_uri: 'https://attacker.test/callback' })).response.headers.get(
       'Location',
     ),
     null,
   );
-  assert.equal((await begin({ code_challenge_method: 'plain' })).status, 400);
-  assert.equal((await begin({ code_challenge: 'too-short' })).status, 400);
+  await expectStatus(400, begin({ code_challenge_method: 'plain' }));
+  await expectStatus(400, begin({ code_challenge: 'too-short' }));
   assert.equal(
     (await begin({ resource: 'https://another.test/mcp' })).data.error,
     'invalid_target',
   );
   assert.equal((await begin({ scope: 'owner' })).data.error, 'invalid_scope');
-  assert.equal(
-    (await call('/oauth/token?access_token=secret', { method: 'POST', form: {} })).status,
-    400,
-  );
-  assert.equal((await call('/oauth/authorize?client_id=x&client_id=y')).status, 400);
+  await expectStatus(400, call('/oauth/token?access_token=secret', { method: 'POST', form: {} }));
+  await expectStatus(400, call('/oauth/authorize?client_id=x&client_id=y'));
 });
 
 test('owner consent is explicit, same-origin, session-only, and reveals no code to other identities', async () => {
   const started = await begin();
   assert.equal(started.status, 302);
   const detailsPath = '/api/v1/mcp/oauth/request?request_id=' + started.requestId;
-  assert.equal((await call(detailsPath)).status, 401);
-  assert.equal((await call(detailsPath, { headers: bearer(owner.access_key) })).status, 403);
+  await expectStatus(401, call(detailsPath));
+  await expectStatus(403, call(detailsPath, { headers: bearer(owner.access_key) }));
   const details = await call(detailsPath, { headers: ownerHeaders() });
   assert.equal(details.status, 200);
   assert.equal(details.data.client.redirect_host, 'app.example.test');
   assert.equal(details.data.client.redirect_uri, callback);
   assert.equal(details.data.resource, resource);
-  assert.equal(
-    (
-      await approve(
-        started.requestId,
-        { name: 'Muse' },
-        { Cookie: cookie, Origin: 'https://attacker.test' },
-      )
-    ).status,
+  await expectStatus(
     403,
+    approve(
+      started.requestId,
+      { name: 'Muse' },
+      { Cookie: cookie, Origin: 'https://attacker.test' },
+    ),
   );
-  assert.equal(
-    (
-      await approve(
-        started.requestId,
-        { name: 'Muse' },
-        { ...bearer(owner.access_key), Origin: origin },
-      )
-    ).status,
+  await expectStatus(
     403,
+    approve(started.requestId, { name: 'Muse' }, { ...bearer(owner.access_key), Origin: origin }),
   );
-  assert.equal((await approve(started.requestId, { agent_id: owner.principal.id })).status, 400);
-  assert.equal(
-    (await approve(started.requestId, { name: 'Muse', agent_id: owner.principal.id })).status,
+  await expectStatus(400, approve(started.requestId, { agent_id: owner.principal.id }));
+  await expectStatus(
     400,
+    approve(started.requestId, { name: 'Muse', agent_id: owner.principal.id }),
   );
   assert.equal(
     db.prepare('SELECT COUNT(*) AS n FROM tokens').get().n,
@@ -261,8 +248,8 @@ test('owner consent is explicit, same-origin, session-only, and reveals no code 
   assert.equal(returned.searchParams.get('flow'), 'mcp');
   assert.equal(returned.searchParams.get('state'), 'opaque-state');
   assert.equal(returned.searchParams.get('iss'), origin);
-  assert.equal((await approve(started.requestId)).status, 410);
-  assert.equal((await call(detailsPath, { headers: ownerHeaders() })).status, 410);
+  await expectStatus(410, approve(started.requestId));
+  await expectStatus(410, call(detailsPath, { headers: ownerHeaders() }));
   const newAgent = db.prepare("SELECT * FROM principals WHERE name = 'Muse'").get() ?? null;
   assert.equal(newAgent.active, 1);
   assert.equal(newAgent.avatar, 'preset:muse');
@@ -270,8 +257,8 @@ test('owner consent is explicit, same-origin, session-only, and reveals no code 
 
 test('MCP icon choices apply only to new identities and reject invalid presets', async () => {
   const { requestId } = await begin();
-  assert.equal((await approve(requestId, { name: 'Muse', avatar: 'preset:unknown' })).status, 400);
-  assert.equal((await approve(requestId, { name: 'Muse', avatar: null })).status, 200);
+  await expectStatus(400, approve(requestId, { name: 'Muse', avatar: 'preset:unknown' }));
+  await expectStatus(200, approve(requestId, { name: 'Muse', avatar: null }));
   const agent = db.prepare("SELECT id,avatar FROM principals WHERE name='Muse'").get();
   assert.equal(agent.avatar, null);
   await codeGrant({ agent_id: agent.id, avatar: 'preset:dots' });
@@ -281,14 +268,11 @@ test('MCP icon choices apply only to new identities and reject invalid presets',
 test('code exchange binds client, redirect, resource, PKCE and is consumed only once atomically', async () => {
   const { code } = await codeGrant();
   const another = (await register({ client_name: 'Another app' })).data;
-  assert.equal((await exchange(code, {}, another)).status, 400);
-  assert.equal(
-    (await exchange(code, { redirect_uri: 'https://app.example.test/elsewhere' })).status,
-    400,
-  );
-  assert.equal((await exchange(code, { resource: 'https://another.test/mcp' })).status, 400);
-  assert.equal((await exchange(code, { code_verifier: 'b'.repeat(64) })).status, 400);
-  assert.equal((await exchange(code, { code_verifier: 'short' })).status, 400);
+  await expectStatus(400, exchange(code, {}, another));
+  await expectStatus(400, exchange(code, { redirect_uri: 'https://app.example.test/elsewhere' }));
+  await expectStatus(400, exchange(code, { resource: 'https://another.test/mcp' }));
+  await expectStatus(400, exchange(code, { code_verifier: 'b'.repeat(64) }));
+  await expectStatus(400, exchange(code, { code_verifier: 'short' }));
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM mcp_oauth_grants').get().n, 0);
   const attempts = await Promise.all([exchange(code), exchange(code)]);
   assert.deepEqual(attempts.map((r) => r.status).sort(), [200, 400]);
@@ -312,15 +296,13 @@ test('code exchange binds client, redirect, resource, PKCE and is consumed only 
     403,
     'OAuth grant cannot be reused on generic API',
   );
-  assert.equal(
-    (
-      await call('/api/v1/pairings', {
-        method: 'POST',
-        headers: bearer(result.data.access_token),
-        json: { name: 'Not authorized' },
-      })
-    ).status,
+  await expectStatus(
     403,
+    call('/api/v1/pairings', {
+      method: 'POST',
+      headers: bearer(result.data.access_token),
+      json: { name: 'Not authorized' },
+    }),
   );
   const stored =
     JSON.stringify(db.prepare('SELECT * FROM tokens').all()) +
@@ -334,15 +316,15 @@ test('expired requests and codes, deactivated agents, and replayed approval cann
   db.prepare(
     "UPDATE mcp_oauth_requests SET expires_at = '2000-01-01T00:00:00.000Z' WHERE id = ?",
   ).run(started.requestId);
-  assert.equal((await approve(started.requestId)).status, 410);
+  await expectStatus(410, approve(started.requestId));
   const { code, requestId } = await codeGrant();
   db.prepare(
     "UPDATE mcp_oauth_requests SET code_expires_at = '2000-01-01T00:00:00.000Z' WHERE id = ?",
   ).run(requestId);
-  assert.equal((await exchange(code)).status, 400);
+  await expectStatus(400, exchange(code));
   const another = await codeGrant({ name: 'Grok Bot' });
   db.prepare("UPDATE principals SET active = 0 WHERE name = 'Grok Bot'").run();
-  assert.equal((await exchange(another.code)).status, 400);
+  await expectStatus(400, exchange(another.code));
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM mcp_oauth_grants').get().n, 0);
 });
 
@@ -377,9 +359,9 @@ test('unused invitation identities can connect, stale invitations close, disable
     headers: ownerHeaders(),
   });
   assert.ok(!nextDetails.data.agents.some((a) => a.id === invitedAgent.id));
-  assert.equal((await approve(next.requestId, { agent_id: invitedAgent.id })).status, 400);
+  await expectStatus(400, approve(next.requestId, { agent_id: invitedAgent.id }));
   await assert.rejects(identity(issued.data.access_token), (e) => e.status === 401);
-  assert.equal((await refresh(issued.data.refresh_token)).status, 400);
+  await expectStatus(400, refresh(issued.data.refresh_token));
 });
 
 test('refresh rotates access and refresh credentials; replay revokes the entire connection', async () => {
@@ -391,9 +373,9 @@ test('refresh rotates access and refresh credentials; replay revokes the entire 
   assert.notEqual(rotated.data.refresh_token, issued.data.refresh_token);
   await assert.rejects(identity(issued.data.access_token), (e) => e.status === 401);
   await validate(rotated.data.access_token);
-  assert.equal((await refresh(issued.data.refresh_token)).status, 400);
+  await expectStatus(400, refresh(issued.data.refresh_token));
   await assert.rejects(identity(rotated.data.access_token), (e) => e.status === 401);
-  assert.equal((await refresh(rotated.data.refresh_token)).status, 400);
+  await expectStatus(400, refresh(rotated.data.refresh_token));
 });
 
 test('concurrent refresh reuse produces at most one credential set and revokes the family', async () => {
@@ -405,18 +387,15 @@ test('concurrent refresh reuse produces at most one credential set and revokes t
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 400]);
   const winner = results.find((r) => r.status === 200);
   await assert.rejects(identity(winner.data.access_token), (e) => e.status === 401);
-  assert.equal((await refresh(winner.data.refresh_token)).status, 400);
+  await expectStatus(400, refresh(winner.data.refresh_token));
 });
 
 test('refresh checks binding, principal, expiration, manual access revocation, and connection-parent revocation', async () => {
   const issued = await exchange((await codeGrant()).code);
-  assert.equal(
-    (await refresh(issued.data.refresh_token, { client_id: 'unknown-client' })).status,
-    401,
-  );
-  assert.equal(
-    (await refresh(issued.data.refresh_token, { resource: 'https://wrong.test/mcp' })).status,
+  await expectStatus(401, refresh(issued.data.refresh_token, { client_id: 'unknown-client' }));
+  await expectStatus(
     400,
+    refresh(issued.data.refresh_token, { resource: 'https://wrong.test/mcp' }),
   );
   await validate(issued.data.access_token);
   const linked = await identity(issued.data.access_token);
@@ -435,12 +414,12 @@ test('refresh checks binding, principal, expiration, manual access revocation, a
     'UPDATE tokens SET revoked_at = ? WHERE id = (SELECT parent_id FROM tokens WHERE id = ?)',
   ).run(new Date().toISOString(), parentIdentity.tokenId);
   await assert.rejects(identity(parentCase.data.access_token), (e) => e.status === 401);
-  assert.equal((await refresh(parentCase.data.refresh_token)).status, 400);
+  await expectStatus(400, refresh(parentCase.data.refresh_token));
   const expiresCase = await exchange((await codeGrant({ name: 'Expiry test' })).code);
   db.prepare(
     "UPDATE mcp_oauth_refresh SET expires_at = '2000-01-01T00:00:00.000Z' WHERE used_at IS NULL",
   ).run();
-  assert.equal((await refresh(expiresCase.data.refresh_token)).status, 400);
+  await expectStatus(400, refresh(expiresCase.data.refresh_token));
 });
 
 test('RFC 7009 revocation invalidates access and refresh without leaking unknown tokens', async () => {
@@ -451,24 +430,22 @@ test('RFC 7009 revocation invalidates access and refresh without leaking unknown
   });
   assert.equal(revoked.status, 200);
   await assert.rejects(identity(issued.data.access_token), (e) => e.status === 401);
-  assert.equal((await refresh(issued.data.refresh_token)).status, 400);
-  assert.equal(
-    (
-      await call('/oauth/revoke', {
-        method: 'POST',
-        form: { client_id: client.client_id, token: 'unknown-token' },
-      })
-    ).status,
+  await expectStatus(400, refresh(issued.data.refresh_token));
+  await expectStatus(
     200,
+    call('/oauth/revoke', {
+      method: 'POST',
+      form: { client_id: client.client_id, token: 'unknown-token' },
+    }),
   );
 });
 
 test('registration and pending authorization quotas are enforced inside writes', async () => {
   for (let i = 1; i < 50; i++)
-    assert.equal((await register({ client_name: 'Bounded app ' + i })).status, 201);
-  assert.equal((await register()).status, 429);
+    await expectStatus(201, register({ client_name: 'Bounded app ' + i }));
+  await expectStatus(429, register());
   for (let i = 0; i < 10; i++) assert.equal((await begin()).status, 302);
-  assert.equal((await begin()).status, 429);
+  await expectStatus(429, begin());
 });
 
 test('stale abandoned registrations are reclaimed without deleting established clients or live consent', async () => {
@@ -479,7 +456,7 @@ test('stale abandoned registrations are reclaimed without deleting established c
   assert.equal(pendingRequest.status, 302);
   const staleDate = new Date(Date.now() - 2 * 86400000).toISOString();
   db.prepare('UPDATE mcp_oauth_clients SET created_at = ?').run(staleDate);
-  assert.equal((await register({ client_name: 'While consent is live' })).status, 201);
+  await expectStatus(201, register({ client_name: 'While consent is live' }));
   assert.ok(
     db.prepare('SELECT 1 FROM mcp_oauth_clients WHERE id = ?').get(abandoned.client_id) ?? null,
     'live consent keeps an older unused registration',
@@ -493,7 +470,7 @@ test('stale abandoned registrations are reclaimed without deleting established c
       'INSERT INTO mcp_oauth_clients(id,name,redirect_uris,created_at) VALUES (?,?,?,?)',
     ).run('abandoned_' + i, 'Abandoned ' + i, JSON.stringify([callback]), staleDate);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM mcp_oauth_clients').get().n, 500);
-  assert.equal((await register({ client_name: 'Recovered capacity' })).status, 201);
+  await expectStatus(201, register({ client_name: 'Recovered capacity' }));
   assert.equal(
     db.prepare('SELECT 1 FROM mcp_oauth_clients WHERE id = ?').get(abandoned.client_id) ?? null,
     null,
@@ -515,26 +492,22 @@ test('disabling and re-enabling an agent cannot revive an approved but unexchang
   const { code, requestId } = await codeGrant();
   const { principal_id: agentId } =
     db.prepare('SELECT principal_id FROM mcp_oauth_requests WHERE id = ?').get(requestId) ?? null;
-  assert.equal(
-    (
-      await call('/api/v1/principals/' + agentId, {
-        method: 'PATCH',
-        headers: bearer(owner.access_key),
-        json: { active: false },
-      })
-    ).status,
+  await expectStatus(
     200,
+    call('/api/v1/principals/' + agentId, {
+      method: 'PATCH',
+      headers: bearer(owner.access_key),
+      json: { active: false },
+    }),
   );
-  assert.equal(
-    (
-      await call('/api/v1/principals/' + agentId, {
-        method: 'PATCH',
-        headers: bearer(owner.access_key),
-        json: { active: true },
-      })
-    ).status,
+  await expectStatus(
     200,
+    call('/api/v1/principals/' + agentId, {
+      method: 'PATCH',
+      headers: bearer(owner.access_key),
+      json: { active: true },
+    }),
   );
-  assert.equal((await exchange(code)).status, 400);
+  await expectStatus(400, exchange(code));
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM mcp_oauth_grants').get().n, 0);
 });

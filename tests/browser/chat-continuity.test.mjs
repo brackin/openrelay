@@ -1,3 +1,4 @@
+import { messagePosted, savedDrafts } from '../helpers/chat-browser.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { nativeBrowserFixture as fixture, waitForAppIdle } from '../helpers/native-browser.mjs';
@@ -5,20 +6,10 @@ import { nativeBrowserFixture as fixture, waitForAppIdle } from '../helpers/nati
 // What the chat keeps while people move around it: drafts and recipients per reply thread, the
 // reading place when earlier history loads, the conversation list cursor, a rejected send's text,
 // and when an agent page saves its reply-thread read marker.
-const posted = (response) =>
-  response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/messages';
 const savedCount = (f, content) =>
   f.app.database
     .prepare('SELECT COUNT(*) AS n FROM messages WHERE content=?')
     .get(JSON.stringify(content)).n;
-async function savedDrafts(page, owner) {
-  return new Map(
-    await page.evaluate(
-      (id) => JSON.parse(sessionStorage.getItem('openrelay-drafts:' + id) || '[]'),
-      owner.principal.id,
-    ),
-  );
-}
 async function openTopic(page, root) {
   await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
   await page.locator(`#topic-root .message[data-message="${root.id}"]`).waitFor();
@@ -155,7 +146,7 @@ test(
     assert.equal(drafts.get('thread:' + team.id)?.text, content);
     assert.equal(drafts.get('thread:' + team.id)?.attempt, null);
 
-    const response = page.waitForResponse(posted);
+    const response = page.waitForResponse(messagePosted);
     await page.locator('#main-message').press('Enter');
     const saved = (await (await response).json()).message;
     await page.locator(`#messages .message[data-message="${saved.id}"]`).waitFor();

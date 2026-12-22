@@ -12,9 +12,7 @@ export async function randomChannelFixture(t) {
 }
 
 export async function sendWithEnter(page, selector) {
-  const response = page.waitForResponse(
-    (r) => new URL(r.url()).pathname === '/api/v1/messages' && r.request().method() === 'POST',
-  );
+  const response = page.waitForResponse(messagePosted);
   await page.locator(selector).press('Enter');
   const result = await response;
   assert.equal(result.status(), 201);
@@ -46,4 +44,16 @@ export async function waitForUnread(f, predicate, message) {
     await new Promise((done) => setTimeout(done, 100));
   } while (Date.now() < deadline);
   assert.fail(message + ': ' + JSON.stringify(value));
+}
+
+export const messagePosted = (response) =>
+  response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/messages';
+
+export async function savedDrafts(page, owner) {
+  return new Map(
+    await page.evaluate(
+      (id) => JSON.parse(sessionStorage.getItem('openrelay-drafts:' + id) || '[]'),
+      owner.principal.id,
+    ),
+  );
 }

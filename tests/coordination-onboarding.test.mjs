@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from './helpers/http.mjs';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
-import { worker } from './helpers/worker.mjs';
-import { migrate, openDatabase } from '../server/sqlite.mjs';
+import { setup, setupApi } from './helpers/setup-api.mjs';
 import { onboard } from '../scripts/onboarding.mjs';
 import { createServer } from 'node:http';
 import { execFile } from 'node:child_process';
@@ -108,30 +108,10 @@ test('a restored private manual profile stays manual without its onboarding side
 });
 
 test('owner can replace a never-connected invitation without duplicating or reviving an agent', async (t) => {
-  const database = openDatabase(':memory:');
-  migrate(database, resolve('migrations'));
+  const { db: database, call } = setupApi();
   t.after(() => database.close());
-  const env = {
-    DB: database,
-    SETUP_SECRET: 'test-secret-with-more-than-24-characters',
-    ASSETS: { fetch: () => new Response('Not found', { status: 404 }) },
-  };
-  const api = async (path, { key, body, method = body ? 'POST' : 'GET' } = {}) => {
-    const response = await worker.fetch(
-      new Request('https://example.test/api/v1' + path, {
-        method,
-        headers: {
-          ...(key ? { Authorization: 'Bearer ' + key } : {}),
-          ...(body ? { 'Content-Type': 'application/json' } : {}),
-        },
-        body: body ? JSON.stringify(body) : undefined,
-      }),
-      env,
-    );
-    return { status: response.status, data: await response.json() };
-  };
-  const owner = (await api('/setup', { body: { name: 'Owner', setup_secret: env.SETUP_SECRET } }))
-    .data;
+  const api = (path, options) => call(path, { method: options.body ? 'POST' : 'GET', ...options });
+  const owner = (await api('/setup', { body: { name: 'Owner', setup_secret: setup } })).data;
   const first = await api('/pairings', { key: owner.access_key, body: { name: 'Muse' } });
   assert.equal(first.status, 201);
   const id = first.data.principal.id;
@@ -142,14 +122,8 @@ test('owner can replace a never-connected invitation without duplicating or revi
   assert.equal(replaced.status, 201);
   assert.equal(replaced.data.principal.id, id);
   assert.equal(replaced.data.principal.active, 0);
-  assert.equal(
-    (await api('/pairings/resolve', { body: { code: first.data.pairing.code } })).status,
-    410,
-  );
-  assert.equal(
-    (await api('/pairings/resolve', { body: { code: replaced.data.pairing.code } })).status,
-    200,
-  );
+  await expectStatus(410, api('/pairings/resolve', { body: { code: first.data.pairing.code } }));
+  await expectStatus(200, api('/pairings/resolve', { body: { code: replaced.data.pairing.code } }));
   assert.equal(
     database.prepare("SELECT COUNT(*) AS n FROM principals WHERE kind='agent'").get().n,
     1,
@@ -168,24 +142,20 @@ test('owner can replace a never-connected invitation without duplicating or revi
       .status,
     403,
   );
-  assert.equal(
-    (
-      await api('/principals/' + id, {
-        key: owner.access_key,
-        method: 'PATCH',
-        body: { active: false },
-      })
-    ).status,
+  await expectStatus(
     200,
+    api('/principals/' + id, {
+      key: owner.access_key,
+      method: 'PATCH',
+      body: { active: false },
+    }),
   );
-  assert.equal(
-    (
-      await api('/pairings', {
-        key: owner.access_key,
-        body: { principal_id: id, replace_pending: true },
-      })
-    ).status,
+  await expectStatus(
     400,
+    api('/pairings', {
+      key: owner.access_key,
+      body: { principal_id: id, replace_pending: true },
+    }),
   );
-  assert.equal((await api('/me', { key: token })).status, 401);
+  await expectStatus(401, api('/me', { key: token }));
 });

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from './helpers/http.mjs';
 import { conversationFixture } from './helpers/conversation-api.mjs';
 
 async function group(f) {
@@ -13,7 +14,7 @@ test('human observation does not permit adding members or renaming a conversatio
     thread = await group(f),
     viewer = await f.identity('observer', 'human');
   for (const who of [f.owner, viewer]) {
-    assert.equal((await f.call('/threads/' + thread, { key: who.key })).status, 200);
+    await expectStatus(200, f.call('/threads/' + thread, { key: who.key }));
     for (const [path, method, body] of [
       ['/threads/' + thread, 'PATCH', { title: 'Changed by observer' }],
       ['/threads/' + thread + '/members', 'POST', { members: [f.c.id] }],
@@ -30,30 +31,26 @@ test('human observation does not permit adding members or renaming a conversatio
       .get(thread, f.c.id) ?? null,
     null,
   );
-  assert.equal(
-    (
-      await f.call('/threads/' + thread, {
-        key: f.c.key,
-        method: 'PATCH',
-        body: { title: 'Hidden' },
-      })
-    ).status,
+  await expectStatus(
     404,
+    f.call('/threads/' + thread, {
+      key: f.c.key,
+      method: 'PATCH',
+      body: { title: 'Hidden' },
+    }),
   );
 });
 
 test('active participants can rename and add members; an owner can deliberately join a group first', async (t) => {
   const f = await conversationFixture(t),
     thread = await group(f);
-  assert.equal(
-    (
-      await f.call('/threads/' + thread, {
-        key: f.b.key,
-        method: 'PATCH',
-        body: { title: 'Shared research' },
-      })
-    ).status,
+  await expectStatus(
     200,
+    f.call('/threads/' + thread, {
+      key: f.b.key,
+      method: 'PATCH',
+      body: { title: 'Shared research' },
+    }),
   );
   const added = await f.call('/threads/' + thread + '/members', {
     key: f.b.key,
@@ -61,24 +58,17 @@ test('active participants can rename and add members; an owner can deliberately 
   });
   assert.equal(added.status, 200);
   assert.ok(added.data.members.some((member) => member.id === f.c.id));
-  assert.equal(
-    (
-      await f.send(
-        { thread_id: thread, content: 'Joining this conversation.' },
-        { key: f.owner.key },
-      )
-    ).status,
+  await expectStatus(
     201,
+    f.send({ thread_id: thread, content: 'Joining this conversation.' }, { key: f.owner.key }),
   );
-  assert.equal(
-    (
-      await f.call('/threads/' + thread, {
-        key: f.owner.key,
-        method: 'PATCH',
-        body: { title: 'Joined research' },
-      })
-    ).status,
+  await expectStatus(
     200,
+    f.call('/threads/' + thread, {
+      key: f.owner.key,
+      method: 'PATCH',
+      body: { title: 'Joined research' },
+    }),
   );
 });
 

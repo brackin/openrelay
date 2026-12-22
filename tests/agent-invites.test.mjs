@@ -1,14 +1,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { expectStatus } from './helpers/http.mjs';
 import { setupApi, setup } from './helpers/setup-api.mjs';
 
 // Owner-issued Agent invitations: a single-use link binds and activates exactly one device.
 let call, db, ownerKey, ownerId, dots;
-const tokenHash = async (token) =>
-  Array.from(
-    new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))),
-    (b) => b.toString(16).padStart(2, '0'),
-  ).join('');
+const tokenHash = (value) => createHash('sha256').update(value).digest('hex');
 const proof = () => 'agt_' + crypto.randomUUID().replaceAll('-', '');
 const invite = async (body) => (await call('/pairings', { method: 'POST', body })).data;
 
@@ -32,9 +30,9 @@ test('only the owner creates invitations, and the approval routes are gone', asy
       await call('/tokens', { method: 'POST', body: { principal_id: id, label: 'Dots device' } })
     ).data.token.token,
   };
-  assert.equal(
-    (await call('/pairings', { method: 'POST', key: dots.key, body: { name: 'Peer' } })).status,
+  await expectStatus(
     403,
+    call('/pairings', { method: 'POST', key: dots.key, body: { name: 'Peer' } }),
   );
   const created = await invite({ name: 'Muse phone', avatar: 'preset:muse' });
   assert.equal(created.principal.kind, 'agent');
@@ -97,7 +95,7 @@ test('resolve exposes only public invitation facts and never binds the invitatio
 test('an invitation connects one device immediately and keeps access after it expires', async () => {
   const { pairing } = await invite({ name: 'Instant peer' });
   const device = proof(),
-    hash = await tokenHash(device);
+    hash = tokenHash(device);
   const raced = await Promise.all(
     [hash, '7'.repeat(64)].map((token_hash) =>
       call('/pairings/request', {
@@ -167,14 +165,14 @@ test('an invitation connects one device immediately and keeps access after it ex
 test('invitation requests survive lost responses without exposing links or creating duplicates', async () => {
   const request_id = crypto.randomUUID();
   const path = '/pairings/status/' + request_id;
-  assert.equal((await call(path)).status, 404);
+  await expectStatus(404, call(path));
   const body = { name: 'Workshop', request_id };
   const created = await invite(body);
   const principal_id = created.principal.id;
-  assert.equal((await call('/pairings', { method: 'POST', body })).status, 409);
+  await expectStatus(409, call('/pairings', { method: 'POST', body }));
   assert.deepEqual((await call(path)).data, { principal_id, status: 'invited' });
-  assert.equal((await call(path, { key: dots.key })).status, 403);
-  assert.equal((await call(path, { key: null })).status, 401);
+  await expectStatus(403, call(path, { key: dots.key }));
+  await expectStatus(401, call(path, { key: null }));
   const replacement = crypto.randomUUID();
   await invite({ principal_id, replace_pending: true, request_id: replacement });
   assert.deepEqual((await call(path)).data, { principal_id, status: 'rejected' });
@@ -185,10 +183,7 @@ test('invitation requests survive lost responses without exposing links or creat
     principal_id,
     status: 'expired',
   });
-  assert.equal(
-    (await call('/pairings', { method: 'POST', body: { request_id: 'bad' } })).status,
-    400,
-  );
+  await expectStatus(400, call('/pairings', { method: 'POST', body: { request_id: 'bad' } }));
 });
 
 test('expiry and disabling the target close an unused invitation', async () => {
@@ -202,34 +197,30 @@ test('expiry and disabling the target close an unused invitation', async () => {
       .status,
     410,
   );
-  assert.equal(
-    (
-      await call('/pairings/request', {
-        method: 'POST',
-        key: null,
-        body: { code: expiring.code, token_hash: await tokenHash(proof()) },
-      })
-    ).status,
+  await expectStatus(
     410,
+    call('/pairings/request', {
+      method: 'POST',
+      key: null,
+      body: { code: expiring.code, token_hash: tokenHash(proof()) },
+    }),
   );
   const reconnect = (await invite({ principal_id: dots.id })).pairing;
-  assert.equal(
-    (await call(`/principals/${dots.id}`, { method: 'PATCH', body: { active: false } })).status,
+  await expectStatus(
     200,
+    call(`/principals/${dots.id}`, { method: 'PATCH', body: { active: false } }),
   );
   assert.equal(
     db.prepare('SELECT status AS s FROM pairings WHERE id = ?').get(reconnect.id).s,
     'rejected',
   );
-  assert.equal(
-    (
-      await call('/pairings/request', {
-        method: 'POST',
-        key: null,
-        body: { code: reconnect.code, token_hash: await tokenHash(proof()) },
-      })
-    ).status,
+  await expectStatus(
     410,
+    call('/pairings/request', {
+      method: 'POST',
+      key: null,
+      body: { code: reconnect.code, token_hash: tokenHash(proof()) },
+    }),
   );
 });
 

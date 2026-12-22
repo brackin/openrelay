@@ -5,10 +5,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
-import { runCli, runExecutable } from './helpers/cli.mjs';
+import { installCli, runCli, runExecutable } from './helpers/cli.mjs';
 import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import {
   chmod,
   cp,
@@ -470,27 +470,12 @@ for (const [bin, name, archiveName] of [
       const state = await instance(t);
       const place = await home(t, state.url);
       const prefix = join(place.root, 'tools');
-      let result = await run(
-        'npm',
-        [
-          'install',
-          '--global',
-          '--prefix',
-          prefix,
-          '--ignore-scripts',
-          '--no-audit',
-          '--no-fund',
-          '--offline',
-          resolve('dist', archiveName),
-        ],
-        place.env,
-      );
-      assert.equal(result.code, 0, result.stderr);
+      await installCli(prefix, place.env, archiveName);
       const cli = join(prefix, 'bin', bin),
         installed = join(prefix, 'lib', 'node_modules', name);
       // skill --install records its directory, so update refreshes that copy too.
       const extra = join(place.root, 'extra-skill');
-      result = await run(cli, ['skill', '--install', extra], place.env);
+      let result = await run(cli, ['skill', '--install', extra], place.env);
       assert.equal(result.code, 0, result.stderr);
       const profile = await readFile(place.profile);
       assert.equal((await run(cli, ['--version'], place.env)).stdout.trim(), current);

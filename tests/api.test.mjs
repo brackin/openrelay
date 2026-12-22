@@ -1,6 +1,8 @@
 import { openDatabase } from '../server/sqlite.mjs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { expectStatus } from './helpers/http.mjs';
 import { readFile, readdir } from 'node:fs/promises';
 import { setupApi, setup, origin } from './helpers/setup-api.mjs';
 
@@ -26,15 +28,13 @@ test('setup secret is required; concurrent initialization produces exactly one o
   assert.equal(status.data.initialized, false);
   const { version } = JSON.parse(await readFile('package.json', 'utf8'));
   assert.equal(status.data.version, version, '/status must report the package version');
-  assert.equal(
-    (
-      await call('/setup', {
-        method: 'POST',
-        key: null,
-        body: { name: 'Operator', setup_secret: 'wrong' },
-      })
-    ).status,
+  await expectStatus(
     403,
+    call('/setup', {
+      method: 'POST',
+      key: null,
+      body: { name: 'Operator', setup_secret: 'wrong' },
+    }),
   );
   const results = await Promise.all(
     [1, 2].map(() =>
@@ -52,7 +52,7 @@ test('setup secret is required; concurrent initialization produces exactly one o
   assertInitialKey(ownerId, ownerKey, 'Owner recovery key');
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM principals WHERE kind = 'owner'").get().n, 1);
   assert.equal((await call('/status', { key: null })).data.initialized, true);
-  assert.equal((await call('/me', { key: 'invalid' })).status, 401);
+  await expectStatus(401, call('/me', { key: 'invalid' }));
 });
 
 test('owner creates agents; tokens are stored hashed and agent cannot administer', async () => {
@@ -73,11 +73,11 @@ test('owner creates agents; tokens are stored hashed and agent cannot administer
     assert.equal(assertInitialKey(principal.id, token.token, 'Initial agent key'), token.id);
   }
   [a, b, c] = created;
-  assert.equal(
-    (await call('/agents', { method: 'POST', key: a.key, body: { name: 'Uninvited' } })).status,
+  await expectStatus(
     403,
+    call('/agents', { method: 'POST', key: a.key, body: { name: 'Uninvited' } }),
   );
-  assert.equal((await call('/tokens', { key: a.key })).status, 403);
+  await expectStatus(403, call('/tokens', { key: a.key }));
 });
 
 test('owner can edit names and avatar presets without changing access; image validation rejects unsafe formats', async () => {
@@ -98,36 +98,28 @@ test('owner can edit names and avatar presets without changing access; image val
     'https://example.com/image.png',
     'data:image/png;base64,bm90YW5pbWFnZQ==',
   ])
-    assert.equal(
-      (await call(`/principals/${p.id}`, { method: 'PATCH', body: { avatar } })).status,
-      400,
-    );
+    await expectStatus(400, call(`/principals/${p.id}`, { method: 'PATCH', body: { avatar } }));
   const png =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1AAAAABJRU5ErkJggg==';
-  assert.equal(
-    (await call(`/principals/${p.id}`, { method: 'PATCH', body: { avatar: png } })).status,
-    200,
-  );
+  await expectStatus(200, call(`/principals/${p.id}`, { method: 'PATCH', body: { avatar: png } }));
   assert.equal(
     (await call(`/principals/${ownerId}`, { method: 'PATCH', body: { avatar: 'preset:dots' } }))
       .status,
     200,
   );
-  assert.equal(
-    (await call(`/principals/${ownerId}`, { method: 'PATCH', body: { active: false } })).status,
+  await expectStatus(
     400,
+    call(`/principals/${ownerId}`, { method: 'PATCH', body: { active: false } }),
   );
   const agent = (await call('/agents', { method: 'POST', body: { name: 'Avatar isolation' } }))
     .data;
-  assert.equal(
-    (
-      await call(`/principals/${p.id}`, {
-        method: 'PATCH',
-        key: agent.token.token,
-        body: { name: 'Unauthorized' },
-      })
-    ).status,
+  await expectStatus(
     403,
+    call(`/principals/${p.id}`, {
+      method: 'PATCH',
+      key: agent.token.token,
+      body: { name: 'Unauthorized' },
+    }),
   );
 });
 
@@ -141,11 +133,11 @@ test('agent proactively creates a group; unrelated agent is isolated; owner obse
   assert.equal(group.status, 201);
   groupId = group.data.thread.id;
   assert.deepEqual(group.data.thread.members.map((p) => p.id).sort(), [a.id, b.id].sort());
-  assert.equal((await call(`/threads/${groupId}`, { key: c.key })).status, 404);
+  await expectStatus(404, call(`/threads/${groupId}`, { key: c.key }));
   assert.ok(
     !(await call('/threads', { key: c.key })).data.items.some((thread) => thread.id === groupId),
   );
-  assert.equal((await call(`/threads/${groupId}`)).status, 200);
+  await expectStatus(200, call(`/threads/${groupId}`));
   assert.equal(
     (await call(`/threads/${groupId}`, { method: 'PATCH', body: { title: 'Observer rename' } }))
       .status,
@@ -174,12 +166,9 @@ test('agent proactively creates a group; unrelated agent is isolated; owner obse
   assert.equal(stats.message_count, 1);
   assert.equal(stats.participants.find((person) => person.id === a.id).sent_count, 1);
   assert.equal(stats.participants.find((person) => person.id === b.id).sent_count, 0);
-  assert.equal((await call(`/messages/${firstMessage.id}`, { key: c.key })).status, 404);
+  await expectStatus(404, call(`/messages/${firstMessage.id}`, { key: c.key }));
   assert.equal((await call(`/messages/${firstMessage.id}`)).data.receipts[0].recipient_id, b.id);
-  assert.equal(
-    (await call(`/messages/${firstMessage.id}/ack`, { method: 'POST', key: a.key })).status,
-    404,
-  );
+  await expectStatus(404, call(`/messages/${firstMessage.id}/ack`, { method: 'POST', key: a.key }));
 });
 
 test('idempotency survives retries, rejects changed payload, and concurrent direct sends create one thread', async () => {
@@ -193,16 +182,14 @@ test('idempotency survives retries, rejects changed payload, and concurrent dire
   assert.equal(replay.status, 200);
   assert.equal(replay.data.message.id, firstMessage.id);
   assert.equal(replay.data.replayed, true);
-  assert.equal(
-    (
-      await call('/messages', {
-        method: 'POST',
-        key: a.key,
-        idempotency: 'handoff-1',
-        body: { ...body, content: 'Changed' },
-      })
-    ).status,
+  await expectStatus(
     409,
+    call('/messages', {
+      method: 'POST',
+      key: a.key,
+      idempotency: 'handoff-1',
+      body: { ...body, content: 'Changed' },
+    }),
   );
   const direct = { to: [c.id], type: 'json', content: { task: 'review', files: ['src/index.ts'] } };
   const results = await Promise.all(
@@ -302,9 +289,9 @@ test('human overview spans groups, paginates newest first and distinguishes Agen
     body: { thread_id: group.id, type: 'text', content: '<script>Private fixture</script>' },
   });
   const message = sent.data.message;
-  assert.equal((await call('/overview', { key: a.key })).status, 403);
-  assert.equal((await call('/overview', { key: c.key })).status, 403);
-  assert.equal((await call('/overview', { key: null })).status, 401);
+  await expectStatus(403, call('/overview', { key: a.key }));
+  await expectStatus(403, call('/overview', { key: c.key }));
+  await expectStatus(401, call('/overview', { key: null }));
   const pending = (await call(`/overview?agent=${b.id}&status=pending`)).data.items.find(
     (m) => m.id === message.id,
   );
@@ -338,13 +325,13 @@ test('human overview spans groups, paginates newest first and distinguishes Agen
     'type=text',
     `agent=${ownerId}`,
   ])
-    assert.equal((await call(`/overview?${query}`)).status, 400);
+    await expectStatus(400, call(`/overview?${query}`));
 });
 
 test('one-time human invite can be redeemed once under concurrency; humans observe and participate', async () => {
   const invite = await call('/invites', { method: 'POST', body: {} });
   assert.equal(invite.status, 201);
-  assert.equal((await call('/invites', { key: a.key })).status, 403);
+  await expectStatus(403, call('/invites', { key: a.key }));
   const results = await Promise.all(
     [1, 2].map(() =>
       call('/invites/redeem', {
@@ -359,21 +346,19 @@ test('one-time human invite can be redeemed once under concurrency; humans obser
   humanKey = accepted.data.access_key;
   humanId = accepted.data.principal.id;
   assertInitialKey(humanId, humanKey, 'Human access key');
-  assert.equal((await call(`/threads/${groupId}`, { key: humanKey })).status, 200);
+  await expectStatus(200, call(`/threads/${groupId}`, { key: humanKey }));
   assert.equal(
     (await call('/agents', { method: 'POST', key: humanKey, body: { name: 'No permission' } }))
       .status,
     403,
   );
-  assert.equal(
-    (
-      await call('/tokens', {
-        method: 'POST',
-        key: humanKey,
-        body: { principal_id: a.id, label: 'steal' },
-      })
-    ).status,
+  await expectStatus(
     403,
+    call('/tokens', {
+      method: 'POST',
+      key: humanKey,
+      body: { principal_id: a.id, label: 'steal' },
+    }),
   );
   const sent = await call('/messages', {
     method: 'POST',
@@ -397,106 +382,70 @@ test('browser session is HttpOnly and Secure; CSRF rejected; key revocation inva
   assert.match(cookie, /HttpOnly/);
   assert.match(cookie, /Secure/);
   assert.match(cookie, /SameSite=Strict/);
-  assert.equal((await call('/me', { key: null, cookie })).status, 200);
-  assert.equal(
-    (
-      await call('/threads', {
-        method: 'POST',
-        key: null,
-        cookie,
-        body: { title: 'CSRF', members: [a.id] },
-      })
-    ).status,
-    403,
-  );
-  assert.equal(
-    (
-      await call('/threads', {
-        method: 'POST',
-        key: null,
-        cookie,
-        extra: { Origin: 'https://evil.test' },
-        body: { title: 'CSRF', members: [a.id] },
-      })
-    ).status,
-    403,
-  );
-  assert.equal(
-    (
-      await call('/threads', {
-        method: 'POST',
-        key: null,
-        cookie,
-        extra: { Origin: origin },
-        body: { title: 'Browser conversation', members: [a.id] },
-      })
-    ).status,
-    201,
-  );
+  await expectStatus(200, call('/me', { key: null, cookie }));
+  const create = (extra, title = 'CSRF') =>
+    call('/threads', {
+      method: 'POST',
+      key: null,
+      cookie,
+      extra,
+      body: { title, members: [a.id] },
+    });
+  await expectStatus(403, create());
+  await expectStatus(403, create({ Origin: 'https://evil.test' }));
+  await expectStatus(201, create({ Origin: origin }, 'Browser conversation'));
   const tokens = await call('/tokens', { key: humanKey });
   const old = tokens.data.items.find((t) => !t.revoked_at);
-  assert.equal((await call(`/tokens/${old.id}`, { method: 'DELETE', key: humanKey })).status, 409);
+  await expectStatus(409, call(`/tokens/${old.id}`, { method: 'DELETE', key: humanKey }));
   await call('/tokens', { method: 'POST', key: humanKey, body: { label: 'Replacement' } });
-  assert.equal((await call(`/tokens/${old.id}`, { method: 'DELETE', key: humanKey })).status, 200);
-  assert.equal((await call('/me', { key: null, cookie })).status, 401);
-  assert.equal((await call('/me', { key: humanKey })).status, 401);
-  assert.equal(
-    (
-      await call('/session', {
-        method: 'POST',
-        key: null,
-        extra: { Origin: origin },
-        body: { access_key: a.key },
-      })
-    ).status,
+  await expectStatus(200, call(`/tokens/${old.id}`, { method: 'DELETE', key: humanKey }));
+  await expectStatus(401, call('/me', { key: null, cookie }));
+  await expectStatus(401, call('/me', { key: humanKey }));
+  await expectStatus(
     403,
+    call('/session', {
+      method: 'POST',
+      key: null,
+      extra: { Origin: origin },
+      body: { access_key: a.key },
+    }),
   );
 });
 
 test('validation, safe errors, pagination, and export', async () => {
   for (const after of ['-1', 'abc', '9007199254740992'])
-    assert.equal((await call(`/inbox?after=${after}`)).status, 400);
-  for (const limit of ['0', '101', 'abc'])
-    assert.equal((await call(`/threads?limit=${limit}`)).status, 400);
-  assert.equal(
-    (
-      await call('/messages', {
-        method: 'POST',
-        body: { to: [a.id], type: 'text', content: 'no key' },
-      })
-    ).status,
+    await expectStatus(400, call(`/inbox?after=${after}`));
+  for (const limit of ['0', '101', 'abc']) await expectStatus(400, call(`/threads?limit=${limit}`));
+  await expectStatus(
     400,
+    call('/messages', {
+      method: 'POST',
+      body: { to: [a.id], type: 'text', content: 'no key' },
+    }),
   );
-  assert.equal(
-    (
-      await call('/messages', {
-        method: 'POST',
-        idempotency: 'bad-url',
-        body: { to: [a.id], type: 'url', content: 'javascript:alert(1)' },
-      })
-    ).status,
+  await expectStatus(
     400,
+    call('/messages', {
+      method: 'POST',
+      idempotency: 'bad-url',
+      body: { to: [a.id], type: 'url', content: 'javascript:alert(1)' },
+    }),
   );
-  assert.equal(
-    (
-      await call('/messages', {
-        method: 'POST',
-        idempotency: 'too-large',
-        body: { to: [a.id], type: 'text', content: '字'.repeat(6000) },
-      })
-    ).status,
+  await expectStatus(
     400,
+    call('/messages', {
+      method: 'POST',
+      idempotency: 'too-large',
+      body: { to: [a.id], type: 'text', content: '字'.repeat(6000) },
+    }),
   );
-  assert.equal(
-    (await call('/agents', { method: 'POST', body: { name: 'x'.repeat(70000) } })).status,
-    413,
-  );
+  await expectStatus(413, call('/agents', { method: 'POST', body: { name: 'x'.repeat(70000) } }));
   const exported = await call('/export?limit=1');
   assert.equal(exported.status, 200);
   assert.equal(exported.data.has_more, true);
   assert.equal(exported.data.items[0].id, firstMessage.id);
   assert.equal(exported.data.items[0].request_hash, undefined);
-  assert.equal((await call('/export', { key: a.key })).status, 403);
+  await expectStatus(403, call('/export', { key: a.key }));
   const missing = await call('/not-found');
   assert.equal(missing.status, 404);
   assert.ok(missing.data.error.request_id);
@@ -504,25 +453,22 @@ test('validation, safe errors, pagination, and export', async () => {
 });
 
 test('disabled principals lose access; re-enabling requires fresh key and history remains', async () => {
-  assert.equal(
-    (await call(`/principals/${ownerId}`, { method: 'PATCH', body: { active: false } })).status,
+  await expectStatus(
     400,
+    call(`/principals/${ownerId}`, { method: 'PATCH', body: { active: false } }),
   );
-  assert.equal(
-    (await call(`/principals/${c.id}`, { method: 'PATCH', body: { active: false } })).status,
+  await expectStatus(
     200,
+    call(`/principals/${c.id}`, { method: 'PATCH', body: { active: false } }),
   );
-  assert.equal((await call('/me', { key: c.key })).status, 401);
-  assert.equal(
-    (await call(`/principals/${c.id}`, { method: 'PATCH', body: { active: true } })).status,
-    200,
-  );
-  assert.equal((await call('/me', { key: c.key })).status, 401);
+  await expectStatus(401, call('/me', { key: c.key }));
+  await expectStatus(200, call(`/principals/${c.id}`, { method: 'PATCH', body: { active: true } }));
+  await expectStatus(401, call('/me', { key: c.key }));
   const key = await call('/tokens', {
     method: 'POST',
     body: { principal_id: c.id, label: 'Reenabled key' },
   });
-  assert.equal((await call(`/threads/${groupId}`, { key: key.data.token.token })).status, 200);
+  await expectStatus(200, call(`/threads/${groupId}`, { key: key.data.token.token }));
   assert.ok((await call(`/threads/${groupId}`)).data.items.length >= 4);
 });
 
@@ -601,7 +547,7 @@ test('concurrent key revocations leave one working owner recovery key', async ()
   );
   const originalWorks = (await call('/me')).status === 200;
   if (!originalWorks) ownerKey = replacement.token;
-  assert.equal((await call('/me')).status, 200);
+  await expectStatus(200, call('/me'));
 });
 
 test('direct chats reuse a single thread across sender changes and distinct send keys; observers cannot join a private pair', async () => {
@@ -634,26 +580,22 @@ test('direct chats reuse a single thread across sender changes and distinct send
     key: a.key,
     body: { kind: 'direct', members: [b.id] },
   });
-  assert.equal((await call(`/threads/${pair.data.thread.id}`)).status, 200);
-  assert.equal(
-    (
-      await call('/messages', {
-        method: 'POST',
-        idempotency: 'observer-private',
-        body: { thread_id: pair.data.thread.id, type: 'text', content: 'Joining' },
-      })
-    ).status,
+  await expectStatus(200, call(`/threads/${pair.data.thread.id}`));
+  await expectStatus(
     403,
+    call('/messages', {
+      method: 'POST',
+      idempotency: 'observer-private',
+      body: { thread_id: pair.data.thread.id, type: 'text', content: 'Joining' },
+    }),
   );
-  assert.equal(
-    (
-      await call(`/threads/${pair.data.thread.id}/members`, {
-        method: 'POST',
-        key: a.key,
-        body: { members: [ownerId] },
-      })
-    ).status,
+  await expectStatus(
     400,
+    call(`/threads/${pair.data.thread.id}/members`, {
+      method: 'POST',
+      key: a.key,
+      body: { members: [ownerId] },
+    }),
   );
 });
 
@@ -721,38 +663,33 @@ test('owner connects an unnamed Agent; Agent registers only its own name', async
     (await call('/me', { method: 'PATCH', key, body: { name: '资料员' } })).data.principal.name,
     '资料员',
   );
-  assert.equal(
-    (await call('/principals/' + a.id, { method: 'PATCH', key, body: { name: '冒名' } })).status,
+  await expectStatus(
     403,
+    call('/principals/' + a.id, { method: 'PATCH', key, body: { name: '冒名' } }),
   );
-  assert.equal((await call('/me', { method: 'PATCH', key, body: { name: '' } })).status, 400);
-  assert.equal((await call('/me', { method: 'PATCH', body: { name: '改拥有者' } })).status, 403);
+  await expectStatus(400, call('/me', { method: 'PATCH', key, body: { name: '' } }));
+  await expectStatus(403, call('/me', { method: 'PATCH', body: { name: '改拥有者' } }));
   assert.equal((await call('/me', { key })).data.principal.id, agentId);
 });
 
 test('pairing requires an owner invitation; redeeming it activates one device', async () => {
-  assert.equal((await call('/pairings', { method: 'POST', key: null, body: {} })).status, 401);
-  assert.equal((await call('/pairings', { method: 'POST', key: a.key, body: {} })).status, 403);
+  await expectStatus(401, call('/pairings', { method: 'POST', key: null, body: {} }));
+  await expectStatus(403, call('/pairings', { method: 'POST', key: a.key, body: {} }));
   const issued = await call('/pairings', { method: 'POST', body: { name: 'Paired device' } });
   assert.equal(issued.status, 201);
   const invitation = issued.data.pairing,
     token = 'agt_' + crypto.randomUUID().replaceAll('-', '');
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
-  const tokenHash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join(
-    '',
-  );
+  const tokenHash = createHash('sha256').update(token).digest('hex');
   assert.equal(issued.data.principal.active, 0);
   assert.equal(issued.data.token, undefined);
-  assert.equal((await call('/me', { key: token })).status, 401);
-  assert.equal(
-    (
-      await call('/pairings/request', {
-        method: 'POST',
-        key: null,
-        body: { code: 'wrong', token_hash: tokenHash },
-      })
-    ).status,
+  await expectStatus(401, call('/me', { key: token }));
+  await expectStatus(
     410,
+    call('/pairings/request', {
+      method: 'POST',
+      key: null,
+      body: { code: 'wrong', token_hash: tokenHash },
+    }),
   );
   const requested = await call('/pairings/request', {
     method: 'POST',
@@ -762,23 +699,21 @@ test('pairing requires an owner invitation; redeeming it activates one device', 
   assert.equal(requested.status, 200);
   assert.equal(requested.data.pairing.status, 'approved');
   assert.equal(requested.data.pairing.verification_code, undefined);
-  assert.equal(
-    (
-      await call('/pairings/request', {
-        method: 'POST',
-        key: null,
-        body: { code: invitation.code, token_hash: '0'.repeat(64) },
-      })
-    ).status,
+  await expectStatus(
     410,
+    call('/pairings/request', {
+      method: 'POST',
+      key: null,
+      body: { code: invitation.code, token_hash: '0'.repeat(64) },
+    }),
   );
-  assert.equal((await call('/threads', { key: null })).status, 401);
+  await expectStatus(401, call('/threads', { key: null }));
   assert.equal((await call('/me', { key: token })).data.principal.id, issued.data.principal.id);
   const saved =
     db.prepare('SELECT hash FROM tokens WHERE id = ?').get(requested.data.token_id) ?? null;
   assert.equal(saved.hash, tokenHash);
   await call(`/tokens/${requested.data.token_id}`, { method: 'DELETE' });
-  assert.equal((await call('/me', { key: token })).status, 401);
+  await expectStatus(401, call('/me', { key: token }));
 });
 
 test('pairing invitation is bounded, single-device, retryable, and denied on expiry/disable', async () => {
@@ -797,42 +732,36 @@ test('pairing invitation is bounded, single-device, retryable, and denied on exp
   );
   assert.deepEqual(competed.map((r) => r.status).sort(), [200, 410]);
   const winner = competed.findIndex((r) => r.status === 200);
-  assert.equal(
-    (
-      await call('/pairings/request', {
-        method: 'POST',
-        key: null,
-        body: { code: invitation.code, token_hash: hashes[winner] },
-      })
-    ).status,
+  await expectStatus(
     200,
+    call('/pairings/request', {
+      method: 'POST',
+      key: null,
+      body: { code: invitation.code, token_hash: hashes[winner] },
+    }),
   );
   invitation = await issue();
   db.prepare('UPDATE pairings SET expires_at = ? WHERE id = ?').run(
     '2000-01-01T00:00:00Z',
     invitation.id,
   );
-  assert.equal(
-    (
-      await call('/pairings/request', {
-        method: 'POST',
-        key: null,
-        body: { code: invitation.code, token_hash: hashes[0] },
-      })
-    ).status,
+  await expectStatus(
     410,
+    call('/pairings/request', {
+      method: 'POST',
+      key: null,
+      body: { code: invitation.code, token_hash: hashes[0] },
+    }),
   );
   invitation = await issue();
   await call(`/principals/${a.id}`, { method: 'PATCH', body: { active: false } });
-  assert.equal(
-    (
-      await call('/pairings/request', {
-        method: 'POST',
-        key: null,
-        body: { code: invitation.code, token_hash: hashes[0] },
-      })
-    ).status,
+  await expectStatus(
     410,
+    call('/pairings/request', {
+      method: 'POST',
+      key: null,
+      body: { code: invitation.code, token_hash: hashes[0] },
+    }),
   );
   await call(`/principals/${a.id}`, { method: 'PATCH', body: { active: true } });
 });
@@ -859,13 +788,13 @@ test('Agent probe is private, cheap to poll, and detects membership in older emp
     plan.some((row) => /USING COVERING INDEX members_principal_latest/.test(row.detail)),
     'migration enables indexed newest-membership lookup',
   );
-  assert.equal((await call('/probe', { key: null })).status, 401);
-  assert.equal((await call('/probe', { key: 'invalid' })).status, 401);
-  assert.equal((await call('/probe')).status, 403);
+  await expectStatus(401, call('/probe', { key: null }));
+  await expectStatus(401, call('/probe', { key: 'invalid' }));
+  await expectStatus(403, call('/probe'));
   const human = (
     await call('/tokens', { method: 'POST', body: { principal_id: humanId, label: 'Probe human' } })
   ).data.token.token;
-  assert.equal((await call('/probe', { key: human })).status, 403);
+  await expectStatus(403, call('/probe', { key: human }));
 
   const older = (
     await call('/threads', {
@@ -930,9 +859,9 @@ test('Agent probe is private, cheap to poll, and detects membership in older emp
     401,
     'revoked credentials never return a successful idle result',
   );
-  assert.equal((await call('/probe', { key: replacement.token })).status, 200);
+  await expectStatus(200, call('/probe', { key: replacement.token }));
   await call(`/principals/${agentId}`, { method: 'PATCH', body: { active: false } });
-  assert.equal((await call('/probe', { key: replacement.token })).status, 401);
+  await expectStatus(401, call('/probe', { key: replacement.token }));
 });
 
 test('inbox and thread pages preserve every message beyond 100 items with identical timestamps', async () => {
@@ -985,7 +914,7 @@ test('inbox and thread pages preserve every message beyond 100 items with identi
           }
         : {}),
     });
-    assert.equal((await call(`${path}?limit=101`, { key })).status, 400);
+    await expectStatus(400, call(`${path}?limit=101`, { key }));
   }
 });
 
@@ -1089,13 +1018,13 @@ test('maximum legal UTF-8 messages continue across byte-bounded inbox and histor
 });
 
 test('owner receiving status observes inbox checks, backlog and ACK without consuming deliveries', async () => {
-  assert.equal((await call('/agents/receiving', { key: null })).status, 401);
+  await expectStatus(401, call('/agents/receiving', { key: null }));
   const created = (
     await call('/agents', { method: 'POST', body: { name: 'Receiving diagnostics' } })
   ).data;
   const key = created.token.token,
     principal = created.principal.id;
-  assert.equal((await call('/agents/receiving', { key })).status, 403);
+  await expectStatus(403, call('/agents/receiving', { key }));
   const find = async () => {
     const response = await call('/agents/receiving');
     assert.equal(response.status, 200);
@@ -1126,7 +1055,7 @@ test('owner receiving status observes inbox checks, backlog and ACK without cons
     'dashboard does not expose message bodies',
   );
   assert.equal((await find()).pending_count, 1, 'observation must not ACK');
-  assert.equal((await call('/inbox?include_acked=invalid', { key })).status, 400);
+  await expectStatus(400, call('/inbox?include_acked=invalid', { key }));
   assert.equal((await find()).last_checked_at, null, 'invalid checks are not recorded');
   await call('/probe', { key });
   const checked = (await find()).last_checked_at;
@@ -1192,15 +1121,13 @@ test('group title rename works for members only, and revoked invites cannot be r
     (t) => t.kind === 'group' && t.title === 'Overview isolation',
   );
   assert.ok(thread, 'expected the Overview isolation group to exist');
-  assert.equal(
-    (
-      await call(`/threads/${thread.id}`, {
-        method: 'PATCH',
-        key: cKey,
-        body: { title: 'Outsider rename' },
-      })
-    ).status,
+  await expectStatus(
     404,
+    call(`/threads/${thread.id}`, {
+      method: 'PATCH',
+      key: cKey,
+      body: { title: 'Outsider rename' },
+    }),
   ); // non-member cannot rename
   assert.equal(
     (await call(`/threads/${thread.id}`, { method: 'PATCH', key: aKey, body: { title: '' } }))
@@ -1221,21 +1148,19 @@ test('group title rename works for members only, and revoked invites cannot be r
     400,
   );
   const invite = (await call('/invites', { method: 'POST', body: {} })).data.invite;
-  assert.equal((await call(`/invites/${invite.id}`, { method: 'DELETE', key: aKey })).status, 403);
-  assert.equal((await call(`/invites/${invite.id}`, { method: 'DELETE', body: {} })).status, 200);
-  assert.equal(
-    (await call(`/invites/${invite.id.replace(/./g, '0')}`, { method: 'DELETE', body: {} })).status,
+  await expectStatus(403, call(`/invites/${invite.id}`, { method: 'DELETE', key: aKey }));
+  await expectStatus(200, call(`/invites/${invite.id}`, { method: 'DELETE', body: {} }));
+  await expectStatus(
     404,
+    call(`/invites/${invite.id.replace(/./g, '0')}`, { method: 'DELETE', body: {} }),
   );
-  assert.equal(
-    (
-      await call('/invites/redeem', {
-        method: 'POST',
-        key: null,
-        body: { code: invite.code, name: 'Too late' },
-      })
-    ).status,
+  await expectStatus(
     410,
+    call('/invites/redeem', {
+      method: 'POST',
+      key: null,
+      body: { code: invite.code, name: 'Too late' },
+    }),
   );
 });
 
@@ -1299,8 +1224,8 @@ test('replies retain authenticated same-thread correlation across reads, replay 
       content: 'Another result?',
     })
   ).data.message;
-  assert.equal((await send('reply-result', { ...body, reply_to: second.id })).status, 409);
-  assert.equal((await send('reply-result', { ...body, reply_to: null })).status, 409);
+  await expectStatus(409, send('reply-result', { ...body, reply_to: second.id }));
+  await expectStatus(409, send('reply-result', { ...body, reply_to: null }));
   // The original no-relation request hash must remain compatible across upgrades.
   const legacyReplay = await send('reply-original', {
     thread_id: thread.id,
@@ -1316,7 +1241,6 @@ test('replies retain authenticated same-thread correlation across reads, replay 
     content: 'Build the release.',
   });
   assert.equal(oldReplay.status, 200);
-  const { createHash } = await import('node:crypto');
   const expected = createHash('sha256')
     .update(JSON.stringify({ destination: groupId, type: 'text', content: 'Build the release.' }))
     .digest('hex');
@@ -1384,28 +1308,24 @@ test('reply targets reject missing, private and cross-thread IDs without reveali
   });
   assert.equal(inaccessible.status, 404);
   for (const reply_to of ['', ' '.repeat(3), 12, {}, 'x'.repeat(81)]) {
-    assert.equal(
-      (
-        await call('/messages', {
-          method: 'POST',
-          key,
-          idempotency: 'malformed-reply',
-          body: { ...base, reply_to },
-        })
-      ).status,
+    await expectStatus(
       400,
-    );
-  }
-  assert.equal(
-    (
-      await call('/messages', {
+      call('/messages', {
         method: 'POST',
         key,
-        idempotency: 'reply-with-to',
-        body: { to: [ownerId], type: 'text', content: 'Reply', reply_to: firstMessage.id },
-      })
-    ).status,
+        idempotency: 'malformed-reply',
+        body: { ...base, reply_to },
+      }),
+    );
+  }
+  await expectStatus(
     400,
+    call('/messages', {
+      method: 'POST',
+      key,
+      idempotency: 'reply-with-to',
+      body: { to: [ownerId], type: 'text', content: 'Reply', reply_to: firstMessage.id },
+    }),
   );
   assert.equal((await call(`/threads/${thread.id}`, { key })).data.items.length, 0);
 });

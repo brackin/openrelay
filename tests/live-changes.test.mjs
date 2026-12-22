@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from './helpers/http.mjs';
 import { conversationFixture, hash, origin } from './helpers/conversation-api.mjs';
 import { migrate } from '../server/sqlite.mjs';
 
@@ -23,22 +24,19 @@ test('browser changes require a current human cookie session and never expose co
     tasks: await hash('[]'),
   });
   assert.equal(empty.headers.get('cache-control'), 'no-store');
-  assert.equal((await f.call('/browser/changes', { key: null })).status, 401);
-  assert.equal((await f.call('/browser/changes', { key: f.owner.key })).status, 403);
-  assert.equal((await f.call('/browser/changes', { key: f.a.key })).status, 403);
-  assert.equal(
-    (await f.call('/browser/changes', { key: cookie.slice('ag_session='.length) })).status,
+  await expectStatus(401, f.call('/browser/changes', { key: null }));
+  await expectStatus(403, f.call('/browser/changes', { key: f.owner.key }));
+  await expectStatus(403, f.call('/browser/changes', { key: f.a.key }));
+  await expectStatus(403, f.call('/browser/changes', { key: cookie.slice('ag_session='.length) }));
+  await expectStatus(
     403,
+    check({ headers: { Cookie: cookie, Origin: 'https://other.example.test' } }),
   );
-  assert.equal(
-    (await check({ headers: { Cookie: cookie, Origin: 'https://other.example.test' } })).status,
-    403,
-  );
-  assert.equal((await check({ headers: { Cookie: cookie, Origin: origin } })).status, 200);
+  await expectStatus(200, check({ headers: { Cookie: cookie, Origin: origin } }));
   const human = await f.identity('observer', 'human'),
     humanCookie = await f.session(human);
-  assert.equal((await check({ headers: { Cookie: humanCookie } })).status, 200);
-  assert.equal((await check({ headers: { Cookie: 'ag_session=' + human.key } })).status, 403);
+  await expectStatus(200, check({ headers: { Cookie: humanCookie } }));
+  await expectStatus(403, check({ headers: { Cookie: 'ag_session=' + human.key } }));
   // A malformed or future client cannot turn an agent session into global access.
   const agentSession = 'fixture-agent-session';
   f.db
@@ -46,11 +44,11 @@ test('browser changes require a current human cookie session and never expose co
       "INSERT INTO tokens(id,principal_id,hash,label,kind) VALUES ('agent_session',?,?,'Fixture','session')",
     )
     .run(f.a.id, await hash(agentSession));
-  assert.equal((await check({ headers: { Cookie: 'ag_session=' + agentSession } })).status, 403);
+  await expectStatus(403, check({ headers: { Cookie: 'ag_session=' + agentSession } }));
   f.db.prepare("UPDATE tokens SET revoked_at='2026-01-01' WHERE id='tok_owner'").run();
   assert.equal((await check()).status, 401, 'revoking parent key revokes its browser session');
   f.db.prepare('UPDATE principals SET active=0 WHERE id=?').run(human.id);
-  assert.equal((await check({ headers: { Cookie: humanCookie } })).status, 401);
+  await expectStatus(401, check({ headers: { Cookie: humanCookie } }));
 });
 
 test('compact browser checks do not enroll Team or change activity, and notice messages, reads, threads and membership', async (t) => {
@@ -81,7 +79,7 @@ test('compact browser checks do not enroll Team or change activity, and notice m
     '/threads/thr_team?metadata_only=1',
     '/threads/thr_team/topics/status?message_ids=' + root.id,
   ])
-    assert.equal((await f.call(path, { key: f.b.key })).status, 200);
+    await expectStatus(200, f.call(path, { key: f.b.key }));
   assert.deepEqual(await check(), sent, 'metadata must not create read receipts');
   await f.call('/messages/' + root.id, { key: f.b.key });
   const read = await check();
@@ -159,7 +157,7 @@ test('browser counters preserve SQLite integers and report unavailable storage i
       return f.db.prepare(sql);
     },
   };
-  assert.equal((await check()).status, 503);
+  await expectStatus(503, check());
   f.env.DB = {
     prepare(sql) {
       if (sql.includes('MAX(rowid) FROM message_reads'))
@@ -229,10 +227,7 @@ test('human unread state marks only displayed bodies and keeps hidden replies, p
     initial.data.conversations,
     'history fetches and old topic markers do not prove visible content',
   );
-  assert.equal(
-    (await browser('/browser/read', { message_ids: [recent.id, root.id, own.id] })).status,
-    200,
-  );
+  await expectStatus(200, browser('/browser/read', { message_ids: [recent.id, root.id, own.id] }));
   const missed = await browser(
     '/browser/unread?message_ids=' + [own.id, root.id, reply.id, recent.id].join(','),
   );
@@ -334,44 +329,37 @@ test('human unread APIs enforce cookie and origin checks, bounded ID batches and
     f.call(path, { key: null, headers, ...(body === undefined ? {} : { body }) });
   for (const path of ['/browser/unread', '/browser/read']) {
     const body = path.endsWith('/read') ? { message_ids: [root.id] } : undefined;
-    assert.equal((await f.call(path, { key: f.owner.key, body })).status, 403);
-    assert.equal((await f.call(path, { key: f.a.key, body })).status, 403);
-    assert.equal((await f.call(path, { key: null, body })).status, 401);
+    await expectStatus(403, f.call(path, { key: f.owner.key, body }));
+    await expectStatus(403, f.call(path, { key: f.a.key, body }));
+    await expectStatus(401, f.call(path, { key: null, body }));
   }
-  assert.equal(
-    (await browser('/browser/read', { message_ids: [root.id] }, { Cookie: cookie })).status,
+  await expectStatus(403, browser('/browser/read', { message_ids: [root.id] }, { Cookie: cookie }));
+  await expectStatus(
     403,
+    browser(
+      '/browser/read',
+      { message_ids: [root.id] },
+      { Cookie: cookie, Origin: 'https://other.example.test' },
+    ),
   );
-  assert.equal(
-    (
-      await browser(
-        '/browser/read',
-        { message_ids: [root.id] },
-        { Cookie: cookie, Origin: 'https://other.example.test' },
-      )
-    ).status,
+  await expectStatus(
     403,
-  );
-  assert.equal(
-    (
-      await browser('/browser/unread', undefined, {
-        Cookie: cookie,
-        Origin: 'https://other.example.test',
-      })
-    ).status,
-    403,
+    browser('/browser/unread', undefined, {
+      Cookie: cookie,
+      Origin: 'https://other.example.test',
+    }),
   );
   for (const ids of [undefined, [], [root.id, 1], ['bad id'], 'string', Array(101).fill(root.id)])
-    assert.equal((await browser('/browser/read', { message_ids: ids })).status, 400);
+    await expectStatus(400, browser('/browser/read', { message_ids: ids }));
   for (const query of [
     '?message_ids=',
     '?message_ids=bad%20id',
     '?message_ids=' + root.id + '&message_ids=' + root.id,
     '?message_ids=' + Array(101).fill(root.id).join(','),
   ])
-    assert.equal((await browser('/browser/unread' + query)).status, 400);
-  assert.equal((await browser('/browser/read', { message_ids: [root.id, 'unknown'] })).status, 404);
-  assert.equal((await browser('/browser/unread?message_ids=' + root.id + ',unknown')).status, 404);
+    await expectStatus(400, browser('/browser/unread' + query));
+  await expectStatus(404, browser('/browser/read', { message_ids: [root.id, 'unknown'] }));
+  await expectStatus(404, browser('/browser/unread?message_ids=' + root.id + ',unknown'));
   assert.equal(
     f.db.prepare('SELECT COUNT(*) AS n FROM browser_message_reads').get().n,
     0,
@@ -388,7 +376,7 @@ test('human unread APIs enforce cookie and origin checks, bounded ID batches and
   }
   const unread = await browser('/browser/unread?message_ids=' + ids.join(','));
   assert.deepEqual(unread.data.unread_message_ids, ids);
-  assert.equal((await browser('/browser/read', { message_ids: ids })).status, 200);
+  await expectStatus(200, browser('/browser/read', { message_ids: ids }));
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM browser_message_reads').get().n, 100);
   assert.deepEqual((await browser('/browser/unread')).data.conversations, []);
 });

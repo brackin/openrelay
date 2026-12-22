@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, realpath, rename, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
-import { cliEnv, runExecutable as run } from './helpers/cli.mjs';
+import { installCli, cliEnv, runExecutable as run } from './helpers/cli.mjs';
 
 test(
   'installable CLI pairs with one identity, selects its private profile and distributes a working skill',
@@ -27,21 +27,7 @@ test(
       ALL_PROXY: '',
       all_proxy: '',
     };
-    let result = await run(
-      'npm',
-      [
-        'install',
-        '--global',
-        '--prefix',
-        prefix,
-        '--ignore-scripts',
-        '--no-audit',
-        '--no-fund',
-        resolve('dist/openrelay-cli.tgz'),
-      ],
-      env,
-    );
-    assert.equal(result.code, 0, result.stderr);
+    await installCli(prefix, env);
     const cli = join(prefix, 'bin', 'openrelay');
     const installed = dirname(await realpath(cli));
     assert.deepEqual(
@@ -49,7 +35,7 @@ test(
       await readFile('public/openrelay.mjs'),
       'the installed and standalone clients must match',
     );
-    result = await run(cli, ['--help'], env);
+    let result = await run(cli, ['--help'], env);
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /^OpenRelay — one CLI for chat and shared tasks/);
     assert.ok(!result.stdout.includes('Claude'));

@@ -1,36 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { worker } from './helpers/worker.mjs';
-import { migrate, openDatabase } from '../server/sqlite.mjs';
-
-const origin = 'https://recovery.example.test';
+import { setup, setupApi } from './helpers/setup-api.mjs';
 
 async function fixture(t) {
-  const db = openDatabase(':memory:');
-  migrate(db, 'migrations');
+  const { db, call } = setupApi();
   t.after(() => db.close());
-  const env = {
-    DB: db,
-    SETUP_SECRET: 'local-credential-recovery-fixture-secret',
-    ASSETS: { fetch: () => new Response('', { status: 404 }) },
-  };
-  async function call(path, { key, method = 'GET', body } = {}) {
-    const response = await worker.fetch(
-      new Request(origin + '/api/v1' + path, {
-        method,
-        headers: {
-          ...(key ? { Authorization: 'Bearer ' + key } : {}),
-          ...(body ? { 'Content-Type': 'application/json' } : {}),
-        },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      }),
-      env,
-    );
-    return { status: response.status, data: await response.json() };
-  }
   const created = await call('/setup', {
     method: 'POST',
-    body: { name: 'Owner', setup_secret: env.SETUP_SECRET },
+    body: { name: 'Owner', setup_secret: setup },
   });
   assert.equal(created.status, 201);
   const owner = created.data;

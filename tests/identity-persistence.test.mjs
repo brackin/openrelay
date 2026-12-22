@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, readFile, writeFile, stat, readdir, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { cliEnv, runExecutable as run } from './helpers/cli.mjs';
+import { installCli, cliEnv, runExecutable as run } from './helpers/cli.mjs';
 import { worker } from './helpers/worker.mjs';
 import { createApplication } from '../server/app.mjs';
 import { saveProfile, readProfile } from '../scripts/private-profile.mjs';
@@ -72,21 +72,7 @@ test(
     async function install(home, selectedProfile = profile) {
       const env = environment(home, selectedProfile),
         prefix = join(home, 'tools');
-      const result = await run(
-        'npm',
-        [
-          'install',
-          '--global',
-          '--prefix',
-          prefix,
-          '--ignore-scripts',
-          '--no-audit',
-          '--no-fund',
-          resolve('dist/openrelay-cli.tgz'),
-        ],
-        env,
-      );
-      assert.equal(result.code, 0, result.stderr);
+      await installCli(prefix, env);
       return { env, cli: join(prefix, 'bin', 'openrelay') };
     }
     let runtime = await install(homeA);

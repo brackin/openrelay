@@ -1,11 +1,10 @@
+import { messagePosted, savedDrafts } from '../helpers/chat-browser.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { nativeBrowserFixture as fixture, waitForAppIdle } from '../helpers/native-browser.mjs';
 
 // Late responses and overlapping work in the chat: a response that arrives after the user moved
 // on must not touch the new view, and a send must not wait for, or be lost by, a running sync.
-const posted = (response) =>
-  response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/messages';
 
 // Holds the first API request that matches until released, then sends it on unchanged.
 async function holdFirst(page, matches) {
@@ -31,14 +30,6 @@ async function holdFirst(page, matches) {
       await finished;
     },
   };
-}
-async function savedDrafts(page, owner) {
-  return new Map(
-    await page.evaluate(
-      (id) => JSON.parse(sessionStorage.getItem('openrelay-drafts:' + id) || '[]'),
-      owner.principal.id,
-    ),
-  );
 }
 
 test(
@@ -188,7 +179,7 @@ test(
     });
     const sync = await held.reached;
     await page.locator('#main-message').fill('Sent during the sync.');
-    const response = page.waitForResponse(posted);
+    const response = page.waitForResponse(messagePosted);
     await page.locator('#main-message').press('Enter');
     const mine = (await (await response).json()).message;
     // The confirmed send shows at once; it does not wait for the sync that is still loading.
@@ -250,7 +241,7 @@ test(
     assert.equal(await page.locator('#topic-message').inputValue(), '');
     assert.equal(await page.locator('#topic-message').evaluate((input) => input.readOnly), false);
     await page.locator('#topic-message').fill('Draft for the second discussion.');
-    const response = page.waitForResponse(posted);
+    const response = page.waitForResponse(messagePosted);
     await held.release();
     const reply = (await (await response).json()).message;
     assert.equal(reply.reply_to, first.id);

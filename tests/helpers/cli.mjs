@@ -1,4 +1,5 @@
 // A disposable CLI home and loopback instance. Each test supplies its own HTTP responses.
+import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -36,6 +37,25 @@ export async function runExecutable(file, args, env, input = '', cwd) {
 
 export const runCli = (args, executable, env, input, cwd) =>
   runExecutable(process.execPath, [resolve(executable), ...args], env, input, cwd);
+
+export async function installCli(prefix, env, archive = 'openrelay-cli.tgz') {
+  const result = await runExecutable(
+    'npm',
+    [
+      'install',
+      '--global',
+      '--prefix',
+      prefix,
+      '--ignore-scripts',
+      '--no-audit',
+      '--no-fund',
+      '--offline',
+      resolve('dist', archive),
+    ],
+    env,
+  );
+  assert.equal(result.code, 0, result.stderr);
+}
 
 export async function cliFixture(t, handler) {
   const root = await mkdtemp(join(tmpdir(), 'openrelay-cli-'));

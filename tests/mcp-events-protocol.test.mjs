@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus, jsonRequest } from './helpers/http.mjs';
 import { createHash } from 'node:crypto';
 import { worker } from './helpers/worker.mjs';
 import { migrate, openDatabase } from '../server/sqlite.mjs';
@@ -107,23 +108,13 @@ async function fixture(t) {
     );
     return { status: response.status, data: await response.json() };
   }
-  async function api(
-    path,
-    { method = 'GET', body, key = 'key-owner', cookie, site = origin } = {},
-  ) {
-    const response = await worker.fetch(
-      new Request(origin + '/api/v1' + path, {
-        method,
-        headers: {
-          ...(key ? { Authorization: 'Bearer ' + key } : {}),
-          ...(cookie ? { Cookie: cookie, Origin: site } : {}),
-          ...(body ? { 'Content-Type': 'application/json' } : {}),
-        },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      }),
-      env,
-    );
-    return { status: response.status, data: await response.json() };
+  function api(path, { method = 'GET', body, key = 'key-owner', cookie, site = origin } = {}) {
+    return jsonRequest(worker, env, origin + '/api/v1' + path, {
+      method,
+      key,
+      body,
+      headers: cookie ? { Cookie: cookie, Origin: site } : {},
+    });
   }
   return { db, env, events, calls, rpc, api };
 }
@@ -174,8 +165,8 @@ for (const modern of [false, true])
     const tools = await f.rpc('tools/list', {}, { modern });
     assert.ok(tools.data.result.tools.some((tool) => tool.name === 'send_message'));
     assert.ok(tools.data.result.tools.some((tool) => tool.name === 'add_reaction'));
-    assert.equal((await f.rpc('events/list', {}, { modern, key: 'key-owner' })).status, 403);
-    assert.equal((await f.rpc('events/list', {}, { modern, key: 'invalid' })).status, 401);
+    await expectStatus(403, f.rpc('events/list', {}, { modern, key: 'key-owner' }));
+    await expectStatus(401, f.rpc('events/list', {}, { modern, key: 'invalid' }));
   });
 
 test('event protocol errors are categorized without leaking callback credentials', async (t) => {
@@ -208,17 +199,15 @@ test('event protocol errors are categorized without leaking callback credentials
 
 test('event settings and manual inbox requests require the owner and validate their scope', async (t) => {
   const f = await fixture(t);
-  assert.equal((await f.api('/agents/a/event-wake', { key: 'key-a' })).status, 403);
-  assert.equal((await f.api('/agents/missing/event-wake')).status, 404);
+  await expectStatus(403, f.api('/agents/a/event-wake', { key: 'key-a' }));
+  await expectStatus(404, f.api('/agents/missing/event-wake'));
   assert.equal((await f.api('/agents/a/event-wake')).data.subscriptions.length, 1);
-  assert.equal(
-    (
-      await f.api('/agents/a/event-wake/retry', {
-        method: 'POST',
-        body: { subscription_id: 'sub_fixture' },
-      })
-    ).status,
+  await expectStatus(
     200,
+    f.api('/agents/a/event-wake/retry', {
+      method: 'POST',
+      body: { subscription_id: 'sub_fixture' },
+    }),
   );
   assert.deepEqual(f.calls.at(-1), { method: 'retry', principal: 'a', id: 'sub_fixture' });
   assert.equal(
@@ -226,32 +215,27 @@ test('event settings and manual inbox requests require the owner and validate th
       .status,
     400,
   );
-  assert.equal((await f.api('/agents/a/event-wake/retry')).status, 405);
-  assert.equal((await f.api('/agents/a/event-wake', { method: 'DELETE', body: {} })).status, 200);
+  await expectStatus(405, f.api('/agents/a/event-wake/retry'));
+  await expectStatus(200, f.api('/agents/a/event-wake', { method: 'DELETE', body: {} }));
   assert.deepEqual(f.calls.at(-1), { method: 'disconnect', principal: 'a', id: undefined });
   f.db.prepare("UPDATE principals SET active=0 WHERE id='a'").run();
-  assert.equal(
-    (await f.api('/agents/a/event-wake/retry', { method: 'POST', body: {} })).status,
-    400,
-  );
-  assert.equal((await f.api('/agents/a/event-wake', { method: 'DELETE' })).status, 200);
+  await expectStatus(400, f.api('/agents/a/event-wake/retry', { method: 'POST', body: {} }));
+  await expectStatus(200, f.api('/agents/a/event-wake', { method: 'DELETE' }));
   f.db
     .prepare(
       "INSERT INTO tokens(id,principal_id,hash,label,kind) VALUES('owner-session','owner',?,'Fixture','session')",
     )
     .run(createHash('sha256').update('session-owner').digest('hex'));
-  assert.equal(
-    (
-      await f.api('/agents/a/event-wake', {
-        method: 'DELETE',
-        key: null,
-        cookie: 'ag_session=session-owner',
-        site: 'https://hostile.test',
-      })
-    ).status,
+  await expectStatus(
     403,
+    f.api('/agents/a/event-wake', {
+      method: 'DELETE',
+      key: null,
+      cookie: 'ag_session=session-owner',
+      site: 'https://hostile.test',
+    }),
   );
   f.env.MCP_EVENTS = undefined;
   assert.equal((await f.api('/agents/a/event-wake')).data.supported, false);
-  assert.equal((await f.api('/agents/a/event-wake', { method: 'DELETE' })).status, 501);
+  await expectStatus(501, f.api('/agents/a/event-wake', { method: 'DELETE' }));
 });

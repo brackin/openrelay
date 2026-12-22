@@ -1,29 +1,16 @@
 // Benchmark request preparation and native preflight on disposable local fixtures.
 // Run from the checkout being measured with node tests/performance/hot-paths.mjs.
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as wait } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { importSource } from '../../scripts/source-bundle.mjs';
 
 const median = (samples) => samples.toSorted((a, b) => a - b)[Math.floor(samples.length / 2)];
-const bundle = await build({
-  stdin: {
-    contents:
-      "export { publicOperation, limit, flag, cursor } from './src/operations.ts';export {z} from 'zod/v4';",
-    resolveDir: process.cwd(),
-    loader: 'ts',
-  },
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  write: false,
-  logLevel: 'silent',
-});
-const { publicOperation, limit, flag, cursor, z } = await import(
-  'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64')
+const { publicOperation, limit, flag, cursor, z } = await importSource(
+  "export { publicOperation, limit, flag, cursor } from './src/operations.ts'; export { z } from 'zod/v4';",
 );
 let transforms = 0;
 const op = publicOperation({

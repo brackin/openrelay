@@ -1,27 +1,19 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { worker } from './helpers/worker.mjs';
-import { openDatabase, migrate } from '../server/sqlite.mjs';
+import { setup, setupApi } from './helpers/setup-api.mjs';
 
-let app, db, owner, a, b, human, thread, first;
-const origin = 'https://mailbox.test',
-  setup = 'disposable-mailbox-test-secret-only';
-async function call(path, key = owner, method = 'GET', body) {
-  const response = await app(origin + '/api/v1' + path, {
+let request, db, owner, a, b, human, thread, first;
+function call(path, key = owner, method = 'GET', body) {
+  return request(path, {
     method,
-    headers: {
-      ...(key ? { Authorization: 'Bearer ' + key } : {}),
-      'Content-Type': 'application/json',
-      'Idempotency-Key': crypto.randomUUID(),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    key,
+    body,
+    idempotency: crypto.randomUUID(),
+    extra: { 'Content-Type': 'application/json' },
   });
-  return { status: response.status, data: await response.json() };
 }
 before(async () => {
-  db = openDatabase(':memory:');
-  app = (url, init) => worker.fetch(new Request(url, init), { DB: db, SETUP_SECRET: setup });
-  migrate(db, 'migrations');
+  ({ db, call: request } = setupApi(() => owner));
   owner = (await call('/setup', null, 'POST', { name: 'Owner', setup_secret: setup })).data
     .access_key;
   a = (await call('/agents', owner, 'POST', { name: 'Reader' })).data;
