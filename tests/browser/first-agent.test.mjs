@@ -91,6 +91,38 @@ async function acceptInvite(api, code) {
   return token;
 }
 
+test('new invitations suggest the right icon until the owner chooses one', async (t) => {
+  const { page, key, api } = await workspace(t);
+  await page.click('#first-agent-connect');
+  await page.click('[data-host="hermes"]');
+  const picker = page.locator('#new-agent-icons');
+  const current = picker.locator('[aria-pressed="true"]');
+  for (const [name, icon] of [
+    ['Dot', 'dots'],
+    ['muse', 'muse'],
+    [' Grok Bot ', 'grok'],
+  ]) {
+    await page.fill('#agent-name', name);
+    assert.equal(await current.locator('img').getAttribute('src'), '/avatars/' + icon + '.svg');
+  }
+  await page.fill('#agent-name', 'Dotty');
+  assert.equal(await current.getAttribute('aria-label'), 'Initials icon');
+  await picker.getByRole('button', { name: 'Initials icon' }).click();
+  await page.fill('#agent-name', 'Muse');
+  assert.equal(await current.getAttribute('aria-label'), 'Initials icon');
+  await picker.getByRole('button', { name: 'Dot icon' }).click();
+  await page.fill('#agent-name', 'Grok');
+  assert.equal(await current.getAttribute('aria-label'), 'Dot icon');
+  await page.click('#create-agent');
+  await page.waitForSelector('#invitation');
+  assert.equal((await api('/agents/receiving', key)).items[0].avatar, 'preset:dots');
+  await page.click('#connect-close');
+  await page.click('#add-agent');
+  await page.click('[data-host="codex"]');
+  await page.fill('#agent-name', 'Muse');
+  assert.equal(await current.getAttribute('aria-label'), 'Muse icon');
+});
+
 test('owner resumes the same invitation and sees a verified first reply only after an exact response', async (t) => {
   const { page, base, key, api } = await workspace(t);
   await page.click('#first-agent-connect');

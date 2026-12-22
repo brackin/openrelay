@@ -2,6 +2,7 @@
 // MCP browser consent page (/mcp-connect.html): consent and redirect for one request.
 // Signed-out owners go to the one sign-in page, which returns here.
 import { $ } from './dom.js';
+import { createIconPicker } from './settings-content.js';
 const requestValues = new URL(location.href).searchParams.getAll('request');
 const requestId =
   requestValues.length === 1 && requestValues[0].length <= 256 ? requestValues[0] : '';
@@ -9,6 +10,7 @@ const select = $('select#agent-select'),
   name = $('input#agent-name'),
   approve = $('button#approve'),
   note = $('#selected-agent-note');
+const icons = createIconPicker({ container: $('#new-agent-icons'), name, newAgent: true });
 /** @type {any} */ let details = null;
 let busy = false;
 
@@ -79,6 +81,7 @@ function updateChoice() {
     selected = details?.agents.find((agent) => agent.id === select.value);
   $('#new-agent').hidden = !isNew;
   name.disabled = !isNew || busy;
+  $('fieldset#new-agent-profile').disabled = name.disabled;
   name.required = isNew;
   note.hidden = !selected;
   note.textContent = selected
@@ -161,7 +164,7 @@ $('#consent-form').addEventListener('submit', async (event) => {
   if (busy || approve.disabled || !details) return;
   const data =
     select.value === '__new__'
-      ? { request_id: requestId, name: name.value.trim() }
+      ? { request_id: requestId, name: name.value.trim(), avatar: icons.value }
       : { request_id: requestId, agent_id: select.value };
   busy = true;
   select.disabled = true;

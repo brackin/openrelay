@@ -66,7 +66,7 @@ export class AgentConnection {
   newAgentIcon = createIconPicker({
     container: $('#new-agent-icons'),
     name: $('input#agent-name'),
-    onError: setError,
+    newAgent: true,
   });
   reset() {
     this.invitations.remember('');
@@ -293,6 +293,7 @@ export class AgentConnection {
       this.invitations.schedule();
       $('#new-agent-form').hidden = true;
       $('input#agent-name').value = '';
+      this.newAgentIcon.set();
       $('#invitation').scrollIntoView({ behavior: 'auto', block: 'nearest' });
     } catch (error) {
       if (!current()) return;
@@ -401,7 +402,7 @@ export class AgentConnection {
     this.setupId = agent?.id || '';
     this.retryId = '';
     $('#setup-notice').textContent = '';
-    this.newAgentIcon.set(null);
+    this.newAgentIcon.set();
     const returning = location.hash === '#first-agent';
     if (returning) this.invitations.resume();
     $('select#setup-host').value = agent && !returning ? 'mcp' : '';

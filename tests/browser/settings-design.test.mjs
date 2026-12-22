@@ -221,20 +221,25 @@ test(
         color: getComputedStyle(node).color,
         hidden: node.getAttribute('aria-hidden'),
       }));
-    for (const [person, initials] of [
-      [muse.principal, 'M'],
-      [grok.principal, 'GB'],
-      [codex.principal, 'C'],
+    for (const [person, preset] of [
+      [muse.principal, 'muse'],
+      [grok.principal, 'grok'],
     ]) {
-      assert.equal(await headerIcon(person).locator('img').count(), 0);
-      assert.equal(await headerIcon(person).innerText(), initials);
+      assert.equal(
+        await headerIcon(person).locator('img').getAttribute('src'),
+        '/avatars/' + preset + '.svg',
+      );
     }
+    assert.equal(await headerIcon(codex.principal).locator('img').count(), 0);
+    assert.equal(await headerIcon(codex.principal).innerText(), 'C');
     const codexAppearance = await fallback(headerIcon(codex.principal));
     await page.goto(f.base + '/agents.html');
     await page.locator('.agent-card').first().waitFor();
     assert.deepEqual(await fallback(settingsIcon(codex.principal)), codexAppearance);
-    assert.equal(await settingsIcon(muse.principal).innerText(), 'M');
-    assert.equal(await settingsIcon(muse.principal).locator('img').count(), 0);
+    assert.equal(
+      await settingsIcon(muse.principal).locator('img').getAttribute('src'),
+      '/avatars/muse.svg',
+    );
     const upload =
       'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBc8AAAAASUVORK5CYII=';
     for (const [person, avatar] of [

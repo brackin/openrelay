@@ -3,7 +3,7 @@
 import { z } from 'zod/v4';
 import { isPrincipal, type Env } from './types';
 import { fail, hash, id, mintToken, owner, secret } from './security';
-import { avatarValue } from './avatar';
+import { avatarValue, newAgentAvatar, newAgentAvatarField } from './avatar';
 import { documented, operation, parse, reply, pathId, text, type Operation } from './operations';
 import { count, one, rows, run, tx, shape, text as column } from './db';
 import { Ok, Principal, PrincipalResponse, Token } from './api-schemas';
@@ -24,6 +24,7 @@ const createAgent = operation({
   body: z.object({
     name: documented({ type: 'string', minLength: 0, maxLength: 80 }),
     description: documented({ type: 'string', minLength: 0, maxLength: 500 }),
+    avatar: documented(newAgentAvatarField),
   }),
   summary: 'Create an Agent and initial access key',
   responses: {
@@ -41,10 +42,11 @@ const createAgent = operation({
         fail(409, 'principal_limit', 'This instance supports up to 200 principals.');
       run(
         env.DB,
-        "INSERT INTO principals(id, name, kind, description) VALUES (?, ?, 'agent', ?)",
+        "INSERT INTO principals(id, name, kind, description, avatar) VALUES (?, ?, 'agent', ?, ?)",
         agentId,
         agentName,
         description,
+        newAgentAvatar(agentName, body.avatar),
       );
       return mintToken(env, {
         principal: agentId,

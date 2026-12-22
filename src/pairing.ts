@@ -1,6 +1,6 @@
 // Agent invitations: the owner issues a single-use link; redeeming it binds and activates one device.
 import { z } from 'zod/v4';
-import { avatarValue } from './avatar';
+import { newAgentAvatar, newAgentAvatarField } from './avatar';
 import { isPrincipal, type Env, type Principal as Identity } from './types';
 import { fail, hash, id, secret } from './security';
 import {
@@ -17,6 +17,7 @@ import {
 } from './db';
 import {
   clientRoute,
+  documented,
   issue,
   operation,
   parse,
@@ -162,10 +163,7 @@ const pairingRequest = z.object({
     message: 'Use a fresh UUID for each invitation.',
   }).optional(),
   name: z.unknown().optional().meta({ type: 'string', minLength: 0, maxLength: 80 }),
-  avatar: z
-    .unknown()
-    .optional()
-    .meta({ type: ['string', 'null'], maxLength: 61000 }),
+  avatar: documented(newAgentAvatarField),
   principal_id: z.unknown().optional().meta({ type: 'string', minLength: 1, maxLength: 80 }),
   replace_pending: refuse(z.boolean(), {
     code: 'invalid_field',
@@ -207,7 +205,7 @@ function newAgent(env: Env, request: PairingRequest): Identity {
     request.name === undefined || request.name === ''
       ? 'Unconnected agent'
       : parse(text('name', 80), request.name);
-  const avatar = request.avatar === undefined ? null : avatarValue(request.avatar);
+  const avatar = newAgentAvatar(name, request.avatar);
   const principal: Identity = {
     avatar,
     id: id('agt'),

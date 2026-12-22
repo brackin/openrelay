@@ -1,6 +1,7 @@
 // @ts-check
 // Settings content and controls: instruction text blocks, the profile icon picker, status
 // text, copy fields and re-renders that keep keyboard focus.
+import { agentIcons, suggestedAgentIcon } from './agent-icons.js';
 import { el, button } from './dom.js';
 import { profileIcon } from './conversation-view.js';
 export { profileIcon } from './conversation-view.js';
@@ -103,45 +104,45 @@ async function squareIcon(file) {
 }
 
 /** Built-in icon choices: initials, then the drawn tiles in public/avatars. @type {[string | null, string][]} */
-const iconOptions = [
-  [null, 'Initials'],
-  ['preset:dots', 'Dot'],
-  ['preset:grok', 'Grok Bot'],
-  ['preset:muse', 'Muse'],
-];
+const iconOptions = [[null, 'Initials'], ...agentIcons];
+
+/** @param {string} name @param {string | null} selected @param {(value: string | null) => void} choose */
+function iconButtons(name, selected, choose) {
+  const options = iconOptions.slice();
+  if (selected?.startsWith('data:')) options.push([selected, 'Custom']);
+  return options.map(([value, label]) => {
+    const option = button(
+      '',
+      'agent-icon-choice',
+      () => {
+        for (const sibling of option.parentElement?.querySelectorAll('button') ?? [])
+          sibling.setAttribute('aria-pressed', String(sibling === option));
+        choose(value);
+      },
+      { title: label, 'aria-label': label + ' icon', 'aria-pressed': String(selected === value) },
+    );
+    return tree(option, profileIcon({ name, avatar: value }), el('span', '', label));
+  });
+}
 
 /**
  * The profile icon choices with an optional uploaded image, resized to 128 px WebP.
  * @param {{ container: HTMLElement, upload?: HTMLInputElement, name: HTMLInputElement,
- *   onError: (message: string) => void, onChange?: () => void }} options
+ *   newAgent?: boolean, onError?: (message: string) => void, onChange?: () => void }} options
  */
-export function createIconPicker({ container, upload, name, onError, onChange }) {
-  /** @type {string | null} */ let selected = null;
+export function createIconPicker({ container, upload, name, newAgent = false, onError, onChange }) {
+  // Only an untouched new profile follows the name. Explicit null means initials.
+  /** @type {string | null | undefined} */ let choice;
+  const current = () =>
+    choice === undefined && newAgent ? suggestedAgentIcon(name.value) : (choice ?? null);
   let uploadEpoch = 0;
   function render() {
     container.replaceChildren(
-      ...(selected?.startsWith('data:') ? [...iconOptions, [selected, 'Custom']] : iconOptions).map(
-        ([value, label]) =>
-          tree(
-            button(
-              '',
-              'agent-icon-choice',
-              () => {
-                selected = value;
-                for (const choice of container.querySelectorAll('button')) {
-                  choice.setAttribute(
-                    'aria-pressed',
-                    String(choice.getAttribute('aria-label') === label + ' icon'),
-                  );
-                }
-                onChange?.();
-              },
-              { 'aria-label': label + ' icon', 'aria-pressed': String(selected === value) },
-            ),
-            profileIcon({ name: name.value.trim() || 'Agent', avatar: value }),
-            el('span', '', label),
-          ),
-      ),
+      ...iconButtons(name.value.trim() || 'Agent', current(), (value) => {
+        uploadEpoch++;
+        choice = value;
+        onChange?.();
+      }),
     );
   }
   upload?.addEventListener('change', async () => {
@@ -151,24 +152,25 @@ export function createIconPicker({ container, upload, name, onError, onChange })
     try {
       const icon = await squareIcon(file);
       if (epoch !== uploadEpoch) return;
-      selected = icon;
-      onError('');
+      choice = icon;
+      onError?.('');
       render();
       onChange?.();
     } catch (error) {
-      if (epoch === uploadEpoch) onError(error.message);
+      if (epoch === uploadEpoch) onError?.(error.message);
     } finally {
       if (epoch === uploadEpoch) upload.value = '';
     }
   });
   name.addEventListener('input', render);
+  if (newAgent) render();
   return {
     get value() {
-      return selected;
+      return current();
     },
-    /** @param {string | null | undefined} value */ set(value) {
+    /** @param {string | null} [value] */ set(value) {
       uploadEpoch++;
-      selected = value ?? null;
+      choice = value;
       if (upload) upload.value = '';
       render();
     },

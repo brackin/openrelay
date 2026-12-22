@@ -26,7 +26,10 @@ const corner = (page) =>
     .locator('.working-companion')
     .evaluate((element) => ({
       shown: !element.hidden && element.getBoundingClientRect().width > 0,
-      face: element.querySelector('.avatar')?.textContent ?? null,
+      face:
+        element.querySelector('.avatar img')?.getAttribute('src') ??
+        element.querySelector('.avatar')?.textContent ??
+        null,
       count: element.querySelector('.working-count')?.textContent ?? null,
     }));
 const top = (page, selector) =>
@@ -185,7 +188,7 @@ test(
     assert.equal(await line(page).locator('.working-row').count(), 1);
     assert.equal(await line(page).locator('.working-avatar').count(), 1, 'one lead face');
     // Grok Bot's face sits at the lead face's corner, inside the row's own space.
-    assert.deepEqual(await corner(page), { shown: true, face: 'GB', count: null });
+    assert.deepEqual(await corner(page), { shown: true, face: '/avatars/grok.svg', count: null });
     const fits = await line(page).evaluate((element) => {
       const row = element.querySelector('.working-row').getBoundingClientRect(),
         face = element.querySelector('.working-companion').getBoundingClientRect(),

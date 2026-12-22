@@ -15,6 +15,11 @@ test(
   async (t) => {
     const f = await fixture(t),
       { page } = f;
+    const reset = await page.request.patch(`${f.base}/api/v1/principals/${f.muse.principal.id}`, {
+      headers: { Origin: f.base },
+      data: { avatar: null },
+    });
+    assert.equal(reset.status(), 200);
     const saved = await f.send(f.muse.token.token, 'A saved identity in the Inbox.', {
       thread_id: f.team.id,
       notify: 'all',
@@ -26,7 +31,7 @@ test(
     await refresh(page);
     await page.locator('#inbox-link').click();
     await inboxRow(page, saved).waitFor();
-    // A fresh agent shows initials: images come only from a saved avatar, never a name-based guess.
+    // An explicit reset to initials wins even when the name matches a preset.
     assert.equal(await inboxRow(page, saved).locator('img').count(), 0);
     assert.equal(await inboxRow(page, saved).locator('.avatar').textContent(), 'M');
     const preset = await page.request.patch(`${f.base}/api/v1/principals/${f.muse.principal.id}`, {

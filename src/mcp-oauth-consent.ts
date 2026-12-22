@@ -1,5 +1,6 @@
 // MCP OAuth clients and consent: public client registration, authorization requests, and the
 // owner's browser approval of one agent identity for a request.
+import { newAgentAvatar } from './avatar';
 import type { Env } from './types';
 import { authenticate, fail, hash, id, loopback, owner, secret } from './security';
 import {
@@ -301,7 +302,13 @@ function chosenAgent(env: Env, b: Record<string, unknown>) {
   if (count(env.DB, 'SELECT COUNT(*) AS n FROM principals') >= 200)
     bad('invalid_request', 'This workspace has reached its agent limit.');
   const agentId = id('agt');
-  run(env.DB, "INSERT INTO principals(id,name,kind,active) VALUES (?,?,'agent',1)", agentId, name);
+  run(
+    env.DB,
+    "INSERT INTO principals(id,name,kind,active,avatar) VALUES (?,?,'agent',1,?)",
+    agentId,
+    name,
+    newAgentAvatar(name, b.avatar),
+  );
   return agentId;
 }
 export function approve(env: Env, url: URL, b: Record<string, unknown>) {

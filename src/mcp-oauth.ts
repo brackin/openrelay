@@ -3,6 +3,7 @@
 // order between lookups, and every refusal takes its form. The flows are in mcp-oauth-consent.ts
 // and mcp-oauth-tokens.ts.
 import { z } from 'zod/v4';
+import { newAgentAvatarField } from './avatar';
 import { ApiError, checkOrigin, readBody, secureOrLocal } from './security';
 import { json } from './http';
 import {
@@ -317,7 +318,12 @@ const consentApproval = publicOperation({
   path: '/mcp/oauth/approve',
   ...consent,
   headers: { Origin: { schema: uri, required: true } },
-  body: documentedObject({ request_id: string(100), agent_id: string(80), name: string(80) }).meta({
+  body: documentedObject({
+    request_id: string(100),
+    agent_id: string(80),
+    name: string(80),
+    avatar: newAgentAvatarField,
+  }).meta({
     required: ['request_id'],
     oneOf: [
       { required: ['agent_id'], not: { required: ['name'] } },
@@ -326,7 +332,7 @@ const consentApproval = publicOperation({
   }),
   summary: 'Approve one MCP identity and return the callback',
   description:
-    'Owner browser session and exact same-origin Origin required. Choose an existing eligible agent or one new name. Approval is single-use. The returned callback contains a short-lived code and original state; never log it.',
+    'Owner browser session and exact same-origin Origin required. Choose an existing eligible agent or one new name. Only new identities use avatar. Approval is single-use. The returned callback contains a short-lived code and original state; never log it.',
   responses: z.object({ redirect_url: uri }),
   admit(c) {
     checkOrigin(c.request);

@@ -280,6 +280,17 @@ test('owner consent is explicit, same-origin, session-only, and reveals no code 
   assert.equal((await call(detailsPath, { headers: ownerHeaders() })).status, 410);
   const newAgent = db.prepare("SELECT * FROM principals WHERE name = 'Muse'").get() ?? null;
   assert.equal(newAgent.active, 1);
+  assert.equal(newAgent.avatar, 'preset:muse');
+});
+
+test('MCP icon choices apply only to new identities and reject invalid presets', async () => {
+  const { requestId } = await begin();
+  assert.equal((await approve(requestId, { name: 'Muse', avatar: 'preset:unknown' })).status, 400);
+  assert.equal((await approve(requestId, { name: 'Muse', avatar: null })).status, 200);
+  const agent = db.prepare("SELECT id,avatar FROM principals WHERE name='Muse'").get();
+  assert.equal(agent.avatar, null);
+  await codeGrant({ agent_id: agent.id, avatar: 'preset:dots' });
+  assert.equal(db.prepare('SELECT avatar FROM principals WHERE id=?').get(agent.id).avatar, null);
 });
 
 test('code exchange binds client, redirect, resource, PKCE and is consumed only once atomically', async () => {

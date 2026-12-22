@@ -59,7 +59,7 @@ test(
     });
     const names = ['Fixture Muse', 'Fixture Grok Bot', 'Fixture Claude'];
     const identities = [];
-    for (const name of names)
+    for (const name of names.slice(0, 2))
       identities.push(
         (await api('/pairings', { key: owner.access_key, body: { name } })).principal,
       );
@@ -118,7 +118,24 @@ test(
       await page.locator('#consent').waitFor({ state: 'visible' });
       assert.equal(await page.locator('#approve').isDisabled(), true);
       assert.equal(await page.locator('#app-name').innerText(), names[index]);
-      await page.locator('#agent-select').selectOption(identities[index].id);
+      if (identities[index]) {
+        await page.locator('#agent-select').selectOption(identities[index].id);
+        assert.equal(await page.locator('#new-agent-icons').isHidden(), true);
+      } else {
+        await page.setViewportSize({ width: 320, height: 740 });
+        await page.selectOption('#agent-select', '__new__');
+        await page.fill('#agent-name', 'Grok Bot');
+        const picker = page.locator('#new-agent-icons');
+        assert.equal(
+          await picker.locator('[aria-pressed="true"] img').getAttribute('src'),
+          '/avatars/grok.svg',
+        );
+        await picker.getByRole('button', { name: 'Muse icon' }).click();
+        assert.equal(
+          await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
+          false,
+        );
+      }
       if (index === 0) {
         await page.screenshot({ path: join(proof, 'consent-desktop.png') });
         for (const width of [320, 390]) {
@@ -158,6 +175,12 @@ test(
         };
       };
       const loaded = await call('get_context');
+      if (!identities[index]) {
+        const roster = await api('/principals', { key: owner.access_key });
+        identities[index] = roster.items.find((person) => person.name === 'Grok Bot');
+        assert.equal(identities[index].avatar, 'preset:muse');
+        await page.setViewportSize({ width: 1280, height: 800 });
+      }
       assert.equal(loaded.me.id, identities[index].id);
       assert.ok(loaded.coordination.instructions);
       assert.equal(

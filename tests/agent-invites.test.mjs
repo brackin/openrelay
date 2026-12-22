@@ -256,6 +256,26 @@ test('expiry and disabling the target close an unused invitation', async () => {
   );
 });
 
+test('new agent defaults use whole names and preserve explicit choices across creation paths', async () => {
+  for (const [body, expected] of [
+    [{ name: ' Dot ' }, 'preset:dots'],
+    [{ name: 'Dots' }, 'preset:dots'],
+    [{ name: 'gRoK   Bot' }, 'preset:grok'],
+    [{ name: 'Grok' }, 'preset:grok'],
+    [{ name: 'GrokBot' }, 'preset:grok'],
+    [{ name: 'MUSE' }, 'preset:muse'],
+    [{ name: 'Dotty' }, null],
+    [{ name: 'Muse research' }, null],
+    [{ name: 'Atlas' }, null],
+    [{ name: 'Dot', avatar: null }, null],
+    [{ name: 'Muse', avatar: 'preset:dots' }, 'preset:dots'],
+  ]) {
+    assert.equal((await invite(body)).principal.avatar, expected, body.name);
+    const { data } = await call('/agents', { method: 'POST', body });
+    assert.equal(data.principal.avatar, expected, body.name);
+  }
+});
+
 test('invitation creation respects the instance principal cap', async () => {
   const count = db.prepare('SELECT COUNT(*) AS n FROM principals').get().n;
   for (let n = 0; n < 200 - count; n++)

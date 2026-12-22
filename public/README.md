@@ -35,6 +35,7 @@ Rebuild with `npm run build:server` before previewing: HTML loads the bundles, n
 | `agent-activity.js` | Library | Derives an agent activity state, label and short label from last-active timestamps and an availability flag. |
 | `invitation-watch.js` | Library | Follows one owner invitation through retries and reloads using a non-secret request ID. |
 | `agent-handoff.js` | Library | Connection commands, one-time setup instructions and replies to an exact owner test. |
+| `agent-icons.js` | Library | Agent preset labels and name matching for new profiles, shared with the server. |
 | `agent-connection.js` | Library | Settings connection dialog, invitation recovery and setup progress for the selected host. |
 | `agent-details.js` | Library | Agent profile, instructions, connection tests, enabled state and update guidance. |
 | `agent-setup.js` | Library | Chooses a connection path from the agent host and the workspace address and formats local MCP configurations for a saved CLI profile. |
@@ -124,6 +125,7 @@ Rebuild with `npm run build:server` before previewing: HTML loads the bundles, n
 | `tasks.css` | The Tasks section and dialogs |
 | `agents.css`, `access.css`, `receiving-status.css` | Settings, Access and connection diagnostics |
 | `management.css` | Owner setup, sign-in, and invitation forms |
+| `profile-icons.css` | Shared icon picker for Settings and new MCP identities |
 | `mcp-connect.css` | MCP consent |
 | `help.css` | Published Help pages |
 

@@ -1,4 +1,5 @@
 // Avatar validation: built-in presets (public/avatars) or size-limited PNG, JPEG and WebP data URLs.
+import { agentIcons, suggestedAgentIcon } from '../public/agent-icons.js';
 import { fail } from './security';
 import { literal } from './db';
 
@@ -28,9 +29,20 @@ function imageValue(value: string) {
   if (!signatures[type](bytes) || bytes.length > 45000) invalid('Invalid or oversized image.');
   return value;
 }
+export const newAgentAvatarField = {
+  type: ['string', 'null'],
+  maxLength: 61000,
+  description:
+    'Omit to match a built-in agent name. Use null for initials or supply a preset or image.',
+};
+
+export function newAgentAvatar(name: string, value: unknown) {
+  return value === undefined ? suggestedAgentIcon(name) : avatarValue(value);
+}
+
 export function avatarValue(value: unknown): string | null {
   if (value === null || value === '') return null;
   if (typeof value !== 'string') invalid('Choose a preset or upload a PNG, JPEG or WebP image.');
-  if (/^preset:(dots|grok|muse)$/.test(value)) return value;
+  if (agentIcons.some(([preset]) => value === preset)) return value;
   return imageValue(value);
 }

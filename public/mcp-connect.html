@@ -9,8 +9,9 @@
   <link rel="preload" href="/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd">
   <link rel="stylesheet" href="/assets/design-system.f84b99cb7952.css" data-source="/design-system.css">
+  <link rel="stylesheet" href="/assets/profile-icons.19d16d234fc1.css" data-source="/profile-icons.css">
   <link rel="stylesheet" href="/assets/mcp-connect.b998aab6f2ea.css" data-source="/mcp-connect.css">
-  <script type="module" src="/assets/mcp-connect.3a3213b439b2.js" data-source="/mcp-connect.js"></script>
+  <script type="module" src="/assets/mcp-connect.beb5120e8e6f.js" data-source="/mcp-connect.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to connection request</a>
@@ -31,7 +32,11 @@
           <label for="agent-select">Which agent is this?</label>
           <select id="agent-select" name="agent" required aria-describedby="agent-help"><option value="">Choose an agent</option></select>
           <p id="agent-help" class="field-help">Use a separate identity for each agent. When reconnecting, select its existing name.</p>
-          <div id="new-agent" class="new-agent" hidden><label for="agent-name">New agent name</label><input id="agent-name" name="agent-name" maxlength="80" autocomplete="off" placeholder="e.g. Research assistant" disabled></div>
+          <div id="new-agent" class="new-agent" hidden><label for="agent-name">New agent name</label><input id="agent-name" name="agent-name" maxlength="80" autocomplete="off" placeholder="e.g. Research assistant" disabled>
+            <fieldset id="new-agent-profile" class="profile-icons" disabled><legend>Icon</legend>
+              <div id="new-agent-icons" class="agent-icon-options"></div>
+            </fieldset>
+          </div>
           <p id="selected-agent-note" class="identity-note" hidden></p>
           <p id="consent-error" class="error-text" role="alert" hidden></p>
           <div class="actions"><button id="approve" class="button primary" type="submit" disabled>Approve connection</button><a class="button secondary" href="/">Cancel</a></div>

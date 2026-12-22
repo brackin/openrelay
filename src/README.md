@@ -66,7 +66,7 @@ TypeScript for the HTTP API, the MCP tools and the storage rules. `scripts/build
 | `wake-routes.ts` | HTTP routes | Legacy `/receiver/wake` and `/agents/:id/wake` routes mapped onto native wake; 501 when unsupported. |
 | `receiver.ts` | HTTP routes | Receiver leases and direct-endpoint registration, and signed direct delivery hints. |
 | `agent-output.ts` | Library | The `compact` flag and compact agent read payloads, after access checks. |
-| `avatar.ts` | Library | Avatar validation: presets, or PNG, JPEG and WebP data URLs under 45 KB with signature checks. |
+| `avatar.ts` | Library | Validates presets and uploaded images. New agents default to a preset from `public/agent-icons.js` only when the caller omits the avatar. |
 | `channels.ts` | Library | Ensures the shared channels exist, enrolls members, enforces capacity and lists channel metadata. |
 | `conversation-access.ts` | Library | Finds conversations, authorizes reads (`readableBy`), requires write membership (`memberOf`), loads members and titles DMs per viewer. |
 | `mailbox.ts` | Library | The owner's read-only view of an agent's pending or acknowledged deliveries. |
