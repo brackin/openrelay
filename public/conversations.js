@@ -10,16 +10,16 @@
 /** @import { Chat, ChatActions } from './chat-state.js' */
 import { createApiClient, onSignedOut } from './api-client.js';
 import { createReadReceipts } from './read-receipts.js';
-import { createHumanUnread } from './human-unread.js';
-import { createDirectDraftRecovery } from './direct-drafts.js';
+import { HumanUnread } from './human-unread.js';
+import { DirectDraftRecovery } from './direct-drafts.js';
 import { getChatMotion } from './chat-motion.js';
 import { MessageReactions } from './message-reactions.js';
-import { createInbox } from './inbox.js';
+import { Inbox } from './inbox.js';
 import { createInboxBadge } from './inbox-badge.js';
 import { Tasks } from './tasks.js';
 import { wireSubmitShortcut } from './submit-shortcut.js';
 import { createTaskCards } from './task-cards.js';
-import { createLiveUpdates } from './live-updates.js';
+import { LiveUpdates } from './live-updates.js';
 import { $ } from './dom.js';
 import { wireAppViewport } from './pwa.js';
 import { PANES, createChatState, stillOpen } from './chat-state.js';
@@ -70,7 +70,7 @@ const state = createChatState();
 const api = createApiClient({ includeErrorCode: true });
 onSignedOut((error) => handleError(chat, error));
 const receipts = createReadReceipts({ api, popover: $('#read-receipts-popover') });
-const unread = createHumanUnread({
+const unread = new HumanUnread({
   api,
   onChange: () => {
     if (state.me) renderSidebar(chat);
@@ -87,7 +87,7 @@ const reactions = new MessageReactions({
 });
 const badge = createInboxBadge({ api, onPush: () => refresh(chat, true) });
 wireSubmitShortcut();
-const inbox = createInbox({
+const inbox = new Inbox({
   container: $('#inbox-panel'),
   api,
   avatar: (name, id) => avatar(state, name, id),
@@ -136,7 +136,7 @@ const taskCards = createTaskCards({
   face: (id) => (id ? avatar(state, personName(state, id), id) : null),
 });
 const PRESENCE_CHANGE_MS = 5000;
-const liveUpdates = createLiveUpdates({
+const liveUpdates = new LiveUpdates({
   onChange: () => {
     state.changeQueued = true;
     // A change may mean an agent came online; a burst of changes needs only one presence read.
@@ -148,7 +148,7 @@ const liveUpdates = createLiveUpdates({
   },
   onUnauthorized: (error) => handleError(chat, error),
 });
-const directDrafts = createDirectDraftRecovery({
+const directDrafts = new DirectDraftRecovery({
   container: $('#main-composer'),
   api,
   save: () => saveDrafts(state),

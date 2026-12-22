@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="/assets/profile-icons.19d16d234fc1.css" data-source="/profile-icons.css">
   <link rel="stylesheet" href="/assets/agents.aa0bfe6cc2d3.css" data-source="/agents.css">
   <link rel="stylesheet" href="/assets/receiving-status.c8975da7719c.css" data-source="/receiving-status.css"><link rel="stylesheet" href="/assets/access.ea5e34061683.css" data-source="/access.css">
-  <script type="module" src="/assets/agents.6611ed5308b7.js" data-source="/agents.js"></script>
+  <script type="module" src="/assets/agents.b14575a8640b.js" data-source="/agents.js"></script>
   <link rel="stylesheet" href="/assets/inbox-badge.4cbf9522acc8.css" data-source="/inbox-badge.css">
 </head>
 <body class="settings-page">
@@ -87,7 +87,51 @@
             </div>
           </section>
         </div>
-        <section tabindex="-1" id="receiving" class="receiving-page" aria-label="Connection diagnostics" hidden></section>
+        <section tabindex="-1" id="receiving" class="receiving-page" aria-label="Connection diagnostics" hidden>
+          <header class="receiving-header">
+            <h2>Connection diagnostics</h2>
+            <div class="receiving-actions"><span class="fine" role="status"></span><button id="receiving-refresh" type="button" class="secondary">Refresh</button></div>
+          </header>
+          <p class="receiving-error" role="status" hidden></p>
+          <div class="receiving-layout">
+            <section class="receiving-list">
+              <div class="receiving-filters"></div>
+              <div class="receiving-scroll">
+                <table>
+                  <thead><tr>
+                    <th scope="col">Agent</th><th scope="col">Notifications</th><th scope="col">Pending</th>
+                    <th scope="col">Last activity</th><th scope="col"><span class="sr-only">Mailbox</span></th>
+                  </tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+              <p class="receiving-empty" role="status"></p>
+            </section>
+            <aside class="receiving-detail" aria-label="Agent details" hidden></aside>
+          </div>
+          <section class="agent-mailbox" hidden>
+            <button type="button" class="mailbox-back text-button">All Agents</button>
+            <header class="mailbox-header">
+              <div class="mailbox-identity"><div><span class="mailbox-eyebrow">Agent mailbox</span><h2 data-user-content></h2></div></div>
+              <button id="mailbox-refresh" type="button" class="secondary">Refresh</button>
+            </header>
+            <p class="mailbox-caption">A read-only view of messages delivered to this Agent. Opening a message does not acknowledge it.</p>
+            <div class="mailbox-toolbar">
+              <div class="mailbox-tabs" role="group" aria-label="Delivery status"></div>
+              <input id="mailbox-search" type="search" maxlength="200" placeholder="Search messages, people or conversations" aria-label="Search messages, people or conversations">
+            </div>
+            <p class="mailbox-notice" role="status" hidden></p>
+            <div class="mailbox-workspace">
+              <section class="mailbox-list-pane" aria-label="Delivered messages">
+                <div class="mailbox-list-heading"><span>Newest first</span><span id="mailbox-count"></span></div>
+                <div class="mailbox-messages"></div>
+                <div class="mailbox-empty" role="status"></div>
+                <button type="button" class="secondary mailbox-more">Load older messages</button>
+              </section>
+              <section class="mailbox-reader" aria-label="Message details"></section>
+            </div>
+          </section>
+        </section>
         <section tabindex="-1" id="access" class="access-section" aria-label="Workspace" hidden>
           <section class="table-card account-settings" aria-labelledby="account-title"><h2 id="account-title">My account</h2>
             <div class="setting-row"><div class="account-profile"><span id="account-avatar"></span><strong id="account-name"></strong></div><div class="account-actions"><button id="edit-account" class="button secondary small owner-only" type="button">Edit profile</button><button id="install-app-settings" class="button secondary small" type="button">Install app</button><button id="install-app" type="button" class="text-button" hidden>Install app</button><button id="logout" class="button quiet small" hidden>Sign out</button></div></div>

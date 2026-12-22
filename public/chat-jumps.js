@@ -228,7 +228,7 @@ export async function openPending(chat) {
 /** @param {Chat} chat */
 async function showMissed(chat) {
   const { state, unread } = chat;
-  const summaries = [...unread.conversations().values()].filter((item) => item.unread_count > 0);
+  const summaries = [...unread.conversations.values()].filter((item) => item.unread_count > 0);
   const target =
     summaries.find((item) => item.thread_id === state.selected) ||
     summaries.sort((a, b) => a.first_unread_seq - b.first_unread_seq)[0];

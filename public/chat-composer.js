@@ -4,7 +4,7 @@
 // wiring their inputs, mention suggestions and menus. Sending itself is chat-send.js.
 /** @import { Draft, Message, Thread } from './types.js' */
 /** @import { Chat, ChatState, PaneName } from './chat-state.js' */
-import { attachMentionComposer } from './message-mentions.js';
+import { MentionComposer } from './message-mentions.js';
 import { $, el, icon } from './dom.js';
 import { paintActivity, personAvatar } from './chat-presence.js';
 import { PANES, PANE_NAMES, customChannel, sharedChannel } from './chat-state.js';
@@ -353,7 +353,7 @@ function wireComposer(chat, prefix) {
   };
   chat.mentionComposers.set(
     prefix,
-    attachMentionComposer({
+    new MentionComposer({
       input,
       getCandidates: () =>
         selectedThread(state, prefix)?.kind === 'direct'

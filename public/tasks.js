@@ -9,7 +9,7 @@ import { appendPage } from './paged-feed.js';
 import { unauthorized } from './api-client.js';
 import { button, iconButton } from './task-controls.js';
 import { TaskDialogs } from './task-dialogs.js';
-import { createTaskDetail } from './task-detail.js';
+import { renderTaskDetail } from './task-detail.js';
 /** @import {Task} from './task-actions.js' */
 /** @import {Click} from './task-controls.js' */
 /** @typedef {ReturnType<typeof createTasksStore>} Store */
@@ -122,7 +122,7 @@ export class Tasks {
   constructor(options) {
     this.options = options;
 
-    const { api, onNavigate, onOpenMessage, onPosted, onChange } = options;
+    const { api, onNavigate, onPosted, onChange } = options;
     this.directory = taskDirectory(options, () => this.store?.identity);
     this.dialogs = new TaskDialogs({
       api,
@@ -149,23 +149,8 @@ export class Tasks {
       (id) => this.choose(id),
       (event) => this.openCreate({}, event.currentTarget),
     );
-    this.showDetail = createTaskDetail({
-      panel: options.panel,
-      detail: this.view.detail,
-      api,
-      who: this.directory.who,
-      face: this.directory.face,
-      dialogs: this.dialogs,
-      onNavigate,
-      onOpenMessage,
-      pendingNotice: () => this.pendingNotice(),
-      getStore: () => this.store,
-    });
   }
 
-  renderDetail(claimed = false) {
-    this.showDetail(this.selectedId, this.current, claimed);
-  }
   // Rows and cursors belong to one filter and identity, even if its next read fails.
   /** @param {Filter} next */
   resetList(next) {
@@ -340,7 +325,7 @@ export class Tasks {
       if (JSON.stringify(task) !== JSON.stringify(this.current)) {
         const claimed = this.current?.id === task.id && pickedUp(this.current, task);
         this.current = task;
-        this.renderDetail(claimed);
+        renderTaskDetail(this, claimed);
       }
       return true;
     } catch (error) {
@@ -381,7 +366,7 @@ export class Tasks {
       this.current = null;
       this.view.detail.scrollTop = 0;
     }
-    this.renderDetail();
+    renderTaskDetail(this);
     if (movingWithinList) {
       this.refreshing = null;
       // The list is already live. Keep its pagination, focus and scroll position.

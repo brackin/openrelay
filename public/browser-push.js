@@ -11,11 +11,6 @@ const MESSAGES = {
   blocked: 'Notifications are blocked. Allow them in your browser’s site settings.',
   on: 'Browser notifications are on for messages sent to you.',
 };
-/**
- * One Enable attempt: the browser registration and server key it uses, and the subscription it
- * holds, which it created itself or found.
- * @typedef {{ registration: any, key: Uint8Array | null, subscription: any, created: boolean }} SetupAttempt
- */
 const SETUP_ERRORS = new Map([
   [
     'NotAllowedError',
@@ -26,58 +21,70 @@ const SETUP_ERRORS = new Map([
     'Couldn’t connect to your browser’s notification service. Check your connection and try again.',
   ],
 ]);
-/**
- * @param {{ api: import('./api-client.js').Api, onChange?: (status: { state: string, message: string }) => void,
- *   onPush?: (data: any) => void, onUnauthorized?: (error: Error) => void, environment?: any }} options
- */
-export function createBrowserPush({
-  api,
-  onChange = NOTHING,
-  onPush = NOTHING,
-  onUnauthorized = NOTHING,
-  environment = globalThis,
-}) {
-  const device = new PushDevice(environment);
-  const nav = environment.navigator,
-    permissions = environment.Notification;
-  /** @type {{ id: string } | null} */ let identity = null;
-  /** @type {{ token: { generation: number, id?: string }, promise: Promise<boolean> } | null} */ let operation =
-    null;
-  /** @type {'enable' | 'disable'} */ let retryAction = 'enable';
-  let generation = 0;
-  let lastPermission = permissions?.permission;
-  let current = { state: 'off', message: SIGNED_OUT };
-  function publish(state, message = MESSAGES[state]) {
-    current = { state, message };
-    onChange(status());
+
+const keyPath = (token) => '/push/key?expected_principal_id=' + encodeURIComponent(token.id);
+const setupError = (error) =>
+  SETUP_ERRORS.get(error.name) ??
+  (error.message || 'Couldn’t enable browser notifications. Try again.');
+
+export class BrowserPush {
+  // The session object is also the cancellation token. Replace it on every
+  // identity change or disable, even if the next account has the same id.
+  /** @type {{id?: string}} */ session = {};
+  /** @type {Promise<boolean> | null} */ operation = null;
+  /** @type {'enable' | 'disable'} */ retryAction = 'enable';
+  current = { state: 'off', message: SIGNED_OUT };
+
+  /**
+   * @param {{ api: import('./api-client.js').Api, onChange?: (status: { state: string, message: string }) => void,
+   *   onPush?: (data: any) => void, onUnauthorized?: (error: Error) => void, environment?: any }} options
+   */
+  constructor({
+    api,
+    onChange = NOTHING,
+    onPush = NOTHING,
+    onUnauthorized = NOTHING,
+    environment = globalThis,
+  }) {
+    this.api = api;
+    this.onChange = onChange;
+    this.onPush = onPush;
+    this.onUnauthorized = onUnauthorized;
+    this.environment = environment;
+    this.device = new PushDevice(environment);
+    this.permissions = environment.Notification;
+    this.lastPermission = this.permissions?.permission;
+    this.listen();
+  }
+  publish(state, message = MESSAGES[state]) {
+    this.current = { state, message };
+    this.onChange(this.status());
   }
   /** A shown “on” or “blocked” lapses with the permission, preference or binding behind it. @param {string} permission */
-  function lapsed(permission) {
-    if (current.state === 'on')
+  lapsed(permission) {
+    if (this.current.state === 'on')
       return (
         permission !== 'granted' ||
-        !device.preference(identity?.id) ||
-        device.owner()?.principal_id !== identity?.id
+        !this.device.preference(this.session.id) ||
+        this.device.owner()?.principal_id !== this.session.id
       );
-    return current.state === 'blocked' && permission !== 'denied';
+    return this.current.state === 'blocked' && permission !== 'denied';
   }
-  function status() {
-    const unsupported = device.support();
+  status() {
+    const unsupported = this.device.support();
     if (unsupported) return { state: 'unsupported', message: unsupported };
-    const permission = permissions.permission;
-    if (identity && permission === 'denied') return { state: 'blocked', message: MESSAGES.blocked };
-    return lapsed(permission) ? { state: 'off', message: MESSAGES.off } : { ...current };
+    const permission = this.permissions.permission;
+    if (this.session.id && permission === 'denied')
+      return { state: 'blocked', message: MESSAGES.blocked };
+    return this.lapsed(permission) ? { state: 'off', message: MESSAGES.off } : { ...this.current };
   }
-  const valid = (token) => token.generation === generation && token.id === identity?.id;
-  const capture = () => ({ generation, id: identity?.id });
-  const keyPath = (token) => '/push/key?expected_principal_id=' + encodeURIComponent(token.id);
-  function unauthorized(error, token) {
+  unauthorized(error, token) {
     if (
-      !valid(token) ||
+      token !== this.session ||
       !(error.status === 401 || (error.status === 409 && error.code === 'identity_changed'))
     )
       return;
-    onUnauthorized(
+    this.onUnauthorized(
       Object.assign(
         new Error(
           error.status === 409 ? 'Your sign-in changed. Reload Relay to continue.' : error.message,
@@ -87,321 +94,305 @@ export function createBrowserPush({
     );
   }
   /** Another identity's saved binding that this controller may retire, or null. */
-  function otherBinding(token, previousId) {
-    const previous = device.owner();
-    if (!previous || previous.principal_id === token.id || device.support()) return null;
+  otherBinding(token, previousId) {
+    const previous = this.device.owner();
+    if (!previous || previous.principal_id === token.id || this.device.support()) return null;
     // A stale tab can be signed out after another tab has already switched
     // accounts. Sign-out may retire only the identity this controller held.
     if (!token.id && (!previousId || previous.principal_id !== previousId)) return null;
     return previous;
   }
-  async function retireOtherIdentity(token, previousId) {
-    if (!valid(token)) return;
-    const previous = otherBinding(token, previousId);
+  async retireOtherIdentity(token, previousId) {
+    if (token !== this.session) return;
+    const previous = this.otherBinding(token, previousId);
     if (!previous) return;
-    const registration = await device.ready();
-    if (!valid(token)) return;
-    const subscription = await device.subscriptionFor(registration);
-    if (!valid(token) || !device.boundTo(previous.principal_id, previous.endpoint)) return;
-    if (subscription?.endpoint === previous.endpoint) await device.unsubscribe(subscription);
-    else device.clearOwner(previous.endpoint);
+    const registration = await this.device.ready();
+    if (token !== this.session) return;
+    const subscription = await this.device.subscriptionFor(registration);
+    if (token !== this.session || !this.device.boundTo(previous.principal_id, previous.endpoint))
+      return;
+    if (subscription?.endpoint === previous.endpoint) await this.device.unsubscribe(subscription);
+    else this.device.clearOwner(previous.endpoint);
   }
-  const setupError = (error) =>
-    SETUP_ERRORS.get(error.name) ??
-    (error.message || 'Couldn’t enable browser notifications. Try again.');
-  /** The subscription already belongs to this identity, with this application key. */
-  const boundHere = (subscription, key, token) =>
-    device.sameKey(subscription, key) && device.boundTo(token.id, subscription.endpoint);
-  /**
-   * Keeps this identity's subscription or replaces it with a new one, recording it in attempt.
-   * False once the attempt is no longer current.
-   * @param {SetupAttempt} attempt
-   */
-  async function obtainSubscription(token, attempt) {
-    const { registration, key } = attempt;
-    attempt.subscription = await device.subscriptionFor(registration);
-    if (!valid(token)) return false;
-    if (attempt.subscription && !boundHere(attempt.subscription, key, token)) {
-      await device.unsubscribe(attempt.subscription);
-      attempt.subscription = null;
-      if (!valid(token)) return false;
-    }
-    if (attempt.subscription) return true;
-    publish('enabling', 'Connecting to your browser…');
-    attempt.subscription = await device.subscribe(registration, key);
-    attempt.created = true;
-    if (valid(token)) return true;
-    await device.unsubscribe(attempt.subscription);
-    return false;
+
+  // Keep an existing subscription only when both its owner and application key match.
+  async existing(token, registration, key) {
+    const subscription = await this.device.subscriptionFor(registration);
+    if (!subscription || token !== this.session) return null;
+    if (
+      this.device.sameKey(subscription, key) &&
+      this.device.boundTo(token.id, subscription.endpoint)
+    )
+      return subscription;
+    await this.device.unsubscribe(subscription);
+    return null;
   }
   /** Saves the binding in this browser and on the server, then reports on. */
-  async function bind(token, subscription) {
-    device.saveOwner(token.id, subscription.endpoint);
-    publish('enabling', 'Saving notification settings…');
-    await api('/push/subscriptions', {
+  async bind(token, subscription) {
+    this.device.saveOwner(token.id, subscription.endpoint);
+    this.publish('enabling', 'Saving notification settings…');
+    await this.api('/push/subscriptions', {
       method: 'POST',
       data: { ...subscription.toJSON(), expected_principal_id: token.id },
     });
-    if (!valid(token)) {
-      await device.unsubscribe(subscription);
+    if (token !== this.session) {
+      await this.device.unsubscribe(subscription);
       return false;
     }
-    publish('on');
+    this.publish('on');
     return true;
   }
-  /**
-   * A subscription created by an unsuccessful attempt must not become a hidden opt-in.
-   * Existing subscriptions stay available for a safe retry.
-   * @param {SetupAttempt} attempt
-   */
-  async function discardCreated(token, attempt) {
-    const { subscription, created } = attempt;
-    if (!created || !subscription) return;
-    try {
-      await device.unsubscribe(subscription);
-    } catch {
-      /* Keep the setup error visible; a later retry can reconcile it. */
-    }
-    if (valid(token)) await removeBinding(token, subscription);
+
+  // Only roll back a subscription created here. Existing bindings can be retried.
+  async discardCreated(token, subscription) {
+    await this.device.unsubscribe(subscription).catch(NOTHING);
+    if (token === this.session) await this.removeBinding(token, subscription);
   }
-  function reportSetupFailure(token, error) {
-    if (!valid(token)) return;
-    unauthorized(error, token);
-    if (!valid(token)) return;
-    publish(permissions.permission === 'denied' ? 'blocked' : 'error', setupError(error));
-  }
-  async function configure(token) {
-    /** @type {SetupAttempt} */
-    const attempt = { registration: null, key: null, subscription: null, created: false };
+
+  async configure(token) {
+    let created;
     try {
-      publish('enabling', 'Starting browser notifications…');
-      attempt.registration = await device.ready();
-      if (!valid(token)) return false;
-      // Validate the cookie identity before touching the browser subscription,
-      // not only when the final server binding is written.
-      const configuration = await api(keyPath(token));
-      if (!valid(token)) return false;
-      attempt.key = device.applicationKey(configuration.public_key);
-      if (!(await obtainSubscription(token, attempt))) return false;
-      return await bind(token, attempt.subscription);
+      this.publish('enabling', 'Starting browser notifications…');
+      const registration = await this.device.ready();
+      if (token !== this.session) return false;
+      // Check the cookie identity before touching an existing subscription.
+      const configuration = await this.api(keyPath(token));
+      if (token !== this.session) return false;
+      const key = this.device.applicationKey(configuration.public_key);
+      const subscription = await this.existing(token, registration, key);
+      if (token !== this.session) return false;
+      if (subscription) return await this.bind(token, subscription);
+      this.publish('enabling', 'Connecting to your browser…');
+      created = await this.device.subscribe(registration, key);
+      if (token === this.session) return await this.bind(token, created);
+      await this.device.unsubscribe(created);
     } catch (error) {
-      await discardCreated(token, attempt);
-      reportSetupFailure(token, error);
-      return false;
+      if (created) await this.discardCreated(token, created);
+      this.unauthorized(error, token);
+      if (token === this.session)
+        this.publish(
+          this.permissions.permission === 'denied' ? 'blocked' : 'error',
+          setupError(error),
+        );
     }
+    return false;
   }
-  function run(token, work) {
-    const promise = device.enqueue(work);
-    operation = { token, promise };
+  run(work) {
+    const promise = this.device.enqueue(work);
+    this.operation = promise;
     void promise
       .finally(() => {
-        if (operation?.promise === promise) operation = null;
+        if (this.operation === promise) this.operation = null;
       })
       .catch(NOTHING);
     return promise;
   }
   /** Another identity holds the browser binding, and this one is not about to take it over. */
-  function yieldsToOther(token) {
-    if (device.preference(token.id) && permissions.permission === 'granted') return false;
-    const principal = device.owner()?.principal_id;
+  yieldsToOther(token) {
+    if (this.device.preference(token.id) && this.permissions.permission === 'granted') return false;
+    const principal = this.device.owner()?.principal_id;
     return Boolean(principal) && principal !== token.id;
   }
   /**
    * Retires another identity's binding that this one won't replace, once the server confirms
    * who is signed in. False when nothing more should happen.
    */
-  async function retireStaleBinding(token, previousId) {
+  async retireStaleBinding(token, previousId) {
     try {
-      if (!identity) {
-        await retireOtherIdentity(token, previousId);
+      if (!token.id) {
+        await this.retireOtherIdentity(token, previousId);
         return false;
       }
-      if (yieldsToOther(token)) {
-        await api(keyPath(token));
-        if (!valid(token)) return false;
-        await retireOtherIdentity(token, previousId);
+      if (this.yieldsToOther(token)) {
+        await this.api(keyPath(token));
+        if (token !== this.session) return false;
+        await this.retireOtherIdentity(token, previousId);
       }
       return true;
     } catch (error) {
-      unauthorized(error, token);
-      if (valid(token)) publish('error', error.message);
+      this.unauthorized(error, token);
+      if (token === this.session) this.publish('error', error.message);
       return false;
     }
   }
   /** Restores an opted-in identity's subscription, or finishes turning off one that failed to. */
-  async function restore(token) {
-    if (!device.preference(token.id)) {
+  async restore(token) {
+    if (!this.device.preference(token.id)) {
       // A failed local unsubscribe must not become a false “off” on reload.
-      if (device.owner()?.principal_id !== token.id) return false;
-      publish('enabling', 'Turning browser notifications off…');
-      return turnOff(token);
+      if (this.device.owner()?.principal_id !== token.id) return false;
+      this.publish('enabling', 'Turning browser notifications off…');
+      return this.turnOff(token);
     }
-    if (permissions.permission !== 'granted') return false;
-    publish('enabling', 'Restoring browser notifications…');
-    return configure(token);
+    if (this.permissions.permission !== 'granted') return false;
+    this.publish('enabling', 'Restoring browser notifications…');
+    return this.configure(token);
   }
-  function setIdentity(principal) {
-    const previousId = identity?.id;
-    generation++;
-    identity = principal && principal.kind !== 'agent' ? { id: principal.id } : null;
-    const token = capture();
-    operation = null;
-    retryAction = identity && device.preference(identity.id) ? 'enable' : 'disable';
-    publish('off', identity ? MESSAGES.off : SIGNED_OUT);
-    if (device.support()) return Promise.resolve(false);
-    return run(token, async () => {
-      if (!valid(token) || !(await retireStaleBinding(token, previousId))) return false;
-      if (!valid(token)) return false;
-      return restore(token);
+
+  setIdentity(principal) {
+    const previousId = this.session.id;
+    const token = principal && principal.kind !== 'agent' ? { id: principal.id } : {};
+    this.session = token;
+    this.operation = null;
+    this.retryAction = token.id && this.device.preference(token.id) ? 'enable' : 'disable';
+    this.publish('off', token.id ? MESSAGES.off : SIGNED_OUT);
+    if (this.device.support()) return Promise.resolve(false);
+    return this.run(async () => {
+      if (token !== this.session || !(await this.retireStaleBinding(token, previousId)))
+        return false;
+      if (token !== this.session) return false;
+      return this.restore(token);
     });
   }
-  function enable() {
-    if (!identity || device.support()) {
-      onChange(status());
+  enable() {
+    if (!this.session.id || this.device.support()) {
+      this.onChange(this.status());
       return Promise.resolve(false);
     }
-    retryAction = 'enable';
-    if (status().state === 'on') return Promise.resolve(true);
-    if (operation && valid(operation.token) && current.state === 'enabling')
-      return operation.promise;
-    const token = capture();
+    this.retryAction = 'enable';
+    if (this.status().state === 'on') return Promise.resolve(true);
+
+    if (this.operation && this.current.state === 'enabling') return this.operation;
+    const token = this.session;
     // Call directly in the click handler, before any await, for Safari/iOS.
     let permission;
-    publish('enabling', 'Enabling browser notifications…');
+    this.publish('enabling', 'Enabling browser notifications…');
     try {
       permission = Promise.resolve(
-        permissions.permission === 'default'
-          ? permissions.requestPermission()
-          : permissions.permission,
+        this.permissions.permission === 'default'
+          ? this.permissions.requestPermission()
+          : this.permissions.permission,
       ).then(
         (value) => ({ value }),
         (error) => ({ error }),
       );
     } catch (error) {
-      publish('error', error.message || 'Couldn’t request notification permission.');
+      this.publish('error', error.message || 'Couldn’t request notification permission.');
       return Promise.resolve(false);
     }
-    return run(token, async () => {
+    return this.run(async () => {
       try {
         const answer = await permission;
-        if (!valid(token)) return false;
+        if (token !== this.session) return false;
         if (answer.error) throw answer.error;
         const result = answer.value;
         if (result !== 'granted') {
-          device.setPreference(token.id, false);
-          publish(result === 'denied' ? 'blocked' : 'off');
+          this.device.setPreference(token.id, false);
+          this.publish(result === 'denied' ? 'blocked' : 'off');
           return false;
         }
-        device.setPreference(token.id, true);
-        return configure(token);
+        this.device.setPreference(token.id, true);
+        return this.configure(token);
       } catch (error) {
-        if (valid(token))
-          publish('error', error.message || 'Couldn’t enable browser notifications. Try again.');
+        if (token === this.session)
+          this.publish(
+            'error',
+            error.message || 'Couldn’t enable browser notifications. Try again.',
+          );
         return false;
       }
     });
   }
-  /** A failed enable keeps its original error. On explicit disable also surface lost access.
-   * @param {(error: any, token: any) => void} [onFailure] */
-  async function removeBinding(token, { endpoint }, onFailure = NOTHING) {
+
+  async removeBinding(token, { endpoint }, reportFailure = false) {
     try {
-      await api('/push/subscriptions', {
+      await this.api('/push/subscriptions', {
         method: 'DELETE',
         data: { endpoint, expected_principal_id: token.id },
       });
     } catch (error) {
-      onFailure(error, token);
+      if (reportFailure) this.unauthorized(error, token);
     }
   }
   /** A removed subscription is off even if a later step failed. */
-  function reportTurnOffFailure(token, removed, error) {
-    if (!valid(token)) return;
-    if (removed) publish('off');
-    else publish('error', error.message || 'Couldn’t turn off browser notifications. Try again.');
+  reportTurnOffFailure(token, removed, error) {
+    if (token !== this.session) return;
+    if (removed) this.publish('off');
+    else
+      this.publish('error', error.message || 'Couldn’t turn off browser notifications. Try again.');
   }
-  async function turnOff(token) {
+  async turnOff(token) {
     let removed = false;
     try {
-      const registration = await device.ready();
-      if (!valid(token)) return false;
-      const subscription = await device.subscriptionFor(registration);
-      if (!valid(token)) return false;
+      const registration = await this.device.ready();
+      if (token !== this.session) return false;
+      const subscription = await this.device.subscriptionFor(registration);
+      if (token !== this.session) return false;
       // Another tab may now belong to another identity. Turning this account
       // off must not remove that account's browser subscription.
-      const bound = device.owner();
+      const bound = this.device.owner();
       if (bound && bound.principal_id !== token.id) {
-        publish('off');
+        this.publish('off');
         return true;
       }
       if (subscription) {
         // Stop delivery locally first. An unreachable server must not leave an
         // apparently disabled browser receiving notifications.
-        await device.unsubscribe(subscription);
+        await this.device.unsubscribe(subscription);
         removed = true;
-        if (!valid(token)) return false;
-        await removeBinding(token, subscription, unauthorized);
-      } else if (bound) device.clearOwner(bound.endpoint);
-      if (valid(token)) publish('off');
+        if (token !== this.session) return false;
+        await this.removeBinding(token, subscription, true);
+      } else if (bound) this.device.clearOwner(bound.endpoint);
+      if (token === this.session) this.publish('off');
       return true;
     } catch (error) {
-      reportTurnOffFailure(token, removed, error);
+      this.reportTurnOffFailure(token, removed, error);
       return removed;
     }
   }
-  function disable() {
-    if (!identity) return Promise.resolve(false);
-    retryAction = 'disable';
-    device.setPreference(identity.id, false);
-    generation++;
-    const token = capture();
-    publish('enabling', 'Turning browser notifications off…');
-    return run(token, () => turnOff(token));
+
+  disable() {
+    if (!this.session.id) return Promise.resolve(false);
+    this.retryAction = 'disable';
+    this.device.setPreference(this.session.id, false);
+    const token = { id: this.session.id };
+    this.session = token;
+    this.publish('enabling', 'Turning browser notifications off…');
+    return this.run(() => this.turnOff(token));
   }
-  function permissionChanged() {
-    if (lastPermission === permissions?.permission) return;
-    lastPermission = permissions?.permission;
+  retry() {
+    return this.retryAction === 'disable' ? this.disable() : this.enable();
+  }
+  reset() {
+    return this.setIdentity(null);
+  }
+  permissionChanged() {
+    if (this.lastPermission === this.permissions?.permission) return;
+    this.lastPermission = this.permissions?.permission;
     // A permission prompt can resolve while Enable is still running. Let that
     // same attempt finish; outside it, re-check the actual subscription before
     // reporting that restored permission means notifications are on again.
-    if (identity && current.state !== 'enabling') void setIdentity(identity);
-    else onChange(status());
+    if (this.session.id && this.current.state !== 'enabling') void this.setIdentity(this.session);
+    else this.onChange(this.status());
   }
   /** Follows this identity's service-worker signals, other tabs' choices and permission changes. */
-  function listen() {
+  listen() {
+    const nav = this.environment.navigator;
+    const changed = () => this.permissionChanged();
     nav?.serviceWorker?.addEventListener('message', (event) => {
       const data = event.data;
       if (
-        !identity ||
+        !this.session.id ||
         data?.type !== 'mailbox_changed' ||
-        (data.principal_id && data.principal_id !== identity.id)
+        (data.principal_id && data.principal_id !== this.session.id)
       )
         return;
-      if (event.origin && event.origin !== environment.location?.origin) return;
-      onPush(data);
+      if (event.origin && event.origin !== this.environment.location?.origin) return;
+      this.onPush(data);
     });
-    environment.addEventListener?.('storage', (event) => {
-      if (!identity) return;
-      if (event.key === PREFERENCE_PREFIX + identity.id) {
-        if (event.newValue === 'on') void setIdentity(identity);
-        else void disable();
-      } else if (event.key === OWNER_KEY) onChange(status());
+    this.environment.addEventListener?.('storage', (event) => {
+      if (!this.session.id) return;
+      if (event.key === PREFERENCE_PREFIX + this.session.id) {
+        if (event.newValue === 'on') void this.setIdentity(this.session);
+        else void this.disable();
+      } else if (event.key === OWNER_KEY) this.onChange(this.status());
     });
     void Promise.resolve()
       .then(() => nav?.permissions?.query({ name: 'notifications' }))
-      .then((result) => result?.addEventListener('change', permissionChanged))
+      .then((result) => result?.addEventListener('change', changed))
       .catch(NOTHING);
-    environment.addEventListener?.('focus', permissionChanged);
-    environment.document?.addEventListener('visibilitychange', () => {
-      if (!environment.document.hidden) permissionChanged();
+    this.environment.addEventListener?.('focus', changed);
+    this.environment.document?.addEventListener('visibilitychange', () => {
+      if (!this.environment.document.hidden) this.permissionChanged();
     });
   }
-  listen();
-  return {
-    setIdentity,
-    status,
-    enable,
-    disable,
-    retry: () => ({ enable, disable })[retryAction](),
-    reset: () => setIdentity(null),
-  };
 }

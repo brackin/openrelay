@@ -78,78 +78,110 @@ function pageSheet(doc) {
 }
 
 // Chat, mentions and notifications share one preference/visibility lifecycle.
+/** @type {WeakMap<Document, ChatMotion>} */
 const controllers = new WeakMap();
 export function getChatMotion(doc = document) {
-  if (!controllers.has(doc)) controllers.set(doc, createChatMotion(doc));
-  return controllers.get(doc);
+  let motion = controllers.get(doc);
+  if (!motion) {
+    motion = new ChatMotion(doc);
+    controllers.set(doc, motion);
+  }
+  return motion;
 }
 
 // Motion is presentation only: it never moves scroll containers or delays input. Only transform
 // and opacity animate, and nothing does on a first render, a history page or a reload.
-export function createChatMotion(doc = document) {
-  const view = /** @type {Window} A page's document always has its window. */ (doc.defaultView),
-    preference = view.matchMedia('(prefers-reduced-motion: reduce)');
-  /** @type {ReturnType<typeof readTokens> | null} */ let tokens = null;
-  const token = () => (tokens ||= readTokens(doc));
-  let lists = new WeakMap(),
-    counts = new WeakMap(),
-    // Navigation motion (panels, changing conversation) waits for the person's first input, so
-    // a page that opens a conversation or thread from its address stays still.
-    armed = false;
-  const active = new Map();
-  const selecting = () => {
-    const selection = view.getSelection?.();
+
+export class ChatMotion {
+  lists = new WeakMap();
+  counts = new WeakMap();
+  active = new Map();
+  armed = false;
+  /** @type {ReturnType<typeof readTokens> | null} */
+  tokens = null;
+
+  constructor(doc = document) {
+    this.doc = doc;
+    this.view = /** @type {Window} */ (doc.defaultView);
+    this.preference = this.view.matchMedia('(prefers-reduced-motion: reduce)');
+    // Suppress navigation motion until the first interaction after login.
+    const arm = () => {
+      this.armed = true;
+    };
+    for (const name of ['pointerdown', 'keydown'])
+      doc.addEventListener(name, arm, { capture: true, passive: true });
+    this.preference.addEventListener('change', () => {
+      if (this.reduced) this.cancel();
+    });
+    doc.addEventListener('visibilitychange', () => {
+      if (doc.hidden) this.cancel();
+    });
+    doc.addEventListener('selectionchange', () => {
+      if (this.selecting()) this.cancel();
+    });
+  }
+  get reduced() {
+    return this.preference.matches;
+  }
+  get timing() {
+    return (this.tokens ??= readTokens(this.doc));
+  }
+  selecting() {
+    const selection = this.view.getSelection?.();
     return Boolean(selection && !selection.isCollapsed);
-  };
-  function stop(element) {
-    active.get(element)?.cancel();
-    active.delete(element);
   }
-  function cancel() {
-    for (const animation of active.values()) animation.cancel();
-    active.clear();
+  stop(element) {
+    this.active.get(element)?.cancel();
+    this.active.delete(element);
   }
-  // Motion waits for a shown page, no reduced-motion preference and no text selection.
-  const quiet = () => doc.hidden || preference.matches || selecting();
-  function visible(element) {
-    if (
-      quiet() ||
-      !element?.isConnected ||
-      !element.getClientRects().length ||
-      typeof element.animate !== 'function'
-    )
-      return false;
-    return inView(element, view);
+  cancel() {
+    for (const animation of this.active.values()) animation.cancel();
+    this.active.clear();
+  }
+
+  visible(element) {
+    if (this.doc.hidden || this.reduced || this.selecting() || !element?.isConnected) return false;
+    return (
+      typeof element.animate === 'function' &&
+      element.getClientRects().length &&
+      inView(element, this.view)
+    );
+  }
+
+  /** @param {Element} element @param {Animation} animation @param {() => void} [done] */
+  track(element, animation, done) {
+    this.active.set(element, animation);
+    const finish = () => {
+      if (this.active.get(element) === animation) this.active.delete(element);
+      done?.();
+    };
+    animation.finished.then(finish, finish);
   }
   /**
    * @typedef {number | { duration: number, delay: number }} Timing A duration in ms, or one with
    *   a start delay (negative to resume an entrance part way through).
    * @param {Element} element @param {Keyframe[]} frames @param {Timing} timing
    */
-  function play(element, frames, timing) {
+  play(element, frames, timing) {
     const { duration, delay } =
       typeof timing === 'number' ? { duration: timing, delay: 0 } : timing;
-    stop(element);
-    if (!visible(element)) return;
-    const animation = element.animate(frames, { duration, delay, easing: token().ease });
-    active.set(element, animation);
-    const release = () => {
-      if (active.get(element) === animation) active.delete(element);
-    };
-    animation.finished.then(release, release);
+    this.stop(element);
+
+    if (this.visible(element))
+      this.track(element, element.animate(frames, { duration, delay, easing: this.timing.ease }));
   }
   // Keep the measured row and unread rail still. Only its contents settle into place, so a
   // concurrent refresh cannot capture a moving scroll anchor.
   /** @param {Element} row @param {Keyframe[]} frames @param {Timing} timing */
-  function playContents(row, frames, timing) {
+  playContents(row, frames, timing) {
     for (const content of row.querySelectorAll(':scope > .person-avatar,:scope > .message-body'))
-      play(content, frames, timing);
+      this.play(content, frames, timing);
   }
   // How far a row's entrance has run, in ms, or null when it is not entering.
   /** @param {Element | null} row */
-  function entering(row) {
+  entering(row) {
     const body = row?.querySelector(':scope > .message-body'),
-      time = body && active.get(body)?.currentTime;
+      time = body && this.active.get(body)?.currentTime;
     return typeof time === 'number' ? time : null;
   }
   /**
@@ -160,12 +192,12 @@ export function createChatMotion(doc = document) {
    * @param {Element} container
    * @param {{ context: unknown, animate?: boolean, settled?: Settled | null }} options
    */
-  function messages(container, { context, animate = false, settled = null }) {
+  messages(container, { context, animate = false, settled = null }) {
     const elements = /** @type {HTMLElement[]} Rows are HTML elements. */ ([
         ...container.querySelectorAll('.message[data-message]'),
       ]),
-      previous = lists.get(container);
-    lists.set(container, {
+      previous = this.lists.get(container);
+    this.lists.set(container, {
       context,
       ids: new Set(elements.map((element) => element.dataset.message)),
     });
@@ -176,50 +208,51 @@ export function createChatMotion(doc = document) {
       hasTranscriptInteraction(container)
     )
       return;
-    enterRows(
+    this.enterRows(
       elements.filter((element) => !previous.ids.has(element.dataset.message)),
       settled,
     );
   }
   /** @param {HTMLElement[]} rows @param {Settled | null} settled */
-  function enterRows(rows, settled) {
+  enterRows(rows, settled) {
     for (const row of rows) {
-      if (!visible(row)) continue;
+      if (!this.visible(row)) continue;
       const entered = settled && settled.id === row.dataset.message ? settled.entered : 0;
-      if (entered === null) playContents(row, CONFIRM_FRAMES, token().fast);
+      if (entered === null) this.playContents(row, CONFIRM_FRAMES, this.timing.fast);
       else
-        playContents(row, ENTER_FRAMES, {
-          duration: token().enter,
+        this.playContents(row, ENTER_FRAMES, {
+          duration: this.timing.enter,
           delay: entered ? -entered : 0,
         });
     }
   }
   // This page's own send, appearing at once in its final place.
   /** @param {Element} row */
-  function enter(row) {
+  enter(row) {
     const pane = row.closest('.message-scroll,.topic-scroll');
-    if (pane && !hasTranscriptInteraction(pane)) playContents(row, ENTER_FRAMES, token().enter);
+    if (pane && !hasTranscriptInteraction(pane))
+      this.playContents(row, ENTER_FRAMES, this.timing.enter);
   }
-  function open(panel) {
-    play(panel, [{ opacity: 0.65 }, { opacity: 1 }], token().fast);
+  open(panel) {
+    this.play(panel, [{ opacity: 0.65 }, { opacity: 1 }], this.timing.fast);
   }
   // A few pixels establish floating layers: menus settle toward their anchor as they fade in.
-  function surface(panel, { from = 'bottom' } = {}) {
-    play(
+  surface(panel, { from = 'bottom' } = {}) {
+    this.play(
       panel,
       [
         { opacity: 0, transform: `translateY(${from === 'top' ? -4 : 4}px)` },
         { opacity: 1, transform: 'none' },
       ],
-      token().base,
+      this.timing.base,
     );
   }
   // A quiet line leaving fades and sinks the few pixels it rose, then done() takes it away; at
   // once when it cannot move. Stopping it, as reusing the element does, calls done() too.
   /** @param {Element} element @param {() => void} done */
-  function fadeOut(element, done) {
-    stop(element);
-    if (!visible(element)) {
+  fadeOut(element, done) {
+    this.stop(element);
+    if (!this.visible(element)) {
       done();
       return;
     }
@@ -228,93 +261,90 @@ export function createChatMotion(doc = document) {
         { opacity: 1, transform: 'none' },
         { opacity: 0, transform: 'translateY(4px)' },
       ],
-      { duration: token().base, easing: token().ease, fill: 'forwards' },
+      { duration: this.timing.base, easing: this.timing.ease, fill: 'forwards' },
     );
-    active.set(element, animation);
-    const finish = () => {
-      if (active.get(element) === animation) active.delete(element);
-      done();
-    };
-    animation.finished.then(finish, finish);
+
+    this.track(element, animation, done);
   }
   // The floating jump control rises into place when it appears; a growing count only brightens.
   /** @param {HTMLElement} button @param {number} count */
-  function arrivals(button, count) {
-    const previous = counts.get(button) || { count: 0, shown: false },
+  arrivals(button, count) {
+    const previous = this.counts.get(button) || { count: 0, shown: false },
       shown = !button.hidden;
-    counts.set(button, { count, shown });
+    this.counts.set(button, { count, shown });
     if (!shown) {
-      stop(button);
+      this.stop(button);
       const number = button.querySelector('[data-jump-count]');
-      if (number) stop(number);
+      if (number) this.stop(number);
       return;
     }
     if (!previous.shown)
-      play(
+      this.play(
         button,
         [
           { opacity: 0, transform: 'translateY(6px) scale(0.96)' },
           { opacity: 1, transform: 'none' },
         ],
-        token().base,
+        this.timing.base,
       );
-    else if (count > previous.count) open(button.querySelector('[data-jump-count]') || button);
+    else if (count > previous.count) this.open(button.querySelector('[data-jump-count]') || button);
   }
   // A reaction you added pops once: 1, 1.12, then back.
   /** @param {Element} pill */
-  function pop(pill) {
-    play(
+  pop(pill) {
+    this.play(
       pill,
       [
         { transform: 'scale(1)' },
         { transform: 'scale(1.12)', offset: 0.4 },
         { transform: 'scale(1)' },
       ],
-      token().enter,
+      this.timing.enter,
     );
   }
   // A changed count rolls in from the direction it moved.
   /** @param {Element} number @param {number} direction */
-  function tick(number, direction) {
-    play(
+  tick(number, direction) {
+    this.play(
       number,
       [
         { opacity: 0, transform: `translateY(${direction > 0 ? 5 : -5}px)` },
         { opacity: 1, transform: 'none' },
       ],
-      token().base,
+      this.timing.base,
     );
   }
   // Another conversation's transcript replaces the last one with a short crossfade.
   /** @param {Element} list */
-  function swap(list) {
-    if (armed) play(list, [{ opacity: 0 }, { opacity: 1 }], token().fast);
+  swap(list) {
+    if (this.armed) this.play(list, [{ opacity: 0 }, { opacity: 1 }], this.timing.fast);
   }
   // A side panel slides in from the right edge.
   /** @param {Element} panel */
-  function slideIn(panel) {
-    if (armed)
-      play(
+  slideIn(panel) {
+    if (this.armed)
+      this.play(
         panel,
         [
           { opacity: 0, transform: 'translateX(24px)' },
           { opacity: 1, transform: 'none' },
         ],
-        token().base,
+        this.timing.base,
       );
   }
   // A closing panel is hidden at once, so the page and its tests see it gone at once. An inert
   // copy in a closed shadow root slides out over where it was. Call it before hiding the panel.
   /** @param {HTMLElement} panel */
-  function slideOut(panel) {
-    if (!armed || !visible(panel) || typeof doc.body?.attachShadow !== 'function') return;
+  slideOut(panel) {
+    if (!this.armed || !this.visible(panel) || typeof this.doc.body?.attachShadow !== 'function')
+      return;
     const bounds = panel.getBoundingClientRect(),
-      host = doc.createElement('div'),
-      frame = doc.createElement('div'),
+      host = this.doc.createElement('div'),
+      frame = this.doc.createElement('div'),
       copy = /** @type {HTMLElement} A clone has its original's tag. */ (panel.cloneNode(true));
     const shadow = host.attachShadow({ mode: 'closed' });
     try {
-      shadow.adoptedStyleSheets = [pageSheet(doc)];
+      shadow.adoptedStyleSheets = [pageSheet(this.doc)];
     } catch {
       return;
     }
@@ -322,63 +352,26 @@ export function createChatMotion(doc = document) {
     host.inert = true;
     host.style.cssText = `position:fixed;left:${bounds.left}px;top:${bounds.top}px;width:${bounds.width}px;height:${bounds.height}px;z-index:var(--z-hover-tools);pointer-events:none;overflow:hidden`;
     // The copy keeps the workspace's spacing variables and the layout rules under it.
-    frame.className = doc.querySelector('#workspace')?.className || 'workspace';
+    frame.className = this.doc.querySelector('#workspace')?.className || 'workspace';
     frame.style.cssText = 'display:block;height:100%';
     copy.style.cssText = 'height:100%';
     frame.append(copy);
     shadow.append(frame);
-    doc.body.append(host);
+    this.doc.body.append(host);
     const animation = host.animate(
       [
         { opacity: 1, transform: 'none' },
         { opacity: 0, transform: 'translateX(24px)' },
       ],
-      { duration: token().base, easing: token().ease },
+      { duration: this.timing.base, easing: this.timing.ease },
     );
-    active.set(host, animation);
-    const remove = () => {
-      active.delete(host);
-      host.remove();
-    };
-    animation.finished.then(remove, remove);
+
+    this.track(host, animation, () => host.remove());
   }
-  function arm() {
-    armed = true;
+  reset() {
+    this.lists = new WeakMap();
+    this.counts = new WeakMap();
+    this.armed = false;
+    this.cancel();
   }
-  function reset() {
-    lists = new WeakMap();
-    counts = new WeakMap();
-    armed = false;
-    cancel();
-  }
-  for (const name of ['pointerdown', 'keydown'])
-    doc.addEventListener(name, arm, { capture: true, passive: true });
-  preference.addEventListener('change', () => {
-    if (preference.matches) cancel();
-  });
-  doc.addEventListener('visibilitychange', () => {
-    if (doc.hidden) cancel();
-  });
-  doc.addEventListener('selectionchange', () => {
-    if (selecting()) cancel();
-  });
-  return {
-    messages,
-    enter,
-    entering,
-    open,
-    surface,
-    fadeOut,
-    arrivals,
-    pop,
-    tick,
-    swap,
-    slideIn,
-    slideOut,
-    stop,
-    reset,
-    reduced: () => preference.matches,
-    // Whether the person has used the page since it loaded, so a change can be shown moving.
-    armed: () => armed,
-  };
 }

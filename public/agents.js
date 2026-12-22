@@ -19,22 +19,19 @@ import { AgentDetails } from './agent-details.js';
 /** @typedef {import('./settings-session.js').Agent} Agent */
 import * as access from './access.js';
 import { forgetIdentityDrafts } from './draft-store.js';
-import { createSharedInstructions } from './shared-instructions.js';
-import { createWakeDialog } from './wake-dialog.js';
+import { SharedInstructions } from './shared-instructions.js';
+import { WakeDialog } from './wake-dialog.js';
 import { $, el, button, icon } from './dom.js';
 import { wireSubmitShortcut } from './submit-shortcut.js';
 wireSubmitShortcut();
 onSignedOut(handleError);
-const shared = createSharedInstructions({
-  api,
-  dateText,
+const shared = new SharedInstructions({
   setBusy,
-  clearError: () => setError(),
   handleError,
   renderSettingsView,
   onSaved: () => void refresh({ force: true }),
 });
-const wakeDialog = createWakeDialog({
+const wakeDialog = new WakeDialog({
   root: $('dialog#wake-dialog'),
   api,
   isOwner,
@@ -155,7 +152,7 @@ function setBusy(value) {
     )
   ))
     control.disabled = value;
-  shared.setBusy(value);
+  shared.render();
   renderAgents();
 }
 /** @param {any} value */
@@ -323,7 +320,7 @@ async function boot() {
     state.epoch++;
     state.refreshRequest = null;
     state.mutationBusy = false;
-    shared.start(principal);
+    shared.start();
     $('#loading').hidden = true;
     $('#load-error').hidden = true;
     $('#workspace').hidden = false;

@@ -1,15 +1,9 @@
 // @ts-check
 // One push subscription is shared by every tab on this origin. Keep the browser
 // calls, cross-tab lock and local binding together. Only browser-push.js talks to the API.
+import { standaloneApp, appleTouchDevice } from './pwa.js';
 export const PREFERENCE_PREFIX = 'openrelay.browser-push.';
 export const OWNER_KEY = 'openrelay.browser-push-owner';
-/** Running as an installed Home Screen or desktop app. @param {any} environment @param {any} nav */
-const standaloneApp = (environment, nav) =>
-  environment.matchMedia?.('(display-mode: standalone)').matches || nav?.standalone === true;
-/** An iPhone or iPad, including an iPad that reports a Mac. @param {any} nav */
-const appleTouchDevice = (nav) =>
-  /iPhone|iPad|iPod/.test(nav?.userAgent || '') ||
-  (nav?.platform === 'MacIntel' && nav?.maxTouchPoints > 1);
 /** Web Push needs a secure page, a service worker, PushManager and notifications. @param {any} environment @param {any} nav @param {any} permissions */
 const pushAvailable = (environment, nav, permissions) =>
   Boolean(
@@ -68,7 +62,7 @@ export class PushDevice {
   }
   support() {
     const { environment, nav } = this;
-    const standalone = standaloneApp(environment, nav);
+    const standalone = standaloneApp(environment);
     if (appleTouchDevice(nav) && !standalone)
       return 'On iPhone or iPad, add Relay to your Home Screen, then open it there to enable notifications.';
     if (!pushAvailable(environment, nav, environment.Notification))

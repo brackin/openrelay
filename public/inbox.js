@@ -5,7 +5,7 @@
 import { getChatMotion } from './chat-motion.js';
 import { button, reconcileChildren } from './dom.js';
 import { shortDate } from './time.js';
-import { dayDivider } from './chat-messages.js';
+import { dayDivider, messageDay } from './chat-messages.js';
 import { linkMentions } from './mention-links.js';
 import { appendPage } from './paged-feed.js';
 import { signedOut } from './api-client.js';
@@ -43,7 +43,7 @@ function contextLabel(item) {
   return context + (item.topic_root_id && item.conversation.kind !== 'direct' ? ' · Reply' : '');
 }
 // Shows an item in its row: sender, avatar, context, time, preview and unread state.
-function paintRow(row, item, { avatar, mentions }) {
+function paintRow(row, item, { avatar, members, renamed }) {
   const face = row.querySelector('.inbox-avatar');
   row.classList.toggle('is-unread', !item.read_at);
   const icon = avatar(item.sender.name, item.sender.id);
@@ -54,222 +54,217 @@ function paintRow(row, item, { avatar, mentions }) {
   time.textContent = timeLabel(item.created_at);
   time.dateTime = item.created_at;
   time.title = new Date(item.created_at).toLocaleString();
-  mentions(row.querySelector('.inbox-preview'), item.preview);
+  const preview = row.querySelector('.inbox-preview');
+  if (renamed || preview.textContent !== item.preview) {
+    preview.textContent = item.preview;
+    linkMentions(preview, members);
+  }
   row.querySelector('.inbox-unread-dot').hidden = Boolean(item.read_at);
   return row;
 }
 
-// One feed for the selected filter. Its unread count also drives the Inbox badge.
-export function createInbox({ container, api, avatar, people, onOpen, onCount, onRead, onMenu }) {
-  /** @type {{ id: string } | null} The signed-in human; agents have no Inbox. */
-  let identity = null;
-  /** @type {Promise<boolean> | null} */
-  let loading = null;
-  /** @type {string | null} */
-  let cursor = null;
-  let visible = false,
-    filter = 'unread',
-    generation = 0,
-    items = [],
-    hasMore = false,
-    loaded = false;
-  let queued = false,
-    count = 0,
-    latest = '0',
-    marking = false,
-    loadError = '',
-    markError = '',
-    openError = '';
-  container.innerHTML =
-    '<header class="inbox-heading"><button id="inbox-open-nav" class="icon-button mobile-nav" type="button" aria-label="Open conversations" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>' +
-    '<h1 id="inbox-title" tabindex="-1">Inbox</h1>' +
-    '<div class="inbox-filters" role="group" aria-label="Inbox filter"><button type="button" data-inbox-filter="unread" aria-pressed="true">Unread <span class="inbox-unread-total" hidden></span></button>' +
-    '<button type="button" data-inbox-filter="all" aria-pressed="false">All</button></div>' +
-    '<button class="inbox-mark" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 12 5 5L17 7M12 16l1 1L23 7"/></svg><span class="inbox-mark-label">Mark all read</span></button></header>' +
-    '<div class="inbox-scroll"><div class="inbox-feed"><p class="inbox-status" role="status" aria-live="polite" hidden></p>' +
-    '<button class="inbox-retry" type="button" hidden>Try again</button><div class="inbox-list" aria-label="Messages sent to you"></div>' +
-    '<div class="inbox-empty" hidden><span class="inbox-empty-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m7 12 3 3 7-7"/></svg></span>' +
-    '<h2></h2><p></p></div><button class="inbox-more" type="button" hidden>Show earlier</button>' +
-    '<p class="inbox-limit" hidden>Showing the latest 100 messages.</p></div></div>';
-  // Previews mark mentions without links: the whole row already opens the message. A preview is
-  // redrawn when its text or the known members change, as members may load after the Inbox.
-  const mentions = (/** @type {HTMLElement} */ node, /** @type {string} */ text) => {
-    const known = [...(people ? people() : [])],
-      key = known.length + ':' + text;
-    if (node.dataset.text === key) return;
-    node.dataset.text = key;
-    node.textContent = text;
-    linkMentions(node, { people: known, me: identity?.id });
-  };
-  const find = (selector) => container.querySelector(selector),
-    list = find('.inbox-list'),
-    title = find('h1'),
-    scroll = find('.inbox-scroll');
-  const filters = [...container.querySelectorAll('[data-inbox-filter]')];
-  find('#inbox-open-nav').addEventListener('click', onMenu);
-  find('.inbox-mark').addEventListener('click', () => {
-    void markAll();
-  });
-  find('.inbox-more').addEventListener('click', () => {
-    void load({ more: true });
-  });
-  find('.inbox-retry').addEventListener('click', () => {
-    openError = '';
-    if (markError) void markAll();
-    else void load();
-  });
-  for (const button of filters)
-    button.addEventListener('click', () => {
-      if (filter === button.dataset.inboxFilter) return;
-      filter = button.dataset.inboxFilter;
-      scroll.scrollTop = 0;
-      clear();
-      void load();
+// Page reads belong to the selected filter. Mark all read belongs to the signed-in
+// human and must settle even when the user switches filters during the write.
+export class Inbox {
+  /** @type {{id:string}|null} */
+  identity = null;
+  /** @type {Promise<boolean>|null} */
+  loading = null;
+  /** @type {any[]|null} Null until the first page arrives. */
+  items = null;
+  /** @type {string|null} */
+  cursor = null;
+  filter = 'unread';
+  queued = false;
+  count = 0;
+  latest = '0';
+  marking = false;
+  loadError = '';
+  markError = '';
+  openError = '';
+  memberNames = '';
+
+  constructor(options) {
+    this.options = options;
+    const { container } = options;
+    this.container = container;
+    this.find = (selector) => container.querySelector(selector);
+    this.list = this.find('.inbox-list');
+    this.title = this.find('h1');
+    this.filters = [...container.querySelectorAll('[data-inbox-filter]')];
+    this.find('#inbox-open-nav').addEventListener('click', options.onMenu);
+    this.find('.inbox-mark').addEventListener('click', () => void this.markAll());
+    this.find('.inbox-more').addEventListener('click', () => void this.refresh(true));
+    this.find('.inbox-retry').addEventListener('click', () => {
+      this.openError = '';
+      if (this.markError) void this.markAll();
+      else void this.refresh();
     });
-  function clear() {
-    generation++;
-    items = [];
-    cursor = null;
-    hasMore = loaded = false;
-    loading = null;
-    queued = false;
-    loadError = markError = openError = '';
-    render();
+    for (const tab of this.filters)
+      tab.addEventListener('click', () => {
+        if (this.filter === tab.dataset.inboxFilter) return;
+        this.filter = tab.dataset.inboxFilter;
+        this.clearPage();
+        void this.refresh();
+      });
   }
-  function sessionEnded() {
-    setIdentity(null);
+
+  setIdentity(principal) {
+    const next = principal && principal.kind !== 'agent' ? principal : null;
+    if (next?.id === this.identity?.id) return;
+    this.identity = next && { id: next.id };
+    this.filter = 'unread';
+    this.count = 0;
+    this.latest = '0';
+    this.marking = false;
+    this.options.onCount(0);
+    this.clearPage();
+  }
+
+  setVisible(visible) {
+    const opening = this.container.hidden && visible;
+    this.container.hidden = !visible;
+    if (!visible) {
+      this.openError = '';
+      return;
+    }
+    void this.refresh();
+    if (opening) {
+      getChatMotion(this.container.ownerDocument).open(this.container);
+      this.title.focus({ preventScroll: true });
+    }
+  }
+
+  clearPage() {
+    this.find('.inbox-scroll').scrollTop = 0;
+    this.items = null;
+    this.cursor = null;
+    this.loading = null;
+    this.queued = false;
+    this.loadError = this.markError = this.openError = '';
+    this.render();
+  }
+
+  sessionEnded(error) {
+    if (error.status !== 401 && error.status !== 409) return false;
+    this.setIdentity(null);
     signedOut(
       Object.assign(new Error('Your sign-in changed. Reload Relay to continue.'), { status: 401 }),
     );
+
+    return true;
   }
-  // The next older page, or the first page with as many rows as are already shown. A hidden
-  // Inbox with a list already loaded needs only its unread count, which every page carries, so
-  // it reads one row; the list shows until it opens and reloads.
-  /** @param {boolean} more @param {string} principalId */
-  function pageParams(more, principalId) {
-    const size = more
-      ? Math.min(20, LIMIT - items.length)
-      : visible || !loaded
-        ? Math.max(20, Math.min(LIMIT, items.length))
-        : 1;
-    const params = new URLSearchParams({ limit: String(size) });
-    if (more) params.set('before', String(cursor));
-    if (filter === 'unread') params.set('unread_only', 'true');
+
+  pageParams(more, size, principalId) {
+    // A hidden, previously loaded Inbox only needs its badge updated.
+    const countOnly = !more && this.container.hidden && this.items !== null;
+    const limit = more ? Math.min(20, LIMIT - size) : Math.max(20, size);
+    const params = new URLSearchParams({ limit: countOnly ? '1' : String(limit) });
+    if (more) params.set('before', String(this.cursor));
+    if (this.filter === 'unread') params.set('unread_only', 'true');
     params.set('expected_principal_id', principalId);
-    return params;
+
+    return { params, countOnly };
   }
-  // Older-page loads cannot extend the Mark all read snapshot, and a count-only read leaves the
-  // list for the Inbox to load when it opens.
-  /** @param {any} data @param {{ more: boolean, countOnly: boolean }} kind */
-  function absorbPage(data, { more, countOnly }) {
-    if (!more) {
-      count = data.unread_count;
-      latest = data.latest_seq;
-      onCount(count);
+
+  refresh(more = false) {
+    if (!this.identity) return Promise.resolve(false);
+    if (this.loading) {
+      if (!more) this.queued = true;
+      return this.loading;
     }
-    if (countOnly) return;
-    items = more ? appendPage(items, data.items).slice(0, LIMIT) : data.items;
-    cursor = data.next_cursor;
-    hasMore = data.has_more;
-    loaded = true;
-  }
-  function load({ more = false } = {}) {
-    if (!identity) return Promise.resolve(false);
-    if (loading) {
-      if (!more) queued = true;
-      return loading;
-    }
-    if (more && (!hasMore || items.length >= LIMIT)) return Promise.resolve(true);
-    const epoch = generation,
-      params = pageParams(more, identity.id),
-      countOnly = params.get('limit') === '1' && !more;
-    loadError = '';
-    loading = (async () => {
-      try {
-        const data = await api('/browser/notifications?' + params);
-        if (epoch !== generation) return false;
-        absorbPage(data, { more, countOnly });
+    const size = this.items?.length ?? 0;
+    if (more && (!this.cursor || size >= LIMIT)) return Promise.resolve(true);
+    const { params, countOnly } = this.pageParams(more, size, this.identity.id);
+    this.loadError = '';
+    const work = this.options
+      .api('/browser/notifications?' + params)
+      .then((data) => {
+        if (this.loading !== work) return false;
+        // Older pages cannot advance the snapshot used by Mark all read.
+        if (!more) {
+          this.count = data.unread_count;
+          this.latest = data.latest_seq;
+          this.options.onCount(this.count);
+        }
+        if (!countOnly) {
+          this.items = more ? appendPage(this.items ?? [], data.items).slice(0, LIMIT) : data.items;
+          this.cursor = data.has_more ? data.next_cursor : null;
+        }
         return true;
-      } catch (error) {
-        if (epoch !== generation) return false;
-        if (error.status === 401 || error.status === 409) {
-          sessionEnded();
-          return false;
-        }
-        loadError = 'Couldn’t refresh your inbox.';
+      })
+      .catch((error) => {
+        if (this.loading === work && !this.sessionEnded(error))
+          this.loadError = 'Couldn’t refresh your inbox.';
         return false;
-      } finally {
-        if (epoch === generation) {
-          loading = null;
-          render();
-          if (queued) {
-            queued = false;
-            void load();
-          }
+      })
+      .finally(() => {
+        if (this.loading !== work) return;
+        this.loading = null;
+        this.render();
+        if (this.queued) {
+          this.queued = false;
+          void this.refresh();
         }
-      }
-    })();
-    render();
-    return loading;
-  }
-  async function markAll() {
-    if (!identity || marking || !count) return;
-    let epoch = generation;
-    marking = true;
-    markError = '';
-    render();
-    try {
-      await api('/browser/notifications/read', {
-        method: 'POST',
-        data: { through_seq: latest, expected_principal_id: identity.id },
       });
-      if (epoch !== generation) return;
-      // Responses requested before the write must not restore stale unread rows.
-      epoch = ++generation;
-      loading = null;
-      queued = false;
-      marking = false;
-      await onRead();
-      await load();
+    this.loading = work;
+    this.render();
+    return work;
+  }
+
+  async markAll() {
+    const owner = this.identity;
+    if (!owner || this.marking || !this.count) return;
+    this.marking = true;
+    this.markError = '';
+    this.render();
+    try {
+      await this.options.api('/browser/notifications/read', {
+        method: 'POST',
+        data: { through_seq: this.latest, expected_principal_id: owner.id },
+      });
+      if (owner !== this.identity) return;
+      // Discard any pre-write responses, including a new filter's first page.
+      this.loading = null;
+      this.queued = false;
+      await this.options.onRead();
+      if (owner === this.identity) await this.refresh();
     } catch (error) {
-      if (epoch !== generation) return;
-      if (error.status === 401 || error.status === 409) {
-        sessionEnded();
-        return;
-      }
-      markError = 'Couldn’t mark messages read. Try again.';
+      if (owner === this.identity && !this.sessionEnded(error))
+        this.markError = 'Couldn’t mark messages read. Try again.';
     } finally {
-      if (epoch === generation) {
-        marking = false;
-        render();
+      if (owner === this.identity) {
+        this.marking = false;
+        this.render();
       }
     }
   }
-  function rowFor(item) {
-    const row = button('', 'inbox-item', (event) => {
-      const current = items.find((value) => value.id === item.id);
+
+  rowFor(id) {
+    const row = button('', 'inbox-item', async (event) => {
+      const current = this.items?.find((item) => item.id === id);
       if (!current) return;
-      // A later choice wins: chat navigation discards the results of earlier ones.
-      const owner = identity;
-      openError = '';
+      const owner = this.identity;
+      this.openError = '';
       row.setAttribute('aria-busy', 'true');
-      void Promise.resolve(onOpen(current, event))
-        .catch(() => {
-          if (owner === identity && visible) openError = 'Couldn’t open this message. Try again.';
-        })
-        .finally(() => {
-          row.removeAttribute('aria-busy');
-          if (owner === identity) render();
-        });
+      try {
+        await this.options.onOpen(current, event);
+      } catch {
+        if (owner === this.identity && !this.container.hidden)
+          this.openError = 'Couldn’t open this message. Try again.';
+      } finally {
+        row.removeAttribute('aria-busy');
+        if (owner === this.identity) this.render();
+      }
     });
-    row.dataset.inboxMessage = item.id;
+    row.dataset.inboxMessage = id;
     row.innerHTML =
       '<span class="inbox-avatar" aria-hidden="true"></span><span class="inbox-copy"><span class="inbox-item-heading"><strong></strong><span class="inbox-context"></span><time></time><span class="inbox-unread-dot" aria-hidden="true"></span></span><span class="inbox-preview"></span></span>';
     return row;
   }
-  // The filters, unread total, Mark all read and the status line with its Retry.
-  /** @param {string} error */
-  function renderToolbar(error) {
+
+  renderToolbar(error) {
+    const { filters, filter, count, marking, loading, identity, find } = this;
     for (const button of filters)
       button.setAttribute('aria-pressed', String(button.dataset.inboxFilter === filter));
     const total = find('.inbox-unread-total');
@@ -278,35 +273,30 @@ export function createInbox({ container, api, avatar, people, onOpen, onCount, o
     const mark = find('.inbox-mark');
     mark.disabled = !count || marking;
     mark.querySelector('.inbox-mark-label').textContent = marking ? 'Marking…' : 'Mark all read';
-    const notice = error || (!loaded ? 'Loading your inbox…' : '');
+    const notice = error || (!this.items ? 'Loading your inbox…' : '');
     find('.inbox-status').textContent = notice;
     find('.inbox-status').hidden = !notice || !identity;
     find('.inbox-retry').hidden = !error || Boolean(loading) || marking;
   }
-  // The empty state, Show earlier and the note that only the latest LIMIT are shown.
-  /** @param {string} error @param {number} shown */
-  function renderFooter(error, shown) {
-    const capped = hasMore && items.length >= LIMIT;
+
+  renderFooter(error, shown) {
+    const { cursor, filter, loading, items, find } = this;
+    const capped = !!cursor && shown >= LIMIT;
     const empty = find('.inbox-empty');
-    empty.hidden = !identity || !loaded || Boolean(loading) || Boolean(error) || shown > 0;
+    empty.hidden = !items || Boolean(loading) || Boolean(error) || shown > 0;
     empty.querySelector('h2').textContent = FILTERS[filter].title;
     empty.querySelector('p').textContent = FILTERS[filter].empty;
     const more = find('.inbox-more');
-    more.hidden = !hasMore || capped;
+    more.hidden = !cursor || capped;
     more.disabled = Boolean(loading);
     more.textContent = loading ? 'Loading…' : 'Show earlier';
     const limit = find('.inbox-limit');
     limit.hidden = !capped;
     limit.textContent = FILTERS[filter].limit;
   }
-  function render() {
-    // hadFocus is false when nothing has focus.
-    const focused = /** @type {Element} */ (document.activeElement),
-      hadFocus = container.contains(focused);
-    const selected = focused?.closest('[data-inbox-message]')?.getAttribute('data-inbox-message');
-    const error = openError || markError || loadError;
-    renderToolbar(error);
-    list.setAttribute('aria-busy', String(Boolean(loading)));
+
+  renderRows() {
+    const { list, items, options } = this;
     const previous = new Map([...list.children].map((row) => [row.dataset.inboxMessage, row]));
     const days = new Map(
       [...list.querySelectorAll(':scope > .message-day-divider')].map((node) => [
@@ -314,69 +304,42 @@ export function createInbox({ container, api, avatar, people, onOpen, onCount, o
         node,
       ]),
     );
+
+    // Mark mentions without nesting a link inside a button. Members can load or
+    // change names after the first page, even if the number of people is unchanged.
+    const people = [...options.people()];
+    const names = JSON.stringify(people.map(({ id, name }) => [id, name]));
+    const members = { people, me: this.identity?.id };
+    const view = { avatar: options.avatar, members, renamed: names !== this.memberNames };
     /** @type {Element[]} */
     const nodes = [];
-    let shown = 0;
-    if (identity)
-      items.forEach((item, index) => {
-        // Newest first, so a day's divider goes above its first (newest) row.
-        const divider = dayDivider(
-          { created_at: item.created_at },
-          index ? { created_at: items[index - 1].created_at } : null,
-        );
-        if (divider) {
-          // Keep a day's divider, relabelled, so a refresh does not replace it.
-          const kept = days.get(divider.dataset.day);
-          nodes.push((kept && dayDivider({ created_at: item.created_at }, null, kept)) || divider);
-        }
-        nodes.push(paintRow(previous.get(item.id) || rowFor(item), item, { avatar, mentions }));
-        shown++;
-      });
-    // Reuse rows, so background updates do not detach a focused message.
+    items?.forEach((item, index) => {
+      const divider = dayDivider(item, items[index - 1], days.get(messageDay(item.created_at)));
+      if (divider) nodes.push(divider);
+      const row = previous.get(item.id) ?? this.rowFor(item.id);
+      nodes.push(paintRow(row, item, view));
+    });
+    this.memberNames = names;
     reconcileChildren(list, nodes);
-    renderFooter(error, shown);
-    restoreFocus(focused, hadFocus, selected);
   }
-  // Keeps focus on the row that had it, or moves it to the heading when the focused control
-  // went away, was disabled or was hidden.
-  /** @param {Element} focused @param {boolean} hadFocus @param {string | null | undefined} selected */
-  function restoreFocus(focused, hadFocus, selected) {
-    if (selected)
-      list
-        .querySelector(`[data-inbox-message="${CSS.escape(selected)}"]`)
-        ?.focus({ preventScroll: true });
-    if (
-      visible &&
-      hadFocus &&
-      (!focused.isConnected || focused.matches(':disabled') || !focused.getClientRects().length)
-    )
-      title.focus({ preventScroll: true });
+
+  render() {
+    const { list, container, items } = this;
+    const focused = /** @type {Element} */ (document.activeElement),
+      hadFocus = container.contains(focused);
+    const error = this.openError || this.markError || this.loadError;
+    this.renderToolbar(error);
+    list.setAttribute('aria-busy', String(Boolean(this.loading)));
+    this.renderRows();
+    this.renderFooter(error, items?.length ?? 0);
+    if (hadFocus && !container.hidden) this.restoreFocus(focused);
   }
-  function setIdentity(principal) {
-    const next = principal && principal.kind !== 'agent' ? principal : null;
-    if (next?.id === identity?.id) return;
-    identity = next;
-    filter = 'unread';
-    count = 0;
-    latest = '0';
-    marking = false;
-    scroll.scrollTop = 0;
-    onCount(0);
-    clear();
+
+  /** @param {Element} focused */
+  restoreFocus(focused) {
+    if (!focused.isConnected || focused.matches(':disabled') || !focused.getClientRects().length)
+      this.title.focus({ preventScroll: true });
+    else if (focused.matches('[data-inbox-message]') && document.activeElement !== focused)
+      /** @type {HTMLElement} */ (focused).focus({ preventScroll: true });
   }
-  function setVisible(value) {
-    const changed = visible !== value;
-    visible = value;
-    container.hidden = !visible;
-    if (!visible) {
-      openError = '';
-      return;
-    }
-    void load();
-    if (changed) {
-      getChatMotion(container.ownerDocument).open(container);
-      title.focus({ preventScroll: true });
-    }
-  }
-  return { setIdentity, setVisible, refresh: () => load() };
 }

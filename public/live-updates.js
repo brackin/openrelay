@@ -19,206 +19,184 @@ const PRIORITY = { change: 0, ready: 1, resume: 2 };
  *   Date?: Pick<DateConstructor, 'now'>, Math?: Pick<Math, 'random'>, addEventListener?: Window['addEventListener'] }} LiveEnvironment
  */
 
-// The environment's timers, else the page's.
-/** @param {LiveEnvironment} environment */
-function timersOf(environment) {
-  return {
-    setTimer: environment.setTimeout?.bind(environment) || setTimeout,
-    clearTimer: environment.clearTimeout?.bind(environment) || clearTimeout,
-  };
-}
+export class LiveUpdates {
+  /** @type {string | null} */ principalId = null;
+  /** @type {EventSource | null} */ source = null;
+  /** @type {LiveState} */ state = 'stopped';
+  /** @type {number | null} */ lastEventAt = null;
+  /** @type {number | null} */ retryTimer = null;
+  /** @type {number | null} */ watchdog = null;
+  /** @type {number | null} */ batchTimer = null;
+  /** @type {LiveReason | null} */ pendingReason = null;
 
-// Invalidation transport only. The screen keeps its existing reconciliation and
-// polling loop, using healthy to choose the fallback or periodic-check interval.
-/**
- * @param {{ onChange: (event: { reason: LiveReason }) => unknown, onStatus?: (status: LiveStatus) => void,
- *   onUnauthorized?: (error: Error & { status: number }) => void, environment?: LiveEnvironment }} options
- */
-export function createLiveUpdates({
-  onChange,
-  onStatus = NOOP,
-  onUnauthorized = NOOP,
-  environment = globalThis,
-}) {
-  const doc = environment.document,
-    nav = environment.navigator;
-  const { setTimer, clearTimer } = timersOf(environment);
-  const now = () => (environment.Date || Date).now();
-  /** @type {string | null} */ let principalId = null;
-  /** @type {EventSource | null} */ let source = null;
-  /** @type {LiveState} */ let state = 'stopped';
-  /** @type {number | null} */ let lastEventAt = null;
-  /** @type {number | null} */ let retryTimer = null;
-  /** @type {number | null} */ let watchdog = null;
-  /** @type {number | null} */ let batchTimer = null;
-  /** @type {LiveReason | null} */ let pendingReason = null;
-  let generation = 0,
-    failures = 0;
-  const available = () => Boolean(principalId) && !doc?.hidden && nav?.onLine !== false;
-  /** @returns {LiveStatus} */
-  const status = () => ({ state, healthy: state === 'healthy', lastEventAt });
-  const unavailableState = () => (nav?.onLine === false ? 'offline' : 'paused');
-  /** @param {LiveState} next */
-  function publish(next) {
-    if (state !== next) {
-      state = next;
-      onStatus(status());
-    }
+  generation = 0;
+  failures = 0;
+
+  /**
+   * @param {{ onChange: (event: { reason: LiveReason }) => unknown, onStatus?: (status: LiveStatus) => void,
+   *   onUnauthorized?: (error: Error & { status: number }) => void, environment?: LiveEnvironment }} options
+   */
+  constructor({ onChange, onStatus, onUnauthorized, environment = globalThis }) {
+    this.environment = environment;
+    this.onChange = onChange;
+    this.onStatus = onStatus;
+    this.onUnauthorized = onUnauthorized;
+    this.setTimer = environment.setTimeout?.bind(environment) || setTimeout;
+    this.clearTimer = environment.clearTimeout?.bind(environment) || clearTimeout;
+    const resume = () => this.availabilityChanged();
+    environment.document?.addEventListener('visibilitychange', resume);
+    environment.addEventListener?.('online', resume);
+    environment.addEventListener?.('offline', resume);
   }
-  function closeSource() {
-    clearTimer(watchdog);
-    watchdog = null;
-    const old = source;
-    source = null;
-    old?.close();
+  get paused() {
+    if (!this.principalId) return 'stopped';
+    if (this.environment.navigator?.onLine === false) return 'offline';
+    if (this.environment.document?.hidden) return 'paused';
+    return null;
   }
-  function clearWork() {
-    clearTimer(retryTimer);
-    retryTimer = null;
-    clearTimer(batchTimer);
-    batchTimer = null;
-    pendingReason = null;
-    closeSource();
+  status() {
+    return { state: this.state, healthy: this.state === 'healthy', lastEventAt: this.lastEventAt };
+  }
+  /** @param {LiveState} state */
+  publish(state) {
+    if (state === this.state) return;
+    this.state = state;
+    this.onStatus?.(this.status());
+  }
+  closeSource() {
+    this.clearTimer(this.watchdog);
+    this.watchdog = null;
+    const previous = this.source;
+    this.source = null;
+    previous?.close();
+  }
+  clearWork() {
+    this.generation++;
+    this.clearTimer(this.retryTimer);
+    this.clearTimer(this.batchTimer);
+    this.retryTimer = null;
+    this.batchTimer = null;
+    this.pendingReason = null;
+    this.closeSource();
   }
   /** @param {LiveReason} reason */
-  function changed(reason) {
-    if (!available()) return;
-    if (pendingReason === null || PRIORITY[reason] > PRIORITY[pendingReason])
-      pendingReason = reason;
-    if (batchTimer !== null) return;
-    const epoch = generation;
-    // A fixed batching window bounds latency even during continuous activity.
-    batchTimer = setTimer(() => {
-      batchTimer = null;
-      const next = /** @type {LiveReason} Set before the batch was scheduled. */ (pendingReason);
-      pendingReason = null;
-      if (epoch !== generation || !available()) return;
-      // Screens own request errors and trailing refreshes; a rejected refresh
-      // must not tear down a working stream or become an unhandled rejection.
+  changed(reason) {
+    if (this.paused) return;
+    if (!this.pendingReason || PRIORITY[reason] > PRIORITY[this.pendingReason])
+      this.pendingReason = reason;
+    if (this.batchTimer !== null) return;
+    const epoch = this.generation;
+    // A fixed window also bounds the wait during continuous activity.
+    this.batchTimer = this.setTimer(() => {
+      if (epoch !== this.generation) return;
+      this.batchTimer = null;
+      const next = this.pendingReason;
+      this.pendingReason = null;
+      if (this.paused || !next) return;
+      // Failed screen refreshes do not interrupt a healthy stream.
       try {
-        Promise.resolve(onChange({ reason: next })).catch(NOOP);
-      } catch {
-        /* The screen's polling loop remains available. */
-      }
+        Promise.resolve(this.onChange({ reason: next })).catch(NOOP);
+      } catch {}
     }, BATCH_DELAY);
   }
-  function reconnect(epoch) {
-    if (epoch !== generation || !available()) return;
-    closeSource();
-    publish('unavailable');
-    if (epoch !== generation || !available()) return;
-    const jitter = (environment.Math || Math).random();
-    const delay = Math.min(30000, 1000 * 2 ** Math.min(failures++, 5) * (1 + jitter * 0.2));
-    clearTimer(retryTimer);
-    retryTimer = setTimer(() => {
-      retryTimer = null;
-      if (epoch === generation && available()) connect();
+  reconnect() {
+    const epoch = this.generation;
+    this.closeSource();
+    this.publish('unavailable');
+    // A status listener may synchronously stop or replace this connection.
+    if (epoch !== this.generation || this.paused) return;
+    const jitter = (this.environment.Math || Math).random();
+    const delay = Math.min(30000, 1000 * 2 ** Math.min(this.failures++, 5) * (1 + jitter * 0.2));
+    this.clearTimer(this.retryTimer);
+    this.retryTimer = this.setTimer(() => {
+      if (epoch !== this.generation) return;
+      this.retryTimer = null;
+      this.connect();
     }, delay);
   }
-  function connect() {
-    if (!available() || source) return;
-    if (typeof environment.EventSource !== 'function') {
-      publish('unavailable');
-      return;
-    }
-    const epoch = generation;
+  connect() {
+    if (!this.principalId || this.paused || this.source) return;
+    const { EventSource } = this.environment;
+    if (!EventSource) return this.publish('unavailable');
     let stream;
     try {
-      // Only a public identity ID enters the URL. EventSource authenticates with
-      // the same-origin HttpOnly cookie; private access keys never enter it.
-      stream = new environment.EventSource(
-        '/api/v1/browser/events?expected_principal_id=' +
-          encodeURIComponent(/** @type {string} available() requires it. */ (principalId)),
+      // The same-origin cookie authenticates the public id in the URL.
+      stream = new EventSource(
+        '/api/v1/browser/events?expected_principal_id=' + encodeURIComponent(this.principalId),
       );
     } catch {
-      reconnect(epoch);
-      return;
+      return this.reconnect();
     }
-    source = stream;
-    publish('connecting');
-    if (epoch !== generation || source !== stream || !available()) return;
-    const current = () => epoch === generation && source === stream && available();
-    function watch(delay) {
-      clearTimer(watchdog);
-      watchdog = setTimer(() => {
-        watchdog = null;
-        if (current()) reconnect(epoch);
+    this.source = stream;
+    this.publish('connecting');
+    if (this.source !== stream || this.paused) return;
+    this.listen(stream);
+  }
+  /** @param {EventSource} stream */
+  listen(stream) {
+    const current = () => this.source === stream && !this.paused;
+    const watch = (delay) => {
+      this.clearTimer(this.watchdog);
+      this.watchdog = this.setTimer(() => {
+        if (current()) this.reconnect();
       }, delay);
+    };
+    // Only the authenticated ready frame makes the stream healthy.
+    for (const event of ['ready', 'change', 'heartbeat']) {
+      stream.addEventListener(event, () => {
+        if (!current() || (event !== 'ready' && this.state !== 'healthy')) return;
+        this.lastEventAt = (this.environment.Date || Date).now();
+        watch(HEARTBEAT_TIMEOUT);
+        if (event === 'heartbeat') {
+          this.failures = 0;
+          return;
+        }
+        if (event === 'ready') this.publish('healthy');
+        if (current()) this.changed(event === 'ready' ? 'ready' : 'change');
+      });
     }
-    function received() {
-      lastEventAt = now();
-      watch(HEARTBEAT_TIMEOUT);
-    }
-    // An HTTP connection alone does not prove that the session was authorized.
-    // Only the authenticated ready frame makes this transport healthy.
-    stream.addEventListener('ready', () => {
-      if (!current()) return;
-      received();
-      publish('healthy');
-      changed('ready');
-    });
-    stream.addEventListener('change', () => {
-      if (!current() || state !== 'healthy') return;
-      received();
-      changed('change');
-    });
-    stream.addEventListener('heartbeat', () => {
-      if (!current() || state !== 'healthy') return;
-      received();
-      failures = 0;
-    });
     stream.addEventListener('unauthorized', () => {
       if (!current()) return;
-      stop();
-      onUnauthorized(
+      this.stop();
+      this.onUnauthorized?.(
         Object.assign(new Error('Your session has ended. Sign in again.'), { status: 401 }),
       );
     });
-    // Close before retrying so EventSource's automatic retry cannot compete with
-    // our bounded backoff or continue while the app is hidden/offline.
     stream.addEventListener('error', () => {
-      if (current()) reconnect(epoch);
+      if (current()) this.reconnect();
     });
     watch(CONNECT_TIMEOUT);
   }
-  function availabilityChanged() {
-    if (!principalId) return;
-    if (!available()) {
-      generation++;
-      clearWork();
-      publish(unavailableState());
-      return;
-    }
-    if (state === 'paused' || state === 'offline') {
-      failures = 0;
-      connect();
-      changed('resume');
+  availabilityChanged() {
+    if (!this.principalId) return;
+    if (this.paused) {
+      this.clearWork();
+      this.publish(this.paused);
+    } else if (this.state === 'paused' || this.state === 'offline') {
+      this.failures = 0;
+      this.connect();
+      this.changed('resume');
     }
   }
-  function stop() {
-    generation++;
-    principalId = null;
-    clearWork();
-    failures = 0;
-    lastEventAt = null;
-    publish('stopped');
+  stop() {
+    this.principalId = null;
+    this.clearWork();
+    this.failures = 0;
+    this.lastEventAt = null;
+    this.publish('stopped');
   }
   /** @param {string} id */
-  function start(id) {
+  start(id) {
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(id))
       throw new TypeError('A valid principal ID is required for live updates.');
-    if (principalId === id) {
-      availabilityChanged();
-      return status();
+
+    if (this.principalId === id) this.availabilityChanged();
+    else {
+      this.stop();
+      this.principalId = id;
+      if (this.paused) this.publish(this.paused);
+      else this.connect();
     }
-    stop();
-    principalId = id;
-    if (available()) connect();
-    else publish(unavailableState());
-    return status();
+    return this.status();
   }
-  doc?.addEventListener('visibilitychange', availabilityChanged);
-  environment.addEventListener?.('online', availabilityChanged);
-  environment.addEventListener?.('offline', availabilityChanged);
-  return { start, stop, status };
 }

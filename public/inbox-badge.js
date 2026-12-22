@@ -3,7 +3,7 @@
 // restore for the signed-in human.
 /** @import { Person } from './types.js' */
 import { signedOut } from './api-client.js';
-import { createBrowserPush } from './browser-push.js';
+import { BrowserPush } from './browser-push.js';
 
 /**
  * @param {{ api: import('./api-client.js').Api, onPush?: () => unknown,
@@ -13,7 +13,7 @@ export function createInboxBadge({ api, onPush, onPushChange }) {
   /** @type {Person | null} The signed-in human; agents have no Inbox. */
   let identity = null;
   let order = 0;
-  const push = createBrowserPush({
+  const push = new BrowserPush({
     api,
     onChange: onPushChange,
     onPush: () => void (onPush ?? refresh)(),

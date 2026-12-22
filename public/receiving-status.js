@@ -1,9 +1,9 @@
 // @ts-check
 // Settings receiving status: the connection diagnostics page and its wake-up labels.
-import { createPollingScheduler } from './polling-scheduler.js';
-import { createAgentMailbox } from './agent-mailbox.js';
+import { PollingScheduler } from './polling-scheduler.js';
+import { AgentMailbox } from './agent-mailbox.js';
 import { agentWake } from './wake-status.js';
-import { el, button } from './dom.js';
+import { $, el, button } from './dom.js';
 import { signedOut } from './api-client.js';
 import { keepFocus, tree } from './settings-content.js';
 
@@ -88,133 +88,133 @@ const unknownNow = (p) => ({
   event_wake: mark(p.event_wake, { load_error: true }),
   wake_webhook: mark(p.wake_webhook, { state: 'unknown' }),
 });
-/**
- * The owner's connection diagnostics: a filtered table of agents, a detail pane and each agent's mailbox.
- * @param {{ root: HTMLElement, api: import('./api-client.js').Api, avatar: (person: ReceivingAgent) => HTMLElement,
- *   openConversation: (agent: ReceivingAgent) => Promise<void>, openWake: (agent: ReceivingAgent) => void }} options
- */
-export function createReceivingPage({ root, api, avatar, openConversation, openWake }) {
-  /** @type {{ observed_at: string, items: ReceivingAgent[] } | null} */ let data = null;
-  /** @type {string | null} */ let selected = null;
-  let filter = 'all',
-    uncertain = false,
-    syncing = false;
-  const freshness = el('span', 'fine', undefined, { role: 'status' }),
-    refresh = button('Refresh', 'secondary', () => void sync.refresh().catch(() => {}));
-  const header = tree(
-    el('header', 'receiving-header'),
-    el('h2', '', 'Connection diagnostics'),
-    tree(el('div', 'receiving-actions'), freshness, refresh),
-  );
-  const error = el('p', 'receiving-error', undefined, { role: 'status' }),
-    filterBar = el('div', 'receiving-filters');
-  const tbody = el('tbody'),
-    empty = el('p', 'receiving-empty', undefined, { role: 'status' }),
-    detail = el('aside', 'receiving-detail', undefined, { 'aria-label': 'Agent details' });
-  const columns = ['Agent', 'Notifications', 'Pending', 'Last activity'].map((text) =>
-    el('th', '', text, { scope: 'col' }),
-  );
-  const layout = tree(
-    el('div', 'receiving-layout'),
-    tree(
-      el('section', 'receiving-list'),
-      filterBar,
-      tree(
-        el('div', 'receiving-scroll'),
-        tree(
-          el('table'),
-          tree(
-            el('thead'),
-            tree(
-              el('tr'),
-              ...columns,
-              tree(el('th', '', undefined, { scope: 'col' }), el('span', 'sr-only', 'Mailbox')),
-            ),
-          ),
-          tbody,
-        ),
-      ),
-      empty,
-    ),
-    detail,
-  );
-  const mailboxRoot = el('section', 'agent-mailbox');
-  error.hidden = detail.hidden = mailboxRoot.hidden = true;
-  root.append(header, error, layout, mailboxRoot);
-  /** @param {boolean} shown */
-  const showList = (shown) => {
-    for (const node of [header, layout]) node.hidden = !shown;
-  };
-  /** @param {string | null} id */
-  const focusRow = (id) =>
-    [...tbody.querySelectorAll('button')]
-      .find((node) => node.dataset.receivingAgent === id)
-      ?.focus();
-  const mailbox = createAgentMailbox({
-    root: mailboxRoot,
-    api,
-    avatar,
-    openConversation,
-    onBack: () => {
-      showList(true);
-      render();
-      focusRow(selected);
-    },
-  });
-  /** @param {ReceivingAgent} p */
-  function openMailbox(p) {
-    showList(false);
-    mailbox.open(p);
-    mailboxRoot.querySelector('button')?.focus();
+
+export class ReceivingPage {
+  /** @type {{ observed_at: string, items: ReceivingAgent[] } | null} */ data = null;
+  /** @type {string | null} */ selected = null;
+
+  filter = 'all';
+  uncertain = false;
+  tbody = $('.receiving-list tbody');
+  detail = $('.receiving-detail');
+  layout = $('.receiving-layout');
+  error = $('.receiving-error');
+
+  /**
+   * The owner's connection diagnostics: a filtered table of agents, a detail pane and each agent's mailbox.
+   * @param {{ api: import('./api-client.js').Api, avatar: (person: ReceivingAgent) => HTMLElement,
+   *   openConversation: (agent: ReceivingAgent) => Promise<void>, openWake: (agent: ReceivingAgent) => void }} options
+   */
+  constructor(options) {
+    this.options = options;
+    this.mailbox = new AgentMailbox({
+      ...options,
+      onBack: () => {
+        this.showList(true);
+        this.render();
+        this.focusRow(this.selected);
+      },
+    });
+    this.sync = new PollingScheduler({
+      baseDelay: 15000,
+      random: () => 0,
+      refresh: async (current) => {
+        const result = await options.api('/agents/receiving');
+        if (!current()) return;
+        this.data = result;
+        this.uncertain = false;
+      },
+      onState: ({ status }) => {
+        $('button#receiving-refresh').disabled = status === 'syncing';
+        if (['retrying', 'offline', 'paused'].includes(status) || (status === 'idle' && this.data))
+          this.uncertain = true;
+        this.render();
+      },
+      onUnauthorized: signedOut,
+    });
+    $('#receiving-refresh').addEventListener(
+      'click',
+      () => void this.sync.refresh().catch(() => {}),
+    );
   }
-  /** @returns {ReceivingAgent[]} */
-  const items = () => (data?.items ?? []).map((p) => (uncertain && p.active ? unknownNow(p) : p));
+
+  start() {
+    void this.sync.start().catch(() => {});
+  }
+  stop() {
+    this.mailbox.reset();
+    this.showList(true);
+    this.sync.stop();
+  }
+  reset() {
+    this.data = null;
+    this.selected = null;
+    this.uncertain = false;
+    this.filter = 'all';
+    this.stop();
+  }
+  availabilityChanged() {
+    this.sync.availabilityChanged();
+  }
+  showList(shown) {
+    $('.receiving-header').hidden = this.layout.hidden = !shown;
+  }
+  focusRow(id) {
+    if (id)
+      [...this.tbody.querySelectorAll('button')]
+        .find((node) => node.dataset.receivingAgent === id)
+        ?.focus();
+  }
+  openMailbox(p) {
+    this.selected = p.id;
+    this.showList(false);
+    this.mailbox.open(p);
+  }
+  ago(value) {
+    return relative(this.data?.observed_at ?? '', value);
+  }
   /** @param {string | null | undefined} value */
-  const ago = (value) => relative(data?.observed_at ?? '', value);
-  /** @param {string | null | undefined} value */
-  function stamp(value, label = '') {
-    const node = el('span', '', label + ago(value));
+  stamp(value, label = '') {
+    const node = el('span', '', label + this.ago(value));
     if (value) node.title = new Date(value).toLocaleString();
     return node;
   }
-  /** Shows one agent's details, or none. @param {string | null} id */
-  function choose(id) {
-    selected = id;
-    renderRows();
-    renderDetail();
+  choose(id) {
+    this.selected = id;
+    this.render();
   }
   /** @param {ReceivingAgent} p */
-  function pendingCell(p) {
+  pendingCell(p) {
     const cell = tree(
       el('td'),
       el('span', p.active && p.pending_count ? 'receiving-pending' : '', String(p.pending_count)),
     );
     if (p.oldest_pending)
-      cell.append(el('small', '', `Oldest: ${ago(p.oldest_pending.created_at)}`));
+      cell.append(el('small', '', `Oldest: ${this.ago(p.oldest_pending.created_at)}`));
     return cell;
   }
   /** @param {ReceivingAgent} p */
-  function agentRow(p) {
-    const name = button('', 'receiving-agent', () => choose(p.id), {
+  agentRow(p) {
+    const name = button('', 'receiving-agent', () => this.choose(p.id), {
       'data-receiving-agent': p.id,
-      'aria-expanded': String(selected === p.id),
+      'aria-expanded': String(this.selected === p.id),
     });
     const mailboxButton = button(
       'View mailbox',
       'secondary receiving-mailbox-button',
-      () => {
-        selected = p.id;
-        openMailbox(p);
-      },
+      () => this.openMailbox(p),
       { 'data-mailbox-agent': p.id, 'aria-label': `View mailbox for ${p.name}` },
     );
     return tree(
-      el('tr', `${p.id === selected ? 'selected ' : ''}${p.active ? '' : 'receiving-disabled'}`),
+      el(
+        'tr',
+        `${p.id === this.selected ? 'selected ' : ''}${p.active ? '' : 'receiving-disabled'}`,
+      ),
       tree(
         el('td'),
         tree(
           name,
-          avatar(p),
+          this.options.avatar(p),
           tree(
             el('span'),
             el('strong', '', p.name, { 'data-user-content': '' }),
@@ -223,22 +223,26 @@ export function createReceivingPage({ root, api, avatar, openConversation, openW
         ),
       ),
       notificationsCell(p),
-      pendingCell(p),
+      this.pendingCell(p),
       tree(
         el('td'),
-        stamp(p.last_checked_at, 'Last check: '),
-        tree(el('small'), stamp(p.last_ack_at, 'Last acknowledgment: ')),
+        this.stamp(p.last_checked_at, 'Last check: '),
+        tree(el('small'), this.stamp(p.last_ack_at, 'Last acknowledgment: ')),
       ),
       tree(el('td'), mailboxButton),
     );
   }
-  function renderRows() {
+
+  /** @param {ReceivingAgent[]} current */
+  renderRows(current) {
+    const { filter, tbody, data } = this;
+    const empty = $('.receiving-empty');
     const [, match] = filters[filter],
-      visible = items().filter(match);
+      visible = current.filter(match);
     // A row's two buttons carry different attributes; at most one of them has focus.
     keepFocus(tbody, 'data-mailbox-agent', () =>
       keepFocus(tbody, 'data-receiving-agent', () =>
-        tbody.replaceChildren(...visible.map(agentRow)),
+        tbody.replaceChildren(...visible.map((p) => this.agentRow(p))),
       ),
     );
     empty.hidden = visible.length > 0;
@@ -249,25 +253,27 @@ export function createReceivingPage({ root, api, avatar, openConversation, openW
         : 'No Agents connected yet. Connect an Agent in Settings.';
   }
   /** @param {ReceivingAgent} p */
-  function backlog(p) {
+  backlog(p) {
     if (!p.active) return 'Disabled';
     if (!p.pending_count) return 'No pending messages';
     const oldest = p.oldest_pending;
-    return `${p.pending_count} pending` + (oldest ? ` · oldest ${ago(oldest.created_at)}` : '');
+    return (
+      `${p.pending_count} pending` + (oldest ? ` · oldest ${this.ago(oldest.created_at)}` : '')
+    );
   }
   /** The backlog, the inbox check and acknowledgment times, and how to read them. @param {ReceivingAgent} p */
-  function detailFacts(p) {
+  detailFacts(p) {
     /** @type {[string, string | null | undefined][]} */
     const timeline = [
       ['Last inbox check', p.last_checked_at],
       ['Last acknowledgment', p.last_ack_at],
     ];
     return [
-      el('span', p.active && p.pending_count ? 'receiving-pending' : 'fine', backlog(p)),
+      el('span', p.active && p.pending_count ? 'receiving-pending' : 'fine', this.backlog(p)),
       tree(
         el('dl', 'receiving-timeline'),
         ...timeline.map(([label, value]) =>
-          tree(el('div'), el('dt', '', label), tree(el('dd'), stamp(value))),
+          tree(el('div'), el('dt', '', label), tree(el('dd'), this.stamp(value))),
         ),
       ),
       el(
@@ -278,7 +284,7 @@ export function createReceivingPage({ root, api, avatar, openConversation, openW
     ];
   }
   /** Open the pending conversation, view the mailbox, or set up message notifications. @param {ReceivingAgent} p */
-  function detailActions(p) {
+  detailActions(p) {
     const actions = [];
     if (p.oldest_pending)
       actions.push(
@@ -286,29 +292,32 @@ export function createReceivingPage({ root, api, avatar, openConversation, openW
           'Open pending conversation',
           'primary',
           () =>
-            void openConversation(p).catch((e) => {
-              error.textContent = e.message;
-              error.hidden = false;
+            void this.options.openConversation(p).catch((e) => {
+              this.error.textContent = e.message;
+              this.error.hidden = false;
             }),
           { 'data-receiving-action': 'open' },
         ),
       );
     actions.push(
-      button('View mailbox', 'secondary', () => openMailbox(p), {
+      button('View mailbox', 'secondary', () => this.openMailbox(p), {
         'data-receiving-action': 'mailbox',
       }),
     );
     if (p.active)
       actions.push(
-        button('Message notifications', 'secondary', () => openWake(p), {
+        button('Message notifications', 'secondary', () => this.options.openWake(p), {
           'data-receiving-action': 'setup',
         }),
       );
     return actions;
   }
-  function renderDetail() {
+
+  /** @param {ReceivingAgent[]} current */
+  renderDetail(current) {
+    const { detail, layout, selected } = this;
     keepFocus(detail, 'data-receiving-action', () => {
-      const p = items().find((item) => item.id === selected);
+      const p = current.find((item) => item.id === selected);
       detail.hidden = !p;
       layout.classList.toggle('has-detail', !!p);
       detail.replaceChildren();
@@ -318,27 +327,37 @@ export function createReceivingPage({ root, api, avatar, openConversation, openW
         'icon-button',
         () => {
           const id = selected;
-          choose(null);
-          focusRow(id);
+          this.choose(null);
+          this.focusRow(id);
         },
         { 'data-receiving-action': 'close', 'aria-label': 'Close details' },
       );
       detail.append(
-        tree(el('header'), avatar(p), el('h2', '', p.name, { 'data-user-content': '' }), close),
-        ...detailFacts(p),
-        ...detailActions(p),
+        tree(
+          el('header'),
+          this.options.avatar(p),
+          el('h2', '', p.name, { 'data-user-content': '' }),
+          close,
+        ),
+        ...this.detailFacts(p),
+        ...this.detailActions(p),
       );
     });
   }
-  function render() {
-    refresh.disabled = syncing;
+
+  render() {
+    const { data, uncertain, error } = this;
+    const freshness = $('.receiving-actions .fine');
+    const filterBar = $('.receiving-filters');
     freshness.textContent = data
       ? `Observed at ${new Date(data.observed_at).toLocaleTimeString()}`
       : 'Loading receiving status…';
     error.hidden = !uncertain;
     error.textContent =
       'Status could not be refreshed. Previous records are stale; current connections are unknown.';
-    const current = items();
+
+    const items = data?.items ?? [];
+    const current = uncertain ? items.map((p) => (p.active ? unknownNow(p) : p)) : items;
     keepFocus(filterBar, 'data-receiving-filter', () =>
       filterBar.replaceChildren(
         ...Object.entries(filters).map(([key, [label, match]]) =>
@@ -346,52 +365,15 @@ export function createReceivingPage({ root, api, avatar, openConversation, openW
             `${label} ${current.filter(match).length}`,
             'secondary',
             () => {
-              filter = key;
-              render();
+              this.filter = key;
+              this.render();
             },
-            { 'data-receiving-filter': key, 'aria-pressed': String(filter === key) },
+            { 'data-receiving-filter': key, 'aria-pressed': String(this.filter === key) },
           ),
         ),
       ),
     );
-    renderRows();
-    renderDetail();
+    this.renderRows(current);
+    this.renderDetail(current);
   }
-  const sync = createPollingScheduler({
-    baseDelay: 15000,
-    random: () => 0,
-    refresh: async (current) => {
-      const result = await api('/agents/receiving');
-      if (current()) {
-        data = result;
-        uncertain = false;
-      }
-    },
-    onState: ({ status }) => {
-      syncing = status === 'syncing';
-      if (['retrying', 'offline', 'paused'].includes(status) || (status === 'idle' && data))
-        uncertain = true;
-      render();
-    },
-    onUnauthorized: signedOut,
-  });
-  return {
-    start() {
-      void sync.start().catch(() => {});
-    },
-    stop() {
-      sync.stop();
-      showList(true);
-    },
-    reset() {
-      mailbox.reset();
-      showList(true);
-      uncertain = false;
-      data = null;
-      selected = null;
-      filter = 'all';
-      sync.stop();
-    },
-    availabilityChanged: sync.availabilityChanged,
-  };
 }

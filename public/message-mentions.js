@@ -49,17 +49,7 @@ function position(surface, anchor) {
   surface.style.top = Math.max(top + 8, Math.min(y, top + height - box.height - 8)) + 'px';
 }
 
-/**
- * @param {{ input: HTMLTextAreaElement, getCandidates: () => Person[] | null | undefined, getSelfId?: () => string | null,
- *   getContext?: () => string, onSelect?: (person: Person) => void }} options
- */
-export function attachMentionComposer({
-  input,
-  getCandidates,
-  getSelfId = () => null,
-  getContext = () => input.dataset.context || '',
-  onSelect = () => {},
-}) {
+function attachList(input) {
   const picker = el('div', 'mention-picker'),
     list = el('div', 'mention-options'),
     caption = el('div', 'mention-picker-caption', 'Notify someone');
@@ -79,24 +69,52 @@ export function attachMentionComposer({
   input.setAttribute('aria-autocomplete', 'list');
   input.setAttribute('aria-controls', list.id);
   input.setAttribute('aria-expanded', 'false');
-  let previous = input.value,
-    context = getContext(),
-    composing = false,
-    suppressed = false,
-    applying = false,
-    selected = 0,
-    signature = '';
-  /** @type {{ start: number, end: number } | null} The @query being typed. */ let range = null;
-  /** @type {Person[]} */ let options = [];
-  // Destroying the composer removes every listener it added.
-  const listening = new AbortController(),
-    signal = listening.signal;
-  function candidates() {
+
+  return { picker, list, previousAttributes };
+}
+
+export class MentionComposer {
+  composing = false;
+  suppressed = false;
+  applying = false;
+  selected = 0;
+  signature = '';
+  listening = new AbortController();
+  /** @type {{ start: number, end: number } | null} The @query being typed. */ range = null;
+  /** @type {Person[]} */ options = [];
+  /**
+   * @param {{ input: HTMLTextAreaElement, getCandidates: () => Person[] | null | undefined, getSelfId?: () => string | null,
+   *   getContext?: () => string, onSelect?: (person: Person) => void }} options
+   */
+  constructor({
+    input,
+    getCandidates,
+    getSelfId = () => null,
+    getContext = () => input.dataset.context || '',
+    onSelect = () => {},
+  }) {
+    const { picker, list, previousAttributes } = attachList(input);
+    this.input = input;
+    this.picker = picker;
+    this.list = list;
+    this.previousAttributes = previousAttributes;
+    this.getCandidates = getCandidates;
+    this.getSelfId = getSelfId;
+    this.getContext = getContext;
+    this.onSelect = onSelect;
+    this.previous = input.value;
+    this.context = getContext();
+    this.listen();
+    this.sync();
+  }
+
+  candidates() {
+    const self = this.getSelfId();
     const seen = new Set();
-    return (getCandidates() || []).filter((person) => {
+    return (this.getCandidates() || []).filter((person) => {
       if (
         !active(person) ||
-        person.id === getSelfId() ||
+        person.id === self ||
         !id(person.id) ||
         typeof person.name !== 'string' ||
         !person.name.trim() ||
@@ -108,37 +126,43 @@ export function attachMentionComposer({
       return true;
     });
   }
-  function close() {
-    getChatMotion(picker.ownerDocument).stop(picker);
-    picker.hidden = true;
-    input.setAttribute('aria-expanded', 'false');
-    input.removeAttribute('aria-activedescendant');
-    range = null;
-    options = [];
+
+  close() {
+    if (this.picker.hidden) return;
+    getChatMotion(this.picker.ownerDocument).stop(this.picker);
+    this.picker.hidden = true;
+    this.input.setAttribute('aria-expanded', 'false');
+    this.input.removeAttribute('aria-activedescendant');
+    this.range = null;
+    this.options = [];
   }
-  function sync({ context: nextContext = getContext() } = {}) {
-    // Sorted: two loads may list the same people in another order, which is not a change of
-    // roster that should close open suggestions.
-    const nextSignature = candidates()
-      .map((person) => [person.id, person.name, person.kind, person.avatar].join(':'))
-      .sort()
-      .join('|');
+
+  sync({ context = this.getContext() } = {}) {
+    const { input } = this;
+    const signature = JSON.stringify(
+      this.candidates()
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .map(({ id, name, kind, avatar }) => [id, name, kind, avatar]),
+    );
     if (
-      nextContext !== context ||
-      input.value !== previous ||
-      nextSignature !== signature ||
+      context !== this.context ||
+      input.value !== this.previous ||
+      signature !== this.signature ||
       input.disabled ||
       input.readOnly
     ) {
-      close();
-      suppressed = true;
-      previous = input.value;
-      context = nextContext;
-      signature = nextSignature;
+      this.close();
+      this.suppressed = true;
+      this.previous = input.value;
+      this.context = context;
+      this.signature = signature;
     }
   }
-  function highlight(index) {
-    selected = (index + options.length) % options.length;
+
+  highlight(index) {
+    const { picker, list, input, options } = this;
+    const selected = (index + options.length) % options.length;
+    this.selected = selected;
     [...list.children].forEach((row, at) =>
       row.setAttribute('aria-selected', String(at === selected)),
     );
@@ -148,7 +172,9 @@ export function attachMentionComposer({
     if (row.bottom > bounds.bottom) picker.scrollTop += row.bottom - bounds.bottom;
     else if (row.top < bounds.top) picker.scrollTop -= bounds.top - row.top;
   }
-  function unavailable() {
+
+  unavailable() {
+    const { input, suppressed, composing } = this;
     return (
       suppressed ||
       composing ||
@@ -158,67 +184,79 @@ export function attachMentionComposer({
       input.selectionStart !== input.selectionEnd
     );
   }
-  function query() {
-    if (unavailable()) return close();
+
+  query() {
+    if (this.unavailable()) return this.close();
+    const { input, options, picker } = this;
     const caret = input.selectionStart;
     const match = /(?:^|[\s([{])@([^\n@]{0,80})$/u.exec(input.value.slice(0, caret));
-    if (!match) return close();
+    if (!match) return this.close();
     const search = match[1].normalize('NFC').toLocaleLowerCase();
-    const found = candidates()
+    const found = this.candidates()
       .filter((person) => person.name.normalize('NFC').toLocaleLowerCase().includes(search))
       .slice(0, 8);
-    if (!found.length) return close();
+    if (!found.length) return this.close();
     // The caret settling after a keystroke runs this again (selectionchange comes later). With
     // the same people listed, the row the arrow keys highlighted meanwhile stays highlighted.
     const same =
       !picker.hidden &&
       found.length === options.length &&
-      found.every((person, index) => person.id === options[index].id);
-    options = found;
-    range = { start: caret - match[1].length - 1, end: caret };
-    if (!same) selected = 0;
+      found.every(
+        (person, index) =>
+          person.id === options[index].id &&
+          person.name === options[index].name &&
+          person.avatar === options[index].avatar &&
+          person.kind === options[index].kind,
+      );
+
+    this.range = { start: caret - match[1].length - 1, end: caret };
+    this.options = found;
+    if (!same) this.render();
+    position(picker, input);
+  }
+
+  render() {
+    const { picker, list, options, input } = this;
+    this.selected = 0;
     list.replaceChildren(
       ...options.map((person, index) => {
         const row = el('div', 'mention-option');
         row.id = list.id + '-' + index;
         row.setAttribute('role', 'option');
-        row.setAttribute('aria-selected', String(index === selected));
+        row.setAttribute('aria-selected', String(index === 0));
         row.append(portrait(person), el('span', 'mention-option-name', person.name));
-        row.addEventListener('pointerdown', (event) => {
-          event.preventDefault();
-        });
-        row.addEventListener('click', () => choose(index));
+        row.addEventListener('pointerdown', (event) => event.preventDefault());
+        row.addEventListener('click', () => this.choose(index));
         return row;
       }),
     );
     const opening = picker.hidden;
     picker.hidden = false;
     input.setAttribute('aria-expanded', 'true');
-    input.setAttribute('aria-activedescendant', list.children[selected].id);
-    position(picker, input);
+    input.setAttribute('aria-activedescendant', list.children[0].id);
+
     if (opening) getChatMotion(picker.ownerDocument).surface(picker);
   }
-  function choose(index) {
+  choose(index) {
+    const { input, options, range, composing, onSelect } = this;
     const person = options[index],
       selection = range;
     if (
       !person ||
       !selection ||
       composing ||
-      input.readOnly ||
-      input.disabled ||
-      getContext() !== context ||
-      !candidates().some((item) => item.id === person.id && item.name === person.name)
+      this.stale() ||
+      !this.candidates().some((item) => item.id === person.id && item.name === person.name)
     )
-      return close();
+      return this.close();
     const label = '@' + person.name,
       suffix = /^\s/.test(input.value.slice(selection.end)) ? '' : ' ';
     input.setRangeText(label + suffix, selection.start, selection.end, 'end');
-    previous = input.value;
-    suppressed = true;
-    close();
+    this.previous = input.value;
+    this.suppressed = true;
+    this.close();
     onSelect(person);
-    applying = true;
+    this.applying = true;
     input.dispatchEvent(
       new InputEvent('input', {
         bubbles: true,
@@ -226,94 +264,90 @@ export function attachMentionComposer({
         data: label + suffix,
       }),
     );
-    applying = false;
+    this.applying = false;
     input.focus({ preventScroll: true });
   }
-  input.addEventListener(
-    'input',
-    (event) => {
-      if (applying) return;
-      previous = input.value;
-      suppressed = event.inputType === 'insertFromPaste';
-      query();
-    },
-    { capture: true, signal },
-  );
-  // What each picker key does once its default is prevented.
-  const keyActions = {
-    close: () => {
-      suppressed = true;
-      close();
-    },
-    /** @param {KeyboardEvent} event */
-    move: (event) => highlight(selected + (event.key === 'ArrowDown' ? 1 : -1)),
-    /** @param {KeyboardEvent} event */
-    choose: (event) => {
-      if (!event.repeat) choose(selected);
-    },
-  };
-  input.addEventListener(
-    'keydown',
-    (event) => {
-      if (composingKey(event) || composing || picker.hidden) return;
-      if (input.readOnly || input.disabled || getContext() !== context) return close();
-      const action = pickerAction(event);
-      if (!action) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      keyActions[action](event);
-    },
-    { capture: true, signal },
-  );
-  input.addEventListener(
-    'compositionstart',
-    () => {
-      composing = true;
-      close();
-    },
-    { signal },
-  );
-  input.addEventListener(
-    'compositionend',
-    () => {
-      composing = false;
-      query();
-    },
-    { signal },
-  );
-  input.addEventListener('blur', () => close(), { signal });
-  document.addEventListener(
-    'selectionchange',
-    () => {
-      if (!picker.hidden && document.activeElement === input) query();
-    },
-    { signal },
-  );
-  document.addEventListener(
-    'pointerdown',
-    (event) => {
-      if (event.target !== input && !picker.contains(/** @type {Node} */ (event.target))) close();
-    },
-    { signal },
-  );
-  const reposition = () => {
-    if (!picker.hidden) position(picker, input);
-  };
-  window.addEventListener('resize', reposition, { signal });
-  window.visualViewport?.addEventListener('resize', reposition, { signal });
-  window.visualViewport?.addEventListener('scroll', reposition, { signal });
-  sync();
-  return {
-    sync,
-    close,
-    destroy() {
-      close();
-      listening.abort();
-      picker.remove();
-      for (const [name, value] of previousAttributes) {
-        if (value === null) input.removeAttribute(name);
-        else input.setAttribute(name, value);
-      }
-    },
-  };
+
+  stale() {
+    return this.input.readOnly || this.input.disabled || this.getContext() !== this.context;
+  }
+  /** @param {KeyboardEvent} event */
+  keydown(event) {
+    const { picker, selected } = this;
+    if (composingKey(event) || this.composing || picker.hidden) return;
+    if (this.stale()) return this.close();
+    const action = pickerAction(event);
+    if (!action) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (action === 'close') {
+      this.suppressed = true;
+      this.close();
+    } else if (action === 'move') this.highlight(selected + (event.key === 'ArrowDown' ? 1 : -1));
+    else if (!event.repeat) this.choose(selected);
+  }
+
+  listen() {
+    const { input, picker } = this;
+    const { signal } = this.listening;
+    const capture = { capture: true, signal };
+    input.addEventListener(
+      'input',
+      (event) => {
+        if (this.applying) return;
+        this.previous = input.value;
+        this.suppressed = event.inputType === 'insertFromPaste';
+        this.query();
+      },
+      capture,
+    );
+    input.addEventListener('keydown', (event) => this.keydown(event), capture);
+    input.addEventListener(
+      'compositionstart',
+      () => {
+        this.composing = true;
+        this.close();
+      },
+      { signal },
+    );
+    input.addEventListener(
+      'compositionend',
+      () => {
+        this.composing = false;
+        this.query();
+      },
+      { signal },
+    );
+    input.addEventListener('blur', () => this.close(), { signal });
+    document.addEventListener(
+      'selectionchange',
+      () => {
+        if (!picker.hidden && document.activeElement === input) this.query();
+      },
+      { signal },
+    );
+    document.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (event.target !== input && !picker.contains(/** @type {Node} */ (event.target)))
+          this.close();
+      },
+      { signal },
+    );
+    const reposition = () => {
+      if (!picker.hidden) position(picker, input);
+    };
+    window.addEventListener('resize', reposition, { signal });
+    window.visualViewport?.addEventListener('resize', reposition, { signal });
+    window.visualViewport?.addEventListener('scroll', reposition, { signal });
+  }
+  destroy() {
+    this.close();
+    this.listening.abort();
+    this.picker.remove();
+    for (const [name, value] of this.previousAttributes) {
+      if (value === null) this.input.removeAttribute(name);
+      else this.input.setAttribute(name, value);
+    }
+  }
 }

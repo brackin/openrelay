@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createLiveUpdates } from '../public/live-updates.js';
+import { LiveUpdates } from '../public/live-updates.js';
 
 function fixture(options = {}) {
   let time = 0,
@@ -49,7 +49,7 @@ function fixture(options = {}) {
       timers.delete(id);
     },
   };
-  const controller = createLiveUpdates({
+  const controller = new LiveUpdates({
     environment,
     onChange: (value) => changes.push(value),
     onStatus: (value) => states.push(value),

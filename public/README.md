@@ -13,11 +13,11 @@ Rebuild with `npm run build:server` before previewing: HTML loads the bundles, n
 
 ## Conventions
 
-- Each page controller owns its identity and view lifetime. Late async work must still match the identity and view that started it before it touches the page.
+- Each page controller owns its identity and view lifetime. Match late responses to the session that started them. An Inbox filter change replaces the page request, while Mark all read belongs to the signed-in person. Leaving an agent mailbox cancels its search timer and discards its selection and outstanding reads.
 - Transport (`api-client.js`, `live-updates.js`) stays independent of page state. Reuse the receipt, unread, reaction and media helpers instead of re-reading message state.
 - Render user content as DOM text: `message-formatting.js` never interprets message HTML.
 - New browser modules are picked up automatically by `tsconfig.browser.json`. The service worker uses `tsconfig.sw.json`. Add each module to the table below.
-- Chat modules take the `Chat` context from `chat-state.js` as their first argument and hold no state of their own. A module calls one that imports it through `chat.actions`, which `conversations.js` binds.
+- Chat actions take the `Chat` context from `chat-state.js` as their first argument and hold no state of their own. A module calls one that imports it through `chat.actions`, which `conversations.js` binds.
 - UI changes follow the [interface principles](../docs/design-principles.md).
 
 ## Browser modules
@@ -41,7 +41,7 @@ Rebuild with `npm run build:server` before previewing: HTML loads the bundles, n
 | `agent-details.js` | Library | Agent profile, instructions, connection tests, enabled state and update guidance. |
 | `agent-setup.js` | Library | Chooses a connection path from the agent host and the workspace address and formats local MCP configurations for a saved CLI profile. |
 | `agent-instructions.js` | Library | Owner editor for one agent’s guidance and role starters. |
-| `agent-test.js` | Library | Owner-confirmed test DMs, retry keys and read-only delivery and reply status. |
+| `agent-test.js` | Library | Owner-confirmed test DMs. Each test keeps one retry key and polls its own delivery and reply status. |
 | `agent-mailbox.js` | Library | The paged per-agent mailbox in Settings, with message detail, loading and failure states. |
 | `api-client.js` | Library | Shared fetch wrapper returning parsed JSON or readable errors, with an optional idempotency key and the signed-out signal. |
 | `browser-push.js` | Library | Per-account opt-in, permission prompts, server binding and stale-request checks. |
@@ -91,7 +91,7 @@ Rebuild with `npm run build:server` before previewing: HTML loads the bundles, n
 | `reaction-popovers.js` | Library | Emoji search, picker and the list of people who reacted. |
 | `modal.js` | Library | The shared form dialog, one-time secret display and toast for the sign-in page and Access. |
 | `paged-feed.js` | Library | Paged history shared by the chat transcript, its reply thread, Tasks, the Inbox and the agent mailbox: cursors, older pages, merging and de-duplication. |
-| `polling-scheduler.js` | Library | Visibility-aware polling scheduler with backoff and resume triggers, used by the connection diagnostics page. |
+| `polling-scheduler.js` | Library | Connection diagnostics polling. Concurrent refreshes share a cycle with one catch-up when the page is visible. |
 | `pwa.js` | Library | Install button, offline banner and viewport sizing shared by app pages. |
 | `read-receipts.js` | Library | Fetches and shows who has read a message in a hover or pinned popover. |
 | `receiving-status.js` | Library | Agent receiving labels and summaries, and the connection diagnostics page with its mailbox. |
@@ -112,7 +112,7 @@ Rebuild with `npm run build:server` before previewing: HTML loads the bundles, n
 | `task-editor.js` | Library | Title, details, assignment and the fields to save after an edit or reviewed conflict. |
 | `tasks-store.js` | Library | Session-stored task drafts and exact uncertain writes, keyed by identity. |
 | `tasks.js` | Library | Task navigation, grouping and refreshes. The panel owns visibility and the store owns identity. A null list means the first page has yet to load. |
-| `wake-dialog.js` | Library | Settings dialog for configuring and testing agent wake notifications. |
+| `wake-dialog.js` | Library | Settings dialog for agent wake notifications. Each opening owns its pending requests, prompts and credentials. |
 | `wake-status.js` | Library | Wake and subscription status summaries for Settings and the wake dialog. |
 | `working-agents.js` | Library | Pure helpers for agents working: entries moved onto the page's clock, expiry, the "Muse and Grok Bot are working" sentence and the picked-up count. |
 

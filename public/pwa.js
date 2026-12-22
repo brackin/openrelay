@@ -3,6 +3,15 @@
 // Each page bundle registers the push service worker.
 import { viewportBox } from './dom.js';
 
+/** @param {any} environment */
+export const standaloneApp = (environment) =>
+  environment.matchMedia?.('(display-mode: standalone)').matches ||
+  environment.navigator?.standalone === true;
+/** @param {any} nav */
+export const appleTouchDevice = (nav) =>
+  /iPhone|iPad|iPod/.test(nav?.userAgent || '') ||
+  (nav?.platform === 'MacIntel' && nav?.maxTouchPoints > 1);
+
 export function wireAppViewport() {
   const viewport = () => {
     // Follow the keyboard, but let the browser pan and magnify an existing layout on zoom.
@@ -18,33 +27,16 @@ export function wireAppViewport() {
   viewport();
 }
 
-export function createAppExperience({
-  installButton,
-  settingsButton,
-  banner,
-  showHelp,
-  onPush,
-  onResume,
-}) {
+function wireInstall({ installButton, settingsButton, showHelp }) {
   let deferred;
-  const standalone = () =>
-    matchMedia('(display-mode: standalone)').matches ||
-    Reflect.get(navigator, 'standalone') === true;
-  wireAppViewport();
-  const connectivity = () => {
-    banner.hidden = navigator.onLine !== false;
-    banner.textContent = 'You’re offline. Your draft is saved; reconnect to send.';
-    document.body.classList.toggle('app-offline', navigator.onLine === false);
-  };
+  installButton.title = installButton.ariaLabel = 'Install app';
   const labels = () => {
-    installButton.title = installButton.ariaLabel = 'Install app';
-    settingsButton.textContent = standalone() ? 'App installed' : 'Install app';
-    connectivity();
+    settingsButton.textContent = standaloneApp(window) ? 'App installed' : 'Install app';
   };
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferred = e;
-    installButton.hidden = standalone();
+    installButton.hidden = standaloneApp(window);
   });
   window.addEventListener('appinstalled', () => {
     deferred = null;
@@ -52,7 +44,7 @@ export function createAppExperience({
     labels();
   });
   const install = async () => {
-    if (standalone()) {
+    if (standaloneApp(window)) {
       showHelp('App installed', 'You’re already using the app.');
       return;
     }
@@ -65,23 +57,29 @@ export function createAppExperience({
     } else
       showHelp(
         'Install app',
-        /iPhone|iPad|iPod/.test(navigator.userAgent)
+        appleTouchDevice(navigator)
           ? 'Open this site in Safari, tap Share, then Add to Home Screen.'
           : 'In Chrome, open the ⋮ menu and choose Install app or Add to Home screen.',
       );
   };
   installButton.addEventListener('click', () => void install());
   settingsButton.addEventListener('click', () => void install());
-  window.addEventListener('online', () => {
-    connectivity();
-    void onResume();
-  });
-  window.addEventListener('offline', connectivity);
-  window.addEventListener('pageshow', () => {
-    if (navigator.onLine !== false) void onResume();
-  });
-  navigator.serviceWorker?.addEventListener('message', (event) => {
-    if (event.data?.type === 'mailbox_changed') void onPush();
-  });
+
   labels();
+}
+
+export function createAppExperience(options) {
+  const { banner, onResume } = options;
+  wireAppViewport();
+  wireInstall(options);
+  banner.textContent = 'You’re offline. Your draft is saved; reconnect to send.';
+  const connectivity = (event) => {
+    banner.hidden = navigator.onLine !== false;
+    document.body.classList.toggle('app-offline', !banner.hidden);
+    if (event && banner.hidden) void onResume();
+  };
+  window.addEventListener('online', connectivity);
+  window.addEventListener('offline', connectivity);
+  window.addEventListener('pageshow', connectivity);
+  connectivity(null);
 }

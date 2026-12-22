@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBrowserPush } from '../public/browser-push.js';
+import { BrowserPush } from '../public/browser-push.js';
 
 const person = { id: 'own_fixture', kind: 'owner' },
   other = { id: 'human_other', kind: 'human' };
@@ -87,7 +87,7 @@ function fixture({ permission = 'granted', stored = [], api } = {}) {
   };
   environment.navigator.serviceWorker.ready = Promise.resolve(registration);
   function make() {
-    return createBrowserPush({
+    return new BrowserPush({
       environment,
       onChange: (state) => states.push(state),
       onPush: (data) => pushed.push(data),
@@ -478,7 +478,7 @@ test('unauthorized callbacks can reset identity without a stale operation replac
       throw Object.assign(new Error('Session ended'), { status: 401 });
     },
   });
-  const client = createBrowserPush({
+  const client = new BrowserPush({
     environment: f.environment,
     api: async () => {
       throw Object.assign(new Error('Session ended'), { status: 401 });

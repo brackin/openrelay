@@ -2,7 +2,7 @@
 // Settings → Workspace and connection diagnostics. The Settings session owns identity.
 import { createAppExperience } from './pwa.js';
 import { tree } from './settings-content.js';
-import { createReceivingPage } from './receiving-status.js';
+import { ReceivingPage } from './receiving-status.js';
 import { toast, openModal, field, closeModal, showSecret } from './modal.js';
 import { $, el, button } from './dom.js';
 import { unauthorized } from './api-client.js';
@@ -74,8 +74,7 @@ function renderPrincipals() {
   renderPeople(principals, { start: startThread, starting: startingThread, edit, toggle });
 }
 
-const receivingPage = createReceivingPage({
-  root: $('#receiving'),
+const receivingPage = new ReceivingPage({
   api,
   avatar: personAvatar,
   openWake: (agent) => {
@@ -357,8 +356,7 @@ export function init(onSignOut) {
       openModal(title, description);
       $('#modal-submit').textContent = 'Close';
     },
-    onPush: async () => {},
-    onResume: refresh,
+    onResume: resume,
   });
   $('#logout').addEventListener('click', () =>
     attempt(async () => {
@@ -382,7 +380,6 @@ export function init(onSignOut) {
   singleClick('#invite-human', inviteHuman);
   singleClick('#export-history', exportHistory);
   document.addEventListener('visibilitychange', resume);
-  window.addEventListener('online', resume);
   window.addEventListener('offline', () => receivingPage.availabilityChanged());
   setInterval(() => void refresh(), 30000);
 }

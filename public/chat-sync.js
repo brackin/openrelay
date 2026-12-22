@@ -159,7 +159,7 @@ function startDetails(chat, { metadata, content, taskChanges, shown, reads, chan
     [shown || changed('reactions') || reactions.needsRefresh(), reactions.refresh],
     // The Inbox count is read after shown messages are marked, so one you are reading never
     // bumps it for a moment.
-    [reads, unread.refreshAndCount],
+    [reads, () => unread.refreshAndCount()],
     [taskChanges || metadata, tasks.refresh],
     // Asking, replacing or resolving a question moves its own cursor.
     [changed('owner_questions') || changed('threads'), () => refreshQuestions(chat)],
@@ -482,7 +482,7 @@ export function wireTranscriptScrolling(chat) {
     // The jump control glides to the end, at once under reduced motion. If a message lands while
     // it glides, it finishes at the new end.
     jump.addEventListener('click', () => {
-      const smooth = !chat.motion.reduced();
+      const smooth = !chat.motion.reduced;
       scrollToEnd(scroll, smooth);
       clearArrivals();
       if (smooth)

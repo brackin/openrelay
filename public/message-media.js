@@ -125,6 +125,29 @@ function startsPlaying(key) {
  * the media itself), and caption the label its message gave it.
  * @typedef {{ url: URL, sourceURL?: URL, caption?: string }} GifPreview
  */
+
+/** @param {URL} url @param {string} caption */
+function gifImage(url, caption) {
+  const image = el('img', 'message-media-loading');
+  const { width, height } = dimensions.get(url.href) || DEFAULT_SIZE;
+  return Object.assign(image, {
+    alt: caption || 'Animated GIF',
+    width,
+    height,
+    loading: 'lazy',
+    decoding: 'async',
+    referrerPolicy: 'no-referrer',
+  });
+}
+function gifLoaded(image, url, media) {
+  const size = { width: image.naturalWidth, height: image.naturalHeight };
+  if (size.width > 0 && size.height > 0) {
+    remember(dimensions, url.href, size);
+    sizePreview(media, size);
+  }
+  image.classList.remove('message-media-loading');
+}
+
 /** @param {any} message @param {GifPreview} preview */
 function gifCard(message, { url, sourceURL = url, caption = '' }) {
   const provider = url.hostname.endsWith('.giphy.com') ? 'GIPHY' : 'Tenor';
@@ -146,60 +169,32 @@ function gifCard(message, { url, sourceURL = url, caption = '' }) {
     toggle.setAttribute('aria-pressed', String(state === 'playing'));
     path.setAttribute('d', shape);
   }
-  function pause() {
-    // Removing the image, rather than hiding it, actually stops GIF animation.
+
+  function pause(failed = false) {
     image?.remove();
     image = null;
-    status.textContent = 'GIF paused';
+    status.textContent = failed ? 'Preview unavailable' : 'GIF paused';
     status.hidden = false;
-    control('paused');
+    control(failed ? 'error' : 'paused');
   }
   function play() {
-    image?.remove();
-    const current = el('img');
+    const current = gifImage(url, caption);
     image = current;
-    current.className = 'message-media-loading';
-    current.alt = caption || 'Animated GIF';
-    const size = dimensions.get(url.href) || DEFAULT_SIZE;
-    current.width = size.width;
-    current.height = size.height;
-    current.loading = 'lazy';
-    current.decoding = 'async';
-    current.referrerPolicy = 'no-referrer';
     status.textContent = 'Loading GIF…';
     status.hidden = false;
-    current.addEventListener(
-      'load',
-      () => {
-        if (image !== current) return;
-        const size = { width: current.naturalWidth, height: current.naturalHeight };
-        if (size.width > 0 && size.height > 0) {
-          remember(dimensions, url.href, size);
-          sizePreview(media, size);
-        }
-        current.classList.remove('message-media-loading');
-        status.hidden = true;
-      },
-      { once: true },
-    );
-    current.addEventListener(
-      'error',
-      () => {
-        if (image !== current) return;
-        if (share) {
-          // A plausible ID may be deleted, private or unavailable. Keep the
-          // author's original destination useful, without a broken preview card.
-          image = null;
-          remember(unavailableShares, sourceURL.href, true);
-          preserveMediaPosition(media, () => media.replaceWith(fallback()));
-          return;
-        }
-        pause();
-        status.textContent = 'Preview unavailable';
-        control('error');
-      },
-      { once: true },
-    );
+    current.onload = () => {
+      if (image !== current) return;
+      gifLoaded(current, url, media);
+      status.hidden = true;
+    };
+    current.onerror = () => {
+      if (image !== current) return;
+      if (!share) return pause(true);
+      // A missing share preview still has a useful original destination.
+      image = null;
+      remember(unavailableShares, sourceURL.href, true);
+      preserveMediaPosition(media, () => media.replaceWith(fallback()));
+    };
     preview.prepend(current);
     current.src = url.href;
     control('playing');

@@ -260,6 +260,43 @@ test(
 );
 
 test(
+  'changing Inbox filters while marking read settles the button and preserves later mail',
+  { timeout: 30000 },
+  async (t) => {
+    const f = await fixture(t);
+    const { page } = f;
+    const send = (text) => f.send(f.muse.token.token, text, { to: [f.owner.principal.id] });
+    const first = await send('Before marking');
+    await refresh(page, 1);
+    await open(page);
+    await row(page, first).waitFor();
+    const mark = page.locator('.inbox-mark');
+    const { sent, release } = await holdMarkRead(page);
+    try {
+      await mark.click();
+      assert.equal((await sent).through_seq, String(first.seq));
+      await page.locator('[data-inbox-filter="all"]').click();
+      await row(page, first).waitFor();
+      const later = await send('While marking');
+      release();
+      await untilFeed(f, (data) => data.unread_count === 1);
+      await row(page, later).waitFor();
+      await page.waitForFunction(() => !document.querySelector('.inbox-mark').disabled, null, {
+        timeout: 5000,
+      });
+      assert.equal(await row(page, first).locator('.inbox-unread-dot').isHidden(), true);
+      await page.locator('[data-inbox-filter="unread"]').click();
+      await row(page, later).waitFor();
+      assert.equal(await row(page, first).count(), 0);
+      await mark.click();
+      await page.locator('.inbox-empty').waitFor({ state: 'visible' });
+    } finally {
+      release();
+    }
+  },
+);
+
+test(
   'a delayed Unread snapshot cannot restore rows or the badge after Mark all read',
   { timeout: 45000 },
   async (t) => {

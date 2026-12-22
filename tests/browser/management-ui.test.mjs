@@ -170,6 +170,17 @@ test(
       .getByRole('button', { name: 'View mailbox', exact: true })
       .click();
     await page.locator('[data-mailbox-message="' + reply.id + '"]').click();
+    // Leaving diagnostics must close the reader, including when a search is pending.
+    const search = page.getByPlaceholder('Search messages, people or conversations');
+    await search.fill('no matching message');
+    await page.locator('#agents-tab').click();
+    await page.locator('#agents-section a[href="#receiving"]').click();
+    const mailboxLink = page.locator('[data-mailbox-agent="' + grok.principal.id + '"]');
+    await mailboxLink.waitFor();
+    assert.equal(await page.locator('.agent-mailbox').isHidden(), true);
+    await mailboxLink.click();
+    assert.equal(await search.inputValue(), '');
+    await page.locator('[data-mailbox-message="' + reply.id + '"]').click();
     assert.deepEqual(
       writes,
       [],

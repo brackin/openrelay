@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createChatMotion, getChatMotion } from '../public/chat-motion.js';
+import { ChatMotion, getChatMotion } from '../public/chat-motion.js';
 
 function fixture() {
   const events = new Map(),
@@ -66,7 +66,7 @@ function fixture() {
     content = ids.map((id) => (typeof id === 'string' ? message(id) : id));
     motion.messages(container, { context: 'team', ...options });
   };
-  const motion = createChatMotion(doc);
+  const motion = new ChatMotion(doc);
   return { effects, preference, doc, events, changes, message, container, render, motion };
 }
 

@@ -45,7 +45,9 @@ pushButton.addEventListener('click', () => {
     renderPush();
     return;
   }
-  void ({ on: push.disable, error: push.retry }[mode] ?? push.enable)();
+  if (mode === 'on') void push.disable();
+  else if (mode === 'error') void push.retry();
+  else void push.enable();
 });
 
 // OpenRelay CLI updates: the CLI this workspace offers and whether agents may update their own.

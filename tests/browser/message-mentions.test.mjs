@@ -4,13 +4,13 @@ import { componentPage } from '../helpers/browser.mjs';
 
 async function fixture(t) {
   const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/design-system.css"><link rel="stylesheet" href="/message-mentions.css"><style>body{margin:0;padding:16px;font:16px var(--font)}textarea{position:fixed;bottom:16px;left:16px;width:calc(100% - 32px);height:80px;font:16px var(--font)}#topic{bottom:120px}#messages{max-width:500px}.message-text{white-space:pre-wrap}</style></head><body><div id="messages"></div><textarea id="topic" aria-label="Thread reply" data-context="topic"></textarea><textarea id="main" aria-label="Channel message" data-context="team"></textarea><script type="module">
-  import {attachMentionComposer} from '/message-mentions.js';
+  import {MentionComposer} from '/message-mentions.js';
   const people=[{id:'owner',name:'Owner',kind:'owner',active:1},{id:'grok',name:'Grok Bot',kind:'agent',active:1},{id:'muse',name:'Muse',kind:'agent',active:1},{id:'zoe',name:'Zoë 🧪',kind:'human',active:1},{id:'inactive',name:'Inactive',kind:'agent',active:0}];
   window.fixture={people,allowed:['owner','grok','muse','zoe','inactive'],selections:[],sent:[],controllers:{}};
   const f=window.fixture;
   for(const name of ['main','topic']){
     const input=document.getElementById(name);
-    f.controllers[name]=attachMentionComposer({input,getCandidates:()=>f.people.filter(person=>f.allowed.includes(person.id)),getSelfId:()=> 'owner',
+    f.controllers[name]=new MentionComposer({input,getCandidates:()=>f.people.filter(person=>f.allowed.includes(person.id)),getSelfId:()=> 'owner',
       onSelect(person){f.selections.push(person.id);}});
     input.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229){event.preventDefault();f.sent.push({text:input.value,selections:[...f.selections]});}});
   }
@@ -58,11 +58,19 @@ test('an arrow key pressed before the caret settles keeps its highlighted mentio
     input.dispatchEvent(
       new InputEvent('input', { bubbles: true, inputType: 'insertText', data: '@' }),
     );
+    fixture.firstOption = document.querySelector('.mention-option');
     input.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
     );
   });
-  await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));
+  assert.equal(
+    await page.evaluate(() => {
+      document.dispatchEvent(new Event('selectionchange'));
+      return fixture.firstOption === document.querySelector('.mention-option');
+    }),
+    true,
+    'the caret settling should reuse identical suggestions',
+  );
   assert.equal(
     await page.locator('[role="option"][aria-selected="true"] .mention-option-name').textContent(),
     'Muse',

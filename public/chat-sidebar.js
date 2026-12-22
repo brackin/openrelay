@@ -98,13 +98,13 @@ function renderCustomChannels(chat, summary, arriving) {
 /** @param {Chat} chat @param {UnreadSummary} summary */
 function renderUnreadTotal({ unread }, summary) {
   const totalUnread = [...summary.values()].reduce((sum, item) => sum + item.unread_count, 0);
-  $('#missed-messages').hidden = !unread.enabled() || !totalUnread;
+  $('#missed-messages').hidden = !unread.enabled || !totalUnread;
   $('#missed-count').textContent = String(totalUnread);
   $('#missed-messages').setAttribute(
     'aria-label',
     `Jump to unread: ${totalUnread} unread messages`,
   );
-  $('#nav-unread').hidden = !unread.enabled() || !totalUnread;
+  $('#nav-unread').hidden = !unread.enabled || !totalUnread;
   $('#nav-unread').textContent = totalUnread > 99 ? '99+' : String(totalUnread);
   $('#open-nav').setAttribute(
     'aria-label',
@@ -300,9 +300,9 @@ export function renderSidebar(chat) {
   markCurrent($('#inbox-link'), state.view === 'inbox');
   markCurrent($('#tasks-link'), state.view === 'tasks');
   markCurrent($('#waiting-link'), state.view === 'waiting');
-  const summary = chat.unread.conversations();
+  const summary = chat.unread.conversations;
   // Dots appear without motion until the person has used the page.
-  const arriving = chat.motion.armed();
+  const arriving = chat.motion.armed;
   renderChannelLinks(state, summary, arriving);
   renderCustomChannels(chat, summary, arriving);
   renderUnreadTotal(chat, summary);

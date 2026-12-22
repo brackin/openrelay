@@ -2,138 +2,126 @@
 // Poll only while the page can receive updates. Resume events bypass the poll delay.
 /**
  * @typedef {{ status: 'idle' | 'offline' | 'paused' | 'syncing' | 'retrying' | 'synced', lastSyncedAt: number | null }} SyncState
- * @typedef {{ again: boolean, promise: Promise<void> | null }} Cycle
  */
-/**
- * @param {{ refresh: (isCurrent: () => boolean) => Promise<unknown>, onState: (state: SyncState) => void, onUnauthorized: () => void,
- *   isVisible?: () => boolean, isOnline?: () => boolean, setTimer?: (run: () => void, delay: number) => number,
- *   clearTimer?: (timer: number | null) => void, now?: () => number, random?: () => number, baseDelay?: number }} options
- */
-export function createPollingScheduler({
-  refresh,
-  onState,
-  onUnauthorized,
-  isVisible = () => !document.hidden,
-  isOnline = () => navigator.onLine !== false,
-  setTimer = setTimeout,
-  clearTimer = clearTimeout,
-  now = Date.now,
-  random = Math.random,
-  baseDelay = 30000,
-}) {
-  let active = false;
-  /** @type {number | null} */ let timer = null;
-  /** @type {Cycle | null} */ let cycle = null;
-  /** @type {number | null} */ let lastSyncedAt = null;
-  let delay = baseDelay,
-    failed = false;
-  const available = () => isVisible() && isOnline();
+
+export class PollingScheduler {
+  active = false;
+  again = false;
+  failed = false;
+  /** @type {number | null} */ timer = null;
+  /** @type {number | null} */ lastSyncedAt = null;
+  /** @type {Promise<void> | null} */ cycle = null;
+
+  /**
+   * @param {{ refresh: (isCurrent: () => boolean) => Promise<unknown>, onState: (state: SyncState) => void, onUnauthorized: () => void,
+   *   isVisible?: () => boolean, isOnline?: () => boolean, setTimer?: (run: () => void, delay: number) => number,
+   *   clearTimer?: (timer: number | null) => void, now?: () => number, random?: () => number, baseDelay?: number }} options
+   */
+  constructor(options) {
+    this.options = options;
+    this.isOnline = options.isOnline ?? (() => navigator.onLine !== false);
+    this.isVisible = options.isVisible ?? (() => !document.hidden);
+    this.baseDelay = options.baseDelay ?? 30000;
+    this.delay = this.baseDelay;
+  }
+
+  /** @returns {SyncState['status'] | null} */
+  paused() {
+    if (!this.active) return 'idle';
+    if (!this.isOnline()) return 'offline';
+    if (!this.isVisible()) return 'paused';
+    return null;
+  }
   /** @returns {SyncState} */
-  function snapshot() {
-    return {
-      status: !active
-        ? 'idle'
-        : !isOnline()
-          ? 'offline'
-          : !isVisible()
-            ? 'paused'
-            : cycle
-              ? 'syncing'
-              : failed
-                ? 'retrying'
-                : 'synced',
-      lastSyncedAt,
-    };
+  snapshot() {
+    const status = this.paused() ?? (this.cycle ? 'syncing' : this.failed ? 'retrying' : 'synced');
+    return { status, lastSyncedAt: this.lastSyncedAt };
   }
-  const publish = () => onState(snapshot());
-  function cancelTimer() {
-    clearTimer(timer);
-    timer = null;
+  publish() {
+    this.options.onState(this.snapshot());
   }
-  function schedule() {
-    cancelTimer();
-    if (active && available()) {
-      timer = setTimer(
-        () => {
-          void requestRefresh().catch(() => {});
-        },
-        delay + random() * 5000,
-      );
-    }
+  cancelTimer() {
+    if (this.timer === null) return;
+    const clearTimer = this.options.clearTimer ?? clearTimeout;
+    clearTimer(this.timer);
+    this.timer = null;
   }
-  function stop() {
-    active = false;
-    cycle = null;
-    cancelTimer();
-    lastSyncedAt = null;
-    failed = false;
-    delay = baseDelay;
-    publish();
+  schedule() {
+    this.cancelTimer();
+    if (this.paused() || this.cycle) return;
+    const { setTimer = setTimeout, random = Math.random } = this.options;
+    this.timer = setTimer(() => void this.refresh().catch(() => {}), this.delay + random() * 5000);
   }
+  start() {
+    this.stop();
+    this.active = true;
+    return this.refresh();
+  }
+  stop() {
+    this.active = false;
+    this.cycle = null;
+    this.cancelTimer();
+    this.lastSyncedAt = null;
+    this.failed = false;
+    this.delay = this.baseDelay;
+    this.publish();
+  }
+
+  // Refresh callers share a promise through the trailing read. Replacing the
+  // promise on stop also fences old responses, including authorization errors.
   /** @returns {Promise<void>} */
-  function requestRefresh() {
-    cancelTimer();
-    if (!active || !available()) {
-      publish();
+  refresh() {
+    this.cancelTimer();
+    if (this.paused()) {
+      this.publish();
       return Promise.resolve();
     }
-    if (cycle) {
-      // A mutation or resume during a request needs a fresh snapshot after it finishes.
-      cycle.again = true;
-      return /** @type {Promise<void>} Set as the cycle starts. */ (cycle.promise);
+    if (this.cycle) {
+      this.again = true;
+      return this.cycle;
     }
-    /** @type {Cycle} */
-    const current = { again: false, promise: null };
-    const isCurrent = () => active && cycle === current;
-    cycle = current;
-    current.promise = Promise.resolve().then(async () => {
-      try {
-        do {
-          if (!isCurrent()) return;
-          current.again = false;
-          await refresh(isCurrent);
-          if (!isCurrent()) return;
-          lastSyncedAt = now();
-          failed = false;
-          delay = baseDelay;
-        } while (current.again && available());
-      } catch (error) {
-        if (!isCurrent()) return;
-        if (error.status === 401) {
-          stop();
-          onUnauthorized();
-        } else {
-          failed = true;
-          delay = Math.min(delay * 2, 300000);
-        }
-        throw error;
-      } finally {
-        if (isCurrent()) {
-          cycle = null;
-          publish();
-          schedule();
-        }
+    const work = Promise.resolve().then(() => this.poll(() => this.cycle === work));
+    this.cycle = work;
+    this.publish();
+    return work;
+  }
+  /** @param {() => boolean} current */
+  async poll(current) {
+    try {
+      do {
+        if (!current() || this.paused()) return;
+        this.again = false;
+        await this.options.refresh(current);
+        if (!current()) return;
+        this.lastSyncedAt = (this.options.now ?? Date.now)();
+        this.failed = false;
+        this.delay = this.baseDelay;
+      } while (this.again);
+    } catch (error) {
+      if (!current()) return;
+      if (error.status === 401) {
+        this.stop();
+        this.options.onUnauthorized();
+      } else {
+        this.failed = true;
+        this.delay = Math.min(this.delay * 2, 300000);
       }
-    });
-    publish();
-    return current.promise;
+      throw error;
+    } finally {
+      if (current()) {
+        this.cycle = null;
+        this.publish();
+        this.schedule();
+      }
+    }
   }
-  function availabilityChanged() {
-    cancelTimer();
-    if (active && available()) {
-      delay = baseDelay;
-      void requestRefresh().catch(() => {});
-    } else publish();
+  availabilityChanged() {
+    if (this.paused()) {
+      this.cancelTimer();
+      this.publish();
+      return;
+    }
+    this.delay = this.baseDelay;
+    void this.refresh().catch(() => {});
   }
-  return {
-    start() {
-      stop();
-      active = true;
-      return requestRefresh();
-    },
-    stop,
-    refresh: requestRefresh,
-    availabilityChanged,
-    snapshot,
-  };
 }

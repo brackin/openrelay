@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPollingScheduler } from '../public/polling-scheduler.js';
+import { PollingScheduler } from '../public/polling-scheduler.js';
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 function fixture(refresh = async () => {}, random = () => 0) {
@@ -9,7 +9,7 @@ function fixture(refresh = async () => {}, random = () => 0) {
   const timers = new Map(),
     states = [];
   const env = { visible: true, online: true, calls: 0, unauthorized: 0 };
-  const sync = createPollingScheduler({
+  const sync = new PollingScheduler({
     refresh: (isCurrent) => {
       env.calls++;
       return refresh(isCurrent);
@@ -206,4 +206,19 @@ test('stopping before a scheduled refresh starts does not send a request', async
   f.sync.stop();
   await initial;
   assert.equal(f.env.calls, 0);
+});
+
+test('hiding the tab before the queued poll starts defers the request until resume', async () => {
+  const f = fixture();
+  const pending = f.sync.start();
+  f.env.visible = false;
+  f.sync.availabilityChanged();
+  await pending;
+  assert.equal(f.env.calls, 0);
+  assert.equal(f.timers.size, 0);
+  f.env.visible = true;
+  f.sync.availabilityChanged();
+  await settle();
+  assert.equal(f.env.calls, 1);
+  assert.equal(f.timers.size, 1);
 });

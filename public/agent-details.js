@@ -4,7 +4,7 @@ import { unauthorized } from './api-client.js';
 import { profileIcon, createIconPicker, copyField, say } from './settings-content.js';
 import { firstAgentChoice } from './first-agent.js';
 import { AgentInstructions } from './agent-instructions.js';
-import { createAgentTest } from './agent-test.js';
+import { AgentTest } from './agent-test.js';
 import { ago } from './time.js';
 import { $ } from './dom.js';
 import { byName, state, api, isOwner, dateText, agentStatus } from './settings-session.js';
@@ -30,7 +30,7 @@ export class AgentDetails {
     this.wireUpdate();
   }
   agentInstructions = new AgentInstructions(api);
-  agentTest = createAgentTest({
+  agentTest = new AgentTest({
     api,
     onChange: () => this.actions.refresh(),
     onReply: () => {

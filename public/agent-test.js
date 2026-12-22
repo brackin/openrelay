@@ -87,70 +87,97 @@ const pickup = {
 /**
  * @typedef {{id: string, name: string}} Target
  * @typedef {{key: string, message?: string, thread?: string}} Attempt
- * @param {{api: import('./api-client.js').Api, onChange: () => void, onReply: () => void}} options
  */
-export function createAgentTest({ api, onChange, onReply }) {
-  const toggle = $('button#agent-test'),
-    panel = $('#agent-test-panel'),
-    send = $('button#test-send'),
-    check = $('button#test-refresh'),
-    open = $('a#test-open'),
-    cancel = $('button#test-cancel');
-  /** @type {Set<Attempt>} */ const sending = new Set();
-  /** @type {Target | null} */ let target = null;
-  /** @type {Map<string, Attempt>} */ const attempts = new Map();
-  const prompt = createTestPrompt();
-  let owner = '';
-  let storageKey = '',
-    view = 0;
-  function persist() {
+export class AgentTest {
+  /** @type {Target | null} */ target = null;
+  /** @type {Map<string, Attempt>} */ attempts = new Map();
+  /** @type {Set<Attempt>} */ sending = new Set();
+  owner = '';
+  view = 0;
+  timer = 0;
+  fastUntil = 0;
+  previous = '';
+  prompt = createTestPrompt();
+  toggle = $('button#agent-test');
+  panel = $('#agent-test-panel');
+  send = $('button#test-send');
+  check = $('button#test-refresh');
+  open = $('a#test-open');
+  cancel = $('button#test-cancel');
+
+  /** @param {{api: import('./api-client.js').Api, onChange: () => void, onReply: () => void}} options */
+  constructor(options) {
+    this.options = options;
+    this.toggle.addEventListener('click', () => {
+      if (!this.panel.hidden) return this.close();
+      this.show();
+      this.panel.scrollIntoView({ block: 'nearest' });
+    });
+    this.cancel.addEventListener('click', () => {
+      this.close();
+      this.toggle.focus();
+    });
+    this.send.addEventListener('click', () => void this.sendTest());
+    this.check.addEventListener('click', () => void this.inspect());
+  }
+  get storageKey() {
+    return 'openrelay-agent-tests:' + this.owner;
+  }
+  persist() {
     try {
-      sessionStorage.setItem(storageKey, JSON.stringify([...attempts]));
+      sessionStorage.setItem(this.storageKey, JSON.stringify([...this.attempts]));
     } catch {
       // In-memory retries still reuse the key while this page is open.
     }
   }
   /** @param {string} id */
-  function start(id) {
-    owner = id;
-    storageKey = 'openrelay-agent-tests:' + id;
+  start(id) {
+    this.owner = id;
     try {
-      for (const [agent, attempt] of JSON.parse(sessionStorage.getItem(storageKey) || '[]'))
+      for (const [agent, attempt] of JSON.parse(sessionStorage.getItem(this.storageKey) || '[]'))
         if (typeof agent === 'string' && typeof attempt?.key === 'string')
-          attempts.set(agent, attempt);
+          this.attempts.set(agent, attempt);
     } catch {
       // Unavailable tab storage must not prevent opening Settings.
     }
   }
-  let timer = 0,
-    fastUntil = 0;
-  let previous = '';
-  function close() {
-    clearTimeout(timer);
-    view++;
-    panel.hidden = true;
-    prompt.clear();
+
+  close() {
+    clearTimeout(this.timer);
+    this.view++;
+    this.panel.hidden = true;
+    this.prompt.clear();
     $('.verify-track').hidden = true;
-    toggle.setAttribute('aria-expanded', 'false');
-    open.removeAttribute('href');
+    this.toggle.setAttribute('aria-expanded', 'false');
+    this.open.removeAttribute('href');
     status('', '');
   }
   /** @param {Target | null} agent */
-  function setAgent(agent, available = true) {
-    if (target?.id !== agent?.id) close();
-    target = agent;
-    toggle.hidden = !agent || !available;
-    if (!available && target && !attempts.get(target.id)?.message) close();
+  setAgent(agent, available = true) {
+    if (
+      this.target?.id !== agent?.id ||
+      (agent && !available && !this.attempts.get(agent.id)?.message)
+    )
+      this.close();
+    this.target = agent;
+    this.toggle.hidden = !agent || !available;
   }
-  function reset() {
-    setAgent(null);
-    owner = '';
-    attempts.clear();
-    sending.clear();
-    storageKey = '';
+  reset() {
+    this.setAgent(null);
+    this.owner = '';
+    this.attempts.clear();
+    this.sending.clear();
   }
-  /** @param {Awaited<ReturnType<typeof readStatus>>} result @param {number} current */
-  function showResult(result, current) {
+
+  answered(value) {
+    this.panel.classList.toggle('answered', value);
+    $('#test-customize').hidden = $('#test-another').hidden = !value;
+    this.open.textContent = value ? 'Open reply' : 'Open conversation';
+    this.open.className = value ? 'button primary small' : 'text-button';
+  }
+  /** @param {Awaited<ReturnType<typeof readStatus>>} result */
+  showResult(result) {
+    const { target, owner, attempts, prompt, open } = this;
     if (!target) return;
     const wake = agentWake(target).state;
     if (result === 'delivered') status('Delivered to inbox', pickup[wake]);
@@ -160,57 +187,59 @@ export function createAgentTest({ api, onChange, onReply }) {
       wake,
       result,
     );
-    if (result !== previous && result !== 'delivered') onChange();
-    previous = result;
+
+    if (result !== this.previous && result !== 'delivered') this.options.onChange();
+    this.previous = result;
+    this.answered(result === 'answered');
     if (result === 'answered') {
-      onReply();
-      const link = new URL(open.href);
-      const params = new URLSearchParams(link.hash.slice(1));
+      this.options.onReply();
+      const params = new URLSearchParams(open.hash.slice(1));
       params.set('replyFrom', target.id);
       open.hash = params.toString();
-      open.textContent = 'Open reply';
-      open.className = 'button primary small';
     }
-    panel.classList.toggle('answered', result === 'answered');
-    $('#test-customize').hidden = result !== 'answered';
-    $('#test-another').hidden = result !== 'answered';
-    check.hidden = result === 'answered' || result === 'closed';
-    schedule(current);
+    this.check.hidden = result === 'answered' || result === 'closed';
   }
-  /** @param {number} current */
-  function schedule(current) {
-    // Observe only the open test briefly, then rely on Settings' regular refresh.
-    if (!check.hidden && Date.now() < fastUntil)
-      timer = window.setTimeout(() => {
-        if (!document.hidden && view === current) void inspect();
-      }, 3000);
+
+  // Observe only the visible test. Settings takes over after the initial burst.
+  canInspect(attempt) {
+    return (
+      attempt?.message &&
+      attempt.thread &&
+      !this.panel.hidden &&
+      !this.check.disabled &&
+      !this.check.hidden
+    );
   }
-  const canInspect = () => !panel.hidden && !check.disabled && !check.hidden;
-  // Observe an open test only. This never loads bodies or changes receipts.
-  async function inspect() {
-    if (!target || !canInspect()) return;
-    const id = target.id,
-      attempt = attempts.get(id);
-    if (!attempt) return;
-    const current = view;
-    clearTimeout(timer);
+  async inspect() {
+    const { target, check, view } = this;
+    if (!target) return;
+    const attempt = this.attempts.get(target.id);
+    if (!this.canInspect(attempt)) return;
+    clearTimeout(this.timer);
     check.disabled = true;
     try {
-      const result = await readStatus(api, id, attempt);
-      if (current !== view) return;
-      showResult(result, current);
+      const result = await readStatus(this.options.api, target.id, attempt);
+      if (view === this.view) this.showResult(result);
     } catch (error) {
-      if (view !== current) return;
-      prompt.clear();
-      if (!unauthorized(error)) {
-        status('Status unavailable', 'The message was sent. Checking again automatically.');
-        schedule(current);
-      }
+      if (view !== this.view || unauthorized(error)) return;
+      this.prompt.clear();
+      status('Status unavailable', 'The message was sent. Checking again automatically.');
     } finally {
-      if (view === current) check.disabled = false;
+      if (view === this.view) {
+        check.disabled = false;
+        this.schedule(view);
+      }
     }
   }
-  function confirmSend(name, attempt) {
+  schedule(view) {
+    if (this.check.hidden || Date.now() >= this.fastUntil) return;
+    this.timer = window.setTimeout(() => {
+      if (!document.hidden && view === this.view) void this.inspect();
+    }, 3000);
+  }
+
+  confirmSend(name, attempt) {
+    const { check, open, sending, send, cancel } = this;
     check.hidden = open.hidden = true;
     if (sending.has(attempt)) {
       status('Sending…', 'Waiting for confirmation.');
@@ -230,90 +259,71 @@ export function createAgentTest({ api, onChange, onReply }) {
           '” This stays in history, visible to people in this workspace. Your provider may charge for a reply.',
       );
   }
-  function show(another = false) {
+
+  show(another = false) {
+    const { target, panel, send, open, check, cancel } = this;
     if (!target) return;
-    const attempt = attempts.get(target.id);
-    view++;
+    const attempt = this.attempts.get(target.id);
+    this.view++;
+    clearTimeout(this.timer);
+    this.prompt.clear();
+    this.previous = '';
+    this.answered(false);
     panel.hidden = false;
-    prompt.clear();
-    previous = '';
-    open.textContent = 'Open conversation';
-    open.className = 'text-button';
+    this.toggle.setAttribute('aria-expanded', 'true');
+    open.hidden = send.disabled = check.disabled = send.hidden = false;
     send.className = 'button primary small';
-    panel.classList.remove('answered');
-    $('#test-customize').hidden = true;
-    $('#test-another').hidden = true;
-    toggle.setAttribute('aria-expanded', 'true');
-    open.hidden = send.disabled = false;
-    check.disabled = false;
-    send.hidden = false;
-    clearTimeout(timer);
-    if (attempt?.message && attempt.thread && !another) {
-      fastUntil = Date.now() + 45000;
-      open.href = '/#' + new URLSearchParams({ thread: attempt.thread, message: attempt.message });
-      check.hidden = false;
-      send.className = 'text-button';
-      send.textContent = 'New test';
-      cancel.textContent = 'Done';
-      status('Test sent', 'Checking delivery…');
-      void inspect();
-      return;
-    }
-    confirmSend(target.name, attempt);
+    if (another || !attempt?.message || !attempt.thread)
+      return this.confirmSend(target.name, attempt);
+    this.fastUntil = Date.now() + 45000;
+    open.href = '/#' + new URLSearchParams({ thread: attempt.thread, message: attempt.message });
+    check.hidden = false;
+    send.className = 'text-button';
+    send.textContent = 'New test';
+    cancel.textContent = 'Done';
+    status('Test sent', 'Checking delivery…');
+    void this.inspect();
   }
-  function sendFailed(error, id, attempt) {
+
+  async sendTest() {
+    const { target, send, open, attempts, sending } = this;
+    if (!target || send.disabled || send.hidden || this.panel.hidden) return;
+    if (!open.hidden) return this.show(true);
+    const id = target.id;
+    const previous = attempts.get(id);
+    const attempt = previous && !previous.message ? previous : { key: crypto.randomUUID() };
+    attempts.set(id, attempt);
+    sending.add(attempt);
+    this.persist();
+    send.disabled = true;
+    send.textContent = 'Sending…';
+    try {
+      await this.post(id, attempt).finally(() => sending.delete(attempt));
+    } catch (error) {
+      this.sendFailed(error, id, attempt);
+    }
+  }
+  sendFailed(error, id, attempt) {
+    const { attempts } = this;
     if (attempts.get(id) !== attempt) return;
-    sending.delete(attempt);
     if (rejected(error)) attempts.delete(id);
-    persist();
-    if (panel.hidden || target?.id !== id || unauthorized(error)) return;
-    show();
+    this.persist();
+    if (this.panel.hidden || this.target?.id !== id || unauthorized(error)) return;
+    this.show();
     if (rejected(error)) status('Couldn’t send the test', error.message);
   }
-  async function post(id, attempt) {
-    const result = await api('/messages', {
+  async post(id, attempt) {
+    const result = await this.options.api('/messages', {
       method: 'POST',
       key: attempt.key,
       data: { to: [id], type: 'text', content: message },
     });
-    if (attempts.get(id) !== attempt) return;
+    if (this.attempts.get(id) !== attempt) return;
     if (!result.message?.id || !result.message.thread_id) throw new Error('Missing message ID');
     attempt.message = result.message.id;
     attempt.thread = result.message.thread_id;
-    persist();
-    if (!panel.hidden && target?.id === id) show();
-    onChange();
+    this.persist();
+    if (!this.panel.hidden && this.target?.id === id) this.show();
+    this.options.onChange();
   }
-  async function sendTest() {
-    if (!target || send.disabled || send.hidden || panel.hidden) return;
-    if (!open.hidden) return show(true);
-    const id = target.id,
-      previous = attempts.get(id);
-    /** @type {Attempt} */
-    const attempt = previous && !previous.message ? previous : { key: crypto.randomUUID() };
-    attempts.set(id, attempt);
-    sending.add(attempt);
-    persist();
-    send.disabled = true;
-    send.textContent = 'Sending…';
-    try {
-      await post(id, attempt);
-    } catch (error) {
-      sendFailed(error, id, attempt);
-    } finally {
-      sending.delete(attempt);
-    }
-  }
-  toggle.addEventListener('click', () => {
-    if (!panel.hidden) return close();
-    show();
-    panel.scrollIntoView({ block: 'nearest' });
-  });
-  cancel.addEventListener('click', () => {
-    close();
-    toggle.focus();
-  });
-  send.addEventListener('click', () => void sendTest());
-  check.addEventListener('click', () => void inspect());
-  return { start, reset, setAgent, inspect, show, close };
 }
