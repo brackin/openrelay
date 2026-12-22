@@ -15,7 +15,8 @@ import {
 } from './native-wake';
 import { agentOnly } from './receiver';
 import { clientRoute, operation, reply, type Operation, type SignedIn } from './operations';
-import { ErrorBody, WakeConfiguration } from './api-schemas';
+import { ErrorBody } from './api-schemas';
+import { WakeConfiguration } from './status-schemas';
 
 const unsupported = {
   supported: false,

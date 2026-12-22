@@ -21,9 +21,11 @@ export async function signalMessage(
         console.warn(JSON.stringify({ code: 'wake_timer_deferred' }));
       }
     }
-    const job = notifyPush(env, recipients, message.thread_id, url.origin, fetch, message).catch(
-      () => console.warn(JSON.stringify({ code: 'browser_push_deferred' })),
-    );
+    const job = notifyPush(env, recipients, {
+      thread: message.thread_id,
+      origin: url.origin,
+      message,
+    }).catch(() => console.warn(JSON.stringify({ code: 'browser_push_deferred' })));
     if (ctx) ctx.waitUntil(job);
     else await job;
   }

@@ -240,10 +240,12 @@ async function eachConcurrently<T>(items: T[], work: (item: T) => Promise<void>)
 export async function notifyPush(
   env: Env,
   recipients: string[],
-  thread: string,
-  origin: string,
-  send: typeof fetch = fetch,
-  message?: PushMessage,
+  {
+    thread,
+    origin,
+    send = fetch,
+    message,
+  }: { thread: string; origin: string; send?: typeof fetch; message?: PushMessage },
 ) {
   if (!recipients.length) return;
   const subscriptions = humanSubscriptions(env, recipients);

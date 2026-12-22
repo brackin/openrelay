@@ -95,6 +95,20 @@ async function fixture(t, options = {}) {
   };
 }
 
+test('a full queue accepts duplicates, rolls back new arrivals and can recover', (t) => {
+  const queue = new WakeQueue(':memory:');
+  t.after(() => queue.close());
+  queue.db.exec(
+    "WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<10000) INSERT INTO events(id,received_at) SELECT 'evt_' || i,0 FROM ids",
+  );
+  assert.equal(queue.enqueue('evt_1', 1), false);
+  assert.throws(() => queue.enqueue('new', 1), /queue_full/);
+  assert.equal(queue.pending(), 10000);
+  queue.complete(10000, 2);
+  assert.equal(queue.enqueue('new', 86400001), true);
+  assert.equal(queue.pending(), 10001);
+});
+
 test('Standard Webhooks rejects altered payloads, wrong signatures, old/future timestamps', () => {
   const now = Date.now(),
     { raw, headers } = signed(event('one'), now);
@@ -473,10 +487,7 @@ test('receiver methods work detached and the webhook secret stays private', asyn
 });
 
 test('receiver stop leaves an interrupted wake durable for the next start', async (t) => {
-  let started;
-  const startedRun = new Promise((resolve) => {
-    started = resolve;
-  });
+  const { promise: startedRun, resolve: started } = Promise.withResolvers();
   const f = await fixture(t, {
     runner: async (_config, { signal }) => {
       started();

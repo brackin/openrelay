@@ -13,7 +13,7 @@ import { cliVersion, cliVersionHeader } from './client-release';
 import { handleMcp, mcpEndpoint } from './mcp';
 import { oauthGate, oauthOperations, oauthPaths, oauthRefusals } from './mcp-oauth';
 import { rejectMcpOAuthApiAccess } from './mcp-oauth-tokens';
-import type { Auth, Context, Operation, SignedIn } from './operations';
+import { signedIn, type Auth, type Context, type Operation, type SignedIn } from './operations';
 import { routes, type Route, type Table } from './registry';
 import { captures, json } from './http';
 
@@ -55,7 +55,7 @@ function signIn(c: Context): SignedIn {
   const identity = authenticate(c.request, c.env);
   // OAuth consent delegates only the bounded MCP tools, never the broader API.
   rejectMcpOAuthApiAccess(c.env, identity.tokenId);
-  return { ...c, identity, p: identity.principal, channels: new Set() };
+  return signedIn(c, identity);
 }
 function authorize(auth: Exclude<Auth, 'public'>, { request, identity, p }: SignedIn) {
   if (auth === 'browser') requireBrowserSession(request, identity);

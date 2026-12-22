@@ -6,7 +6,8 @@ import { taskChangeToken } from './task-records';
 import { many, maybe, num, one, rows, run, shape, text } from './db';
 import { documented, operation, parse, refuse, reply, type Operation } from './operations';
 import { messageId, messageIdList, messageIdsDocs } from './read-receipts';
-import { BrowserUnreadConversation, id, Ok } from './api-schemas';
+import { id, Ok } from './api-schemas';
+import { BrowserUnreadConversation } from './status-schemas';
 
 const listRefusal = {
   code: 'invalid_field',

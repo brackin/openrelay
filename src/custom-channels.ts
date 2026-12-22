@@ -90,7 +90,7 @@ function create(
   const name = checkedName(db, title);
   activePrincipals(env, members);
   const thread = id('thr_channel');
-  openThread(db, thread, p.id, { kind: 'group', title, members });
+  openThread(db, { id: thread, createdBy: p.id, kind: 'group', title, members });
   run(
     db,
     'INSERT INTO custom_channels(thread_id,name_key,creation_key,request_hash) VALUES(?,?,?,?)',

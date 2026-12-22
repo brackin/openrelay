@@ -1,6 +1,6 @@
 // Thread operations: create, members, receiving, receipts, activity, rename and history; lists are in thread-list.ts.
 import { z } from 'zod/v4';
-import { directThreadId, listThread, openThread } from './store';
+import { directThreadId, insertMembers, messageHistory, openThread } from './store';
 import { isCustomChannel, renameChannel } from './custom-channels';
 import { fail, id, owner } from './security';
 import { isSharedChannel, TEAM_THREAD_ID } from './channels';
@@ -91,7 +91,13 @@ const createThread = operation({
     const thread = direct ? directThreadId(members) : id('thr');
     const name = direct ? peerName(participants, p.id) : parse(title, body.title);
     tx(env.DB, () =>
-      openThread(env.DB, thread, p.id, { title: name, members, kind: direct ? 'direct' : 'group' }),
+      openThread(env.DB, {
+        id: thread,
+        createdBy: p.id,
+        title: name,
+        members,
+        kind: body.kind ?? 'group',
+      }),
     );
     const list = threadMembers(env, thread);
     return reply(
@@ -137,11 +143,7 @@ const addMembers = operation({
       if (new Set([...current.map((m) => m.id), ...added]).size > 32)
         fail(409, 'member_limit', 'Threads support up to 32 participants.');
       requireThreadMember(env, thread, p);
-      run(
-        env.DB,
-        `INSERT OR IGNORE INTO thread_members(thread_id, principal_id) VALUES ${added.map(() => '(?, ?)').join(',')}`,
-        ...added.flatMap((principal) => [thread, principal]),
-      );
+      insertMembers(env.DB, { id: thread, members: added });
       return threadMembers(env, thread);
     });
     return reply({ members });
@@ -298,14 +300,10 @@ const readThread = operation({
     const members = query.compact && current.kind !== 'direct' ? [] : threadMembers(env, thread);
     const metadata = { ...viewerTitle(current, members, p.id), members };
     if (query.metadata_only) return reply(agentRead(env, { thread: metadata }, query.compact));
-    const page = withPageMetadata(
-      env,
-      p,
-      listThread(env.DB, thread, Number(query.after), query.limit, query.order),
-    );
+    const page = withPageMetadata(env, p, messageHistory(env.DB, { thread }, query));
     const output = agentRead(
       env,
-      { thread: metadata, ...page, peer_reads: peerReads(env, p.id, thread) },
+      { thread: metadata, ...page, peer_reads: peerReads(env, p.id, { thread }) },
       query.compact,
     );
     recordMessageReads(env, p, page.items);

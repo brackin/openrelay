@@ -82,33 +82,6 @@ const nextAttempt = ({ target, pending, queued }) =>
 // routine receives fixed text, which it sees as untrusted context beside its saved prompt.
 export const CLAUDE_FIRE_TEXT =
   'Relay: new messages are waiting for this agent. Check the Relay inbox now.';
-/**
- * @param {{ provider: string, token: string }} target @param {string} principal @param {string} eventId
- * @param {{ pending_count: number, latest_seq: number, coordination_version: number | null }} summary
- * @returns {RequestInit}
- */
-function wakeRequest(target, principal, eventId, summary) {
-  const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + target.token };
-  if (target.provider === 'claude')
-    return {
-      redirect: 'manual',
-      headers: { ...headers, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ text: CLAUDE_FIRE_TEXT }),
-    };
-  return {
-    redirect: 'manual',
-    headers: { ...headers, 'Idempotency-Key': eventId },
-    // Counts and versions only, so a receiver can skip an empty wake or a policy check without a
-    // call; still no message content.
-    body: JSON.stringify({
-      type: 'openrelay.mailbox_changed',
-      principal_id: principal,
-      event_id: eventId,
-      ...summary,
-    }),
-  };
-}
-
 export class NativeWakeDispatcher extends Outbox {
   /** @param {import('node:sqlite').DatabaseSync} database @param {import('./outbox.mjs').Options} [options] */
   constructor(database, { pollIntervalMs = 2000, ...options } = {}) {
@@ -271,7 +244,7 @@ export class NativeWakeDispatcher extends Outbox {
     if (!claim) return;
     const attempt = await this.send(
       target.url,
-      wakeRequest(target, principal, claim.eventId, this.wakeSummary(principal, batchSeq)),
+      this.wakeRequest(target, principal, { eventId: claim.eventId, batchSeq }),
     );
     const current = /** @type {QueueRow | undefined} */ (
       this.db
@@ -301,25 +274,32 @@ export class NativeWakeDispatcher extends Outbox {
       return null;
     }
   }
-  /**
-   * What a wake tells its receiver: the messages waiting for attention up to this batch (what
-   * inbox --attention-only lists), the batch's newest sequence and the coordination version.
-   * @param {string} principal @param {number} batchSeq
-   */
-  wakeSummary(principal, batchSeq) {
-    const pending = /** @type {{ n: number }} */ (
-      this.db
-        .prepare(`SELECT COUNT(*) AS n FROM deliveries
-      WHERE recipient_id=? AND acked_at IS NULL AND wake_requested=1 AND message_seq<=?`)
-        .get(principal, batchSeq)
-    );
-    const policy = /** @type {{ version: number | null }} */ (
-      this.db.prepare('SELECT MAX(version) AS version FROM coordination_revisions').get()
-    );
+  /** @param {{ provider: string, token: string }} target @param {string} principal
+   * @param {{eventId: string, batchSeq: number}} batch @returns {RequestInit} */
+  wakeRequest(target, principal, { eventId, batchSeq }) {
+    const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + target.token };
+    // Claude only accepts the fixed trigger text. Other receivers get counts, never content.
+    if (target.provider === 'claude')
+      return {
+        redirect: 'manual',
+        headers: { ...headers, 'anthropic-version': '2023-06-01' },
+        body: JSON.stringify({ text: CLAUDE_FIRE_TEXT }),
+      };
+    const summary = this.db
+      .prepare(`SELECT COUNT(*) AS pending_count,
+        (SELECT MAX(version) FROM coordination_revisions) AS coordination_version
+      FROM deliveries WHERE recipient_id=? AND acked_at IS NULL AND wake_requested=1 AND message_seq<=?`)
+      .get(principal, batchSeq);
     return {
-      pending_count: Number(pending.n),
-      latest_seq: batchSeq,
-      coordination_version: policy.version == null ? null : Number(policy.version),
+      redirect: 'manual',
+      headers: { ...headers, 'Idempotency-Key': eventId },
+      body: JSON.stringify({
+        type: 'openrelay.mailbox_changed',
+        principal_id: principal,
+        event_id: eventId,
+        latest_seq: batchSeq,
+        ...summary,
+      }),
     };
   }
   /**

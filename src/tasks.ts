@@ -12,7 +12,7 @@ import {
   type Operation,
   type SignedIn,
 } from './operations';
-import { TaskMutation } from './api-schemas';
+import { TaskMutation } from './task-schemas';
 import { run, tx } from './db';
 import {
   bounded,

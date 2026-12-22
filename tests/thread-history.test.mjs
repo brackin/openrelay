@@ -99,3 +99,34 @@ test('descending history byte bounds do not read omitted lookahead messages', as
     page.items.map((message) => message.seq),
   );
 });
+
+test('paging a topic skips interleaved messages without changing flat history', async (t) => {
+  const f = await conversationFixture(t);
+  const send = async (content, parent) =>
+    (await f.send({ thread_id: 'thr_team', content, reply_to: parent?.id })).data.message;
+  const root = await send('First');
+  const other = await send('Second');
+  const first = await send('Reply', root);
+  const unrelated = await send('Elsewhere', other);
+  const last = await send('Another reply', root);
+  for (const [order, start, end] of [
+    ['asc', first, last],
+    ['desc', last, first],
+  ]) {
+    const path = '/topics/' + root.id + '?limit=1&order=' + order;
+    const page = (await f.call(path)).data;
+    assert.deepEqual(ids(page), [start.id]);
+    assert.equal(page.has_more, true);
+    assert.equal(page.next_cursor, String(start.seq));
+    const rest = (await f.call(path + '&after=' + page.next_cursor)).data;
+    assert.deepEqual(ids(rest), [end.id]);
+    assert.equal(rest.has_more, false);
+  }
+  assert.deepEqual(ids((await f.call('/threads/thr_team?order=asc')).data), [
+    root.id,
+    other.id,
+    first.id,
+    unrelated.id,
+    last.id,
+  ]);
+});

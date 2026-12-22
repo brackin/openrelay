@@ -5,7 +5,7 @@ import { body as jsonBody, fail, secureOrLocal } from './security';
 import { privateWebhookTarget } from './wake-webhook';
 import { one, shape, text, num } from './db';
 import { operation, refuse, reply, segment, type Operation, type SignedIn } from './operations';
-import { NativeWakeStatus } from './api-schemas';
+import { NativeWakeStatus } from './status-schemas';
 
 export interface NativeWakeService {
   onMessage?(): void;

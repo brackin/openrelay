@@ -139,8 +139,8 @@ async function verifyDeployment(smoke) {
   await api('Agent owner overview rejected', '/overview', { key: b.key, status: 403 });
   report.checks.push('Agents cannot read access-token administration or owner overview');
 
-  const first = await sendRequest(smoke, { a, b });
-  const reply = await sendReply(smoke, { a, b }, first);
+  const first = await checkDelivery(smoke, { sender: a, recipient: b });
+  const reply = await checkDelivery(smoke, { sender: b, recipient: a }, first);
   report.checks.push(
     'Message delivery, duplicate prevention, reply relationship and return delivery',
   );
@@ -200,78 +200,44 @@ async function createAgents(smoke) {
   return [...agents.values()];
 }
 
-// A sends B a request; a replay returns the same message and B's inbox has it.
-async function sendRequest({ api, run }, { a, b }) {
+// Exercise both directions with the same inbox check. Only the initial send is replayed.
+async function checkDelivery({ api, run }, { sender, recipient }, parent) {
+  const [kind, label, key] = parent
+    ? ['reply', 'Agent reply', '-reply']
+    : ['request', 'Agent send', '-send'];
   const body = {
-    to: [b.id],
+    ...(parent ? { thread_id: parent.thread_id, reply_to: parent.id } : { to: [recipient.id] }),
     type: 'text',
-    content: `Deployment smoke ${run}: synthetic request`,
+    content: `Deployment smoke ${run}: synthetic ${kind}`,
   };
-  const first = message(
-    (
-      await api('Agent send', '/messages', {
-        key: a.key,
-        method: 'POST',
-        body,
-        idempotency: run + '-send',
-        status: 201,
-      })
-    ).message,
-    'Agent send',
-  );
-  const replay = await api('Idempotent send replay', '/messages', {
-    key: a.key,
-    method: 'POST',
-    body,
-    idempotency: run + '-send',
+  const options = { key: sender.key, method: 'POST', body, idempotency: run + key };
+  const sent = message((await api(label, '/messages', { ...options, status: 201 })).message, label);
+  if (parent) {
+    requireThat(
+      sent.thread_id === parent.thread_id && sent.reply_to === parent.id,
+      'The reply did not preserve its conversation and reply relationship.',
+    );
+  } else {
+    const replay = await api('Idempotent send replay', '/messages', options);
+    requireThat(
+      replay.message?.id === sent.id && replay.replayed === true,
+      'Repeated send created a duplicate message.',
+    );
+  }
+
+  const inbox = await api(parent ? 'Reply inbox' : 'Recipient inbox', '/inbox?after=0&limit=100', {
+    key: recipient.key,
   });
   requireThat(
-    replay.message?.id === first.id && replay.replayed === true,
-    'Repeated send created a duplicate message.',
-  );
-  const inbox = await api('Recipient inbox', '/inbox?after=0&limit=100', { key: b.key });
-  requireThat(
     inbox.items?.some(
-      (item) => item.id === first.id && item.content === body.content && item.sender_id === a.id,
-    ),
-    'Recipient inbox did not contain the expected request.',
-  );
-  return first;
-}
-
-// B replies in the same conversation and the reply reaches A.
-async function sendReply({ api, run }, { a, b }, first) {
-  const replyBody = {
-    thread_id: first.thread_id,
-    reply_to: first.id,
-    type: 'text',
-    content: `Deployment smoke ${run}: synthetic reply`,
-  };
-  const reply = message(
-    (
-      await api('Agent reply', '/messages', {
-        key: b.key,
-        method: 'POST',
-        body: replyBody,
-        idempotency: run + '-reply',
-        status: 201,
-      })
-    ).message,
-    'Agent reply',
-  );
-  requireThat(
-    reply.thread_id === first.thread_id && reply.reply_to === first.id,
-    'The reply did not preserve its conversation and reply relationship.',
-  );
-  const replies = await api('Reply inbox', '/inbox?after=0&limit=100', { key: a.key });
-  requireThat(
-    replies.items?.some(
       (item) =>
-        item.id === reply.id && item.content === replyBody.content && item.sender_id === b.id,
+        item.id === sent.id && item.content === body.content && item.sender_id === sender.id,
     ),
-    'Sender inbox did not contain the expected reply.',
+    parent
+      ? 'Sender inbox did not contain the expected reply.'
+      : 'Recipient inbox did not contain the expected request.',
   );
-  return reply;
+  return sent;
 }
 
 async function checkAcknowledgement({ api }, recipient, sent) {

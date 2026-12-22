@@ -21,7 +21,7 @@ import {
   CoordinationPolicy,
   CoordinationPublication,
   CoordinationVersion,
-} from './api-schemas';
+} from './status-schemas';
 
 const isRevision = shape({ version: num, instructions: text, hash: text, updated_at: text });
 type Revision = Decoded<typeof isRevision>;

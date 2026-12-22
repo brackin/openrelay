@@ -28,7 +28,8 @@ import {
   type Operation,
 } from './operations';
 import { exists, many, one, run, tx, shape, text as column, num } from './db';
-import { Ok, Principal, PrincipalResponse, TaskUpdates } from './api-schemas';
+import { Ok, Principal, PrincipalResponse } from './api-schemas';
+import { TaskUpdates } from './task-schemas';
 import { findPrincipal } from './admin-routes';
 
 const now = () => new Date().toISOString();

@@ -8,7 +8,7 @@ import {
 import { z } from 'zod/v4';
 import { ApiError, authenticate, fail } from './security';
 import { validateMcpOAuthAccess } from './mcp-oauth-tokens';
-import { registerMcpEvents, type McpEventContext } from './mcp-events';
+import { registerMcpEvents } from './mcp-events';
 import type { Env, RequestContext } from './types';
 import { TEAM_THREAD_ID } from './channels';
 import pkg from '../package.json';
@@ -16,6 +16,7 @@ import { json } from './http';
 import { record } from './db';
 import { operations } from './registry';
 import {
+  signedIn,
   flagValue,
   identifier,
   mcpTool,
@@ -107,13 +108,17 @@ const listTopics = mcpTool({
     return { thread_id: TEAM_THREAD_ID, ...topics };
   },
 });
-function serverFactory(caller: SignedIn, env: Env, eventContext: McpEventContext) {
+function serverFactory(caller: SignedIn) {
   return () => {
     const server = new McpServer(
       { name: 'openrelay', title: 'Relay', version: pkg.version },
       { instructions, capabilities: { tools: { listChanged: false } }, maxToolInputElements: 2048 },
     );
-    registerMcpEvents(server, env.MCP_EVENTS, eventContext);
+    registerMcpEvents(server, caller.env.MCP_EVENTS, {
+      principalId: caller.p.id,
+      tokenId: caller.identity.tokenId,
+      origin: caller.url.origin,
+    });
     for (const tool of [...contextTools, listTopics]) tool.register(server, caller, call);
     for (const operation of operations) operation.tool?.register(server, caller, call);
     return server;
@@ -272,21 +277,8 @@ export async function handleMcp(
     const url = new URL(request.url);
     const identity = mcpIdentity(request, url, env);
     if (request.method !== 'POST') return methodNotAllowed();
-    const caller: SignedIn = {
-      request,
-      env,
-      url,
-      ctx,
-      path: url.pathname,
-      identity,
-      p: identity.principal,
-      channels: new Set(),
-    };
-    const factory = serverFactory(caller, env, {
-      principalId: identity.principal.id,
-      tokenId: identity.tokenId,
-      origin: url.origin,
-    });
+    const caller = signedIn({ request, env, url, ctx, path: url.pathname }, identity);
+    const factory = serverFactory(caller);
     return (await isLegacyRequest(request, undefined, { maxRequestBodySize: MAX_BODY }))
       ? await serveLegacy(request, factory)
       : await serveModern(request, factory);

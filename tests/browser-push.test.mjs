@@ -175,9 +175,13 @@ test('push payloads are encrypted, target valid recipient sessions, and expired 
   assert.equal((await api('/push/subscriptions', browser({ ...sub, language: 'zh' }))).status, 201);
   const identity = (await (await api('/me')).json()).principal;
   const calls = [];
-  await push.notifyPush({ DB: db }, [identity.id], 'thr_private', origin, async (url, options) => {
-    calls.push({ url, options });
-    return new Response('', { status: 201 });
+  await push.notifyPush({ DB: db }, [identity.id], {
+    thread: 'thr_private',
+    origin,
+    send: async (url, options) => {
+      calls.push({ url, options });
+      return new Response('', { status: 201 });
+    },
   });
   assert.equal(calls.length, 1);
   const call = calls[0];
@@ -215,13 +219,11 @@ test('push payloads are encrypted, target valid recipient sessions, and expired 
     true,
   );
   assert.equal(JSON.parse(Buffer.from(parts[1], 'base64url')).aud, 'https://fcm.googleapis.com');
-  await push.notifyPush(
-    { DB: db },
-    [identity.id],
-    'thr_private',
+  await push.notifyPush({ DB: db }, [identity.id], {
+    thread: 'thr_private',
     origin,
-    async () => new Response('', { status: 410 }),
-  );
+    send: async () => new Response('', { status: 410 }),
+  });
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_subscriptions').get().n, 0);
   assert.equal((await api('/push/subscriptions', browser(sub))).status, 201);
   await api('/session', browser(undefined, 'DELETE'));
@@ -314,17 +316,15 @@ test('push retries transient failures once, routes to the original topic, and sk
   assert.equal((await api('/push/subscriptions', browser(sub))).status, 201);
   const message = { id: 'msg_reply', topic_root_id: root.id };
   let calls = [];
-  await push.notifyPush(
-    { DB: db },
-    [identity.id],
-    'thr_team',
+  await push.notifyPush({ DB: db }, [identity.id], {
+    thread: 'thr_team',
     origin,
-    async (url, options) => {
+    send: async (url, options) => {
       calls.push({ url, options });
       return new Response('', { status: calls.length === 1 ? 503 : 201 });
     },
     message,
-  );
+  });
   assert.equal(calls.length, 2);
   assert.deepEqual(await decodePush(sub, calls[1]), {
     thread_id: 'thr_team',
@@ -334,32 +334,28 @@ test('push retries transient failures once, routes to the original topic, and sk
     topic_id: root.id,
   });
   calls = [];
-  await push.notifyPush(
-    { DB: db },
-    [identity.id],
-    'thr_team',
+  await push.notifyPush({ DB: db }, [identity.id], {
+    thread: 'thr_team',
     origin,
-    async (url, options) => {
+    send: async (url, options) => {
       calls.push({ url, options });
       return new Response('', { status: 400 });
     },
     message,
-  );
+  });
   assert.equal(calls.length, 1, 'permanent failures are not retried');
   db.prepare('INSERT INTO browser_message_reads(message_seq,principal_id) VALUES(?,?)').run(
     root.seq,
     identity.id,
   );
-  await push.notifyPush(
-    { DB: db },
-    [identity.id],
-    'thr_team',
+  await push.notifyPush({ DB: db }, [identity.id], {
+    thread: 'thr_team',
     origin,
-    async () => {
+    send: async () => {
       assert.fail('read messages must not create a push');
     },
-    root,
-  );
+    message: root,
+  });
   await api('/push/subscriptions', browser({ endpoint: sub.endpoint }, 'DELETE'));
 });
 
@@ -368,18 +364,26 @@ test('unsubscribing or revoking a session during a transient failure prevents it
     sub = await subscription('https://fcm.googleapis.com/fcm/send/stop-retry');
   await api('/push/subscriptions', browser(sub));
   let count = 0;
-  await push.notifyPush({ DB: db }, [identity.id], 'thr_team', origin, async () => {
-    count++;
-    await api('/push/subscriptions', browser({ endpoint: sub.endpoint }, 'DELETE'));
-    return new Response('', { status: 503 });
+  await push.notifyPush({ DB: db }, [identity.id], {
+    thread: 'thr_team',
+    origin,
+    send: async () => {
+      count++;
+      await api('/push/subscriptions', browser({ endpoint: sub.endpoint }, 'DELETE'));
+      return new Response('', { status: 503 });
+    },
   });
   assert.equal(count, 1);
   await api('/push/subscriptions', browser(sub));
   count = 0;
-  await push.notifyPush({ DB: db }, [identity.id], 'thr_team', origin, async () => {
-    count++;
-    await api('/session', browser(undefined, 'DELETE'));
-    throw new Error('Temporary network failure');
+  await push.notifyPush({ DB: db }, [identity.id], {
+    thread: 'thr_team',
+    origin,
+    send: async () => {
+      count++;
+      await api('/session', browser(undefined, 'DELETE'));
+      throw new Error('Temporary network failure');
+    },
   });
   assert.equal(count, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_subscriptions').get().n, 0);
@@ -501,13 +505,17 @@ test('bounded workers deliver to every eligible endpoint beyond the first 64 sub
     maximum = 0;
   const endpoints = new Set();
   try {
-    await push.notifyPush({ DB: db }, recipients, 'thr_fixture', origin, async (endpoint) => {
-      active++;
-      maximum = Math.max(maximum, active);
-      endpoints.add(endpoint);
-      await new Promise((resolve) => setImmediate(resolve));
-      active--;
-      return new Response('', { status: 201 });
+    await push.notifyPush({ DB: db }, recipients, {
+      thread: 'thr_fixture',
+      origin,
+      send: async (endpoint) => {
+        active++;
+        maximum = Math.max(maximum, active);
+        endpoints.add(endpoint);
+        await new Promise((resolve) => setImmediate(resolve));
+        active--;
+        return new Response('', { status: 201 });
+      },
     });
     assert.equal(endpoints.size, 65);
     assert.ok(maximum > 1 && maximum <= 8, 'provider concurrency stays bounded');
@@ -617,19 +625,23 @@ test('push attempts release provider response streams on success, retries and pe
     assert.equal((await api('/push/subscriptions', browser(sub))).status, 201);
     let calls = 0,
       released = 0;
-    await push.notifyPush({ DB: db }, [identity.id], 'thr_team', origin, async () => {
-      const status = statuses[calls++];
-      return new Response(
-        new ReadableStream({
-          start(controller) {
-            controller.enqueue(new Uint8Array([1]));
-          },
-          cancel() {
-            released++;
-          },
-        }),
-        { status },
-      );
+    await push.notifyPush({ DB: db }, [identity.id], {
+      thread: 'thr_team',
+      origin,
+      send: async () => {
+        const status = statuses[calls++];
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array([1]));
+            },
+            cancel() {
+              released++;
+            },
+          }),
+          { status },
+        );
+      },
     });
     assert.equal(calls, statuses.length);
     assert.equal(released, calls, 'no provider stream is left to garbage collection');
@@ -675,17 +687,15 @@ test('encrypted previews include bounded committed content and correct channel/D
     for (let index = 0; index < messages.length; index++) {
       const message = messages[index],
         calls = [];
-      await push.notifyPush(
-        { DB: db },
-        [identity.id],
-        message.thread_id,
+      await push.notifyPush({ DB: db }, [identity.id], {
+        thread: message.thread_id,
         origin,
-        async (url, options) => {
+        send: async (url, options) => {
           calls.push({ url, options });
           return new Response('', { status: calls.length === 1 ? 503 : 201 });
         },
         message,
-      );
+      });
       assert.equal(calls.length, 2);
       const first = await decodePush(sub, calls[0]),
         retry = await decodePush(sub, calls[1]);
@@ -724,16 +734,14 @@ test('encrypted previews include bounded committed content and correct channel/D
         })
       ).json()
     ).message;
-    await push.notifyPush(
-      { DB: db },
-      [identity.id],
-      privateMessage.thread_id,
+    await push.notifyPush({ DB: db }, [identity.id], {
+      thread: privateMessage.thread_id,
       origin,
-      async () => {
+      send: async () => {
         assert.fail('an observer cannot receive a private preview');
       },
-      privateMessage,
-    );
+      message: privateMessage,
+    });
   } finally {
     await api('/push/subscriptions', browser({ endpoint: sub.endpoint }, 'DELETE'));
   }

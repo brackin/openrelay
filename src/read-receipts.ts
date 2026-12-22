@@ -82,7 +82,11 @@ const isPeerRead = shape({
  * Each peer's furthest sequence and most recent retrieval time can come from different messages.
  * Keep both maxima across the whole conversation or topic even when the page shows only one item.
  */
-export function peerReads(env: Env, viewer: string, thread: string, topicRoot?: string) {
+export function peerReads(
+  env: Env,
+  viewer: string,
+  { thread, topicRoot }: { thread: string; topicRoot?: string },
+) {
   // Separate root and reply lookups let SQLite use both indexes without walking the conversation.
   const messages =
     topicRoot === undefined

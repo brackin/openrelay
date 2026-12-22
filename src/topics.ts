@@ -4,7 +4,7 @@ import { z } from 'zod/v4';
 import { principalKind, type Env, type Principal } from './types';
 import { conversationAccess, memberOf } from './conversation-access';
 import { fail } from './security';
-import { decodeMessage, isMessageRow, messagePage } from './store';
+import { decodeMessage, isMessageRow, messagePage, messageHistory } from './store';
 import { peerReads, recordMessageReads } from './read-receipts';
 import { withMessageMetadata, withPageMetadata } from './message-metadata';
 import { storedNotificationPreview } from './notification-preview';
@@ -84,8 +84,33 @@ function follows(env: Env, rootId: string, principalId: string) {
     principalId,
   );
 }
-export /** A page of topic roots: the message paging with an order that may repeat. */
-const topicPaging = { ...messagePaging, order: order('order must be asc or desc.', false) };
+/** Topic lists accept repeated order fields for compatibility. */
+export const topicPaging = { ...messagePaging, order: order('order must be asc or desc.', false) };
+
+function catchUpContext(env: Env, root: ReturnType<typeof rootAccess>, viewer: string) {
+  return (
+    one(
+      env.DB,
+      shape({
+        sender_name: text,
+        snapshot_seq: num,
+        my_last_reply_seq: maybe(num),
+        closed_at: maybe(text),
+      }),
+      `SELECT sender.name AS sender_name,
+      (SELECT closed_at FROM closed_topics WHERE topic_root_id=?) AS closed_at,
+      (SELECT MAX(seq) FROM messages WHERE id=? OR topic_root_id=?) AS snapshot_seq,
+      (SELECT MAX(seq) FROM messages WHERE topic_root_id=? AND sender_id=?) AS my_last_reply_seq
+      FROM principals sender WHERE sender.id=?`,
+      root.id,
+      root.id,
+      root.id,
+      root.id,
+      viewer,
+      root.sender_id,
+    ) ?? fail(404, 'not_found', 'Topic not found.')
+  );
+}
 
 const catchUpCursor = 'after must be a nonnegative safe integer.';
 const catchUp = operation({
@@ -142,27 +167,7 @@ const catchUp = operation({
   run({ env, p }, { params, query }) {
     const root = rootAccess(env, params.id, p),
       start = Number(query.after);
-    const context =
-      one(
-        env.DB,
-        shape({
-          sender_name: text,
-          snapshot_seq: num,
-          my_last_reply_seq: maybe(num),
-          closed_at: maybe(text),
-        }),
-        `SELECT sender.name AS sender_name,
-      (SELECT closed_at FROM closed_topics WHERE topic_root_id=?) AS closed_at,
-      (SELECT MAX(seq) FROM messages WHERE id=? OR topic_root_id=?) AS snapshot_seq,
-      (SELECT MAX(seq) FROM messages WHERE topic_root_id=? AND sender_id=?) AS my_last_reply_seq
-      FROM principals sender WHERE sender.id=?`,
-        root.id,
-        root.id,
-        root.id,
-        root.id,
-        p.id,
-        root.sender_id,
-      ) ?? fail(404, 'not_found', 'Topic not found.');
+    const context = catchUpContext(env, root, p.id);
     const rows = many(
       env.DB,
       both(isMessageRow, shape({ sender_name: text })),
@@ -234,19 +239,8 @@ const readTopic = operation({
     agentReads,
   responses: TopicBranch,
   run({ env, p }, { params, query }) {
-    const root = rootAccess(env, params.id, p),
-      start = Number(query.after),
-      descending = query.order === 'desc';
-    const rows = many(
-      env.DB,
-      isMessageRow,
-      `SELECT * FROM messages WHERE topic_root_id=?
-      AND ${descending ? '(?=0 OR seq<?)' : 'seq>?'} ORDER BY seq ${descending ? 'DESC' : 'ASC'} LIMIT ?`,
-      root.id,
-      start,
-      ...(descending ? [start] : []),
-      query.limit + 1,
-    );
+    const root = rootAccess(env, params.id, p);
+    const page = messageHistory(env.DB, { topic: root.id }, query);
     const followers = query.compact
       ? undefined
       : many(
@@ -268,12 +262,12 @@ const readTopic = operation({
     const result = {
       root: withMessageMetadata(env, p, [decodeMessage(root)])[0],
       thread_id: root.thread_id,
-      ...withPageMetadata(env, p, messagePage(rows, start, query.limit)),
+      ...withPageMetadata(env, p, page),
       followers,
       following: follows(env, root.id, p.id),
       last_seq: latest?.seq ?? root.seq,
       read_seq: readState(env, root.id, p.id),
-      peer_reads: peerReads(env, p.id, root.thread_id, root.id),
+      peer_reads: peerReads(env, p.id, { thread: root.thread_id, topicRoot: root.id }),
       ...(latest?.closed_at == null ? {} : { closed_at: latest.closed_at }),
       ...ownerQuestionField(env, root.id),
     };

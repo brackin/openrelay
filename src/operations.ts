@@ -32,6 +32,11 @@ export type SignedIn = Context & {
   enrolledForRead?: true;
 };
 
+// Authentication and token scope checks belong to the HTTP and MCP entry points.
+export function signedIn(c: Context, identity: Identity): SignedIn {
+  return { ...c, identity, p: identity.principal, channels: new Set() };
+}
+
 /** Enroll once for the parallel reads of one MCP context call. Never mutate the
  * caller, which may also serve other requests in a legacy JSON-RPC batch. */
 export function contextReader(caller: SignedIn): SignedIn {

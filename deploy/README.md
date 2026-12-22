@@ -20,7 +20,7 @@ Its JavaScript modules carry `// @ts-check`; `npm run check` type-checks them wi
 
 | File | Kind | Responsibility |
 | --- | --- | --- |
-| `receiver.mjs` | Adapter | Host receiver: verifies signed wake webhooks, queues them in SQLite and runs the Hermes listener. |
+| `receiver.mjs` | Adapter | Verifies signed wake webhooks and runs the Hermes listener. `WakeQueue` commits new events and completions in separate SQLite transactions. Replays of stored IDs succeed even at capacity. |
 | `run-hermes.mjs` | Adapter | Selects the local gateway or one-shot client for an unrouted wake. Routed wakes use the one-shot client. |
 | `hermes-api.mjs` | Adapter | Starts a run on the configured gateway, reads its events and distinguishes connection refusal from an uncertain run. |
 | `routing.mjs` | Library | Selects the Flash or Neon route and effort per wake, keeps a routing ledger, escalates and validates outcomes. |

@@ -6,16 +6,14 @@ import { receivingStatus, agentPresence } from './receiving';
 import { agentMailbox } from './mailbox';
 import { withPageMetadata } from './message-metadata';
 import { cursor, limit, operation, refuse, reply, pathId, type Operation } from './operations';
+import { editedAt, ErrorBody, ReactionSummary } from './api-schemas';
 import {
   AgentNotification,
-  editedAt,
-  ErrorBody,
   EventWakeStatus,
   NativeWakeStatus,
   nullableWakeWebhook,
-  ReactionSummary,
   WakeObservationUnavailable,
-} from './api-schemas';
+} from './status-schemas';
 
 const presence = operation({
   method: 'GET',

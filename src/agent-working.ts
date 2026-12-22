@@ -12,7 +12,8 @@ import {
   reply,
   type Operation,
 } from './operations';
-import { BrowserWorkingThread, date } from './api-schemas';
+import { date } from './api-schemas';
+import { BrowserWorkingThread } from './status-schemas';
 import { fail } from './security';
 
 /** How long a pickup, or a status said since, shows its agent as working when no post follows. */

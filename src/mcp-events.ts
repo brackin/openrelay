@@ -5,7 +5,7 @@ import { fail, secureOrLocal } from './security';
 import { record } from './db';
 import { operation, refuse, reply, type Operation, type SignedIn } from './operations';
 import { agentPath, wakeAgent } from './native-wake';
-import { EventWakeStatus } from './api-schemas';
+import { EventWakeStatus } from './status-schemas';
 
 export interface McpEventContext {
   principalId: string;

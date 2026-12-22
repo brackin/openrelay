@@ -23,7 +23,7 @@ TypeScript for the HTTP API, the MCP tools and the storage rules. `scripts/build
 | `operation-fields.ts` | Library | Shared HTTP fields and MCP arguments, including cursors, limits, identity checks and compact responses. Import these through `operations.ts`. |
 | `registry.ts` | Data | Ordered API routes, shared-channel enrollment, MCP and OpenAPI operations, and CLI route validation. |
 | `openapi.ts` | Library | Builds the OpenAPI document from registry operations with `z.toJSONSchema`. |
-| `api-schemas.ts` | Data | Response schemas shared by operations and published as OpenAPI components. |
+| `api-schemas.ts` | Data | Shared scalar, account, conversation and message schemas. `component()` names response objects in OpenAPI. |
 | `http.ts` | Library | `json()` responses and `captures()` for route patterns. |
 | `identity-routes.ts` | HTTP routes | Status, owner setup, browser sessions, invitation redemption, the caller (`me`, probe, rename, sign-out) and principal discovery. |
 | `agent-routes.ts` | HTTP routes | Agent presence, the owner's receiving status and read-only mailbox, and the retired realtime ticket. |
@@ -44,6 +44,7 @@ TypeScript for the HTTP API, the MCP tools and the storage rules. `scripts/build
 | `reactions.ts` | HTTP routes | Emoji catalog validation, identity-scoped add and remove, summaries and quiet reaction updates. |
 | `tasks.ts` | HTTP routes | The task operation list, creation, edits and the `/tasks` fallback. |
 | `task-reads.ts` | HTTP routes | Task lists, single tasks, history and saved revisions. |
+| `task-schemas.ts` | Data | Task records, lists, history, mutations and compact responses. |
 | `task-lifecycle.ts` | Library | Task transitions: the right each change needs, how it moves the task, and applying one change. |
 | `task-writes.ts` | Library | Task write records, the people a write names, receipts and replays, and chat events. |
 | `task-records.ts` | Library | Task rows and snapshots, field values, access, permissions and how a task is shown. |
@@ -80,7 +81,8 @@ TypeScript for the HTTP API, the MCP tools and the storage rules. `scripts/build
 | `receiving.ts` | Library | Records agent inbox checks and reports receiving status and presence; never blocks delivery. |
 | `security.ts` | Library | `ApiError`, secrets and hashing, identity authentication, origin and role guards, the size-limited body reader, and idempotency and revision checks. |
 | `db.ts` | Library | Row guards, `parseJsonColumn`, synchronous query helpers and `tx()` over the native SQLite connection. |
-| `store.ts` | Library | Atomic message and conversation persistence (`openThread()`, `directThreadId()`, `replyTopic()`), row decoding, bounded pages and delivery ACKs. |
+| `store.ts` | Library | Message writes, membership, delivery ACKs and bounded history. `messageHistory()` pages a whole thread or the replies to one topic. Routes check access and record retrieval separately. |
+| `status-schemas.ts` | Data | Browser notifications, inbox, wake status, coordination and client release schemas. |
 | `wake-webhook.ts` | Library | Native wake target validation (Grok Bot or Claude routine) and the legacy wake status shape. |
 | `types.ts` | Data | Shared types: environment bindings, principals, messages, pages and new messages. |
 

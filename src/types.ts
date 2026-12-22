@@ -53,6 +53,7 @@ export interface Message {
   /** When the sender last edited the content; absent while it reads as sent. */
   edited_at?: string;
 }
+export type NewThread = { title: string; members: string[]; kind: 'group' | 'direct' };
 export type MessageOrder = 'asc' | 'desc';
 /** A message to write; an optional field may be left out or undefined. */
 export type NewMessage = MessageBody & {
@@ -67,7 +68,7 @@ export type NewMessage = MessageBody & {
   topic_root_id?: string | undefined;
   topic_followers?: string[] | undefined;
   recipients: string[];
-  new_thread?: { title: string; members: string[]; kind: 'group' | 'direct' } | undefined;
+  new_thread?: NewThread | undefined;
 };
 export interface Page<T> {
   items: T[];

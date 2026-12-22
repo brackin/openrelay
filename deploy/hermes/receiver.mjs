@@ -59,33 +59,32 @@ export class WakeQueue {
       CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY CHECK(id=1),attempts INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0,subscription_id TEXT,refresh_at INTEGER NOT NULL DEFAULT 0);
       INSERT OR IGNORE INTO state(id) VALUES(1);`);
   }
-  /** @param {string} id @param {number} now */
-  enqueue(id, now) {
+  /** @template T @param {() => T} change */
+  transaction(change) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      // Preserve unprocessed work; bound completed replay history to a day.
-      this.db
-        .prepare('DELETE FROM events WHERE completed_at IS NOT NULL AND received_at<?')
-        .run(now - 86400000);
-      if (this.db.prepare('SELECT 1 FROM events WHERE id=?').get(id)) {
-        this.db.exec('COMMIT');
-        return false;
-      }
-      if (
-        /** @type {{ n: number }} */ (this.db.prepare('SELECT COUNT(*) AS n FROM events').get())
-          .n >= 10000
-      )
-        throw safeError('queue_full');
-      const inserted =
-        this.db.prepare('INSERT OR IGNORE INTO events(id,received_at) VALUES(?,?)').run(id, now)
-          .changes > 0;
-      if (inserted) this.db.prepare('UPDATE state SET next_at=MIN(next_at,?) WHERE id=1').run(now);
+      const result = change();
       this.db.exec('COMMIT');
-      return inserted;
+      return result;
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
     }
+  }
+  /** @param {string} id @param {number} now */
+  enqueue(id, now) {
+    return this.transaction(() => {
+      // Check duplicates before capacity so a full queue can still accept a replay.
+      this.db
+        .prepare('DELETE FROM events WHERE completed_at IS NOT NULL AND received_at<?')
+        .run(now - 86400000);
+      if (this.db.prepare('SELECT 1 FROM events WHERE id=?').get(id)) return false;
+      const count = this.db.prepare('SELECT COUNT(*) AS n FROM events').get();
+      if (Number(count?.n) >= 10000) throw safeError('queue_full');
+      this.db.prepare('INSERT INTO events(id,received_at) VALUES(?,?)').run(id, now);
+      this.db.prepare('UPDATE state SET next_at=MIN(next_at,?) WHERE id=1').run(now);
+      return true;
+    });
   }
   /** The newest unprocessed event's sequence, or null when none is waiting. @returns {number | null} */
   pending() {
@@ -99,17 +98,12 @@ export class WakeQueue {
   }
   /** @param {number} through @param {number} now */
   complete(through, now) {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
+    this.transaction(() => {
       this.db
         .prepare('UPDATE events SET completed_at=? WHERE seq<=? AND completed_at IS NULL')
         .run(now, through);
-      this.db.prepare('UPDATE state SET attempts=0,next_at=0 WHERE id=1').run();
-      this.db.exec('COMMIT');
-    } catch (error) {
-      this.db.exec('ROLLBACK');
-      throw error;
-    }
+      this.db.exec('UPDATE state SET attempts=0,next_at=0 WHERE id=1');
+    });
   }
   /** @param {number} now */
   fail(now) {

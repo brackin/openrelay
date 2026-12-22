@@ -12,7 +12,8 @@ import {
   type Operation,
   type Refusal,
 } from './operations';
-import { BrowserNotification, id, sequence } from './api-schemas';
+import { id } from './api-schemas';
+import { BrowserNotification, sequence } from './status-schemas';
 
 const addressed = `d.recipient_id=? AND d.wake_requested=1 AND m.sender_id<>?`;
 const changed = 'Your signed-in identity changed. Reopen notifications.';

@@ -12,7 +12,7 @@ import {
   reply,
   wideCursor,
 } from './operations';
-import { Task as TaskSchema, TaskCompact, TaskHistoryEntry, TaskPage } from './api-schemas';
+import { Task as TaskSchema, TaskCompact, TaskHistoryEntry, TaskPage } from './task-schemas';
 import { both, many, num, one, shape, text } from './db';
 import { access, columns, isTask, present, project, snapshot, statuses } from './task-records';
 import { admitTask, taskCompact, taskPath, toolTaskCompact, toolTaskPage } from './task-requests';

@@ -33,14 +33,8 @@ import {
   type Operation,
 } from './operations';
 import { both, many, maybe, one, parseJsonColumn, shape, text as column } from './db';
-import {
-  InboxPage,
-  Message,
-  MessagePage,
-  MessageReceipts,
-  OverviewMessage,
-  Receipt,
-} from './api-schemas';
+import { Message, MessagePage, MessageReceipts, OverviewMessage, Receipt } from './api-schemas';
+import { InboxPage } from './status-schemas';
 
 /** Agents that keep no reaction cursor would see the same recent reactions on every read, so
  * MCP shows 5 of them, not the API's 20, unless the call pages from a cursor or sets a limit. */
@@ -132,18 +126,7 @@ export const readInbox = operation({
     ' Restart at after=0 each sweep unless pending work is durably tracked in the client.',
   responses: InboxPage,
   run({ env, p }, { query }) {
-    const inbox = withPageMetadata(
-      env,
-      p,
-      listInbox(
-        env.DB,
-        p.id,
-        Number(query.after),
-        query.limit,
-        query.include_acked,
-        query.attention_only,
-      ),
-    );
+    const inbox = withPageMetadata(env, p, listInbox(env.DB, p.id, query));
     const reaction_updates = reactionUpdates(env, p, {
       after: query.reaction_after ?? null,
       limit: query.reaction_limit,
