@@ -1,0 +1,1110 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { nativeBrowserFixture, waitForAppIdle } from '../helpers/native-browser.mjs';
+
+async function fixture(t) {
+  const f = await nativeBrowserFixture(t);
+  await f.start();
+  return f;
+}
+async function capture(page, name) {
+  if (!process.env.OPENRELAY_CAPTURE_DIR) return;
+  await mkdir(process.env.OPENRELAY_CAPTURE_DIR, { recursive: true });
+  await page.mouse.move(1, 1);
+  await page.screenshot({
+    animations: 'disabled',
+    path: join(process.env.OPENRELAY_CAPTURE_DIR, name + '.png'),
+  });
+}
+// The heading of the group a task's row is listed under.
+const groupOf = (page, id) =>
+  page
+    .locator('.task-group')
+    .filter({ has: page.locator(`[data-task-row="${id}"]`) })
+    .locator('h2 > span')
+    .first()
+    .innerText();
+async function tasks(page) {
+  await page.locator('#tasks-link').click();
+  await page.locator('#tasks-panel').waitFor({ state: 'visible' });
+  await waitForAppIdle(page);
+}
+async function mutation(f, id, action, fields = {}, key = f.owner.access_key) {
+  const task = (await f.api('/tasks/' + id, key)).task;
+  const response = await fetch(f.base + '/api/v1/tasks/' + id + (action ? '/' + action : ''), {
+    method: action ? 'POST' : 'PATCH',
+    headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...fields,
+      expected_revision: task.revision,
+      idempotency_key: crypto.randomUUID(),
+    }),
+  });
+  assert.equal(response.status, 200, await response.clone().text());
+  return response.json();
+}
+async function create(page, { title = 'Prepare a short research brief', owner } = {}) {
+  await page.getByRole('button', { name: 'New task', exact: true }).click();
+  await page.locator('#task-title-input').fill(title);
+  await page.locator('#task-description-input').fill('One current answer, with sources.');
+  if (owner) await page.locator('#task-owner-input').selectOption(owner);
+  await page
+    .locator('.task-dialog')
+    .getByRole('button', { name: 'Create task', exact: true })
+    .click();
+  await page.locator('.task-detail h2').filter({ hasText: title }).waitFor();
+  await waitForAppIdle(page);
+  return new URLSearchParams(new URL(page.url()).hash.slice(1)).get('task');
+}
+
+test(
+  'Any agent is the default, survives quiet draft recovery and moves to In progress once one agent claims it',
+  { timeout: 70000 },
+  async (t) => {
+    const f = await fixture(t),
+      { page } = f;
+    await tasks(page);
+    const add = page.getByRole('button', { name: 'New task', exact: true });
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      const face = await add.evaluate(async (button, narrow) => {
+        // A resize can still be fading the previous background.
+        await Promise.all(button.getAnimations().map((animation) => animation.finished));
+        const target = button.getBoundingClientRect(),
+          paint = getComputedStyle(narrow ? button.querySelector('svg') : button);
+        return {
+          fill: paint.backgroundColor,
+          image: paint.backgroundImage,
+          hit: Math.min(target.width, target.height),
+        };
+      }, width < 720);
+      assert.equal(face.fill, 'rgb(36, 91, 214)');
+      assert.equal(face.image, 'none');
+      if (width < 720) assert.ok(face.hit >= 44);
+    }
+    await add.click();
+    assert.equal(await page.locator('#task-owner-input').inputValue(), 'any_agent');
+    assert.equal(
+      await page.locator('#task-owner-input option[value=""]').count(),
+      0,
+      'creation does not offer the old unassigned choice',
+    );
+    await page.locator('#task-title-input').fill('Find the best train');
+    assert.equal(
+      await page.locator('#task-assignment-hint').innerText(),
+      'Any workspace agent can claim it.',
+    );
+    await capture(page, 'tasks-any-agent');
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      assert.equal(
+        await page.locator('.task-dialog').evaluate((node) => node.scrollWidth > node.clientWidth),
+        false,
+        'form fits at ' + width,
+      );
+      const submit = await page.locator('.task-dialog [data-task-submit]').boundingBox();
+      assert.ok(submit.y + submit.height <= 844, 'create action stays visible at ' + width);
+      await capture(page, 'tasks-new-' + width);
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.keyboard.press('Escape');
+    await tasks(page);
+    assert.equal(
+      await page.getByRole('button', { name: 'Continue your task draft', exact: true }).count(),
+      0,
+    );
+    await page.getByRole('button', { name: 'New task', exact: true }).click();
+    assert.equal(
+      await page.locator('#task-title-input').inputValue(),
+      'Find the best train',
+      'draft recovers without a banner',
+    );
+    assert.equal(await page.locator('#task-owner-input').inputValue(), 'any_agent');
+    await page
+      .locator('.task-dialog')
+      .getByRole('button', { name: 'Create task', exact: true })
+      .click();
+    await page
+      .locator('.task-detail h2')
+      .getByText('Find the best train', { exact: true })
+      .waitFor();
+    const id = new URLSearchParams(new URL(page.url()).hash.slice(1)).get('task');
+    const created = (await f.api('/tasks/' + id, f.owner.access_key)).task;
+    assert.equal(created.available_to_agents, true);
+    assert.equal(created.requested_to, null);
+    assert.equal(created.thread_id, null);
+    assert.equal(
+      await page.getByRole('button', { name: 'Claim task', exact: true }).count(),
+      0,
+      'owner does not claim agent work',
+    );
+    await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+    await page.locator('#task-description-input').fill('Compare two routes with sources.');
+    await page
+      .locator('.task-dialog')
+      .getByRole('button', { name: 'Save changes', exact: true })
+      .click();
+    await page
+      .locator('.task-description')
+      .getByText('Compare two routes with sources.', { exact: true })
+      .waitFor();
+    assert.equal(
+      (await f.api('/tasks/' + id, f.owner.access_key)).task.available_to_agents,
+      true,
+      'unrelated edits retain explicit sharing',
+    );
+
+    // Work any agent may claim waits in Open, not started, with a dashed ring.
+    await page.locator(`[data-task-row="${id}"]`).waitFor();
+    assert.equal(await groupOf(page, id), 'Not started');
+    assert.match(await page.locator(`[data-task-row="${id}"]`).innerText(), /Any agent/);
+    assert.equal(
+      await page.locator(`[data-task-row="${id}"] .task-status-mark`).getAttribute('aria-label'),
+      'Available for pickup',
+    );
+    assert.equal(await page.locator('.tasks-tab').count(), 2, 'Open and Done are the only tabs');
+    await page.setViewportSize({ width: 320, height: 844 });
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
+      false,
+      'the heading and rows fit a narrow screen',
+    );
+    await capture(page, 'tasks-available-mobile');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.locator(`[data-task-row="${id}"]`).click();
+    const offerTo = async (agent) =>
+      (await f.api('/inbox?attention_only=1', agent.token.token)).items.find(
+        (message) => message.content?.task_id === id,
+      );
+    const grokOffer = await offerTo(f.grok),
+      museOffer = await offerTo(f.muse);
+    assert.ok(grokOffer && museOffer, 'each agent has a private offer waiting');
+    await mutation(f, id, 'accept', {}, f.muse.token.token);
+    // Whoever has the task open sees the pickup happen, without reloading.
+    await page.locator('.task-detail .task-state-label.is-claimed-now').waitFor();
+    await page
+      .locator('.task-detail .task-facts dd.is-claimed-now')
+      .getByText('just picked this up', { exact: true })
+      .waitFor();
+    await page.locator('.task-detail .task-facts').getByText('Muse', { exact: true }).waitFor();
+    assert.equal(
+      await offerTo(f.grok),
+      undefined,
+      'the claim withdraws the offer from the agents who did not get it',
+    );
+    assert.ok(await offerTo(f.muse), 'the winner still handles their own delivery');
+    await page.waitForFunction(
+      (task) =>
+        document
+          .querySelector(`[data-task-row="${task}"]`)
+          ?.closest('.task-group')
+          ?.querySelector('h2 > span')?.textContent === 'In progress',
+      id,
+    );
+    assert.equal(
+      (await f.api('/tasks/' + id, f.owner.access_key)).task.accepted_by,
+      f.muse.principal.id,
+    );
+    // In the conversation with an agent who did not get it, the offer is one quiet line.
+    await page.evaluate((thread) => (location.hash = 'thread=' + thread), grokOffer.thread_id);
+    const taken = page.locator(`.task-card.is-taken[data-task-id="${id}"]`);
+    await taken.waitFor();
+    assert.equal(await taken.locator('.task-card-kicker').innerText(), 'Picked up by Muse');
+    assert.equal(await taken.locator('.task-card-meta').count(), 0);
+    await capture(page, 'tasks-offer-taken');
+    await page.evaluate((thread) => (location.hash = 'thread=' + thread), museOffer.thread_id);
+    const kept = page.locator(`.task-card[data-task-id="${id}"]`);
+    await kept.locator('.task-card-kicker').getByText('Accepted', { exact: true }).waitFor();
+    assert.equal(await kept.evaluate((card) => card.classList.contains('is-taken')), false);
+  },
+);
+
+test(
+  'editing legacy unassigned and inactive assignments keeps their access and omits unchanged assignment fields',
+  { timeout: 70000 },
+  async (t) => {
+    const f = await fixture(t),
+      { page } = f;
+    const privateTask = (await f.api('/tasks', f.owner.access_key, { title: 'Private next step' }))
+      .task;
+    const inactiveTask = (
+      await f.api('/tasks', f.owner.access_key, {
+        title: 'Previously assigned work',
+        requested_to: f.codex.principal.id,
+      })
+    ).task;
+    const disabled = await fetch(f.base + '/api/v1/principals/' + f.codex.principal.id, {
+      method: 'PATCH',
+      headers: {
+        Authorization: 'Bearer ' + f.owner.access_key,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ active: false }),
+    });
+    assert.equal(disabled.status, 200);
+    await page.reload();
+    await waitForAppIdle(page);
+    await tasks(page);
+    await page.getByRole('button', { name: 'New task', exact: true }).click();
+    assert.equal(
+      await page.locator(`#task-owner-input option[value="${f.codex.principal.id}"]`).count(),
+      0,
+      'numeric inactive principals are excluded from new assignments',
+    );
+    assert.equal(
+      await page.locator(`#task-owner-input option[value="${f.owner.principal.id}"]`).count(),
+      1,
+      'the human can still be assigned by name',
+    );
+    await page.keyboard.press('Escape');
+    for (const existing of [privateTask, inactiveTask]) {
+      await page.locator(`[data-task-row="${existing.id}"]`).click();
+      await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+      const selected = page.locator('#task-owner-input');
+      assert.equal(await selected.inputValue(), existing.requested_to || '');
+      assert.equal(
+        await selected.locator('option:checked').isDisabled(),
+        true,
+        'historical assignment is preserved without becoming a new choice',
+      );
+      await page
+        .locator('#task-description-input')
+        .fill('Keep the current assignment and visibility.');
+      const request = page.waitForRequest(
+        (request) =>
+          request.method() === 'PATCH' &&
+          new URL(request.url()).pathname === '/api/v1/tasks/' + existing.id,
+      );
+      await page
+        .locator('.task-dialog')
+        .getByRole('button', { name: 'Save changes', exact: true })
+        .click();
+      const payload = (await request).postDataJSON();
+      assert.equal('requested_to' in payload, false);
+      assert.equal('available_to_agents' in payload, false);
+      await page.locator('.task-dialog').waitFor({ state: 'hidden' });
+      const saved = (await f.api('/tasks/' + existing.id, f.owner.access_key)).task;
+      assert.equal(saved.requested_to, existing.requested_to);
+      assert.equal(saved.available_to_agents, false);
+      assert.equal(saved.thread_id, null);
+    }
+    const inaccessible = await fetch(f.base + '/api/v1/tasks/' + privateTask.id, {
+      headers: { Authorization: 'Bearer ' + f.muse.token.token },
+    });
+    assert.equal(inaccessible.status, 404, 'editing a private task never shares it with agents');
+  },
+);
+
+test('an unfinished edit does not hide the next task drafted from chat', async (t) => {
+  const f = await fixture(t);
+  const { page } = f;
+  await tasks(page);
+  const id = await create(page);
+  const title = page.locator('#task-title-input');
+  await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+  await title.fill('Keep my edit');
+  await page.keyboard.press('Escape');
+  await page.locator('#team-link').click();
+  const message = await f.send(f.owner.access_key, 'Another request', {
+    thread_id: f.team.id,
+    notify: 'all',
+  });
+  const row = page.locator(`[data-message="${message.id}"]`).first();
+  await row.hover();
+  await row.getByRole('button', { name: 'Create task from message' }).click();
+  await title.fill('Follow up in Team');
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await tasks(page);
+  await page.getByRole('button', { name: 'New task', exact: true }).click();
+  assert.equal(await title.inputValue(), 'Follow up in Team');
+  await page.getByRole('button', { name: 'Create task', exact: true }).click();
+  await page.locator('.task-detail h2').filter({ hasText: 'Follow up in Team' }).waitFor();
+  const created = new URLSearchParams(new URL(page.url()).hash.slice(1)).get('task');
+  assert.equal(
+    (await f.api('/tasks/' + created, f.owner.access_key)).task.source_message_id,
+    message.id,
+  );
+  await page.locator(`[data-task-row="${id}"]`).click();
+  await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+  assert.equal(await title.inputValue(), 'Keep my edit');
+});
+
+test(
+  'chat pickup cards show the available state and assignment changes keep conversation scope',
+  { timeout: 70000 },
+  async (t) => {
+    const f = await fixture(t),
+      { page } = f;
+    const source = await f.send(f.owner.access_key, 'Someone compare the hotels', {
+      thread_id: f.team.id,
+      notify: 'all',
+    });
+    await page.locator(`[data-message="${source.id}"]`).first().waitFor();
+    await page.locator(`[data-message="${source.id}"]`).first().hover();
+    await page
+      .locator(`[data-message="${source.id}"]`)
+      .first()
+      .getByRole('button', { name: 'Create task from message' })
+      .click();
+    await page.locator('#task-title-input').fill('Compare hotels');
+    assert.equal(
+      await page.locator('#task-assignment-hint').innerText(),
+      'This conversation’s agents can claim it.',
+    );
+    await page.keyboard.press('Escape');
+    await tasks(page);
+    assert.equal(
+      await page.getByRole('button', { name: 'Continue your task draft', exact: true }).count(),
+      0,
+    );
+    await page.getByRole('button', { name: 'New task', exact: true }).click();
+    assert.equal(
+      await page.locator('#task-title-input').inputValue(),
+      'Compare hotels',
+      'New task quietly recovers a draft from chat',
+    );
+    assert.equal(await page.locator('#task-owner-input').inputValue(), 'any_agent');
+    assert.equal(
+      await page.locator('#task-assignment-hint').innerText(),
+      'This conversation’s agents can claim it.',
+      'draft retains its conversation visibility',
+    );
+    await page
+      .locator('.task-dialog')
+      .getByRole('button', { name: 'Create task', exact: true })
+      .click();
+    await page.locator('.task-detail h2').getByText('Compare hotels', { exact: true }).waitFor();
+    const id = new URLSearchParams(new URL(page.url()).hash.slice(1)).get('task');
+    assert.equal(
+      (await f.api('/tasks/' + id, f.owner.access_key)).task.source_message_id,
+      source.id,
+      'recovered draft keeps its source message',
+    );
+    await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+    await page.getByLabel('Assign to', { exact: true }).selectOption(f.grok.principal.id);
+    await page
+      .locator('.task-dialog')
+      .getByRole('button', { name: 'Save changes', exact: true })
+      .click();
+    await page.locator('.task-dialog').waitFor({ state: 'hidden' });
+    const assigned = (await f.api('/tasks/' + id, f.owner.access_key)).task;
+    assert.equal(assigned.available_to_agents, false);
+    assert.equal(assigned.requested_to, f.grok.principal.id);
+    assert.equal(assigned.thread_id, f.team.id);
+    await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+    await page.getByLabel('Assign to', { exact: true }).selectOption({ label: 'Any agent' });
+    await page
+      .locator('.task-dialog')
+      .getByRole('button', { name: 'Save changes', exact: true })
+      .click();
+    await page.locator('.task-dialog').waitFor({ state: 'hidden' });
+    const available = (await f.api('/tasks/' + id, f.owner.access_key)).task;
+    assert.equal(available.available_to_agents, true);
+    assert.equal(available.requested_to, null);
+    assert.equal(available.thread_id, f.team.id);
+    const messages = (await f.api('/topics/' + source.id + '?limit=100', f.owner.access_key)).items
+      .filter((message) => message.content?.task_id === id)
+      .sort((a, b) => a.seq - b.seq);
+    assert.deepEqual(
+      messages.map((message) => message.content.event),
+      ['available', 'assigned', 'available'],
+      'each assignment transition creates one legitimate attention card',
+    );
+    assert.equal(new Set(messages.map((message) => message.id)).size, 3);
+    assert.ok(messages.every((message) => message.topic_root_id === source.id));
+    await page.getByRole('button', { name: 'Original discussion', exact: true }).click();
+    const cards = messages.map((message) =>
+      page.locator(`#topic-panel [data-message="${message.id}"] .task-card[data-task-id="${id}"]`),
+    );
+    for (const card of cards) {
+      await card
+        .locator('.task-card-kicker')
+        .getByText('Available for pickup', { exact: true })
+        .waitFor();
+      assert.equal(await card.locator('.task-card-meta').innerText(), 'Any agent');
+    }
+    assert.equal(
+      await page.locator(`#topic-panel .task-card[data-task-id="${id}"]`).count(),
+      messages.length,
+      'one live card per event, without duplicate rendering',
+    );
+    await mutation(f, id, 'accept', {}, f.muse.token.token);
+    await page
+      .locator(`#topic-panel .task-card.is-claimed-now[data-task-id="${id}"]`)
+      .first()
+      .waitFor();
+    for (const card of cards) {
+      await card.locator('.task-card-kicker').getByText('Accepted', { exact: true }).waitFor();
+      assert.equal(await card.locator('.task-card-meta').innerText(), 'Muse');
+    }
+  },
+);
+
+test(
+  'Tasks owns durable requests, keeps a deadline an agent set, preserves drafts, and requires a result for completion',
+  { timeout: 70000 },
+  async (t) => {
+    const f = await fixture(t),
+      { page } = f;
+    await page.locator('#main-message').fill('A chat draft stays here');
+    await tasks(page);
+    assert.equal(await page.locator('#tasks-link').getAttribute('aria-current'), 'page');
+    assert.equal(await page.locator('#team-link').getAttribute('aria-current'), 'false');
+    assert.equal(await page.locator('.task-row').count(), 0, 'no mock records are published');
+    const id = await create(page, { owner: f.owner.principal.id });
+    await capture(page, 'tasks-desktop');
+    const task = (await f.api('/tasks/' + id, f.owner.access_key)).task;
+    assert.equal(task.status, 'open');
+    assert.equal(task.accepted_by, null);
+    assert.equal(task.due_at, null, 'the page sets no deadline');
+    // A deadline an agent set shows in the pane and survives an edit from the page.
+    await mutation(f, id, '', {
+      due_at: '2027-06-16T21:30:00Z',
+      due_timezone: 'America/Los_Angeles',
+    });
+    await page.locator('.task-facts').getByText('Due', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+    assert.equal(await page.locator('#task-due-input').count(), 0, 'the form asks for no deadline');
+    await page.locator('#task-description-input').fill('Three checked sources.');
+    await page
+      .locator('.task-dialog')
+      .getByRole('button', { name: 'Save changes', exact: true })
+      .click();
+    await page.locator('.task-dialog').waitFor({ state: 'hidden' });
+    const edited = (await f.api('/tasks/' + id, f.owner.access_key)).task;
+    assert.equal(edited.description, 'Three checked sources.');
+    assert.equal(new Date(edited.due_at).toISOString(), '2027-06-16T21:30:00.000Z');
+    assert.equal(edited.due_timezone, 'America/Los_Angeles');
+    assert.equal(task.source_message_id, null, 'creation from Tasks invents no chat source');
+    await page.getByRole('button', { name: 'Accept task', exact: true }).click();
+    await page
+      .locator('.task-dialog')
+      .getByRole('button', { name: 'Accept task', exact: true })
+      .click();
+    await page.getByRole('button', { name: 'Complete with result', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Complete with result', exact: true }).click();
+    await page
+      .locator('.task-dialog')
+      .getByRole('button', { name: 'Complete with result', exact: true })
+      .click();
+    assert.equal((await f.api('/tasks/' + id, f.owner.access_key)).task.status, 'accepted');
+    await page.locator('#task-action-text').fill('The brief is ready with three checked sources.');
+    // Command-Enter completes from the result field, as the footer says.
+    assert.match(await page.locator('.task-dialog .task-submit-hint').innerText(), /to complete$/);
+    await page.locator('#task-action-text').press('Meta+Enter');
+    await page
+      .locator('.task-outcome')
+      .getByText('The brief is ready with three checked sources.', { exact: true })
+      .waitFor();
+    assert.equal((await f.api('/tasks/' + id, f.owner.access_key)).task.status, 'done');
+    await page.locator('#team-link').click();
+    await waitForAppIdle(page);
+    assert.equal(await page.locator('#main-message').inputValue(), 'A chat draft stays here');
+    await page.reload();
+    await tasks(page);
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await page.locator(`[data-task-row="${id}"]`).waitFor();
+  },
+);
+
+test(
+  'chat cards share the task and reflect agent results without a reload',
+  { timeout: 70000 },
+  async (t) => {
+    const f = await fixture(t),
+      { page } = f;
+    const source = await f.send(f.owner.access_key, 'Please check the trip timing', {
+      thread_id: f.team.id,
+      notify: 'all',
+    });
+    await page.locator(`[data-message="${source.id}"]`).first().waitFor();
+    await page.locator(`[data-message="${source.id}"]`).first().hover();
+    await page
+      .locator(`[data-message="${source.id}"]`)
+      .first()
+      .getByRole('button', { name: 'Create task from message' })
+      .click();
+    await page.locator('#task-title-input').fill('Check Paris timing');
+    await page.locator('#task-owner-input').selectOption(f.muse.principal.id);
+    assert.equal(await page.getByText('Context & visibility', { exact: true }).count(), 0);
+    await page
+      .locator('.task-dialog')
+      .getByRole('button', { name: 'Create task', exact: true })
+      .click();
+    await page.locator('.task-detail h2').filter({ hasText: 'Check Paris timing' }).waitFor();
+    const id = new URLSearchParams(new URL(page.url()).hash.slice(1)).get('task');
+    await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+    await page
+      .locator('#task-description-input')
+      .fill('Keep the original discussion when editing.');
+    await page.locator('#task-description-input').press('Meta+Enter');
+    await page.locator('.task-dialog').waitFor({ state: 'hidden' });
+    const edited = (await f.api('/tasks/' + id, f.owner.access_key)).task;
+    assert.equal(edited.description, 'Keep the original discussion when editing.');
+    assert.equal(edited.source_message_id, source.id);
+    await mutation(f, id, 'accept', {}, f.muse.token.token);
+    await page
+      .locator('.task-detail .task-facts')
+      .getByText('Muse', { exact: true })
+      .first()
+      .waitFor();
+    await page.getByRole('button', { name: 'Original discussion', exact: true }).click();
+    await page.locator(`#topic-panel .task-card[data-task-id="${id}"]`).first().waitFor();
+    await mutation(
+      f,
+      id,
+      'complete',
+      { result: 'Calendar checked. Leave at 9 AM.' },
+      f.muse.token.token,
+    );
+    await page
+      .locator('#topic-panel .task-card')
+      .filter({ hasText: 'Calendar checked. Leave at 9 AM.' })
+      .first()
+      .waitFor({ timeout: 15000 });
+    await capture(page, 'tasks-chat-card');
+  },
+);
+
+test(
+  'agent-created channel and topic cards arrive and update in place without a reload',
+  { timeout: 70000 },
+  async (t) => {
+    const f = await fixture(t),
+      { page } = f;
+    await page.locator('#main-message').fill('Keep my chat draft');
+    const published = await f.api('/tasks', f.muse.token.token, {
+      title: 'Compare the train options',
+      thread_id: f.team.id,
+      post_to_chat: {},
+      requested_to: f.grok.principal.id,
+      due_at: '2020-06-16T14:30:00-07:00',
+    });
+    const card = page.locator(`#messages [data-message="${published.message.id}"] .task-card`);
+    await card.getByText('Compare the train options', { exact: true }).waitFor();
+    assert.match(await card.locator('.task-card-meta').innerText(), /Requested from Grok Bot.*Due/);
+    assert.equal(await card.getAttribute('aria-label'), 'Open task: Compare the train options');
+    await page.setViewportSize({ width: 320, height: 568 });
+    const person = await card.locator('.task-card-person').boundingBox(),
+      due = await card.locator('.task-card-due.is-overdue').boundingBox();
+    assert.ok(due.y >= person.y + person.height - 1, 'the deadline wraps below the assignee');
+    assert.ok(
+      await card.evaluate((link) =>
+        [link, link.querySelector('.task-card-meta')].every(
+          (el) => el.scrollWidth <= el.clientWidth,
+        ),
+      ),
+      'the full deadline and owner fit on the cover display',
+    );
+    await page.setViewportSize({ width: 1280, height: 900 });
+    assert.equal(published.message.sender_id, f.muse.principal.id);
+    await mutation(f, published.task.id, 'accept', {}, f.grok.token.token);
+    await card.locator('.task-card-kicker').getByText('Accepted', { exact: true }).waitFor();
+    await mutation(
+      f,
+      published.task.id,
+      'complete',
+      { result: 'Two direct trains fit the plan.' },
+      f.grok.token.token,
+    );
+    await card.getByText('Two direct trains fit the plan.', { exact: true }).waitFor();
+    assert.equal(await card.locator('.task-card-kicker').innerText(), 'Done');
+    const resultCard = page
+      .locator('#messages .task-card.is-completion')
+      .getByText('Task result', { exact: true });
+    await resultCard.waitFor();
+    const resultLink = page.getByRole('link', {
+      name: 'Open task result: Compare the train options',
+    });
+    assert.equal(await resultLink.getAttribute('href'), await card.getAttribute('href'));
+    assert.equal(
+      await resultLink.locator('.task-card-result').innerText(),
+      'Two direct trains fit the plan.',
+    );
+    assert.equal(
+      await card
+        .locator('.task-card-result')
+        .evaluate((el) => getComputedStyle(el).webkitLineClamp),
+      '1',
+    );
+    assert.ok(await card.locator('.task-card-head .task-card-when').isVisible());
+    assert.equal(await card.locator('.task-card-person').innerText(), 'Grok Bot');
+    assert.ok(await card.locator('.task-card-due').isVisible());
+    assert.equal(await card.locator('.is-overdue').count(), 0, 'a finished task is no longer late');
+    assert.equal(await page.locator('#main-message').inputValue(), 'Keep my chat draft');
+
+    const source = await f.send(f.owner.access_key, 'Check the hotel too', {
+      thread_id: f.team.id,
+      notify: 'all',
+    });
+    const reply = await f.api('/tasks', f.muse.token.token, {
+      title: 'Check hotel availability',
+      thread_id: f.team.id,
+      source_message_id: source.id,
+      post_to_chat: { reply_to: source.id },
+      requested_to: f.grok.principal.id,
+    });
+    await page.locator(`#messages [data-action="open-topic"][data-id="${source.id}"]`).click();
+    const replyCard = page.locator(
+      `#topic-messages [data-message="${reply.message.id}"] .task-card`,
+    );
+    await replyCard.getByText('Check hotel availability', { exact: true }).waitFor();
+    assert.equal(
+      await page.locator(`#messages .task-card[data-task-id="${reply.task.id}"]`).count(),
+      0,
+    );
+    await mutation(f, reply.task.id, 'accept', {}, f.grok.token.token);
+    await replyCard.locator('.task-card-kicker').getByText('Accepted', { exact: true }).waitFor();
+    await replyCard.click();
+    await page
+      .locator('.task-detail h2')
+      .getByText('Check hotel availability', { exact: true })
+      .waitFor();
+    assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('task'), reply.task.id);
+  },
+);
+
+test(
+  'task writes retry once with the same payload, responsive details and dialogs keep focus',
+  { timeout: 70000 },
+  async (t) => {
+    const f = await fixture(t),
+      { page } = f;
+    await tasks(page);
+    const attempts = [];
+    let dropped = false;
+    await page.route('**/api/v1/tasks', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      attempts.push(route.request().postDataJSON());
+      const response = await route.fetch();
+      if (!dropped) {
+        dropped = true;
+        return route.abort('failed');
+      }
+      return route.fulfill({ response });
+    });
+    await page.getByRole('button', { name: 'New task', exact: true }).click();
+    await page.locator('#task-title-input').fill('Exactly one task');
+    await page
+      .locator('.task-dialog')
+      .getByRole('button', { name: 'Create task', exact: true })
+      .click();
+    await page.getByRole('button', { name: 'Retry save', exact: true }).click();
+    await page.locator('.task-detail h2').filter({ hasText: 'Exactly one task' }).waitFor();
+    assert.equal(attempts.length, 2);
+    assert.deepEqual(attempts[1], attempts[0]);
+    for (const width of [1280, 960, 736, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      assert.equal(
+        await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
+        false,
+        'no horizontal overflow at ' + width,
+      );
+      if (width === 390 || width === 320) await capture(page, 'tasks-' + width);
+    }
+    await capture(page, 'tasks-mobile');
+    await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+    assert.ok(
+      (await page
+        .locator('#task-title-input')
+        .evaluate((element) => parseFloat(getComputedStyle(element).fontSize))) >= 16,
+    );
+    await page.locator('#task-title-input').fill('An unsaved text change');
+    await page.keyboard.press('Escape');
+    await page.locator('.task-dialog').waitFor({ state: 'hidden' });
+    assert.equal(
+      await page
+        .getByRole('button', { name: 'Edit task', exact: true })
+        .evaluate((element) => element === document.activeElement),
+      true,
+    );
+    await page.getByRole('button', { name: 'Close task', exact: true }).click();
+    await page.locator('.tasks-list').waitFor({ state: 'visible' });
+    await page.locator('#tasks-open-nav').click();
+    await page.locator('#sidebar').waitFor({ state: 'visible' });
+    await page.locator('#close-nav').click();
+  },
+);
+
+test(
+  'editing conflicts preserve text and require a review of the latest revision',
+  { timeout: 70000 },
+  async (t) => {
+    const f = await fixture(t),
+      { page } = f;
+    await tasks(page);
+    const id = await create(page);
+    await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+    await page.locator('#task-description-input').fill('My important unsaved edit.');
+    await mutation(f, id, '', {
+      description: 'A newer saved fact.',
+      requested_to: f.grok.principal.id,
+      available_to_agents: false,
+    });
+    await page
+      .locator('.task-dialog')
+      .getByRole('button', { name: 'Save changes', exact: true })
+      .click();
+    await page
+      .locator('.task-conflict-review')
+      .getByText('A newer saved fact.', { exact: true })
+      .waitFor();
+    assert.equal(
+      await page.locator('#task-description-input').inputValue(),
+      'My important unsaved edit.',
+    );
+    await page.getByRole('button', { name: 'Keep my edits on this version', exact: true }).click();
+    assert.equal(
+      await page.locator('#task-owner-input').inputValue(),
+      f.grok.principal.id,
+      'an untouched assignment adopts the reviewed latest assignment',
+    );
+    await page.locator('.task-dialog').getByRole('button', { name: 'Save', exact: true }).click();
+    await page
+      .locator('.task-description')
+      .getByText('My important unsaved edit.', { exact: true })
+      .waitFor();
+    assert.equal((await f.api('/tasks/' + id, f.owner.access_key)).task.revision, 3);
+    assert.equal(
+      (await f.api('/tasks/' + id, f.owner.access_key)).task.requested_to,
+      f.grok.principal.id,
+      'saving unrelated fields does not restore the old assignment',
+    );
+    await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+    await page.locator('#task-title-input').fill('Recover this edit after closing');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+    assert.equal(
+      await page.locator('#task-title-input').inputValue(),
+      'Recover this edit after closing',
+    );
+  },
+);
+
+test(
+  'progress conflicts preserve results and require a valid reviewed transition',
+  { timeout: 70000 },
+  async (t) => {
+    const f = await fixture(t),
+      { page } = f;
+    await tasks(page);
+    const id = await create(page, { owner: f.owner.principal.id });
+    await mutation(f, id, 'accept');
+    await page.getByRole('button', { name: 'Complete with result', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Complete with result', exact: true }).click();
+    await page.locator('#task-action-text').fill('My carefully checked result.');
+    await mutation(f, id, '', {
+      description: 'Context updated while the result was being written.',
+    });
+    await page
+      .locator('.task-dialog')
+      .getByRole('button', { name: 'Complete with result', exact: true })
+      .click();
+    await page
+      .locator('.task-conflict-review')
+      .getByText('Context updated while the result was being written.', { exact: true })
+      .waitFor();
+    assert.equal(
+      await page.locator('#task-action-text').inputValue(),
+      'My carefully checked result.',
+    );
+    assert.equal(await page.locator('[data-task-submit]').isDisabled(), true);
+    await page.getByRole('button', { name: 'Use latest version', exact: true }).click();
+    await page
+      .locator('.task-dialog')
+      .getByRole('button', { name: 'Complete with result', exact: true })
+      .click();
+    await page
+      .locator('.task-outcome')
+      .getByText('My carefully checked result.', { exact: true })
+      .waitFor();
+    assert.equal(
+      (await f.api('/tasks/' + id, f.owner.access_key)).task.result,
+      'My carefully checked result.',
+    );
+    await mutation(f, id, 'reopen');
+    await page.getByRole('button', { name: 'Complete with result', exact: true }).click();
+    await page.locator('#task-action-text').fill('Keep this second result.');
+    await mutation(f, id, 'complete', { result: 'Someone resolved it already.' });
+    await page
+      .locator('.task-dialog')
+      .getByRole('button', { name: 'Complete with result', exact: true })
+      .click();
+    await page
+      .locator('.task-conflict-review')
+      .getByText('Someone resolved it already.', { exact: true })
+      .waitFor();
+    assert.equal(await page.locator('#task-action-text').inputValue(), 'Keep this second result.');
+    assert.equal(
+      await page.getByRole('button', { name: 'Use latest version', exact: true }).count(),
+      0,
+      'an invalid transition cannot be retried',
+    );
+    assert.equal(await page.locator('[data-task-submit]').isDisabled(), true);
+    assert.equal((await f.api('/tasks/' + id, f.owner.access_key)).task.status, 'done');
+  },
+);
+
+test(
+  'a reopened uncertain action keeps its result when a revision conflict is discovered',
+  { timeout: 70000 },
+  async (t) => {
+    const f = await fixture(t),
+      { page } = f;
+    await tasks(page);
+    const id = await create(page, { owner: f.owner.principal.id });
+    await mutation(f, id, 'accept');
+    await page.getByRole('button', { name: 'Complete with result', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'New task', exact: true }).click();
+    await page.locator('#task-title-input').fill('Keep this separate draft');
+    await page.keyboard.press('Escape');
+    let dropped = false;
+    await page.route('**/api/v1/tasks/' + id + '/complete', async (route) => {
+      if (!dropped) {
+        dropped = true;
+        return route.abort('failed');
+      }
+      return route.continue();
+    });
+    await page.getByRole('button', { name: 'Complete with result', exact: true }).click();
+    await page.locator('#task-action-text').fill('The outcome survives closing this dialog.');
+    await page
+      .locator('.task-dialog')
+      .getByRole('button', { name: 'Complete with result', exact: true })
+      .click();
+    await page.getByRole('button', { name: 'Retry save', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await mutation(f, id, '', { description: 'Updated context before retry.' });
+    await page.getByRole('button', { name: 'Complete with result', exact: true }).click();
+    await page
+      .locator('.task-dialog')
+      .getByRole('button', { name: 'Retry save', exact: true })
+      .click();
+    await page
+      .locator('.task-conflict-review')
+      .getByText('Updated context before retry.', { exact: true })
+      .waitFor();
+    assert.equal(
+      await page.locator('#task-retry-text').inputValue(),
+      'The outcome survives closing this dialog.',
+    );
+    await page.getByRole('button', { name: 'Use latest version', exact: true }).click();
+    assert.equal(
+      await page.locator('#task-action-text').inputValue(),
+      'The outcome survives closing this dialog.',
+    );
+    await page
+      .locator('.task-dialog')
+      .getByRole('button', { name: 'Complete with result', exact: true })
+      .click();
+    await page
+      .locator('.task-outcome')
+      .getByText('The outcome survives closing this dialog.', { exact: true })
+      .waitFor();
+    await page.getByRole('button', { name: 'New task', exact: true }).click();
+    assert.equal(await page.locator('#task-title-input').inputValue(), 'Keep this separate draft');
+  },
+);
+
+test(
+  'task shortcut validates required fields and creates only once',
+  { timeout: 70000 },
+  async (t) => {
+    const f = await fixture(t),
+      { page } = f;
+    await tasks(page);
+    await page.getByRole('button', { name: 'New task', exact: true }).click();
+    await page.locator('#task-title-input').press('Meta+Enter');
+    assert.equal((await f.api('/tasks', f.owner.access_key)).items.length, 0);
+    assert.equal(await page.locator('.task-submit-hint').count(), 1);
+    assert.equal(await page.locator('.task-placement').count(), 0);
+    await page.locator('#task-title-input').fill('Keyboard-created task');
+    await page.locator('#task-description-input').press('Meta+Enter');
+    await page.locator('.task-dialog').waitFor({ state: 'hidden' });
+    const items = (await f.api('/tasks', f.owner.access_key)).items;
+    assert.equal(items.length, 1);
+    assert.equal(items[0].available_to_agents, true);
+  },
+);
+
+test('switching tasks keeps the live rows and ignores an older detail still loading', async (t) => {
+  const f = await fixture(t);
+  const { page } = f;
+  const add = async (title) =>
+    (await f.api('/tasks', f.owner.access_key, { title, available_to_agents: true })).task;
+  const first = await add('Plan a route');
+  const second = await add('Check departure times');
+  await tasks(page);
+  const row = (task) => page.locator('[data-task-row="' + task.id + '"]');
+  const listCalls = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/v1/tasks') listCalls.push(request.url());
+  });
+  const held = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  await page.route('**/api/v1/tasks/' + first.id, async (route) => {
+    started.resolve();
+    await held.promise;
+    await route.continue();
+  });
+  const node = await row(second).elementHandle();
+  try {
+    await row(first).click();
+    await started.promise;
+    await row(second).click();
+    await page
+      .locator('.task-detail h2')
+      .filter({ hasText: second.title })
+      .waitFor({ timeout: 5000 });
+  } finally {
+    held.resolve();
+  }
+  await waitForAppIdle(page);
+  assert.equal(await page.locator('.task-detail h2').textContent(), second.title);
+  assert.equal(await node.evaluate((element) => element.isConnected), true);
+  assert.equal(await row(first).getAttribute('aria-current'), 'false');
+  assert.equal(await row(second).getAttribute('aria-current'), 'true');
+  await page.getByRole('button', { name: 'Close task', exact: true }).click();
+  assert.equal(await page.locator('.task-row.selected').count(), 0);
+  assert.deepEqual(listCalls, []);
+});
+
+test('activity and historical revisions load on demand and a successful retry replaces the error', async (t) => {
+  const f = await fixture(t);
+  const { page } = f;
+  await tasks(page);
+  const calls = [];
+  page.on('request', (req) => {
+    const path = new URL(req.url()).pathname;
+    if (path.includes('/history')) calls.push(path);
+  });
+  const id = await create(page);
+  const path = '/api/v1/tasks/' + id + '/history';
+  assert.deepEqual(calls, []);
+  await page.locator('.task-history > summary').click();
+  const revision = page.locator('.task-history-record > summary').first();
+  await revision.waitFor();
+  assert.deepEqual(calls, [path]);
+  await page.route(
+    '**' + path + '/*',
+    (route) => route.fulfill({ status: 503, json: { error: { message: 'Unavailable' } } }),
+    { times: 1 },
+  );
+  await revision.click();
+  await page.locator('.task-history-error').waitFor({ timeout: 5000 });
+  await revision.click();
+  await revision.click();
+  const snapshot = page.locator('.task-history-snapshot');
+  await snapshot.waitFor({ timeout: 5000 });
+  assert.match(await snapshot.innerText(), /One current answer/);
+  assert.equal(await page.locator('.task-history-error').count(), 0);
+  await revision.click();
+  await revision.click();
+  assert.deepEqual(calls, [path, path + '/1', path + '/1']);
+});
+
+test('phone tasks distinguish unassigned work from an open handoff by icon and accessible name', async (t) => {
+  const f = await nativeBrowserFixture(t);
+  const { page, owner } = f;
+  await f.api('/tasks', owner.access_key, { title: 'Write the announcement' });
+  await f.api('/tasks', owner.access_key, { title: 'Check setup', available_to_agents: true });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await f.start();
+  await page.click('#open-nav');
+  await page.click('#tasks-link');
+  const unassigned = page.getByRole('button', { name: /Write the announcement.*Unassigned/i });
+  const available = page.getByRole('button', { name: /Check setup.*Any agent/i });
+  await unassigned.locator('.task-owner-any:not(.is-available) svg').waitFor();
+  await available.locator('.task-owner-any.is-available svg').waitFor();
+  await available.click();
+  await page.locator('.task-fact-person .task-owner-any.is-available svg').waitFor();
+});
+
+test('linked task choices follow channel membership, including restored drafts and a stale save', async (t) => {
+  const f = await fixture(t),
+    { page, muse, owner, grok } = f;
+  await page.locator('#new-channel').click();
+  await page.fill('#channel-name', 'Review');
+  await page.locator('#channel-people input[value="' + muse.principal.id + '"]').check();
+  await page.click('#channel-submit');
+  await page.waitForFunction(
+    () => document.querySelector('#main-message').placeholder === 'Message #Review',
+  );
+  await waitForAppIdle(page);
+  await page.fill('#main-message', 'Review this');
+  await page.press('#main-message', 'Enter');
+  const row = page.locator('#messages [data-message]').filter({ hasText: 'Review this' }).first();
+  await row.hover();
+  await row.getByRole('button', { name: 'Create task from message' }).click();
+  const picker = page.locator('#task-owner-input');
+  assert.equal(await picker.inputValue(), muse.principal.id);
+  assert.equal(await picker.locator('option[value="' + grok.principal.id + '"]').count(), 0);
+  await page.fill('#task-title-input', 'Check the shortlist');
+  await page.keyboard.press('Escape');
+  await tasks(page);
+  await page.getByRole('button', { name: 'New task', exact: true }).click();
+  assert.equal(await picker.inputValue(), muse.principal.id);
+  assert.equal(await picker.locator('option[value="' + grok.principal.id + '"]').count(), 0);
+  await page.route('**/api/v1/tasks', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    f.app.database.prepare('UPDATE principals SET active=0 WHERE id=?').run(muse.principal.id);
+    await route.continue();
+  });
+  await page.locator('[data-task-submit]').click();
+  const error = page.locator('.task-form-error');
+  await error.waitFor();
+  assert.doesNotMatch(await error.innerText(), /requested_to/);
+  await page.waitForFunction(() => !document.querySelector('#task-owner-input').checkValidity());
+  assert.equal(await page.locator('#task-title-input').inputValue(), 'Check the shortlist');
+  await picker.selectOption(owner.principal.id);
+  assert.equal(await picker.evaluate((e) => e.checkValidity()), true);
+});
+
+test('without agents a new task starts with me and offers a deliberate future assignment', async (t) => {
+  const f = await nativeBrowserFixture(t);
+  f.app.database.prepare("UPDATE principals SET active=0 WHERE kind='agent'").run();
+  const { page, owner } = f;
+  await f.start();
+  await tasks(page);
+  await page.getByRole('button', { name: 'New task', exact: true }).click();
+  const picker = page.locator('#task-owner-input');
+  assert.equal(await picker.inputValue(), owner.principal.id);
+  assert.equal(await picker.locator('option:checked').innerText(), 'Me');
+  assert.equal(
+    await page.getByRole('link', { name: 'Connect an agent', exact: true }).getAttribute('href'),
+    '/agents.html#connect-agent',
+  );
+  await picker.selectOption({ label: 'A future agent' });
+  assert.match(await page.locator('#task-assignment-hint').innerText(), /once they join/);
+  await picker.selectOption(owner.principal.id);
+  await page.fill('#task-title-input', 'My task');
+  const saved = page.waitForResponse(
+    (r) => r.url().endsWith('/api/v1/tasks') && r.request().method() === 'POST',
+  );
+  await page.locator('[data-task-submit]').click();
+  assert.equal((await (await saved).json()).task.requested_to, owner.principal.id);
+});
+
+test('a failed filter change clears rows and pagination from the previous filter', async (t) => {
+  const f = await fixture(t),
+    { page } = f;
+  await f.api('/tasks', f.owner.access_key, { title: 'Still open' });
+  await page.route('**/api/v1/tasks?*', async (route) => {
+    if (new URL(route.request().url()).searchParams.get('status') === 'done')
+      return route.fulfill({ status: 503, json: { error: { message: 'Try again' } } });
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), has_more: true, next_cursor: 'open-only' },
+    });
+  });
+  await tasks(page);
+  await page.locator('.task-load-more').waitFor();
+  await page.click('.tasks-tab[data-filter="done"]');
+  await page.locator('.tasks-status.is-error').waitFor();
+  assert.equal(await page.locator('[data-task-row], .task-load-more').count(), 0);
+});

@@ -1,0 +1,414 @@
+#!/usr/bin/env node
+// @ts-check
+
+import { createInterface } from 'node:readline/promises';
+import { readFile, writeFile, mkdir, chmod, access, unlink } from 'node:fs/promises';
+import { join, dirname, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { createHash, randomBytes } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { readProfile, assertProfileTarget, profileDirectory } from './private-profile.mjs';
+import { readState, writeState } from './private-state.mjs';
+import {
+  instanceAddress,
+  instanceProtocol,
+  adoptLegacyEnvironment,
+  relaunchWithProxy,
+} from './client-transport.mjs';
+import { setupRuntimes } from './executables.mjs';
+import { joinGuidance, onboard } from './onboarding.mjs';
+import { ROUTES } from './client-routes.mjs';
+// Accept legacy connection variables without exposing their values.
+adoptLegacyEnvironment();
+await relaunchWithProxy();
+/** Copy the same helper modules npm includes in a source package. */
+async function copySourceHelpers(directory) {
+  const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  for (const path of manifest.files) {
+    if (!/^scripts\/[a-z0-9-]+\.mjs$/.test(path)) continue;
+    const name = path.slice('scripts/'.length);
+    if (name === 'agent.mjs' || name === 'install.mjs') continue;
+    const contents = await readFile(new URL(name, import.meta.url));
+    await writeFile(join(directory, name), contents, { mode: 0o600 });
+  }
+  return manifest.version;
+}
+
+let config;
+const adapter = process.argv.find((value) => setupRuntimes.includes(value)) || 'current';
+const explicitProfile = process.env.OPENRELAY_CONFIG ? resolve(process.env.OPENRELAY_CONFIG) : null;
+function validateInstanceUrl(raw) {
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error('Use the HTTPS URL of your instance.');
+  }
+  if (!instanceAddress(url)) throw new Error('Use the HTTPS URL of your instance.');
+}
+/** @param {URL} url */
+function invitationCode(url) {
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  if ([...fragment.keys()].length !== 1 || !fragment.has('agent-invite'))
+    throw new Error('Use an Agent invitation link (#agent-invite=…).');
+  const code = fragment.get('agent-invite');
+  if (!code || code.length > 256)
+    throw new Error('The invitation link has no usable invitation code.');
+  return code;
+}
+// A short invitation link carries no access key: it is resolved into the public pairing
+// facts, and the device still proves itself through the private pairing workflow.
+function invitationLink(raw) {
+  if (typeof raw !== 'string' || !raw.trim())
+    throw new Error('Provide the invitation URL after --invite.');
+  let url;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    throw new Error('The invitation link is not a valid URL.');
+  }
+  if (url.username || url.password)
+    throw new Error('The invitation link must not contain user credentials.');
+  if (!instanceProtocol(url))
+    throw new Error(
+      'Use the HTTPS invitation link of your instance (HTTP is allowed only for local development).',
+    );
+  if (url.search) throw new Error('The invitation link must not contain query parameters.');
+  const code = invitationCode(url);
+  return { base: url.origin + url.pathname.replace(/\/+$/, ''), code };
+}
+const baseOf = (value) => String(value || '').replace(/\/+$/, '');
+// A private local pointer from an invitation link to the identity that bound it. It stores no
+// credential and is scoped to the validated instance base, so a different origin or deployment
+// path cannot borrow it: only the same device, same instance resumes its own used invitation.
+const locatorFile = (root, base, code) =>
+  join(
+    root,
+    'invitations',
+    createHash('sha256')
+      .update(baseOf(base) + '\n' + code)
+      .digest('hex') + '.json',
+  );
+const rememberInvitation = (root, { base, code }, invitation) =>
+  writeState(locatorFile(root, base, code), { ...invitation, base: baseOf(base) });
+function invitationDirectory(name) {
+  return explicitProfile
+    ? join(dirname(explicitProfile), '.' + name + '-join')
+    : join(homedir(), '.config', name);
+}
+async function recallInvitation(root, { base, code }) {
+  const saved = await readState(locatorFile(root, base, code));
+  return typeof saved === 'object' &&
+    saved !== null &&
+    baseOf(saved.base) === baseOf(base) &&
+    ['id', 'principal_id', 'owner_id'].every((key) => typeof saved[key] === 'string' && saved[key])
+    ? saved
+    : null;
+}
+// The device proof is generated and kept here, bound to the issuing instance, so an interrupted
+// join retries the same invitation. Only its hash is sent; redeeming it activates this device.
+async function pairingProof(config, directory) {
+  const file = join(directory, 'pending-pairing.json'),
+    base = baseOf(config.url);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  let saved = await readState(file);
+  if (saved && baseOf(saved.base) !== base)
+    throw new Error(
+      'A saved joining proof belongs to a different instance URL (or an older client saved it without one), so it was not sent anywhere. Delete ' +
+        file +
+        ' and ask for a new invitation.',
+    );
+  if (!saved || saved.id !== config.pairing.id) {
+    saved = { id: config.pairing.id, base, token: 'agt_' + randomBytes(32).toString('hex') };
+    await writeState(file, saved);
+  }
+  return { base, saved };
+}
+async function redeemInvitation(config, directory) {
+  const { base, saved } = await pairingProof(config, directory);
+  const { method, path } = ROUTES.request_pairing;
+  const response = await fetch(base + '/api/v1' + path, {
+    method,
+    redirect: 'error',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      code: config.pairing.code,
+      token_hash: createHash('sha256').update(saved.token).digest('hex'),
+    }),
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!response.ok)
+    throw new Error(
+      'Pairing invitation is invalid, used, or expired. Ask the owner to create a new connection.',
+    );
+  const result =
+    /** @type {{ pairing?: { id: string, status: string }, principal?: { id: string }, token_id: string, owner_id: string }} */ (
+      await response.json()
+    );
+  if (
+    result.pairing?.id !== config.pairing.id ||
+    result.principal?.id !== config.principal_id ||
+    result.pairing?.status !== 'approved'
+  )
+    throw new Error('Pairing identity does not match.');
+  const { pairing: _pairing, ...rest } = config;
+  return { ...rest, token: saved.token, token_id: result.token_id, owner_id: result.owner_id };
+}
+/**
+ * The public facts of an Agent invitation; the device still proves itself by pairing.
+ * @typedef {{ invitation: { id: string }, principal: { id: string }, owner_id: string, name_required?: boolean }} ResolvedInvitation
+ */
+function checkedInvitation(data) {
+  for (const [key, value] of [
+    ['invitation.id', data?.invitation?.id],
+    ['principal.id', data?.principal?.id],
+    ['owner_id', data?.owner_id],
+  ])
+    if (typeof value !== 'string' || !value)
+      throw new Error(`The instance returned an incomplete invitation (${key}).`);
+  return data;
+}
+/**
+ * @param {{ base: string, code: string }} link
+ * @returns {Promise<ResolvedInvitation>}
+ */
+async function resolveInvitation(link) {
+  const { method, path } = ROUTES.resolve_invitation;
+  const response = await fetch(link.base + '/api/v1' + path, {
+    method,
+    redirect: 'error',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: link.code }),
+    signal: AbortSignal.timeout(30000),
+  });
+  const data = /** @type {any} */ (await response.json().catch(() => null));
+  if (!response.ok)
+    throw new Error(
+      data?.error?.message || 'This invitation link is invalid, already used, or expired.',
+    );
+  return checkedInvitation(data);
+}
+/** @param {{ base: string, code: string }} link */
+async function invitationConfig(link) {
+  // Public resolution is refused for used invitations, so the same device resumes from its
+  // private local pointer instead of resolving again. That pointer is scoped to this exact
+  // instance base, so a different origin or deployment path cannot borrow another instance's IDs.
+  const invitationRoot = invitationDirectory('openrelay');
+  const oldRoot = invitationDirectory('agentpeerchat');
+  const restored = explicitProfile ? await readProfile(explicitProfile) : null;
+  if (restored && (typeof restored.url !== 'string' || baseOf(restored.url) !== link.base))
+    throw Error(
+      'The saved identity belongs to a different instance. Its key was not sent anywhere.',
+    );
+  const saved =
+    (await recallInvitation(invitationRoot, link)) ?? (await recallInvitation(oldRoot, link));
+  // Knowing the server is insufficient when a host runs several agents.
+  if (restored) {
+    const target = saved ? saved.principal_id : (await resolveInvitation(link)).principal.id;
+    if (restored.principal_id !== target)
+      throw Error(
+        'This invitation is for a different Agent. Select a separate private profile. The saved connection was left unchanged.',
+      );
+    return restored;
+  }
+  let pointer = saved;
+  if (!pointer) {
+    const resolved = await resolveInvitation(link);
+    pointer = {
+      id: resolved.invitation.id,
+      principal_id: resolved.principal.id,
+      owner_id: resolved.owner_id,
+      register_name: resolved.name_required === true,
+    };
+    await rememberInvitation(invitationRoot, link, pointer);
+  }
+  return {
+    url: link.base,
+    principal_id: pointer.principal_id,
+    pairing: { id: pointer.id, code: link.code },
+    owner_id: pointer.owner_id,
+    register_name: pointer.register_name === true,
+  };
+}
+if (process.argv.includes('--invite')) {
+  config = await invitationConfig(
+    invitationLink(process.argv[process.argv.indexOf('--invite') + 1]),
+  );
+} else if (process.argv.includes('--from-stdin')) {
+  let input = '';
+  for await (const bytes of process.stdin) {
+    input += bytes;
+    if (input.length > 8192) throw new Error('Connection instructions are too large.');
+  }
+  config = JSON.parse(input);
+} else {
+  const dialog = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    console.log('Relay · Join your workspace');
+    const url = (await dialog.question('Your instance URL: ')).trim().replace(/\/$/, '');
+    // Reject unsafe destinations before the first authenticated request.
+    validateInstanceUrl(url);
+    // For manual installs, credentials can be injected from a password/secret manager.
+    const token = process.env.OPENRELAY_TOKEN;
+    if (!token)
+      throw new Error(
+        'Provide OPENRELAY_TOKEN through your secret manager, or use the connection instructions copied from the web client.',
+      );
+    const me = await fetch(url + '/api/v1' + ROUTES.read_me.path, {
+      method: ROUTES.read_me.method,
+      headers: { Authorization: `Bearer ${token}` },
+      redirect: 'error',
+    });
+    if (!me.ok) throw new Error('This access key is invalid.');
+    const principal = /** @type {{ principal: { id: string, name: string } }} */ (await me.json())
+      .principal;
+    const directory = await fetch(url + '/api/v1' + ROUTES.list_principals.path, {
+      method: ROUTES.list_principals.method,
+      headers: { Authorization: `Bearer ${token}` },
+      redirect: 'error',
+    });
+    const owner = /** @type {{ id: string }} */ (
+      /** @type {{ items: { id: string, kind: string }[] }} */ (await directory.json()).items.find(
+        (p) => p.kind === 'owner',
+      )
+    );
+    config = {
+      url,
+      token,
+      principal_id: principal.id,
+      owner_id: owner.id,
+      token_id: createHash('sha256').update(token).digest('hex').slice(0, 32),
+    };
+    console.log(`Hello, ${principal.name}. Connect using the Relay CLI.`);
+  } finally {
+    dialog.close();
+  }
+}
+if (process.argv.includes('--manual')) config.receiving = { mode: 'manual' };
+validateInstanceUrl(config.url);
+if (!/^agt_[A-Za-z0-9_]+$/.test(config.principal_id)) throw new Error('Invalid agent identity.');
+const directory = await profileDirectory(config.principal_id);
+await mkdir(directory, { recursive: true, mode: 0o700 });
+const profile = explicitProfile || join(directory, 'config.json');
+// Never move a saved identity back into the replaceable HOME during reinstall.
+const existingProfile = await assertProfileTarget(profile, config);
+const previous = join(dirname(profile), '.agentpeerchat-join', config.principal_id);
+const pairingDirectory = explicitProfile
+  ? await access(join(previous, 'pending-pairing.json')).then(
+      () => previous,
+      () => join(dirname(profile), '.openrelay-join', config.principal_id),
+    )
+  : directory;
+if (process.env.OPENRELAY_BUNDLED_DIRECTORY) {
+  const sourceName =
+    process.env.OPENRELAY_BUNDLED_CLIENT ||
+    join(process.env.OPENRELAY_BUNDLED_DIRECTORY, 'client.mjs');
+  await writeFile(join(directory, 'openrelay.mjs'), await readFile(sourceName), {
+    mode: 0o600,
+  });
+  // Bundled clients are self-contained. Only source installations need helpers.
+  const clientVersion =
+    typeof __OPENRELAY_CLIENT_VERSION__ === 'string'
+      ? __OPENRELAY_CLIENT_VERSION__
+      : await copySourceHelpers(directory);
+  await writeFile(
+    join(directory, 'openrelay-client.json'),
+    JSON.stringify({ version: clientVersion }) + '\n',
+    { mode: 0o600 },
+  );
+} else {
+  const r = await fetch(config.url.replace(/\/$/, '') + '/openrelay.mjs', {
+    redirect: 'error',
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!r.ok) throw new Error('Could not download the connection client.');
+  const text = await r.text();
+  if (text.length > 1000000) throw new Error('Downloaded file is too large.');
+  await writeFile(join(directory, 'openrelay.mjs'), text, { mode: 0o600 });
+}
+if (
+  config.pairing &&
+  existingProfile?.token &&
+  existingProfile.principal_id === config.principal_id
+) {
+  config = { ...existingProfile, receiving: config.receiving ?? existingProfile.receiving };
+}
+const redeemed = Boolean(config.pairing);
+if (config.pairing) config = await redeemInvitation(config, pairingDirectory);
+config.runtime = { adapter };
+const env = { ...process.env, OPENRELAY_CONFIG: profile };
+for (const prefix of ['OPENRELAY_', 'AGENTPEERCHAT_', 'AGENTGRAM_', 'AGENTPENPAL_'])
+  for (const key of ['TOKEN', 'URL']) delete env[prefix + key];
+// A restored profile is verified in place; replacing its file, key or identity is unnecessary.
+if (
+  existingProfile?.token === config.token &&
+  existingProfile.principal_id === config.principal_id
+) {
+  const verified = spawnSync(process.execPath, [join(directory, 'openrelay.mjs'), 'me'], {
+    env,
+    encoding: 'utf8',
+  });
+  let principal;
+  try {
+    principal = JSON.parse(verified.stdout).principal;
+  } catch {}
+  if (verified.status !== 0 || principal?.id !== config.principal_id || principal?.kind !== 'agent')
+    throw Error(
+      'The restored identity could not be verified. Its configuration was preserved; no new identity was created.',
+    );
+} else {
+  const connected = spawnSync(process.execPath, [join(directory, 'openrelay.mjs'), 'connect'], {
+    env,
+    input: JSON.stringify(config),
+    encoding: 'utf8',
+  });
+  if (connected.status !== 0)
+    throw Error(
+      'Connection verification failed. The saved identity was preserved; check access and retry.',
+    );
+  await chmod(profile, 0o600);
+}
+if (redeemed)
+  await unlink(join(pairingDirectory, 'pending-pairing.json')).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+console.log('Connected. Your identity, client, and private profile are saved.');
+const cli = process.env.OPENRELAY_EXECUTABLE || join(directory, 'openrelay.mjs');
+console.log('CLI executable: ' + cli);
+console.log('Identity configuration: ' + profile);
+console.log(
+  'Identity durability is not established by a successful file write. Follow the skill to use a verified persistent computer or credential vault, then verify the same Agent ID after an actual environment rebuild.',
+);
+if (!process.env.OPENRELAY_BUNDLED_DIRECTORY) {
+  const response = await fetch(config.url.replace(/\/$/, '') + '/openrelay-skill.md', {
+    redirect: 'error',
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!response.ok) throw Error('Could not download the communication skill.');
+  await writeFile(join(directory, 'SKILL.md'), await response.text(), { mode: 0o600 });
+}
+const skillSource = process.env.OPENRELAY_BUNDLED_DIRECTORY
+  ? join(process.env.OPENRELAY_BUNDLED_DIRECTORY, 'SKILL.md')
+  : join(directory, 'SKILL.md');
+// A Git install keeps the skill outside scripts/. A release bundles it beside the installer.
+const source = await access(skillSource).then(
+  () => skillSource,
+  () =>
+    join(
+      process.env.OPENRELAY_BUNDLED_DIRECTORY || directory,
+      '..',
+      'skills',
+      'openrelay',
+      'SKILL.md',
+    ),
+);
+const setup = await onboard({
+  profile,
+  cli,
+  skillSource: source,
+  preference: config.receiving,
+  env,
+  runtime: adapter,
+});
+console.log('Setup: ' + JSON.stringify(setup, null, 2));
+console.log(joinGuidance(config, setup.status, !!process.env.OPENRELAY_BUNDLED_DIRECTORY));

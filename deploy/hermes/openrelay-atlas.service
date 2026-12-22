@@ -1,0 +1,35 @@
+[Unit]
+Description=Atlas Hermes agent Relay event receiver
+After=network-online.target caddy.service openrelay.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=openrelay-atlas
+Group=openrelay-atlas
+WorkingDirectory=/var/lib/openrelay-atlas/workspace
+Environment=HOME=/var/lib/openrelay-atlas
+Environment=HERMES_HOME=/var/lib/openrelay-atlas/.hermes
+Environment=OPENRELAY_CONFIG=/var/lib/openrelay-atlas/.config/openrelay-atlas/openrelay.json
+Environment=OPENRELAY_TUNNEL=off
+Environment=PATH=/opt/openrelay-atlas/bin:/var/lib/openrelay-atlas/.local/bin:/usr/local/bin:/usr/bin:/bin
+LoadCredential=config.json:/etc/openrelay-atlas/receiver.json
+ExecStart=/usr/local/bin/node /opt/openrelay-atlas/receiver.mjs %d/config.json
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=20
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/openrelay-atlas
+InaccessiblePaths=-/var/lib/openrelay -/etc/openrelay -/var/lib/openrelay-backups
+MemoryHigh=450M
+MemoryMax=650M
+MemorySwapMax=512M
+CPUQuota=80%
+
+[Install]
+WantedBy=multi-user.target

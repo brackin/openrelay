@@ -1,0 +1,296 @@
+// @ts-check
+// One outbox engine for webhook signals (Grok Bot native wake and MCP inbox.ready
+// events). A timer picks due queue rows; each transport checks and claims its row
+// under a lease, and the engine sends it with a timeout, then records acceptance,
+// a retry with backoff, or a final failure. Callback URLs go through webhook-fetch.mjs.
+import { webhookFetch } from './webhook-fetch.mjs';
+
+export const MAX_ATTEMPTS = 5;
+export const COALESCE_MS = 1000;
+export const LEASE_MS = 30000;
+const MAX_IN_FLIGHT = 4;
+// Acceptance ends the HTTP lease, not the agent's turn. Bound how long a stalled
+// worker can delay a later batch. Never extend this deadline as mail arrives.
+const HANDLING_MS = 45000;
+export const WINDOW_MS = 3600000;
+export const activeStates = ['queued', 'sending', 'retrying', 'rate_limited'];
+
+/**
+ * @typedef {{ status: number | null, retryAfter: number, error: unknown }} Attempt
+ * @typedef {{ [column: string]: any }} QueueRow
+ * @typedef {{
+ *   table: string, key: string, clears: string, deferred: string, timeoutMs: number,
+ *   time: (ms: number) => string | number,
+ *   accepted: (status: number | null) => boolean,
+ *   delay: (attempts: number) => number,
+ *   terminal: (error: unknown) => boolean,
+ * }} Transport
+ * @typedef {{ fetcher?: typeof webhookFetch, clock?: () => number, pollIntervalMs?: number }} Options
+ * @typedef {{ state: string | null, until: number }} Deferral
+ * @typedef {{ lease: string, batchSeq: number }} Claim
+ */
+
+/** A durable software queue. Its timer never invokes a model, polls an inbox or acknowledges mail. */
+export class Outbox {
+  /** @param {import('node:sqlite').DatabaseSync} database @param {Transport} transport @param {Options} options */
+  constructor(
+    database,
+    transport,
+    { fetcher = webhookFetch, clock = Date.now, pollIntervalMs = 1000 },
+  ) {
+    this.db = database;
+    this.transport = transport;
+    this.fetcher = fetcher;
+    this.clock = clock;
+    this.pollIntervalMs = Math.max(100, pollIntervalMs);
+    this.nextPoll = 0;
+    this.safetyPoll = 0;
+    /** @type {NodeJS.Timeout | null} */ this.timer = null;
+    /** @type {Map<string, Promise<void>>} */ this.inFlight = new Map();
+    this.backlog = false;
+    this.stopped = false;
+    /** @type {Set<AbortController>} */ this.controllers = new Set();
+  }
+  start() {
+    if (this.timer || this.stopped) return;
+    const now = this.clock();
+    // A hint can fire while the queue is busy. It must not push back the
+    // scheduled poll, even when no slot is free for the newly due message.
+    if (this.safetyPoll <= now || this.safetyPoll > now + this.pollIntervalMs)
+      this.safetyPoll = now + this.pollIntervalMs;
+    this.schedule(this.safetyPoll);
+  }
+  /** A committed message may be due before the next safety poll. Never postpone an earlier check. */
+  onMessage() {
+    if (this.timer) this.schedule(this.clock());
+  }
+  /** @param {number} at */
+  schedule(at) {
+    if (this.stopped || (this.timer && this.nextPoll <= at)) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.nextPoll = at;
+    this.timer = setTimeout(
+      () => {
+        this.timer = null;
+        this.start();
+        this.poll();
+      },
+      Math.max(1, at - this.clock()),
+    );
+    this.timer.unref();
+  }
+  poll() {
+    // Storage and provider errors must never put private configuration in logs.
+    void this.runOnce().catch(() =>
+      console.warn(JSON.stringify({ code: this.transport.deferred })),
+    );
+  }
+  // Share one follow-up between slots released in the same turn. Manual runs
+  // process one batch. A storage failure waits for the ordinary safety poll.
+  refill() {
+    if (!this.timer || !this.backlog || this.stopped) return;
+    this.backlog = false;
+    setImmediate(() => this.poll()).unref();
+  }
+  async close() {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    for (const controller of this.controllers) controller.abort();
+    await Promise.allSettled(this.inFlight.values());
+  }
+  /** Each tick can fill spare slots while a slower recipient is still responding. */
+  async runOnce() {
+    // Start on a later turn, so a close() in the same turn sees no started callback.
+    await Promise.resolve();
+    if (this.stopped) return;
+    this.tick();
+    const completed = await Promise.allSettled(this.inFlight.values());
+    const failed = completed.find((result) => result.status === 'rejected');
+    if (failed) throw failed.reason;
+  }
+  tick() {
+    const stamp = this.clock(),
+      { table, key } = this.transport;
+    this.beforeTick(stamp);
+    this.backlog = this.inFlight.size >= MAX_IN_FLIGHT;
+    if (this.backlog) return;
+    // Look ahead one poll in the existing indexed scan. A timer can fire early, or
+    // another agent's deadline may fall between this tick and the safety poll.
+    const rows = this.db
+      .prepare(`SELECT ${key},next_attempt_at FROM ${table} WHERE state IN ('queued','sending','retrying','rate_limited')
+      AND next_attempt_at<=? AND (lease_id IS NULL OR lease_until<=?) ORDER BY next_attempt_at,${key} LIMIT ${MAX_IN_FLIGHT + 1}`)
+      .all(this.timer ? stamp + this.pollIntervalMs : stamp, stamp);
+    const due = rows.filter((row) => Number(row.next_attempt_at) <= stamp);
+    const next = rows[due.length];
+    if (this.timer && next) this.schedule(Number(next.next_attempt_at));
+    // Reserve each key before dispatch. A settings change can replace a lease
+    // while a request is still in flight. The new target waits for its own slot.
+    for (const row of due) {
+      const id = String(row[key]);
+      if (this.inFlight.has(id)) continue;
+      if (this.inFlight.size >= MAX_IN_FLIGHT) {
+        this.backlog = true;
+        break;
+      }
+      const job = Promise.resolve()
+        .then(() => this.dispatch(id))
+        .then(() => this.refill())
+        .finally(() => {
+          this.inFlight.delete(id);
+        });
+      this.inFlight.set(id, job);
+    }
+  }
+  /** @param {number} _stamp */
+  beforeTick(_stamp) {}
+  /** @param {string} _id @returns {Promise<void>} */
+  async dispatch(_id) {
+    throw new Error('A transport dispatches its own rows.');
+  }
+  /**
+   * A row ready for an attempt: in an active state, due and not leased.
+   * @param {QueueRow | undefined} row @param {number} stamp @returns {row is QueueRow}
+   */
+  due(row, stamp) {
+    return (
+      !!row &&
+      activeStates.includes(row.state) &&
+      row.next_attempt_at <= stamp &&
+      !(row.lease_id && row.lease_until > stamp)
+    );
+  }
+  /** Ends the current batch in a resting state, unless another worker holds the row. @param {QueueRow} row @param {string} state @param {number} stamp */
+  stop(row, state, stamp) {
+    const { table, key, clears, time } = this.transport;
+    this.db
+      .prepare(`UPDATE ${table} SET state=?,next_attempt_at=NULL,lease_id=NULL,lease_until=NULL,${clears},updated_at=?
+      WHERE ${key}=? AND target_seq=? AND (lease_id IS NULL OR lease_until<=?)`)
+      .run(state, time(stamp), row[key], row.target_seq, stamp);
+  }
+  /** A recovered, uncertain batch was handled elsewhere: give newer mail a fresh event without retrying the old one. Keep the quota and cooldown. @param {QueueRow} row @param {number} stamp */
+  retire(row, stamp) {
+    const { table, key, clears, time } = this.transport;
+    this.db
+      .prepare(`UPDATE ${table} SET ${clears},attempts=0,state='queued',next_attempt_at=MAX(?,cooldown_until),lease_id=NULL,lease_until=NULL,updated_at=?
+      WHERE ${key}=? AND event_id IS ? AND batch_seq IS ? AND (lease_id IS NULL OR lease_until<=?)`)
+      .run(stamp + COALESCE_MS, time(stamp), row[key], row.event_id, row.batch_seq, stamp);
+  }
+  /**
+   * A fresh event can otherwise start a second worker on the same unhandled inbox.
+   * Only hold a follow-up while an accepted delivery is actually outstanding.
+   * Keep the durable intent queued, rechecking ACKs without polling the host.
+   * @param {QueueRow} row @param {string} principal @param {number} stamp
+   */
+  handlingPrevious(row, principal, stamp) {
+    if (!row.accepted_seq || row.batch_seq != null || row.last_accepted_at == null) return false;
+    const accepted =
+      typeof row.last_accepted_at === 'number'
+        ? row.last_accepted_at
+        : Date.parse(row.last_accepted_at);
+    const deadline = accepted + HANDLING_MS;
+    if (!Number.isFinite(deadline) || stamp < accepted || stamp >= deadline) return false;
+    const outstanding = this.db
+      .prepare(
+        'SELECT 1 FROM deliveries WHERE recipient_id=? AND acked_at IS NULL AND wake_requested=1 AND message_seq<=? LIMIT 1',
+      )
+      .get(principal, row.accepted_seq);
+    if (!outstanding) return false;
+    this.defer(row, { state: null, until: Math.min(deadline, stamp + COALESCE_MS) }, stamp);
+    return true;
+  }
+  /** Moves the next attempt, and sets a state when given one, unless another worker holds the row. @param {QueueRow} row @param {Deferral} deferral @param {number} stamp */
+  defer(row, { state, until }, stamp) {
+    const { table, key, time } = this.transport;
+    this.db
+      .prepare(`UPDATE ${table} SET state=COALESCE(?,state),next_attempt_at=?,lease_id=NULL,lease_until=NULL,updated_at=?
+      WHERE ${key}=? AND (lease_id IS NULL OR lease_until<=?)`)
+      .run(state, until, time(stamp), row[key], stamp);
+  }
+  /**
+   * POSTs one claimed signal with the transport's timeout. Never throws and never
+   * logs: a provider may echo credentials in errors or responses.
+   * @param {string} url @param {RequestInit} init @returns {Promise<Attempt>}
+   */
+  async send(url, init) {
+    const controller = new AbortController();
+    this.controllers.add(controller);
+    const timer = setTimeout(() => controller.abort(), this.transport.timeoutMs);
+    timer.unref();
+    /** @type {Attempt} */ const attempt = { status: null, retryAfter: 0, error: null };
+    try {
+      if (this.stopped) throw new Error('The outbox is closing.');
+      const response = await this.fetcher(url, {
+        ...init,
+        method: 'POST',
+        signal: controller.signal,
+      });
+      attempt.status = response.status;
+      if ([429, 503].includes(response.status)) {
+        const header = response.headers.get('Retry-After');
+        const parsed =
+          header &&
+          (/^\d+$/.test(header) ? this.clock() + Number(header) * 1000 : Date.parse(header));
+        if (typeof parsed === 'number' && Number.isFinite(parsed))
+          attempt.retryAfter = Math.min(this.clock() + 86400000, parsed);
+      }
+      await response.body?.cancel();
+    } catch (error) {
+      attempt.error = error;
+    } finally {
+      clearTimeout(timer);
+      this.controllers.delete(controller);
+    }
+    return attempt;
+  }
+  /**
+   * Records an attempt on the row that still holds its lease: accepted mail moves
+   * accepted_seq (and queues newer mail after the cooldown); anything else retries
+   * with backoff until the attempt limit or a final refusal.
+   * @param {QueueRow} current @param {Claim} claim @param {Attempt} attempt
+   */
+  settle(current, { lease, batchSeq }, attempt) {
+    const { table, key, clears, time, accepted, delay, terminal } = this.transport,
+      finished = this.clock(),
+      status = attempt.status;
+    if (accepted(status)) {
+      this.db
+        .prepare(`UPDATE ${table} SET accepted_seq=MAX(accepted_seq,?),state=CASE WHEN target_seq>? THEN 'queued' ELSE 'accepted' END,
+        ${clears},attempts=0,lease_id=NULL,lease_until=NULL,next_attempt_at=CASE WHEN target_seq>? THEN MAX(?,cooldown_until) ELSE NULL END,
+        last_accepted_at=?,last_http_status=?,updated_at=? WHERE ${key}=? AND lease_id=?`)
+        .run(
+          batchSeq,
+          batchSeq,
+          batchSeq,
+          finished + COALESCE_MS,
+          time(finished),
+          status,
+          time(finished),
+          current[key],
+          lease,
+        );
+      return;
+    }
+    const final =
+      terminal(attempt.error) ||
+      current.attempts >= MAX_ATTEMPTS ||
+      (status !== null && ![408, 429].includes(status) && status < 500);
+    this.db
+      .prepare(`UPDATE ${table} SET state=?,lease_id=NULL,lease_until=NULL,next_attempt_at=?,last_http_status=?,updated_at=?
+      WHERE ${key}=? AND lease_id=?`)
+      .run(
+        final ? 'failed' : 'retrying',
+        final
+          ? null
+          : Math.max(
+              finished + delay(current.attempts),
+              current.cooldown_until,
+              attempt.retryAfter,
+            ),
+        status,
+        time(finished),
+        current[key],
+        lease,
+      );
+  }
+}

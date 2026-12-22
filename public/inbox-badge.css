@@ -1,0 +1,85 @@
+/* Inbox badge: a bell link with the unread count in page headers and the chat conversation heading. */
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.inbox-badge {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+  min-width: 36px;
+  height: 36px;
+  padding: 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  transition:
+    background-color var(--motion-fast) var(--ease-out-quint),
+    color var(--motion-fast) var(--ease-out-quint),
+    border-color var(--motion-fast) var(--ease-out-quint);
+}
+.inbox-badge:hover {
+  border-color: var(--line);
+  background: var(--canvas);
+  color: var(--ink);
+}
+.inbox-badge svg {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  stroke-width: 1.7;
+}
+.inbox-badge-count {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--text-3xs);
+  font-weight: 600;
+  line-height: var(--leading-none);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.mobile-inbox-badge {
+  display: none;
+}
+@media (max-width: 720px), (pointer: coarse) {
+  .inbox-badge {
+    min-width: var(--touch-target);
+    height: var(--touch-target);
+  }
+}
+@media (max-width: 720px) {
+  .mobile-inbox-badge {
+    display: inline-flex;
+    margin-left: auto;
+  }
+  /* In the chat heading the count sits on the bell's top right corner, as on the menu button. */
+  .mobile-inbox-badge .inbox-badge-count {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    min-width: 12px;
+    height: 16px;
+    padding: 0 var(--space-0-5);
+    border: 2px solid var(--surface);
+    box-sizing: content-box;
+  }
+  .conversation-heading .conversation-people {
+    display: none;
+  }
+  .topbar-actions {
+    gap: var(--space-1);
+  }
+}

@@ -1,0 +1,433 @@
+// @ts-check
+// Native wake transport: Grok Bot Routine webhooks and Claude routine API triggers on the shared
+// outbox engine. Validates targets with wake-target.mjs and sends only through outbox.mjs and
+// webhook-fetch.mjs.
+import { randomUUID } from 'node:crypto';
+import { tx } from './sqlite.mjs';
+import { WAKE_PROVIDERS, wakeTarget } from './wake-target.mjs';
+import { COALESCE_MS, LEASE_MS, MAX_ATTEMPTS, Outbox, WINDOW_MS, activeStates } from './outbox.mjs';
+
+/**
+ * @typedef {import('./outbox.mjs').QueueRow} QueueRow
+ * @typedef {import('./outbox.mjs').Claim & { eventId: string }} WakeClaim
+ * @typedef {{ start: number, attempts: number }} Window
+ * @typedef {{ agent: { active: number }, target: { provider: string } | undefined, queued: QueueRow | undefined, pending: { n: number } }} WakeFacts
+ */
+
+const STALLED_MS = 5 * 60000;
+// The gap after each attempt and the hourly cap, per provider. Every Claude routine fire starts a
+// new cloud session (no idempotency; 30 fires an hour per routine), so a run gets three minutes
+// to handle and acknowledge its mail before another is asked for, and retries wait as long.
+const LIMITS = {
+  grokbot: { cooldownMs: 2000, perHour: 120 },
+  claude: { cooldownMs: 3 * 60000, perHour: 20 },
+};
+/** @param {unknown} provider */
+const limits = (provider) => LIMITS[provider === 'claude' ? 'claude' : 'grokbot'];
+/** @param {number | string} value */
+const iso = (value) => new Date(value).toISOString();
+
+/**
+ * A saved or submitted target, checked by the same rule the API uses (wake-target.mjs).
+ * @param {unknown} value
+ */
+export function validateNativeWakeTarget(value) {
+  /** @type {import('./wake-target.mjs').WakeTarget | null} */
+  let target = null;
+  try {
+    target = wakeTarget(value);
+  } catch {
+    // An unreadable value is refused below.
+  }
+  if (!target)
+    throw new Error(
+      'Use a Grok Bot Routine webhook URL and sender key, or a Claude routine Fire URL and token.',
+    );
+  return target;
+}
+
+// Both providers take Bearer authentication and accept a wake only with HTTP 200.
+/** @type {import('./outbox.mjs').Transport} */
+const transport = {
+  table: 'native_wake_queue',
+  key: 'principal_id',
+  clears: 'batch_seq=NULL,event_id=NULL',
+  deferred: 'native_wake_dispatch_deferred',
+  timeoutMs: 8000,
+  time: iso,
+  accepted: (status) => status === 200,
+  delay: (attempts) => 30000 * 2 ** Math.max(0, attempts - 1),
+  terminal: () => false,
+};
+
+/** @param {WakeFacts} facts */
+function wakeState({ agent, target, pending, queued }) {
+  if (!agent.active) return 'disabled';
+  if (!target) return 'waiting_for_connection';
+  if (!pending.n) return 'idle';
+  return queued?.state ?? 'ready';
+}
+// The queue row's attempt history, or empty values before the first wake.
+/** @param {QueueRow | undefined} queued */
+const attemptHistory = (queued) => ({
+  attempts: queued?.attempts ?? 0,
+  last_attempt_at: queued?.last_attempt_at ?? null,
+  last_accepted_at: queued?.last_accepted_at ?? null,
+  last_http_status: queued?.last_http_status ?? null,
+});
+/** @param {WakeFacts} facts */
+const nextAttempt = ({ target, pending, queued }) =>
+  target && pending.n && queued?.next_attempt_at != null ? iso(queued.next_attempt_at) : null;
+// Only a mailbox-change signal is sent; message bodies and private context stay here. A Claude
+// routine receives fixed text, which it sees as untrusted context beside its saved prompt.
+export const CLAUDE_FIRE_TEXT =
+  'Relay: new messages are waiting for this agent. Check the Relay inbox now.';
+/**
+ * @param {{ provider: string, token: string }} target @param {string} principal @param {string} eventId
+ * @param {{ pending_count: number, latest_seq: number, coordination_version: number | null }} summary
+ * @returns {RequestInit}
+ */
+function wakeRequest(target, principal, eventId, summary) {
+  const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + target.token };
+  if (target.provider === 'claude')
+    return {
+      redirect: 'manual',
+      headers: { ...headers, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ text: CLAUDE_FIRE_TEXT }),
+    };
+  return {
+    redirect: 'manual',
+    headers: { ...headers, 'Idempotency-Key': eventId },
+    // Counts and versions only, so a receiver can skip an empty wake or a policy check without a
+    // call; still no message content.
+    body: JSON.stringify({
+      type: 'openrelay.mailbox_changed',
+      principal_id: principal,
+      event_id: eventId,
+      ...summary,
+    }),
+  };
+}
+
+export class NativeWakeDispatcher extends Outbox {
+  /** @param {import('node:sqlite').DatabaseSync} database @param {import('./outbox.mjs').Options} [options] */
+  constructor(database, { pollIntervalMs = 2000, ...options } = {}) {
+    super(database, transport, { pollIntervalMs, ...options });
+  }
+  /** @param {string} principal */
+  async status(principal) {
+    const facts = this.wakeFacts(principal);
+    const { agent, target, pending } = facts;
+    const state = wakeState(facts);
+    return {
+      supported: true,
+      available_providers: WAKE_PROVIDERS,
+      provider: target?.provider ?? null,
+      configured: !!target,
+      automatic_wake: !!target && !!agent.active && !['failed', 'invalid'].includes(state),
+      state,
+      stalled: this.stalled(facts.queued, state),
+      manual_retry_available: this.manualRetry(facts, state),
+      pending_wake_count: pending.n,
+      ...attemptHistory(facts.queued),
+      next_attempt_at: nextAttempt(facts),
+      cooldown_seconds: limits(target?.provider).cooldownMs / 1000,
+      max_attempts_per_hour: limits(target?.provider).perHour,
+      accepted_means:
+        'The app accepted a wake request; messages remain pending until the agent acknowledges them.',
+    };
+  }
+  /**
+   * The agent, its wake target and queue row, and its pending wake count.
+   * @param {string} principal @returns {WakeFacts}
+   */
+  wakeFacts(principal) {
+    const agent = /** @type {WakeFacts['agent'] | undefined} */ (
+      this.db.prepare("SELECT active FROM principals WHERE id=? AND kind='agent'").get(principal)
+    );
+    if (!agent) throw new Error('Agent not found.');
+    const target = /** @type {WakeFacts['target']} */ (
+      this.db
+        .prepare('SELECT provider FROM native_wake_targets WHERE principal_id=?')
+        .get(principal)
+    );
+    const queued = /** @type {QueueRow | undefined} */ (
+      this.db.prepare('SELECT * FROM native_wake_queue WHERE principal_id=?').get(principal)
+    );
+    const pending = /** @type {WakeFacts['pending']} */ (
+      this.db
+        .prepare(
+          'SELECT COUNT(*) AS n FROM deliveries WHERE recipient_id=? AND acked_at IS NULL AND wake_requested=1',
+        )
+        .get(principal)
+    );
+    return { agent, target, queued, pending };
+  }
+  /**
+   * An accepted wake that has gone unhandled for a while.
+   * @param {QueueRow | undefined} queued @param {string} state
+   */
+  stalled(queued, state) {
+    return (
+      state === 'accepted' &&
+      queued?.last_accepted_at != null &&
+      this.clock() - Date.parse(queued.last_accepted_at) >= STALLED_MS
+    );
+  }
+  /**
+   * A connected, enabled agent with pending mail and no active or leased batch.
+   * @param {WakeFacts} facts @param {string} state
+   */
+  manualRetry({ agent, target, queued, pending }, state) {
+    return (
+      !!target &&
+      !!agent.active &&
+      pending.n > 0 &&
+      !activeStates.includes(state) &&
+      !(queued?.lease_id && queued.lease_until > this.clock())
+    );
+  }
+  /** @param {string} principal @param {unknown} value A target, or null to disconnect. */
+  async configure(principal, value) {
+    const agent = this.db
+      .prepare("SELECT active FROM principals WHERE id=? AND kind='agent'")
+      .get(principal);
+    if (!agent) throw new Error('Agent not found.');
+    if (value !== null && !agent.active) throw new Error('Choose an enabled agent.');
+    const target = value === null ? null : validateNativeWakeTarget(value),
+      stamp = this.clock();
+    tx(this.db, () => {
+      if (target)
+        this.db
+          .prepare(`INSERT INTO native_wake_targets(principal_id,provider,url,token,revision,updated_at) VALUES (?,?,?,?,?,?)
+        ON CONFLICT(principal_id) DO UPDATE SET provider=excluded.provider,url=excluded.url,token=excluded.token,revision=excluded.revision,updated_at=excluded.updated_at`)
+          .run(principal, target.provider, target.url, target.token, randomUUID(), iso(stamp));
+      else this.db.prepare('DELETE FROM native_wake_targets WHERE principal_id=?').run(principal);
+      this.db
+        .prepare(`INSERT INTO native_wake_queue(principal_id,target_seq,state,next_attempt_at,updated_at)
+        SELECT ?,COALESCE(MAX(message_seq),0),?,?,? FROM deliveries WHERE recipient_id=? AND acked_at IS NULL AND wake_requested=1
+        ON CONFLICT(principal_id) DO UPDATE SET target_seq=excluded.target_seq,
+          state=excluded.state,next_attempt_at=excluded.next_attempt_at,attempts=0,batch_seq=NULL,event_id=NULL,
+          accepted_seq=0,last_accepted_at=NULL,
+          lease_id=NULL,lease_until=NULL,last_http_status=NULL,updated_at=excluded.updated_at`)
+        .run(
+          principal,
+          target ? 'queued' : 'waiting_for_connection',
+          target ? stamp : null,
+          iso(stamp),
+          principal,
+        );
+    });
+    return this.status(principal);
+  }
+  /** @param {string} principal */
+  async retry(principal) {
+    const stamp = this.clock();
+    // An explicit new request may re-check accepted-but-unhandled mail. Repeated
+    // clicks do not replace an active batch, skip its cooldown, or reset quotas.
+    this.db
+      .prepare(`INSERT INTO native_wake_queue(principal_id,target_seq,batch_seq,event_id,state,next_attempt_at,updated_at)
+      SELECT ?,MAX(d.message_seq),MAX(d.message_seq),?,'queued',?,? FROM deliveries d
+      WHERE d.recipient_id=? AND d.acked_at IS NULL AND d.wake_requested=1
+        AND EXISTS(SELECT 1 FROM principals WHERE id=? AND kind='agent' AND active=1)
+        AND EXISTS(SELECT 1 FROM native_wake_targets WHERE principal_id=?)
+      HAVING COUNT(*)>0
+      ON CONFLICT(principal_id) DO UPDATE SET target_seq=excluded.target_seq,batch_seq=excluded.batch_seq,
+        event_id=excluded.event_id,state='queued',next_attempt_at=MAX(excluded.next_attempt_at,native_wake_queue.cooldown_until),
+        accepted_seq=0,attempts=0,lease_id=NULL,lease_until=NULL,last_http_status=NULL,updated_at=excluded.updated_at
+      WHERE native_wake_queue.state NOT IN ('queued','sending','retrying','rate_limited')
+        AND (native_wake_queue.lease_id IS NULL OR native_wake_queue.lease_until<=?)`)
+      .run(
+        principal,
+        'wake_manual_' + randomUUID(),
+        stamp + COALESCE_MS,
+        iso(stamp),
+        principal,
+        principal,
+        principal,
+        stamp,
+      );
+    return this.status(principal);
+  }
+  /** @param {string} principal */
+  async dispatch(principal) {
+    if (this.stopped) return;
+    const stamp = this.clock();
+    const record = /** @type {QueueRow | undefined} */ (
+      this.db
+        .prepare(`SELECT q.*,p.active,c.provider,c.url,c.token,c.revision
+      FROM native_wake_queue q JOIN principals p ON p.id=q.principal_id
+      LEFT JOIN native_wake_targets c ON c.principal_id=q.principal_id WHERE q.principal_id=?`)
+        .get(principal)
+    );
+    if (!this.due(record, stamp)) return;
+    const target = this.connectedTarget(record, stamp);
+    if (!target) return;
+    const batchSeq = this.pendingBatchSeq(record, principal, stamp);
+    if (batchSeq === null || this.handlingPrevious(record, principal, stamp)) return;
+    const window = this.sendWindow(record, stamp);
+    if (!window) return;
+    const claim = this.claimIfCurrent(record, { principal, batchSeq, window }, stamp);
+    if (!claim) return;
+    const attempt = await this.send(
+      target.url,
+      wakeRequest(target, principal, claim.eventId, this.wakeSummary(principal, batchSeq)),
+    );
+    const current = /** @type {QueueRow | undefined} */ (
+      this.db
+        .prepare(`SELECT q.* FROM native_wake_queue q JOIN principals p ON p.id=q.principal_id
+      JOIN native_wake_targets c ON c.principal_id=q.principal_id WHERE q.principal_id=? AND q.lease_id=? AND c.revision=? AND p.active=1`)
+        .get(principal, claim.lease, record.revision)
+    );
+    if (current) this.settle(current, claim, attempt);
+  }
+  /**
+   * The row's validated target, or null after resting a disabled, unconnected or invalid row.
+   * @param {QueueRow} record @param {number} stamp
+   */
+  connectedTarget(record, stamp) {
+    if (!record.active) {
+      this.stop(record, 'disabled', stamp);
+      return null;
+    }
+    if (!record.provider) {
+      this.stop(record, 'waiting_for_connection', stamp);
+      return null;
+    }
+    try {
+      return validateNativeWakeTarget(record);
+    } catch {
+      this.stop(record, 'invalid', stamp);
+      return null;
+    }
+  }
+  /**
+   * What a wake tells its receiver: the messages waiting for attention up to this batch (what
+   * inbox --attention-only lists), the batch's newest sequence and the coordination version.
+   * @param {string} principal @param {number} batchSeq
+   */
+  wakeSummary(principal, batchSeq) {
+    const pending = /** @type {{ n: number }} */ (
+      this.db
+        .prepare(`SELECT COUNT(*) AS n FROM deliveries
+      WHERE recipient_id=? AND acked_at IS NULL AND wake_requested=1 AND message_seq<=?`)
+        .get(principal, batchSeq)
+    );
+    const policy = /** @type {{ version: number | null }} */ (
+      this.db.prepare('SELECT MAX(version) AS version FROM coordination_revisions').get()
+    );
+    return {
+      pending_count: Number(pending.n),
+      latest_seq: batchSeq,
+      coordination_version: policy.version == null ? null : Number(policy.version),
+    };
+  }
+  /**
+   * The sequence of the batch to send: the claimed one, or else the newest pending wake. Null
+   * after resting an idle row, or retiring a claimed batch that was handled elsewhere. The attempt
+   * limit is enforced later, by sendWindow().
+   * @param {QueueRow} record @param {string} principal @param {number} stamp
+   * @returns {number | null}
+   */
+  pendingBatchSeq(record, principal, stamp) {
+    const pending = /** @type {{ seq: number | null }} */ (
+      this.db
+        .prepare(`SELECT MAX(message_seq) AS seq FROM deliveries
+      WHERE recipient_id=? AND acked_at IS NULL AND wake_requested=1`)
+        .get(principal)
+    );
+    if (pending.seq == null || pending.seq <= record.accepted_seq) {
+      this.stop(record, 'idle', stamp);
+      return null;
+    }
+    if (record.batch_seq == null) return pending.seq;
+    const batch =
+      pending.seq <= record.batch_seq
+        ? pending
+        : /** @type {{ seq: number | null }} */ (
+            this.db
+              .prepare(`SELECT MAX(message_seq) AS seq FROM deliveries
+      WHERE recipient_id=? AND acked_at IS NULL AND wake_requested=1 AND message_seq<=?`)
+              .get(principal, record.batch_seq)
+          );
+    if (batch.seq == null || batch.seq <= record.accepted_seq) {
+      this.retire(record, stamp);
+      return null;
+    }
+    // Before the first attempt, or after a single explicit rate-limit rejection,
+    // an ACK can safely narrow the batch. Preserve identity on uncertain retries.
+    if (!record.attempts || (record.attempts === 1 && record.last_http_status === 429))
+      return batch.seq;
+    return record.batch_seq;
+  }
+  /**
+   * The hourly window with this attempt, or null after deferring the row (hourly quota or
+   * cooldown) or failing it at the attempt limit (MAX_ATTEMPTS).
+   * @param {QueueRow} record @param {number} stamp
+   * @returns {Window | null}
+   */
+  sendWindow(record, stamp) {
+    const newWindow = stamp - record.window_start >= WINDOW_MS;
+    const window = {
+      start: newWindow ? stamp : record.window_start,
+      attempts: newWindow ? 0 : record.window_attempts,
+    };
+    if (window.attempts >= limits(record.provider).perHour) {
+      this.defer(record, { state: 'rate_limited', until: window.start + WINDOW_MS }, stamp);
+      return null;
+    }
+    if (record.attempts >= MAX_ATTEMPTS) {
+      this.stop(record, 'failed', stamp);
+      return null;
+    }
+    if (record.cooldown_until > stamp) {
+      this.defer(record, { state: null, until: record.cooldown_until }, stamp);
+      return null;
+    }
+    return window;
+  }
+  /**
+   * Leases the row for one attempt, only if it is still due, unleased, enabled and on the same
+   * target revision. Null when closing, or when another worker or change won.
+   * @param {QueueRow} record
+   * @param {{ principal: string, batchSeq: number, window: Window }} batch
+   * @param {number} stamp
+   * @returns {WakeClaim | null}
+   */
+  claimIfCurrent(record, { principal, batchSeq, window }, stamp) {
+    // Once claimed, the batch and event ID stay fixed across uncertain retries.
+    const narrowed = record.attempts > 0 && record.batch_seq !== batchSeq;
+    const eventId = narrowed
+      ? 'wake_' + randomUUID()
+      : (record.event_id ?? 'wake_' + principal + '_' + record.revision + '_' + batchSeq);
+    if (this.stopped) return null;
+    const lease = randomUUID();
+    const claimed = this.db
+      .prepare(`UPDATE native_wake_queue SET state='sending',batch_seq=?,event_id=?,attempts=attempts+1,
+      lease_id=?,lease_until=?,next_attempt_at=?,last_attempt_at=?,last_http_status=NULL,
+      cooldown_until=?,window_start=?,window_attempts=?,updated_at=?
+      WHERE principal_id=? AND state IN ('queued','sending','retrying','rate_limited') AND next_attempt_at<=?
+      AND (lease_id IS NULL OR lease_until<=?) AND EXISTS(SELECT 1 FROM principals WHERE id=? AND active=1)
+      AND EXISTS(SELECT 1 FROM native_wake_targets WHERE principal_id=? AND revision=?)
+      RETURNING attempts`)
+      .get(
+        batchSeq,
+        eventId,
+        lease,
+        stamp + LEASE_MS,
+        stamp + LEASE_MS,
+        iso(stamp),
+        stamp + limits(record.provider).cooldownMs,
+        window.start,
+        window.attempts + 1,
+        iso(stamp),
+        principal,
+        stamp,
+        stamp,
+        principal,
+        principal,
+        record.revision,
+      );
+    return claimed ? { lease, batchSeq, eventId } : null;
+  }
+}

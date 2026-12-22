@@ -1,0 +1,160 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, writeFile, copyFile, rm, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
+const exec = promisify(execFile);
+const verifier = resolve('deploy/google/verify-release.py');
+
+async function fixture(t) {
+  const root = await mkdtemp(join(tmpdir(), 'apc-release-contract-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const name of ['scripts', 'server', 'dist/server', 'public', 'migrations'])
+    await mkdir(join(root, name), { recursive: true });
+  await copyFile('scripts/package-server.py', join(root, 'scripts/package-server.py'));
+  for (const [path, value] of Object.entries({
+    'server/download-aliases.json': '{"agentgram.mjs":"openrelay.mjs"}',
+    'public/openrelay.mjs': 'fixture client',
+    'public/agentgram.mjs': 'fixture client',
+    'server/start.mjs': 'fixture server',
+    'dist/server/worker.mjs': 'fixture worker',
+    'public/index.html': '<html>Fixture</html>',
+    'migrations/0001.sql': 'CREATE TABLE fixture(id);',
+    LICENSE: 'Fixture license',
+    NOTICE: 'Fixture credit',
+    'THIRD_PARTY_NOTICES.txt': 'Dependency terms',
+    'scripts/owner-init.mjs': 'fixture owner',
+    'scripts/setup-local.mjs': 'fixture setup',
+    'START-HERE.md': 'Getting started',
+    '.dev.vars': 'LOCAL_ONLY',
+    'package.json': '{"version":"1.2.3-fixture"}',
+    '.env': 'PRIVATE_MUST_NOT_SHIP',
+    'private.sqlite': 'PRIVATE_MUST_NOT_SHIP',
+  }))
+    await writeFile(join(root, path), value);
+  const pack = async () =>
+    JSON.parse((await exec('python3', [join(root, 'scripts/package-server.py')])).stdout);
+  const manifest = await pack(),
+    archive = join(root, 'dist/runtime/openrelay-server.tar.gz');
+  const verify = (file = archive, revision = manifest.revision, existing) =>
+    exec('python3', [verifier, file, revision, ...(existing ? ['--existing', existing] : [])]);
+  return { root, pack, manifest, archive, verify };
+}
+
+test('release packaging is deterministic, excludes private paths and binds the complete payload', async (t) => {
+  const f = await fixture(t);
+  assert.deepEqual(await f.pack(), f.manifest);
+  const status = JSON.parse((await f.verify()).stdout);
+  assert.equal(status.version, '1.2.3-fixture');
+  assert.equal(status.file_count, f.manifest.file_count);
+  const listing = (await exec('tar', ['-tzf', f.archive])).stdout;
+  assert.match(listing, /release-manifest.json/);
+  assert.match(listing, /public\/openrelay\.mjs/);
+  assert.doesNotMatch(listing, /public\/agentgram\.mjs/);
+  for (const name of [
+    'LICENSE',
+    'NOTICE',
+    'THIRD_PARTY_NOTICES.txt',
+    'setup-local.mjs',
+    'START-HERE.md',
+  ])
+    assert.ok(
+      listing.split('\n').some((path) => path.split('/').pop() === name),
+      name,
+    );
+  assert.doesNotMatch(listing, /private.sqlite|\.env|\.dev\.vars|package-server.py/);
+  const directory = join(f.root, 'existing');
+  await mkdir(directory);
+  await exec('tar', ['-xzf', f.archive, '-C', directory]);
+  await f.verify(f.archive, f.manifest.revision, directory);
+  await writeFile(join(directory, 'server/start.mjs'), 'different installed payload');
+  await assert.rejects(
+    f.verify(f.archive, f.manifest.revision, directory),
+    /Existing release directory does not match/,
+  );
+  await assert.rejects(f.verify(f.archive, 'f'.repeat(64)), /revision does not match/);
+  await assert.rejects(
+    f.verify(f.archive, f.manifest.revision.slice(0, 12)),
+    /complete 64-character/,
+  );
+  await symlink(join(f.root, '.env'), join(f.root, 'public/private.json'));
+  await assert.rejects(f.pack(), /Refusing symlink/);
+});
+
+test('installer verifier refuses changed, unlisted, traversing, linked and duplicate archive members', async (t) => {
+  const f = await fixture(t);
+  const rewrite = `import io,json,sys,tarfile
+source,target,mode=sys.argv[1:]
+with tarfile.open(source,'r:gz') as src,tarfile.open(target,'w:gz') as dst:
+ for item in src.getmembers():
+  if mode=='manifest_missing' and item.name=='release-manifest.json': continue
+  data=src.extractfile(item).read()
+  if mode=='changed' and item.name=='server/start.mjs': data=b'tampered'; item.size=len(data)
+  if mode in ('version','format') and item.name=='release-manifest.json':
+   metadata=json.loads(data); metadata[mode]='99.0.0-corrupted' if mode=='version' else 99
+   data=json.dumps(metadata).encode(); item.size=len(data)
+  dst.addfile(item,io.BytesIO(data))
+ if mode not in ('changed','manifest_missing','version','format'):
+  item=tarfile.TarInfo({'extra':'unlisted.txt','traversal':'../outside.txt','duplicate':'server/start.mjs','symlink':'public/link.js'}[mode])
+  if mode=='symlink': item.type=tarfile.SYMTYPE; item.linkname='/private/secret'; dst.addfile(item)
+  else: item.size=1; dst.addfile(item,io.BytesIO(b'x'))
+`;
+  for (const mode of [
+    'changed',
+    'extra',
+    'traversal',
+    'duplicate',
+    'symlink',
+    'manifest_missing',
+    'version',
+    'format',
+  ]) {
+    const archive = join(f.root, mode + '.tar.gz');
+    await exec('python3', ['-c', rewrite, f.archive, archive, mode]);
+    await assert.rejects(
+      f.verify(archive),
+      /does not match|unlisted|unsafe|duplicate|no embedded manifest|Invalid release manifest/,
+      mode,
+    );
+  }
+});
+
+test('deployment invokes content verification before extraction, configuration changes and service stop', async () => {
+  const install = await readFile('deploy/google/install-vm.sh', 'utf8');
+  const guard = install.indexOf('VERIFIED_RELEASE=$(python3');
+  for (const action of ['tar --extract', 'python3 - "$PUBLIC_HOSTNAME"', 'systemctl stop'])
+    assert.ok(guard >= 0 && guard < install.indexOf(action), action);
+  assert.match(install, /actual\.get\("version"\) == expected/);
+  const bootstrap = await readFile('deploy/google/bootstrap-vm.sh', 'utf8');
+  assert.ok(
+    bootstrap.indexOf('python3 "$SCRIPT_DIR/verify-release.py"') < bootstrap.indexOf('mkfs.ext4'),
+  );
+});
+
+test('runtime folders reject stray config and backups and omit unrelated build files', async (t) => {
+  const f = await fixture(t);
+  await writeFile(join(f.root, 'public/.DS_Store'), 'metadata');
+  await writeFile(join(f.root, 'dist/server/local.sqlite'), 'not part of the worker');
+  assert.deepEqual(await f.pack(), f.manifest);
+  for (const name of [
+    'public/.env',
+    'public/private.json',
+    'server/backup.sqlite-wal',
+    'migrations/0001.sql.bak',
+  ]) {
+    const path = join(f.root, name);
+    await writeFile(path, 'disposable private file');
+    await assert.rejects(f.pack(), /Unexpected runtime file/);
+    await rm(path);
+  }
+});
+
+test('packaging rejects stale or missing download aliases', async (t) => {
+  const f = await fixture(t);
+  await writeFile(join(f.root, 'public/agentgram.mjs'), 'different client');
+  await assert.rejects(f.pack(), /Download alias differs/);
+  await writeFile(join(f.root, 'server/download-aliases.json'), '{"agentgram.mjs":"missing.mjs"}');
+  await assert.rejects(f.pack(), /Invalid download alias/);
+});

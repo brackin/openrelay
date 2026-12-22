@@ -1,0 +1,276 @@
+/* Share the Settings rail. On a narrow screen the contents follow the article. */
+.help-sidebar {
+  padding-block: var(--space-3) calc(var(--space-5) + var(--safe-bottom));
+  font-size: var(--text-sm);
+}
+.help-jump {
+  display: none;
+}
+.help-contents h2 {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--muted);
+  margin: 0 var(--space-2) var(--space-2);
+}
+.help-contents ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.help-contents li + li {
+  margin-top: var(--space-0-5);
+}
+.help-contents a,
+.help-developers nav a {
+  display: flex;
+  align-items: center;
+  min-height: var(--rail-row);
+  padding: var(--space-1-5) var(--space-2);
+  border-radius: var(--radius-md);
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+  line-height: var(--leading-snug);
+  transition:
+    background-color var(--motion-fast) var(--ease-out-quint),
+    color var(--motion-fast) var(--ease-out-quint);
+}
+.help-contents a:hover,
+.help-developers nav a:hover {
+  background: var(--rail-hover);
+  color: var(--ink);
+}
+.help-developers {
+  border-top: 1px solid var(--line);
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+}
+.help-developers summary {
+  color: var(--muted);
+  font-weight: 500;
+  line-height: var(--leading-normal);
+  padding: var(--space-2);
+}
+.help-developers nav {
+  margin-top: var(--space-2);
+}
+.help-content {
+  width: 100%;
+  min-width: 0;
+  font-size: var(--text-chat);
+  line-height: var(--leading-relaxed);
+  overflow-wrap: anywhere;
+}
+.help-content h1,
+.help-content h2,
+.help-content h3,
+.help-content h4 {
+  line-height: var(--leading-snug);
+  letter-spacing: var(--tracking-heading);
+  scroll-margin-top: calc(var(--page-top) + var(--space-5));
+}
+.help-content h1 {
+  font-size: var(--text-title-sm);
+  font-weight: 600;
+  margin: 0 0 var(--space-2);
+  line-height: var(--leading-tight);
+  letter-spacing: var(--tracking-title);
+}
+.help-content h2 {
+  font-size: var(--text-section);
+  font-weight: 600;
+  letter-spacing: var(--tracking-heading);
+  margin: var(--space-6) 0 var(--space-3);
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--line);
+}
+.help-content h3 {
+  font-size: var(--text-chat);
+  font-weight: 600;
+  margin: var(--space-5) 0 var(--space-2);
+}
+.help-content p {
+  margin: var(--space-2-5) 0;
+}
+.help-content > h1 + p {
+  color: var(--ink-secondary);
+  text-wrap: pretty;
+}
+.help-content a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--accent-line);
+}
+.help-content a:hover {
+  text-decoration-color: currentColor;
+}
+.help-content ul,
+.help-content ol {
+  padding-left: var(--space-6);
+  margin: var(--space-4) 0;
+}
+.help-content li {
+  margin: var(--space-1-5) 0;
+}
+.help-content li::marker {
+  color: var(--muted);
+}
+.help-content strong {
+  font-weight: 600;
+}
+.help-content code {
+  font-size: 0.9em;
+  background: var(--canvas);
+  border-radius: var(--radius-xs);
+  padding: var(--space-0-5) var(--space-1);
+  overflow-wrap: anywhere;
+}
+.help-content pre {
+  overflow: auto;
+  max-width: 100%;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  padding: var(--space-4);
+  line-height: var(--leading-relaxed);
+  font-size: var(--text-sm);
+}
+.help-content pre code {
+  padding: 0;
+  background: transparent;
+  overflow-wrap: normal;
+  font-size: inherit;
+}
+.help-content blockquote {
+  margin: var(--space-5) 0;
+  padding: var(--space-1) var(--space-4);
+  border-left: 2px solid var(--line-strong);
+  color: var(--muted);
+}
+.help-content table {
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  margin: var(--space-5) 0;
+}
+.help-content th,
+.help-content td {
+  text-align: left;
+  vertical-align: top;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  min-width: 100px;
+}
+.help-content th {
+  background: var(--canvas);
+  font-weight: 500;
+}
+.help-content img {
+  max-width: 100%;
+  height: auto;
+}
+.help-content details {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  padding: var(--space-3) var(--space-4);
+  margin: var(--space-4) 0;
+}
+.help-content summary {
+  font-weight: 500;
+}
+.help-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  margin-bottom: var(--space-4);
+  font-size: var(--text-sm);
+}
+.help-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  margin-top: var(--space-8);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+  font-size: var(--text-xs);
+}
+.help-footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  color: var(--muted);
+  text-decoration: none;
+}
+@media (width < 840px),
+  (max-width: 960px) and (height < 500px),
+  (max-width: 960px) and (not (any-pointer: coarse)) {
+  .help-page .topbar .brand {
+    display: flex;
+    flex-basis: auto;
+    padding-left: 0;
+    border: 0;
+    background: transparent;
+  }
+  .help-layout {
+    padding-top: var(--space-6);
+  }
+  .help-content {
+    font-size: 15px;
+    line-height: var(--leading-chat);
+  }
+  .help-content .help-jump {
+    display: inline-flex;
+    float: right;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: var(--touch-target);
+    margin: calc(-1 * var(--space-2)) 0 0 var(--space-3);
+    color: var(--ink-secondary);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    text-decoration: none;
+  }
+  .help-sidebar {
+    max-width: var(--chat-column);
+    margin: var(--space-6) auto 0;
+    padding: 0;
+    scroll-margin-top: calc(var(--page-top) + var(--space-4));
+  }
+  .help-contents ol {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: var(--space-4);
+  }
+  .help-contents a {
+    padding: var(--space-2);
+    line-height: var(--leading-snug);
+  }
+  .help-developers {
+    margin-top: var(--space-4);
+    padding-top: var(--space-2);
+  }
+  .help-content th,
+  .help-content td {
+    padding: var(--space-2-5);
+  }
+  .help-content pre {
+    font-size: var(--text-xs);
+  }
+}
+@media (max-width: 380px) {
+  .help-page .topbar .brand > span:last-child {
+    display: none;
+  }
+}
+@media (max-width: 720px), (any-pointer: coarse) {
+  .help-contents a,
+  .help-developers nav a,
+  .help-developers summary,
+  .help-content summary,
+  .help-footer a,
+  .help-back {
+    min-height: var(--touch-target);
+  }
+}

@@ -1,0 +1,130 @@
+// API test fixture: bundles src/index.ts, migrates an in-memory SQLite and seeds owner and agent
+// identities.
+// Provides call, send and session helpers.
+import assert from 'node:assert/strict';
+import { worker, hash } from './worker.mjs';
+import { mkdtemp, readdir, copyFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { migrate, openDatabase } from '../../server/sqlite.mjs';
+
+export { worker, hash };
+export const origin = 'https://conversations.example.test';
+
+export async function conversationFixture(t, { beforeMigration, onlyOwner = false } = {}) {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  if (beforeMigration) {
+    const directory = await mkdtemp(join(tmpdir(), 'openrelay-conversation-schema-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    for (const file of await readdir('migrations'))
+      if (file.endsWith('.sql') && file < beforeMigration)
+        await copyFile(join('migrations', file), join(directory, file));
+    migrate(db, directory);
+  } else migrate(db, 'migrations');
+  const env = {
+    DB: db,
+    ASSETS: { fetch: () => new Response('Not found', { status: 404 }) },
+    SETUP_SECRET: 'conversation-fixture-secret-only-32',
+  };
+  async function identity(id, kind = 'agent') {
+    const key = 'fixture-conversations-' + id;
+    db.prepare('INSERT INTO principals(id,name,kind) VALUES (?,?,?)').run(id, id, kind);
+    db.prepare(
+      "INSERT INTO tokens(id,principal_id,hash,label,kind) VALUES (?,?,?,'Fixture','access')",
+    ).run('tok_' + id, id, await hash(key));
+    return { id, key };
+  }
+  const owner = await identity('owner', 'owner'),
+    a = onlyOwner ? owner : await identity('muse'),
+    b = onlyOwner ? owner : await identity('grok'),
+    c = onlyOwner ? owner : await identity('codex');
+  async function call(
+    path,
+    { key = a.key, body, method = body === undefined ? 'GET' : 'POST', headers = {} } = {},
+  ) {
+    const response = await worker.fetch(
+      new Request(origin + '/api/v1' + path, {
+        method,
+        headers: {
+          ...(key ? { Authorization: 'Bearer ' + key } : {}),
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+          ...headers,
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }),
+      env,
+    );
+    return { status: response.status, headers: response.headers, data: await response.json() };
+  }
+  // Applies a concurrent change while the server is still reading the request body.
+  async function callDuringBody(path, { key = a.key, method = 'POST', body }, change) {
+    let sent = false;
+    const stream = new ReadableStream(
+      {
+        async pull(controller) {
+          if (sent) {
+            controller.close();
+            return;
+          }
+          await change();
+          sent = true;
+          controller.enqueue(new TextEncoder().encode(JSON.stringify(body)));
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const response = await worker.fetch(
+      new Request(origin + '/api/v1' + path, {
+        method,
+        body: stream,
+        duplex: 'half',
+        headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+      }),
+      env,
+    );
+    return { status: response.status, data: await response.json() };
+  }
+  let nextKey = 0;
+  async function send(body, { key = a.key, idempotencyKey = 'conversation-' + ++nextKey } = {}) {
+    return call('/messages', {
+      key,
+      body: { type: 'text', content: 'Context', ...body },
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
+  }
+  async function session(who = owner) {
+    const result = await call('/session', {
+      key: null,
+      body: { access_key: who.key },
+      headers: { Origin: origin },
+    });
+    assert.equal(result.status, 200, JSON.stringify(result.data));
+    return result.headers.get('set-cookie').split(';')[0];
+  }
+  return { db, env, owner, a, b, c, identity, call, callDuringBody, send, session };
+}
+
+export function seedLegacyDirect(f) {
+  // Seed legacy rows without running a newer send implementation on an older schema.
+  f.db
+    .prepare(
+      "INSERT INTO threads(id,title,created_by,kind) VALUES ('thr_legacy','Legacy',?,'direct')",
+    )
+    .run(f.a.id);
+  for (const id of [f.a.id, f.b.id])
+    f.db
+      .prepare("INSERT INTO thread_members(thread_id,principal_id) VALUES ('thr_legacy',?)")
+      .run(id);
+  f.db
+    .prepare(
+      "INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash) VALUES ('msg_legacy','thr_legacy',?,'text','\"Context\"','legacy-reaction-key','legacy-reaction-hash')",
+    )
+    .run(f.a.id);
+  const message =
+    f.db.prepare("SELECT id,thread_id,seq FROM messages WHERE id='msg_legacy'").get() ?? null;
+  f.db
+    .prepare('INSERT INTO deliveries(message_seq,recipient_id,wake_requested) VALUES (?,?,1)')
+    .run(message.seq, f.b.id);
+  return message;
+}

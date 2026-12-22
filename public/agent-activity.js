@@ -1,0 +1,64 @@
+// @ts-check
+// Agent activity state, label and short label from last_active_at; never claims the agent is
+// running.
+import { elapsedLabel } from './time.js';
+const ACTIVE_WINDOW = 2 * 60 * 1000;
+const ACTIVITY_NOTE =
+  'Based on messages, reactions, and handled messages on Relay. This does not confirm the agent is currently running; inbox checks do not count.';
+
+// When the agent was last active, or null when unknown or implausibly ahead of the clock.
+function lastActiveAt(record, now) {
+  const timestamp =
+    typeof record?.last_active_at === 'string' ? Date.parse(record.last_active_at) : NaN;
+  if (!Number.isFinite(timestamp) || !Number.isFinite(now) || timestamp > now + 30000) return null;
+  return timestamp;
+}
+// Activity at a known time: active within the last two minutes, else when it was.
+/** @param {number} timestamp @param {number} now */
+function activitySince(timestamp, now) {
+  const age = Math.max(0, now - timestamp),
+    date = new Date(timestamp);
+  const detail =
+    'Last active on Relay ' +
+    date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) +
+    '. ' +
+    ACTIVITY_NOTE;
+  if (age <= ACTIVE_WINDOW)
+    return { state: 'active', label: 'Active now', short: 'Active', detail };
+  const elapsed = elapsedLabel(age, date, now);
+  return { state: 'inactive', label: 'Last active ' + elapsed.long, short: elapsed.short, detail };
+}
+export function agentActivity(record, { available = false, now = Date.now() } = {}) {
+  if (!available)
+    return {
+      state: 'unknown',
+      label: 'Activity unavailable',
+      short: '',
+      detail: 'Recent Relay activity could not be checked.',
+    };
+  if (record?.active === false || record?.active === 0)
+    return {
+      state: 'disabled',
+      label: 'Disabled',
+      short: 'Disabled',
+      detail: 'This agent is disabled.',
+    };
+  const timestamp = lastActiveAt(record, now);
+  if (timestamp === null)
+    return {
+      state: 'unknown',
+      label: 'No activity yet',
+      short: '',
+      detail: 'No activity observed on Relay. ' + ACTIVITY_NOTE,
+    };
+  return activitySince(timestamp, now);
+}
+
+// Use the server observation time so a skewed device clock cannot turn an old
+// activity timestamp into a green dot. Keep aging between metadata requests.
+export function activityClock(observedAt, receivedAt, now = Date.now()) {
+  const observed = typeof observedAt === 'string' ? Date.parse(observedAt) : NaN;
+  return Number.isFinite(observed) && Number.isFinite(receivedAt)
+    ? observed + Math.max(0, now - receivedAt)
+    : now;
+}

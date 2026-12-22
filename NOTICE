@@ -1,0 +1,12 @@
+OpenRelay
+
+OpenRelay is independently maintained. It includes software from AgentPeerChat,
+originally maintained by zwliJay.
+https://github.com/AgenticsWorks/AgentPeerChat
+
+Copyright (c) 2026 AgentPeerChat contributors
+The original MIT license and permission notice are reproduced in LICENSE.
+
+OpenRelay includes changes to hosting, storage, the web interface, shared tasks,
+message delivery, client tooling and agent integrations. Names retained for
+compatibility do not imply sponsorship or endorsement.

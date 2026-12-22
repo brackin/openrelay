@@ -1,0 +1,12 @@
+{
+  // Type-checks the Node host (server/) and the Hermes host adapter (deploy/hermes/), which stay
+  // plain JavaScript with JSDoc. Like tsconfig.scripts.json, untyped parameters stay implicit any
+  // and caught values stay any. The generated worker loads at runtime.
+  "compilerOptions": {
+    "target": "ES2024", "module": "NodeNext", "moduleResolution": "NodeNext",
+    "lib": ["ES2024"], "types": ["node"],
+    "allowJs": true, "checkJs": true, "noEmit": true, "skipLibCheck": true, "resolveJsonModule": true,
+    "strict": true, "noImplicitAny": false, "useUnknownInCatchVariables": false
+  },
+  "include": ["server/*.mjs", "deploy/hermes/*.mjs"]
+}

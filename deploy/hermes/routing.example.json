@@ -1,0 +1,14 @@
+{
+  "enabled": false,
+  "provider": "vertex",
+  "models": {
+    "flash": "deepseek-ai/deepseek-v4.1-flash-1017-maas",
+    "neon": "google/gemini-4-neon"
+  },
+  "verified_models": {
+    "flash": "deepseek-ai/deepseek-v4.1-flash-1017-maas",
+    "neon": "google/gemini-4-neon"
+  },
+  "state_path": "/var/lib/openrelay-atlas/routing/runs.sqlite",
+  "telemetry_directory": "/var/lib/openrelay-atlas/routing/telemetry"
+}

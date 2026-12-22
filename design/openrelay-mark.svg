@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <rect class="lit" y="8.571" width="6.857" height="6.857" rx="2.143" fill="#245bd6"/>
+  <rect class="lit" x="8.571" y="17.143" width="6.857" height="6.857" rx="2.143" fill="#404dd4"/>
+  <rect class="lit" x="17.143" width="6.857" height="6.857" rx="2.143" fill="#5b3fd1"/>
+  <rect class="half" x="8.571" y="8.571" width="6.857" height="6.857" rx="2.143" fill="#404dd4" fill-opacity=".5"/>
+  <rect class="half" x="17.143" y="17.143" width="6.857" height="6.857" rx="2.143" fill="#4d46d2" fill-opacity=".5"/>
+  <rect class="dim" width="6.857" height="6.857" rx="2.143" fill="#3254d5" fill-opacity=".16"/>
+  <rect class="dim" x="8.571" width="6.857" height="6.857" rx="2.143" fill="#4d46d2" fill-opacity=".16"/>
+  <rect class="dim" x="17.143" y="8.571" width="6.857" height="6.857" rx="2.143" fill="#4d46d2" fill-opacity=".16"/>
+  <rect class="dim" y="17.143" width="6.857" height="6.857" rx="2.143" fill="#245bd6" fill-opacity=".16"/>
+</svg>

@@ -1,0 +1,88 @@
+// @ts-check
+// Shared transport plus the session-ended signal; each screen owns its drafts and stale-request guards.
+
+/**
+ * @typedef {Error & { status?: number, code?: string }} ApiError
+ * @typedef {{ method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', data?: unknown, key?: string }} RequestOptions
+ * @typedef {(path: string, options?: RequestOptions) => Promise<any>} Api
+ */
+const session = new EventTarget();
+
+/** Tells the page's one listener that a current request found the session ended or changed. @param {ApiError} [error] */
+export function signedOut(
+  error = Object.assign(new Error('Your session has ended. Sign in again.'), { status: 401 }),
+) {
+  session.dispatchEvent(new CustomEvent('signed-out', { detail: error }));
+}
+/** @param {(error: ApiError) => void} listener */
+export function onSignedOut(listener) {
+  session.addEventListener('signed-out', (event) =>
+    listener(/** @type {CustomEvent} */ (event).detail),
+  );
+}
+/** Reports a 401 to the page's listener; true when it did. @param {any} error */
+export function unauthorized(error) {
+  if (error?.status !== 401) return false;
+  signedOut(error);
+  return true;
+}
+/** A 4xx other than 408 means the server rejected the request, so repeating it cannot succeed. @param {any} error */
+export const rejected = (error) =>
+  error.status >= 400 && error.status < 500 && error.status !== 408;
+/**
+ * The fetch options for one request: JSON with a body, and an idempotency key when given.
+ * @param {RequestOptions['method']} method @param {unknown} data @param {string | undefined} key
+ * @returns {RequestInit}
+ */
+function requestInit(method, data, key) {
+  return {
+    method,
+    credentials: 'same-origin',
+    cache: 'no-store',
+    redirect: 'error',
+    signal: AbortSignal.timeout(15000),
+    headers: {
+      ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...(key ? { 'Idempotency-Key': key } : {}),
+    },
+    ...(data === undefined ? {} : { body: JSON.stringify(data) }),
+  };
+}
+/** @returns {Api} */
+export function createApiClient({
+  networkError = 'Couldn’t confirm the request. Check your connection and try again.',
+  responseError = 'The server returned an unexpected response. Please try again.',
+  useErrorDescription = true,
+  includeErrorCode = false,
+} = {}) {
+  // The error for a response the server refused: an ended session, else the server's message.
+  /** @param {Response} response @param {any} result @returns {ApiError} */
+  function failure(response, result) {
+    const message =
+      response.status === 401
+        ? 'Your session has ended. Sign in again.'
+        : result.error?.message ||
+          (useErrorDescription && result.error_description) ||
+          'The request couldn’t be completed. Please try again.';
+    return Object.assign(new Error(message), {
+      status: response.status,
+      ...(includeErrorCode ? { code: result.error?.code } : {}),
+    });
+  }
+  return async function api(path, { method = 'GET', data, key } = {}) {
+    let response;
+    try {
+      response = await fetch('/api/v1' + path, requestInit(method, data, key));
+    } catch {
+      throw new Error(networkError);
+    }
+    let result;
+    try {
+      result = await response.json();
+    } catch {
+      throw new Error(responseError);
+    }
+    if (!response.ok) throw failure(response, result);
+    return result;
+  };
+}

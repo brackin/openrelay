@@ -1,0 +1,17 @@
+{
+  "printWidth": 100,
+  "singleQuote": true,
+  "ignorePatterns": [
+    "**/*.md",
+    "**/*.html",
+    "**/*.json",
+    "**/*.yml",
+    "**/*.yaml",
+    "**/*.webmanifest",
+    "public/*.mjs",
+    "public/emoji-data.js",
+    "public/emoji-data.d.ts",
+    "public/references/**",
+    "tests/fixtures/**"
+  ]
+}

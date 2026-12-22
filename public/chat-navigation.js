@@ -1,0 +1,423 @@
+// @ts-check
+// Moving around the workspace: the URL hash, the views (chat, Inbox, Tasks), selecting a
+// conversation, opening and closing a reply thread, and the phone navigation drawer. Leaving a
+// transcript bumps state.selection and opening or closing a thread bumps state.branchSelection,
+// so async work that started before can tell it no longer applies.
+/** @import { Branch, Chat, ChatState, FeedPosition, Pending, ViewName } from './chat-state.js' */
+import { emptyHistory } from './paged-feed.js';
+import { $, el } from './dom.js';
+import { SHARED_CHANNELS, customChannel, emptyFeed, stillOpen, viewingChat } from './chat-state.js';
+import { absorbPeople, members, selectedThread, title } from './chat-people.js';
+import { saveDrafts } from './chat-drafts.js';
+import { captureFeedPosition } from './chat-scroll.js';
+import { endPreview, setHistoryStatus } from './chat-dom.js';
+import { renderComposer } from './chat-composer.js';
+import { renderFeed, renderHeading } from './chat-transcript.js';
+import { renderSidebar } from './chat-sidebar.js';
+import { loadBranch, loadFeed } from './chat-history.js';
+import { renderWorking } from './chat-working.js';
+import { renderQuestionBanners, showWaiting } from './owner-questions.js';
+
+// The workspace shows a conversation, the Inbox, Tasks or what is waiting on the owner. Each view
+// has a sidebar link and a button that opens the navigation on a phone.
+const VIEWS = {
+  chat: { link: '#team-link', menu: '#open-nav' },
+  inbox: {
+    link: '#inbox-link',
+    menu: '#inbox-open-nav',
+    title: 'Inbox · Relay',
+    /** @param {Chat} chat */
+    show: (chat) => chat.inbox.setVisible(true),
+  },
+  tasks: {
+    link: '#tasks-link',
+    menu: '#tasks-open-nav',
+    title: 'Tasks · Relay',
+    /** @param {Chat} chat */
+    show: (chat) => chat.tasks.show(chat.state.taskId),
+  },
+  waiting: {
+    link: '#waiting-link',
+    menu: '#waiting-open-nav',
+    title: 'Waiting on you · Relay',
+    /** @param {Chat} chat */
+    show: (chat) => showWaiting(chat),
+  },
+};
+// The hash names the open task or view, else the conversation (Team by default) and thread.
+/** @param {ChatState} state */
+export function updateHash(state) {
+  const params = new URLSearchParams();
+  if (!viewingChat(state)) {
+    history.replaceState(
+      null,
+      '',
+      location.pathname +
+        location.search +
+        (state.view === 'tasks' && state.taskId
+          ? '#task=' + encodeURIComponent(state.taskId)
+          : '#view=' + state.view),
+    );
+    return;
+  }
+  if (state.selected && state.selected !== 'thr_team') params.set('thread', state.selected);
+  if (state.branch) params.set('topic', state.branch.root.id);
+  history.replaceState(
+    null,
+    '',
+    location.pathname + location.search + (params.size ? '#' + params : ''),
+  );
+}
+// After a thread closes with the keyboard: its reply button in the channel, else the title.
+/** @param {Chat} chat @param {string | undefined} rootId */
+function focusTopicTrigger({ motion }, rootId) {
+  const trigger =
+    rootId &&
+    /** @type {HTMLElement | null} Actions are buttons. */ (
+      $('#messages').querySelector(`[data-action="open-topic"][data-id="${CSS.escape(rootId)}"]`)
+    );
+  (trigger || $('#thread-title')).focus({ preventScroll: true });
+  if (rootId) motion.open($('#conversation .conversation-heading'));
+}
+// Closes the reply thread. The channel's place is captured before the panel's width goes, then
+// restored in the wider channel.
+/** @param {Chat} chat */
+export function closeTopic(chat, { hash = true, focus = false } = {}) {
+  const { state, motion, receipts, reactions } = chat;
+  chat.mentionComposers.get('topic')?.close();
+  const rootId = state.branch?.root.id,
+    position = captureFeedPosition(state, rootId);
+  motion.stop($('#topic-panel'));
+  // The panel hides now; a copy of it slides out over where it was.
+  if (!$('#topic-panel').hidden) motion.slideOut($('#topic-panel'));
+  receipts.invalidate();
+  reactions.invalidate();
+  state.branchSelection++;
+  state.branch = null;
+  $('#topic-panel').hidden = true;
+  $('#workspace').classList.remove('topic-open');
+  $('#jump-replies').hidden = true;
+  if (hash) updateHash(state);
+  renderFeed(chat, { position });
+  if (focus) focusTopicTrigger(chat, rootId);
+}
+// Hides the panels of the other views.
+/** @param {Chat} chat @param {ViewName} view */
+export function setView({ state, tasks, inbox }, view) {
+  state.view = view;
+  $('#workspace').classList.toggle('inbox-open', view === 'inbox');
+  $('#workspace').classList.toggle('tasks-open', view === 'tasks');
+  $('#workspace').classList.toggle('waiting-open', view === 'waiting');
+  if (view !== 'tasks') tasks.hide();
+  if (view !== 'inbox') inbox.setVisible(false);
+  if (view !== 'waiting') $('#waiting-panel').hidden = true;
+}
+// How many conversations left keep their rows to show at once when opened again.
+const KEPT_TRANSCRIPTS = 8;
+// Keeps the loaded transcript's rows, without this page's pending send or unread marks, to show
+// at once if its conversation opens again. They show as a preview until it loads.
+/** @param {ChatState} state */
+function keepTranscript(state) {
+  const id = state.feed.threadId,
+    rows = [...$('#messages').children].filter(
+      (row) =>
+        !row.matches('.new-messages-divider, [data-send-key]') &&
+        !row.querySelector('[data-send-key]'),
+    );
+  if (!id || !state.feed.loaded || !rows.length) return;
+  for (const row of rows) {
+    for (const element of [row, ...row.querySelectorAll('.message')])
+      element.classList.remove(
+        'is-new',
+        'is-unread-boundary',
+        'starts-unread',
+        'is-revealed',
+        'is-open',
+      );
+    for (const label of row.querySelectorAll('.new-message-label')) label.remove();
+  }
+  state.transcripts.delete(id);
+  state.transcripts.set(id, rows);
+  for (const old of state.transcripts.keys()) {
+    if (state.transcripts.size <= KEPT_TRANSCRIPTS) break;
+    state.transcripts.delete(old);
+  }
+}
+// Leaves the open transcript for a view or another conversation. Drafts are saved, and the
+// transcript's observers, composers and pending navigation stop. Moving between tasks keeps
+// the reply thread.
+/**
+ * @param {Chat} chat @param {ViewName} view
+ * @param {{ selected?: string | null, pending?: Pending | null }} [next]
+ */
+function leaveTranscript(chat, view, { selected = chat.state.selected, pending = null } = {}) {
+  const { state, unread, directDrafts } = chat;
+  const changed = state.view !== view;
+  saveDrafts(state);
+  keepTranscript(state);
+  setView(chat, view);
+  state.selection++;
+  state.pending = pending;
+  state.selected = selected;
+  state.feed = emptyFeed(selected);
+  unread.reset();
+  directDrafts.close();
+  for (const composer of chat.mentionComposers.values()) composer.close();
+  if (changed || view !== 'tasks') closeTopic(chat, { hash: false });
+  setNavigationOpen(false);
+}
+// The conversation while it loads, with its heading if it is known: the rows it showed when it
+// was last open, inert and at their end, else placeholders after a moment. It fades in.
+/** @param {Chat} chat @param {string} id */
+function showConversationLoading(chat, id) {
+  const cached = chat.state.transcripts.get(id) || [],
+    list = $('#messages'),
+    scroll = $('#message-scroll');
+  list.replaceChildren(...cached);
+  // The last conversation's working line goes with it; this one's shows once it has loaded.
+  renderWorking(chat);
+  list.inert = cached.length > 0;
+  scroll.classList.toggle('is-cached', cached.length > 0);
+  if (cached.length) scroll.scrollTop = scroll.scrollHeight;
+  chat.motion.swap(list);
+  $('#message-empty').hidden = true;
+  $('#jump-latest').hidden = true;
+  setHistoryStatus('Loading messages…', true);
+  renderHeading(chat, { loading: true });
+  renderSidebar(chat);
+}
+// A conversation's metadata (its kind, title and members), when its first page will not carry
+// it: a DM's page does, and so does the Team channel's once known.
+/** @param {Chat} chat @param {string} id */
+function loadMetadata({ state, api }, id) {
+  const known = state.threads.get(id);
+  if (known && (known.kind === 'direct' || id === state.team?.id)) return null;
+  return api(`/threads/${encodeURIComponent(id)}?metadata_only=1`);
+}
+// Opens a conversation and its latest page. Its kind picks the page's address, so an unknown
+// conversation's metadata comes first; a known group's loads beside the page. A failed load says
+// so in the transcript and leaves Retry to the sync.
+/** @param {Chat} chat @param {string} id @param {{ hash?: boolean, pending?: Pending | null }} [options] */
+export async function selectConversation(chat, id, { hash = true, pending = null } = {}) {
+  const { state } = chat;
+  leaveTranscript(chat, 'chat', { selected: id, pending });
+  const current = stillOpen(state);
+  showConversationLoading(chat, id);
+  if (hash) updateHash(state);
+  try {
+    let metadata = loadMetadata(chat, id);
+    const absorb = (/** @type {any} */ context) => {
+      if (!context || !current()) return;
+      state.threads.set(id, context.thread);
+      absorbPeople(state, members(context.thread));
+      renderHeading(chat);
+    };
+    if (!state.threads.has(id)) {
+      absorb(await metadata);
+      metadata = null;
+    }
+    if (!current()) return;
+    renderHeading(chat);
+    const [, context] = await Promise.all([loadFeed(chat, 'initial'), metadata]);
+    absorb(context);
+  } catch (error) {
+    if (current()) conversationFailed(chat, id, error);
+  }
+}
+/** @param {Chat} chat @param {string} id @param {any} error */
+function conversationFailed(chat, id, error) {
+  if (customChannel(id) && error.status === 404) return forgetChannel(chat, id);
+  chat.actions.handleError(error);
+  endPreview();
+  $('#messages').replaceChildren();
+  setHistoryStatus('Messages couldn’t be loaded. Use Retry to try again.');
+}
+// Refresh a renamed channel's empty-state label along with its header.
+/** @param {Chat} chat */
+export function renderCurrentChannel(chat) {
+  const { state } = chat;
+  renderHeading(chat);
+  if (customChannel(state.selected) && state.feed.loaded && !state.feed.items.size)
+    renderFeed(chat);
+}
+// The directory includes channel names even outside the latest page of activity.
+/** @param {Chat} chat @param {import('./types.js').Thread[]} channels */
+export function reconcileChannels(chat, channels = []) {
+  const { state } = chat,
+    previous = state.customChannels;
+  state.customChannels = new Map(channels.map((thread) => [thread.id, thread]));
+  const known = new Set(previous.keys());
+  if (state.selected && customChannel(state.selected)) known.add(state.selected);
+  for (const id of known) if (!state.customChannels.has(id)) forgetChannel(chat, id);
+}
+// A directory refresh can remove the active channel on another device.
+/** @param {Chat} chat @param {string} id */
+export function forgetChannel(chat, id) {
+  const { state } = chat;
+  state.customChannels.delete(id);
+  state.threads.delete(id);
+  state.drafts.delete('thread:' + id);
+  if (state.selected === id) {
+    const dialog = $('dialog#channel-dialog');
+    if (dialog.dataset.channel === id) dialog.close();
+    // Include parked drafts for individual messages in these topics.
+    for (const key of state.drafts.keys()) {
+      const [kind, root] = key.split(':');
+      if (kind === 'topic' && (state.feed.items.has(root) || state.branch?.root.id === root))
+        state.drafts.delete(key);
+    }
+    if (viewingChat(state)) void chat.actions.selectConversation('thr_team');
+    else {
+      state.selected = 'thr_team';
+      state.feed = emptyFeed(state.selected);
+      state.pending = null;
+    }
+  }
+  state.transcripts.delete(id);
+  saveDrafts(state);
+  renderSidebar(chat);
+}
+/** @param {boolean} open */
+export function setNavigationOpen(open) {
+  $('#workspace').classList.toggle('nav-open', open);
+  for (const view of Object.values(VIEWS))
+    $(view.menu)?.setAttribute('aria-expanded', String(open));
+}
+/** @param {ChatState} state */
+export function openNavigation(state) {
+  setNavigationOpen(true);
+  $(VIEWS[state.view].link).focus({ preventScroll: true });
+}
+// Only people have an Inbox, and only the owner has questions waiting on them.
+/** @param {ChatState} state @param {'inbox' | 'tasks' | 'waiting'} view */
+function canShow(state, view) {
+  if (view === 'waiting') return state.me?.kind === 'owner';
+  return Boolean(state.me) && !(view === 'inbox' && state.me?.kind === 'agent');
+}
+// Opens the Inbox (people only), what is waiting on the owner, or Tasks, with one task's details
+// when taskId is set.
+/**
+ * @param {Chat} chat @param {'inbox' | 'tasks' | 'waiting'} view
+ * @param {{ taskId?: string | null, hash?: boolean, focus?: boolean }} [options]
+ */
+export function selectView(chat, view, { taskId = null, hash = true, focus = false } = {}) {
+  const { state } = chat;
+  if (!canShow(state, view)) return;
+  state.taskId = taskId || null;
+  leaveTranscript(chat, view);
+  VIEWS[view].show(chat);
+  renderSidebar(chat);
+  document.title = VIEWS[view].title;
+  if (hash) updateHash(state);
+  if (focus) $(`#${view}-panel h1`)?.focus({ preventScroll: true });
+}
+function focusTopicHeading() {
+  const heading = $('#topic-panel h2');
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+// The thread that is already open: focused when asked, and loaded if its first load failed.
+/** @param {Chat} chat @param {boolean} focus */
+async function reopenTopic(chat, focus) {
+  if (focus) focusTopicHeading();
+  if (!(/** @type {Branch} The open thread. */ (chat.state.branch).loaded)) {
+    try {
+      await loadBranch(chat, 'initial');
+    } catch (error) {
+      chat.actions.handleError(error);
+    }
+  }
+}
+// A new reply thread replaces the open one. Its root is the channel's copy until it loads.
+/** @param {Chat} chat @param {string} id @param {FeedPosition | undefined} position */
+function startBranch({ state, receipts, reactions }, id, position) {
+  receipts.invalidate();
+  reactions.invalidate();
+  state.branchSelection++;
+  state.rootStatusDirty = true;
+  state.branch = {
+    channelPosition: position,
+    root: state.feed.items.get(id) || { id, content: '', sender_id: '', seq: 0 },
+    thread_id: state.selected,
+    ...emptyHistory(),
+    readSeq: 0,
+  };
+}
+// The thread panel while its first page loads. Opening it slides it in from the right; another
+// thread replacing the open one fades in.
+/** @param {Chat} chat @param {boolean} focus */
+function showTopicLoading(chat, focus) {
+  const opening = $('#topic-panel').hidden;
+  $('#topic-panel').hidden = false;
+  $('#workspace').classList.add('topic-open');
+  setNavigationOpen(false);
+  if (focus) focusTopicHeading();
+  if (opening) chat.motion.slideIn($('#topic-panel'));
+  else chat.motion.open($('#topic-panel'));
+  $('#topic-context-name').textContent = '';
+  $('#topic-context-text').textContent = 'Loading original message…';
+  $('button#topic-context').disabled = true;
+  $('#topic-back-label').textContent =
+    'Back to ' + title(chat.state, selectedThread(chat.state, 'topic'));
+  $('#topic-root').replaceChildren(el('p', 'history-status', 'Loading replies…'));
+  $('#topic-messages').replaceChildren();
+  $('#topic-scroll').classList.remove('starts-unread');
+  $('#topic-history-status').textContent = '';
+  $('#jump-replies').hidden = true;
+  renderComposer(chat, 'topic');
+  renderQuestionBanners(chat);
+}
+// Opens a channel message's reply thread beside the channel. In a DM, where messages have no
+// threads, it shows the message instead. state.branch is set before the first await, so a caller
+// can read the thread it opened.
+/** @param {Chat} chat @param {string} id */
+export async function openTopic(chat, id, { hash = true, focus = false } = {}) {
+  const { state } = chat;
+  state.pending = null;
+  if (state.threads.get(state.selected)?.kind === 'direct')
+    return chat.actions.openMessage({
+      id,
+      thread: state.selected,
+      known: state.feed.items.get(id),
+    });
+  if (state.branch?.root.id === id) return reopenTopic(chat, focus);
+  const position = captureFeedPosition(state, id);
+  startBranch(chat, id, position);
+  showTopicLoading(chat, focus);
+  renderFeed(chat, { position });
+  if (hash) updateHash(state);
+  try {
+    await loadBranch(chat, 'initial');
+  } catch (error) {
+    chat.actions.handleError(error);
+    $('#topic-history-status').textContent = 'Replies couldn’t be loaded. Use Retry to try again.';
+  }
+}
+// Shared channel and view links, the phone drawer, and the thread panel's back and context
+// buttons.
+/** @param {Chat} chat */
+export function wireNavigation(chat) {
+  for (const channel of SHARED_CHANNELS)
+    $(channel.link).addEventListener('click', () => {
+      void selectConversation(chat, channel.id);
+    });
+  for (const view of /** @type {const} */ (['inbox', 'tasks', 'waiting']))
+    $(VIEWS[view].link).addEventListener('click', (event) =>
+      selectView(chat, view, { focus: event.detail === 0 }),
+    );
+  // A drawer that became a permanent sidebar must not reopen over chat on the next fold.
+  const close = $('#close-nav');
+  window.addEventListener('resize', () => {
+    if ($('#workspace').classList.contains('nav-open') && !close.getClientRects().length)
+      setNavigationOpen(false);
+  });
+  $('#open-nav').addEventListener('click', () => openNavigation(chat.state));
+  close.addEventListener('click', () => {
+    setNavigationOpen(false);
+    $(VIEWS[chat.state.view].menu)?.focus({ preventScroll: true });
+  });
+  $('#close-topic').addEventListener('click', () => closeTopic(chat, { focus: true }));
+  $('#topic-context').addEventListener('click', () => {
+    $('#topic-scroll').scrollTop = 0;
+  });
+}

@@ -1,0 +1,140 @@
+// @ts-check
+// Owner creation on a fresh deploy: uses the setup secret and returns a private sign-in link.
+// It ships in the server release without scripts/client-routes.mjs, so it spells the three API
+// paths it calls; tests/standalone-copies.test.mjs checks them against the registry.
+import { readFile, writeFile, mkdir, rename, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+
+/**
+ * The instance origin: HTTPS, or HTTP only on this host, with no credentials, query or fragment.
+ * @param {string} url
+ */
+function ownerOrigin(url) {
+  const parsed = new URL(url);
+  if (
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash ||
+    !(
+      parsed.protocol === 'https:' ||
+      (parsed.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname))
+    )
+  )
+    throw new Error('Use the deployed HTTPS instance URL.');
+  return parsed.href.replace(/\/$/, '');
+}
+/**
+ * A POST with a JSON body, or a GET; either with the key, if given.
+ * @param {object | undefined} body
+ * @param {string | undefined} key
+ */
+const requestInit = (body, key) => ({
+  method: body ? 'POST' : 'GET',
+  headers: {
+    ...(body ? { 'Content-Type': 'application/json' } : {}),
+    ...(key ? { Authorization: 'Bearer ' + key } : {}),
+  },
+  body: body ? JSON.stringify(body) : undefined,
+});
+/**
+ * A call's JSON result. An instance that is still starting may answer without JSON, or with a
+ * status that does not yet say whether it is initialized.
+ * @param {Response} r
+ * @param {string} path
+ */
+async function apiResult(r, path) {
+  let d;
+  try {
+    d = await r.json();
+  } catch {
+    throw Object.assign(new Error('Instance API is not ready yet.'), { status: r.status });
+  }
+  if (!r.ok)
+    throw Object.assign(new Error('Owner initialization ' + path + ' returned ' + r.status), {
+      status: r.status,
+    });
+  if (path === '/status' && typeof d.initialized !== 'boolean')
+    throw new Error('Instance API is not ready yet.');
+  return d;
+}
+/** Reads are retried for a minute while the instance starts; writes and refused access are not. */
+const retryable = (error, body, deadline) =>
+  !body && Date.now() < deadline && !(error.status && [400, 401, 403].includes(error.status));
+/**
+ * The instance's API, called as GET (or POST with a body) with an optional key.
+ * @param {string} origin
+ */
+const ownerApi =
+  (origin) =>
+  /** @type {(path: string, body?: object, key?: string) => Promise<any>} */
+  async (path, body, key) => {
+    const deadline = Date.now() + 60000;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const r = await fetch(origin + '/api/v1' + path, {
+          ...requestInit(body, key),
+          redirect: 'error',
+          signal: AbortSignal.timeout(15000),
+        });
+        return await apiResult(r, path);
+      } catch (error) {
+        if (!retryable(error, body, deadline)) throw error;
+        await new Promise((done) => setTimeout(done, Math.min(1000 * attempt, 5000)));
+      }
+    }
+  };
+/**
+ * An initialized instance's owner access saved here, reused only while its key still identifies
+ * the owner; otherwise the owner signs in as before.
+ * @param {ReturnType<typeof ownerApi>} api
+ * @param {string} file
+ * @param {string} origin
+ */
+async function savedOwner(api, file, origin) {
+  let saved;
+  try {
+    saved = JSON.parse(await readFile(file, 'utf8'));
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+  }
+  if (saved?.url !== origin || !saved.access_key)
+    return { initialized: true, reused: false, requires_existing_login: true };
+  const me = await api('/me', undefined, saved.access_key);
+  if (me.principal.kind !== 'owner') throw new Error('Saved key does not identify the owner.');
+  return { initialized: true, reused: true, file };
+}
+/**
+ * Writes the owner's access to a private file atomically.
+ * @param {string} file
+ * @param {object} access
+ */
+async function writeOwnerAccess(file, access) {
+  const temporary = file + '.' + randomUUID() + '.tmp';
+  try {
+    await writeFile(temporary, JSON.stringify(access, null, 2) + '\n', { mode: 0o600 });
+    await rename(temporary, file);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+// An agent-assisted deploy can finish owner creation and hand back a private sign-in link.
+export async function initializeOwner({ url, name = 'Owner', setupSecret, directory }) {
+  const origin = ownerOrigin(url);
+  const api = ownerApi(origin);
+  const file = join(directory, 'owner-access.json');
+  if ((await api('/status')).initialized) return savedOwner(api, file, origin);
+  if (typeof setupSecret !== 'string' || setupSecret.length < 24)
+    throw new Error('A valid deployment setup secret is required.');
+  const result = await api('/setup', { name, setup_secret: setupSecret });
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await writeOwnerAccess(file, {
+    url: origin,
+    principal_id: result.principal.id,
+    access_key: result.access_key,
+    sign_in_url: origin + '/#access_key=' + encodeURIComponent(result.access_key),
+  });
+  return { initialized: true, reused: false, file };
+}

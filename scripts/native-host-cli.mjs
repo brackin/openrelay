@@ -1,0 +1,190 @@
+// @ts-check
+// Headless native hosts retain their own sessions; mailbox state stays separate.
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+
+// OpenCode emits one JSON event per line. Persist the first session ID immediately,
+// but do not report a completed turn until both the process and the save succeed.
+function openCodeStream(binding, save) {
+  /** @type {any[]} */
+  const events = [];
+  let tail = '';
+  let saved = Promise.resolve();
+  function accept(line) {
+    let event;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      return;
+    }
+    events.push(event);
+    if (!event?.sessionID || binding) return;
+    binding = { native_id: event.sessionID, runtime: 'opencode' };
+    saved = Promise.resolve().then(() => save(binding));
+    // The child may still be writing when save fails. Check the rejection at close.
+    saved.catch(() => {});
+  }
+  return {
+    append(chunk) {
+      const lines = (tail + chunk).split('\n');
+      tail = lines.pop() ?? '';
+      for (const line of lines) accept(line);
+    },
+    async finish() {
+      if (tail) accept(tail);
+      await saved;
+      return { events, binding };
+    },
+  };
+}
+
+function openCodeAnswer({ events, binding }) {
+  if (
+    events.some(
+      (e) =>
+        e.type === 'error' ||
+        (e.part?.tool && /permission.*(denied|reject)/i.test(e.part.state?.error || '')),
+    )
+  )
+    throw Error('OpenCode failed or denied required tools; messages remain pending.');
+  if (!binding?.native_id || events.some((e) => e.sessionID && e.sessionID !== binding.native_id))
+    throw Error('OpenCode session identity changed.');
+  const text = events
+    .filter((e) => e.type === 'text')
+    .map((e) => e.part?.text || '')
+    .join('\n')
+    .trim();
+  if (!text || !events.some((e) => e.type === 'step_finish' && e.part?.reason === 'stop'))
+    throw Error('OpenCode did not report successful completion.');
+  return text;
+}
+function openClawAnswer(output, binding) {
+  let result;
+  try {
+    result = JSON.parse(output);
+  } catch {
+    throw Error('OpenClaw returned invalid output.');
+  }
+  const meta = result?.meta;
+  if (
+    !meta ||
+    meta.aborted ||
+    meta.stopReason === 'error' ||
+    meta.agentMeta?.sessionId !== binding.native_id
+  )
+    throw Error('OpenClaw did not complete this native session.');
+  const text = (result.payloads || [])
+    .map((p) => p.text || '')
+    .join('\n')
+    .trim();
+  if (!text) throw Error('OpenClaw returned no answer.');
+  return text;
+}
+
+/** @returns {Promise<string>} */
+function runHost({ runner, env, signal }, argv, { stdin, stream }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(runner.argv[0], argv, {
+      cwd: runner.cwd,
+      env: { ...env, PWD: runner.cwd },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stdout = '',
+      failed = false,
+      kill;
+    const stop = () => {
+      if (kill) return;
+      failed = true;
+      child.kill('SIGTERM');
+      kill = setTimeout(() => child.kill('SIGKILL'), 3000);
+      kill.unref();
+    };
+    const timer = setTimeout(stop, runner.timeout_seconds * 1000);
+    signal?.addEventListener('abort', stop, { once: true });
+    if (signal?.aborted) stop();
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      if (failed) return;
+      stdout += chunk;
+      if (stdout.length > 2 * 1024 * 1024) return stop();
+      stream?.append(chunk);
+    });
+    child.stderr.on('data', () => {});
+    child.on('error', () => {
+      failed = true;
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      clearTimeout(kill);
+      signal?.removeEventListener('abort', stop);
+      if (code !== 0 || failed) reject(Error('Native host failed; messages remain pending.'));
+      else resolve(stdout);
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(stdin);
+  });
+}
+
+async function openCodeTurn(options) {
+  const { runner, binding, checkpoint, prompt, save } = options;
+  const stream = openCodeStream(binding, save);
+  const argv = [
+    'run',
+    '--dir',
+    runner.cwd,
+    '--format',
+    'json',
+    ...(binding?.native_id ? ['--session', binding.native_id] : []),
+  ];
+  if (checkpoint?.save) await checkpoint.save({ phase: 'running', native_id: binding?.native_id });
+
+  let result;
+  try {
+    await runHost(options, argv, { stdin: prompt, stream });
+  } finally {
+    // An interrupted session also needs its binding before the listener retries.
+    result = await stream.finish();
+  }
+  return openCodeAnswer(result);
+}
+
+async function openClawTurn(options) {
+  const { runner, root, checkpoint, prompt, save } = options;
+  const binding = options.binding ?? { native_id: randomUUID(), runtime: runner.result_protocol };
+  await save(binding);
+  await mkdir(join(root, 'inputs'), { recursive: true, mode: 0o700 });
+  const inputFile = join(root, 'inputs', randomUUID() + '.txt');
+  try {
+    await writeFile(inputFile, prompt, { mode: 0o600 });
+    const argv = [
+      'agent',
+      '--local',
+      '--json',
+      '--session-id',
+      binding.native_id,
+      '--message-file',
+      inputFile,
+      ...(runner.agent_id ? ['--agent', runner.agent_id] : []),
+      '--timeout',
+      String(runner.timeout_seconds),
+    ];
+    if (checkpoint?.save)
+      await checkpoint.save({ phase: 'running', native_id: binding?.native_id });
+    const output = await runHost(options, argv, { stdin: '', stream: null });
+    return openClawAnswer(output, binding);
+  } finally {
+    await rm(inputFile, { force: true });
+  }
+}
+export async function hostCliTurn(options) {
+  const { checkpoint } = options;
+  if (checkpoint?.phase === 'running')
+    throw Error(
+      'Native acceptance was interrupted; inspect this session before retrying side effects.',
+    );
+  return options.runner.result_protocol === 'opencode'
+    ? openCodeTurn(options)
+    : openClawTurn(options);
+}

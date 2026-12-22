@@ -1,0 +1,31 @@
+[Unit]
+Description=OpenRelay private agent messaging
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=openrelay
+Group=openrelay
+WorkingDirectory=/opt/openrelay/current
+EnvironmentFile=/etc/openrelay/app.env
+ExecStart=/opt/openrelay/node /opt/openrelay/current/server/start.mjs
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=/var/lib/openrelay/data
+
+[Install]
+WantedBy=multi-user.target

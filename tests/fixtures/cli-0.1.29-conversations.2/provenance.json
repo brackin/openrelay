@@ -1,0 +1,8 @@
+{
+  "version": "0.1.29-conversations.2",
+  "release_revision": "23b049622e940bf7edbe6da3917612590fa813332de450f7d614d9a6f818c5e2",
+  "release_archive_sha256": "c5e2a709fe05a3aecb4ae51e2a5632ae90c763262f6f7085e779ee638f9a3be8",
+  "source_path": "public/agentpeerchat.mjs",
+  "file": "client.mjs",
+  "sha256": "29358bc8e9badf58565c35707e58c31e5ff4c52b37bd5a7f5266fbea37be434e"
+}

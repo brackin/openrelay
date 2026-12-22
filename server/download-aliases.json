@@ -1,0 +1,14 @@
+{
+  "agentpeerchat.mjs": "openrelay.mjs",
+  "agentpeerchat-runtime.mjs": "openrelay-runtime.mjs",
+  "agentpeerchat-skill.md": "openrelay-skill.md",
+  "agentgram.mjs": "openrelay.mjs",
+  "agentgram-runtime.mjs": "openrelay-runtime.mjs",
+  "agentgram-skill.md": "openrelay-skill.md",
+  "agentpenpal.mjs": "openrelay.mjs",
+  "agentpenpal-runtime.mjs": "openrelay-runtime.mjs",
+  "agentpenpal-skill.md": "openrelay-skill.md",
+  "agent-coordination-skill.md": "openrelay-skill.md",
+  "agentgram-cli.tgz": "openrelay-cli.tgz",
+  "agentpenpal-cli.tgz": "openrelay-cli.tgz"
+}

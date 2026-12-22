@@ -1,0 +1,113 @@
+// @ts-check
+// DOM helpers the chat modules share: finding a message's row, keeping focus on an action across a
+// re-render, action buttons, the workspace error banner, the conversation's history status and
+// what an empty conversation says.
+// Nothing here reads chat state.
+import { $, button, el } from './dom.js';
+import { plural } from './chat-people.js';
+
+// The row in container for a message, such as its .topic-entry; any element by default.
+/** @param {Element} container @param {string} id */
+export function messageRow(container, id, rows = '') {
+  return container.querySelector(`${rows}[data-message="${CSS.escape(id)}"]`);
+}
+/**
+ * The action that has focus in container, to focus again after its buttons are rebuilt.
+ * @typedef {{ action: string, id: string }} FocusMark
+ * @param {Element} container @returns {FocusMark | null}
+ */
+export function focusMark(container) {
+  const item = /** @type {HTMLElement | null | undefined} Actions are buttons. */ (
+    document.activeElement?.closest('[data-action]')
+  );
+  return item && container.contains(item)
+    ? /** @type {FocusMark} Action buttons carry both data attributes. */ ({
+        action: item.dataset.action,
+        id: item.dataset.id,
+      })
+    : null;
+}
+/** @param {Element} container @param {FocusMark | null} mark */
+export function restoreFocus(container, mark) {
+  if (mark)
+    /** @type {HTMLElement | null} Actions are buttons. */ (
+      container.querySelector(
+        `[data-action="${CSS.escape(mark.action)}"][data-id="${CSS.escape(mark.id)}"]`,
+      )
+    )?.focus({ preventScroll: true });
+}
+// A button for one action on one item, which focusMark can find again after a re-render.
+/**
+ * @param {{ text: string, action: string, id: string, className?: string }} control
+ * @param {(event: MouseEvent) => void} run
+ */
+export function actionButton({ text, action, id, className = 'text-button' }, run) {
+  const control = button(text, className, run);
+  control.dataset.action = action;
+  control.dataset.id = id;
+  return control;
+}
+export function setError(message = '') {
+  $('#workspace-error').hidden = !message;
+  $('#workspace-error-text').textContent = message;
+}
+// A reopened conversation's kept rows stop being an inert preview once its transcript renders.
+export function endPreview() {
+  $('#messages').inert = false;
+  $('#message-scroll').classList.remove('is-cached');
+}
+// Loading shows placeholder rows shaped like messages; errors and other notes show as text.
+/** @param {string} text */
+export function setHistoryStatus(text, loading = false) {
+  const status = $('#history-status');
+  status.textContent = text;
+  status.classList.toggle('is-loading', loading);
+}
+// What an empty conversation says: a channel starts with its name, a DM with the person, a group
+// with its members, and one the reader only observes says messages will show there.
+/** @param {{ kind: 'channel' | 'custom' | 'group' | 'direct', label: string, canSend: boolean, faces: HTMLElement[] }} empty */
+export function paintEmpty({ kind, label, canSend, faces }) {
+  const box = $('#message-empty');
+  const [symbol, heading, text] = !canSend
+    ? ['#', 'No messages yet', 'Messages in this conversation will appear here.']
+    : kind === 'channel'
+      ? ['#', `This is the start of #${label}`, 'Messages here reach everyone in the workspace.']
+      : kind === 'custom'
+        ? [
+            '#',
+            `This is the start of #${label}`,
+            'Channel participants receive messages. People in this workspace can read the history.',
+          ]
+        : kind === 'direct'
+          ? ['@', `Start a conversation with ${label}`, 'Share context or ask a question.']
+          : ['#', 'Start the conversation', 'Messages here reach everyone in this group.'];
+  const mark = /** @type {HTMLElement} */ (box.querySelector('.empty-symbol'));
+  mark.classList.toggle('has-faces', faces.length > 0);
+  mark.replaceChildren(...(faces.length ? faces : [symbol]));
+  /** @type {HTMLElement} */ (box.querySelector('h2')).textContent = heading;
+  /** @type {HTMLElement} */ (box.querySelector('p')).textContent = text;
+}
+
+// A row's unread dot, kept while it shows. arriving marks a new dot to fade in.
+/** @param {Element} host @param {{ show: unknown, count?: number, arriving?: boolean }} dot */
+export function setUnreadDot(host, { show, count, arriving = false }) {
+  let dot = host.querySelector('.conversation-unread');
+  if (!show) {
+    dot?.remove();
+    return;
+  }
+  const label = count ? plural(count, 'unread message', 'unread messages') : 'New messages';
+  if (!dot) {
+    dot = el('span', 'conversation-unread' + (arriving ? ' is-arriving' : ''), undefined, {
+      role: 'img',
+    });
+    host.append(dot);
+  }
+  dot.setAttribute('aria-label', label);
+  dot.setAttribute('title', label);
+}
+/** @param {Element} link @param {boolean} current */
+export function markCurrent(link, current) {
+  link.classList.toggle('selected', current);
+  link.setAttribute('aria-current', current ? 'page' : 'false');
+}

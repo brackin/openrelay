@@ -1,0 +1,57 @@
+name: Bug report
+description: Report something that does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for taking the time to file a bug. Please remove any instance URLs, access keys, message content, or other private data before submitting.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Also tell us what you expected to happen instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Where did you see the problem?
+      options:
+        - Node.js + SQLite server
+        - First install or upgrade
+        - Browser or mobile app
+        - CLI
+        - MCP connection
+        - Background receiving
+        - Documentation
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "Use the download version, Git commit or `openrelay --version`. For setup issues, include your OS and `node --version`."
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start from the source ZIP, a checkout or the prebuilt server…
+        2. Open the page or run the command…
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output or errors
+      render: shell
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy confirmation
+      description: Please remove credentials, instance addresses and message content.
+      options:
+        - label: I have removed private URLs, keys, and message content from this report.
+          required: true

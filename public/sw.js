@@ -1,0 +1,171 @@
+/* Browser push only. Never cache anything; activation removes the caches of the retired offline shell. */
+// @ts-check
+/** The worker's own global scope, typed for the service worker events below. */
+const sw = /** @type {ServiceWorkerGlobalScope} */ (/** @type {unknown} */ (self));
+sw.addEventListener('install', () => sw.skipWaiting());
+
+sw.addEventListener('activate', (event) =>
+  event.waitUntil(
+    (async () => {
+      await Promise.all((await caches.keys()).map((key) => caches.delete(key)));
+      await sw.clients.claim();
+    })(),
+  ),
+);
+
+/** @param {Record<string, any>} [data] */
+function notificationTarget(data = {}) {
+  const id = (value) =>
+    typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value) ? value : null;
+  const candidate = id(data.thread_id),
+    thread = candidate && /^thr_[A-Za-z0-9_-]+$/.test(candidate) ? candidate : null;
+  const topic = id(data.topic_id),
+    message = id(data.message_id),
+    principal = id(data.principal_id);
+  const route = new URLSearchParams();
+  if (thread) {
+    route.set('thread', thread);
+    if (topic) route.set('topic', topic);
+    if (message) route.set('message', message);
+  }
+  return {
+    url: route.size ? '/#' + route : '/',
+    thread_id: thread,
+    topic_id: topic,
+    message_id: message,
+    principal_id: principal,
+  };
+}
+
+async function notificationIdentityMatches(target) {
+  if (!target.principal_id) return false;
+  try {
+    const response = await fetch('/api/v1/me', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!response.ok) return false;
+    const principal = (await response.json()).principal;
+    return principal?.id === target.principal_id && ['owner', 'human'].includes(principal.kind);
+  } catch {
+    return false;
+  }
+}
+
+/** A plain object, not null or an array. @param {unknown} value @returns {value is Record<string, any>} */
+const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** A preview needs a full target and a group or direct notification. @param {unknown} value @param {{ principal_id: string | null, thread_id: string | null, message_id: string | null }} target */
+const presentable = (value, target) =>
+  Boolean(target.principal_id && target.thread_id && target.message_id) &&
+  isRecord(value) &&
+  ['group', 'direct'].includes(value.kind);
+
+/** Well-formed text of at most maximum characters on one line, or '' for anything else. @param {unknown} input @param {number} maximum */
+function cleanText(input, maximum) {
+  if (
+    typeof input !== 'string' ||
+    input.length > maximum * 2 ||
+    Array.from(input).length > maximum ||
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(input)
+  )
+    return '';
+  return input
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function notificationPresentation(data, target) {
+  const value = data.notification;
+  if (!presentable(value, target)) return null;
+  const sender = cleanText(value.sender, 80),
+    conversation = cleanText(value.conversation, 80),
+    preview = cleanText(value.preview, 240);
+  if (!sender || !conversation || !preview) return null;
+  return {
+    title: value.kind === 'direct' ? sender + ' · Relay' : sender + ' · ' + conversation,
+    body: preview,
+  };
+}
+
+/** The push payload; older or malformed payloads give {} and a generic notification. @param {PushEvent} event */
+function pushData(event) {
+  try {
+    const payload = event.data?.json();
+    return isRecord(payload) ? payload : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Tells every open window that this identity's mailbox changed. @param {string | null} principal */
+async function announceMailboxChange(principal) {
+  const clients = await sw.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  for (const client of clients) {
+    try {
+      client.postMessage({ type: 'mailbox_changed', principal_id: principal });
+    } catch {
+      /* A tab can close between discovery and delivery. */
+    }
+  }
+}
+
+sw.addEventListener('push', (event) =>
+  event.waitUntil(
+    (async () => {
+      const data = pushData(event);
+      const target = notificationTarget(data);
+      const candidate = notificationPresentation(data, target);
+      // A queued alert can outlive sign-out or an account switch. Only the current
+      // matching human session may reveal the encrypted preview on this device.
+      const presentation =
+        candidate && (await notificationIdentityMatches(target)) ? candidate : null;
+      // WebKit requires every push to produce a visible notification. A foreground
+      // chat is not a silent-push exemption; tags coalesce updates per conversation.
+      await sw.registration.showNotification(presentation?.title || 'Relay', {
+        body: presentation?.body || 'New message. Tap to open the conversation.',
+        tag: target.thread_id || 'openrelay',
+        icon: '/icon-192.png',
+        badge: '/notification-badge.png',
+        data: target,
+      });
+      await announceMailboxChange(target.principal_id);
+    })(),
+  ),
+);
+
+sw.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    (async () => {
+      const data = event.notification.data || {},
+        target = notificationTarget(data);
+      // Notification clicks can arrive after sign-out or an account switch. Check
+      // the current cookie session, and never take another identity to the old link.
+      const matchingIdentity = await notificationIdentityMatches(target);
+      const clients = await sw.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      const client = clients.find((item) => {
+        try {
+          return new URL(item.url).origin === sw.location.origin;
+        } catch {
+          return false;
+        }
+      });
+      const url = new URL(matchingIdentity ? target.url : '/', sw.location.origin).href;
+      if (client) {
+        try {
+          if (matchingIdentity && (await client.navigate(url)) === null)
+            throw new Error('Window closed');
+          await client.focus();
+          return;
+        } catch {
+          /* Open a fresh window when the discovered one has closed. */
+        }
+      }
+      await sw.clients.openWindow(url);
+    })(),
+  );
+});

@@ -1,0 +1,46 @@
+// Launches the pinned headless Chromium for browser tests and names proof output directories.
+// Honours OPENRELAY_BROWSER_CHANNEL.
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+// Use the full pinned Chromium in headless mode: the separate headless shell
+// does not expose native notification permissions. Local channel overrides and
+// the installed-Chrome fallback remain available.
+export async function launchBrowser() {
+  const channel = process.env.OPENRELAY_BROWSER_CHANNEL;
+  const options = { headless: true, channel: 'chromium' };
+  if (channel) options.channel = channel;
+  else if (
+    !existsSync(chromium.executablePath()) &&
+    process.platform === 'darwin' &&
+    existsSync('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
+  )
+    options.channel = 'chrome';
+  return chromium.launch(options);
+}
+
+export const proofDirectory = (name) => resolve('test-results', 'browser', name);
+
+// Component tests load the actual module graph without a server or a second list of imports.
+export async function componentPage(t, html, options) {
+  const browser = await launchBrowser();
+  const errors = [];
+  t.after(async () => {
+    await browser.close();
+    assert.deepEqual(errors, []);
+  });
+  const page = await browser.newPage(options);
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.route('http://fixture.test/**', (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/')
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: html });
+    if (!/^\/[a-zA-Z0-9-]+\.(?:js|css|woff2)$/.test(pathname))
+      return route.fulfill({ status: 404 });
+    return route.fulfill({ path: resolve('public' + pathname) });
+  });
+  await page.goto('http://fixture.test/');
+  return page;
+}

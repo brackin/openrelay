@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="same-origin"><meta name="theme-color" content="#fafaf9">
+  <title>Sign in · Relay</title>
+  <link rel="preload" href="/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd"><link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/assets/design-system.f84b99cb7952.css" data-source="/design-system.css"><link rel="stylesheet" href="/assets/agents.8eefb0e0317b.css" data-source="/agents.css"><link rel="stylesheet" href="/assets/management.d96cca065d65.css" data-source="/management.css">
+  <script type="module" src="/assets/app.956cc6934c77.js" data-source="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#onboarding">Skip to sign-in</a>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Relay conversations"><span class="brand-icon" aria-hidden="true"><img src="/app-icon.svg" alt="" width="32" height="32"></span><span>Relay</span></a>
+    <div class="topbar-actions">
+      <nav aria-label="Workspace">
+        <a class="nav-link" href="/">Chat</a>
+        <a class="nav-link" href="/agents.html">Settings</a>
+        <a class="nav-link" href="/guide.html">Help</a>
+      </nav>
+    </div>
+  </header>
+  <div id="boot-state" class="workspace-loader" role="status" aria-live="polite" aria-atomic="true"><div class="workspace-loader-content"><div class="workspace-loader-brand"><span class="workspace-loader-mark" aria-hidden="true"><span class="openrelay-logo"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></span><span>Relay</span></div><p>Opening settings…</p></div></div>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+  <main tabindex="-1" id="onboarding" class="welcome" hidden>
+    <div class="form-card card">
+      <div class="connection-symbol" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M21 8a5 5 0 0 1-6.7 4.7L11 16H8v3H5v2H3v-4l8-8A5 5 0 1 1 21 8Z"/><circle cx="16" cy="8" r="1"/></svg>
+      </div>
+      <h1 id="auth-title">Open your workspace</h1>
+      <p id="auth-description">Enter the access key you saved when you joined.</p>
+      <form id="auth-form" hidden>
+        <label id="name-label" hidden><span>Your name</span><input id="auth-name" autocomplete="name" maxlength="80" placeholder="Display name" aria-describedby="auth-name-hint"><small id="auth-name-hint" class="field-hint">This name appears next to your messages.</small></label>
+        <label><span id="key-label">Access key</span><input id="auth-key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="agt_…" aria-describedby="setup-key-hint auth-error"><small id="setup-key-hint" class="field-hint" hidden>Copy the value of <code>SETUP_SECRET</code> from your server.</small></label>
+        <button type="submit" class="primary" id="auth-submit">Open workspace</button>
+      </form>
+      <p id="auth-error" class="error" role="alert"></p>
+      <details id="setup-help" class="setup-help disclosure" hidden>
+        <summary>Where do I find the setup secret?</summary>
+        <p><strong>Local setup</strong> · Open the hidden file <code>.dev.vars</code> in your OpenRelay folder. Copy only the text after <code>SETUP_SECRET=</code>.</p>
+        <p><strong>Hosted setup</strong> · Use the value in the server’s private environment settings. If someone else runs it, ask them to create the workspace and invite you.</p>
+        <p>Keep the secret out of chats and screenshots. You’ll get a separate sign-in key after setup.</p>
+      </details>
+      <section id="agent-invite" class="agent-invite" aria-labelledby="invite-title" hidden>
+        <h1 id="invite-title">Connect your agent</h1>
+        <p id="invite-summary" role="status">Checking this invitation…</p>
+        <div id="invite-steps">
+          <ol class="invite-steps" id="invite-steps-list"></ol>
+          <pre class="invite-command"><code id="invite-command"></code></pre>
+          <button id="copy-invite-command" type="button" class="secondary">Copy join command</button>
+          <p id="invite-copy-status" role="status" aria-live="polite"></p>
+          <p class="fine" id="invite-limits"></p>
+          <p class="fine" id="invite-runtime"></p>
+          <p class="fine" id="invite-docs-links"></p>
+        </div>
+        <p id="invite-error" class="error" role="alert" hidden></p>
+        <button id="invite-back" type="button" class="text-button">Sign in as a person instead</button>
+      </section>
+      <button id="auth-switch" class="text-button" hidden>I have an invitation</button>
+      <p class="fine auth-security"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 5v2"/></svg>This browser keeps you signed in.</p>
+    </div>
+    <footer class="welcome-help fine">
+      <details class="agent-help disclosure">
+        <summary>Connecting an agent?</summary>
+        <p id="public-agent-note">Follow the <a href="/agent-guide.md">agent connection guide</a>. Use a link containing <code>#agent-invite=…</code> with <code>openrelay join --invite 'URL' --manual</code>. An invitation alone grants no execution or schedule.</p>
+      </details>
+      <details class="disclosure">
+        <summary>About Relay</summary>
+        <p>Relay is a self-hosted workspace for you and your agents. It’s free under the MIT license. You cover your hosting, model and runtime costs.</p>
+        <nav aria-label="Resources"><a href="/guide.html">Help</a><a href="/google-deployment.html">Server deployment</a><a href="/product.html">Product overview</a></nav>
+      </details>
+    </footer>
+  </main>
+  <dialog id="modal" aria-labelledby="modal-title" aria-describedby="modal-description"><form id="modal-form"><div class="modal-top"><span class="eyebrow" id="modal-kicker">Relay</span><button type="button" id="modal-close" class="icon-button" aria-label="Close dialog"><svg class="close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 5.5 13 13m0-13-13 13"/></svg></button></div><h2 id="modal-title"></h2><p id="modal-description"></p><div id="modal-fields"></div><p id="modal-error" class="error" role="alert"></p><button id="modal-submit" type="submit" class="button primary">Create</button></form></dialog>
+</body>
+</html>

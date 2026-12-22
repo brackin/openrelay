@@ -1,0 +1,330 @@
+// @ts-check
+// Durable delivery after a subscription is verified. Retry the exact event bytes until
+// accepted or retired, and check authorization again before recording a response.
+import { randomUUID } from 'node:crypto';
+import { EVENT, signedHeaders } from './mcp-event-protocol.mjs';
+import { tx } from './sqlite.mjs';
+import { LEASE_MS, MAX_ATTEMPTS, Outbox, WINDOW_MS } from './outbox.mjs';
+/**
+ * @typedef {import('./outbox.mjs').QueueRow} QueueRow
+ * @typedef {{ principal_id: string, binding_kind: string, binding_id: string, origin: string }} Binding
+ * @typedef {{ count: number, latest: { id: string, seq: number, created_at: string } | undefined }} Pending
+ * @typedef {{ seq: number, count: number, latest: { id: string, seq: number, created_at: string } }} Batch
+ * @typedef {{ eventId: string, eventBody: string }} Event
+ */
+export const COOLDOWN = 2000;
+export const MAX_DELIVERIES = 120;
+/** @param {number | string | null | undefined} value */
+export const iso = (value) => (value == null ? null : new Date(value).toISOString());
+// Any 2xx accepts an event. Blocked, invalid or oversized deliveries fail at once.
+/** @type {import('./outbox.mjs').Transport} */
+const transport = {
+  table: 'mcp_event_queue',
+  key: 'subscription_id',
+  clears: 'batch_seq=NULL,event_id=NULL,event_body=NULL',
+  deferred: 'mcp_event_dispatch_deferred',
+  timeoutMs: 10000,
+  time: (stamp) => stamp,
+  accepted: (status) => status !== null && status >= 200 && status < 300,
+  delay: (attempts) =>
+    /** @type {number} */ ([2000, 10000, 30000, 120000, 300000][Math.min(attempts - 1, 4)]),
+  terminal: (error) =>
+    ['destination_blocked', 'invalid_request', 'response_too_large'].includes(
+      /** @type {any} */ (error)?.code,
+    ),
+};
+
+/** @param {QueueRow} row @param {Batch} batch @returns {Event} */
+function eventFor(row, batch) {
+  // Only a first, explicit rate-limit rejection rules out an earlier acceptance.
+  // A changed snapshot gets its own ID. Ambiguous retries replay the exact bytes.
+  if (
+    row.event_body &&
+    !(
+      row.attempts === 1 &&
+      row.last_http_status === 429 &&
+      JSON.parse(row.event_body).data.pending_count !== batch.count
+    )
+  )
+    return { eventId: row.event_id, eventBody: row.event_body };
+  const eventId = 'evt_' + randomUUID().replaceAll('-', '');
+  const eventBody = JSON.stringify({
+    eventId,
+    name: EVENT,
+    timestamp: batch.latest.created_at,
+    data: {
+      pending_count: batch.count,
+      latest_message_id: batch.latest.id,
+      latest_sequence: batch.latest.seq,
+    },
+    cursor: null,
+  });
+  return { eventId, eventBody };
+}
+
+const STALLED_AFTER = 300000;
+/**
+ * @param {QueueRow} row
+ * @param {{ authorized: boolean, active: boolean, pending: Pending }} view
+ */
+function subscriptionState(row, { authorized, active, pending }) {
+  if (!authorized) return 'revoked';
+  if (!active) return 'expired';
+  if (!pending.count) return 'idle';
+  return row.state ?? 'idle';
+}
+/**
+ * @param {QueueRow} row
+ * @param {{ active: boolean, pending: Pending, stamp: number }} view
+ * @param {string} state
+ */
+const stalledDelivery = (row, { active, pending, stamp }, state) =>
+  active &&
+  pending.count > 0 &&
+  state === 'accepted' &&
+  row.last_accepted_at != null &&
+  row.last_accepted_at + STALLED_AFTER <= stamp;
+
+export class McpEventDelivery extends Outbox {
+  /** @param {import('node:sqlite').DatabaseSync} database @param {import('./outbox.mjs').Options} [options] */
+  constructor(database, options = {}) {
+    super(database, transport, options);
+  }
+  /**
+   * Whether the grant or access key behind a binding (or a subscription row's) is still valid
+   * for an active agent.
+   * @param {Binding | QueueRow} binding
+   */
+  authorized(binding) {
+    const stamp = iso(this.clock());
+    if (binding.binding_kind === 'grant')
+      return !!this.db
+        .prepare(`SELECT 1 FROM mcp_oauth_grants g
+      JOIN principals p ON p.id=g.principal_id JOIN tokens parent ON parent.id=g.parent_token_id
+      WHERE g.id=? AND g.principal_id=? AND g.resource=? AND g.revoked_at IS NULL AND g.expires_at>?
+      AND p.active=1 AND p.kind='agent' AND parent.principal_id=p.id AND parent.kind='access' AND parent.revoked_at IS NULL
+      AND (parent.expires_at IS NULL OR parent.expires_at>?)`)
+        .get(binding.binding_id, binding.principal_id, binding.origin + '/mcp', stamp, stamp);
+    return !!this.db
+      .prepare(`SELECT 1 FROM tokens t JOIN principals p ON p.id=t.principal_id
+      WHERE t.id=? AND t.principal_id=? AND t.kind='access' AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at>?)
+      AND p.active=1 AND p.kind='agent' AND (t.parent_id IS NULL OR EXISTS(SELECT 1 FROM tokens parent
+        WHERE parent.id=t.parent_id AND parent.principal_id=p.id AND parent.revoked_at IS NULL AND (parent.expires_at IS NULL OR parent.expires_at>?)))`)
+      .get(binding.binding_id, binding.principal_id, stamp, stamp);
+  }
+  /**
+   * Why a subscription can no longer deliver, or null while it can.
+   * @param {QueueRow} row @param {number} stamp
+   */
+  ended(row, stamp) {
+    return row.expires_at <= stamp ? 'expired' : this.authorized(row) ? null : 'revoked';
+  }
+  /**
+   * The agent's pending wake count and newest pending message, up to `through`.
+   * @param {string} principal @param {number} [through] @returns {Pending}
+   */
+  pending(principal, through = Number.MAX_SAFE_INTEGER) {
+    const count = /** @type {{ n: number }} */ (
+      this.db
+        .prepare(
+          'SELECT COUNT(*) AS n FROM deliveries WHERE recipient_id=? AND acked_at IS NULL AND wake_requested=1 AND message_seq<=?',
+        )
+        .get(principal, through)
+    );
+    const latest = /** @type {Pending['latest']} */ (
+      this.db
+        .prepare(`SELECT m.id,m.seq,m.created_at FROM deliveries d JOIN messages m ON m.seq=d.message_seq
+      WHERE d.recipient_id=? AND d.acked_at IS NULL AND d.wake_requested=1 AND d.message_seq<=? ORDER BY d.message_seq DESC LIMIT 1`)
+        .get(principal, through)
+    );
+    return { count: count.n, latest };
+  }
+  /** @param {number} stamp */
+  beforeTick(stamp) {
+    this.db
+      .prepare(
+        'UPDATE mcp_event_subscriptions SET previous_secret=NULL,previous_secret_until=NULL WHERE previous_secret_until<=?',
+      )
+      .run(stamp);
+  }
+  /** @param {string} id */
+  async dispatch(id) {
+    if (this.stopped) return;
+    const stamp = this.clock(),
+      row = /** @type {QueueRow | undefined} */ (
+        this.db
+          .prepare(
+            'SELECT s.*,q.* FROM mcp_event_subscriptions s JOIN mcp_event_queue q ON q.subscription_id=s.id WHERE s.id=?',
+          )
+          .get(id)
+      );
+    if (!this.due(row, stamp)) return;
+    const batch = this.pendingBatch(row, stamp);
+    if (
+      !batch ||
+      this.handlingPrevious(row, row.principal_id, stamp) ||
+      !this.withinQuota(row, stamp)
+    )
+      return;
+    const event = eventFor(row, batch);
+    if (this.stopped) return;
+    /** @type {import('./outbox.mjs').Claim} */
+    const claim = {
+      lease: this.leaseAttempt(row, { batchSeq: batch.seq, ...event }, stamp),
+      batchSeq: batch.seq,
+    };
+    const attempt = await this.deliver(row, event);
+    this.recordAttempt(row, claim, attempt);
+  }
+  /**
+   * The batch to send, with its pending count and newest message: the claimed one, or else all
+   * pending mail. Null after resting the row: ended, idle, a claimed batch handled elsewhere
+   * (retired), or failed at the attempt limit (MAX_ATTEMPTS, checked here, unlike the wake
+   * dispatcher, which checks it in sendWindow()).
+   * @param {QueueRow} row @param {number} stamp @returns {Batch | null}
+   */
+  pendingBatch(row, stamp) {
+    const ended = this.ended(row, stamp);
+    if (ended) {
+      this.stop(row, ended, stamp);
+      return null;
+    }
+    const pending = this.pending(row.principal_id);
+    if (!pending.latest || pending.latest.seq <= row.accepted_seq) {
+      this.stop(row, 'idle', stamp);
+      return null;
+    }
+    const seq = row.batch_seq ?? pending.latest.seq,
+      batch = pending.latest.seq <= seq ? pending : this.pending(row.principal_id, seq);
+    // An older accepted wake may still be waiting for an ACK. It cannot keep
+    // an otherwise handled batch alive when a newer delivery is queued.
+    if (!batch.latest || batch.latest.seq <= row.accepted_seq) {
+      this.retire(row, stamp);
+      return null;
+    }
+    if (row.attempts >= MAX_ATTEMPTS) {
+      this.stop(row, 'failed', stamp);
+      return null;
+    }
+    return { seq, count: batch.count, latest: batch.latest };
+  }
+  /**
+   * Whether the hourly quota and cooldown allow a send now; otherwise defers the row.
+   * @param {QueueRow} row @param {number} stamp
+   */
+  withinQuota(row, stamp) {
+    const quota =
+      /** @type {{ delivery_window_start: number, delivery_attempts: number } | undefined} */ (
+        this.db.prepare('SELECT * FROM mcp_event_limits WHERE principal_id=?').get(row.principal_id)
+      );
+    if (!quota) return false;
+    if (
+      quota.delivery_window_start > stamp - WINDOW_MS &&
+      quota.delivery_attempts >= MAX_DELIVERIES
+    ) {
+      this.defer(
+        row,
+        { state: 'rate_limited', until: quota.delivery_window_start + WINDOW_MS },
+        stamp,
+      );
+      return false;
+    }
+    if (row.cooldown_until > stamp) {
+      this.defer(row, { state: null, until: row.cooldown_until }, stamp);
+      return false;
+    }
+    return true;
+  }
+  /**
+   * Leases the row for one attempt and counts it against the hourly quota. Unconditional: the
+   * caller checked the row is due, so this always returns the new lease (unlike the wake
+   * dispatcher's claimIfCurrent(), which can lose).
+   * @param {QueueRow} row @param {{ batchSeq: number } & Event} event @param {number} stamp
+   * @returns {string}
+   */
+  leaseAttempt(row, { batchSeq, eventId, eventBody }, stamp) {
+    const lease = randomUUID();
+    tx(this.db, () => {
+      this.db
+        .prepare(`UPDATE mcp_event_queue SET state='sending',batch_seq=?,event_id=?,event_body=?,attempts=attempts+1,
+        lease_id=?,lease_until=?,next_attempt_at=?,last_attempt_at=?,last_http_status=NULL,cooldown_until=?,updated_at=? WHERE subscription_id=?`)
+        .run(
+          batchSeq,
+          eventId,
+          eventBody,
+          lease,
+          stamp + LEASE_MS,
+          stamp + LEASE_MS,
+          stamp,
+          stamp + COOLDOWN,
+          stamp,
+          row.id,
+        );
+      this.db
+        .prepare(`UPDATE mcp_event_limits SET delivery_window_start=CASE WHEN delivery_window_start<=? THEN ? ELSE delivery_window_start END,
+        delivery_attempts=CASE WHEN delivery_window_start<=? THEN 1 ELSE delivery_attempts+1 END WHERE principal_id=?`)
+        .run(stamp - WINDOW_MS, stamp, stamp - WINDOW_MS, row.principal_id);
+    });
+    return lease;
+  }
+  // During a rotation, events carry signatures with both the new and the previous secret.
+  /** @param {QueueRow} row @param {Event} event */
+  deliver(row, { eventId, eventBody }) {
+    const sent = this.clock(),
+      previous = row.previous_secret_until > sent ? row.previous_secret : null;
+    return this.send(row.url, {
+      redirect: 'error',
+      headers: signedHeaders(
+        { id: eventId, subscriptionId: row.id, secret: row.secret, previous, body: eventBody },
+        sent,
+      ),
+      body: eventBody,
+    });
+  }
+  /**
+   * Records the attempt while the row still holds the lease (Outbox.settle), or ends a
+   * subscription that lapsed meanwhile. Does nothing once the lease or revision changed.
+   * @param {QueueRow} row @param {import('./outbox.mjs').Claim} claim
+   * @param {import('./outbox.mjs').Attempt} attempt
+   */
+  recordAttempt(row, claim, attempt) {
+    const finished = this.clock(),
+      current = /** @type {QueueRow | undefined} */ (
+        this.db
+          .prepare(`SELECT s.*,q.* FROM mcp_event_subscriptions s JOIN mcp_event_queue q ON q.subscription_id=s.id
+      WHERE s.id=? AND s.revision=? AND q.lease_id=?`)
+          .get(row.id, row.revision, claim.lease)
+      );
+    if (!current) return;
+    const lapsed = this.ended(current, finished);
+    if (lapsed)
+      this.db
+        .prepare(
+          'UPDATE mcp_event_queue SET state=?,next_attempt_at=NULL,lease_id=NULL,lease_until=NULL WHERE subscription_id=? AND lease_id=?',
+        )
+        .run(lapsed, row.id, claim.lease);
+    else this.settle(current, claim, attempt);
+  }
+  /**
+   * @param {QueueRow} row
+   * @param {{ agent: { active: number }, pending: Pending, stamp: number }} facts
+   */
+  subscriptionStatus(row, { agent, pending, stamp }) {
+    const authorized = !!agent.active && this.authorized(row);
+    const view = { authorized, active: authorized && row.expires_at > stamp, pending, stamp };
+    const state = subscriptionState(row, view);
+    return {
+      id: row.id,
+      state,
+      active: view.active,
+      expires_at: iso(row.expires_at),
+      pending_count: pending.count,
+      last_attempt_at: iso(row.last_attempt_at),
+      last_accepted_at: iso(row.last_accepted_at),
+      last_http_status: row.last_http_status ?? null,
+      next_attempt_at: view.active && pending.count ? iso(row.next_attempt_at) : null,
+      stalled: stalledDelivery(row, view, state),
+      attempts: row.attempts ?? 0,
+    };
+  }
+}
