@@ -558,6 +558,20 @@ test('native protocol preserves exact sessions, serializes work, and does not tr
   assert.equal(starts, 1);
   assert.equal(resumes, 1);
   await engine.close();
+  // Stopping during the durable checkpoint must leave a retryable item and start no turn.
+  const stop = new AbortController();
+  const interrupted = task('interrupted');
+  const phases = [];
+  interrupted.checkpoint.save = async ({ phase }) => {
+    phases.push(phase);
+    if (phase === 'running') stop.abort();
+  };
+  const stopping = new NativeRuntime({ ...opts, signal: stop.signal });
+  await assert.rejects(stopping.run(interrupted), /stopped before native acceptance/);
+  await stopping.close();
+  assert.deepEqual(phases, ['running', 'queued']);
+  assert.equal(active, 0);
+
   const ambiguous = task('unknown');
   ambiguous.checkpoint.phase = 'running';
   await assert.rejects(new NativeRuntime(opts).run(ambiguous), /acceptance was interrupted/);

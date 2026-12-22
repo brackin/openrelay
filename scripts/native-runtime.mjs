@@ -246,6 +246,15 @@ export class NativeRuntime {
     return answer;
   }
 
+  // Until the host accepts the prompt, an interrupted turn can safely go back in the queue.
+  async beginTurn(checkpoint, nativeId) {
+    await taskCheckpoint(checkpoint, { phase: 'running', native_id: nativeId });
+    if (this.signal?.aborted) {
+      await taskCheckpoint(checkpoint, { phase: 'queued' });
+      throw Error('Receiver stopped before native acceptance.');
+    }
+  }
+
   async runCodex(p, { binding, prompt, checkpoint, skill }) {
     let nativeTurn;
     const items = [];
@@ -267,11 +276,7 @@ export class NativeRuntime {
     completed.catch(() => {});
     let turn;
     try {
-      await taskCheckpoint(checkpoint, { phase: 'running', native_id: binding.native_id });
-      if (this.signal?.aborted) {
-        await taskCheckpoint(checkpoint, { phase: 'queued' });
-        throw Error('Receiver stopped before native acceptance.');
-      }
+      await this.beginTurn(checkpoint, binding.native_id);
       nativeTurn = await p.request('turn/start', {
         threadId: binding.native_id,
         input: [
@@ -376,11 +381,7 @@ export class NativeRuntime {
     );
     completed.catch(() => {});
     try {
-      await taskCheckpoint(checkpoint, { phase: 'running', native_id: binding.native_id });
-      if (this.signal?.aborted) {
-        await taskCheckpoint(checkpoint, { phase: 'queued' });
-        throw Error('Receiver stopped before native acceptance.');
-      }
+      await this.beginTurn(checkpoint, binding.native_id);
       p.send({
         type: 'user',
         session_id: binding.native_id,
