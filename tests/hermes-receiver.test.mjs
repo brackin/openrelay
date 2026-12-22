@@ -439,6 +439,33 @@ test('listener exit zero is insufficient; only verified CLI mailbox state comple
   assert.equal((await runListener(f.config)).model_started, false);
 });
 
+test('Hermes and listener results keep multi-byte characters split across writes', async (t) => {
+  const f = await fixture(t);
+  const program = (result) => `
+    const data = Buffer.from(${JSON.stringify(JSON.stringify(result))});
+    const split = data.indexOf('🌿') + 1;
+    process.stdout.write(data.subarray(0, split));
+    setTimeout(() => process.stdout.write(data.subarray(split)), 40);
+  `;
+  const session_id = 'session-🌿';
+  await writeFile(
+    f.config.cli_argv[1],
+    program({ success: true, model_started: false, pending_count: 0, session_id }),
+  );
+  assert.equal((await runListener(f.config)).session_id, session_id);
+
+  const executable = join(f.dir, 'split-result');
+  await writeFile(
+    executable,
+    '#!' +
+      process.execPath +
+      '\n' +
+      program({ type: 'result', session_id, exit_code: 0, text: 'done' }),
+    { mode: 0o700 },
+  );
+  assert.equal((await runHermes({ executable, cwd: f.dir }, 'Read Relay.')).session_id, session_id);
+});
+
 test('listener reaps leftover tool descendants on success and failure and rejects an aborted run', async (t) => {
   const f = await fixture(t),
     script = f.config.cli_argv[1],
@@ -464,7 +491,6 @@ test('listener reaps leftover tool descendants on success and failure and reject
 
 test('receiver methods work detached and the webhook secret stays private', async (t) => {
   const f = await fixture(t);
-  // This test closes its own receiver, once, through the detached method.
   await f.close();
   const receiver = await createReceiver(f.config, { log: () => {}, runner: async () => ({}) });
   assert.deepEqual(Object.keys(receiver).sort(), [
@@ -482,6 +508,8 @@ test('receiver methods work detached and the webhook secret stays private', asyn
   const address = await start({ subscribe: false, reconcile: false });
   assert.equal(typeof address?.port, 'number');
   await drain();
+  // A signal and a restart can both request shutdown before the database closes.
+  await Promise.all([close(), close()]);
   await close();
   assert.equal(receiver.server.listening, false);
 });

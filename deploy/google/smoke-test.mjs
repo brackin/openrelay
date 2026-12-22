@@ -240,19 +240,23 @@ async function checkDelivery({ api, run }, { sender, recipient }, parent) {
   return sent;
 }
 
+// A missing or incomplete page cannot prove that a record is absent.
+function checkAbsent(page, id, failure) {
+  requireThat(
+    Array.isArray(page.items) && !page.has_more && !page.items.some((item) => item.id === id),
+    failure,
+  );
+}
+
 async function checkAcknowledgement({ api }, recipient, sent) {
-  const ack = await api('Acknowledge delivery', `/messages/${sent.id}/ack`, {
-    key: recipient.key,
-    method: 'POST',
-  });
+  const path = `/messages/${sent.id}`;
+  const acknowledge = (label) => api(label, path + '/ack', { key: recipient.key, method: 'POST' });
+  const ack = await acknowledge('Acknowledge delivery');
   requireThat(
     ack.message_id === sent.id && ack.acked_at,
     'Delivery acknowledgement was not recorded.',
   );
-  const repeated = await api('Repeat acknowledgement', `/messages/${sent.id}/ack`, {
-    key: recipient.key,
-    method: 'POST',
-  });
+  const repeated = await acknowledge('Repeat acknowledgement');
   requireThat(
     repeated.acked_at === ack.acked_at,
     'Repeated acknowledgement changed the original receipt.',
@@ -260,11 +264,8 @@ async function checkAcknowledgement({ api }, recipient, sent) {
   const pending = await api('Acknowledged inbox exclusion', '/inbox?after=0&limit=100', {
     key: recipient.key,
   });
-  requireThat(
-    !pending.items?.some((item) => item.id === sent.id),
-    'Acknowledged message remained in the pending inbox.',
-  );
-  const receipt = await api('Owner delivery receipt', `/messages/${sent.id}`);
+  checkAbsent(pending, sent.id, 'Could not confirm removal from the pending inbox.');
+  const receipt = await api('Owner delivery receipt', path);
   requireThat(
     receipt.receipts?.some(
       (item) => item.recipient_id === recipient.id && item.acked_at === ack.acked_at,
@@ -313,38 +314,29 @@ async function createPrivateFixture({ api, run, owner }, a) {
 }
 
 async function checkHiddenFrom({ api }, b, { thread, message: secretFixture }) {
-  await api('Unrelated agent thread denied', `/threads/${encodeURIComponent(thread.id)}`, {
-    key: b.key,
-    status: 404,
-  });
-  await api('Unrelated agent message denied', `/messages/${secretFixture.id}`, {
-    key: b.key,
-    status: 404,
-  });
-  await api('Unrelated agent acknowledgement denied', `/messages/${secretFixture.id}/ack`, {
-    key: b.key,
-    method: 'POST',
-    status: 404,
-  });
+  const denied = (label, path, method = 'GET') =>
+    api(label, path, { key: b.key, status: 404, method });
+  const path = `/messages/${secretFixture.id}`;
+  await denied('Unrelated agent thread denied', `/threads/${encodeURIComponent(thread.id)}`);
+  await denied('Unrelated agent message denied', path);
+  await denied('Unrelated agent acknowledgement denied', path + '/ack', 'POST');
   const visible = await api('Unrelated agent thread listing', '/threads?after=0&limit=100', {
     key: b.key,
   });
-  requireThat(
-    Array.isArray(visible.items) &&
-      !visible.has_more &&
-      !visible.items.some((item) => item.id === thread.id),
-    'Private thread leaked into the unrelated agent listing.',
+  checkAbsent(
+    visible,
+    thread.id,
+    'Could not verify private thread exclusion from the unrelated agent listing.',
   );
   const deliveries = await api(
     'Unrelated agent inbox privacy',
     '/inbox?after=0&limit=100&include_acked=1',
     { key: b.key },
   );
-  requireThat(
-    Array.isArray(deliveries.items) &&
-      !deliveries.has_more &&
-      !deliveries.items.some((item) => item.id === secretFixture.id),
-    'Private message leaked into the unrelated agent inbox.',
+  checkAbsent(
+    deliveries,
+    secretFixture.id,
+    'Could not verify private message exclusion from the unrelated agent inbox.',
   );
 }
 

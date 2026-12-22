@@ -12,7 +12,7 @@
 | `bootstrap-vm.sh` | Tool | First setup of a dedicated Debian 12 VM: formats and mounts only the named empty data disk, installs pinned Node, then runs the installer. |
 | `verify-release.py` | Tool | Verifies a content-addressed release archive before extraction or service changes. |
 | `openrelay.service` | Config | The systemd unit for the server. |
-| `smoke-test.mjs` | Tool | Optional live check of a deployed instance with disposable agents; leaves records in its history. It ships alone, so it spells its API paths; `tests/standalone-copies.test.mjs` runs it in process and checks each against the registry. |
+| `smoke-test.mjs` | Tool | Optional live check of a deployed instance with disposable agents; leaves records in its history. Checks for absent records require a complete listing. The script ships alone and defines its own paths. `tests/standalone-copies.test.mjs` runs it in process and checks each against the registry. |
 
 ## hermes/
 
@@ -20,8 +20,8 @@ Its JavaScript modules carry `// @ts-check`; `npm run check` type-checks them wi
 
 | File | Kind | Responsibility |
 | --- | --- | --- |
-| `receiver.mjs` | Adapter | Verifies signed wake webhooks and runs the Hermes listener. `WakeQueue` commits new events and completions in separate SQLite transactions. Replays of stored IDs succeed even at capacity. |
-| `run-hermes.mjs` | Adapter | Selects the local gateway or one-shot client for an unrouted wake. Routed wakes use the one-shot client. |
+| `receiver.mjs` | Adapter | Verifies signed wake webhooks and runs the Hermes listener. Stop and restart requests share one shutdown. `WakeQueue` commits new events and completions in separate SQLite transactions. Replays of stored IDs succeed even at capacity. |
+| `run-hermes.mjs` | Adapter | Selects the local gateway or one-shot client for an unrouted wake. Routed wakes use the one-shot client. Prompt and result limits count raw bytes before UTF-8 decoding. |
 | `hermes-api.mjs` | Adapter | Starts a run on the configured gateway, reads its events and distinguishes connection refusal from an uncertain run. |
 | `routing.mjs` | Library | Selects the Flash or Neon route and effort per wake, keeps a routing ledger, escalates and validates outcomes. |
 | `routing_plugin.py`, `routing-plugin.yaml` | Adapter | Optional Hermes hook plugin that records native tool receipts for routing; adds no tools or permissions. |

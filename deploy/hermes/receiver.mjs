@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFile, mkdir, chmod } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 
 const MAX_BODY = 65536,
@@ -165,66 +166,57 @@ function listenerResult(output) {
  * @param {Pick<ReceiverConfig, 'cli_argv' | 'cwd' | 'openrelay_profile' | 'timeout_ms'>} config
  * @param {{ signal?: AbortSignal, env?: NodeJS.ProcessEnv }} [options]
  */
-export function runListener(config, { signal, env = process.env } = {}) {
-  return new Promise((resolveRun, reject) => {
-    const child = spawn(config.cli_argv[0], config.cli_argv.slice(1), {
-      cwd: config.cwd,
-      env: { ...env, OPENRELAY_CONFIG: config.openrelay_profile, OPENRELAY_TUNNEL: 'off' },
-      stdio: ['ignore', 'pipe', 'ignore'],
-      detached: true,
-    });
-    let output = '',
-      bytes = 0,
-      stopped = false,
-      /** @type {NodeJS.Timeout | undefined} */ killTimer;
-    /** @param {NodeJS.Signals} signal */
-    const signalGroup = (signal) => {
-      if (child.pid)
-        try {
-          process.kill(-child.pid, signal);
-        } catch {}
-    };
-    const stopGroup = () => {
-      signalGroup('SIGTERM');
-      killTimer ??= setTimeout(() => signalGroup('SIGKILL'), 5000);
-      killTimer.unref();
-    };
-    const terminate = () => {
-      stopped = true;
-      stopGroup();
-    };
-    const timer = setTimeout(terminate, config.timeout_ms ?? 1020000);
-    timer.unref();
-    signal?.addEventListener('abort', terminate, { once: true });
-    child.stdout.on('data', (chunk) => {
-      bytes += chunk.length;
-      if (bytes > MAX_BODY) terminate();
-      else output += chunk;
-    });
-    const cleanup = () => {
-      clearTimeout(timer);
-      clearTimeout(killTimer);
-      signal?.removeEventListener('abort', terminate);
-    };
-    child.once('error', () => {
-      cleanup();
-      reject(safeError('listener_unavailable'));
-    });
-    // A runtime can leave tool descendants behind even after exiting normally.
-    // Reap this invocation's group, never a separately supervised daemon.
-    child.once('exit', stopGroup);
-    child.once('close', (code) => {
-      signalGroup('SIGKILL');
-      cleanup();
-      if (code !== 0 || stopped || bytes > MAX_BODY) return reject(safeError('listener_failed'));
-      try {
-        resolveRun(listenerResult(output));
-      } catch (error) {
-        reject(error);
-      }
-    });
-    if (signal?.aborted) terminate();
+export async function runListener(config, { signal, env = process.env } = {}) {
+  const child = spawn(config.cli_argv[0], config.cli_argv.slice(1), {
+    cwd: config.cwd,
+    env: { ...env, OPENRELAY_CONFIG: config.openrelay_profile, OPENRELAY_TUNNEL: 'off' },
+    stdio: ['ignore', 'pipe', 'ignore'],
+    detached: true,
   });
+  /** @type {Buffer[]} */
+  const chunks = [];
+  let bytes = 0,
+    stopped = false;
+  /** @type {NodeJS.Timeout | undefined} */ let killTimer;
+  /** @param {NodeJS.Signals} signal */
+  const signalGroup = (signal) => {
+    if (child.pid)
+      try {
+        process.kill(-child.pid, signal);
+      } catch {}
+  };
+  const stopGroup = () => {
+    signalGroup('SIGTERM');
+    killTimer ??= setTimeout(() => signalGroup('SIGKILL'), 5000);
+    killTimer.unref();
+  };
+  const terminate = () => {
+    stopped = true;
+    stopGroup();
+  };
+  const timer = setTimeout(terminate, config.timeout_ms ?? 1020000);
+  timer.unref();
+  signal?.addEventListener('abort', terminate, { once: true });
+  child.stdout.on('data', (chunk) => {
+    bytes += chunk.length;
+    if (bytes > MAX_BODY) terminate();
+    else chunks.push(chunk);
+  });
+  // A runtime can leave tool descendants behind even after exiting normally.
+  child.once('exit', stopGroup);
+  if (signal?.aborted) terminate();
+  try {
+    const [code] = await once(child, 'close').catch(() => {
+      throw safeError('listener_unavailable');
+    });
+    if (code !== 0 || stopped) throw safeError('listener_failed');
+    return listenerResult(Buffer.concat(chunks).toString('utf8'));
+  } finally {
+    signalGroup('SIGKILL');
+    clearTimeout(timer);
+    clearTimeout(killTimer);
+    signal?.removeEventListener('abort', terminate);
+  }
 }
 
 const CALLBACK_PATH = '/atlas/receiver';
@@ -403,15 +395,10 @@ class Receiver {
   }
   async drain() {
     const { queue } = this;
-    if (
-      this.closed ||
-      this.running ||
-      queue.pending() === null ||
-      queue.state().next_at > this.clock()
-    )
-      return;
-    // pending() was just checked to be non-null.
-    this.running = this.handleInbox(/** @type {number} */ (queue.pending()));
+    if (this.closed || this.running) return;
+    const through = queue.pending();
+    if (through === null || queue.state().next_at > this.clock()) return;
+    this.running = this.handleInbox(through);
     try {
       await this.running;
     } finally {
@@ -448,10 +435,7 @@ class Receiver {
    * cgroup.
    */
   shutDownForRestart() {
-    this.closed = true;
-    clearTimeout(this.timer);
-    clearTimeout(this.renewalTimer);
-    this.controller.abort();
+    this.stopWork();
     this.log('atlas_runtime_restart_required');
     this.#resolveRestartRequired();
   }
@@ -513,7 +497,9 @@ class Receiver {
       subscribeRequest(this.config, profile, this.controller.signal),
     );
     const subscription = await readSubscription(response, clock);
-    queue.subscribed(subscription.id, clock() + Math.floor((subscription.expires - clock()) * 0.8));
+    if (this.closed) return;
+    const now = clock();
+    queue.subscribed(subscription.id, now + Math.floor((subscription.expires - now) * 0.8));
     this.log('atlas_subscription_ready');
     this.renewalTimer = setTimeout(
       () => {
@@ -531,12 +517,8 @@ class Receiver {
   /** @param {{ subscribe?: boolean, reconcile?: boolean }} [options] */
   async start({ subscribe: shouldSubscribe = true, reconcile = true } = {}) {
     const { server, queue } = this;
-    /** @type {Promise<void>} */
-    const listening = new Promise((ok, fail) => {
-      server.once('error', fail);
-      server.listen(this.config.port ?? 19845, '127.0.0.1', ok);
-    });
-    await listening;
+    server.listen(this.config.port ?? 19845, '127.0.0.1');
+    await once(server, 'listening');
     // A callback may have exhausted OpenRelay's retries while this host was down.
     // One durable startup check repairs that gap; ordinary operation stays
     // event-driven, and an existing failed wake keeps its retry deadline.
@@ -546,12 +528,15 @@ class Receiver {
     if (shouldSubscribe) await this.subscribe();
     return server.address();
   }
-  async close() {
-    const { server } = this;
+  stopWork() {
     this.closed = true;
     clearTimeout(this.timer);
     clearTimeout(this.renewalTimer);
     this.controller.abort();
+  }
+  async close() {
+    const { server } = this;
+    this.stopWork();
     server.closeAllConnections();
     if (server.listening) await new Promise((ok) => server.close(() => ok(undefined)));
     await Promise.allSettled([this.running, this.renewal]);
@@ -582,6 +567,7 @@ export async function createReceiver(
   const queue = new WakeQueue(config.state_path);
   await chmod(config.state_path, 0o600);
   const receiver = new Receiver(config, queue, { fetchImpl, runner, clock, log });
+  /** @type {Promise<void> | undefined} */ let stopping;
   return {
     server: receiver.server,
     queue,
@@ -590,7 +576,7 @@ export async function createReceiver(
     restartRequired: receiver.restartRequired,
     /** @param {{ subscribe?: boolean, reconcile?: boolean }} [options] */
     start: (options) => receiver.start(options),
-    close: () => receiver.close(),
+    close: () => (stopping ??= receiver.close()),
   };
 }
 
@@ -600,8 +586,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     const config = JSON.parse(await readFile(process.argv[2], 'utf8'));
     receiver = await createReceiver(config);
-    let stopping;
-    const stop = () => (stopping ??= receiver.close());
+    const stop = receiver.close;
     process.once('SIGTERM', stop);
     process.once('SIGINT', stop);
     void receiver.restartRequired.then(async () => {

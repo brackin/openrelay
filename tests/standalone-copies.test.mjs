@@ -91,6 +91,21 @@ test('owner initialization and the deployment smoke test call only routes the re
   assert.equal(report.ok, true, report.error);
   assert.equal(report.cleanup.ok, true);
 
+  // A missing list is not proof that the ACK removed a message from the inbox.
+  let justAcknowledged = false;
+  const incomplete = await runSmoke(access, {
+    fetchImpl: async (url, init) => {
+      const path = new URL(url).pathname;
+      if (justAcknowledged && path.endsWith('/inbox')) return Response.json({});
+      const response = await fetchImpl(url, init);
+      justAcknowledged = path.endsWith('/ack') && response.ok;
+      return response;
+    },
+  });
+  assert.equal(incomplete.ok, false);
+  assert.match(incomplete.error, /confirm removal from the pending inbox/);
+  assert.equal(incomplete.cleanup.ok, true);
+
   const called = new Set(requests.map(([method, pathname]) => method + ' ' + pathname));
   assert.ok(called.size >= 10, [...called].join('\n'));
   for (const call of called) {
