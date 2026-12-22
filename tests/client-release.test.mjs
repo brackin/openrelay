@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import pkg from '../package.json' with { type: 'json' };
 import { minimumVersion, releaseNotes } from '../scripts/release-notes.mjs';
-import { compareVersions } from '../scripts/doctor.mjs';
+import { compareVersions } from '../scripts/client-version.mjs';
 import { conversationFixture, origin } from './helpers/conversation-api.mjs';
 
 const readRelease = async () => JSON.parse(await readFile('public/openrelay-release.json', 'utf8'));

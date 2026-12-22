@@ -3,7 +3,8 @@
 // No runtime dependencies. Bearer keys come from environment variables, never command-line arguments.
 import { fileURLToPath } from 'node:url';
 import { adoptLegacyEnvironment, relaunchWithProxy } from './client-transport.mjs';
-import { doctor, clientMetadata } from './doctor.mjs';
+import { doctor } from './doctor.mjs';
+import { clientMetadata } from './client-version.mjs';
 import { clientUpdateNotice, updateCommand } from './client-update.mjs';
 import { jsonObject, nearestCommand, sendKey } from './cli-input.mjs';
 import { openSession } from './cli-session.mjs';

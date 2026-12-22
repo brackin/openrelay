@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { compareVersions } from './doctor.mjs';
+import { compareVersions } from './client-version.mjs';
 import { route } from './client-routes.mjs';
 
 /** @param {Parameters<typeof import('./client-update.mjs').updateCommand>[1]} options @param {string} kind */

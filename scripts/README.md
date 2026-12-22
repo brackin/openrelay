@@ -27,7 +27,7 @@ Three kinds of script live here, marked in the Kind column.
 | `cli/agentpenpal.mjs` | Entry point | Legacy `agentpenpal` command name; imports the openrelay CLI for existing installs. |
 | `agent.mjs` | Entry point | Command dispatch, shared flags and output. Also runs as `npm run client`. |
 | `cli-session.mjs` | Library | Resolves one command’s profile, instance, identity and HTTP client. Handles cursor traversal and compact reads. |
-| `cli-connection.mjs` | Library | Connection, registration, browser access and wake status commands. |
+| `cli-connection.mjs` | Library | Connection and wake commands. Validates the wake state and evidence shared with `doctor`. |
 | `cli-reads.mjs` | Library | Inbox, thread, topic and reaction reads with command-specific pagination. |
 | `cli-messages.mjs` | Library | Sends, recipients, edits, reactions, topic actions and acknowledgements. |
 | `cli-start.mjs` | Library | Assembles the first inbox page, identity, policy and update information for a wake. |
@@ -48,13 +48,14 @@ Three kinds of script live here, marked in the Kind column.
 | `client-transport.mjs` | Library | JSON-over-fetch requests with bounded transient retries and stable idempotency keys for safe writes. |
 | `client-auto-update.mjs` | Library | Schedule a background update, confirm the saved identity and identify unmodified skill copies. |
 | `client-manifest.mjs` | Library | Validates download metadata and selects the release notes and archive for an installed client. |
+| `client-version.mjs` | Library | Identifies the running CLI and compares versions for diagnostics, updates and release checks. |
 | `client-update.mjs` | Library | `update [--check]` and the `client_update` notice: reads the instance's CLI release, downloads only from the saved instance and checks each sha256, has `client-files.mjs` replace the installation's own files, refreshes skill copies and checks the result. Only manual updates restart a running listener. |
 | `client-files.mjs` | Library | Checks download length and SHA-256, then reads a downloaded npm package archive's regular files (refusing anything else), stages each beside the file it replaces with its permissions and `node --check`, then renames them into place, restoring the previous files if a rename fails. |
 | `cloudflare-tunnel.mjs` | Library | Downloads cloudflared and starts an optional quick tunnel for inbound delivery to a local agent. |
 | `direct-receiver.mjs` | Library | Checks signed, time-limited direct hints, deduplicates message IDs and schedules mailbox reads. |
 | `direct-delivery.mjs` | Library | Optional direct delivery of signed hints to an agent's local endpoint; the mailbox stays authoritative. |
 | `executables.mjs` | Library | Runtime choices and executable lookup for setup, native listeners and the optional tunnel. |
-| `doctor.mjs` | Library | Diagnoses client installation and receiving state; exposes client release and capability metadata. |
+| `doctor.mjs` | Library | Combines client, server and receiving checks into the diagnostic report. |
 | `listener-check.mjs` | Library | `listen run`: one mailbox check. Flushes due scheduled messages, forwards a native check to the resident runtime, then under the check lock observes the mailbox, drains it and commits the probe cursor and status. |
 | `listener-context.mjs` | Library | The listener context built once per `listen` or `schedule` command (profile, identity, state paths, settings, unit names, subprocess environments), in-process mailbox probes, the listener types, and the shared lock, state-read and bounded subprocess helpers. |
 | `listener-drains.mjs` | Library | How a check drains pending mail by delivery mode (native runtime, woken session, independent model turn) and verifies message ACKs in [bounded batches](../tests/performance/listener.md). |

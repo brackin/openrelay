@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { compareVersions, version as validVersion } from './doctor.mjs';
+import { compareVersions, version as validVersion } from './client-version.mjs';
 import { route } from './client-routes.mjs';
 import { advertisedCliVersion, instanceAddress } from './client-transport.mjs';
 import { detectRuntime, installSkill, skillDirectory } from './onboarding.mjs';

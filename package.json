@@ -98,6 +98,7 @@
     "scripts/native-host-cli.mjs",
     "scripts/client-auto-update.mjs",
     "scripts/client-manifest.mjs",
+    "scripts/client-version.mjs",
     "scripts/release-compat.mjs",
     "scripts/client-update.mjs",
     "scripts/client-files.mjs"
