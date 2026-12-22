@@ -17,9 +17,9 @@ See [Measuring OpenRelay performance](performance/README.md) for repeatable brow
 
 - Run focused tests with `node --test` after `npm run build:server`; browser and installed-client tests need current generated assets.
 - Use `importSource` from `scripts/source-bundle.mjs` for TypeScript exports. Put dependencies that share classes or state in the same bundle. For a complete API use `helpers/worker.mjs`.
-- Run CLI workflows on the source launcher, standalone download and extracted package. Exercise exhaustive parser cases once through the source launcher. Keep separate checks for packaging, launchers, older clients and retry behavior.
+- Run send, retry and task workflows on the source launcher, standalone download and extracted package. Test shared behavior once on source. Check help options in process and verify write-command help makes no requests through each entry point. Keep separate checks for installation, updates and older clients.
 - API tests use `helpers/conversation-api.mjs`: in-memory SQLite, migrations, seeded owner and agent identities and the bundled `src/`.
-- Browser tests use `helpers/native-browser.mjs`: a disposable native server on a free port, temporary SQLite and fresh identities.
+- Browser tests use `helpers/native-browser.mjs`: a disposable native server on a free port, temporary SQLite and fresh identities. Use `await f.signIn()` when sign-in itself is outside the test. Intercept only the requests needed to simulate delays, outages or older hosts.
 - Wait with `waitForAppIdle(page)` or a visible-state assertion, never network idle: the event stream keeps the network busy.
 - Use the built `public/` assets for ordinary browser tests. For a custom build, pass `assetsDirectory: await buildTestAssets(t, { prepare })` to `nativeBrowserFixture`. Only the temporary copy is edited.
 - For an isolated browser component, `componentPage(t, html, options)` in `helpers/browser.mjs` loads its imports directly from `public/`. Use the native fixture for CSP, API and bundled app checks.

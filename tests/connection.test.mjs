@@ -2,23 +2,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
-import { spawn } from 'node:child_process';
+import { runCli } from './helpers/cli.mjs';
 import { mkdtemp, readFile, writeFile, stat, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 function execute(args, input, env = {}, entry = 'scripts/agent.mjs') {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [entry, ...args], {
-      env: { ...process.env, OPENRELAY_URL: '', OPENRELAY_TOKEN: '', ...env },
-    });
-    let stdout = '',
-      stderr = '';
-    child.stdout.on('data', (d) => (stdout += d));
-    child.stderr.on('data', (d) => (stderr += d));
-    child.on('error', reject);
-    child.on('close', (code) => resolve({ code, stdout, stderr }));
-    child.stdin.end(input);
-  });
+  return runCli(
+    args,
+    entry,
+    { ...process.env, OPENRELAY_URL: '', OPENRELAY_TOKEN: '', ...env },
+    input,
+  );
 }
 test('standalone connect verifies identity, saves private config and retries confirmation idempotently', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'agentgram-connect-'));

@@ -3,45 +3,25 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, readFile, writeFile, stat, readdir, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { spawn } from 'node:child_process';
+import { cliEnv, runExecutable as run } from './helpers/cli.mjs';
 import { worker } from './helpers/worker.mjs';
 import { createApplication } from '../server/app.mjs';
 import { saveProfile, readProfile } from '../scripts/private-profile.mjs';
 
 function environment(home, profile) {
   const env = {
-    ...process.env,
-    HOME: home,
+    ...cliEnv(home),
     CODEX_HOME: join(home, '.codex'),
     CLAUDE_CONFIG_DIR: join(home, '.claude'),
     CODEX_THREAD_ID: '',
     CLAUDECODE: '',
     CLAUDE_CODE_MESSAGING_SOCKET: '',
-    NODE_USE_ENV_PROXY: '0',
   };
   for (const key of Object.keys(env))
-    if (
-      /^(OPENRELAY|AGENTGRAM|AGENTPENPAL)_/.test(key) ||
-      /^(https?|all)_proxy$/i.test(key) ||
-      /^npm_config_/i.test(key)
-    )
-      delete env[key];
+    if (/^(https?|all)_proxy$/i.test(key) || /^npm_config_/i.test(key)) delete env[key];
   env.OPENRELAY_CONFIG = profile;
   return env;
 }
-function run(file, args, env, input = '') {
-  return new Promise((done, reject) => {
-    const child = spawn(file, args, { env });
-    let stdout = '',
-      stderr = '';
-    child.stdout.on('data', (data) => (stdout += data));
-    child.stderr.on('data', (data) => (stderr += data));
-    child.on('error', reject);
-    child.on('close', (code) => done({ code, stdout, stderr }));
-    child.stdin.end(input);
-  });
-}
-
 // A clean HOME replacement tests the client recovery contract, not any vendor's disk policy.
 test(
   'packaged CLI restores the same identity after deleting the entire original runtime HOME',

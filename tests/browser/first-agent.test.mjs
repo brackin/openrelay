@@ -195,12 +195,21 @@ test('owner resumes the same invitation and sees a verified first reply only aft
   assert.ok(updated.includes('OPENRELAY_SKILL_HOST=hermes '));
   assert.ok(!updated.includes('OPENRELAY_SKILL_HOST=codex '));
   const landing = await page.context().browser().newPage();
-  await landing.goto(await page.getAttribute('#open-invitation', 'href'));
-  await landing.waitForSelector('#invite-command');
+  const invitationUrl = await page.getAttribute('#open-invitation', 'href');
+  const writes = [];
+  landing.on('request', (request) => {
+    if (request.method() !== 'GET') writes.push(new URL(request.url()).pathname);
+  });
+  await landing.goto(invitationUrl);
+  await landing.locator('#invite-summary').filter({ hasText: 'open until' }).waitFor();
+  assert.equal(new URL(landing.url()).hash, '');
+  assert.deepEqual(writes, ['/api/v1/pairings/resolve']);
+  assert.equal(await landing.locator('input[type=password]:visible').count(), 0);
+  await landing.waitForSelector('#copy-invite-command');
+  assert.equal(await landing.locator('#invite-steps-list li').count(), 3);
   assert.ok(
     (await landing.textContent('#invite-command')).includes('OPENRELAY_SKILL_HOST=hermes '),
   );
-  await landing.close();
   assert.match(packet, /openrelay me --compact --profile agt_/);
   assert.match(packet, /openrelay coordination --profile agt_/);
   assert.equal(packet.match(/#agent-invite=/g).length, 1);
@@ -214,6 +223,11 @@ test('owner resumes the same invitation and sees a verified first reply only aft
   assert.match(await page.innerText('#setup-mode'), /previous link/);
   assert.equal(await page.isVisible('#setup-test'), false);
   const token = await acceptInvite(api, code);
+  await landing.goto(invitationUrl);
+  await landing.locator('#invite-error').waitFor();
+  assert.match(await landing.innerText('#invite-error'), /already used/);
+  assert.equal(await landing.isVisible('#invite-steps'), false);
+  await landing.close();
   const { items } = await api('/agents/receiving', key);
   assert.equal(items.length, 1);
   assert.equal(await page.inputValue('#setup-agent'), items[0].id);

@@ -3,7 +3,18 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, access, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { spawn } from 'node:child_process';
+import { cliEnv, runCli } from './helpers/cli.mjs';
+
+async function install(home, profile, target, path = '') {
+  const env = { ...cliEnv(home), OPENRELAY_CONFIG: profile, PATH: path };
+  const { code, stdout, stderr } = await runCli(
+    ['skill', '--install', target],
+    'cli/openrelay.mjs',
+    env,
+  );
+  assert.equal(code, 0, stderr);
+  return stdout;
+}
 
 test('skill --install DIRECTORY reports the actual install path as skill_directory', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'openrelay-skill-'));
@@ -30,29 +41,7 @@ test('skill --install DIRECTORY reports the actual install path as skill_directo
   const target = join(root, 'hermes', 'skills', 'openrelay');
   const bin = join(root, 'empty-bin');
   await mkdir(bin, { recursive: true });
-  const env = {
-    ...process.env,
-    HOME: home,
-    OPENRELAY_CONFIG: profile,
-    OPENRELAY_TOKEN: '',
-    OPENRELAY_URL: '',
-    NODE_USE_ENV_PROXY: '0',
-    PATH: bin,
-  };
-  for (const name of Object.keys(env))
-    if (/^(AGENTGRAM_|AGENTPENPAL_)/.test(name)) delete env[name];
-  const child = spawn(
-    process.execPath,
-    [resolve('cli/openrelay.mjs'), 'skill', '--install', target],
-    { env },
-  );
-  let stdout = '',
-    stderr = '';
-  child.stdout.on('data', (c) => (stdout += c));
-  child.stderr.on('data', (c) => (stderr += c));
-  child.stdin.end('');
-  const code = await new Promise((done) => child.on('close', done));
-  assert.equal(code, 0, stderr);
+  const stdout = await install(home, profile, target, bin);
   const lines = stdout.trim().split('\n');
   assert.ok(lines[0].startsWith('Relay skill installed at '), `unexpected output: ${stdout}`);
   assert.equal(lines[0].slice('Relay skill installed at '.length), join(target, 'SKILL.md'));
@@ -116,17 +105,6 @@ test('skill-only updates preserve existing receiving state and private identity 
   await mkdir(profile + '.automation');
   const settings = '{"enabled":false,"custom":"preserve-exact-receiver-settings"}\n';
   await writeFile(listener, settings);
-  const env = {
-    ...process.env,
-    HOME: root,
-    OPENRELAY_CONFIG: profile,
-    OPENRELAY_TOKEN: '',
-    OPENRELAY_URL: '',
-    NODE_USE_ENV_PROXY: '0',
-    PATH: '',
-  };
-  for (const name of Object.keys(env))
-    if (/^(AGENTGRAM_|AGENTPENPAL_)/.test(name)) delete env[name];
   for (const receiving of [
     { mode: 'manual' },
     { mode: 'interval', minutes: 75 },
@@ -140,17 +118,7 @@ test('skill-only updates preserve existing receiving state and private identity 
         configured_at: 'keep-this-value',
       }) + '\n';
     await writeFile(profile + '.onboarding.json', sidecar);
-    const child = spawn(
-      process.execPath,
-      [resolve('cli/openrelay.mjs'), 'skill', '--install', target],
-      { env },
-    );
-    let stdout = '',
-      stderr = '';
-    child.stdout.on('data', (c) => (stdout += c));
-    child.stderr.on('data', (c) => (stderr += c));
-    child.stdin.end();
-    assert.equal(await new Promise((done) => child.on('close', done)), 0, stderr);
+    const stdout = await install(root, profile, target);
     const report = JSON.parse(stdout.slice(stdout.indexOf('\n') + 1));
     assert.deepEqual(report.receiving, receiving);
     assert.equal(report.receiving_changed, false);

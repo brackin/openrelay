@@ -1,200 +1,54 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
-import { join, extname } from 'node:path';
-import { launchBrowser } from '../helpers/browser.mjs';
 import { nativeBrowserFixture } from '../helpers/native-browser.mjs';
 
-async function fixture(t, options = {}) {
-  const owner = { id: 'owner', name: 'Owner', kind: 'owner', active: 1 },
-    muse = {
-      id: 'agt_muse',
-      name: 'Muse',
-      kind: 'agent',
-      active: 1,
-      avatar: null,
-      connection_state: 'connected',
-    };
-  const team = { id: 'thr_team', kind: 'team', title: 'Team', members: [owner, muse] };
-  const state = {
-    signedIn: true,
-    failReceiving: false,
-    webhookOnly: false,
-    configured: true,
-    requests: [],
-    ...options,
-  };
-  const server = createServer(async (request, response) => {
-    const url = new URL(request.url, 'http://fixture');
-    const reply = (body, status = 200) => {
-      response.writeHead(status, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify(body));
-    };
-    if (url.pathname.startsWith('/api/v1/')) {
-      let raw = '';
-      for await (const part of request) raw += part;
-      const data = raw ? JSON.parse(raw) : {},
-        path = url.pathname.slice(7);
-      state.requests.push({ path, method: request.method, data });
-      if (path === '/status') return reply({ initialized: true });
-      if (path === '/session') {
-        state.signedIn = request.method !== 'DELETE';
-        return reply({ ok: true });
-      }
-      if (path === '/pairings/resolve')
-        return reply({ invitation: { status: 'open', expires_at: '2030-01-01T00:00:00Z' } });
-      if (!state.signedIn) return reply({ error: { message: 'Sign in' } }, 401);
-      if (path === '/me') return reply({ principal: owner });
-      if (path === '/principals') return reply({ items: [owner, muse] });
-      if (path === '/tokens')
-        return request.method === 'POST'
-          ? reply({ token: { token: 'agt_fixture_generated_secret' } })
-          : reply({ items: [{ id: 'token1', label: 'Owner browser', principal_name: 'Owner' }] });
-      if (path === '/invites') return reply({ items: [] });
-      if (path === '/coordination')
-        return reply({ version: 1, instructions: 'Keep collaborating and check context.' });
-      if (path === '/coordination/version') return reply({ version: 1 });
-      const native = () => ({
-        supported: !state.webhookOnly,
-        configured: !state.webhookOnly && state.configured,
-        state: 'idle',
-        pending_wake_count: 1,
-        manual_retry_available: true,
-      });
-      if (path === '/agents/receiving')
-        return state.failReceiving
-          ? reply({ error: { message: 'Delivery status unavailable' } }, 503)
-          : reply({
-              items: [
-                {
-                  ...muse,
-                  pending_count: 1,
-                  native_wake: state.webhookOnly ? null : native(),
-                  event_wake: state.webhookOnly ? null : { supported: true, configured: false },
-                  wake_webhook: state.webhookOnly && state.configured ? { state: 'idle' } : null,
-                },
-              ],
-            });
-      if (path === `/agents/${muse.id}/native-wake`) return reply(native());
-      if (path === `/agents/${muse.id}/event-wake`)
-        return reply({ supported: !state.webhookOnly, configured: false, subscriptions: [] });
-      if (path === `/agents/${muse.id}/wake/config`) {
-        if (request.method === 'PUT') state.configured = true;
-        if (request.method === 'DELETE') state.configured = false;
-        return reply({
-          supported: true,
-          configured: state.configured,
-          source: 'owner',
-          wake_webhook: state.configured ? { state: 'idle' } : null,
-        });
-      }
-      if (path === `/agents/${muse.id}/wake`) return reply({ queued: true }, 202);
-      if (path === '/team')
-        return reply({ thread: team, topics: { items: [], next_cursor: '0', has_more: false } });
-      if (path === '/threads') return reply({ items: [team], next_cursor: '0', has_more: false });
-      if (path === '/browser/changes')
-        return reply({
-          messages: '0',
-          reads: '0',
-          threads: '1',
-          memberships: '1',
-          browser_reads: '0',
-        });
-      if (path === '/browser/unread') return reply({ conversations: [], unread_message_ids: [] });
-      return reply({ error: { message: 'Unexpected mock path ' + path } }, 404);
-    }
-    const path = url.pathname === '/' ? '/index.html' : url.pathname;
-    if (!/^\/(?:[a-z0-9-]+\.[a-z]+|assets\/[a-z0-9-]+\.[a-f0-9]{12}\.(?:js|css))$/.test(path)) {
-      response.writeHead(404);
-      response.end();
-      return;
-    }
-    try {
-      const bytes = await readFile(join('public', path));
-      response.writeHead(200, {
-        'Content-Type':
-          {
-            '.js': 'text/javascript',
-            '.html': 'text/html',
-            '.css': 'text/css',
-            '.svg': 'image/svg+xml',
-          }[extname(path)] || 'application/octet-stream',
-      });
-      response.end(bytes);
-    } catch {
-      response.writeHead(404);
-      response.end();
-    }
+async function fixture(t, signedIn = true) {
+  const f = await nativeBrowserFixture(t);
+  if (signedIn) await f.signIn();
+  const requests = [];
+  f.page.on('request', (req) => {
+    const url = new URL(req.url());
+    if (url.pathname.startsWith('/api/v1/'))
+      requests.push({ path: url.pathname.slice(7), method: req.method() });
   });
-  await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  const base = 'http://127.0.0.1:' + server.address().port;
-  const browser = await launchBrowser(),
-    page = await browser.newPage();
-  const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  t.after(async () => {
-    await browser.close();
-    server.closeAllConnections();
-    await new Promise((done) => server.close(done));
-    assert.deepEqual(errors, []);
-  });
-  return { page, base, state };
+  return { ...f, requests };
 }
 
 test(
   'signed-out chat opens the sign-in page; private sign-in and wake links use the normal safe routes',
   { timeout: 20000 },
   async (t) => {
-    const { page, base, state } = await fixture(t, { signedIn: false });
+    const { page, base, requests, owner, muse } = await fixture(t, false);
     await page.goto(base + '/');
     await page.locator('#auth-form').waitFor();
     assert.equal(
       new URL(page.url()).pathname + new URL(page.url()).hash,
       '/manage.html#return=%2F',
     );
-    await page.goto(base + '/#access_key=agt_fixture_signin');
-    await page.locator('#workspace').waitFor({ timeout: 5000 });
-    assert.ok(!page.url().includes('agt_fixture_signin'));
-    assert.equal(state.requests.filter((item) => item.path === '/session').length, 1);
-    await page.evaluate(() => {
-      location.hash = 'access_key=agt_fixture_signin';
-    });
-    await page.waitForFunction(() => !location.hash.includes('agt_fixture_signin'));
-    await page.locator('#workspace').waitFor({ timeout: 5000 });
-    assert.equal(
-      state.requests.filter((item) => item.path === '/session').length,
-      2,
-      'a same-page link signs in again without leaving chat',
-    );
-    await page.evaluate(() => {
-      location.hash = 'wake-agent=agt_muse';
-    });
+    await page.goto(base + '/#access_key=' + owner.access_key);
+    await page.locator('#workspace').waitFor();
+    assert.ok(!page.url().includes(owner.access_key));
+    assert.equal(requests.filter((item) => item.path === '/session').length, 1);
+    // A render can replace the address before the queued hashchange runs.
+    for (const replace of [false, true]) {
+      const next = page.waitForResponse('**/api/v1/session');
+      await page.evaluate(
+        ({ key, replace }) => {
+          location.hash = 'access_key=' + key;
+          if (replace) history.replaceState(null, '', location.pathname);
+        },
+        { key: owner.access_key, replace },
+      );
+      assert.ok((await next).ok());
+      await page.waitForFunction(() => !location.hash.includes('access_key='));
+      await page.locator('#workspace').waitFor({ timeout: 5000 });
+      assert.equal(requests.filter((item) => item.path === '/session').length, replace ? 3 : 2);
+    }
+    await page.evaluate((id) => {
+      location.hash = 'wake-agent=' + id;
+    }, muse.principal.id);
     await page.locator('#wake-dialog').waitFor({ timeout: 5000 });
     assert.equal(new URL(page.url()).pathname, '/agents.html');
-  },
-);
-
-test(
-  'a same-page sign-in link still signs in when a route update replaces the address first',
-  { timeout: 20000 },
-  async (t) => {
-    const { page, base, state } = await fixture(t, { signedIn: false });
-    await page.goto(base + '/#access_key=agt_fixture_signin');
-    await page.locator('#workspace').waitFor({ timeout: 5000 });
-    assert.equal(state.requests.filter((item) => item.path === '/session').length, 1);
-    // A render that lands before the queued hashchange writes the chat's own route.
-    await page.evaluate(() => {
-      location.hash = 'access_key=agt_fixture_signin';
-      history.replaceState(null, '', location.pathname);
-    });
-    const sessions = () => state.requests.filter((item) => item.path === '/session').length,
-      deadline = Date.now() + 5000;
-    while (sessions() < 2 && Date.now() < deadline)
-      await new Promise((done) => setTimeout(done, 25));
-    assert.equal(sessions(), 2, 'the link signs in again');
-    await page.locator('#workspace').waitFor({ timeout: 5000 });
-    assert.ok(!page.url().includes('agt_fixture_signin'));
   },
 );
 
@@ -209,19 +63,19 @@ test(
     await page.locator('#create-key').click();
     await page.locator('#field-label').fill('Audit device');
     await page.locator('#modal-submit').click();
-    await page.waitForFunction(
-      () => document.querySelector('#field-secret')?.value === 'agt_fixture_generated_secret',
-    );
+    const secret = await page.locator('#field-secret').inputValue();
+    assert.ok(secret);
     await page.locator('#modal-close').click();
     assert.equal(
       await page
         .locator('#modal')
         .evaluate(
-          (element) =>
-            element.textContent.includes('agt_fixture_generated_secret') ||
+          (element, secret) =>
+            element.textContent.includes(secret) ||
             [...element.querySelectorAll('input,textarea')].some((input) =>
-              input.value.includes('agt_fixture_generated_secret'),
+              input.value.includes(secret),
             ),
+          secret,
         ),
       false,
     );
@@ -236,15 +90,16 @@ test(
   'agent status failure does not block the shared instructions editor',
   { timeout: 20000 },
   async (t) => {
-    const { page, base } = await fixture(t, { failReceiving: true });
+    const { page, base, api, owner } = await fixture(t);
+    const { instructions } = await api('/coordination', owner.access_key);
+    await page.route('**/api/v1/agents/receiving', (route) =>
+      route.fulfill({ status: 503, json: { error: { message: 'Delivery status unavailable' } } }),
+    );
     await page.goto(base + '/agents.html');
     await page.locator('#workspace').waitFor();
     await page.waitForFunction(
-      () =>
-        document.querySelector('#skill-instructions').value ===
-        'Keep collaborating and check context.',
-      undefined,
-      { timeout: 5000 },
+      (text) => document.querySelector('#skill-instructions').value === text,
+      instructions,
     );
     await page.locator('#page-error').waitFor();
     assert.match(
@@ -262,8 +117,41 @@ test(
   'Webhook-only wake settings reuse the existing private configuration and one form',
   { timeout: 20000 },
   async (t) => {
-    const { page, base, state } = await fixture(t, { webhookOnly: true });
-    await page.goto(base + '/agents.html#wake-agent=agt_muse');
+    const { page, base, requests, muse } = await fixture(t);
+    const agent = '/agents/' + muse.principal.id;
+    // Simulate an older host. Keep all wake requests in this browser.
+    await page.route('**/api/v1/agents/receiving', async (route) => {
+      const data = await (await route.fetch()).json();
+      const person = data.items.find((item) => item.id === muse.principal.id);
+      await route.fulfill({
+        json: {
+          items: [
+            {
+              ...person,
+              pending_count: 1,
+              native_wake: null,
+              event_wake: null,
+              wake_webhook: { state: 'idle' },
+            },
+          ],
+        },
+      });
+    });
+    await page.route('**/api/v1' + agent + '/**', (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/wake/config'))
+        return route.fulfill({
+          json: {
+            supported: true,
+            configured: true,
+            source: 'owner',
+            wake_webhook: { state: 'idle' },
+          },
+        });
+      if (path.endsWith('/wake')) return route.fulfill({ status: 202, json: { queued: true } });
+      return route.fulfill({ json: { supported: false, configured: false, subscriptions: [] } });
+    });
+    await page.goto(base + '/agents.html#wake-agent=' + muse.principal.id);
     await page.locator('#wake-dialog').waitFor();
     await page.locator('#wake-method').selectOption('grok');
     await page.waitForFunction(
@@ -279,14 +167,12 @@ test(
       document.querySelector('#wake-result').textContent.includes('saved'),
     );
     assert.equal(
-      state.requests.filter(
-        (item) => item.path === '/agents/agt_muse/wake/config' && item.method === 'PUT',
-      ).length,
+      requests.filter((item) => item.path === agent + '/wake/config' && item.method === 'PUT')
+        .length,
       1,
     );
     assert.equal(
-      state.requests.filter((item) => item.path.endsWith('/native-wake') && item.method === 'PUT')
-        .length,
+      requests.filter((item) => item.path.endsWith('/native-wake') && item.method === 'PUT').length,
       0,
     );
     await page.locator('#wake-retry').click();
@@ -294,9 +180,7 @@ test(
       document.querySelector('#wake-result').textContent.includes('requested'),
     );
     assert.equal(
-      state.requests.filter(
-        (item) => item.path === '/agents/agt_muse/wake' && item.method === 'POST',
-      ).length,
+      requests.filter((item) => item.path === agent + '/wake' && item.method === 'POST').length,
       1,
     );
   },
@@ -362,7 +246,7 @@ test(
     await page.locator('#logout').click();
     await page.locator('#onboarding').waitFor();
     release();
-    await page.waitForLoadState('networkidle');
+    await page.locator('#auth-form').waitFor();
     assert.equal(await page.locator('#modal').getAttribute('open'), null);
     assert.equal(await page.locator('#field-secret').count(), 0);
     assert.equal(await page.locator('#token-list tr').count(), 0);
@@ -373,11 +257,11 @@ test(
   'a native status outage remains unavailable and never switches storage backends',
   { timeout: 20000 },
   async (t) => {
-    const { page, base, state } = await fixture(t);
-    await page.route('**/api/v1/agents/agt_muse/native-wake', (route) =>
+    const { page, base, requests, muse } = await fixture(t);
+    await page.route('**/api/v1/agents/' + muse.principal.id + '/native-wake', (route) =>
       route.fulfill({ status: 503, json: { error: { message: 'Temporary status outage' } } }),
     );
-    await page.goto(base + '/agents.html#wake-agent=agt_muse');
+    await page.goto(base + '/agents.html#wake-agent=' + muse.principal.id);
     await page.locator('#wake-dialog').waitFor();
     await page.waitForFunction(
       () => document.querySelector('#wake-state').textContent === 'Status unavailable',
@@ -385,7 +269,7 @@ test(
       { timeout: 5000 },
     );
     assert.equal(await page.locator('#wake-save').isDisabled(), true);
-    assert.equal(state.requests.filter((item) => item.path.endsWith('/wake/config')).length, 0);
+    assert.equal(requests.filter((item) => item.path.endsWith('/wake/config')).length, 0);
   },
 );
 

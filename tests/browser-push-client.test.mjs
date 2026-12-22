@@ -242,7 +242,7 @@ test('a subscription resolving after an identity switch is retired before the ne
   );
 });
 
-test('an old successful binding cannot turn a new identity on and its subscription is removed', async () => {
+async function interruptBinding(interrupt) {
   const bound = Promise.withResolvers(),
     f = fixture({
       api: async (path, options) =>
@@ -255,12 +255,17 @@ test('an old successful binding cannot turn a new identity on and its subscripti
   await f.client.setIdentity(person);
   const first = f.client.enable();
   await until(() => f.calls.some((call) => call.options.method === 'POST'));
-  const next = f.client.setIdentity(other);
+  const next = interrupt(f.client);
   bound.resolve({ ok: true });
   await first;
   await next;
   assert.equal(f.client.status().state, 'off');
   assert.equal(f.current(), null);
+  return f;
+}
+
+test('an old successful binding cannot turn a new identity on and its subscription is removed', async () => {
+  const f = await interruptBinding((client) => client.setIdentity(other));
   assert.equal(f.counts.unsubscribe, 1);
 });
 
@@ -284,24 +289,7 @@ test('failed setup cleans newly created subscriptions and can be retried', async
 });
 
 test('disable fences an in-flight enable and cannot be undone by its late response', async () => {
-  const bound = Promise.withResolvers(),
-    f = fixture({
-      api: async (path, options) =>
-        path === '/push/key'
-          ? { public_key: key }
-          : options.method === 'POST'
-            ? bound.promise
-            : { ok: true },
-    });
-  await f.client.setIdentity(person);
-  const first = f.client.enable();
-  await until(() => f.calls.some((call) => call.options.method === 'POST'));
-  const stopping = f.client.disable();
-  bound.resolve({ ok: true });
-  await first;
-  await stopping;
-  assert.equal(f.client.status().state, 'off');
-  assert.equal(f.current(), null);
+  const f = await interruptBinding((client) => client.disable());
   assert.equal(f.storage.get(preference(person.id)), undefined);
 });
 

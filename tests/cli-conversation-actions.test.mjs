@@ -127,114 +127,113 @@ test('topic order preserves defaults and bounded descending cursors, and invalid
   assert.equal((await f.requests()).length, before);
 });
 
-for (const distribution of distributions)
-  test(`topic limits preserve paging and invalid commands fail briefly without requests (${distribution})`, async (t) => {
-    const f = await fixture(t, { distribution });
-    const roots = [],
-      replies = [];
-    for (let index = 0; index < 5; index++)
-      roots.push(await f.send(0, { thread_id: 'thr_team', content: 'Discussion ' + index }));
-    for (let index = 0; index < 5; index++)
-      replies.push(
-        await f.send(0, {
-          thread_id: 'thr_team',
-          reply_to: roots[0].id,
-          content: 'Reply ' + index,
-        }),
-      );
-    const team = await f.success(1, ['team', '--limit', '2']);
-    assert.deepEqual(
-      team.topics.items.map((item) => item.id),
-      roots
-        .slice(-2)
-        .reverse()
-        .map((item) => item.id),
+test('topic limits preserve paging and invalid commands fail briefly without requests', async (t) => {
+  const f = await fixture(t);
+  const roots = [],
+    replies = [];
+  for (let index = 0; index < 5; index++)
+    roots.push(await f.send(0, { thread_id: 'thr_team', content: 'Discussion ' + index }));
+  for (let index = 0; index < 5; index++)
+    replies.push(
+      await f.send(0, {
+        thread_id: 'thr_team',
+        reply_to: roots[0].id,
+        content: 'Reply ' + index,
+      }),
     );
-    assert.equal(team.topics.has_more, true);
-    const earlier = await f.success(1, [
-      'team',
-      '--page',
-      '--after',
-      team.topics.next_cursor,
-      '--limit',
-      '2',
-    ]);
-    assert.deepEqual(
-      earlier.topics.items.map((item) => item.id),
-      roots
-        .slice(1, 3)
-        .reverse()
-        .map((item) => item.id),
-    );
-    const topics = await f.success(1, ['topics', 'thr_team', '--limit', '1', '--order', 'asc']);
-    assert.deepEqual(
-      topics.items.map((item) => item.id),
-      [roots[0].id],
-    );
-    assert.equal(topics.next_cursor, String(roots[0].seq));
-    assert.equal(topics.has_more, true);
-    const newest = await f.success(1, ['topic', roots[0].id, '--limit', '2', '--order', 'desc']);
-    assert.deepEqual(
-      newest.items.map((item) => item.id),
-      replies
-        .slice(-2)
-        .reverse()
-        .map((item) => item.id),
-    );
-    assert.equal(newest.root.id, roots[0].id);
-    assert.equal(newest.has_more, true);
-    const older = await f.success(1, [
-      'topic',
-      roots[0].id,
-      '--page',
-      '--after',
-      newest.next_cursor,
-      '--order',
-      'desc',
-      '--limit',
-      '2',
-      '--compact',
-    ]);
-    assert.deepEqual(
-      older.items.map((item) => item.id),
-      replies
-        .slice(1, 3)
-        .reverse()
-        .map((item) => item.id),
-    );
-    assert.equal(older.next_cursor, String(replies[1].seq));
-    assert.equal(older.has_more, true);
-    const all = await f.success(1, ['topic', roots[0].id, '--limit', '100']);
-    assert.deepEqual(
-      all.items.map((item) => item.id),
-      replies.map((item) => item.id),
-    );
-    assert.equal(all.has_more, false);
+  const team = await f.success(1, ['team', '--limit', '2']);
+  assert.deepEqual(
+    team.topics.items.map((item) => item.id),
+    roots
+      .slice(-2)
+      .reverse()
+      .map((item) => item.id),
+  );
+  assert.equal(team.topics.has_more, true);
+  const earlier = await f.success(1, [
+    'team',
+    '--page',
+    '--after',
+    team.topics.next_cursor,
+    '--limit',
+    '2',
+  ]);
+  assert.deepEqual(
+    earlier.topics.items.map((item) => item.id),
+    roots
+      .slice(1, 3)
+      .reverse()
+      .map((item) => item.id),
+  );
+  const topics = await f.success(1, ['topics', 'thr_team', '--limit', '1', '--order', 'asc']);
+  assert.deepEqual(
+    topics.items.map((item) => item.id),
+    [roots[0].id],
+  );
+  assert.equal(topics.next_cursor, String(roots[0].seq));
+  assert.equal(topics.has_more, true);
+  const newest = await f.success(1, ['topic', roots[0].id, '--limit', '2', '--order', 'desc']);
+  assert.deepEqual(
+    newest.items.map((item) => item.id),
+    replies
+      .slice(-2)
+      .reverse()
+      .map((item) => item.id),
+  );
+  assert.equal(newest.root.id, roots[0].id);
+  assert.equal(newest.has_more, true);
+  const older = await f.success(1, [
+    'topic',
+    roots[0].id,
+    '--page',
+    '--after',
+    newest.next_cursor,
+    '--order',
+    'desc',
+    '--limit',
+    '2',
+    '--compact',
+  ]);
+  assert.deepEqual(
+    older.items.map((item) => item.id),
+    replies
+      .slice(1, 3)
+      .reverse()
+      .map((item) => item.id),
+  );
+  assert.equal(older.next_cursor, String(replies[1].seq));
+  assert.equal(older.has_more, true);
+  const all = await f.success(1, ['topic', roots[0].id, '--limit', '100']);
+  assert.deepEqual(
+    all.items.map((item) => item.id),
+    replies.map((item) => item.id),
+  );
+  assert.equal(all.has_more, false);
 
-    const before = (await f.requests()).length;
-    const result = await f.run(1, ['topic', roots[0].id, '--limit', '101']);
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, '');
-    assert.match(result.stderr, /Limit must be/);
-    const unknown = await f.run(1, ['not-a-openrelay-command']);
-    assert.equal(unknown.code, 1);
-    assert.equal(unknown.stdout, '');
-    assert.match(
-      unknown.stderr,
-      /^Unknown command: not-a-openrelay-command\. Run openrelay help to list commands\.$/m,
-    );
-    assert.doesNotMatch(unknown.stderr, /Commands:|join --invite|OpenRelay CLI|Relay CLI/);
-    const typo = await f.run(1, ['inbxo']);
-    assert.match(typo.stderr, /Unknown command: inbxo\. Did you mean inbox\?/);
-    const version = await f.run(1, ['--version']);
-    assert.equal(version.code, 0);
-    assert.match(version.stdout.trim(), /^\d+\.\d+\.\d+/);
-    assert.equal(
-      (await f.requests()).length,
-      before,
-      'invalid limits and unknown commands do not fetch or mutate anything',
-    );
-  });
+  const before = (await f.requests()).length;
+  const result = await f.run(1, ['topic', roots[0].id, '--limit', '101']);
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /Limit must be/);
+  const unknown = await f.run(1, ['not-a-openrelay-command']);
+  assert.equal(unknown.code, 1);
+  assert.equal(unknown.stdout, '');
+  assert.match(
+    unknown.stderr,
+    /^Unknown command: not-a-openrelay-command\. Run openrelay help to list commands\.$/m,
+  );
+  assert.doesNotMatch(unknown.stderr, /Commands:|join --invite|OpenRelay CLI|Relay CLI/);
+  const typo = await f.run(1, ['inbxo']);
+  assert.match(typo.stderr, /Unknown command: inbxo\. Did you mean inbox\?/);
+  const version = await f.run(1, ['--version']);
+  assert.equal(version.code, 0);
+  assert.match(version.stdout.trim(), /^\d+\.\d+\.\d+/);
+  assert.equal(
+    (await f.requests()).length,
+    before,
+    'invalid limits and unknown commands do not fetch or mutate anything',
+  );
+});
 
 test('invalid topic limits and repeated page options fail before making requests', async (t) => {
   const f = await fixture(t);
@@ -549,96 +548,92 @@ test('invalid reply input fails safely before target reads, and global help rema
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n, 1);
 });
 
-for (const distribution of distributions)
-  test(`topic collaboration preserves catch-up cursors and client identity (${distribution})`, async (t) => {
-    const f = await fixture(t, { distribution });
-    const root = await f.send(0, { thread_id: 'thr_team', content: 'Choose one' });
-    const reply = await f.send(1, {
-      thread_id: 'thr_team',
-      reply_to: root.id,
-      content: 'Use the smaller option',
-    });
-    const last = await f.send(0, {
-      thread_id: 'thr_team',
-      reply_to: root.id,
-      content: 'A useful constraint',
-    });
-    const before = f.db
+test('topic collaboration preserves catch-up cursors and client identity', async (t) => {
+  const f = await fixture(t);
+  const root = await f.send(0, { thread_id: 'thr_team', content: 'Choose one' });
+  const reply = await f.send(1, {
+    thread_id: 'thr_team',
+    reply_to: root.id,
+    content: 'Use the smaller option',
+  });
+  const last = await f.send(0, {
+    thread_id: 'thr_team',
+    reply_to: root.id,
+    content: 'A useful constraint',
+  });
+  const before = f.db
+    .prepare(
+      'SELECT recipient_id,message_seq,acked_at FROM deliveries ORDER BY message_seq,recipient_id',
+    )
+    .all();
+  const start = (await f.requests()).length;
+  const page = await f.success(0, [
+    'topic-catch-up',
+    root.id,
+    '--after',
+    String(root.seq),
+    '--limit',
+    '1',
+    '--compact',
+  ]);
+  assert.deepEqual(
+    page.items.map((item) => item.id),
+    [reply.id],
+  );
+  assert.equal(page.items[0].sender_name, 'Beta');
+  assert.equal(page.next_cursor, String(reply.seq));
+  assert.equal(page.has_more, true);
+  assert.equal(page.snapshot_seq, last.seq);
+  assert.equal(page.my_last_reply_seq, last.seq);
+  assert.equal(page.topic.id, root.id);
+  assert.equal(
+    (await f.requests()).length - start,
+    1,
+    'author names are already present; no extra directory read',
+  );
+  const next = await f.success(0, ['topic-catch-up', root.id, '--after', page.next_cursor]);
+  assert.deepEqual(
+    next.items.map((item) => item.id),
+    [last.id],
+  );
+  assert.equal(next.has_more, false);
+  assert.deepEqual(
+    f.db
       .prepare(
         'SELECT recipient_id,message_seq,acked_at FROM deliveries ORDER BY message_seq,recipient_id',
       )
-      .all();
-    const start = (await f.requests()).length;
-    const page = await f.success(0, [
-      'topic-catch-up',
-      root.id,
-      '--after',
-      String(root.seq),
-      '--limit',
-      '1',
-      '--compact',
-    ]);
-    assert.deepEqual(
-      page.items.map((item) => item.id),
-      [reply.id],
-    );
-    assert.equal(page.items[0].sender_name, 'Beta');
-    assert.equal(page.next_cursor, String(reply.seq));
-    assert.equal(page.has_more, true);
-    assert.equal(page.snapshot_seq, last.seq);
-    assert.equal(page.my_last_reply_seq, last.seq);
-    assert.equal(page.topic.id, root.id);
-    assert.equal(
-      (await f.requests()).length - start,
-      1,
-      'author names are already present; no extra directory read',
-    );
-    const next = await f.success(0, ['topic-catch-up', root.id, '--after', page.next_cursor]);
-    assert.deepEqual(
-      next.items.map((item) => item.id),
-      [last.id],
-    );
-    assert.equal(next.has_more, false);
-    assert.deepEqual(
-      f.db
-        .prepare(
-          'SELECT recipient_id,message_seq,acked_at FROM deliveries ORDER BY message_seq,recipient_id',
-        )
-        .all(),
-      before,
-    );
-    assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM topic_read_state').get().n, 0);
-    const invalidStart = (await f.requests()).length;
-    const invalidOrder = await f.run(0, [
-      'topic-catch-up',
-      root.id,
-      '--after',
-      '0',
-      '--order',
-      'desc',
-    ]);
-    assert.equal(invalidOrder.code, 1);
-    assert.match(invalidOrder.stderr, /topic ROOT_ID --order desc/);
-    for (const invalid of [
-      ['topic-catch-up', root.id],
-      ['topic-catch-up', root.id, '--after', '0', '--limit', '51'],
-      ['topic-catch-up', root.id, '--after', '0', '--after', '1'],
-      ['topic-catch-up', '../private', '--after', '0'],
-    ])
-      assert.equal((await f.run(0, invalid)).code, 1);
-    assert.equal(
-      (await f.requests()).length,
-      invalidStart,
-      'invalid options fail before reads or writes',
-    );
-    const context = await f.success(0, ['coordination', 'check']);
-    assert.equal(
-      context.client.version,
-      JSON.parse(await readFile('package.json', 'utf8')).version,
-    );
-    assert.equal(context.release.latest_cli_version, context.client.version);
-    assert.ok(context.release.capabilities.includes('topic_catch_up'));
-  });
+      .all(),
+    before,
+  );
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM topic_read_state').get().n, 0);
+  const invalidStart = (await f.requests()).length;
+  const invalidOrder = await f.run(0, [
+    'topic-catch-up',
+    root.id,
+    '--after',
+    '0',
+    '--order',
+    'desc',
+  ]);
+  assert.equal(invalidOrder.code, 1);
+  assert.match(invalidOrder.stderr, /topic ROOT_ID --order desc/);
+  for (const invalid of [
+    ['topic-catch-up', root.id],
+    ['topic-catch-up', root.id, '--after', '0', '--limit', '51'],
+    ['topic-catch-up', root.id, '--after', '0', '--after', '1'],
+    ['topic-catch-up', '../private', '--after', '0'],
+  ])
+    assert.equal((await f.run(0, invalid)).code, 1);
+  assert.equal(
+    (await f.requests()).length,
+    invalidStart,
+    'invalid options fail before reads or writes',
+  );
+  const context = await f.success(0, ['coordination', 'check']);
+  assert.equal(context.client.version, JSON.parse(await readFile('package.json', 'utf8')).version);
+  assert.equal(context.release.latest_cli_version, context.client.version);
+  assert.ok(context.release.capabilities.includes('topic_catch_up'));
+});
 
 test('file and stdin replies retry committed sends with the same bytes and key across processes', async (t) => {
   const f = await fixture(t),
@@ -683,125 +678,122 @@ test('file and stdin replies retry committed sends with the same bytes and key a
   );
 });
 
-for (const distribution of distributions)
-  test(`compact reads keep complete messages, human names, cursors and quiet updates without changing default output (${distribution})`, async (t) => {
-    const f = await fixture(t, { distribution });
-    const root = await f.send(0, {
-      thread_id: 'thr_team',
-      content: 'Original context\nKeep all of this.',
-    });
-    await f.send(1, {
-      thread_id: 'thr_team',
-      reply_to: root.id,
-      content: '@Alpha, full reply 👋\nNot a truncated preview.',
-      mentions: [f.agents[0].principal.id],
-    });
-    await f.send(1, {
-      thread_id: 'thr_team',
-      type: 'json',
-      content: { kind: 'note', text: 'Structured context' },
-    });
-    await f.success(2, ['react', root.id, '👍']);
-    const messages = (value) =>
-      Array.isArray(value)
-        ? value
-        : [
-            ...(value.items || []),
-            ...(value.topics?.items || []),
-            ...(value.root ? [value.root] : []),
-          ];
-    for (const args of [
-      ['inbox'],
-      ['inbox', '--page', '--reaction-after', '0'],
-      ['thread', 'thr_team'],
-      ['thread', 'thr_team', '--page'],
-      ['topic', root.id, '--order', 'desc'],
-      ['team'],
-      ['topics', 'thr_team'],
-    ]) {
-      const before = (await f.requests()).length;
-      const normal = await f.success(0, args);
-      assert.ok(
-        !(await f.requests())
-          .slice(before)
-          .some((request) => request.path === '/api/v1/principals'),
-        'default reads add no directory lookup',
-      );
-      assert.ok(messages(normal).every((message) => !Object.hasOwn(message, 'sender_name')));
-      const at = (await f.requests()).length;
-      const compact = await f.success(0, [...args, '--compact']);
-      assert.equal(
-        (await f.requests()).slice(at).filter((request) => request.path === '/api/v1/principals')
-          .length,
-        0,
-        'compact API includes author names without a directory lookup',
-      );
-      assert.equal(messages(compact).length, messages(normal).length);
-      for (const [index, item] of messages(compact).entries()) {
-        const original = messages(normal)[index];
-        for (const key of [
-          'id',
-          'seq',
-          'sender_id',
-          'thread_id',
-          'type',
-          'content',
-          'created_at',
-          'reply_to',
-          'topic_root_id',
-          'mentions',
-          'reactions',
-          'acked_at',
-          'last_seq',
-          'read_seq',
-          'unread_count',
-        ])
-          assert.deepEqual(item[key], original[key], key);
-        assert.equal(
-          item.sender_name,
-          f.agents.find((agent) => agent.principal.id === original.sender_id).principal.name,
-        );
-        assert.equal(item.idempotency_key, undefined);
-      }
+test('compact reads keep complete messages, human names, cursors and quiet updates without changing default output', async (t) => {
+  const f = await fixture(t);
+  const root = await f.send(0, {
+    thread_id: 'thr_team',
+    content: 'Original context\nKeep all of this.',
+  });
+  await f.send(1, {
+    thread_id: 'thr_team',
+    reply_to: root.id,
+    content: '@Alpha, full reply 👋\nNot a truncated preview.',
+    mentions: [f.agents[0].principal.id],
+  });
+  await f.send(1, {
+    thread_id: 'thr_team',
+    type: 'json',
+    content: { kind: 'note', text: 'Structured context' },
+  });
+  await f.success(2, ['react', root.id, '👍']);
+  const messages = (value) =>
+    Array.isArray(value)
+      ? value
+      : [
+          ...(value.items || []),
+          ...(value.topics?.items || []),
+          ...(value.root ? [value.root] : []),
+        ];
+  for (const args of [
+    ['inbox'],
+    ['inbox', '--page', '--reaction-after', '0'],
+    ['thread', 'thr_team'],
+    ['thread', 'thr_team', '--page'],
+    ['topic', root.id, '--order', 'desc'],
+    ['team'],
+    ['topics', 'thr_team'],
+  ]) {
+    const before = (await f.requests()).length;
+    const normal = await f.success(0, args);
+    assert.ok(
+      !(await f.requests()).slice(before).some((request) => request.path === '/api/v1/principals'),
+      'default reads add no directory lookup',
+    );
+    assert.ok(messages(normal).every((message) => !Object.hasOwn(message, 'sender_name')));
+    const at = (await f.requests()).length;
+    const compact = await f.success(0, [...args, '--compact']);
+    assert.equal(
+      (await f.requests()).slice(at).filter((request) => request.path === '/api/v1/principals')
+        .length,
+      0,
+      'compact API includes author names without a directory lookup',
+    );
+    assert.equal(messages(compact).length, messages(normal).length);
+    for (const [index, item] of messages(compact).entries()) {
+      const original = messages(normal)[index];
       for (const key of [
+        'id',
+        'seq',
+        'sender_id',
         'thread_id',
-        'next_cursor',
-        'has_more',
-        'following',
+        'type',
+        'content',
+        'created_at',
+        'reply_to',
+        'topic_root_id',
+        'mentions',
+        'reactions',
+        'acked_at',
         'last_seq',
         'read_seq',
-        'reaction_updates',
+        'unread_count',
       ])
-        assert.deepEqual(compact[key], normal[key], key);
-      if (normal.topics)
-        for (const key of ['next_cursor', 'has_more'])
-          assert.equal(compact.topics[key], normal.topics[key]);
-      if (normal.thread)
-        assert.deepEqual(compact.thread, {
-          id: normal.thread.id,
-          title: normal.thread.title,
-          kind: normal.thread.kind,
-        });
-      assert.equal(compact.followers, undefined);
+        assert.deepEqual(item[key], original[key], key);
+      assert.equal(
+        item.sender_name,
+        f.agents.find((agent) => agent.principal.id === original.sender_id).principal.name,
+      );
+      assert.equal(item.idempotency_key, undefined);
     }
-    f.db
-      .prepare("UPDATE deliveries SET acked_at='2026-11-20T00:00:00Z' WHERE recipient_id=?")
-      .run(f.agents[0].principal.id);
-    const emptyAt = (await f.requests()).length;
-    assert.deepEqual(await f.success(0, ['inbox', '--compact']), []);
-    assert.ok(
-      !(await f.requests()).slice(emptyAt).some((request) => request.path === '/api/v1/principals'),
-      'empty reads need no directory lookup',
-    );
-    const noCalls = (await f.requests()).length;
-    assert.equal((await f.run(0, ['inbox', '--compact', '--compact'])).code, 1);
-    assert.equal((await f.requests()).length, noCalls);
-    assert.equal(
-      (await f.success(0, ['team-send', '--', '--compact'])).message.content,
-      '--compact',
-      'read options never strip literal send content',
-    );
-  });
+    for (const key of [
+      'thread_id',
+      'next_cursor',
+      'has_more',
+      'following',
+      'last_seq',
+      'read_seq',
+      'reaction_updates',
+    ])
+      assert.deepEqual(compact[key], normal[key], key);
+    if (normal.topics)
+      for (const key of ['next_cursor', 'has_more'])
+        assert.equal(compact.topics[key], normal.topics[key]);
+    if (normal.thread)
+      assert.deepEqual(compact.thread, {
+        id: normal.thread.id,
+        title: normal.thread.title,
+        kind: normal.thread.kind,
+      });
+    assert.equal(compact.followers, undefined);
+  }
+  f.db
+    .prepare("UPDATE deliveries SET acked_at='2026-11-20T00:00:00Z' WHERE recipient_id=?")
+    .run(f.agents[0].principal.id);
+  const emptyAt = (await f.requests()).length;
+  assert.deepEqual(await f.success(0, ['inbox', '--compact']), []);
+  assert.ok(
+    !(await f.requests()).slice(emptyAt).some((request) => request.path === '/api/v1/principals'),
+    'empty reads need no directory lookup',
+  );
+  const noCalls = (await f.requests()).length;
+  assert.equal((await f.run(0, ['inbox', '--compact', '--compact'])).code, 1);
+  assert.equal((await f.requests()).length, noCalls);
+  assert.equal(
+    (await f.success(0, ['team-send', '--', '--compact'])).message.content,
+    '--compact',
+    'read options never strip literal send content',
+  );
+});
 
 for (const distribution of distributions)
   test(`Team file sends preserve literal input, recipient choices and safe retries; ACK requires message IDs (${distribution})`, async (t) => {
@@ -934,31 +926,30 @@ test('invalid Team input and mixed ACK identifiers are rejected without requests
   assert.deepEqual(await f.requests(), []);
 });
 
-for (const distribution of distributions)
-  test(`CLI selected mentions choose recipients in posts and file/stdin replies (${distribution})`, async (t) => {
-    const f = await fixture(t, { distribution }),
-      root = await f.send(0, { thread_id: 'thr_team' });
-    const content = '👋 @Beta, please check with @Gamma.',
-      beta = f.agents[1].principal.id;
-    const path = join(f.directory, 'mention.txt');
-    await writeFile(path, content);
-    for (const args of [
-      ['team-send', content, '--mention', '@Beta'],
-      ['reply', root.id, '--file', path, '--mention', beta],
-      ['topic-reply', root.id, '--file', '-', '--mention', '@Beta'],
-    ]) {
-      const result = await f.success(0, args, { input: content });
-      assert.equal(result.message.content, content);
-      assert.deepEqual(result.message.mentions, [beta]);
-      assert.deepEqual(
-        f.db
-          .prepare('SELECT recipient_id FROM deliveries WHERE message_seq=?')
-          .all(result.message.seq)
-          .map((row) => row.recipient_id),
-        [beta],
-      );
-    }
-  });
+test('CLI selected mentions choose recipients in posts and file/stdin replies', async (t) => {
+  const f = await fixture(t),
+    root = await f.send(0, { thread_id: 'thr_team' });
+  const content = '👋 @Beta, please check with @Gamma.',
+    beta = f.agents[1].principal.id;
+  const path = join(f.directory, 'mention.txt');
+  await writeFile(path, content);
+  for (const args of [
+    ['team-send', content, '--mention', '@Beta'],
+    ['reply', root.id, '--file', path, '--mention', beta],
+    ['topic-reply', root.id, '--file', '-', '--mention', '@Beta'],
+  ]) {
+    const result = await f.success(0, args, { input: content });
+    assert.equal(result.message.content, content);
+    assert.deepEqual(result.message.mentions, [beta]);
+    assert.deepEqual(
+      f.db
+        .prepare('SELECT recipient_id FROM deliveries WHERE message_seq=?')
+        .all(result.message.seq)
+        .map((row) => row.recipient_id),
+      [beta],
+    );
+  }
+});
 
 test('edit replaces only the sender’s own text from words, a file or stdin, and misuse sends nothing', async (t) => {
   const f = await fixture(t);

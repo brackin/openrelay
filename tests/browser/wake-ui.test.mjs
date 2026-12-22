@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
-import { readFile, mkdir } from 'node:fs/promises';
-import { resolve, join } from 'node:path';
-import { launchBrowser, proofDirectory } from '../helpers/browser.mjs';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { proofDirectory } from '../helpers/browser.mjs';
+import { nativeBrowserFixture } from '../helpers/native-browser.mjs';
 
 async function fixture(t) {
   const mutations = [],
@@ -57,124 +57,95 @@ async function fixture(t) {
     instructions: 'Collaborate using the shared inbox.',
     updated_at: '2026-11-18T12:00:00Z',
   };
-  const server = createServer(async (request, response) => {
-    const pathname = new URL(request.url, 'http://fixture.test').pathname;
-    requests.push({ path: pathname, method: request.method });
-    if (pathname.startsWith('/api/v1/')) {
-      let body = '';
-      for await (const chunk of request) body += chunk;
-      const data = body ? JSON.parse(body) : {};
-      const finish = (value, status = 200) => {
-        response.writeHead(status, { 'Content-Type': 'application/json' });
-        response.end(JSON.stringify(value));
-      };
-      if (request.method !== 'GET')
-        mutations.push({ path: pathname, method: request.method, data });
-      if (pathname === '/api/v1/me') return finish({ principal });
-      if (pathname === '/api/v1/principals') return finish({ items: people });
-      if (pathname === '/api/v1/coordination') return finish(policy);
-      if (pathname === '/api/v1/coordination/version') return finish({ version: policy.version });
-      if (pathname === '/api/v1/agents/receiving')
-        return finish({
-          items: people.map((p) => ({
-            ...p,
-            pending_count: 2,
-            native_wake: native.get(p.id),
-            event_wake: events.get(p.id),
-          })),
-        });
-      if (/^\/api\/v1\/agents\/(muse|work)\/wake\/config$/.test(pathname))
-        return finish({ supported: false, configured: false, wake_webhook: null });
-      const wake = /^\/api\/v1\/agents\/(muse|work)\/(native-wake|event-wake)(\/retry)?$/.exec(
-        pathname,
-      );
-      if (wake) {
-        const [, id, kind, retry] = wake,
-          source = kind === 'native-wake' ? native : events;
-        let current = source.get(id);
-        if (principal.kind !== 'owner') return finish({ error: { message: 'Owner only.' } }, 403);
-        if (request.method === 'PUT') {
-          if (failSave) return finish({ error: { message: 'Fixture connection rejected.' } }, 400);
-          assert.equal(kind, 'native-wake');
-          assert.ok(['grokbot', 'claude'].includes(data.provider));
+  const { page, base: origin } = await nativeBrowserFixture(t, {
+    initialize: false,
+    pageOptions: { viewport: { width: 1280, height: 1000 } },
+  });
+  await page.route('**/api/v1/**', async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    const method = request.method();
+    requests.push({ path: pathname, method });
+    const data = request.postDataJSON() || {};
+    const finish = (json, status = 200) => route.fulfill({ status, json });
+    if (method !== 'GET') mutations.push({ path: pathname, method, data });
+    if (pathname === '/api/v1/me') return finish({ principal });
+    if (pathname === '/api/v1/principals') return finish({ items: people });
+    if (pathname === '/api/v1/coordination') return finish(policy);
+    if (pathname === '/api/v1/coordination/version') return finish({ version: policy.version });
+    if (pathname === '/api/v1/agents/receiving')
+      return finish({
+        items: people.map((p) => ({
+          ...p,
+          pending_count: 2,
+          native_wake: native.get(p.id),
+          event_wake: events.get(p.id),
+        })),
+      });
+    if (/^\/api\/v1\/agents\/(muse|work)\/wake\/config$/.test(pathname))
+      return finish({ supported: false, configured: false, wake_webhook: null });
+    const wake = /^\/api\/v1\/agents\/(muse|work)\/(native-wake|event-wake)(\/retry)?$/.exec(
+      pathname,
+    );
+    if (wake) {
+      const [, id, kind, retry] = wake,
+        source = kind === 'native-wake' ? native : events;
+      let current = source.get(id);
+      if (principal.kind !== 'owner') return finish({ error: { message: 'Owner only.' } }, 403);
+      if (method === 'PUT') {
+        if (failSave) return finish({ error: { message: 'Fixture connection rejected.' } }, 400);
+        assert.equal(kind, 'native-wake');
+        assert.ok(['grokbot', 'claude'].includes(data.provider));
+        current = {
+          ...current,
+          provider: data.provider,
+          configured: true,
+          state: 'queued',
+          manual_retry_available: false,
+        };
+      } else if (method === 'DELETE') {
+        if (kind === 'native-wake')
           current = {
             ...current,
-            provider: data.provider,
-            configured: true,
-            state: 'queued',
+            configured: false,
+            state: 'waiting_for_connection',
             manual_retry_available: false,
           };
-        } else if (request.method === 'DELETE') {
-          if (kind === 'native-wake')
-            current = {
-              ...current,
-              configured: false,
-              state: 'waiting_for_connection',
-              manual_retry_available: false,
-            };
-          else {
-            const remaining = current.subscriptions.filter((s) => s.id !== data.subscription_id);
-            const active = remaining.filter(
-              (s) =>
-                s.active !== false &&
-                !['expired', 'revoked', 'disabled', 'disconnected'].includes(s.state),
-            );
-            current = {
-              ...current,
-              subscriptions: remaining,
-              configured: active.length > 0,
-              active_subscriptions: active.length,
-            };
-          }
-        } else if (retry && request.method === 'POST') {
-          if (kind === 'native-wake')
-            current = {
-              ...current,
-              state: 'queued',
-              stalled: false,
-              manual_retry_available: false,
-            };
-          else
-            current = {
-              ...current,
-              subscriptions: current.subscriptions.map((s) =>
-                s.id === data.subscription_id ? { ...s, state: 'queued', stalled: false } : s,
-              ),
-            };
+        else {
+          const remaining = current.subscriptions.filter((s) => s.id !== data.subscription_id);
+          const active = remaining.filter(
+            (s) =>
+              s.active !== false &&
+              !['expired', 'revoked', 'disabled', 'disconnected'].includes(s.state),
+          );
+          current = {
+            ...current,
+            subscriptions: remaining,
+            configured: active.length > 0,
+            active_subscriptions: active.length,
+          };
         }
-        source.set(id, current);
-        return finish(current);
+      } else if (retry && method === 'POST') {
+        if (kind === 'native-wake')
+          current = {
+            ...current,
+            state: 'queued',
+            stalled: false,
+            manual_retry_available: false,
+          };
+        else
+          current = {
+            ...current,
+            subscriptions: current.subscriptions.map((s) =>
+              s.id === data.subscription_id ? { ...s, state: 'queued', stalled: false } : s,
+            ),
+          };
       }
-      return finish({ error: { message: 'Unexpected fixture route.' } }, 404);
+      source.set(id, current);
+      return finish(current);
     }
-    const files = {
-      '/agents.html': 'text/html',
-      '/agents.js': 'text/javascript',
-      '/api-client.js': 'text/javascript',
-      '/agents.css': 'text/css',
-      '/design-system.css': 'text/css',
-      '/icon.svg': 'image/svg+xml',
-    };
-    if (/^\/assets\/[a-z0-9-]+\.[a-f0-9]{12}\.(?:js|css)$/.test(pathname))
-      files[pathname] = pathname.endsWith('.js') ? 'text/javascript' : 'text/css';
-    if (!files[pathname]) {
-      response.writeHead(404);
-      return response.end();
-    }
-    response.writeHead(200, { 'Content-Type': files[pathname] });
-    response.end(await readFile(resolve('public', pathname.slice(1))));
+    return finish({ error: { message: 'Unexpected fixture route.' } }, 404);
   });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const browser = await launchBrowser();
-  t.after(async () => {
-    await browser.close();
-    server.closeAllConnections();
-    await new Promise((resolve) => server.close(resolve));
-  });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
-  const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  const origin = 'http://127.0.0.1:' + server.address().port;
   async function open(id = 'muse') {
     if (await page.locator('#agent-dialog').isVisible())
       await page.locator('#agent-detail-close').click();
@@ -190,7 +161,6 @@ async function fixture(t) {
     events,
     mutations,
     requests,
-    errors,
     open,
     async start() {
       await page.goto(origin + '/agents.html');
@@ -311,7 +281,6 @@ test(
     await page.locator('#wake-method').selectOption('grok');
     assert.equal(await page.locator('#wake-save').isDisabled(), true);
     assert.equal(await page.locator('#copy-wake-grok').isDisabled(), true);
-    assert.deepEqual(f.errors, []);
   },
 );
 
@@ -429,7 +398,6 @@ test(
       ['sub_other', 'sub_expired'],
     );
     assert.equal(f.mutations.length, 2);
-    assert.deepEqual(f.errors, []);
   },
 );
 
@@ -447,7 +415,6 @@ test(
     assert.equal(await f.page.locator('#skill-instructions').getAttribute('readonly'), '');
     assert.ok(!f.requests.some((r) => /wake|agents\/receiving/.test(r.path)));
     assert.equal(f.mutations.length, 0);
-    assert.deepEqual(f.errors, []);
   },
 );
 
@@ -499,6 +466,5 @@ test(
       'claude',
       'a saved Claude routine reopens on its own method',
     );
-    assert.deepEqual(f.errors, []);
   },
 );

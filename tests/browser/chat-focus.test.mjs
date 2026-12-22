@@ -305,16 +305,12 @@ for (const reducedMotion of ['no-preference', 'reduce'])
     { timeout: 45000 },
     async (t) => {
       const f = await fixture(t),
-        { page, base, owner } = f;
+        { page, base } = f;
       const compact = reducedMotion === 'reduce';
       const viewport = compact ? { width: 320, height: 640 } : { width: 1280, height: 900 };
       await page.setViewportSize(viewport);
       await page.emulateMedia({ reducedMotion });
-      const session = await page.request.post(base + '/api/v1/session', {
-        headers: { Origin: base },
-        data: { access_key: owner.access_key },
-      });
-      assert.equal(session.status(), 200);
+      await f.signIn();
       await mkdir('test-results/browser', { recursive: true });
       for (const entry of workspaceEntryPoints) {
         const request = await holdRequest(page, '**/api/v1/me');

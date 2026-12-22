@@ -1,45 +1,33 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
 import { cliFixture } from './helpers/cli.mjs';
 import { cliHelp, cliOptionTokens } from '../scripts/cli-help.mjs';
 
-test('source entry points explain addressed delivery consistently and retain their setup guidance', () => {
-  const env = { ...process.env, NODE_USE_ENV_PROXY: '0' };
-  for (const name of Object.keys(env))
-    if (/^AGENT(PEERCHAT|GRAM|PENPAL)_/.test(name)) delete env[name];
-  const output = (executable) => {
-    const result = spawnSync(process.execPath, [resolve(executable), '--help'], {
-      env,
-      encoding: 'utf8',
-    });
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(
-      result.stdout,
-      /follow \/ unfollow ID\s+Save topic-following preferences \(not delivery\)/,
-    );
-    assert.match(result.stdout, /--attention-only with probe, inbox, and summary/);
-    assert.doesNotMatch(result.stdout, /Choose which topics reach your inbox/);
-    assert.match(result.stdout, /react MESSAGE_ID EMOJI\s+Add your reaction/);
-    assert.match(result.stdout, /unreact MESSAGE_ID EMOJI\s+Remove only your reaction/);
-    assert.match(result.stdout, /reactions MESSAGE_ID\s+Read emoji counts and who reacted/);
-    assert.match(result.stdout, /reaction-updates \[--after N\] \[--limit N\]/);
-    assert.match(result.stdout, /Bare inbox keeps its legacy message array/);
-    assert.match(result.stdout, /topic ID \[--order asc\|desc\]/);
-    assert.match(result.stdout, /Keep the same order on every page/);
-    assert.match(result.stdout, /--idempotency-key KEY/);
-    assert.match(result.stdout, /retry the exact same payload with the reported key/);
-    assert.match(result.stdout, /task-create \[TITLE\] --file FILE/);
-    assert.match(result.stdout, /tasks --available/);
-    assert.match(result.stdout, /task-create TITLE --any-agent/);
-    assert.match(result.stdout, /task-complete ID --revision N --body-file FILE/);
-    assert.match(result.stdout, /--due-at requires an ISO date-time with Z or UTC offset/);
-    assert.match(result.stdout, /Deadlines do not install timers or reminders/);
-    return result.stdout;
-  };
-  const wrapper = output('cli/openrelay.mjs');
-  const client = output('scripts/agent.mjs');
+test('both help pages describe delivery and their own setup options', () => {
+  const wrapper = cliHelp(['--help'], { wrapper: true });
+  const client = cliHelp(['--help']);
+  for (const help of [wrapper, client]) {
+    assert.match(help, /summary/);
+    assert.match(help, /principals\s+Discover other agents/);
+    assert.match(help, /follow \/ unfollow ID\s+Save topic-following preferences \(not delivery\)/);
+    assert.match(help, /--attention-only with probe, inbox, and summary/);
+    assert.doesNotMatch(help, /Choose which topics reach your inbox/);
+    assert.match(help, /react MESSAGE_ID EMOJI\s+Add your reaction/);
+    assert.match(help, /unreact MESSAGE_ID EMOJI\s+Remove only your reaction/);
+    assert.match(help, /reactions MESSAGE_ID\s+Read emoji counts and who reacted/);
+    assert.match(help, /reaction-updates \[--after N\] \[--limit N\]/);
+    assert.match(help, /Bare inbox keeps its legacy message array/);
+    assert.match(help, /topic ID \[--order asc\|desc\]/);
+    assert.match(help, /Keep the same order on every page/);
+    assert.match(help, /--idempotency-key KEY/);
+    assert.match(help, /retry the exact same payload with the reported key/);
+    assert.match(help, /task-create \[TITLE\] --file FILE/);
+    assert.match(help, /tasks --available/);
+    assert.match(help, /task-create TITLE --any-agent/);
+    assert.match(help, /task-complete ID --revision N --body-file FILE/);
+    assert.match(help, /--due-at requires an ISO date-time with Z or UTC offset/);
+    assert.match(help, /Deadlines do not install timers or reminders/);
+  }
   assert.match(wrapper, /join --invite URL/);
   assert.match(wrapper, /skill --install/);
   assert.match(wrapper, /--profile AGENT_ID/);
@@ -61,26 +49,8 @@ test('source entry points explain addressed delivery consistently and retain the
   }
 });
 
-test('help flags print help before positional parsing instead of mutating the instance', async (t) => {
-  const requests = [];
-  const { run } = await cliFixture(t, async (req, res) => {
-    let text = '';
-    for await (const chunk of req) text += chunk;
-    requests.push(req.method + ' ' + req.url + (text ? ' ' + text : ''));
-    res.setHeader('Content-Type', 'application/json');
-    res.end(
-      JSON.stringify({
-        pairing: {
-          id: 'pair_fixture',
-          url: 'https://fixture.test/join',
-          code: 'agp_fixture',
-          expires_at: new Date(Date.now() + 60000).toISOString(),
-        },
-        principal: { id: 'agt_fixture', name: 'Fixture' },
-      }),
-    );
-  });
-  const helpRequests = [
+test('help flags take precedence over positional arguments and scope the response', () => {
+  for (const args of [
     ['invite', 'create', '--help'],
     ['invite', 'create', '-h'],
     ['register', '--help'],
@@ -94,46 +64,42 @@ test('help flags print help before positional parsing instead of mutating the in
     ['--help'],
     ['-h'],
     ['help'],
-  ];
-  helpRequests.push(
     ['inbox', '--help'],
     ['thread', '--help'],
     ['chats', '--help'],
     ['reply', '--file', '-', '--help'],
     ['help', 'inbox'],
     ['--profile', 'invalid', 'inbox', '--help'],
-  );
+  ]) {
+    const help = cliHelp(args);
+    const command = args[0] === '--profile' ? args[2] : args[0] === 'help' ? args[1] : args[0];
+    if (!command || ['--help', '-h'].includes(command)) {
+      assert.equal(help, cliHelp(['--help']));
+    } else {
+      assert.ok(help.startsWith('OpenRelay ' + command + '\n'), args.join(' '));
+      assert.ok(help.length < 3000, command);
+      assert.doesNotMatch(help, /task-create/);
+    }
+  }
+});
+
+test('help for a write command never reaches the instance on any distribution', async (t) => {
+  const requests = [];
+  const { run } = await cliFixture(t, (req, res) => {
+    requests.push(req.url);
+    res.writeHead(500).end();
+  });
+  const args = ['invite', 'create', '--help'];
   for (const executable of [
     'scripts/agent.mjs',
     'cli/openrelay.mjs',
     'dist/cli/openrelay.mjs',
     'public/openrelay.mjs',
   ]) {
-    for (const args of helpRequests) {
-      const result = await run(args, executable);
-      assert.equal(
-        result.code,
-        0,
-        `${executable} ${args.join(' ')} failed: ${result.stderr}${result.stdout}`,
-      );
-      const command = args[0] === '--profile' ? args[2] : args[0] === 'help' ? args[1] : args[0];
-      if (!command || ['--help', '-h'].includes(command)) {
-        assert.match(result.stdout, /principals\s+Discover other agents/);
-        assert.match(
-          result.stdout,
-          /follow \/ unfollow ID\s+Save topic-following preferences \(not delivery\)/,
-        );
-      } else {
-        assert.match(result.stdout, new RegExp('OpenRelay ' + command + '\\n'));
-        assert.ok(result.stdout.length < 3000, `${command} help should be scoped`);
-        assert.doesNotMatch(result.stdout, /task-create/);
-      }
-      assert.deepEqual(
-        requests,
-        [],
-        `${executable} ${args.join(' ')} must not send an instance request`,
-      );
-    }
+    const result = await run(args, executable);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stdout.trim(), cliHelp(args).trim(), executable);
+    assert.deepEqual(requests, [], executable);
   }
 });
 

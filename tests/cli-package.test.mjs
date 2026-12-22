@@ -5,29 +5,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
-function run(file, args, env, input = '') {
-  return new Promise((resolveResult) => {
-    const child = spawn(file, args, {
-      env: {
-        ...process.env,
-        ...env,
-        HTTP_PROXY: '',
-        HTTPS_PROXY: '',
-        http_proxy: '',
-        https_proxy: '',
-        ALL_PROXY: '',
-        all_proxy: '',
-      },
-    });
-    let stdout = '',
-      stderr = '';
-    child.stdout.on('data', (d) => (stdout += d));
-    child.stderr.on('data', (d) => (stderr += d));
-    child.stdin.end(input);
-    child.on('exit', (code) => resolveResult({ code, stdout, stderr }));
-  });
-}
+import { cliEnv, runExecutable as run } from './helpers/cli.mjs';
+
 test(
   'installable CLI pairs with one identity, selects its private profile and distributes a working skill',
   { timeout: 30000 },
@@ -38,13 +17,15 @@ test(
       prefix = join(directory, 'tools');
     await mkdir(home, { recursive: true });
     const env = {
+      ...cliEnv(home),
       CODEX_HOME: join(home, '.codex'),
       CODEX_THREAD_ID: '',
-      HOME: home,
-      OPENRELAY_CONFIG: '',
-      OPENRELAY_TOKEN: '',
-      OPENRELAY_URL: '',
-      NODE_USE_ENV_PROXY: '0',
+      HTTP_PROXY: '',
+      HTTPS_PROXY: '',
+      http_proxy: '',
+      https_proxy: '',
+      ALL_PROXY: '',
+      all_proxy: '',
     };
     let result = await run(
       'npm',

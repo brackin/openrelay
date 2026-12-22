@@ -42,9 +42,6 @@ test('the committed CLI resolves its own sources without a release bundle', () =
     skill.stdout.trim(),
     readFileSync(join(repository, 'skills/openrelay/SKILL.md'), 'utf8').trim(),
   );
-  const help = spawnSync(process.execPath, [cli, '--help'], { encoding: 'utf8' });
-  assert.equal(help.status, 0, help.stderr);
-  assert.match(help.stdout, /summary/);
 });
 
 test('setup and agent instructions only advertise the current CLI', () => {

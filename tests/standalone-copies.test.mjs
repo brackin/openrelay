@@ -21,19 +21,7 @@ const { worker, operations } = await importSource(`
 
 /** Whether a registry operation serves this method and path (under /api/v1). */
 function served(method, path) {
-  const escape = (text) => text.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
-  return operations.some(
-    (op) =>
-      op.method === method &&
-      new RegExp(
-        '^' +
-          op.path
-            .split(/\{\w+\}/)
-            .map(escape)
-            .join('[^/]+') +
-          '$',
-      ).test(path),
-  );
+  return operations.some((op) => op.method === method && op.match(path) !== null);
 }
 
 test('the routed Hermes runner calls each Relay route with the client route table method and path', () => {

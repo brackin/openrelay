@@ -16,15 +16,16 @@ export function cliEnv(root) {
 }
 
 // A non-zero exit is a CLI result. A signal, timeout or spawn error is a test failure.
-export async function runCli(args, executable, env, input = '', cwd) {
-  const pending = execute(process.execPath, [resolve(executable), ...args], {
+export async function runExecutable(file, args, env, input = '', cwd) {
+  const pending = execute(file, args, {
     env,
     cwd,
-    timeout: 120000,
+    timeout: input === null ? 4000 : 120000,
     maxBuffer: 2 * 1024 * 1024,
   });
   pending.child.stdin.on('error', () => {});
-  pending.child.stdin.end(input);
+  // A null input deliberately leaves stdin open to catch unwanted reads.
+  if (input !== null) pending.child.stdin.end(input);
   try {
     return { code: 0, ...(await pending) };
   } catch (error) {
@@ -32,6 +33,9 @@ export async function runCli(args, executable, env, input = '', cwd) {
     return { code: error.code, stdout: error.stdout, stderr: error.stderr };
   }
 }
+
+export const runCli = (args, executable, env, input, cwd) =>
+  runExecutable(process.execPath, [resolve(executable), ...args], env, input, cwd);
 
 export async function cliFixture(t, handler) {
   const root = await mkdtemp(join(tmpdir(), 'openrelay-cli-'));
@@ -48,5 +52,5 @@ export async function cliFixture(t, handler) {
     OPENRELAY_TOKEN: 'fixture-key',
   };
   const run = (args, executable, input) => runCli(args, executable, env, input);
-  return { root, run };
+  return { root, run, url: env.OPENRELAY_URL };
 }

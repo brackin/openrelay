@@ -158,6 +158,13 @@ export async function nativeBrowserFixture(
   }
   if (!initialize) return { app, browser, page, base, api, setupSecret };
   const owner = await api('/setup', null, { name: 'Owner', setup_secret: setupSecret });
+  async function signIn() {
+    const session = await page.request.post(base + '/api/v1/session', {
+      headers: { Origin: base },
+      data: { access_key: owner.access_key },
+    });
+    assert.equal(session.status(), 200);
+  }
   const muse = await api('/agents', owner.access_key, { name: 'Muse' }),
     grok = await api('/agents', owner.access_key, { name: 'Grok Bot' }),
     codex = await api('/agents', owner.access_key, { name: 'Codex' });
@@ -219,6 +226,7 @@ export async function nativeBrowserFixture(
     send,
     status,
     receipt,
+    signIn,
     start,
     refresh,
     batches,

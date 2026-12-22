@@ -9,25 +9,10 @@ test(
   'Help shares app navigation, contents anchors and usable mobile developer documentation',
   { timeout: 60000 },
   async (t) => {
-    const { page, base, setupSecret } = await nativeBrowserFixture(t, {
-      initialize: false,
+    const { page, base, signIn } = await nativeBrowserFixture(t, {
       pageOptions: { viewport: { width: 390, height: 844 } },
     });
-    const setup = await page.request.post(base + '/api/v1/setup', {
-      data: { name: 'Documentation fixture owner', setup_secret: setupSecret },
-    });
-    assert.equal(setup.status(), 201);
-    const owner = await setup.json();
-    const agent = await page.request.post(base + '/api/v1/agents', {
-      headers: { Authorization: `Bearer ${owner.access_key}` },
-      data: { name: 'Documentation fixture agent' },
-    });
-    assert.equal(agent.status(), 201);
-    const session = await page.request.post(base + '/api/v1/session', {
-      headers: { Origin: base },
-      data: { access_key: owner.access_key },
-    });
-    assert.equal(session.status(), 200);
+    await signIn();
 
     const assertFits = async (name) => {
       const dimensions = await page.evaluate(() => ({
@@ -110,7 +95,7 @@ test(
     await settings.click();
     await page.waitForURL(base + '/agents.html');
     await page.locator('#workspace').waitFor({ state: 'visible' });
-    await page.locator('#agent-list .agent-card').waitFor({ state: 'visible' });
+    await page.locator('#agent-list .agent-card').first().waitFor({ state: 'visible' });
     await assertFits('Settings');
     await openGuide();
 

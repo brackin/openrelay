@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { runCli, runExecutable } from './helpers/cli.mjs';
 import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -232,21 +232,8 @@ async function home(t, url) {
   });
   return { root, directory, profile, skills, env, stop };
 }
-function run(file, args, env) {
-  return new Promise((done) => {
-    const child = spawn(
-      file.endsWith('.mjs') ? process.execPath : file,
-      [...(file.endsWith('.mjs') ? [file] : []), ...args],
-      { env },
-    );
-    let stdout = '',
-      stderr = '';
-    child.stdout.on('data', (chunk) => (stdout += chunk));
-    child.stderr.on('data', (chunk) => (stderr += chunk));
-    child.stdin.end();
-    child.on('close', (code) => done({ code, stdout, stderr }));
-  });
-}
+const run = (file, args, env) =>
+  file.endsWith('.mjs') ? runCli(args, file, env) : runExecutable(file, args, env);
 const downloads = (state) => state.log.filter((line) => !line.startsWith('GET /api/'));
 /** The directory's files, with no update or backup file left behind. */
 async function leftovers(directory) {

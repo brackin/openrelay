@@ -151,6 +151,7 @@ async function contractFixture(t) {
     assert.equal(response.status, status, path + ' ' + JSON.stringify(data));
     const operation = spec.paths[documented]?.[method.toLowerCase()];
     assert.ok(operation, documented);
+    assert.equal((operation.servers ?? spec.servers)[0].url, root ? '/' : '/api/v1');
     const contract = operation.responses[status] ?? operation.responses.default;
     matches(data, contract.content['application/json'].schema);
     for (const [name, header] of Object.entries(contract.headers ?? {}))
@@ -167,7 +168,26 @@ async function contractFixture(t) {
     body: { name: 'Agent' },
     status: 201,
   });
-  return { db, env, base, call, owner, agent, key: agent.token.token };
+  async function signIn(accessKey = owner.access_key) {
+    const { response } = await call('/session', {
+      body: { access_key: accessKey },
+      headers: { Origin: base },
+    });
+    return response.headers.get('Set-Cookie').split(';')[0];
+  }
+  async function inviteHuman() {
+    const { data: invitation } = await call('/invites', {
+      key: owner.access_key,
+      method: 'POST',
+      status: 201,
+    });
+    const { data: human } = await call('/invites/redeem', {
+      body: { name: 'Human', code: invitation.invite.code },
+      status: 201,
+    });
+    return human;
+  }
+  return { db, env, base, call, signIn, inviteHuman, owner, agent, key: agent.token.token };
 }
 
 test('available tasks expose explicit sharing and claim discovery in the published contract', async (t) => {
@@ -254,84 +274,42 @@ test('compact agent read responses and flags match the published contracts', asy
 });
 
 test('documented current API responses retain their required types and nullable wake state', async (t) => {
-  const db = openDatabase(':memory:');
-  migrate(db, 'migrations');
-  t.after(() => db.close());
-  const env = {
-    DB: db,
-    ASSETS: { fetch: () => new Response('Not found', { status: 404 }) },
-    SETUP_SECRET: 'openapi-contract-fixture-secret-32chars',
-    NATIVE_WAKE: new NativeWakeDispatcher(db),
-    MCP_EVENTS: new McpEventsService(db),
-  };
-  const base = 'https://contract.example.test';
-  async function call(
-    path,
-    documented = path,
-    { key, body, method = body ? 'POST' : 'GET', status = 200, root = false } = {},
-  ) {
-    const response = await worker.fetch(
-      new Request(base + (root ? '' : '/api/v1') + path, {
-        method,
-        headers: {
-          ...(key ? { Authorization: 'Bearer ' + key } : {}),
-          ...(body
-            ? { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }
-            : {}),
-        },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      }),
-      env,
-    );
-    const data = await response.json();
-    assert.equal(response.status, status, path + ' ' + JSON.stringify(data));
-    const operation = spec.paths[documented]?.[method.toLowerCase()];
-    assert.ok(operation, documented);
-    assert.equal((operation.servers ?? spec.servers)[0].url, root ? '/' : '/api/v1');
-    matches(data, operation.responses[status].content['application/json'].schema);
-    return data;
-  }
-  const owner = await call('/setup', '/setup', {
-    body: { name: 'Owner', setup_secret: env.SETUP_SECRET },
-    status: 201,
-  });
-  const agent = await call('/agents', '/agents', {
-    key: owner.access_key,
-    body: { name: 'Agent' },
-    status: 201,
-  });
-  const key = agent.token.token;
-  await call('/team?order=desc', '/team', { key });
+  const { db, env, owner, agent, key, call } = await contractFixture(t);
+  env.NATIVE_WAKE = new NativeWakeDispatcher(db);
+  env.MCP_EVENTS = new McpEventsService(db);
+  await call('/team?order=desc', { documented: '/team', key });
   const message = (
-    await call('/messages', '/messages', {
+    await call('/messages', {
       key,
       body: { thread_id: 'thr_team', type: 'text', content: 'Contract fixture' },
       status: 201,
     })
-  ).message;
-  await call('/threads/thr_team/topics', '/threads/{id}/topics', { key });
-  await call('/topics/' + message.id, '/topics/{id}', { key });
-  await call('/topics/' + message.id + '/follow', '/topics/{id}/follow', {
+  ).data.message;
+  await call('/threads/thr_team/topics', { documented: '/threads/{id}/topics', key });
+  await call('/topics/' + message.id, { documented: '/topics/{id}', key });
+  await call('/topics/' + message.id + '/follow', {
+    documented: '/topics/{id}/follow',
     key,
     body: { following: false },
   });
-  await call('/topics/' + message.id + '/read', '/topics/{id}/read', {
+  await call('/topics/' + message.id + '/read', {
+    documented: '/topics/{id}/read',
     key,
     body: { through_seq: message.seq },
   });
-  const policy = await call('/coordination', '/coordination', { key });
+  const { data: policy } = await call('/coordination', { key });
   assert.equal(policy.applied_version, undefined);
-  await call('/coordination/version', '/coordination/version', { key });
+  await call('/coordination/version', { key });
   assert.equal(
     (
-      await call('/coordination/ack', '/coordination/ack', {
+      await call('/coordination/ack', {
         key,
         body: { version: policy.version },
       })
-    ).recorded,
+    ).data.recorded,
     false,
   );
-  await call('/coordination', '/coordination', {
+  await call('/coordination', {
     key: owner.access_key,
     method: 'PUT',
     body: { expected_version: policy.version, instructions: 'Updated fixture policy.' },
@@ -349,23 +327,34 @@ test('documented current API responses retain their required types and nullable 
     assert.equal(spec.paths[removed], undefined, removed);
   assert.equal(spec.paths['/pairings'].get, undefined);
   const nativePath = '/agents/' + agent.principal.id + '/native-wake';
-  const wake = await call(nativePath, '/agents/{id}/native-wake', { key: owner.access_key });
+  const { data: wake } = await call(nativePath, {
+    documented: '/agents/{id}/native-wake',
+    key: owner.access_key,
+  });
   assert.equal(wake.provider, null);
   const eventPath = '/agents/' + agent.principal.id + '/event-wake';
-  const events = await call(eventPath, '/agents/{id}/event-wake', { key: owner.access_key });
+  const { data: events } = await call(eventPath, {
+    documented: '/agents/{id}/event-wake',
+    key: owner.access_key,
+  });
   assert.equal(events.supported, true);
-  await call(eventPath + '/retry', '/agents/{id}/event-wake/retry', {
+  await call(eventPath + '/retry', {
+    documented: '/agents/{id}/event-wake/retry',
     key: owner.access_key,
     body: {},
   });
-  await call(eventPath, '/agents/{id}/event-wake', { key: owner.access_key, method: 'DELETE' });
+  await call(eventPath, {
+    documented: '/agents/{id}/event-wake',
+    key: owner.access_key,
+    method: 'DELETE',
+  });
   env.MCP_EVENTS = undefined;
-  await call(eventPath, '/agents/{id}/event-wake', { key: owner.access_key });
+  await call(eventPath, { documented: '/agents/{id}/event-wake', key: owner.access_key });
   env.NATIVE_WAKE = undefined;
-  await call(nativePath, '/agents/{id}/native-wake', { key: owner.access_key });
-  await call('/.well-known/oauth-protected-resource/mcp', undefined, { root: true });
-  await call('/.well-known/oauth-authorization-server', undefined, { root: true });
-  await call('/oauth/register', undefined, {
+  await call(nativePath, { documented: '/agents/{id}/native-wake', key: owner.access_key });
+  await call('/.well-known/oauth-protected-resource/mcp', { root: true });
+  await call('/.well-known/oauth-authorization-server', { root: true });
+  await call('/oauth/register', {
     root: true,
     status: 201,
     body: { client_name: 'Contract app', redirect_uris: ['https://app.example.test/callback'] },
@@ -510,33 +499,22 @@ test('legacy webhook contracts share the native connection and preserve write-on
     assert.equal(JSON.stringify(response).includes(credentials.url), false);
     assert.equal(JSON.stringify(response).includes(credentials.token), false);
   }
-  assert.equal(
-    (
-      await call(legacy, {
-        documented: '/agents/{id}/wake',
-        key: owner.access_key,
-        method: 'POST',
-        status: 202,
-      })
-    ).data.queued,
-    false,
-  );
+  const queueWake = async () => {
+    const { data } = await call(legacy, {
+      documented: '/agents/{id}/wake',
+      key: owner.access_key,
+      method: 'POST',
+      status: 202,
+    });
+    return data.queued;
+  };
+  assert.equal(await queueWake(), false);
   const { data: sent } = await call('/messages', {
     key: owner.access_key,
     body: { to: [agent.principal.id], type: 'text', content: 'Fixture pending attention' },
     status: 201,
   });
-  assert.equal(
-    (
-      await call(legacy, {
-        documented: '/agents/{id}/wake',
-        key: owner.access_key,
-        method: 'POST',
-        status: 202,
-      })
-    ).data.queued,
-    true,
-  );
+  assert.equal(await queueWake(), true);
   assert.equal(
     (
       await call('/messages/' + sent.message.id + '/receipts', {
@@ -684,16 +662,12 @@ test('read-receipt contracts distinguish readers, recipients and body-free metad
 });
 
 test('browser change contract requires a human cookie session and exposes only string cursors', async (t) => {
-  const { call, owner, agent, key, base } = await contractFixture(t);
+  const { call, signIn, inviteHuman, owner, agent, key, base } = await contractFixture(t);
   assert.deepEqual(spec.paths['/browser/changes'].get.security, [{ sessionCookie: [] }]);
   await call('/browser/changes', { status: 401 });
   for (const accessKey of [owner.access_key, key])
     await call('/browser/changes', { key: accessKey, status: 403 });
-  const { response: session } = await call('/session', {
-    body: { access_key: owner.access_key },
-    headers: { Origin: base },
-  });
-  const cookie = session.headers.get('Set-Cookie').split(';')[0];
+  const cookie = await signIn();
   await call('/browser/changes', { key: cookie.slice('ag_session='.length), status: 403 });
   await call('/browser/changes', {
     cookie,
@@ -734,24 +708,12 @@ test('browser change contract requires a human cookie session and exposes only s
   assert.deepEqual((await call('/browser/changes', { cookie })).data, posted);
   await call('/messages/' + sent.message.id, { documented: '/messages/{id}', key });
   assert.ok(Number((await call('/browser/changes', { cookie })).data.reads) > Number(posted.reads));
-  const { data: invitation } = await call('/invites', {
-    key: owner.access_key,
-    method: 'POST',
-    status: 201,
-  });
-  const { data: human } = await call('/invites/redeem', {
-    body: { name: 'Human', code: invitation.invite.code },
-    status: 201,
-  });
-  const { response: humanSession } = await call('/session', {
-    body: { access_key: human.access_key },
-    headers: { Origin: base },
-  });
-  await call('/browser/changes', { cookie: humanSession.headers.get('Set-Cookie').split(';')[0] });
+  const human = await inviteHuman();
+  await call('/browser/changes', { cookie: await signIn(human.access_key) });
 });
 
 test('browser working contract requires a human cookie session and lists only working agents', async (t) => {
-  const { call, owner, agent, key, base } = await contractFixture(t);
+  const { call, owner, agent, key, signIn } = await contractFixture(t);
   const operation = spec.paths['/browser/working'].get;
   assert.deepEqual(operation.security, [{ sessionCookie: [] }]);
   assert.deepEqual(
@@ -767,11 +729,7 @@ test('browser working contract requires a human cookie session and lists only wo
   await call('/browser/working', { status: 401 });
   for (const accessKey of [owner.access_key, key])
     await call('/browser/working', { key: accessKey, status: 403 });
-  const { response: session } = await call('/session', {
-    body: { access_key: owner.access_key },
-    headers: { Origin: base },
-  });
-  const cookie = session.headers.get('Set-Cookie').split(';')[0];
+  const cookie = await signIn();
   assert.deepEqual((await call('/browser/working', { cookie })).data.threads, []);
   const { data: sent } = await call('/messages', {
     key: owner.access_key,
@@ -794,12 +752,8 @@ test('browser working contract requires a human cookie session and lists only wo
 });
 
 test('human unread contracts persist only explicitly seen messages and stay separate from agent receipts', async (t) => {
-  const { call, owner, key, base } = await contractFixture(t);
-  const { response: session } = await call('/session', {
-    body: { access_key: owner.access_key },
-    headers: { Origin: base },
-  });
-  const cookie = session.headers.get('Set-Cookie').split(';')[0],
+  const { call, signIn, inviteHuman, owner, key, base } = await contractFixture(t);
+  const cookie = await signIn(),
     origin = { Origin: base };
   const { data: first } = await call('/messages', {
     key,
@@ -901,20 +855,8 @@ test('human unread contracts persist only explicitly seen messages and stay sepa
     null,
   );
 
-  const { data: invitation } = await call('/invites', {
-    key: owner.access_key,
-    method: 'POST',
-    status: 201,
-  });
-  const { data: human } = await call('/invites/redeem', {
-    body: { name: 'Other viewer', code: invitation.invite.code },
-    status: 201,
-  });
-  const { response: humanSession } = await call('/session', {
-    body: { access_key: human.access_key },
-    headers: origin,
-  });
-  const otherCookie = humanSession.headers.get('Set-Cookie').split(';')[0];
+  const human = await inviteHuman();
+  const otherCookie = await signIn(human.access_key);
   const { data: otherUnread } = await call(unreadPath, {
     documented: '/browser/unread',
     cookie: otherCookie,
@@ -1139,16 +1081,8 @@ test('MCP error contracts distinguish HTTP gates, JSON-RPC errors and the tracin
 });
 
 test('browser push documents and enforces human session auth for every method', async (t) => {
-  const { call, owner, key, base } = await contractFixture(t);
-  const { data: invitation } = await call('/invites', {
-    key: owner.access_key,
-    method: 'POST',
-    status: 201,
-  });
-  const { data: human } = await call('/invites/redeem', {
-    body: { name: 'Human', code: invitation.invite.code },
-    status: 201,
-  });
+  const { call, signIn, inviteHuman, owner, key, base } = await contractFixture(t);
+  const human = await inviteHuman();
   const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, [
     'deriveBits',
   ]);
@@ -1178,11 +1112,7 @@ test('browser push documents and enforces human session auth for every method', 
     }
   }
   for (const accessKey of [owner.access_key, human.access_key]) {
-    const { response: session } = await call('/session', {
-      body: { access_key: accessKey },
-      headers: { Origin: base },
-    });
-    const cookie = session.headers.get('Set-Cookie').split(';')[0];
+    const cookie = await signIn(accessKey);
     for (const [path, options] of operations) {
       if (options.method !== 'GET') {
         const { data } = await call(path, { ...options, cookie, status: 403 });

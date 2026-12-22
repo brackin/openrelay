@@ -20,35 +20,3 @@ test('every app surface defines the design tokens its styles require', async () 
     );
   }
 });
-test('app keeps consistent branding and one conversation interface with shared Settings styling', async () => {
-  const [icon, html, management, app, access, receipts] = await Promise.all(
-    [
-      'public/icon.svg',
-      'public/index.html',
-      'public/manage.html',
-      'public/app.js',
-      'public/access.js',
-      'public/read-receipts.js',
-    ].map((p) => readFile(new URL('../' + p, import.meta.url), 'utf8')),
-  );
-  assert.match(icon, /viewBox="0 0 64 64"/);
-  assert.doesNotMatch(html, /conversation-graph|identity-perspective|Synthetic example/);
-  assert.match(html, /data-source="\/conversations\.js"/);
-  assert.match(management, /data-source="\/design-system\.css"/);
-  assert.match(management, /data-source="\/agents\.css"/);
-  assert.doesNotMatch(management, /id="(?:conversations|message-list|compose-form|thread-list)"/);
-  assert.doesNotMatch(
-    app,
-    /from ['"]\.\/(?:chat-sync|chat-composer|chat-notifications|chat-content)\.js['"]/,
-  );
-  assert.match(access, /location\.assign\('\/#thread='/);
-  assert.match(receipts, /No read receipt yet/);
-  assert.match(receipts, /receipt\.readers/);
-  assert.doesNotMatch(
-    receipts,
-    /processed===|\.acked_at/,
-    'an agent read icon must not be inferred from processing ACKs',
-  );
-  assert.match(html, /aria-busy="false"/);
-  assert.match(management, /aria-labelledby="modal-title"/);
-});

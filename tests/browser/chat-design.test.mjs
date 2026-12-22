@@ -164,11 +164,7 @@ test(
       });
     await page.setViewportSize({ width: 390, height: 844 });
     // Open the thread directly so Team does not show the original first.
-    const session = await page.request.post(f.base + '/api/v1/session', {
-      headers: { Origin: f.base },
-      data: { access_key: f.owner.access_key },
-    });
-    assert.equal(session.status(), 200);
+    await f.signIn();
     await page.goto(f.base + '/#thread=' + root.thread_id + '&topic=' + root.id);
     await page.locator('#topic-messages .message').last().waitFor();
     await waitForUnread(f, (conversations) => conversations.length === 0);
