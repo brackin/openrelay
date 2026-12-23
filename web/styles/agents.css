@@ -1,9 +1,12 @@
 /* Match Chat's rail and reading width while the document scrolls normally. */
-/* A fragment focuses its entire section. Use the same keyboard cue as the tabs. */
-.settings-page section[tabindex='-1']:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: var(--space-1);
-  border-radius: var(--radius-control);
+/* A fragment targets a whole panel. Mark its heading and retain control focus rings. */
+:is(#access, #receiving):focus-visible {
+  outline: none;
+}
+:is(#access, #receiving):focus-visible :is(#account-title, .receiving-header h2) {
+  margin-inline-start: calc(-1 * var(--space-2));
+  border-inline-start: 2px solid var(--accent);
+  padding-inline-start: var(--space-1-5);
 }
 .settings-page h1 {
   flex: 1;
@@ -262,15 +265,9 @@
   gap: var(--space-1);
   overflow-wrap: anywhere;
 }
-.agent-name {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-2);
-  align-items: center;
-}
 .agent-info strong {
   font-size: var(--text-chat);
-  font-weight: 550;
+  font-weight: 600;
   letter-spacing: var(--tracking-heading);
 }
 .agent-activity {
@@ -279,15 +276,6 @@
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   line-height: var(--leading-normal);
-}
-.agent-pending {
-  padding: var(--space-0-5) var(--space-1-5);
-  border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--accent-hover);
-  font-size: var(--text-2xs);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
 .agent-delivery {
   grid-area: status;
@@ -1286,13 +1274,12 @@ section.agent-detail-section:has(#agent-detail-update[hidden]) {
         1fr
       ) auto 16px;
     gap: var(--space-1) var(--space-3);
-    padding-block: var(--space-4);
     overflow-wrap: anywhere;
   }
   .agent-info {
     display: contents;
   }
-  .agent-name {
+  .agent-info strong {
     grid-area: title;
   }
   .agent-activity {

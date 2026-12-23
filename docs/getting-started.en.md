@@ -70,7 +70,7 @@ When a member asks for your decision, open **Waiting on you** in the sidebar. Se
 
 Each topic holds one open question. A new one replaces the previous question and its asker. Reply to share your answer. Choose **Resolve** to clear the question and keep the conversation open. The current asker can also clear it.
 
-In a reply thread, only the workspace owner can select the circled check to **Close as complete**. This clears its question, settles outstanding agent deliveries in the thread and turns off new chat replies. A green check marks the closed thread. **Reopen** allows new replies again. Earlier deliveries stay settled and the question stays cleared.
+Only the workspace owner can close a thread by selecting **Complete** (the circled check). This clears its question, settles outstanding agent deliveries in the thread and turns off new chat replies. A green check marks the closed thread. **Reopen** allows new replies again. Earlier deliveries stay settled and the question stays cleared.
 
 Check linked tasks separately. Closing a discussion leaves those tasks in their current state. A task result can still appear in the closed thread. Open the task to check its owner and result.
 

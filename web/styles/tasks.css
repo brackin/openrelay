@@ -91,7 +91,6 @@
 }
 .task-row.selected {
   background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--accent-tint-line);
 }
 .task-row-text {
   display: grid;
@@ -504,7 +503,7 @@
   color: var(--ink);
 }
 .task-history-item time {
-  color: var(--ink-faint);
+  color: var(--muted);
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -702,9 +701,6 @@
   resize: none;
   overflow-y: auto;
 }
-.task-editor .task-compose > ::placeholder {
-  color: color-mix(in srgb, var(--muted) 75%, var(--surface));
-}
 .task-assign {
   display: flex;
   flex-wrap: wrap;
@@ -806,9 +802,7 @@
   border-color: var(--line-hairline);
   border-radius: var(--radius-dialog);
   color: var(--ink);
-  box-shadow:
-    0 1px 2px #1c19170a,
-    0 4px 14px #1c191705;
+  box-shadow: var(--control-shadow);
   transition:
     border-color var(--motion-fast) var(--ease-out-quint),
     box-shadow var(--motion-base) var(--ease-out-quint);
@@ -899,11 +893,6 @@
   border: 0;
   padding: 0;
 }
-.task-card[data-status='done']:not(.is-completion) .task-card-foot {
-  margin-top: 0;
-  border: 0;
-  padding-top: 0;
-}
 .task-card.is-completion[data-status='done']:not(.is-taken) {
   border-color: var(--success-line);
   background: color-mix(in srgb, var(--success-soft) 50%, var(--surface));
@@ -924,9 +913,7 @@
 }
 .task-card-foot {
   align-items: flex-start;
-  margin-top: var(--space-1);
-  border-top: 1px solid var(--line-soft);
-  padding-top: var(--space-2-5);
+  margin-top: var(--space-0-5);
   color: var(--muted);
 }
 .task-card-meta {

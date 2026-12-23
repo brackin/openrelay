@@ -125,7 +125,6 @@ body:has(#workspace:not([hidden])) > #main {
   gap: var(--space-2-5);
   width: 100%;
   border: 0;
-  transition: background-color var(--motion-fast) var(--ease-out-quint);
   background: transparent;
   color: var(--ink-soft);
   font-weight: 400;
@@ -267,7 +266,6 @@ body:has(#workspace:not([hidden])) > #main {
   transform: rotate(90deg);
 }
 .section-count {
-  color: var(--ink-faint);
   font-variant-numeric: tabular-nums;
 }
 .sidebar-lists {
@@ -279,6 +277,7 @@ body:has(#workspace:not([hidden])) > #main {
   scrollbar-width: thin;
 }
 .thread-item {
+  gap: var(--space-1-5);
   margin: 0 0 var(--space-0-5);
 }
 .thread-copy,
@@ -742,7 +741,7 @@ body:has(#workspace:not([hidden])) > #main {
 .message-meta strong {
   color: var(--ink);
   font-size: var(--text-sm);
-  font-weight: 550;
+  font-weight: 600;
   letter-spacing: var(--tracking-heading);
 }
 .message-meta time {
@@ -1683,15 +1682,12 @@ ol.message-list > li::marker {
   gap: var(--space-1);
   min-height: 28px;
   padding: 0 var(--space-2-5);
-  border: 1px solid var(--line-control);
-  border-radius: var(--radius-pill);
-  background: var(--surface);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: var(--wash);
   color: var(--ink-soft);
   font-weight: 500;
   list-style: none;
-  transition:
-    background-color var(--motion-fast) var(--ease-out-quint),
-    border-color var(--motion-fast) var(--ease-out-quint);
 }
 .attention-icon {
   display: none;
@@ -1708,8 +1704,7 @@ ol.message-list > li::marker {
   }
 }
 .attention-menu > summary:hover {
-  border-color: var(--line-control);
-  background: var(--wash);
+  background: var(--selected);
   color: var(--ink);
 }
 .attention-menu[open] > summary {
@@ -2986,9 +2981,7 @@ ol.message-list > li::marker {
 @media (pointer: coarse), (max-width: 720px) {
   .workspace-link,
   .team-link,
-  .workspace-links a {
-    min-height: var(--touch-target);
-  }
+  .workspace-links a,
   .thread-item {
     min-height: var(--touch-target);
   }

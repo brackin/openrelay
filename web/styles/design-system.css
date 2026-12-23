@@ -163,13 +163,13 @@ samp {
   --control-pressed: inset 0 1px 3px #1c19171c;
   --primary-pressed: inset 0 1px 3px #10236b40;
   --primary-shadow: inset 0 1px 0 #ffffff24, 0 1px 2px #153d9e21;
-  --shadow-dialog: 0 3px 8px #1c191708, 0 20px 64px -16px #1c19173d;
+  --shadow-dialog: 0 2px 6px #1c19170a, 0 16px 48px -12px #1c191729;
   --shadow-raised: 0 1px 2px rgba(28, 25, 23, 0.06), 0 4px 12px rgba(28, 25, 23, 0.08);
   --shadow-popover: 0 8px 28px rgba(28, 25, 23, 0.1);
   /* A writing surface: a hairline edge and a soft layered lift; focus darkens the edge. */
   --line-hairline: rgba(28, 25, 23, 0.1);
   --line-hairline-focus: rgba(28, 25, 23, 0.22);
-  --shadow-composer: 0 2px 4px rgba(28, 25, 23, 0.04), 0 10px 32px -6px rgba(28, 25, 23, 0.1);
+  --shadow-composer: 0 1px 3px #1c19170a, 0 6px 24px -6px #1c191714;
   --shadow-float: 0 1px 2px rgba(28, 25, 23, 0.06), 0 6px 16px rgba(28, 25, 23, 0.1);
   --shadow-tools: 0 1px 2px rgba(28, 25, 23, 0.05), 0 10px 28px -6px rgba(28, 25, 23, 0.16);
   --z-raised: 1;
@@ -1149,7 +1149,6 @@ textarea::placeholder {
 .help-sidebar nav a[aria-current],
 :is(.workspace-link, .team-link, .thread-item).selected {
   background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--accent-tint-line);
   color: var(--ink-strong);
   font-weight: 600;
 }

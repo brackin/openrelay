@@ -182,6 +182,10 @@ test(
     const f = await fixture(t),
       { page } = f;
     await f.start();
+    await page
+      .locator('[data-agent-id="muse"] .agent-activity')
+      .filter({ hasText: '2 waiting' })
+      .waitFor();
     assert.equal(
       await page.locator('[data-agent-action="details"]').count(),
       2,

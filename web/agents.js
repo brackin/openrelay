@@ -121,9 +121,8 @@ function agentRow(agent) {
   );
   const stamp = agent.last_checked_at ?? agent.last_sent_at;
   if (stamp) subtitle.title = dateText(stamp);
-  const name = tree(el('span', 'agent-name'), el('strong', '', agent.name));
   const pending = agent.pending_count;
-  if (state.statusLoaded && pending) name.append(el('span', 'agent-pending', pending + ' waiting'));
+  if (state.statusLoaded && pending) subtitle.append(' · ' + pending + ' waiting');
   const status = el('span', 'agent-delivery', label);
   if (label === 'Needs attention') status.classList.add('attention');
   if (label === 'Automatic') status.classList.add('automatic');
@@ -132,7 +131,7 @@ function agentRow(agent) {
     tree(
       row,
       profileIcon(agent),
-      tree(el('span', 'agent-info'), name, subtitle),
+      tree(el('span', 'agent-info'), el('strong', '', agent.name), subtitle),
       status,
       icon('m9 5 7 7-7 7'),
     ),

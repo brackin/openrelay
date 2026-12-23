@@ -25,9 +25,9 @@ browserTest(
     });
     assert.equal((await agentReply(f, root, 'Done: the 9:10 is cheapest.')).status, 201);
     await f.start('thread=' + f.team.id + '&topic=' + root.id);
-    const finish = page.locator('#topic-finish');
+    const finish = page.getByRole('button', { name: 'Complete thread', exact: true });
     await finish.waitFor();
-    assert.equal(await finish.innerText(), 'Close as complete');
+    assert.equal(await finish.innerText(), 'Complete');
     assert.equal(await finish.locator('svg[aria-hidden="true"] circle').count(), 1);
     await finish.click();
 
