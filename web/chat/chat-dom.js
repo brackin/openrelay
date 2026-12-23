@@ -3,8 +3,36 @@
 // re-render, action buttons, the workspace error banner, the conversation's history status and
 // what an empty conversation says.
 // Nothing here reads chat state.
-import { $, button, el } from '../shared/dom.js';
+import { calendarDay } from '../shared/time.js';
+import { $, $$, button, el } from '../shared/dom.js';
 import { plural } from './chat-people.js';
+
+// Each pass advances in display order, including a pending message. A reply thread
+// starts on the day of its root, which has its own divider outside the list.
+/** @param {Element} list @param {{created_at?: string}} [root] */
+export function dayDividers(list, root) {
+  const existing = new Map(
+    [...$$(':scope > .message-day-divider', list)].map((row) => [row.dataset.day, row]),
+  );
+  const now = new Date();
+  let previous = new Date(root?.created_at ?? '').toDateString();
+  /** @param {{created_at?: string}} message */
+  return (message) => {
+    const date = new Date(message.created_at ?? '');
+    const day = date.toDateString();
+    if (day === previous) return null;
+    previous = day;
+    if (!Number.isFinite(date.getTime())) return null;
+    const label = calendarDay(date, now, 'long');
+    const divider = existing.get(day) || el('div', 'message-day-divider');
+    if (!divider.firstElementChild) divider.append(el('span'));
+    divider.children[0].textContent = label;
+    divider.dataset.day = day;
+    divider.setAttribute('role', 'separator');
+    divider.setAttribute('aria-label', label);
+    return divider;
+  };
+}
 
 // The row in container for a message, such as its .topic-entry; any element by default.
 /** @param {Element} container @param {string} id */
@@ -81,11 +109,11 @@ export function paintEmpty({ kind, label, canSend, faces }) {
         : kind === 'direct'
           ? ['@', `Start a conversation with ${label}`, 'Share context or ask a question.']
           : ['#', 'Start the conversation', 'Messages here reach everyone in this group.'];
-  const mark = /** @type {HTMLElement} */ (box.querySelector('.empty-symbol'));
+  const mark = $('.empty-symbol', box);
   mark.classList.toggle('has-faces', faces.length > 0);
   mark.replaceChildren(...(faces.length ? faces : [symbol]));
-  /** @type {HTMLElement} */ (box.querySelector('h2')).textContent = heading;
-  /** @type {HTMLElement} */ (box.querySelector('p')).textContent = text;
+  $('h2', box).textContent = heading;
+  $('p', box).textContent = text;
 }
 
 // A row's unread dot, kept while it shows. arriving marks a new dot to fade in.

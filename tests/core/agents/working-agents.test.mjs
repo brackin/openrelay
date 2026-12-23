@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { refreshWorking } from '../../../web/chat/chat-working.js';
 import {
   stillWorking,
   workingEntries,
@@ -58,6 +59,19 @@ test('entries move to the page clock, so a browser clock far from the server cha
     ['agt_grok'],
   );
   assert.deepEqual(stillWorking([muse, grok], receivedAt + 173000), []);
+});
+
+test('a loaded post ends only its author’s pickup, even across overlapping history pages', () => {
+  const agents = workingEntries(response, 0).get('thr_team');
+  const [muse, grok] = agents;
+  const sent = (agent, ms) => ({
+    sender_id: agent.id,
+    created_at: new Date(agent.since + ms).toISOString(),
+  });
+  const messages = [sent(muse, 0), sent(grok, -1), sent(muse, -1), sent(grok, -1)];
+  assert.deepEqual(stillWorking(agents, 0, messages), [grok]);
+  assert.deepEqual(stillWorking(agents, 0, messages.reverse()), [grok]);
+  assert.deepEqual(stillWorking(agents, grok.expiresAt, messages), []);
 });
 
 test('malformed responses and entries show nobody rather than failing', () => {
@@ -125,4 +139,16 @@ test('an agent’s own status replaces “Working” when it alone works', () =>
   assert.equal(workingLabel([muse, grok]), 'Working', 'several agents keep the plain label');
   // A server without the field means no status.
   assert.equal(workingEntries(response, 0).get('thr_team')[0].status, null);
+});
+
+test('a late missing-endpoint error cannot disable a newer working lookup', async () => {
+  const working = { supported: true, requests: 0, threads: new Map([['team', []]]) };
+  const state = { working, me: { id: 'human', kind: 'human' } };
+  const lookup = Promise.withResolvers();
+  const earlier = refreshWorking({ state, api: () => lookup.promise });
+  working.requests++;
+  lookup.reject({ status: 404 });
+  assert.equal(await earlier, false);
+  assert.equal(working.supported, true);
+  assert.ok(working.threads.has('team'));
 });

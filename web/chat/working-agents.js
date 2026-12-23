@@ -1,4 +1,5 @@
 // @ts-check
+/** @import { Message } from '../types.js' */
 // Agents working on a request, as GET /browser/working reports them: each entry on this page's
 // clock, and the words Chat shows for them. Pure: no DOM and no requests.
 
@@ -55,9 +56,21 @@ export function workingEntries(response, receivedAt) {
   }
   return threads;
 }
-/** Those still working at now. @param {WorkingAgent[]} agents @param {number} now */
-export function stillWorking(agents, now) {
-  return agents.filter((agent) => agent.expiresAt > now);
+/**
+ * A loaded reply ends only that sender's pickup in its own conversation. The same message
+ * can occur in the sidebar and the transcript, and pages can arrive out of order.
+ * @param {WorkingAgent[]} agents @param {number} now @param {Iterable<Message>} [messages]
+ */
+export function stillWorking(agents, now, messages = []) {
+  /** @type {Map<string, number>} */
+  const latest = new Map();
+  for (const message of messages) {
+    const sent = Date.parse(message.created_at);
+    if (sent > (latest.get(message.sender_id) ?? -Infinity)) latest.set(message.sender_id, sent);
+  }
+  return agents.filter(
+    (agent) => agent.expiresAt > now && (latest.get(agent.id) ?? -Infinity) < agent.since,
+  );
 }
 /**
  * "Muse", "Muse and Grok Bot", "Muse, Grok Bot and Codex", then "Muse, Grok Bot and 2 others".

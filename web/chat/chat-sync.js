@@ -149,7 +149,7 @@ function startDetails(chat, request) {
   const { state, receipts, reactions, unread, tasks, taskCards } = chat;
   const { changed, metadata, content, taskChanges, shown } = detailChanges(state, request);
   const reads = shown || changed('browser_reads');
-  return /** @satisfies {[unknown, () => unknown][]} */ ([
+  const jobs = /** @satisfies {[unknown, () => unknown][]} */ ([
     [metadata, () => refreshMetadata(chat, { includeThreads: false })],
     [reads, () => refreshRootStatus(chat)],
     [shown || changed('reads') || receipts.needsRefresh(), receipts.refresh],
@@ -167,65 +167,58 @@ function startDetails(chat, request) {
   ])
     .filter(([wanted]) => wanted)
     .map(([, start]) => start());
+  return Promise.allSettled(jobs);
 }
-// Keeps the snapshot once every lookup succeeded for the same view; otherwise the reply counts are
-// read again and a sync follows soon.
-/**
- * @param {Chat} chat @param {Changes | null} snapshot
- * @param {{ results: PromiseSettledResult<unknown>[], same: () => boolean, current: () => boolean }} outcome
- */
-function settleDetails(chat, snapshot, { results, same, current }) {
+// A rejected read reports its error once all sibling requests have settled. A partial
+// read returns false so we retry without advancing the cursor.
+/** @param {PromiseSettledResult<unknown>[]} results */
+function readsComplete(results) {
+  const failed = results.find((result) => result.status === 'rejected');
+  if (failed?.reason) throw failed.reason;
+  return results.every((result) => result.status === 'fulfilled' && result.value !== false);
+}
+
+/** @param {Chat} chat @param {NonNullable<ChatState['detailsPending']>} pending */
+async function updateDetails(chat, pending) {
   const { state } = chat;
-  const complete = results.every(
-    (result) => result.status === 'fulfilled' && result.value !== false,
-  );
-  if (complete && same()) state.detailsChanges = snapshot;
-  else {
-    state.rootStatusDirty = true;
-    const error = results.find((result) => result.status === 'rejected')?.reason;
-    if (error) chat.actions.handleError(error);
-    if (current() && !state.syncing) scheduleLive(chat, CHANGE_INTERVAL);
+  const epoch = state.epoch,
+    same = stillOpen(state, { thread: true });
+  try {
+    const results = await startDetails(chat, pending);
+    if (epoch !== state.epoch) return;
+    if (readsComplete(results) && same()) {
+      state.detailsChanges = pending.snapshot;
+      return;
+    }
+  } catch (error) {
+    if (epoch === state.epoch) chat.actions.handleError(error);
   }
+  if (epoch !== state.epoch) return;
+  state.rootStatusDirty = true;
+  if (!state.syncing) scheduleLive(chat, CHANGE_INTERVAL);
 }
-// Refreshes details while requests are pending, the identity is unchanged and the page is shown.
-/** @param {Chat} chat @param {() => boolean} current */
-async function runDetails(chat, current) {
-  const { state } = chat;
-  while (current() && state.detailsPending && !paused()) {
-    const request = state.detailsPending;
-    state.detailsPending = null;
-    const same = stillOpen(state, { thread: true });
-    // Every component gets a chance to settle. One failed lookup cannot skip
-    // unrelated updates; its snapshot remains unconsumed for the next retry.
-    const results = await Promise.allSettled(startDetails(chat, request));
-    if (!current()) return;
-    settleDetails(chat, request.snapshot, { results, same, current });
-  }
-}
-// Message bodies have a short, independent reconciliation path. Sidebar, reads
-// and cards may be slow, but must never hold up the next incoming message.
-/** @param {Chat} chat @param {{ snapshot: Changes | null, force?: boolean, metadataFresh?: boolean }} request */
-function refreshDetails(chat, { snapshot, force = false, metadataFresh = false }) {
+
+// Only one detail refresh runs at a time. Keep the newest queued snapshot and preserve any
+// forced refresh. This work never holds up the independent transcript request.
+/** @param {Chat} chat @param {NonNullable<ChatState['detailsPending']>} request */
+async function refreshDetails(chat, request) {
   const { state } = chat;
   state.detailsPending = {
-    snapshot,
-    force: force || Boolean(state.detailsPending?.force),
-    metadataFresh,
+    ...request,
+    force: request.force || Boolean(state.detailsPending?.force),
   };
   if (state.detailsRunning) return;
-  // Only a change of identity resets this lane while it is running.
   const epoch = state.epoch;
   state.detailsRunning = true;
-  const current = () => epoch === state.epoch;
-  void runDetails(chat, current)
-    .catch((error) => {
-      if (current()) chat.actions.handleError(error);
-    })
-    .finally(() => {
-      if (!current()) return;
-      state.detailsRunning = false;
-      if (state.detailsPending && !paused()) refreshDetails(chat, state.detailsPending);
-    });
+  try {
+    while (epoch === state.epoch && state.detailsPending && !paused()) {
+      const pending = state.detailsPending;
+      state.detailsPending = null;
+      await updateDetails(chat, pending);
+    }
+  } finally {
+    if (epoch === state.epoch) state.detailsRunning = false;
+  }
 }
 // People read a change snapshot; agents, and servers without one, poll instead.
 /** @param {ChatState} state */
@@ -261,13 +254,6 @@ function snapshotChanges(state, snapshot, { forced, listed }) {
   const changed = changesSince(state.changes, snapshot, forced);
   const content = (viewingChat(state) && !state.feed.loaded) || changed('messages', 'memberships');
   return { content, threads: !listed && (content || changed('threads') || state.threadListDirty) };
-}
-// Whether both transcripts loaded; a failed load throws its error.
-/** @param {PromiseSettledResult<unknown>[]} results */
-function transcriptsComplete(results) {
-  const error = results.find((result) => result.status === 'rejected')?.reason;
-  if (error) throw error;
-  return !results.some((result) => result.status === 'fulfilled' && result.value === false);
 }
 // A link waits to open until the chat it names has loaded: a message link opened earlier would
 // select that chat again and restart its load.
@@ -306,7 +292,7 @@ function commitSync(chat, snapshot, { same, forced, complete, metadataFresh }) {
   if (complete && same()) state.changes = snapshot;
   // Details refresh even when the snapshot is not kept, so a transcript still loading or just
   // switched cannot hold up unread counts, receipts and tasks.
-  refreshDetails(chat, { snapshot, force: forced, metadataFresh });
+  void refreshDetails(chat, { snapshot, force: forced, metadataFresh });
   setError();
   state.retryDelay = CHANGE_INTERVAL;
 }
@@ -351,7 +337,7 @@ async function syncSteps(chat, sync, opening) {
   if (content) {
     const results = await Promise.allSettled([loadFeed(chat), loadBranch(chat)]);
     if (epoch !== state.epoch) return false;
-    complete = transcriptsComplete(results);
+    complete = readsComplete(results);
   }
   if (pendingReady(state)) {
     await openPending(chat);

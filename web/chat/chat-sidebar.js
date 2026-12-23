@@ -6,7 +6,7 @@
 /** @import { Chat, ChatState } from './chat-state.js' */
 import { renderFirstAgent, wireFirstAgent } from '../settings/first-agent.js';
 import { unauthorized } from '../shared/api-client.js';
-import { $, el, reconcileChildren } from '../shared/dom.js';
+import { $$, $, el, reconcileChildren } from '../shared/dom.js';
 import {
   CHANGE_INTERVAL,
   PAGE_SIZE,
@@ -26,7 +26,7 @@ import {
 } from './chat-people.js';
 import { paintActivity, personAvatar } from './chat-presence.js';
 import { actionButton, focusMark, restoreFocus, markCurrent, setUnreadDot } from './chat-dom.js';
-import { paintWorkingRow } from './chat-working.js';
+import { paintWorkingRow, workingDirects } from './chat-working.js';
 
 /** @typedef {Map<string, UnreadConversation>} UnreadSummary */
 
@@ -35,13 +35,9 @@ import { paintWorkingRow } from './chat-working.js';
 /** @returns {Map<string, boolean>} */
 function shownDots() {
   return new Map(
-    [
-      .../** @type {NodeListOf<HTMLElement>} Rows are buttons. */ (
-        document.querySelectorAll(
-          '#dm-list > .thread-item, #group-list > .thread-item, #agent-list > .thread-item',
-        )
-      ),
-    ].map((row) => [row.dataset.id || '', Boolean(row.querySelector('.conversation-unread'))]),
+    [...$$('#dm-list > .thread-item, #group-list > .thread-item, #agent-list > .thread-item')].map(
+      (row) => [row.dataset.id || '', Boolean(row.querySelector('.conversation-unread'))],
+    ),
   );
 }
 // Team always shows; Random shows once listed or when it failed to load, which disables it.
@@ -204,7 +200,6 @@ function threadButton(chat, thread, { summary, shown, arriving }) {
     count: unreadCount,
     arriving: arriving && shown.get(thread.id) === false,
   });
-  paintWorkingRow(chat, button, { thread });
   return { button, list: listFor(thread, observer, participants.length) };
 }
 // Whether Between agents is open: the person's last choice, kept in this browser.
@@ -257,7 +252,8 @@ function renderAgentChats(state, rows) {
 /** @param {Chat} chat @param {UnreadSummary} summary @param {boolean} arriving */
 function renderThreadLists(chat, summary, arriving) {
   const { state } = chat,
-    shown = shownDots();
+    shown = shownDots(),
+    working = workingDirects(state);
   /** @type {Record<'direct' | 'agents' | 'group', HTMLButtonElement[]>} */
   const lists = { direct: [], agents: [], group: [] };
   for (const thread of [...state.threads.values()].sort(
@@ -265,6 +261,7 @@ function renderThreadLists(chat, summary, arriving) {
   )) {
     if (sharedChannel(thread.id) || customChannel(thread.id)) continue;
     const { button, list } = threadButton(chat, thread, { summary, shown, arriving });
+    paintWorkingRow(button, working.has(thread.id));
     lists[list].push(button);
   }
   $('#dm-list').replaceChildren(...lists.direct);

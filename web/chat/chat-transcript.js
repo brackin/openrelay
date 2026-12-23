@@ -7,7 +7,7 @@
 /** @import { Branch, Chat, ChatState, Feed, FeedPosition, PaneName } from './chat-state.js' */
 import { hasTranscriptInteraction } from './chat-motion.js';
 import { messageGrouping, pendingMessage, setArrivalPill } from './chat-feedback.js';
-import { $, el, reconcileChildren } from '../shared/dom.js';
+import { $$, $, el, reconcileChildren } from '../shared/dom.js';
 import { CHANGE_INTERVAL, PANES, customChannel, sharedChannel, viewingChat } from './chat-state.js';
 import {
   canCompose,
@@ -36,20 +36,15 @@ import {
 } from './chat-scroll.js';
 import {
   endPreview,
+  dayDividers,
   focusMark,
   messageRow,
   paintEmpty,
   restoreFocus,
   setHistoryStatus,
 } from './chat-dom.js';
-import { paintWorkingHeading, renderWorking, renderWorkingLine } from './chat-working.js';
-import {
-  dayDivider,
-  groupedView,
-  messageDay,
-  messageView,
-  updateTopicActions,
-} from './chat-messages.js';
+import { paintWorkingHeading, renderWorking } from './chat-working.js';
+import { groupedView, messageView, updateTopicActions } from './chat-messages.js';
 
 /**
  * A transcript to render: the open conversation's feed, or the open reply thread. row builds or
@@ -181,17 +176,6 @@ function sendPreview(chat, prefix, { attempt, message, previous, existing }) {
     },
   });
 }
-// A pane's current children of one kind, by message ID or by day, to reuse.
-/** @param {Element} list @param {string} selector @param {'message' | 'day'} key */
-function childrenBy(list, selector, key) {
-  return new Map(
-    [
-      .../** @type {NodeListOf<HTMLElement>} Rows and dividers are HTML elements. */ (
-        list.querySelectorAll(':scope > ' + selector)
-      ),
-    ].map((element) => [element.dataset[key], element]),
-  );
-}
 // The pending send's row in a list: its entry in the conversation pane, else the row itself.
 /** @param {Element} list */
 function pendingRow(list) {
@@ -204,58 +188,52 @@ function pendingRow(list) {
 // send; how many of other people's messages had no row yet; and my latest message's ID.
 /**
  * @param {Chat} chat @param {TranscriptPane} pane
- * @param {{ list: Element, messages: Message[], pending: ReturnType<typeof pendingSend> }} transcript
+ * @param {{ list: Element, messages: Message[], before: HTMLElement | null }} transcript
  */
-function transcriptRows(chat, { prefix, view, row }, { list, messages, pending }) {
-  const { state } = chat;
-  const rows = childrenBy(list, PANES[prefix].row, 'message');
-  const dividers = childrenBy(list, '.message-day-divider', 'day');
+function transcriptRows(chat, { prefix, view, row }, { list, messages, before }) {
+  const rows = new Map(
+    [...$$(':scope > ' + PANES[prefix].row, list)].map((element) => [
+      element.dataset.message,
+      element,
+    ]),
+  );
+  const dividerFor = dayDividers(list, prefix === 'topic' ? view.root : undefined);
   /** @type {HTMLElement[]} */
   const desired = [];
-  const fresh = messages.filter(
-    (message) => !rows.has(message.id) && message.sender_id !== state.me?.id,
-  );
+  /** @type {string[]} */
+  const fresh = [];
   /** @type {Message | null} */
   let previous = null;
+  /** @type {Message | null} */
+  let mine = null;
   for (const message of messages) {
-    const divider = dayDivider(
-      message,
-      previous || view.root,
-      dividers.get(messageDay(message.created_at)),
-    );
+    const existing = rows.get(message.id);
+    if (message.sender_id === chat.state.me?.id) mine = message;
+    else if (!existing) fresh.push(message.id);
+    const divider = dividerFor(message);
     if (divider) desired.push(divider);
-    desired.push(row(message, rows.get(message.id), messageGrouping(message, previous)));
+    desired.push(row(message, existing, messageGrouping(message, previous)));
     previous = message;
   }
-  /** @type {HTMLElement | null} */ let preview = null;
+  const pending = pendingSend(chat.state, prefix, { messages, existing: before });
+  /** @type {HTMLElement | null} */
+  let preview = null;
   if (pending) {
-    const divider = dayDivider(
-      pending.message,
-      previous || view.root,
-      dividers.get(messageDay(pending.message.created_at)),
-    );
+    const divider = dividerFor(pending.message);
     if (divider) desired.push(divider);
-    preview = sendPreview(chat, prefix, { ...pending, previous, existing: pendingRow(list) });
+    preview = sendPreview(chat, prefix, { ...pending, previous, existing: before });
     desired.push(preview);
   }
-  const mine = messages.filter((message) => message.sender_id === state.me?.id).pop();
-  return { desired, fresh, preview, mine: mine?.id };
+  return { desired, fresh, preview, mine };
 }
-// The saved message, my latest, that replaced the pending row shown before this render, and how
-// far that row's entrance had run.
-/**
- * @param {Chat} chat @param {HTMLElement | null} before
- * @param {{ messages: Message[], mine: string | undefined }} transcript
- */
-function savedSend(chat, before, { messages, mine }) {
-  const row = /** @type {HTMLElement | null} Rows are HTML elements. */ (
-      before?.querySelector('[data-send-key]') || before
-    ),
-    key = row?.dataset.sendKey,
-    saved = messages.find(
-      (message) => key && message.idempotency_key === key && message.id === mine,
-    );
-  return saved ? { id: saved.id, entered: chat.motion.entering(row) } : null;
+// Continue the entrance animation only for the saved row that replaced this pending send.
+/** @param {Chat} chat @param {HTMLElement | null} before @param {Message | null} mine */
+function savedSend(chat, before, mine) {
+  if (!before || !mine?.idempotency_key) return null;
+  const row = before.querySelector('[data-send-key]') || before;
+  return row.getAttribute('data-send-key') === mine.idempotency_key
+    ? { id: mine.id, entered: chat.motion.entering(row) }
+    : null;
 }
 // Where the reader is: pinned to the end, or at the first row in view.
 /** @param {Element} scroll @param {PaneName} prefix @param {RenderOptions} options */
@@ -270,11 +248,11 @@ function countArrivals(view, { pinned, added, fresh }) {
   view.newCount = pinned ? 0 : (view.newCount || 0) + (added ? fresh : 0);
 }
 // My latest message keeps its receipt in view; the others show theirs on hover or focus.
-/** @param {Element} list @param {string | undefined} id */
-function markOwnLatest(list, id) {
-  for (const element of list.querySelectorAll('.message.is-own-latest'))
-    if (/** @type {HTMLElement} */ (element).dataset.message !== id)
-      element.classList.remove('is-own-latest');
+/** @param {Element} list @param {Message | null} message */
+function markOwnLatest(list, message) {
+  const id = message?.id;
+  for (const element of $$('.message.is-own-latest', list))
+    if (element.dataset.message !== id) element.classList.remove('is-own-latest');
   if (id) messageRow(list, id, '.message')?.classList.add('is-own-latest');
 }
 // After the scroll settles: the channel's place, the jump control, arrival motion (a new pending
@@ -311,22 +289,17 @@ function renderTranscript(chat, pane, { pin, added = false, position, pendingOnl
   const { pinned, anchor } = readPlace(scroll, prefix, { pin, position }),
     focus = focusMark(list);
   const messages = [...view.items.values()].sort((a, b) => a.seq - b.seq);
-  const before = pendingRow(list),
-    pending = pendingSend(chat.state, prefix, { messages, existing: before });
-  const { desired, fresh, preview, mine } = transcriptRows(chat, pane, {
-    list,
-    messages,
-    pending,
-  });
-  const settled = savedSend(chat, before, { messages, mine });
+  const before = pendingRow(list);
+  const { desired, fresh, preview, mine } = transcriptRows(chat, pane, { list, messages, before });
+  const settled = savedSend(chat, before, mine);
   reconcileChildren(list, desired);
   pane.chrome(Boolean(preview));
   // Who is working shows under the pane's last message, inside this render's place.
-  renderWorkingLine(chat, prefix);
+  renderWorking(chat, { render: prefix });
   restoreFocus(list, focus);
   markOwnLatest(list, mine);
   countArrivals(view, { pinned, added, fresh: fresh.length });
-  if (added) chat.unread.arrived(fresh.map((message) => message.id));
+  if (added) chat.unread.arrived(fresh);
   chat.unread.rendered();
   if (!position || scroll.getClientRects().length) finishScroll(scroll, anchor, { pinned, jump });
   settleTranscript(chat, prefix, {
@@ -421,20 +394,14 @@ function renderBranchChrome(chat, branch) {
   $('#topic-context-name').textContent = personName(state, branch.root.sender_id);
   $('#topic-context-text').textContent = contentPreview(branch.root).slice(0, 180);
   $('button#topic-context').disabled = !branch.loaded;
-  const rootDivider = dayDivider(branch.root, null, $('#topic-root .message-day-divider'));
-  reconcileChildren(
-    $('#topic-root'),
-    /** @type {HTMLElement[]} Without the missing divider. */ (
-      [
-        rootDivider,
-        messageView(
-          chat,
-          /** @type {Message} The root shows what has loaded of it. */ (branch.root),
-          $('#topic-root').querySelector('.message'),
-        ),
-      ].filter(Boolean)
-    ),
+  const root = $('#topic-root');
+  const divider = dayDividers(root)(branch.root);
+  const message = messageView(
+    chat,
+    /** @type {Message} The root shows what has loaded of it. */ (branch.root),
+    root.querySelector('.message'),
   );
+  reconcileChildren(root, divider ? [divider, message] : [message]);
   renderReplyCount(state);
   $('#more-replies').hidden = !branch.hasOlder;
   $('#topic-history-status').textContent = branch.loaded
@@ -461,8 +428,6 @@ export function renderBranch(chat, options = {}) {
     },
     options,
   );
-  // A reply shown here ends its agent's line in the conversation.
-  renderWorking(chat);
 }
 // Renders the pane's transcript: the open conversation's, or the open reply thread's.
 /** @param {Chat} chat @param {PaneName} prefix @param {RenderOptions} [options] */

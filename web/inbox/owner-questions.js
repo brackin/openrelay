@@ -80,19 +80,14 @@ function rowFor(chat, item) {
 }
 /** Shows a question in its row. @param {Chat} chat @param {HTMLElement} row @param {OwnerQuestion} item */
 function paintRow({ state }, row, item) {
-  const face = /** @type {HTMLElement} */ (row.querySelector('.waiting-avatar')),
+  const face = $('.waiting-avatar', row),
     picture = avatar(state, item.asked_by_name, item.asked_by);
   if (!face.firstElementChild?.isEqualNode(picture)) face.replaceChildren(picture);
-  /** @type {HTMLElement} */ (row.querySelector('strong')).textContent = item.asked_by_name;
-  /** @type {HTMLElement} */ (row.querySelector('.waiting-context')).textContent =
-    contextLabel(item);
-  paintTime(/** @type {HTMLTimeElement} */ (row.querySelector('time')), item.asked_at);
-  /** @type {HTMLElement} */ (row.querySelector('.waiting-question')).textContent = item.question;
-  /** @type {HTMLElement} */ (row.querySelector('.waiting-excerpt')).textContent = item.excerpt;
-  const resolve = /** @type {HTMLButtonElement} */ (row.querySelector('.waiting-resolve'));
-  const busy = state.questions.resolving.has(item.topic_root_id);
-  resolve.disabled = busy;
-  resolve.textContent = busy ? 'Resolving…' : 'Resolve';
+  $('strong', row).textContent = item.asked_by_name;
+  $('.waiting-context', row).textContent = contextLabel(item);
+  $('.waiting-question', row).textContent = item.question;
+  $('.waiting-excerpt', row).textContent = item.excerpt;
+  const resolve = paintQuestionControls(state, row, item);
   resolve.setAttribute('aria-label', `Resolve ${item.asked_by_name}’s question`);
   return row;
 }
@@ -102,7 +97,7 @@ function renderPanel(chat) {
     questions = state.questions,
     panel = $('#waiting-panel');
   if (panel.hidden) return;
-  const list = /** @type {HTMLElement} */ (panel.querySelector('.waiting-list')),
+  const list = $('.waiting-list', panel),
     previous = new Map(
       [...list.querySelectorAll(':scope > .waiting-item')].map((row) => [
         /** @type {HTMLElement} */ (row).dataset.ownerQuestion,
@@ -129,16 +124,19 @@ function paintBanner(chat, selector, item) {
   banner.hidden = !item;
   if (!item) return;
   banner.dataset.ownerQuestion = item.topic_root_id;
-  /** @type {HTMLElement} */ (banner.querySelector('.owner-question-label')).textContent =
+  $('.owner-question-label', banner).textContent =
     `${item.asked_by_name} asked ${isOwner(state) ? 'you' : ownerName(state)}`;
-  /** @type {HTMLElement} */ (banner.querySelector('.owner-question-text')).textContent =
-    item.question;
-  paintTime(/** @type {HTMLTimeElement} */ (banner.querySelector('time')), item.asked_at);
-  const resolve = /** @type {HTMLButtonElement} */ (banner.querySelector('button'));
+  $('.owner-question-text', banner).textContent = item.question;
+  paintQuestionControls(state, banner, item).hidden = !canResolve(state, item);
+}
+/** @param {ChatState} state @param {HTMLElement} container @param {OwnerQuestion} item */
+function paintQuestionControls(state, container, item) {
+  paintTime($('time', container), item.asked_at);
+  const resolve = $('button.waiting-resolve, button.owner-question-resolve', container);
   const busy = state.questions.resolving.has(item.topic_root_id);
-  resolve.hidden = !canResolve(state, item);
   resolve.disabled = busy;
   resolve.textContent = busy ? 'Resolving…' : 'Resolve';
+  return resolve;
 }
 /** The open reply thread's banner and, in a DM, the conversation's. @param {Chat} chat */
 export function renderQuestionBanners(chat) {
@@ -242,7 +240,7 @@ export function wireOwnerQuestions(chat, { onMenu }) {
   for (const selector of ['#topic-question', '#conversation-question']) {
     const banner = $(selector);
     banner.prepend(icon(WAITING_ICON));
-    /** @type {HTMLElement} */ (banner.querySelector('button')).addEventListener('click', () => {
+    $('button', banner).addEventListener('click', () => {
       const id = banner.dataset.ownerQuestion;
       if (id) void resolveQuestion(chat, id);
     });

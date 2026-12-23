@@ -1,7 +1,7 @@
 // @ts-check
 // Chat presentation: message grouping, pending-message rows, the jump control and highlight.
 import { getChatMotion } from './chat-motion.js';
-import { el, button } from '../shared/dom.js';
+import { $, el, button } from '../shared/dom.js';
 
 // A run shares one visible notification label, including on small screens.
 function sameAudience(a, b) {
@@ -89,15 +89,10 @@ function paintSendState(row) {
   const busy = row.dataset.sendState === 'pending',
     slow = busy && row.dataset.slow === 'true';
   row.classList.toggle('is-slow', slow);
-  /** @type {HTMLElement} Made with the row. */ (
-    row.querySelector('.message-send-label')
-  ).textContent = slow ? 'Sending…' : '';
+  $('.message-send-label', row).textContent = slow ? 'Sending…' : '';
   // The alert's text changes as it shows, so assistive tech announces the failure.
-  /** @type {HTMLElement} Made with the row. */ (row.querySelector('.message-send-status')).hidden =
-    busy;
-  /** @type {HTMLElement} Made with the row. */ (
-    row.querySelector('.message-send-failure')
-  ).textContent = busy ? '' : 'Send not confirmed';
+  $('.message-send-status', row).hidden = busy;
+  $('.message-send-failure', row).textContent = busy ? '' : 'Send not confirmed';
 }
 /**
  * This page's unconfirmed send, shaped and grouped like the row that will replace it so nothing
@@ -135,12 +130,8 @@ function reusePendingRow(existing, key) {
 export function setArrivalPill(button, count, { away = false } = {}) {
   button.classList.toggle('has-new', count > 0);
   button.hidden = !count && !away;
-  const number = /** @type {HTMLElement} The page's jump controls have one. */ (
-      button.querySelector('[data-jump-count]')
-    ),
-    label = /** @type {HTMLElement} The page's jump controls have one. */ (
-      button.querySelector('.jump-label')
-    );
+  const number = $('[data-jump-count]', button),
+    label = $('.jump-label', button);
   number.hidden = !count;
   number.textContent = count ? String(count) : '';
   label.textContent = count ? ' new' : '';

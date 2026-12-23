@@ -1,8 +1,9 @@
 // @ts-check
 // Browser-only human unread/seen state: opening a conversation marks its shown messages seen
 // in browser_message_reads. Never writes agent receipts.
+import { rotatingIds } from '../messages/message-metadata.js';
 import { keepMessagePosition } from '../chat/chat-scroll.js';
-import { el } from '../shared/dom.js';
+import { $$, el } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
 
 /**
@@ -48,11 +49,7 @@ function markUnreadLine(list, first) {
 }
 
 /** The message rows in root. @param {ParentNode} [root] */
-const messageRows = (root = document) => [
-  .../** @type {NodeListOf<HTMLElement>} Rows are articles. */ (
-    root.querySelectorAll('.message[data-message]')
-  ),
-];
+const messageRows = (root = document) => [...$$('.message[data-message]', root)];
 
 // messageRows only returns elements carrying data-message.
 const messageId = (row) => row.dataset.message;
@@ -148,16 +145,13 @@ export class HumanUnread {
   snapshotIds() {
     const rows = messageRows();
     const all = [...new Set(rows.map(messageId))];
-    const start = this.rotation % (all.length || 1);
+    const priority = [
+      ...rows.filter(visible).map(messageId),
+      ...all.filter((id) => !this.known.has(id)).slice(-40),
+    ];
+    const ids = rotatingIds(all, priority, { rotation: this.rotation, limit: 100 });
     this.rotation += 40;
-    return [
-      ...new Set([
-        ...rows.filter(visible).map(messageId),
-        ...all.filter((id) => !this.known.has(id)).slice(-40),
-        ...all.slice(start),
-        ...all.slice(0, start),
-      ]),
-    ].slice(0, 100);
+    return ids;
   }
 
   async refresh() {

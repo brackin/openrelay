@@ -1,9 +1,9 @@
 // @ts-check
 // Read receipt metadata is cached per message. Only the active button owns a popover.
 /** @import { Message } from '../types.js' */
-import { clockTime, shortDate } from '../shared/time.js';
+import { clockTime, calendarDay } from '../shared/time.js';
 import { createMetadataBatcher } from './message-metadata.js';
-import { el, icon } from '../shared/dom.js';
+import { $$, $, el, icon } from '../shared/dom.js';
 import { fitPopover, watchMessageAnchor } from './message-popover.js';
 /** @typedef {ReturnType<typeof createMetadataBatcher>} Receipts */
 
@@ -34,11 +34,7 @@ function mergeReceipt(receipt, previous) {
 
 /** A receipt button's message ID, which element() sets. @param {HTMLElement} button */
 const messageOf = (button) => /** @type {string} */ (button.dataset.receiptMessage);
-const buttons = () => [
-  .../** @type {NodeListOf<HTMLButtonElement>} The selector names the tag. */ (
-    document.querySelectorAll('button[data-receipt-message]')
-  ),
-];
+const buttons = () => [...$$('button[data-receipt-message]')];
 const label = (readers) =>
   readers.length === 1
     ? `Read by ${readers[0].name}`
@@ -46,11 +42,8 @@ const label = (readers) =>
 function formatViewTime(value, now) {
   const date = new Date(value),
     time = clockTime(date);
-  if (date.toDateString() === now.toDateString()) return time;
-  const yesterday = new Date(now);
-  yesterday.setDate(yesterday.getDate() - 1);
-  if (date.toDateString() === yesterday.toDateString()) return `Yesterday, ${time}`;
-  return shortDate(date, now) + ', ' + time;
+  const day = calendarDay(date, now);
+  return day === 'Today' ? time : day + ', ' + time;
 }
 
 /** @param {HTMLButtonElement} button @param {Receipts} receipts */
@@ -69,9 +62,7 @@ function updateButton(button, { cache, failed }) {
           ? 'No read receipt yet'
           : 'Loading read status',
   );
-  const count = /** @type {HTMLElement} element() adds it. */ (
-    button.querySelector('[data-receipt-count]')
-  );
+  const count = $('[data-receipt-count]', button);
   count.hidden = !readers.length;
   count.textContent = readers.length ? String(readers.length) : '';
 }
@@ -97,8 +88,8 @@ class ReceiptPopover {
   constructor(popover, receipts) {
     this.popover = popover;
     this.receipts = receipts;
-    this.list = /** @type {HTMLElement} */ (popover.querySelector('[data-receipt-list]'));
-    this.status = /** @type {HTMLElement} */ (popover.querySelector('[data-receipt-status]'));
+    this.list = $('[data-receipt-list]', popover);
+    this.status = $('[data-receipt-status]', popover);
     popover.addEventListener('pointerenter', () => clearTimeout(this.closing));
     popover.addEventListener('pointerleave', () => this.scheduleClose());
     document.addEventListener(

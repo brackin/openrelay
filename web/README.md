@@ -53,13 +53,13 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `inbox/push-device.js` | Library | Service worker and browser subscription, cross-tab lock, timeouts and storage fallback. |
 | `chat/chat-channels.js` | Library | Chat channel details, member picker and owner actions. |
 | `chat/chat-composer.js` | Library | Chat: the main and reply composers, who a draft notifies, the attention menus, and locking while a send runs or is unconfirmed. |
-| `chat/chat-dom.js` | Library | Chat: finding a message's row, keeping focus on an action across a re-render, action buttons, the error banner, history status and ending a reopened conversation's preview. |
+| `chat/chat-dom.js` | Library | Chat: day dividers shared with Inbox, finding a message's row, keeping focus on an action across a re-render, action buttons, the error banner, history status and ending a reopened conversation's preview. |
 | `chat/chat-drafts.js` | Library | Chat: one draft per conversation and reply thread, in identity-scoped tab storage. |
 | `chat/chat-edits.js` | Library | Chat: keeping edited messages current: after a sync, reads `/browser/edits` when the `edits` counter moved and puts the new text into every loaded copy of a message, as it does with a save from this page. |
 | `chat/chat-feedback.js` | Library | Message grouping, pending sends, the floating jump control and highlights. Desktop continuations share one layout across minute changes. A slow send shows Sending… after 800 ms. |
 | `chat/chat-history.js` | Library | Chat: loading the conversation's and reply thread's pages, an agent's thread read marker, and reply counts under channel messages. |
 | `chat/chat-jumps.js` | Library | Chat: opening a message from a link, notification, the Inbox, a task or Jump to unread, and stopping when the user moves on. |
-| `chat/chat-messages.js` | Library | Chat: a message's row, reused while unchanged or being edited, its shared desktop and touch actions, the reply summary, the day dividers and, on a phone, which message shows its actions. |
+| `chat/chat-messages.js` | Library | Chat: a message's row, reused while unchanged or being edited, its shared desktop and touch actions, the reply summary and, on a phone, which message shows its actions. |
 | `chat/chat-motion.js` | Library | Chat motion from the design-system motion tokens: arrivals, a confirmed send, panels, crossfades, the jump control, reactions and a quiet line fading out; the reduced-motion preference; and the guard that keeps updates from disturbing selection. |
 | `chat/chat-navigation.js` | Library | Chat view permissions for saved links and sidebar clicks, URL updates, selecting a conversation (showing its kept rows at once when opened again), opening and closing a reply thread, and the phone drawer. |
 | `chat/chat-people.js` | Library | Chat: the roster, names, conversation titles, membership, who a message can notify, avatars, times and message previews. |
@@ -90,7 +90,7 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `messages/message-media.js` | Library | Safe inline GIF and image previews and links, with per-image play and pause. |
 | `messages/message-mentions.js` | Library | Mention autocomplete for composers; choosing a person selects them as a recipient. |
 | `messages/mention-links.js` | Library | Marks `@Name` mentions of known members in message text; an agent's opens its DM. |
-| `messages/message-metadata.js` | Library | Batches receipt and reaction reads, retains known values on failure and repaints only messages with changed values or availability. |
+| `messages/message-metadata.js` | Library | Shares priority and rotation across reply counts, unread, receipts and reactions. Batches receipt and reaction reads, retains known values on failure and repaints only messages with changed values or availability. |
 | `messages/message-popover.js` | Library | Viewport bounds and anchor lifetime shared by reactions and receipts. |
 | `messages/message-reactions.js` | Library | Message reaction rows, metadata cache and per-message writes and retries. |
 | `messages/reaction-popovers.js` | Library | Emoji search, picker and the list of people who reacted. |

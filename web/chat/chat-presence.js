@@ -5,7 +5,7 @@
 /** @import { Chat, ChatState } from './chat-state.js' */
 import { agentActivity, activityClock } from '../settings/agent-activity.js';
 import { unauthorized } from '../shared/api-client.js';
-import { el } from '../shared/dom.js';
+import { $$, el } from '../shared/dom.js';
 import { METADATA_INTERVAL, paused } from './chat-state.js';
 import { avatar, personName } from './chat-people.js';
 
@@ -49,10 +49,7 @@ export function paintActivity(state, element) {
 /** @param {ChatState} state */
 export function refreshActivity(state, { force = false } = {}) {
   if (!force && Date.now() - state.activityRenderedAt < METADATA_INTERVAL) return;
-  for (const element of /** @type {NodeListOf<HTMLElement>} Labels are HTML elements. */ (
-    document.querySelectorAll('[data-activity-id]')
-  ))
-    paintActivity(state, element);
+  for (const element of $$('[data-activity-id]')) paintActivity(state, element);
   state.activityRenderedAt = Date.now();
 }
 /** @param {ChatState} state @param {string} id */

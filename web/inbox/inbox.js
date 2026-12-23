@@ -5,7 +5,7 @@
 import { getChatMotion } from '../chat/chat-motion.js';
 import { button, reconcileChildren } from '../shared/dom.js';
 import { messageTime } from '../shared/time.js';
-import { dayDivider, messageDay } from '../chat/chat-messages.js';
+import { dayDividers } from '../chat/chat-dom.js';
 import { linkMentions } from '../messages/mention-links.js';
 import { appendPage } from '../chat/paged-feed.js';
 import { signedOut } from '../shared/api-client.js';
@@ -289,12 +289,7 @@ export class Inbox {
   renderRows() {
     const { list, items, options } = this;
     const previous = new Map([...list.children].map((row) => [row.dataset.inboxMessage, row]));
-    const days = new Map(
-      [...list.querySelectorAll(':scope > .message-day-divider')].map((node) => [
-        node.dataset.day,
-        node,
-      ]),
-    );
+    const dividerFor = dayDividers(list);
 
     // Mark mentions without nesting a link inside a button. Members can load or
     // change names after the first page, even if the number of people is unchanged.
@@ -304,8 +299,8 @@ export class Inbox {
     const view = { avatar: options.avatar, members, renamed: names !== this.memberNames };
     /** @type {Element[]} */
     const nodes = [];
-    items?.forEach((item, index) => {
-      const divider = dayDivider(item, items[index - 1], days.get(messageDay(item.created_at)));
+    items?.forEach((item) => {
+      const divider = dividerFor(item);
       if (divider) nodes.push(divider);
       const row = previous.get(item.id) ?? this.rowFor(item.id);
       nodes.push(paintRow(row, item, view));

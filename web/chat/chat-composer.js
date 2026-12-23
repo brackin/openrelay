@@ -279,9 +279,7 @@ function renderSendControls(state, { prefix, value, thread }, { attention, busy 
     !sendable(state, prefix, { value, thread }) ||
     (!value.attempt && attention.needsRecipient);
   // The label is the button's name; the round button shows it only for Retry send.
-  const label = /** @type {HTMLElement} Both composers' send buttons have one. */ (
-    button.querySelector('.send-label')
-  );
+  const label = $('.send-label', button);
   label.textContent = busy ? 'Sending…' : value.attempt ? 'Retry send' : PANES[prefix].action;
   button.dataset.state = busy ? 'busy' : value.attempt ? 'retry' : 'ready';
   part(prefix, 'send-note').textContent =
@@ -390,9 +388,7 @@ export function wireComposerInputs(chat) {
 export function wireAttentionMenus(chat) {
   const attentionMenus = PANE_NAMES.map((prefix) => part(prefix, 'attention'));
   for (const menu of attentionMenus) {
-    /** @type {HTMLElement} Every menu has a summary. */ (
-      menu.querySelector('summary')
-    ).addEventListener('click', (event) => {
+    $('summary', menu).addEventListener('click', (event) => {
       if (menu.dataset.locked === 'true') event.preventDefault();
       else if (menu.open) {
         event.preventDefault();
@@ -422,7 +418,7 @@ export function wireAttentionMenus(chat) {
     if (menu) {
       event.preventDefault();
       closeAttentionMenu(chat, menu);
-      /** @type {HTMLElement} Every menu has a summary. */ (menu.querySelector('summary')).focus({
+      $('summary', menu).focus({
         preventScroll: true,
       });
     }

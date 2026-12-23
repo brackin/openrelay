@@ -4,15 +4,11 @@
 import { createMetadataBatcher } from './message-metadata.js';
 import { keepMessagePosition } from '../chat/chat-scroll.js';
 import { getChatMotion } from '../chat/chat-motion.js';
-import { el } from '../shared/dom.js';
+import { $$, $, el } from '../shared/dom.js';
 import { ReactionPopovers, QUICK, button, nameOf } from './reaction-popovers.js';
 import { rejected, unauthorized } from '../shared/api-client.js';
 
-const rows = () => [
-  .../** @type {NodeListOf<HTMLElement>} Rows are divs. */ (
-    document.querySelectorAll('[data-reactions-message]')
-  ),
-];
+const rows = () => [...$$('[data-reactions-message]')];
 /** A reactions row's message ID, which element() sets. @param {HTMLElement} row */
 const messageOf = (row) => /** @type {string} */ (row.dataset.reactionsMessage);
 function valid(data) {
@@ -187,7 +183,7 @@ export class MessageReactions {
 
   /** @param {HTMLElement} row @param {string} id */
   updateStatus(row, id) {
-    const status = /** @type {HTMLElement} */ (row.querySelector('.reaction-error'));
+    const status = $('.reaction-error', row);
     const write = this.writes.get(id);
     if (!write || write.state === 'sending') {
       status.hidden = true;

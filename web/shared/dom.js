@@ -2,14 +2,21 @@
 // Shared DOM helpers for every page. Nothing runs at import time, so Node tests can import
 // modules that use them.
 
+/** @template {string} S @typedef {S extends keyof HTMLElementTagNameMap ? HTMLElementTagNameMap[S] : S extends `${infer K extends keyof HTMLElementTagNameMap}${'#'|':'|'.'|'['}${string}` ? HTMLElementTagNameMap[K] : HTMLElement} Selected */
+
 /**
- * The page element a selector names. A selector that starts with a tag name, such as
+ * A required HTML element in a page or component. A selector that starts with a tag name, such as
  * 'input#main-message', is typed as that element.
  * @template {string} S
  * @param {S} selector
- * @returns {S extends `${infer K extends keyof HTMLElementTagNameMap}#${string}` ? HTMLElementTagNameMap[K] : HTMLElement}
+ * @param {ParentNode} [root]
+ * @returns {Selected<S>}
  */
-export const $ = (selector) => /** @type {any} */ (document.querySelector(selector));
+export const $ = (selector, root = document) => /** @type {any} */ (root.querySelector(selector));
+
+/** @template {string} S @param {S} selector @param {ParentNode} [root] @returns {NodeListOf<Selected<S>>} */
+export const $$ = (selector, root = document) =>
+  /** @type {any} */ (root.querySelectorAll(selector));
 
 /**
  * An element with an optional class, text and attributes.

@@ -6,13 +6,13 @@
 /** @import { Anchor, ChatState, FeedPosition } from './chat-state.js' */
 import { hasTranscriptInteraction } from './chat-motion.js';
 import { highlightMessage } from './chat-feedback.js';
-import { $ } from '../shared/dom.js';
+import { $$, $ } from '../shared/dom.js';
 import { messageRow } from './chat-dom.js';
 
 /** @param {Element} pane @param {string} selector */
 function firstVisible(pane, selector) {
   const top = pane.getBoundingClientRect().top;
-  for (const row of /** @type {NodeListOf<HTMLElement>} */ (pane.querySelectorAll(selector))) {
+  for (const row of $$(selector, pane)) {
     const rect = row.getBoundingClientRect();
     if (rect.bottom > top) return { row, offset: rect.top - top };
   }

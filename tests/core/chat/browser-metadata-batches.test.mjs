@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { messageMetadataBatches } from '../../../web/messages/message-metadata.js';
+import { messageMetadataBatches, rotatingIds } from '../../../web/messages/message-metadata.js';
 
 function row(
   prefix,
@@ -58,4 +58,15 @@ test('an empty or hidden conversation produces no metadata request', () => {
     messageMetadataBatches([row('receipt', { id: 'hidden', seq: 1, hidden: true })], 'receipt', 20),
     [],
   );
+});
+
+test('a rotating page skips duplicates across the wrap and caps priority rows', () => {
+  const rows = ['a', 'b', 'c', 'd', 'e'];
+  assert.deepEqual(rotatingIds(rows, ['a', 'a', 'e'], { rotation: 3, limit: 4 }), [
+    'a',
+    'e',
+    'd',
+    'b',
+  ]);
+  assert.deepEqual(rotatingIds([], ['root', 'b', 'c'], { rotation: 0, limit: 2 }), ['root', 'b']);
 });

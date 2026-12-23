@@ -26,22 +26,24 @@ function metadataRow(element, prefix) {
   };
 }
 /**
- * Up to 50 of a conversation's message IDs. Visible rows and the newest ten take priority;
- * older loaded rows rotate in.
- * @param {{ id: string, seq: number, visible: boolean | undefined }[]} items
- * @param {number} rotation
+ * Keep priority IDs first, then fill the remaining slots from a rotating window.
+ * @param {string[]} ids @param {string[]} priority @param {{rotation: number, limit: number}} page
  */
-function batchIds(items, rotation) {
-  const all = items.sort((a, b) => b.seq - a.seq);
-  const offset = rotation % all.length,
-    rotated = [...all.slice(offset), ...all.slice(0, offset)];
-  const selected = new Set();
-  for (const item of [...all.filter((item) => item.visible), ...all.slice(0, 10), ...rotated]) {
-    selected.add(item.id);
-    if (selected.size === METADATA_BATCH_SIZE) break;
-  }
-  return [...selected];
+export function rotatingIds(ids, priority, { rotation, limit }) {
+  const selected = new Set(priority);
+  for (let i = 0; i < ids.length && selected.size < limit; i++)
+    selected.add(ids[(rotation + i) % ids.length]);
+  return [...selected].slice(0, limit);
 }
+
+/** @param {string[]} newest @param {string[]} visible @param {number} rotation */
+export function metadataIds(newest, visible, rotation) {
+  return rotatingIds(newest, [...visible, ...newest.slice(0, 10)], {
+    rotation,
+    limit: METADATA_BATCH_SIZE,
+  });
+}
+
 /**
  * @param {HTMLElement[]} elements
  * @param {string} prefix
@@ -57,10 +59,12 @@ export function messageMetadataBatches(elements, prefix, rotation) {
       previous = messages.get(row.id);
     messages.set(row.id, { id: row.id, seq: row.seq, visible: row.visible || previous?.visible });
   }
-  return [...grouped].map(([threadId, messages]) => ({
-    threadId,
-    ids: batchIds([...messages.values()], rotation),
-  }));
+  return [...grouped].map(([threadId, messages]) => {
+    const all = [...messages.values()].sort((a, b) => b.seq - a.seq);
+    const newest = all.map((row) => row.id);
+    const visible = all.filter((row) => row.visible).map((row) => row.id);
+    return { threadId, ids: metadataIds(newest, visible, rotation) };
+  });
 }
 
 /** @param {(item:any, previous:any) => any} merge @param {(id:string) => boolean} skip */

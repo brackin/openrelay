@@ -1,12 +1,21 @@
 // @ts-check
 // The workspace uses short dates, adding the year only when it differs from the reference clock.
-/** @param {Date} date @param {Date} [today] */
-export function shortDate(date, today = date) {
+/** @param {Date} date @param {Date} [today] @param {'short' | 'long'} [month] */
+export function shortDate(date, today = date, month = 'short') {
   return date.toLocaleDateString(undefined, {
-    month: 'short',
+    month,
     day: 'numeric',
     ...(date.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}),
   });
+}
+/** Use local calendar days even across a daylight saving change.
+ * @param {Date} date @param {Date} now @param {'short' | 'long'} [month] */
+export function calendarDay(date, now, month = 'short') {
+  const day = date.toDateString();
+  if (day === now.toDateString()) return 'Today';
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  return day === yesterday.toDateString() ? 'Yesterday' : shortDate(date, now, month);
 }
 /** @param {Date} date */
 export const clockTime = (date) =>

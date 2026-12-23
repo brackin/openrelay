@@ -6,8 +6,9 @@
 /** @import { Message } from '../types.js' */
 /** @import { PageMode } from './paged-feed.js' */
 /** @import { Branch, Chat, ChatState, Feed } from './chat-state.js' */
+import { metadataIds } from '../messages/message-metadata.js';
 import { loadPages } from './paged-feed.js';
-import { $ } from '../shared/dom.js';
+import { $$, $ } from '../shared/dom.js';
 import { PAGE_SIZE, stillOpen, viewingChat } from './chat-state.js';
 import { absorbPeople, members } from './chat-people.js';
 import { setHistoryStatus } from './chat-dom.js';
@@ -132,42 +133,22 @@ export async function loadBranch(chat, mode = 'latest') {
 // view, the newest ten, then the rest in turn, a page further each time.
 /** @param {ChatState} state @param {Feed} feed */
 function statusIds(state, feed) {
-  const all = [...feed.items.values()].sort((a, b) => b.seq - a.seq),
-    bounds = $('#message-scroll').getBoundingClientRect();
-  const topicRows = /** @type {NodeListOf<HTMLElement>} Rows are HTML elements. */ (
-    $('#messages').querySelectorAll('.topic-entry')
-  );
-  const visible = [...topicRows]
-    .filter((element) => {
-      const rect = element.getBoundingClientRect();
-      return rect.bottom > bounds.top && rect.top < bounds.bottom;
-    })
-    .map((element) => element.dataset.message);
-  const rotated = [
-    ...all.slice(state.pollPage % all.length),
-    ...all.slice(0, state.pollPage % all.length),
-  ];
-  return [
-    ...new Set([
-      state.branch?.root.id,
-      ...visible,
-      ...all.slice(0, 10).map((message) => message.id),
-      ...rotated.map((message) => message.id),
-    ]),
-  ]
-    .filter(Boolean)
-    .slice(0, 50);
+  const newest = [...feed.items.values()].sort((a, b) => b.seq - a.seq).map((row) => row.id);
+  const priority = state.branch ? [state.branch.root.id] : [];
+  const bounds = $('#message-scroll').getBoundingClientRect();
+  for (const row of $$('.topic-entry', $('#messages'))) {
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom > bounds.top && rect.top < bounds.bottom && row.dataset.message)
+      priority.push(row.dataset.message);
+  }
+  return metadataIds(newest, priority, state.pollPage);
 }
 // Updates the counts on the loaded messages and their rows, and the open thread's reply count.
 /** @param {Chat} chat @param {Feed} feed @param {(Partial<Message> & { id: string })[]} items */
 function applyRootStatus(chat, feed, items) {
   const { state } = chat;
   const entries = new Map(
-    [
-      .../** @type {NodeListOf<HTMLElement>} Rows are HTML elements. */ (
-        $('#messages').querySelectorAll('.topic-entry')
-      ),
-    ].map((element) => [element.dataset.message, element]),
+    [...$$('.topic-entry', $('#messages'))].map((element) => [element.dataset.message, element]),
   );
   for (const status of items) {
     const message = feed.items.get(status.id);

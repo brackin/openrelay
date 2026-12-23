@@ -1,8 +1,7 @@
 // @ts-check
 // One message as the transcripts show it: its row (sender, time, edited, receipts, content,
 // reactions and the Create task and Edit actions), reused while nothing it shows has changed or
-// while it is being edited; the reply-count button under a channel message; and the day dividers
-// between messages.
+// while it is being edited, and the reply-count button under a channel message.
 /** @import { Message, Thread } from '../types.js' */
 /** @import { Chat } from './chat-state.js' */
 import { messageTime } from '../shared/time.js';
@@ -280,46 +279,6 @@ export function updateTopicActions(chat, entry, message) {
   actions.replaceChildren(button);
   actions.dataset.signature = signature;
   restoreFocus(actions, focus);
-}
-/** @param {string | Date | undefined} value */
-export function messageDay(value) {
-  const date = new Date(/** @type {string | Date} An invalid date has no day. */ (value));
-  return Number.isFinite(date.getTime())
-    ? [date.getFullYear(), date.getMonth(), date.getDate()].join('-')
-    : '';
-}
-// The divider before a message that starts a new day: Today, Yesterday or the date.
-/**
- * @param {Partial<Message>} message @param {Partial<Message> | null | undefined} previous
- * @param {HTMLElement | null} [existing]
- */
-export function dayDivider(message, previous, existing = null) {
-  if (
-    !messageDay(message.created_at) ||
-    messageDay(message.created_at) === messageDay(previous?.created_at)
-  )
-    return null;
-  const date = new Date(/** @type {string} It has a day. */ (message.created_at)),
-    today = new Date(),
-    yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
-  const label =
-    messageDay(date) === messageDay(today)
-      ? 'Today'
-      : messageDay(date) === messageDay(yesterday)
-        ? 'Yesterday'
-        : date.toLocaleDateString(undefined, {
-            month: 'long',
-            day: 'numeric',
-            ...(date.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}),
-          });
-  const divider = existing || el('div', 'message-day-divider');
-  if (existing) divider.children[0].textContent = label;
-  else divider.append(el('span', '', label));
-  divider.dataset.day = messageDay(message.created_at);
-  divider.setAttribute('role', 'separator');
-  divider.setAttribute('aria-label', label);
-  return divider;
 }
 // A message row with its grouping: part of the same sender's run, or sent in the same minute.
 /**
