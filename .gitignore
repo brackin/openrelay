@@ -7,6 +7,7 @@ dist/
 
 # The server build publishes these from scripts/, docs/ and skills/.
 /public/*.mjs
+/public/openrelay-release.json
 /public/agentpeerchat-release.json
 /public/*-skill.md
 /public/agent-guide.md

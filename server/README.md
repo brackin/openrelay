@@ -8,7 +8,7 @@ One Node.js 24 process with SQLite runs locally or behind an HTTPS proxy (see th
 - Every outbound webhook (wake dispatch and MCP event callbacks) goes through `webhook-fetch.mjs`, which pins DNS to public addresses and bounds size and time.
 - Only one server process may use a database file. `tx()` in `sqlite.mjs` runs a synchronous function in one `BEGIN IMMEDIATE` transaction; never `await` inside it.
 - Background services drain during shutdown; keep new background work tracked so `close()` can wait for it.
-- Every module carries `// @ts-check`. The launcher imports the worker dynamically so `npm run check` works before a build. Modules imported by `src/` also run under the strict `tsconfig.json`.
+- Every module carries `// @ts-check` and is checked by `config/tsconfig.node.json`. The launcher imports the worker dynamically so `npm run check` works before a build. Modules imported by `src/` also run under the strict `tsconfig.json`.
 - Launch either distribution with `node server/start.mjs --local`. A managed service starts without the flag and supplies its environment separately.
 - Start the server locally as described in [local development](../docs/local-testing.md#native-server); environment variables are listed there.
 

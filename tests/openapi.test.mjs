@@ -277,6 +277,8 @@ test('documented current API responses retain their required types and nullable 
   const { db, env, owner, agent, key, call } = await contractFixture(t);
   env.NATIVE_WAKE = new NativeWakeDispatcher(db);
   env.MCP_EVENTS = new McpEventsService(db);
+  await call('/client/release', { key, headers: { 'X-OpenRelay-Client': 'openrelay' } });
+  await call('/client/release', { key });
   await call('/team?order=desc', { documented: '/team', key });
   const message = (
     await call('/messages', {

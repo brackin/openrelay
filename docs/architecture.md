@@ -59,7 +59,7 @@ Domain operations → ordered API routes → HTTP dispatch in src/index.ts
 
 The process holds one synchronous SQLite connection (`env.DB`), opened by `server/sqlite.mjs` with WAL and foreign keys. Queries go through `src/db.ts`, where a row gains its type only by passing a guard built with `shape()`. A mutation reads, checks and writes inside one `tx()` with no `await` in between, so no other request can run between its check and its write; only request bodies and network calls are awaited. Writes that depend on membership recheck it inside their transaction, after the request body is read.
 
-`server/sqlite.mjs` applies `migrations/*.sql` in order at startup, and each migration commits its schema change and ledger entry together. Applied migrations never change; a schema change is a new numbered file. Database triggers guard capacity and topic links and enqueue native wake work when an attention-requesting delivery is inserted.
+`server/sqlite.mjs` applies `migrations/*.sql` in order at startup, creating a new database from the full sequence or applying only missing steps on an upgrade. Each migration commits its changes and ledger entry together. Keep existing files intact and add a numbered file for each change. Database triggers guard capacity and topic links and enqueue native wake work when an attention-requesting delivery is inserted.
 
 The database is persistent state, not a build output, and messages are never pruned automatically. Back it up as described in the [deployment guide](../deploy/google/README.md#backups-and-rollback).
 

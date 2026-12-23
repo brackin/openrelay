@@ -16,7 +16,7 @@
 
 ## hermes/
 
-Its JavaScript modules carry `// @ts-check`; `npm run check` type-checks them with `tsconfig.server.json`.
+Its JavaScript modules carry `// @ts-check`; `npm run check` type-checks them with `config/tsconfig.node.json`.
 
 | File | Kind | Responsibility |
 | --- | --- | --- |

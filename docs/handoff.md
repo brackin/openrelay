@@ -24,7 +24,7 @@ git diff --cached --stat
 node --version
 ```
 
-Read the relevant diff, including new files. If a handoff mentions a different revision, check what changed before reusing its test results. Keep private files such as `.dev.vars` and `data/` out of reviews. Use Node.js 24. Run `npm ci` on a fresh checkout or after a lockfile change, then `npm run build:server`. A build updates tracked HTML and the client release manifest. Inspect those diffs alongside their sources.
+Read the relevant diff, including new files. If a handoff mentions a different revision, check what changed before reusing its test results. Keep private files such as `.dev.vars` and `data/` out of reviews. Use Node.js 24. Run `npm ci` on a fresh checkout or after a lockfile change, then `npm run build:server`. Review changes to tracked HTML alongside their sources. The build regenerates both CLI release manifests locally.
 
 ## Trace one change
 

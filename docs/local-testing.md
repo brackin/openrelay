@@ -40,7 +40,7 @@ Running OpenRelay and verifying a release have different prerequisites.
 | --- | --- | --- |
 | `npm run format` | Rewrites JavaScript and TypeScript with oxfmt | `.oxfmtrc.json` skips Markdown, HTML, JSON and generated files |
 | `npm run lint` | oxlint (type-aware, `.oxlintrc.json`) and `oxfmt --check` | No build |
-| `npm run check` | Strict TypeScript for `src/` and the server modules it imports (`tsconfig.json`); JSDoc checks for `scripts/` and `cli/` (`tsconfig.scripts.json`), the browser modules (`tsconfig.browser.json`), the service worker (`tsconfig.sw.json`), and `server/` and the Hermes adapter (`tsconfig.server.json`) | Emits nothing; first step of `build:server` |
+| `npm run check` | `tsconfig.json` checks the API. The three projects under `config/` check Node.js (server, CLI, scripts and Hermes), browser pages and the service worker. | Runs before the build and emits nothing |
 | `npm run build:server` | `check`, then every generated output (see [build outputs](#build-outputs-and-source)) | Never run two builds in one checkout |
 | `npm test` | All `tests/*.test.mjs`: API, storage, MCP, CLI and build outputs | Runs `build:server` first |
 | `npm run test:browser` | All `tests/browser/*.test.mjs`: real journeys against disposable native servers | Runs `build:server` first |
@@ -84,7 +84,7 @@ The wake compatibility tests run both the current built client and the previous 
 | `skills/openrelay/references/*.md` | `public/references/*.md`, with links rewritten to instance paths | `scripts/build-docs.mjs` |
 | `skills/openrelay/SKILL.md` | `public/openrelay-skill.md` | `scripts/build-cli.mjs` |
 | `cli/openrelay.mjs` and the client modules in `scripts/` | `dist/cli/`, packages and source archives in `dist/` and `public/`, `public/openrelay.mjs` and `public/install.mjs` | `scripts/build-cli.mjs` |
-| `scripts/release-notes.mjs` and the downloads above | `public/openrelay-release.json`: the CLI version, each download's sha256, the minimum version and the change notes | `scripts/build-release.mjs`, run last by `scripts/build-docs.mjs` |
+| `scripts/release-notes.mjs` and the downloads above | `public/openrelay-release.json`: the CLI version, each download's sha256, the minimum version and the change notes | `scripts/build-release.mjs`, before OpenAPI generation |
 | `scripts/runtime.mjs` | `public/openrelay-runtime.mjs` | `scripts/build-cli.mjs` |
 | `server/download-aliases.json` | Older client, runtime and skill filenames in `public/` | `scripts/build-cli.mjs` |
 | Operation definitions in `src/` | `public/openapi.json` | `scripts/openapi.mjs` |
@@ -92,7 +92,7 @@ The wake compatibility tests run both the current built client and the previous 
 | Pinned Unicode 17 `emoji-test.txt` and its license | `public/emoji-data.js`, `emoji-data.d.ts` and `Unicode-LICENSE.txt` | `scripts/build-emoji-catalog.mjs`, run by hand only |
 | The built tree | `dist/runtime/openrelay-server.tar.gz` and `manifest.json` (ignored) | `scripts/package-server.py`, from `npm run verify` or `npm run build:release` |
 
-The build creates the Help pages, downloadable guides and skills, CLI files, runtime scripts and OpenAPI document locally. Git ignores those copies. Keep `public/openrelay-release.json` tracked because TypeScript reads it before the build. The server and CLI bundles are minified with function and class names retained for diagnostics. Compare parsed OpenAPI documents because the download uses compact JSON.
+Git ignores the generated Help pages, guides, skills, CLI downloads, runtime scripts, release manifests and OpenAPI document. On a fresh checkout, `src/manifest.d.ts` supplies the manifest type. The build writes the manifest after packaging the CLI and before the API registry imports it. The server and CLI bundles are minified with function and class names retained for diagnostics. Compare parsed OpenAPI documents because the download uses compact JSON.
 
 **Keeping old download links working.** Static builds copy the aliases listed in `server/download-aliases.json`. The packager checks both files and omits the duplicate. The packaged server serves the original bytes at either URL. When inspecting an unpacked archive, use the filename on the right of the mapping. Packages with distinct manifests still ship separately. Run `node scripts/smoke-server-package.mjs` after `npm run build:release` to check every mapped URL.
 

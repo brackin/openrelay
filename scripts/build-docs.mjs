@@ -1,5 +1,5 @@
 // @ts-check
-// Docs build: runs build-cli and openapi, then renders maintainer Markdown to public/*.html.
+// Build CLI downloads, published guides and the OpenAPI document.
 // Only maintainer docs are compiled; user messages are never parsed as HTML.
 import './build-cli.mjs';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -9,7 +9,6 @@ import {
   renderDocumentationPage,
   renderMarkdownDownload,
 } from './documentation.mjs';
-import { spec } from './openapi.mjs';
 import { writeRelease } from './build-release.mjs';
 
 for (const [source, output, title] of documentationPages) {
@@ -17,11 +16,6 @@ for (const [source, output, title] of documentationPages) {
   await writeFile(`public/${output}`, page);
   console.log(`Generated public/${output} from ${source}`);
 }
-
-await writeFile('public/openapi.json', JSON.stringify(spec) + '\n');
-console.log(
-  `Generated OpenAPI v3.1 with ${Object.values(spec.paths).reduce((n, methods) => n + Object.keys(methods).length, 0)} operations.`,
-);
 
 await mkdir('public/references', { recursive: true });
 for (const [source, output] of documentationDownloads) {
@@ -31,5 +25,10 @@ for (const [source, output] of documentationDownloads) {
   );
 }
 
-// Last, once every download is in public/: the release description and its checksums.
+// The API registry imports the manifest, including on a fresh checkout.
 await writeRelease();
+const { spec } = await import('./openapi.mjs');
+await writeFile('public/openapi.json', JSON.stringify(spec) + '\n');
+console.log(
+  `Generated OpenAPI v3.1 with ${Object.values(spec.paths).reduce((n, methods) => n + Object.keys(methods).length, 0)} operations.`,
+);

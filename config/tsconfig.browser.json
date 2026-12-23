@@ -7,6 +7,6 @@
     "allowJs": true, "checkJs": true, "noEmit": true, "skipLibCheck": true,
     "strict": true, "noImplicitAny": false, "useUnknownInCatchVariables": false
   },
-  "include": ["public/*.js", "public/*.d.ts"],
-  "exclude": ["public/sw.js", "public/emoji-data.js"]
+  "include": ["../public/*.js", "../public/*.d.ts"],
+  "exclude": ["../public/sw.js", "../public/emoji-data.js"]
 }

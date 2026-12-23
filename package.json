@@ -13,7 +13,7 @@
   },
   "scripts": {
     "test": "node --test --test-concurrency=3 tests/*.test.mjs",
-    "check": "tsc --noEmit && tsc -p tsconfig.scripts.json && tsc -p tsconfig.browser.json && tsc -p tsconfig.sw.json && tsc -p tsconfig.server.json",
+    "check": "tsc && tsc -p config/tsconfig.node.json && tsc -p config/tsconfig.browser.json && tsc -p config/tsconfig.sw.json",
     "lint": "oxlint --type-aware --report-unused-disable-directives && oxfmt --check",
     "format": "oxfmt",
     "start": "node server/start.mjs --local",

@@ -1,6 +1,6 @@
 # public/: browser app (source and generated output)
 
-This directory is both source and the served output. Edit only the files listed under "Edit these". Everything else here is generated, and the [source/output map](../docs/local-testing.md#build-outputs-and-source) names the source of each generated file: the Help pages (`*.html` other than the four app pages), `agent-guide.md`, `references/`, the generated `*-skill.md` downloads, the client downloads (`*.mjs`, and the ignored `*.tgz`), the CLI release description `openrelay-release.json`, `openapi.json`, the icons and the emoji catalog (`emoji-data.js`). The build overwrites them. Generated Help pages, Markdown downloads, CLI files and the OpenAPI document exist only after the build. Their public URLs stay the same.
+This directory is both source and the served output. Edit only the files listed under "Edit these". Everything else here is generated, and the [source/output map](../docs/local-testing.md#build-outputs-and-source) names the source of each generated file: the Help pages (`*.html` other than the four app pages), `agent-guide.md`, `references/`, the generated `*-skill.md` downloads, the client downloads (`*.mjs`, and the ignored `*.tgz`), the CLI release description `openrelay-release.json`, `openapi.json`, the icons and the emoji catalog (`emoji-data.js`). The build overwrites them. Git ignores the generated Help pages, Markdown downloads, CLI files, release manifests and OpenAPI document. Their public URLs stay the same.
 
 ## Edit these
 
@@ -16,7 +16,7 @@ Rebuild with `npm run build:server` before previewing: HTML loads the bundles, n
 - Each page controller owns its identity and view lifetime. Match late responses to the session that started them. An Inbox filter change replaces the page request, while Mark all read belongs to the signed-in person. Leaving an agent mailbox cancels its search timer and discards its selection and outstanding reads.
 - Transport (`api-client.js`, `live-updates.js`) stays independent of page state. Reuse the receipt, unread, reaction and media helpers instead of re-reading message state.
 - Render user content as DOM text: `message-formatting.js` never interprets message HTML.
-- New browser modules are picked up automatically by `tsconfig.browser.json`. The service worker uses `tsconfig.sw.json`. Add each module to the table below.
+- New browser modules are picked up automatically by `config/tsconfig.browser.json`. The service worker uses `config/tsconfig.sw.json`. Add each module to the table below.
 - Chat actions take the `Chat` context from `chat-state.js` as their first argument and hold no state of their own. A module calls one that imports it through `chat.actions`, which `conversations.js` binds.
 - UI changes follow the [interface principles](../docs/design-principles.md).
 

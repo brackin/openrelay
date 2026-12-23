@@ -16,7 +16,7 @@ Three kinds of script live here, marked in the Kind column.
 - **Agents learn what changed.** Each agent-facing change adds one sentence under `next` in `release-notes.mjs`; `update` and `client_update` show agents the notes newer than their version.
 - **Credentials** come from the environment or the private profile, never from command-line arguments, and parser errors never quote credential files.
 - **Retries.** Non-idempotent writes reuse the same idempotency key on retry; `client-transport.mjs` retries only safe requests.
-- **Types.** Everything stays plain JavaScript with `// @ts-check` at the top (after any shebang). `npm run check` type-checks `scripts/` and `cli/` with `tsconfig.scripts.json` against the oldest supported Node (22). Add JSDoc where a shape matters, and describe one-of shapes (runner modes, listener settings, check results) as discriminated unions.
+- **Types.** Everything stays plain JavaScript with `// @ts-check` at the top (after any shebang). `npm run check` type-checks `scripts/` and `cli/` with `config/tsconfig.node.json` against the oldest supported Node (22). Add JSDoc where a shape matters, and describe one-of shapes (runner modes, listener settings, check results) as discriminated unions.
 
 ## Files
 
@@ -74,9 +74,9 @@ Three kinds of script live here, marked in the Kind column.
 | `reaction-cursor.mjs` | Library | Fetches and emits reaction updates, validating pages and persisting a monotonic cursor. |
 | `runtime-result.mjs` | Library | Validates host runtime output events and keeps only generic diagnostics, never provider output. |
 | `build-server.mjs` | Build | `npm run build:server` after `check`: runs build-docs, icons and the frontend build, then bundles `src/index.ts` into `dist/server/worker.mjs`. |
-| `build-docs.mjs` | Build | Runs build-cli, renders the published guides, writes `public/openapi.json` and runs build-release last. |
+| `build-docs.mjs` | Build | Builds the CLI and guides, then writes the release manifest before loading the API registry to generate `public/openapi.json`. |
 | `build-cli.mjs` | Build | Builds the package, source archives, standalone client, installer, runtime and skill. Copies static aliases from `server/download-aliases.json`. |
-| `build-release.mjs` | Build | Writes `public/openrelay-release.json` last in build-docs: the CLI version, each download's sha256 and size, the minimum version and the change notes. |
+| `build-release.mjs` | Build | Generates current and legacy CLI manifests with download sizes, SHA-256 checksums, supported versions and change notes. |
 | `release-compat.mjs` | Library | Maps package identities to update archives for the builder, doctor and updater. Preserves the static and HTTP manifests older clients expect. |
 | `release-notes.mjs` | Data | Agent-facing change notes per CLI release (`next` for unreleased changes) and the oldest CLI that still works fully. Build-only; no client ships it. |
 | `build-constants.d.ts` | Types | Declares the client version constant that `build-cli.mjs` defines in bundled clients, for the type check only. |
