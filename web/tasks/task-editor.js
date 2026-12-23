@@ -1,61 +1,9 @@
 // @ts-check
 // Fields for creating and editing a task. The dialog handles submission and retries.
-import { el } from '../shared/dom.js';
-import { taskIcon as icon } from './task-cards.js';
+import { $ } from '../shared/dom.js';
 const ANY_AGENT = 'any_agent';
 const assignmentValue = (task) =>
   task.accepted_by || (task.available_to_agents ? ANY_AGENT : task.requested_to || '');
-// A task's title and details read as one writing area: a large title over its details, which
-// grow with what you write.
-/** @param {HTMLInputElement} title @param {HTMLTextAreaElement} details */
-function writingArea(title, details) {
-  const area = el('div', 'task-compose');
-  title.id = 'task-title-input';
-  details.id = 'task-description-input';
-  const fit = () => {
-    details.style.height = 'auto';
-    details.style.height = details.scrollHeight + 'px';
-  };
-  details.addEventListener('input', fit);
-  details.addEventListener('focus', fit);
-  requestAnimationFrame(fit);
-  area.append(
-    el('label', 'sr-only', 'Task', { for: title.id }),
-    title,
-    el('label', 'sr-only', 'Details', { for: details.id }),
-    details,
-  );
-  return area;
-}
-// The picker uses the same owner symbol as the list and detail.
-function assigneePicker(form, face, required) {
-  const owner = el('select');
-  owner.id = 'task-owner-input';
-  const row = el('div', 'task-assign'),
-    pill = el('span', 'task-assignee');
-  let shown = face(null);
-  pill.append(shown, owner, icon('down'));
-  row.append(el('label', 'task-assign-label', 'Assign to', { for: owner.id }), pill);
-  const show = () => {
-    const chosen = owner.value === ANY_AGENT ? face(null, true) : face(owner.value || null);
-    shown.replaceWith(chosen);
-    shown = chosen;
-  };
-  const connect = el('a', 'text-button', 'Connect an agent', {
-    href: '/agents.html#connect-agent',
-  });
-  connect.hidden = true;
-  const hint = el('small', 'task-assignment-hint', undefined, { id: 'task-assignment-hint' });
-  form.append(row);
-  row.append(hint, connect);
-  owner.append(new Option('Loading…', ''));
-  hint.textContent = 'Checking who can take this task…';
-  owner.setCustomValidity('Wait for task members to load.');
-  owner.required = required;
-  owner.setAttribute('aria-describedby', hint.id);
-  return { owner, connect, hint, show };
-}
-
 /** @param {HTMLSelectElement} owner */
 function assignmentHint(owner, { me, noAgents, conversation }) {
   if (owner.dataset.locked === 'true')
@@ -101,8 +49,24 @@ function lockAssignment(owner, task) {
   owner.dataset.locked = String(owner.disabled);
 }
 
+function assigneePicker(form, face, required) {
+  const owner = $('select#task-owner-input', form);
+  const hint = $('#task-assignment-hint', form);
+  const connect = $('.task-assign a', form);
+  owner.required = required;
+  owner.setCustomValidity('Wait for task members to load.');
+  let shown = face(null);
+  owner.before(shown);
+  function show() {
+    const chosen = owner.value === ANY_AGENT ? face(null, true) : face(owner.value || null);
+    shown.replaceWith(chosen);
+    shown = chosen;
+  }
+  return { owner, hint, connect, show };
+}
+
 function assignmentField(form, { task, draft, context }, { name, face, me }) {
-  const { owner, connect, hint, show } = assigneePicker(form, face, !task);
+  const { owner, hint, connect, show } = assigneePicker(form, face, !task);
   let baseAssignment = assignmentValue(task || draft);
   const fresh =
     !task && draft.available_to_agents === undefined && draft.requested_to === undefined;
@@ -165,18 +129,18 @@ function assignmentField(form, { task, draft, context }, { name, face, me }) {
 }
 
 export function taskFields(form, { task, draft, context }, directory) {
-  const title = el('input', 'task-title-field');
+  form.prepend(document.importNode($('template#task-editor-fields').content, true));
+  const title = $('input#task-title-input', form);
+  const description = $('textarea#task-description-input', form);
   title.value = draft.title;
-  title.required = true;
-  title.maxLength = 160;
-  title.placeholder = 'Task title';
-  title.autocomplete = 'off';
-  const description = el('textarea', 'task-details-field');
   description.value = draft.description || '';
-  description.rows = 3;
-  description.maxLength = 12000;
-  description.placeholder = 'Add details or the outcome you have in mind (optional)';
-  form.append(writingArea(title, description));
+  const fit = () => {
+    description.style.height = 'auto';
+    description.style.height = description.scrollHeight + 'px';
+  };
+  description.addEventListener('input', fit);
+  description.addEventListener('focus', fit);
+  requestAnimationFrame(fit);
 
   const assignment = assignmentField(form, { task, draft, context }, directory);
   let baseRevision = draft.expected_revision || task?.revision;

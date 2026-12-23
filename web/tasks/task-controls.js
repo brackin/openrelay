@@ -12,9 +12,9 @@ export function button(text, action, style = 'task-button') {
   node.append(el('span', '', text));
   return node;
 }
-/** @param {string} label @param {Click} action @param {{symbol:IconName, className?:string}} options */
-export function iconButton(label, action, { symbol, className = 'task-icon-button' }) {
-  const node = domButton('', className, action, { 'aria-label': label });
+/** @param {string} label @param {Click} action @param {IconName} symbol */
+export function iconButton(label, action, symbol) {
+  const node = domButton('', 'task-icon-button', action, { 'aria-label': label });
   node.append(icon(symbol), el('span', 'sr-only', label));
   return node;
 }

@@ -12,7 +12,7 @@ Start with the page controller in this directory. `app.js` handles sign-in and s
 | [shared/](shared/) | API client, DOM utilities, icons and common controls |
 | [styles/](styles/) | Page styles and shared tokens in `design-system.css` |
 
-Edit the page markup in [public/](../public/README.md). Run `npm run build:server` to rebuild the bundles in `public/assets/`. The build reads the original names in `data-source` and rewrites the URLs in the HTML. The icon generator reads [openrelay-mark.svg](openrelay-mark.svg). Use the [build map](../docs/local-testing.md#build-outputs-and-source) to find other generated files.
+Edit the page markup in [public/](../public/README.md). The Tasks panel and its dialog and editor templates live in `public/index.html`. Each opening gets a fresh copy of the form. Run `npm run build:server` to rebuild the bundles in `public/assets/`. The build reads the original names in `data-source` and rewrites the URLs in the HTML. The icon generator reads [openrelay-mark.svg](openrelay-mark.svg). Use the [build map](../docs/local-testing.md#build-outputs-and-source) to find other generated files.
 
 ## Conventions
 

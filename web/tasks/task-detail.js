@@ -111,56 +111,48 @@ function taskHistory(tasks, taskId) {
   return history;
 }
 
-/** @param {Task} task @returns {[string, string | null, string, string?]} */
-function ownerFact(task, who) {
-  if (task.accepted_by) return ['Owner', task.accepted_by, capital(who(task.accepted_by))];
-  if (task.available_to_agents) return ['Assigned to', null, 'Any agent can claim it'];
-  if (!task.requested_to) return ['Assigned to', null, 'No one'];
-  return ['Assigned to', task.requested_to, capital(who(task.requested_to)), 'Not accepted yet'];
-}
-/** @param {Task} task */
-function factRows(task, who) {
-  const overdue = Boolean(task.due_at && isOverdue(task));
-  /** @type {[string, string | null, string, string?][]} */
-  const rows = [
-    ownerFact(task, who),
-    ['Requested by', task.requester_id, capital(who(task.requester_id))],
-  ];
-  if (task.due_at)
-    rows.push(['Due', null, dueLabel(task, { full: true }), overdue ? 'Overdue' : '']);
-  if (task.status === 'done' && task.completed_at)
-    rows.push([
-      'Finished',
-      null,
-      new Date(task.completed_at).toLocaleString(undefined, {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-      }),
-      '',
-    ]);
-  return rows;
-}
-
 /** @param {Tasks} tasks @param {Task} task @param {boolean} claimed */
 function taskFacts(tasks, task, claimed) {
   const { who, face } = tasks.directory;
   const facts = el('dl', 'task-facts');
-  for (const [label, id, value, tag] of factRows(task, who)) {
-    const dd = el('dd', label === 'Due' && tag ? 'is-overdue' : '');
-    const text = el('span', '', value);
-    if (id) text.dataset.taskPerson = id;
-    if (label === 'Due' || label === 'Finished') dd.append(text);
-    else {
-      const person = el('span', 'task-fact-person');
-      person.append(face(id, task.available_to_agents), text);
-      dd.append(person);
-    }
-    if (tag) dd.append(el('span', 'task-fact-tag', tag));
+  function add(label, node) {
+    const dd = el('dd');
+    dd.append(node);
     facts.append(el('dt', '', label), dd);
-    if (claimed && label === 'Owner') {
-      dd.append(el('span', 'task-claim-note', 'just picked this up', { role: 'status' }));
-      celebrate(dd);
+    return dd;
+  }
+  function person(id, fallback = '') {
+    const row = el('span', 'task-fact-person');
+    const text = el('span', '', id ? capital(who(id)) : fallback);
+    if (id) text.dataset.taskPerson = id;
+    row.append(face(id, task.available_to_agents), text);
+    return row;
+  }
+  if (task.accepted_by) {
+    const owner = add('Owner', person(task.accepted_by));
+    if (claimed) {
+      owner.append(el('span', 'task-claim-note', 'just picked this up', { role: 'status' }));
+      celebrate(owner);
     }
+  } else if (task.available_to_agents) add('Assigned to', person(null, 'Any agent can claim it'));
+  else {
+    const assigned = add('Assigned to', person(task.requested_to, 'No one'));
+    if (task.requested_to) assigned.append(el('span', 'task-fact-tag', 'Not accepted yet'));
+  }
+  add('Requested by', person(task.requester_id));
+  if (task.due_at) {
+    const due = add('Due', el('span', '', dueLabel(task, { full: true })));
+    if (isOverdue(task)) {
+      due.className = 'is-overdue';
+      due.append(el('span', 'task-fact-tag', 'Overdue'));
+    }
+  }
+  if (task.status === 'done' && task.completed_at) {
+    const when = new Date(task.completed_at).toLocaleString(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
+    add('Finished', el('span', '', when));
   }
   return facts;
 }
@@ -188,20 +180,22 @@ function detailHeading(tasks, task, claimed) {
   if (task) {
     if (permits(task, 'edit'))
       tools.append(
-        iconButton('Edit task', (event) => dialogs.openEditor(task, {}, event.currentTarget), {
-          symbol: 'edit',
-        }),
+        iconButton(
+          'Edit task',
+          (event) => dialogs.openEditor(task, {}, event.currentTarget),
+          'edit',
+        ),
       );
     if (permits(task, 'archive'))
       tools.append(
         iconButton(
           ACTIONS.archive.label(task),
           (event) => dialogs.openAction('archive', event.currentTarget, { selected: task }),
-          { symbol: task.archived ? 'restore' : 'archive' },
+          task.archived ? 'restore' : 'archive',
         ),
       );
   }
-  tools.append(iconButton('Close task', () => onNavigate(null), { symbol: 'close' }));
+  tools.append(iconButton('Close task', () => onNavigate(null), 'close'));
   return head;
 }
 

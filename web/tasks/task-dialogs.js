@@ -1,9 +1,9 @@
 // @ts-check
 // One open dialog and at most one write at a time. A changed store means the
 // signed-in identity changed while a response was in flight.
-import { el } from '../shared/dom.js';
+import { $, $$, el } from '../shared/dom.js';
 import { taskStatus } from './task-cards.js';
-import { button, iconButton } from './task-controls.js';
+import { button } from './task-controls.js';
 import { ACTIONS, permits } from './task-actions.js';
 import { taskFields } from './task-editor.js';
 import { editorRoster } from './task-roster.js';
@@ -36,16 +36,13 @@ function restoreControls(node, uncertain) {
       control.tagName !== 'BUTTON' && (uncertain || control.dataset.locked === 'true');
   }
 }
-/** @typedef {ReturnType<TaskDialogs['footer']>} Dialog */
-/** @param {HTMLElement} form @param {string} label @param {{input:HTMLElement,id:string}} field */
-function field(form, label, { input, id }) {
-  const group = el('div', 'task-field'),
-    title = el('label', '', label);
+/** @typedef {ReturnType<TaskDialogs['dialogShell']>} Dialog */
+/** @param {Dialog} parts @param {string} label @param {{input:HTMLElement,id:string}} field */
+function field({ error }, label, { input, id }) {
+  const group = el('div', 'task-field');
   input.id = id;
-  title.htmlFor = id;
-  group.append(title, input);
-  form.append(group);
-  return group;
+  group.append(el('label', '', label, { for: id }), input);
+  error.before(group);
 }
 /** @param {Dialog} parts @param {string} message */
 function explain({ error }, message) {
@@ -96,49 +93,25 @@ export class TaskDialogs {
     this.opener = null;
   }
   /** @param {string} heading @param {EventTarget | null} source */
-  dialogShell(heading, source) {
+  dialogShell(heading, source, label = heading) {
     this.dismiss();
     this.opener = source instanceof HTMLElement ? source : null;
-    const node = el('dialog', 'task-dialog', undefined, { 'aria-labelledby': 'task-dialog-title' }),
-      head = el('header', 'task-dialog-heading'),
-      form = el('form', 'task-form');
-    head.append(
-      el('h2', '', heading, { id: 'task-dialog-title' }),
-      iconButton('Close task dialog', () => this.dismiss(), { symbol: 'close' }),
-    );
-    node.append(head, form);
+    const copy = document.importNode($('template#task-dialog').content, true);
+    const node = $('dialog', copy);
+    const form = $('form', node);
+    const error = $('.task-form-error', form);
+    const submit = $('button[data-task-submit]', form);
+    $('#task-dialog-title', node).textContent = heading;
+    submit.textContent = label;
     this.dialog = node;
+    for (const button of $$('[data-dismiss]', node))
+      button.addEventListener('click', () => this.dismiss());
     node.addEventListener('cancel', (event) => {
       event.preventDefault();
       this.dismiss();
     });
     document.body.append(node);
-    return { node, form };
-  }
-  /** @param {{ node: HTMLDialogElement, form: HTMLFormElement }} shell @param {string} label
-   */
-  footer(shell, label) {
-    const error = el('p', 'task-form-error', undefined, { role: 'alert' }),
-      foot = el('footer', 'task-dialog-footer'),
-      actions = el('div', 'task-dialog-actions');
-    const submit = el('button', 'task-button task-primary', label);
-    submit.type = 'submit';
-    submit.dataset.taskSubmit = 'true';
-    error.hidden = true;
-    actions.append(
-      button('Cancel', () => this.dismiss(), 'task-button'),
-      submit,
-    );
-    if (shell.form.querySelector('input:not([readonly]), textarea:not([readonly])')) {
-      const verb = label.split(' ')[0].toLowerCase();
-      const shortcut = el('span', 'task-submit-hint');
-      shortcut.append(el('kbd', '', submitKeys()), document.createTextNode(` to ${verb}`));
-      foot.append(shortcut);
-      submit.setAttribute('aria-keyshortcuts', submitKeyNames());
-    }
-    foot.append(actions);
-    shell.form.append(error, foot);
-    return { ...shell, error, submit };
+    return { node, form, error, submit };
   }
   /** @param {Dialog} parts @param {any} reason @param {{uncertain:boolean, review?:()=>Promise<void>}} options */
   async recover(parts, reason, { uncertain, review }) {
@@ -162,6 +135,13 @@ export class TaskDialogs {
   /** @param {Dialog} parts @param {HTMLElement} focus
    * @param {{store: Store, build?:()=>void | (()=>Promise<any>), review?:()=>Promise<void>}} options */
   show(parts, focus, { store, build, review }) {
+    if (parts.form.querySelector('input:not([readonly]), textarea:not([readonly])')) {
+      const verb = parts.submit.textContent.split(' ')[0].toLowerCase();
+      const shortcut = el('span', 'task-submit-hint');
+      shortcut.append(el('kbd', '', submitKeys()), ` to ${verb}`);
+      $('footer', parts.form).prepend(shortcut);
+      parts.submit.setAttribute('aria-keyshortcuts', submitKeyNames());
+    }
     parts.form.addEventListener('submit', (event) => {
       event.preventDefault();
       if (this.busy || store !== this.options.getStore() || parts.node !== this.dialog) return;
@@ -249,8 +229,12 @@ export class TaskDialogs {
     const store = this.writableStore(source);
     if (!store) return;
     const { draft, draftScope, context } = store.editorDraft(task, initialContext);
-    const shell = this.dialogShell(task ? 'Edit task' : 'New task', source),
-      { node, form } = shell;
+    const parts = this.dialogShell(
+      task ? 'Edit task' : 'New task',
+      source,
+      task ? 'Save changes' : 'Create task',
+    );
+    const { node, form } = parts;
     node.classList.add('task-editor');
 
     const { api, directory } = this.options;
@@ -268,7 +252,6 @@ export class TaskDialogs {
       pending: () => Boolean(store.pending()),
     });
     const saveDraft = this.watchDraft(form, store, { task, context, fields });
-    const parts = this.footer(shell, task ? 'Save changes' : 'Create task');
     const reviewLatest = task
       ? () =>
           this.reviewEdit(parts, task.id, (latest) => {
@@ -326,8 +309,8 @@ export class TaskDialogs {
     const match = /^\/tasks\/(tsk_[\w-]+)\/(accept|release|unblock|complete|reopen|archive)$/.exec(
       attempt.path,
     );
-    const shell = this.dialogShell('Finish your last change', source);
-    shell.form.append(
+    const parts = this.dialogShell('Finish your last change', source, 'Retry save');
+    parts.error.before(
       el(
         'p',
         '',
@@ -339,10 +322,9 @@ export class TaskDialogs {
       saved.value = attempt.data.result || attempt.data.reason;
       saved.readOnly = true;
       saved.rows = 4;
-      field(shell.form, 'Your saved text', { input: saved, id: 'task-retry-text' });
+      field(parts, 'Your saved text', { input: saved, id: 'task-retry-text' });
     }
-    const parts = this.footer(shell, 'Retry save'),
-      action = /** @type {ActionName | undefined} */ (match?.[2]);
+    const action = /** @type {ActionName | undefined} */ (match?.[2]);
     const reviewLatest =
       match && action
         ? () =>
@@ -364,8 +346,8 @@ export class TaskDialogs {
     const { label, title = label, text: ask, note } = ACTIONS[action];
     const archived = typeof values.archived === 'boolean' ? values.archived : !task.archived,
       heading = title(task, archived);
-    const shell = this.dialogShell(heading, source);
-    shell.form.append(el('p', 'task-action-title', task.title));
+    const parts = this.dialogShell(heading, source);
+    parts.error.before(el('p', 'task-action-title', task.title));
     const text = el('textarea');
     if (ask) {
       text.required = true;
@@ -373,9 +355,8 @@ export class TaskDialogs {
       text.maxLength = ask.max;
       text.value = values.result || values.reason || '';
       text.placeholder = ask.placeholder;
-      field(shell.form, ask.label, { input: text, id: 'task-action-text' });
-    } else shell.form.append(el('p', '', note));
-    const parts = this.footer(shell, heading);
+      field(parts, ask.label, { input: text, id: 'task-action-text' });
+    } else parts.error.before(el('p', '', note));
     const reviewLatest = () =>
       this.reviewAction(parts, { taskId: task.id, action, archived }, (latest) => {
         task = latest;

@@ -16,7 +16,7 @@
   <link rel="stylesheet" href="/assets/tasks.a1b3221bdb74.css" data-source="/tasks.css">
   <link rel="stylesheet" href="/assets/inbox.6e74f302810f.css" data-source="/inbox.css">
   <link rel="stylesheet" href="/assets/owner-questions.7667eb7269ca.css" data-source="/owner-questions.css">
-  <script type="module" src="/assets/conversations.4b9858a6f520.js" data-source="/conversations.js"></script>
+  <script type="module" src="/assets/conversations.eca7e74d29be.js" data-source="/conversations.js"></script>
   <link rel="stylesheet" href="/assets/inbox-badge.4cbf9522acc8.css" data-source="/inbox-badge.css">
   <link rel="manifest" href="/manifest.webmanifest">
 </head>
@@ -70,7 +70,22 @@
           <div class="sidebar-account"><span id="account-avatar" class="avatar small" aria-hidden="true"></span><div class="account-copy"><strong id="account-name"></strong></div><button id="logout" class="account-logout" type="button" aria-label="Sign out" title="Sign out" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4.5h3.5a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H14M10 16.5 14.5 12 10 7.5M14.5 12H4.5"/></svg></button></div>
         </footer>
       </aside>
-      <section id="tasks-panel" class="tasks-panel" aria-label="Tasks workspace" hidden></section>
+      <section id="tasks-panel" class="tasks-panel" aria-label="Tasks workspace" hidden>
+        <header class="tasks-heading">
+          <button type="button" id="tasks-open-nav" class="icon-button mobile-nav" aria-label="Open conversations" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span class="sr-only">Open conversations</span></button>
+          <h1 tabindex="-1">Tasks</h1>
+          <div class="tasks-tabs" role="group" aria-label="Task filters">
+            <button type="button" class="tasks-tab" data-filter="open"><span>Open</span></button>
+            <button type="button" class="tasks-tab" data-filter="done"><span>Done</span></button>
+          </div>
+          <button type="button" class="task-button task-primary tasks-new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>New task</span></button>
+        </header>
+        <div class="tasks-layout">
+          <div class="tasks-list" aria-label="Tasks"></div>
+          <aside class="task-detail" aria-label="Task details" hidden></aside>
+        </div>
+        <p class="tasks-status" role="status" aria-live="polite"></p>
+      </section>
       <section id="inbox-panel" class="inbox-panel" aria-label="Inbox" hidden>
         <header class="inbox-heading"><button id="inbox-open-nav" class="icon-button mobile-nav" type="button" aria-label="Open conversations" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
         <h1 id="inbox-title" tabindex="-1">Inbox</h1>
@@ -146,5 +161,39 @@
       </footer>
     </form>
   </dialog>
+  <template id="task-dialog">
+    <dialog class="task-dialog" aria-labelledby="task-dialog-title">
+      <header class="task-dialog-heading">
+        <h2 id="task-dialog-title"></h2>
+        <button type="button" class="task-icon-button" aria-label="Close task dialog" data-dismiss><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg><span class="sr-only">Close task dialog</span></button>
+      </header>
+      <form class="task-form">
+        <p class="task-form-error" role="alert" hidden></p>
+        <footer class="task-dialog-footer">
+          <div class="task-dialog-actions">
+            <button type="button" class="task-button" data-dismiss><span>Cancel</span></button>
+            <button type="submit" class="task-button task-primary" data-task-submit="true"></button>
+          </div>
+        </footer>
+      </form>
+    </dialog>
+  </template>
+  <template id="task-editor-fields">
+    <div class="task-compose">
+      <label class="sr-only" for="task-title-input">Task</label>
+      <input id="task-title-input" class="task-title-field" required maxlength="160" placeholder="Task title" autocomplete="off">
+      <label class="sr-only" for="task-description-input">Details</label>
+      <textarea id="task-description-input" class="task-details-field" rows="3" maxlength="12000" placeholder="Add details or the outcome you have in mind (optional)"></textarea>
+    </div>
+    <div class="task-assign">
+      <label class="task-assign-label" for="task-owner-input">Assign to</label>
+      <span class="task-assignee">
+        <select id="task-owner-input" aria-describedby="task-assignment-hint"><option value="">Loading…</option></select>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+      </span>
+      <small class="task-assignment-hint" id="task-assignment-hint">Checking who can take this task…</small>
+      <a class="text-button" href="/agents.html#connect-agent" hidden>Connect an agent</a>
+    </div>
+  </template>
 </body>
 </html>

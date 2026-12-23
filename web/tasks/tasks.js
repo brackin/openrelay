@@ -1,13 +1,13 @@
 // @ts-check
 // Tasks coordinates navigation, the list, and reads for the signed-in identity.
-import { el } from '../shared/dom.js';
+import { $, $$, el } from '../shared/dom.js';
 import { taskIcon as icon } from './task-cards.js';
 import { rowOwner, taskRow } from './task-row.js';
 import { taskDirectory } from './task-roster.js';
 import { createTasksStore } from './tasks-store.js';
 import { appendPage } from '../chat/paged-feed.js';
 import { unauthorized } from '../shared/api-client.js';
-import { button, iconButton } from './task-controls.js';
+import { button } from './task-controls.js';
 import { TaskDialogs } from './task-dialogs.js';
 import { renderTaskDetail } from './task-detail.js';
 /** @import {Task} from './task-actions.js' */
@@ -67,43 +67,6 @@ function groups(filter, items, me) {
   ];
 }
 
-function buildPanel({ panel, onOpenNavigation }, choose, onCreate) {
-  const menu = iconButton('Open conversations', onOpenNavigation, {
-    className: 'icon-button mobile-nav',
-    symbol: 'menu',
-  });
-  menu.id = 'tasks-open-nav';
-  menu.setAttribute('aria-controls', 'sidebar');
-  menu.setAttribute('aria-expanded', 'false');
-  const title = el('h1', '', 'Tasks'),
-    header = el('header', 'tasks-heading');
-  title.tabIndex = -1;
-  const tabs = /** @type {Filter[]} */ (['open', 'done']).map((id) => {
-    const tab = button(FILTERS[id].label, () => choose(id), 'tasks-tab');
-    tab.dataset.filter = id;
-    return tab;
-  });
-  const group = el('div', 'tasks-tabs', undefined, { role: 'group', 'aria-label': 'Task filters' });
-  group.append(...tabs);
-  header.append(
-    menu,
-    title,
-    group,
-    button('New task', onCreate, {
-      className: 'task-button task-primary tasks-new',
-      symbol: 'plus',
-    }),
-  );
-  const layout = el('div', 'tasks-layout'),
-    list = el('div', 'tasks-list', undefined, { 'aria-label': 'Tasks' }),
-    detail = el('aside', 'task-detail', undefined, { 'aria-label': 'Task details' });
-  detail.hidden = true;
-  layout.append(list, detail);
-  const status = el('p', 'tasks-status', undefined, { role: 'status', 'aria-live': 'polite' });
-  panel.replaceChildren(header, layout, status);
-  return { list, detail, status, tabs };
-}
-
 export class Tasks {
   /** @type {Filter} */ filter = 'open';
   /** @type {Store | null} */ store = null;
@@ -144,11 +107,22 @@ export class Tasks {
       },
     });
 
-    this.view = buildPanel(
-      options,
-      (id) => this.choose(id),
-      (event) => this.openCreate({}, event.currentTarget),
+    const { panel, onOpenNavigation } = options;
+    this.view = {
+      list: $('.tasks-list', panel),
+      detail: $('.task-detail', panel),
+      status: $('.tasks-status', panel),
+      tabs: $$('button.tasks-tab', panel),
+    };
+    $('#tasks-open-nav', panel).addEventListener('click', onOpenNavigation);
+    $('.tasks-new', panel).addEventListener('click', (event) =>
+      this.openCreate({}, event.currentTarget),
     );
+    for (const tab of this.view.tabs) {
+      const filter = tab.dataset.filter;
+      if (filter === 'open' || filter === 'done')
+        tab.addEventListener('click', () => this.choose(filter));
+    }
   }
 
   // Rows and cursors belong to one filter and identity, even if its next read fails.
