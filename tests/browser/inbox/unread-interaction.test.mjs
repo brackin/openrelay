@@ -110,17 +110,16 @@ browserTest(
     assert.equal((await unread(f))[0].first_unread_message_id, first.id);
     await page.locator('#open-nav').click();
     await page.locator('#missed-messages').click();
-    const geometry = await page.evaluate((id) => {
+    const target = page.locator(`#messages .message[data-message="${first.id}"]:focus`);
+    const geometry = await target.evaluate((row) => {
       const pane = document.querySelector('#message-scroll').getBoundingClientRect();
-      const message = document
-        .querySelector(`#messages .message[data-message="${id}"]`)
-        .getBoundingClientRect();
+      const message = row.getBoundingClientRect();
       return {
         offset: message.top - pane.top,
         bodyScroll: scrollY,
         navOpen: document.querySelector('#workspace').classList.contains('nav-open'),
       };
-    }, first.id);
+    });
     assert.equal(geometry.navOpen, false);
     assert.equal(geometry.bodyScroll, 0);
     assert.ok(

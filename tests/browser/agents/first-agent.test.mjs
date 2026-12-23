@@ -300,7 +300,7 @@ test('owner resumes the same invitation and sees a verified first reply only aft
   );
   await page.locator('#messages').getByText('Hello from Echo', { exact: true }).first().waitFor();
   await page.goto(base + '/');
-  await waitForAppIdle(page);
+  await page.locator(`#dm-person option[value="${items[0].id}"]`).waitFor({ state: 'attached' });
   assert.equal(await page.isVisible('#first-agent'), false);
   await page.click('#new-dm');
   assert.equal(await page.isVisible('#new-dm-form'), true);
