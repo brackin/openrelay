@@ -7,7 +7,7 @@ import { AgentInstructions } from './agent-instructions.js';
 import { AgentTest } from './agent-test.js';
 import { ago } from '../shared/time.js';
 import { $ } from '../shared/dom.js';
-import { byName, state, api, isOwner, dateText, agentStatus } from './settings-session.js';
+import { state, api, isOwner, dateText, agentStatus } from './settings-session.js';
 /** @typedef {import('./settings-session.js').Agent} Agent */
 /** A semantic version as /status reports it. @param {unknown} version @returns {version is string} */
 const isRelease = (version) =>
@@ -209,9 +209,9 @@ export class AgentDetails {
         await api(`/principals/${encodeURIComponent(principal.id)}`, { method: 'PATCH', data });
         if (state.refreshRequest || !current()) void this.actions.refresh();
         if (!current()) return;
-        state.agents = state.agents
-          .map((agent) => (agent.id === principal.id ? { ...agent, ...data } : agent))
-          .sort(byName);
+        state.agents = state.agents.map((agent) =>
+          agent.id === principal.id ? { ...agent, ...data } : agent,
+        );
         this.actions.renderAgents();
         $('#agent-profile-result').textContent = 'Changes saved.';
       });

@@ -151,11 +151,6 @@ export async function body(request: Request): Promise<Record<string, unknown>> {
   if (!record(value)) fail(400, 'invalid_json', 'A JSON object is required.');
   return value;
 }
-export function str(value: unknown, field: string, max = 120): string {
-  if (typeof value !== 'string' || !value.trim() || value.length > max)
-    fail(400, 'invalid_field', `${field} must be a nonempty string of at most ${max} characters.`);
-  return value.trim();
-}
 /** A new access key, or a browser session issued from the access key `parent`. */
 type NewToken = { principal: string; label: string } & (
   | { kind: 'access'; parent: null }

@@ -8,6 +8,7 @@ import { invitationHandoff, setupInstructions } from './agent-handoff.js';
 import { $ } from '../shared/dom.js';
 import {
   activity,
+  agentsByName,
   setError,
   state,
   api,
@@ -311,7 +312,7 @@ export class AgentConnection {
     const select = $('select#setup-agent');
     select.replaceChildren(
       new Option('Choose an agent', ''),
-      ...state.agents.map((agent) => new Option(agent.name, agent.id)),
+      ...agentsByName().map((agent) => new Option(agent.name, agent.id)),
     );
     // An explicit selection or invitation always wins over agents joining in another tab.
     const baseline = this.connectionBaseline;

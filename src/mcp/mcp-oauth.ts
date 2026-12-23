@@ -2,7 +2,7 @@
 // consent, with their gate and documentation. OAuth parameters are checked in run(), in RFC 6749's
 // order between lookups, and every refusal takes its form. The flows are in mcp-oauth-consent.ts
 // and mcp-oauth-tokens.ts.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import { newAgentAvatarField } from '../agents/avatar';
 import { ApiError, checkOrigin, readBody, secureOrLocal } from '../security';
 import { json } from '../http';

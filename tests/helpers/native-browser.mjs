@@ -75,16 +75,18 @@ export async function waitForAppIdle(page) {
   }
 }
 
-// Pause one outgoing request until the test has exercised the intermediate UI state.
-export async function holdRequest(page, matcher) {
+// Hold one request before it reaches the server, or capture its response before a newer write.
+export async function holdRequest(page, matcher, { afterFetch = false } = {}) {
   const { promise: held, resolve: release } = Promise.withResolvers();
   const { promise: requested, resolve: arrived } = Promise.withResolvers();
   await page.route(
     matcher,
     async (route) => {
+      const response = afterFetch && (await route.fetch());
       arrived();
       await held;
-      await route.continue();
+      if (response) await route.fulfill({ response });
+      else await route.continue();
     },
     { times: 1 },
   );

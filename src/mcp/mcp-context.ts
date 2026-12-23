@@ -1,5 +1,5 @@
 // MCP context tools: start (context plus the first inbox page) and get_context.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import { readableSharedChannels, TEAM_THREAD_ID } from '../conversations/channels';
 import { compactContext } from '../../scripts/message-output.mjs';
 import {

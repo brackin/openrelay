@@ -1,5 +1,5 @@
 // Shared channels, the Team page and topic lists: topic roots with reply, unread and follow status.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import type { Env, Principal } from '../types';
 import { conversationAccess, threadMembers } from './conversation-access';
 import { fail } from '../security';

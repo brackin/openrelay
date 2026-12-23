@@ -1,5 +1,5 @@
 // Receiver leases and direct delivery hints for agents running one receiver at a time (operations.ts checks the lease fence).
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import type { Env, Message, Principal } from '../types';
 import { body, fail, loopback, secret } from '../security';
 import { many, num, one, run, shape, text as column } from '../db';

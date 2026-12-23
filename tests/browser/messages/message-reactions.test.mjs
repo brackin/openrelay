@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { proofDirectory } from '../../helpers/browser.mjs';
-import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { captureProof } from '../../helpers/browser.mjs';
+import {
+  nativeBrowserFixture,
+  holdRequest,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 
 async function captureReactions(page, layout) {
-  const directory = proofDirectory('message-reactions');
-  await mkdir(directory, { recursive: true });
-  await page.screenshot({ path: join(directory, layout + '.png'), animations: 'disabled' });
+  await captureProof(page, 'message-reactions/' + layout + '.png', { animations: 'disabled' });
 }
 
 async function fixture(t) {
@@ -335,17 +335,10 @@ test(
     await page.evaluate((id) => {
       window.savedBody = document.querySelector(`.message[data-message="${id}"] .message-text`);
     }, message.id);
-    const { promise: held, resolve: release } = Promise.withResolvers();
-    const { promise: captured, resolve: intercepted } = Promise.withResolvers();
-    await page.route(
+    const { requested: captured, release } = await holdRequest(
+      page,
       '**/api/v1/threads/' + team.id + '/reactions?*',
-      async (route) => {
-        const response = await route.fetch();
-        intercepted();
-        await held;
-        await route.fulfill({ response });
-      },
-      { times: 1 },
+      { afterFetch: true },
     );
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await captured;

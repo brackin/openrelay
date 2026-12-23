@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { proofDirectory } from '../../helpers/browser.mjs';
+import { captureProof } from '../../helpers/browser.mjs';
 import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 async function summary(f) {
@@ -164,9 +162,8 @@ browserTest(
     await page.evaluate(
       () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
     );
-    const proof = proofDirectory('live-unread');
-    await mkdir(proof, { recursive: true });
-    await page.screenshot({ path: join(proof, 'mobile-unread-replies.png') });
+
+    await captureProof(page, 'live-unread/mobile-unread-replies.png');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   },
 );

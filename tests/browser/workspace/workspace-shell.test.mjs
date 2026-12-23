@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { captureProof } from '../../helpers/browser.mjs';
 import {
   browserTest,
   nativeBrowserFixture as fixture,
@@ -114,9 +113,8 @@ test(
     await page.locator('.sidebar-lists').evaluate((element) => {
       element.scrollTop = 0;
     });
-    const proof = resolve('test-results/browser/workspace-shell');
-    await mkdir(proof, { recursive: true });
-    await page.screenshot({ path: resolve(proof, 'desktop.png') });
+
+    await captureProof(page, 'workspace-shell/desktop.png');
   },
 );
 
@@ -128,8 +126,7 @@ test(
       { page } = f,
       root = await discussion(f);
     await f.start();
-    const proof = resolve('test-results/browser/workspace-shell');
-    await mkdir(proof, { recursive: true });
+
     for (const viewport of [
       { width: 900, height: 650 },
       { width: 390, height: 720 },
@@ -157,8 +154,7 @@ test(
         for (const link of await page.locator('.sidebar-footer nav a').all())
           assert.ok((await link.boundingBox()).height >= 44);
       await assertFits(page, viewport);
-      if (viewport.width === 320)
-        await page.screenshot({ path: resolve(proof, 'mobile-navigation.png') });
+      if (viewport.width === 320) await captureProof(page, 'workspace-shell/mobile-navigation.png');
       await page.locator('#close-nav').click();
       assert.equal(await page.locator('#conversation').isVisible(), true);
       await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
@@ -167,8 +163,7 @@ test(
       const composer = await page.locator('#topic-composer').boundingBox();
       assert.ok(composer.y >= 0 && composer.y + composer.height <= viewport.height + 1);
       await assertFits(page, viewport);
-      if (viewport.width === 320)
-        await page.screenshot({ path: resolve(proof, 'mobile-thread.png') });
+      if (viewport.width === 320) await captureProof(page, 'workspace-shell/mobile-thread.png');
       await page.locator('#close-topic').click();
       await waitForAppIdle(page);
     }

@@ -1,5 +1,5 @@
 // Owners manage wake connections. Agents can only read their own status.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import type { Env } from '../types';
 import { body as jsonBody, fail, secureOrLocal } from '../security';
 import { agentOnly } from './receiver';

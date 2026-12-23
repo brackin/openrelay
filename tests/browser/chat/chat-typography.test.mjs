@@ -1,9 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import { browserTest, nativeBrowserFixture as fixture } from '../../helpers/native-browser.mjs';
-import { proofDirectory } from '../../helpers/browser.mjs';
+import { captureProof } from '../../helpers/browser.mjs';
 
 const dates = {
   old: {
@@ -124,9 +122,7 @@ browserTest(
         'the new date appears directly before its first reply',
       );
       if (name === 'Team') {
-        const proof = proofDirectory('chat-typography');
-        await mkdir(proof, { recursive: true });
-        await page.screenshot({ path: join(proof, 'history.png') });
+        await captureProof(page, 'chat-typography/history.png');
       }
       await page.locator('#close-topic').click();
     }

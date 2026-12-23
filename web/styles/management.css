@@ -1,4 +1,7 @@
 /* The sign-in page (/manage.html): owner setup, sign-in and invitations. */
+.fine {
+  margin: 0;
+}
 .fine,
 .field-hint {
   color: var(--muted);

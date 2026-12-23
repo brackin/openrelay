@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fixtureApi } from './http.mjs';
-import { worker, workerSource } from './worker.mjs';
+import { worker } from './worker.mjs';
 import { migrate, openDatabase } from '../../server/sqlite.mjs';
 import { cliEnv, runCli } from './cli.mjs';
 
@@ -54,7 +54,6 @@ export async function cliApi(
   }
 
   const requestLog = join(directory, 'requests.jsonl');
-  await writeFile(join(directory, 'worker.mjs'), workerSource);
   await writeFile(requestLog, '');
   const entries = {
     source: 'cli/openrelay.mjs',

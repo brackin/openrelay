@@ -1,5 +1,5 @@
 // Map Zod issues to OpenRelay's public error codes. Schema authors declare the rules here.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import { fail } from './security';
 
 export type Refusal = { status?: number | undefined; code: string; message: string };
@@ -22,15 +22,10 @@ export function strict<S extends z.ZodRawShape>(shape: S, unknown: (key: string)
 }
 /** Report a refinement's own refusal, for rules that depend on several values. Returns undefined so a
  * refinement can `return issue(...)` in place of a parsed value. */
-export function issue(
-  ctx: z.core.$RefinementCtx,
-  { status, code, message }: Refusal,
-  path: PropertyKey[] = [],
-): undefined {
+export function issue(ctx: z.core.$RefinementCtx, { status, code, message }: Refusal): undefined {
   ctx.addIssue({
     code: 'custom',
     message,
-    path,
     params: { code, ...(status === undefined ? {} : { status }) },
   });
   return undefined;

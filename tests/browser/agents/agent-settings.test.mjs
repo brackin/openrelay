@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  nativeBrowserFixture,
+  holdRequest,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 
 async function settings(t) {
   const f = await nativeBrowserFixture(t);
@@ -191,27 +195,16 @@ test(
     await page.click('#agent-edit summary');
     await page.fill('#agent-profile-name', 'Muse personal');
     await waitForAppIdle(page);
-    const snapshot = Promise.withResolvers(),
-      release = Promise.withResolvers();
-    await page.route(
-      '**/api/v1/agents/receiving',
-      async (route) => {
-        const response = await route.fetch();
-        snapshot.resolve();
-        await release.promise;
-        await route.fulfill({ response });
-      },
-      { times: 1 },
-    );
+    const snapshot = await holdRequest(page, '**/api/v1/agents/receiving', { afterFetch: true });
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     try {
-      await snapshot.promise;
+      await snapshot.requested;
       await page.click('#agent-profile-save');
       await page.waitForFunction(
         () => document.querySelector('#agent-detail-title').textContent === 'Muse personal',
       );
     } finally {
-      release.resolve();
+      snapshot.release();
     }
     await waitForAppIdle(page);
     assert.equal(await page.innerText('#agent-detail-title'), 'Muse personal');

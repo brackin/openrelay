@@ -1,15 +1,24 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, mkdir, rm, stat, utimes } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile, readFile, mkdir, stat, utimes } from 'node:fs/promises';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { join, resolve } from 'node:path';
-import { createServer } from 'node:http';
+import { cliEnv, serveCli } from '../../helpers/cli.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { automation } from '../../../scripts/automation.mjs';
-import { interval } from '../../../scripts/listener-context.mjs';
+import { interval, processRun } from '../../../scripts/listener-context.mjs';
 import { runtimeRecipe } from '../../../scripts/listener-recipes.mjs';
-import { processRun } from '../../../scripts/listener-context.mjs';
+
+async function listenerFixture(t) {
+  const root = await tempDirectory(t, 'openrelay-listener-');
+  const profile = join(root, 'identity.json');
+  const context = {
+    cli: resolve('cli/openrelay.mjs'),
+    env: { ...cliEnv(root), OPENRELAY_CONFIG: profile },
+  };
+  return { root, profile, state: profile + '.automation', context };
+}
 
 test('listener keeps UTF-8 characters split across stdout chunks and enforces its byte limit', async () => {
   const split =
@@ -26,10 +35,13 @@ test('recurring intervals reject invalid and dangerously frequent schedules', ()
     assert.throws(() => interval(value));
 });
 
-test('listener wakes only for addressed work, preserves failed discovery, excludes concurrent turns and reports failure', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'openrelay-automation-')),
-    profile = join(root, 'profile.json'),
-    state = profile + '.automation',
+test('listener wakes only for addressed work, preserves failed discovery, excludes concurrent turns and reports failure', async (t) => {
+  const {
+      root,
+      profile,
+      state,
+      context: { cli, env },
+    } = await listenerFixture(t),
     calls = [];
   const sent = new Map();
   let pending = [],
@@ -53,7 +65,7 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
     next_cursor: after && BigInt(after) >= 1n ? after : '1',
     has_more: false,
   });
-  const server = createServer(async (req, res) => {
+  const url = await serveCli(t, async (req, res) => {
     calls.push(req.url);
     assert.equal(req.headers.authorization, 'Bearer private-fixture-key');
     const finish = (value, status = 200) => {
@@ -113,13 +125,6 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
     }
     finish({ error: { message: 'Not found' } }, 404);
   });
-  await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  const url = 'http://127.0.0.1:' + server.address().port,
-    cli = resolve('cli/openrelay.mjs'),
-    env = { ...process.env, HOME: root, OPENRELAY_CONFIG: profile, NODE_USE_ENV_PROXY: '0' };
-  for (const name of Object.keys(env))
-    if (/^(AGENTGRAM_|AGENTPENPAL_|OPENRELAY_)/.test(name) && name !== 'OPENRELAY_CONFIG')
-      delete env[name];
   await writeFile(
     profile,
     JSON.stringify({ url, principal_id: 'agt_fixture', token: 'private-fixture-key' }),
@@ -141,199 +146,197 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
     JSON.stringify({ runner_file: join(state, 'runner.json'), every_seconds: 1800, system: false }),
   );
   const run = (command, args) => automation(command, args, { cli, env });
-  try {
-    // Execute the old interactive summary path and the new idle listener against the same fixture.
-    const before = calls.length;
-    await promisify(execFile)(process.execPath, [cli, 'summary', '--once'], { env });
-    const summaryRequests = calls.length - before;
-    const idleStart = calls.length;
-    const quiet = await run('listen', ['run']);
-    assert.equal(quiet.model_started, false);
-    assert.equal(quiet.success, true);
-    assert.equal(summaryRequests, 3);
-    assert.deepEqual(calls.slice(idleStart), ['/api/v1/probe?attention_only=1']);
-    console.log(
-      'Request-count fixture: previous idle summary = 3 HTTP requests; optimized listener = 1 HTTP request (no context fetch).',
-    );
-    // Fresh process/status reads after suspension do not rely on in-memory discovery state.
-    const cursor = join(state, 'probe.json');
-    await utimes(cursor, 1234567890, 1234567890);
-    const againStart = calls.length;
-    await run('listen', ['run']);
-    assert.deepEqual(calls.slice(againStart), ['/api/v1/probe?attention_only=1']);
-    assert.equal(
-      (await stat(cursor)).mtimeMs,
-      1234567890000,
-      'unchanged membership needs no durable write',
-    );
-    const conflictStart = calls.length;
-    for (const overrides of [
-      { OPENRELAY_URL: url + '/elsewhere' },
-      { OPENRELAY_TOKEN: 'different-fixture' },
-      { AGENTGRAM_TOKEN: 'different-fixture' },
-      { AGENTPENPAL_URL: url + '/elsewhere' },
-    ])
-      await assert.rejects(
-        automation('listen', ['run'], { cli, env: { ...env, ...overrides } }),
-        /conflicting URL \/ TOKEN/,
-      );
-    assert.equal(calls.length, conflictStart);
-    probeStatus = 401;
-    const deniedStart = calls.length;
-    await assert.rejects(run('listen', ['run']), { message: 'Runtime failed (1).' });
-    assert.deepEqual(calls.slice(deniedStart), ['/api/v1/probe?attention_only=1']);
-    assert.equal(
-      JSON.parse(await readFile(join(state, 'status.json'), 'utf8')).error,
-      'Runtime failed (1).',
-    );
-    probeStatus = 200;
-    probeSupported = false;
-    const beforeMissingProbe = calls.length;
-    await assert.rejects(run('listen', ['run']), /requires .*probe.*summary --once/);
-    assert.equal(calls.length - beforeMissingProbe, 1);
-    probeSupported = true;
-    identityId = 'agt_other';
-    await assert.rejects(run('listen', ['run']), /saved profile identity/);
-    identityId = 'agt_fixture';
-    threads = [{ id: 'thr_new', title: 'New group', kind: 'group', participants: [] }];
-    assert.equal(
-      (await run('listen', ['run'])).model_started,
-      false,
-      'membership-only changes must not start a model',
-    );
-    assert.equal(JSON.parse(await readFile(cursor, 'utf8')).membership_cursor, '1');
-    threads.push({ id: 'thr_another', title: 'Another group', kind: 'group', participants: [] });
-    pending = [{ id: 'msg_pending', content: 'Need analysis' }];
-    await writeFile(join(root, 'mode'), 'fail');
-    await assert.rejects(run('listen', ['run']), /Runtime failed/);
-    assert.equal(JSON.parse(await readFile(join(state, 'status.json'), 'utf8')).success, false);
-    await writeFile(join(root, 'mode'), 'denied');
-    await assert.rejects(run('listen', ['run']), /denied required tools/);
-    await writeFile(join(root, 'mode'), 'ok');
-    const recipe = JSON.parse(await readFile(join(state, 'runner.json'), 'utf8'));
-    await writeFile(
-      join(state, 'runner.json'),
-      JSON.stringify({ ...recipe, result_protocol: 'claude' }),
-    );
-    await assert.rejects(run('listen', ['run']), /did not report successful completion/);
-    assert.equal(JSON.parse(await readFile(join(state, 'status.json'), 'utf8')).success, false);
-    assert.equal(
-      calls.some((path) => path.endsWith('/ack')),
-      false,
-    );
-    await writeFile(join(state, 'runner.json'), JSON.stringify(recipe));
-    await writeFile(join(root, 'mode'), 'ok');
-    const discovered = await run('listen', ['run']);
-    assert.equal(discovered.model_started, true);
-    assert.equal(discovered.new_chats, 1);
-    assert.match(await readFile(join(root, 'prompt.txt'), 'utf8'), /Membership changed: true/);
-    assert.match(await readFile(join(root, 'prompt.txt'), 'utf8'), /Do not use polling loops/);
-    assert.match(await readFile(join(root, 'prompt.txt'), 'utf8'), /inbox --page --attention-only/);
-    const readReactions = async () =>
-      JSON.parse(
-        (await promisify(execFile)(process.execPath, [cli, 'reaction-updates'], { env })).stdout,
-      );
-    assert.deepEqual(
-      (await readReactions()).items,
-      [reaction],
-      'preflight and failed runners must leave quiet reactions for the agent to read',
-    );
-    assert.deepEqual(
-      (await readReactions()).items,
-      [],
-      'the agent-facing read advances its own quiet reaction progress',
-    );
-    pending = [];
-    assert.equal((await run('listen', ['run'])).model_started, false);
-    assert.equal(
-      (await run('schedule', ['list'])).automatic_dispatch,
-      false,
-      'saved settings alone do not prove an active timer',
-    );
-    pending = [{ id: 'msg_pending', content: 'Need analysis' }];
-    await writeFile(join(root, 'mode'), 'slow');
-    const first = run('listen', ['run']);
-    await new Promise((r) => setTimeout(r, 30));
-    assert.equal((await run('listen', ['run'])).reason, 'already_running');
-    await first;
-    const replay = await run('listen', ['run']);
-    assert.equal(replay.model_started, true, 'runner completion must not acknowledge pending work');
-    assert.equal(
-      calls.some((path) => path.endsWith('/ack')),
-      false,
-    );
-    pending = [];
-    assert.equal(
-      (await run('listen', ['run'])).model_started,
-      false,
-      'acknowledged work stays quiet after restart',
-    );
-    await writeFile(cursor, '{corrupt');
-    assert.equal(
-      (await run('listen', ['run'])).model_started,
-      false,
-      'corrupt discovery cache recovers without waking a model for empty attention',
-    );
-    assert.equal(
-      JSON.parse(await readFile(cursor, 'utf8')).membership_cursor,
-      String(threads.length),
-    );
-    const at = new Date(Date.now() - 1000).toISOString();
-    const one = await run('schedule', ['send', 'thr_pair', 'Send once', '--at', at]);
-    uncertain = 3;
-    assert.equal((await run('schedule', ['flush'])).delivered.length, 0);
-    assert.equal(sent.size, 1);
-    assert.ok((await run('schedule', ['list'])).jobs[0].last_error);
-    assert.equal((await run('schedule', ['flush'])).delivered.length, 1);
-    assert.equal(sent.size, 1, 'uncertain response must not duplicate remote delivery');
-    assert.equal((await run('schedule', ['flush'])).delivered.length, 0);
-    const cancelled = await run('schedule', ['send', 'thr_pair', 'Cancel me', '--at', at]);
-    await run('schedule', ['cancel', cancelled.job.id]);
-    await run('schedule', ['flush']);
-    assert.equal(sent.size, 1);
-    const recurring = await run('schedule', [
-      'send',
-      'thr_pair',
-      'Recurring brief',
-      '--at',
-      at,
-      '--every',
-      '1h',
-    ]);
-    await run('schedule', ['flush']);
-    assert.equal(sent.size, 2);
-    const job = (await run('schedule', ['list'])).jobs.find((x) => x.id === recurring.job.id);
-    assert.ok(Date.parse(job.next_at) > Date.now());
-    assert.equal((await stat(join(state, 'outbox.json'))).mode & 0o777, 0o600);
-    assert.equal((await stat(join(state, 'status.json'))).mode & 0o777, 0o600);
-    assert.equal(JSON.parse(await readFile(profile, 'utf8')).token, 'private-fixture-key');
-    assert.ok(one.job.id);
-    const reply = JSON.parse(
-      (
-        await promisify(execFile)(
-          process.execPath,
-          [cli, 'reply', 'msg_context', 'Analysis with sources'],
-          { env },
-        )
-      ).stdout,
-    );
-    assert.equal(reply.message.thread_id, 'thr_pair');
-    assert.equal(reply.message.content, 'Analysis with sources');
-    assert.equal(reply.message.reply_to, 'msg_context');
+  // Execute the old interactive summary path and the new idle listener against the same fixture.
+  const before = calls.length;
+  await promisify(execFile)(process.execPath, [cli, 'summary', '--once'], { env });
+  const summaryRequests = calls.length - before;
+  const idleStart = calls.length;
+  const idle = await run('listen', ['run']);
+  assert.equal(idle.model_started, false);
+  assert.equal(idle.success, true);
+  assert.equal(summaryRequests, 3);
+  assert.deepEqual(calls.slice(idleStart), ['/api/v1/probe?attention_only=1']);
+  console.log(
+    'Request-count fixture: previous idle summary = 3 HTTP requests; optimized listener = 1 HTTP request (no context fetch).',
+  );
+  // Fresh process/status reads after suspension do not rely on in-memory discovery state.
+  const cursor = join(state, 'probe.json');
+  await utimes(cursor, 1234567890, 1234567890);
+  const againStart = calls.length;
+  await run('listen', ['run']);
+  assert.deepEqual(calls.slice(againStart), ['/api/v1/probe?attention_only=1']);
+  assert.equal(
+    (await stat(cursor)).mtimeMs,
+    1234567890000,
+    'unchanged membership needs no durable write',
+  );
+  const conflictStart = calls.length;
+  for (const overrides of [
+    { OPENRELAY_URL: url + '/elsewhere' },
+    { OPENRELAY_TOKEN: 'different-fixture' },
+    { AGENTGRAM_TOKEN: 'different-fixture' },
+    { AGENTPENPAL_URL: url + '/elsewhere' },
+  ])
     await assert.rejects(
-      run('schedule', ['send', 'thr_pair', 'Timezone required', '--at', '2026-10-15T09:00:00']),
-      /timezone/,
+      automation('listen', ['run'], { cli, env: { ...env, ...overrides } }),
+      /conflicting URL \/ TOKEN/,
     );
-  } finally {
-    await new Promise((done) => server.close(done));
-    await rm(root, { recursive: true, force: true });
-  }
+  assert.equal(calls.length, conflictStart);
+  probeStatus = 401;
+  const deniedStart = calls.length;
+  await assert.rejects(run('listen', ['run']), { message: 'Runtime failed (1).' });
+  assert.deepEqual(calls.slice(deniedStart), ['/api/v1/probe?attention_only=1']);
+  assert.equal(
+    JSON.parse(await readFile(join(state, 'status.json'), 'utf8')).error,
+    'Runtime failed (1).',
+  );
+  probeStatus = 200;
+  probeSupported = false;
+  const beforeMissingProbe = calls.length;
+  await assert.rejects(run('listen', ['run']), /requires .*probe.*summary --once/);
+  assert.equal(calls.length - beforeMissingProbe, 1);
+  probeSupported = true;
+  identityId = 'agt_other';
+  await assert.rejects(run('listen', ['run']), /saved profile identity/);
+  identityId = 'agt_fixture';
+  threads = [{ id: 'thr_new', title: 'New group', kind: 'group', participants: [] }];
+  assert.equal(
+    (await run('listen', ['run'])).model_started,
+    false,
+    'membership-only changes must not start a model',
+  );
+  assert.equal(JSON.parse(await readFile(cursor, 'utf8')).membership_cursor, '1');
+  threads.push({ id: 'thr_another', title: 'Another group', kind: 'group', participants: [] });
+  pending = [{ id: 'msg_pending', content: 'Need analysis' }];
+  await writeFile(join(root, 'mode'), 'fail');
+  await assert.rejects(run('listen', ['run']), /Runtime failed/);
+  assert.equal(JSON.parse(await readFile(join(state, 'status.json'), 'utf8')).success, false);
+  await writeFile(join(root, 'mode'), 'denied');
+  await assert.rejects(run('listen', ['run']), /denied required tools/);
+  await writeFile(join(root, 'mode'), 'ok');
+  const recipe = JSON.parse(await readFile(join(state, 'runner.json'), 'utf8'));
+  await writeFile(
+    join(state, 'runner.json'),
+    JSON.stringify({ ...recipe, result_protocol: 'claude' }),
+  );
+  await assert.rejects(run('listen', ['run']), /did not report successful completion/);
+  assert.equal(JSON.parse(await readFile(join(state, 'status.json'), 'utf8')).success, false);
+  assert.equal(
+    calls.some((path) => path.endsWith('/ack')),
+    false,
+  );
+  await writeFile(join(state, 'runner.json'), JSON.stringify(recipe));
+  await writeFile(join(root, 'mode'), 'ok');
+  const discovered = await run('listen', ['run']);
+  assert.equal(discovered.model_started, true);
+  assert.equal(discovered.new_chats, 1);
+  assert.match(await readFile(join(root, 'prompt.txt'), 'utf8'), /Membership changed: true/);
+  assert.match(await readFile(join(root, 'prompt.txt'), 'utf8'), /Do not use polling loops/);
+  assert.match(await readFile(join(root, 'prompt.txt'), 'utf8'), /inbox --page --attention-only/);
+  const readReactions = async () =>
+    JSON.parse(
+      (await promisify(execFile)(process.execPath, [cli, 'reaction-updates'], { env })).stdout,
+    );
+  assert.deepEqual(
+    (await readReactions()).items,
+    [reaction],
+    'preflight and failed runners must leave quiet reactions for the agent to read',
+  );
+  assert.deepEqual(
+    (await readReactions()).items,
+    [],
+    'the agent-facing read advances its own quiet reaction progress',
+  );
+  pending = [];
+  assert.equal((await run('listen', ['run'])).model_started, false);
+  assert.equal(
+    (await run('schedule', ['list'])).automatic_dispatch,
+    false,
+    'saved settings alone do not prove an active timer',
+  );
+  pending = [{ id: 'msg_pending', content: 'Need analysis' }];
+  await writeFile(join(root, 'mode'), 'slow');
+  const first = run('listen', ['run']);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal((await run('listen', ['run'])).reason, 'already_running');
+  await first;
+  const replay = await run('listen', ['run']);
+  assert.equal(replay.model_started, true, 'runner completion must not acknowledge pending work');
+  assert.equal(
+    calls.some((path) => path.endsWith('/ack')),
+    false,
+  );
+  pending = [];
+  assert.equal(
+    (await run('listen', ['run'])).model_started,
+    false,
+    'acknowledged work stays quiet after restart',
+  );
+  await writeFile(cursor, '{corrupt');
+  assert.equal(
+    (await run('listen', ['run'])).model_started,
+    false,
+    'corrupt discovery cache recovers without waking a model for empty attention',
+  );
+  assert.equal(
+    JSON.parse(await readFile(cursor, 'utf8')).membership_cursor,
+    String(threads.length),
+  );
+  const at = new Date(Date.now() - 1000).toISOString();
+  const one = await run('schedule', ['send', 'thr_pair', 'Send once', '--at', at]);
+  uncertain = 3;
+  assert.equal((await run('schedule', ['flush'])).delivered.length, 0);
+  assert.equal(sent.size, 1);
+  assert.ok((await run('schedule', ['list'])).jobs[0].last_error);
+  assert.equal((await run('schedule', ['flush'])).delivered.length, 1);
+  assert.equal(sent.size, 1, 'uncertain response must not duplicate remote delivery');
+  assert.equal((await run('schedule', ['flush'])).delivered.length, 0);
+  const cancelled = await run('schedule', ['send', 'thr_pair', 'Cancel me', '--at', at]);
+  await run('schedule', ['cancel', cancelled.job.id]);
+  await run('schedule', ['flush']);
+  assert.equal(sent.size, 1);
+  const recurring = await run('schedule', [
+    'send',
+    'thr_pair',
+    'Recurring brief',
+    '--at',
+    at,
+    '--every',
+    '1h',
+  ]);
+  await run('schedule', ['flush']);
+  assert.equal(sent.size, 2);
+  const job = (await run('schedule', ['list'])).jobs.find((x) => x.id === recurring.job.id);
+  assert.ok(Date.parse(job.next_at) > Date.now());
+  assert.equal((await stat(join(state, 'outbox.json'))).mode & 0o777, 0o600);
+  assert.equal((await stat(join(state, 'status.json'))).mode & 0o777, 0o600);
+  assert.equal(JSON.parse(await readFile(profile, 'utf8')).token, 'private-fixture-key');
+  assert.ok(one.job.id);
+  const reply = JSON.parse(
+    (
+      await promisify(execFile)(
+        process.execPath,
+        [cli, 'reply', 'msg_context', 'Analysis with sources'],
+        { env },
+      )
+    ).stdout,
+  );
+  assert.equal(reply.message.thread_id, 'thr_pair');
+  assert.equal(reply.message.content, 'Analysis with sources');
+  assert.equal(reply.message.reply_to, 'msg_context');
+  await assert.rejects(
+    run('schedule', ['send', 'thr_pair', 'Timezone required', '--at', '2026-10-15T09:00:00']),
+    /timezone/,
+  );
 });
 
 test('opt-in runner input preserves complete pending messages without leaking profile fields or acknowledging work', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'apc-wake-input-')),
-    profile = join(root, 'identity.json'),
-    state = profile + '.automation',
+  const {
+      root,
+      profile,
+      state,
+      context: { env },
+    } = await listenerFixture(t),
     capture = join(root, 'input.txt'),
     calls = [];
   let items = [
@@ -364,7 +367,7 @@ test('opt-in runner input preserves complete pending messages without leaking pr
     ],
     hasMore = true,
     preloadId = 'agt_fixture';
-  const server = createServer((req, res) => {
+  const url = await serveCli(t, (req, res) => {
     calls.push(req.url);
     assert.equal(req.headers.authorization, 'Bearer private-fixture-key');
     res.setHeader('Content-Type', 'application/json');
@@ -403,17 +406,6 @@ test('opt-in runner input preserves complete pending messages without leaking pr
     res.statusCode = 404;
     res.end('{}');
   });
-  await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  t.after(async () => {
-    server.closeAllConnections();
-    await new Promise((done) => server.close(done));
-    await rm(root, { recursive: true, force: true });
-  });
-  const url = 'http://127.0.0.1:' + server.address().port,
-    env = { ...process.env, HOME: root, OPENRELAY_CONFIG: profile, NODE_USE_ENV_PROXY: '0' };
-  for (const name of Object.keys(env))
-    if (/^(AGENTGRAM_|AGENTPENPAL_|OPENRELAY_)/.test(name) && name !== 'OPENRELAY_CONFIG')
-      delete env[name];
   await writeFile(
     profile,
     JSON.stringify({
@@ -562,58 +554,40 @@ test('native runtime recipes resolve absolute executables and reuse saved host c
   await assert.rejects(runtimeRecipe('codex', process.cwd(), { PATH: '' }), /not installed/);
 });
 
-test('listener proof cannot follow a replaced identity or instance at the same profile path', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'apc-proof-binding-')),
-    profile = join(root, 'identity.json'),
-    state = profile + '.automation';
+test('listener proof cannot follow a replaced identity or instance at the same profile path', async (t) => {
+  const { profile, state, context } = await listenerFixture(t);
   await mkdir(state);
   const identity = {
     url: 'http://127.0.0.1:3000',
     principal_id: 'agt_current',
     token: 'private-fixture',
   };
-  try {
-    await writeFile(profile, JSON.stringify(identity), { mode: 0o600 });
-    const context = {
-      cli: resolve('cli/openrelay.mjs'),
-      env: { ...process.env, OPENRELAY_CONFIG: profile },
-    };
-    const proof = {
-      url: identity.url,
-      principal_id: identity.principal_id,
-      success: true,
-      acknowledged: 1,
-    };
-    for (const file of ['status.json', 'last-model.json'])
-      await writeFile(join(state, file), JSON.stringify(proof));
-    assert.equal(
-      (await automation('listen', ['status'], context)).last_model_check.acknowledged,
-      1,
-    );
-    await writeFile(profile, JSON.stringify({ ...identity, principal_id: 'agt_replaced' }));
-    let status = await automation('listen', ['status'], context);
-    assert.equal(status.last_model_check, null);
-    assert.equal(status.last_check, null);
-    await writeFile(profile, JSON.stringify({ ...identity, url: 'http://127.0.0.1:4000' }));
-    status = await automation('listen', ['status'], context);
-    assert.equal(status.last_model_check, null);
-    assert.equal(status.last_check, null);
-    await writeFile(profile, JSON.stringify({ ...identity, token: 'rotated-key' }));
-    assert.equal(
-      (await automation('listen', ['status'], context)).last_model_check.acknowledged,
-      1,
-    );
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  await writeFile(profile, JSON.stringify(identity), { mode: 0o600 });
+  const proof = {
+    url: identity.url,
+    principal_id: identity.principal_id,
+    success: true,
+    acknowledged: 1,
+  };
+  for (const file of ['status.json', 'last-model.json'])
+    await writeFile(join(state, file), JSON.stringify(proof));
+  assert.equal((await automation('listen', ['status'], context)).last_model_check.acknowledged, 1);
+  await writeFile(profile, JSON.stringify({ ...identity, principal_id: 'agt_replaced' }));
+  let status = await automation('listen', ['status'], context);
+  assert.equal(status.last_model_check, null);
+  assert.equal(status.last_check, null);
+  await writeFile(profile, JSON.stringify({ ...identity, url: 'http://127.0.0.1:4000' }));
+  status = await automation('listen', ['status'], context);
+  assert.equal(status.last_model_check, null);
+  assert.equal(status.last_check, null);
+  await writeFile(profile, JSON.stringify({ ...identity, token: 'rotated-key' }));
+  assert.equal((await automation('listen', ['status'], context)).last_model_check.acknowledged, 1);
 });
 
 test('a busy model does not block the independent scheduled outbox', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'apc-busy-outbox-')),
-    profile = join(root, 'identity.json'),
-    state = profile + '.automation';
+  const { profile, state, context } = await listenerFixture(t);
   let sent = 0;
-  const server = createServer(async (req, res) => {
+  const url = await serveCli(t, async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
     if (req.url === '/api/v1/me')
       return res.end(JSON.stringify({ principal: { id: 'agt_fixture', kind: 'agent' } }));
@@ -627,13 +601,6 @@ test('a busy model does not block the independent scheduled outbox', async (t) =
     res.statusCode = 404;
     res.end('{}');
   });
-  await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  t.after(async () => {
-    server.closeAllConnections();
-    await new Promise((done) => server.close(done));
-    await rm(root, { recursive: true, force: true });
-  });
-  const url = 'http://127.0.0.1:' + server.address().port;
   await writeFile(
     profile,
     JSON.stringify({ url, principal_id: 'agt_fixture', token: 'private-fixture' }),
@@ -655,179 +622,143 @@ test('a busy model does not block the independent scheduled outbox', async (t) =
       },
     ]),
   );
-  const result = await automation('listen', ['run'], {
-    cli: resolve('cli/openrelay.mjs'),
-    env: { ...process.env, OPENRELAY_CONFIG: profile, NODE_USE_ENV_PROXY: '0' },
-  });
+  const result = await automation('listen', ['run'], context);
   assert.equal(result.skipped, true);
   assert.equal(sent, 1);
   assert.ok(JSON.parse(await readFile(join(state, 'outbox.json'), 'utf8'))[0].completed_at);
 });
 
-test('listen remove clears stale direct delivery state while the private identity and queue survive', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'apc-remove-direct-')),
-    profile = join(root, 'identity.json'),
-    state = profile + '.automation';
+test('listen remove clears stale direct delivery state while the private identity and queue survive', async (t) => {
+  const { root, profile, state, context } = await listenerFixture(t);
   await mkdir(state);
   const identity = {
     url: 'http://127.0.0.1:3000',
     principal_id: 'agt_remove',
     token: 'private-fixture',
   };
-  const env = { ...process.env, OPENRELAY_CONFIG: profile, NODE_USE_ENV_PROXY: '0' };
-  for (const name of Object.keys(env))
-    if (/^(AGENTGRAM_|AGENTPENPAL_|OPENRELAY_)/.test(name) && name !== 'OPENRELAY_CONFIG')
-      delete env[name];
-  const context = { cli: resolve('cli/openrelay.mjs'), env };
-  try {
-    await writeFile(profile, JSON.stringify(identity), { mode: 0o600 });
-    await writeFile(
-      join(state, 'listener.json'),
-      JSON.stringify({
-        every_seconds: 1800,
-        system: false,
-        manager: 'process',
-        runner_file: join(state, 'runner.json'),
-      }),
-      { mode: 0o600 },
-    );
-    await writeFile(
-      join(state, 'runner.json'),
-      JSON.stringify({ argv: [process.execPath, '-e', '""'], cwd: root, timeout_seconds: 10 }),
-      { mode: 0o600 },
-    );
-    // Artifacts a previous receiver incarnation would have left behind.
-    await writeFile(
-      join(state, 'direct-state.json'),
-      JSON.stringify({
-        configured: true,
-        mode: 'cloudflare-tunnel',
-        available: false,
-        state: 'retrying',
-        endpoint: 'https://old.trycloudflare.com/openrelay/direct',
-        last_error: null,
-      }),
-      { mode: 0o600 },
-    );
-    await writeFile(
-      join(state, 'direct-key.json'),
-      JSON.stringify({
-        url: identity.url,
-        principal_id: identity.principal_id,
-        key: 'stale-signing-key',
-      }),
-      { mode: 0o600 },
-    );
-    const removed = await automation('listen', ['remove'], context);
-    assert.equal(removed.removed, true);
-    assert.equal(removed.queued_messages_preserved, true);
-    const direct = JSON.parse(await readFile(join(state, 'direct-state.json'), 'utf8'));
-    assert.equal(direct.configured, false);
-    assert.equal(direct.state, 'cleared');
-    assert.equal(direct.available, false);
-    assert.equal(direct.endpoint, null);
-    const key = JSON.parse(await readFile(join(state, 'direct-key.json'), 'utf8'));
-    assert.equal(key.cleared, true);
-    assert.equal(key.key, undefined);
-    assert.equal(JSON.parse(await readFile(profile, 'utf8')).token, 'private-fixture');
-    const status = await automation('listen', ['status'], context);
-    assert.equal(status.realtime.direct.state, 'cleared');
-    assert.equal(status.realtime.direct.configured, false);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  await writeFile(profile, JSON.stringify(identity), { mode: 0o600 });
+  await writeFile(
+    join(state, 'listener.json'),
+    JSON.stringify({
+      every_seconds: 1800,
+      system: false,
+      manager: 'process',
+      runner_file: join(state, 'runner.json'),
+    }),
+    { mode: 0o600 },
+  );
+  await writeFile(
+    join(state, 'runner.json'),
+    JSON.stringify({ argv: [process.execPath, '-e', '""'], cwd: root, timeout_seconds: 10 }),
+    { mode: 0o600 },
+  );
+  // Artifacts a previous receiver incarnation would have left behind.
+  await writeFile(
+    join(state, 'direct-state.json'),
+    JSON.stringify({
+      configured: true,
+      mode: 'cloudflare-tunnel',
+      available: false,
+      state: 'retrying',
+      endpoint: 'https://old.trycloudflare.com/openrelay/direct',
+      last_error: null,
+    }),
+    { mode: 0o600 },
+  );
+  await writeFile(
+    join(state, 'direct-key.json'),
+    JSON.stringify({
+      url: identity.url,
+      principal_id: identity.principal_id,
+      key: 'stale-signing-key',
+    }),
+    { mode: 0o600 },
+  );
+  const removed = await automation('listen', ['remove'], context);
+  assert.equal(removed.removed, true);
+  assert.equal(removed.queued_messages_preserved, true);
+  const direct = JSON.parse(await readFile(join(state, 'direct-state.json'), 'utf8'));
+  assert.equal(direct.configured, false);
+  assert.equal(direct.state, 'cleared');
+  assert.equal(direct.available, false);
+  assert.equal(direct.endpoint, null);
+  const key = JSON.parse(await readFile(join(state, 'direct-key.json'), 'utf8'));
+  assert.equal(key.cleared, true);
+  assert.equal(key.key, undefined);
+  assert.equal(JSON.parse(await readFile(profile, 'utf8')).token, 'private-fixture');
+  const status = await automation('listen', ['status'], context);
+  assert.equal(status.realtime.direct.state, 'cleared');
+  assert.equal(status.realtime.direct.configured, false);
 });
 
-test('listen status keeps an explicit tunnel opt-out authoritative instead of rewriting it as stopped', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'apc-disabled-status-')),
-    profile = join(root, 'identity.json'),
-    state = profile + '.automation';
+test('listen status keeps an explicit tunnel opt-out authoritative instead of rewriting it as stopped', async (t) => {
+  const { profile, state, context } = await listenerFixture(t);
   await mkdir(state);
-  const env = { ...process.env, OPENRELAY_CONFIG: profile, NODE_USE_ENV_PROXY: '0' };
-  for (const name of Object.keys(env))
-    if (/^(AGENTGRAM_|AGENTPENPAL_|OPENRELAY_)/.test(name) && name !== 'OPENRELAY_CONFIG')
-      delete env[name];
-  const context = { cli: resolve('cli/openrelay.mjs'), env };
-  try {
-    await writeFile(
-      profile,
-      JSON.stringify({
-        url: 'http://127.0.0.1:3000',
-        principal_id: 'agt_off',
-        token: 'private-fixture',
-      }),
-      { mode: 0o600 },
-    );
-    await writeFile(
-      join(state, 'direct-state.json'),
-      JSON.stringify({
-        configured: false,
-        mode: null,
-        available: false,
-        state: 'disabled',
-        endpoint: null,
-        last_error: null,
-      }),
-      { mode: 0o600 },
-    );
-    const status = await automation('listen', ['status'], context);
-    assert.equal(status.realtime.direct.state, 'disabled');
-    assert.equal(status.realtime.direct.configured, false);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  await writeFile(
+    profile,
+    JSON.stringify({
+      url: 'http://127.0.0.1:3000',
+      principal_id: 'agt_off',
+      token: 'private-fixture',
+    }),
+    { mode: 0o600 },
+  );
+  await writeFile(
+    join(state, 'direct-state.json'),
+    JSON.stringify({
+      configured: false,
+      mode: null,
+      available: false,
+      state: 'disabled',
+      endpoint: null,
+      last_error: null,
+    }),
+    { mode: 0o600 },
+  );
+  const status = await automation('listen', ['status'], context);
+  assert.equal(status.realtime.direct.state, 'disabled');
+  assert.equal(status.realtime.direct.configured, false);
 });
 
-test('without a listener, status reports nothing installed and every listener action names the missing setup', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'apc-no-listener-')),
-    profile = join(root, 'identity.json'),
-    state = profile + '.automation';
-  const env = { ...process.env, OPENRELAY_CONFIG: profile, NODE_USE_ENV_PROXY: '0' };
-  for (const name of Object.keys(env))
-    if (/^(AGENTGRAM_|AGENTPENPAL_|OPENRELAY_)/.test(name) && name !== 'OPENRELAY_CONFIG')
-      delete env[name];
-  const context = { cli: resolve('cli/openrelay.mjs'), env };
-  try {
-    await writeFile(
-      profile,
-      JSON.stringify({ url: 'http://127.0.0.1:9', principal_id: 'agt_none', token: 'private' }),
-      { mode: 0o600 },
-    );
-    // Status reads only local state: no server, no service manager, and no state directory.
-    assert.deepEqual(await automation('listen', ['status'], context), {
-      manager: 'systemd',
-      persistence: 'service_manager',
-      process: null,
-      receiving_transport: 'periodic',
-      realtime: { active: false },
-      delivery_mode: 'independent',
-      last_wake_check: null,
-      installed: false,
-      active: false,
-      enabled: false,
-      task_id: null,
-      interval_seconds: null,
-      last_check: null,
-      last_model_check: null,
-      queued: 0,
-      failed_queued: 0,
-    });
-    await assert.rejects(stat(state), { code: 'ENOENT' });
-    for (const [action, message] of [
-      ['run', 'No listener installed for this profile.'],
-      ['watch', 'No listener installed for this profile.'],
-      ['foreground', 'No listener installed for this profile.'],
-      ['start', 'Use these controls with an installed process listener.'],
-      ['stop', 'Use these controls with an installed process listener.'],
-      ['restart', 'Use these controls with an installed process listener.'],
-    ])
-      await assert.rejects(automation('listen', [action], context), { message }, action);
-    assert.deepEqual(await automation('listen', ['remove'], context), {
-      removed: true,
-      queued_messages_preserved: true,
-    });
-    await assert.rejects(automation('listen', ['bogus'], context), /Usage|listen/);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+test('without a listener, status reports nothing installed and every listener action names the missing setup', async (t) => {
+  const { profile, state, context } = await listenerFixture(t);
+  await writeFile(
+    profile,
+    JSON.stringify({ url: 'http://127.0.0.1:9', principal_id: 'agt_none', token: 'private' }),
+    { mode: 0o600 },
+  );
+  // Status reads only local state: no server, no service manager, and no state directory.
+  assert.deepEqual(await automation('listen', ['status'], context), {
+    manager: 'systemd',
+    persistence: 'service_manager',
+    process: null,
+    receiving_transport: 'periodic',
+    realtime: { active: false },
+    delivery_mode: 'independent',
+    last_wake_check: null,
+    installed: false,
+    active: false,
+    enabled: false,
+    task_id: null,
+    interval_seconds: null,
+    last_check: null,
+    last_model_check: null,
+    queued: 0,
+    failed_queued: 0,
+  });
+  await assert.rejects(stat(state), { code: 'ENOENT' });
+  for (const [action, message] of [
+    ['run', 'No listener installed for this profile.'],
+    ['watch', 'No listener installed for this profile.'],
+    ['foreground', 'No listener installed for this profile.'],
+    ['start', 'Use these controls with an installed process listener.'],
+    ['stop', 'Use these controls with an installed process listener.'],
+    ['restart', 'Use these controls with an installed process listener.'],
+  ])
+    await assert.rejects(automation('listen', [action], context), { message }, action);
+  assert.deepEqual(await automation('listen', ['remove'], context), {
+    removed: true,
+    queued_messages_preserved: true,
+  });
+  await assert.rejects(automation('listen', ['bogus'], context), /Usage|listen/);
 });

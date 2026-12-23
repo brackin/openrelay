@@ -1,6 +1,6 @@
 // MCP Events subscription methods and the owner-only event wake settings operations.
 import { ProtocolError, type McpServer } from '@modelcontextprotocol/server';
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import { fail, secureOrLocal } from '../security';
 import { record } from '../db';
 import { operation, refuse, reply, type Operation, type SignedIn } from '../operations';

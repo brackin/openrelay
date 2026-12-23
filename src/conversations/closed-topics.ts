@@ -1,7 +1,7 @@
 // Closing a reply thread as complete. Only the owner may; nobody replies until the owner reopens it,
 // any question waiting on the owner about it is resolved, and the agents still due to handle any of
 // its messages are let go, so no one carries on its work.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import type { Env } from '../types';
 import { fail } from '../security';
 import { exists, one, run, shape, text, tx } from '../db';

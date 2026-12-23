@@ -1,10 +1,9 @@
 // A disposable CLI home and loopback instance. Each test supplies its own HTTP responses.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { tempDirectory } from './temp-directory.mjs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
@@ -57,20 +56,25 @@ export async function installCli(prefix, env, archive = 'openrelay-cli.tgz') {
   assert.equal(result.code, 0, result.stderr);
 }
 
-export async function cliFixture(t, handler) {
-  const root = await mkdtemp(join(tmpdir(), 'openrelay-cli-'));
+export async function serveCli(t, handler) {
   const server = createServer(handler);
-  t.after(async () => {
-    await new Promise((done) => server.close(done));
-    await rm(root, { recursive: true, force: true });
-  });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise((done) => server.close(done));
+  });
+  return 'http://127.0.0.1:' + server.address().port;
+}
+
+export async function cliFixture(t, handler) {
+  const root = await tempDirectory(t, 'openrelay-cli-');
+  const url = await serveCli(t, handler);
   const env = {
     ...cliEnv(root),
     OPENRELAY_CONFIG: '',
-    OPENRELAY_URL: 'http://127.0.0.1:' + server.address().port,
+    OPENRELAY_URL: url,
     OPENRELAY_TOKEN: 'fixture-key',
   };
   const run = (args, executable, input) => runCli(args, executable, env, input);
-  return { root, run, url: env.OPENRELAY_URL };
+  return { root, run, url };
 }

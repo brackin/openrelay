@@ -1,6 +1,6 @@
 // One topic: its root and replies, catch-up context, follow preference and read marker. Reads carry
 // the topic's closed state and any question waiting on the owner.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import { principalKind, type Env, type Principal } from '../types';
 import { conversationAccess, memberOf } from './conversation-access';
 import { fail } from '../security';

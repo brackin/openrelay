@@ -41,6 +41,14 @@ const CONNECTION_STATE = `CASE WHEN p.active = 1 AND EXISTS (SELECT 1 FROM token
 const RECENT_ACTIVITY = `(SELECT MAX(d.acked_at) FROM deliveries d WHERE d.recipient_id=p.id) AS last_ack_at,
     (SELECT m.created_at FROM messages m WHERE m.sender_id=p.id ORDER BY m.seq DESC LIMIT 1) AS last_sent_at`;
 
+const pendingMessage = shape({
+  seq: num,
+  id: text,
+  thread_id: text,
+  topic_root_id: maybe(text),
+  created_at: text,
+});
+
 export async function receivingStatus(env: Env) {
   const results = many(
     env.DB,
@@ -67,13 +75,15 @@ export async function receivingStatus(env: Env) {
   const oldest = results.flatMap(({ oldest_pending_seq }) =>
     oldest_pending_seq === null ? [] : [oldest_pending_seq],
   );
-  const messages = many(
-    env.DB,
-    shape({ seq: num, id: text, thread_id: text, topic_root_id: maybe(text), created_at: text }),
-    `SELECT seq, id, thread_id, topic_root_id, created_at FROM messages
+  const messages = oldest.length
+    ? many(
+        env.DB,
+        pendingMessage,
+        `SELECT seq, id, thread_id, topic_root_id, created_at FROM messages
     WHERE seq IN (SELECT value FROM json_each(?))`,
-    JSON.stringify(oldest),
-  );
+        JSON.stringify(oldest),
+      )
+    : [];
   const pending = new Map(messages.map((message) => [message.seq, message]));
   const unavailable = () => ({ supported: true, load_error: true, state: 'unavailable' });
   const items = await Promise.all(

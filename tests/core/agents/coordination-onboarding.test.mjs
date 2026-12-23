@@ -2,20 +2,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { expectStatus } from '../../helpers/http.mjs';
-import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
+import { writeFile, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { tmpdir } from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
 import { setup, setupApi } from '../../helpers/setup-api.mjs';
 import { onboard } from '../../../scripts/onboarding.mjs';
-import { createServer } from 'node:http';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { cliEnv, cliFixture, runCli } from '../../helpers/cli.mjs';
 
 test('coordination CLI uses the selected private profile and only reads', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'apc-coordination-cli-'));
   const calls = [];
-  const server = createServer(async (req, res) => {
+  const { root: directory, url } = await cliFixture(t, async (req, res) => {
     let text = '';
     for await (const chunk of req) text += chunk;
     calls.push({
@@ -34,32 +30,19 @@ test('coordination CLI uses the selected private profile and only reads', async 
       }),
     );
   });
-  await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  t.after(async () => {
-    server.closeAllConnections();
-    await new Promise((done) => server.close(done));
-    await rm(directory, { recursive: true, force: true });
-  });
   const profile = join(directory, 'identity.json');
   const identity = {
-    url: 'http://127.0.0.1:' + server.address().port,
+    url,
     token: 'fixture-only-private-key',
     principal_id: 'agt_peer',
     receiving: { mode: 'manual' },
   };
   await writeFile(profile, JSON.stringify(identity), { mode: 0o600 });
   const execute = (args) =>
-    promisify(execFile)(process.execPath, ['cli/openrelay.mjs', ...args], {
-      env: {
-        ...process.env,
-        OPENRELAY_CONFIG: profile,
-        OPENRELAY_URL: '',
-        OPENRELAY_TOKEN: '',
-        NODE_USE_ENV_PROXY: '0',
-      },
-    });
+    runCli(args, 'cli/openrelay.mjs', { ...cliEnv(directory), OPENRELAY_CONFIG: profile });
   const run = async (args) => {
-    const { stdout } = await execute(args);
+    const { code, stdout, stderr } = await execute(args);
+    assert.equal(code, 0, stderr);
     assert.ok(!stdout.includes(identity.token));
     return JSON.parse(stdout);
   };
@@ -69,10 +52,9 @@ test('coordination CLI uses the selected private profile and only reads', async 
     calls.map((call) => call.method),
     ['GET', 'GET'],
   );
-  await assert.rejects(
-    execute(['coordination', 'ack', '3']),
-    /Use coordination or coordination check/,
-  );
+  const retired = await execute(['coordination', 'ack', '3']);
+  assert.equal(retired.code, 1);
+  assert.match(retired.stderr, /Use coordination or coordination check/);
   assert.equal(calls.length, 2, 'the retired acknowledgment sends nothing');
   assert.ok(calls.every((call) => call.auth === 'Bearer ' + identity.token));
   assert.deepEqual(JSON.parse(await readFile(profile, 'utf8')), identity);

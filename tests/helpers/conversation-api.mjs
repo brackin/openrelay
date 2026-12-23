@@ -1,6 +1,4 @@
-// API test fixture: bundles src/index.ts, migrates an in-memory SQLite and seeds owner and agent
-// identities.
-// Provides call, send and session helpers.
+// Isolated API fixture with a migrated in-memory database and owner and agent identities.
 import assert from 'node:assert/strict';
 import { tempDirectory } from './temp-directory.mjs';
 import { jsonRequest } from './http.mjs';

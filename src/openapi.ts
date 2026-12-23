@@ -1,5 +1,5 @@
 // The published OpenAPI document, generated from the operation registry and the response schemas.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import type { KeySource, Operation, ResponseMap, Role } from './operations';
 
 type Json = { [key: string]: unknown };

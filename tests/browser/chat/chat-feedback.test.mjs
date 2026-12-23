@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
 
-import { join } from 'node:path';
 import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
-import { proofDirectory } from '../../helpers/browser.mjs';
+import { captureProof } from '../../helpers/browser.mjs';
 
 const messageRow = (page, message, scope = '#messages') =>
   page.locator(`${scope} .message[data-message="${message.id}"]`);
@@ -348,9 +346,8 @@ for (const prefix of ['main', 'topic'])
         Math.abs(after.offset - before.offset) < 2,
         `reading anchor moved by ${after.offset - before.offset}px`,
       );
-      const proof = proofDirectory('design-details');
-      await mkdir(proof, { recursive: true });
-      await page.screenshot({ path: join(proof, `${prefix}-arrivals-mobile.png`) });
+
+      await captureProof(page, `design-details/${prefix}-arrivals-mobile.png`);
       await page.setViewportSize({ width: prefix === 'main' ? 320 : 390, height: 360 });
       await page.evaluate(
         () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
@@ -368,7 +365,7 @@ for (const prefix of ['main', 'topic'])
         'short screens keep the jump control inside the transcript, clear of the input',
       );
       assert.ok(shortComposer.y + shortComposer.height <= 360);
-      await page.screenshot({ path: join(proof, `${prefix}-arrivals-short.png`) });
+      await captureProof(page, `design-details/${prefix}-arrivals-short.png`);
       await page.locator(pill).click();
       await page.locator(pill).waitFor({ state: 'hidden' });
       // It glides to the latest message.
@@ -518,11 +515,11 @@ browserTest(
             'reaction hit targets do not overlap',
           );
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      const directory = proofDirectory('design-details');
-      await mkdir(directory, { recursive: true });
-      await page.screenshot({
-        path: join(directory, isTopic ? 'thread-mobile-320.png' : 'channel-mobile-320.png'),
-      });
+
+      await captureProof(
+        page,
+        'design-details/' + (isTopic ? 'thread-mobile-320.png' : 'channel-mobile-320.png'),
+      );
     }
   },
 );
@@ -585,9 +582,8 @@ browserTest(
       held.resolve();
       await page.locator('#messages .is-failed').waitFor();
       await verifyFooter();
-      const directory = proofDirectory('design-details');
-      await mkdir(directory, { recursive: true });
-      await page.screenshot({ path: join(directory, 'failed-send-mobile-320.png') });
+
+      await captureProof(page, 'design-details/failed-send-mobile-320.png');
       await page.locator('#main-send').click();
       await page.waitForFunction(() => document.querySelector('#main-message').value === '');
       assert.equal(

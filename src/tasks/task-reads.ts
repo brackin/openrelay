@@ -1,5 +1,5 @@
 // Task reads: filtered lists, single tasks, history and saved revisions.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import type { Principal } from '../types';
 import { fail } from '../security';
 import {

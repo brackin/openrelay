@@ -1,7 +1,7 @@
 // Editing a sent message: only its sender, only an ordinary text message, never its recipients,
 // mentions or deliveries. Every earlier content stays in message_edits, and /browser/edits lets an
 // open page catch up on edits it has not shown.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import type { Env, Principal } from '../types';
 import { fail } from '../security';
 import { decodeMessage, isMessageRow } from '../store';

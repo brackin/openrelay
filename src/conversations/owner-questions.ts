@@ -2,7 +2,7 @@
 // question, so a decision the owner needs shows in their "Waiting on you" list instead of staying
 // buried in the thread. One open question per topic; the owner or whoever asked resolves it, and
 // closing the thread resolves it too. Asking sends no message and wakes no one.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import type { Env, Principal } from '../types';
 import { fail } from '../security';
 import { both, exists, literal, many, num, one, run, shape, text, tx, type Decoded } from '../db';

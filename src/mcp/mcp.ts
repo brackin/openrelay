@@ -5,7 +5,7 @@ import {
   createMcpHandler,
   isLegacyRequest,
 } from '@modelcontextprotocol/server';
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import { ApiError, authenticate, fail } from '../security';
 import { validateMcpOAuthAccess } from './mcp-oauth-tokens';
 import { registerMcpEvents } from './mcp-events';

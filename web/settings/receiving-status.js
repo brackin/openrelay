@@ -1,19 +1,12 @@
 // @ts-check
 // Settings receiving status: the connection diagnostics page and its wake-up labels.
-import { PollingScheduler } from '../shared/polling-scheduler.js';
+import { state } from './settings-session.js';
+/** @import {Agent} from './settings-session.js' */
 import { AgentMailbox } from './agent-mailbox.js';
 import { agentWake } from './wake-status.js';
 import { $, $$, el, button } from '../shared/dom.js';
-import { signedOut } from '../shared/api-client.js';
 import { keepFocus, tree, say } from './settings-content.js';
 
-/**
- * One agent's observations from GET /agents/receiving.
- * @typedef {{ id: string, name: string, active: number, avatar?: string | null, pending_count: number,
- *   last_checked_at?: string | null, last_ack_at?: string | null,
- *   oldest_pending?: { id: string, thread_id: string, topic_root_id?: string | null, created_at: string } | null,
- *   native_wake?: any, event_wake?: any }} ReceivingAgent
- */
 /**
  * How diagnostics word each overall wake state, with its tone class.
  * @type {Record<import('./wake-status.js').WakeState, [string, string]>}
@@ -27,23 +20,14 @@ const overall = {
 /**
  * An agent's wake-up connections, the overall label and its tone class, from agentWake: the same
  * source as the Settings card.
- * @param {ReceivingAgent} agent
- * @returns {{ label: string, tone: string, configured: boolean, uncertain: boolean, attention?: boolean,
- *   details: import('./wake-status.js').WakeConnection[] }}
+ * @param {Agent} agent
+ * @returns {{ label: string, tone: string, details: import('./wake-status.js').WakeConnection[] }}
  */
 export function receivingConnections(agent) {
-  if (!agent.active)
-    return { label: 'Disabled', tone: '', configured: false, uncertain: false, details: [] };
+  if (!agent.active) return { label: 'Disabled', tone: '', details: [] };
   const { state, connections: details } = agentWake(agent);
   const [label, tone] = overall[state];
-  return {
-    label,
-    tone,
-    configured: details.some((value) => value.configured),
-    uncertain: details.some((value) => value.uncertain),
-    attention: details.some((value) => value.attention),
-    details,
-  };
+  return { label, tone, details };
 }
 /** @type {[number, string, number][]} */
 const units = [
@@ -54,15 +38,15 @@ const units = [
 /**
  * How long before an observation a time was. Anchored to the server clock, not an owner's
  * potentially skewed device clock.
- * @param {string} observedAt @param {string | null | undefined} value
+ * @param {string | null | undefined} value
  */
-function relative(observedAt, value) {
+function relative(value) {
   if (!value) return 'Not recorded';
-  const seconds = Math.max(0, Math.floor((Date.parse(observedAt) - Date.parse(value)) / 1000));
+  const seconds = Math.max(0, Math.floor((state.observedAt - Date.parse(value)) / 1000));
   const [size, unit] = units.find(([, , limit]) => seconds < limit) ?? [86400, 'days'];
   return `${Math.floor(seconds / size)} ${unit} ago`;
 }
-/** The Notifications cell: the overall label and each configured or uncertain connection. @param {ReceivingAgent} p */
+/** The Notifications cell: the overall label and each configured or uncertain connection. @param {Agent} p */
 function notificationsCell(p) {
   const connections = receivingConnections(p);
   return tree(
@@ -73,28 +57,17 @@ function notificationsCell(p) {
       .map((value) => el('small', '', `${value.label}: ${value.text}`)),
   );
 }
-/** @type {Record<string, (agent: ReceivingAgent) => boolean>} */
+/** @type {Record<string, (agent: Agent) => boolean>} */
 const filters = {
   all: () => true,
   attention: (p) => Boolean(p.active && p.pending_count > 0),
   disabled: (p) => !p.active,
 };
-/** @param {any} value @param {object} patch */
-const mark = (value, patch) => (value ? { ...value, ...patch } : null);
-/** While the status is stale, live observations of an enabled agent are unknown. @param {ReceivingAgent} p @returns {ReceivingAgent} */
-const unknownNow = (p) => ({
-  ...p,
-  native_wake: mark(p.native_wake, { load_error: true }),
-  event_wake: mark(p.event_wake, { load_error: true }),
-});
-
 export class ReceivingPage {
-  /** @type {{ observed_at: string, items: ReceivingAgent[] } | null} */ data = null;
   /** @type {string | null} */ selected = null;
 
   tabs = $$('button[data-receiving-filter]');
   filter = 'all';
-  uncertain = false;
   tbody = $('.receiving-list tbody');
   detail = $('.receiving-detail');
   layout = $('.receiving-layout');
@@ -102,8 +75,8 @@ export class ReceivingPage {
 
   /**
    * The owner's connection diagnostics: a filtered table of agents, a detail pane and each agent's mailbox.
-   * @param {{ api: import('../shared/api-client.js').Api, avatar: (person: ReceivingAgent) => HTMLElement,
-   *   openConversation: (message: ReceivingAgent['oldest_pending']) => Promise<void>, openWake: (agent: ReceivingAgent) => void }} options
+   * @param {{ api: import('../shared/api-client.js').Api, avatar: (person: Agent) => HTMLElement,
+   *   openConversation: (message: Agent['oldest_pending']) => Promise<void>, openWake: (agent: Agent) => void }} options
    */
   constructor(options) {
     this.options = options;
@@ -121,46 +94,16 @@ export class ReceivingPage {
         this.focusRow(this.selected);
       },
     });
-    this.sync = new PollingScheduler({
-      baseDelay: 15000,
-      random: () => 0,
-      refresh: async (current) => {
-        const result = await options.api('/agents/receiving');
-        if (!current()) return;
-        this.data = result;
-        this.uncertain = false;
-      },
-      onState: ({ status }) => {
-        $('button#receiving-refresh').disabled = status === 'syncing';
-        if (['retrying', 'offline', 'paused'].includes(status) || (status === 'idle' && this.data))
-          this.uncertain = true;
-        this.render();
-      },
-      onUnauthorized: signedOut,
-    });
-    $('#receiving-refresh').addEventListener(
-      'click',
-      () => void this.sync.refresh().catch(() => {}),
-    );
-  }
-
-  start() {
-    void this.sync.start().catch(() => {});
   }
   stop() {
     this.mailbox.reset();
     this.showList(true);
-    this.sync.stop();
   }
   reset() {
-    this.data = null;
     this.selected = null;
-    this.uncertain = false;
     this.filter = 'all';
     this.stop();
-  }
-  availabilityChanged() {
-    this.sync.availabilityChanged();
+    this.render();
   }
   showList(shown) {
     $('.receiving-header').hidden = this.layout.hidden = !shown;
@@ -176,12 +119,9 @@ export class ReceivingPage {
     this.showList(false);
     this.mailbox.open(p);
   }
-  ago(value) {
-    return relative(this.data?.observed_at ?? '', value);
-  }
   /** @param {string | null | undefined} value */
   stamp(value, label = '') {
-    const node = el('span', '', label + this.ago(value));
+    const node = el('span', '', label + relative(value));
     if (value) node.title = new Date(value).toLocaleString();
     return node;
   }
@@ -189,17 +129,17 @@ export class ReceivingPage {
     this.selected = id;
     this.render();
   }
-  /** @param {ReceivingAgent} p */
+  /** @param {Agent} p */
   pendingCell(p) {
     const cell = tree(
       el('td'),
       el('span', p.active && p.pending_count ? 'receiving-pending' : '', String(p.pending_count)),
     );
     if (p.oldest_pending)
-      cell.append(el('small', '', `Oldest: ${this.ago(p.oldest_pending.created_at)}`));
+      cell.append(el('small', '', `Oldest: ${relative(p.oldest_pending.created_at)}`));
     return cell;
   }
-  /** @param {ReceivingAgent} p */
+  /** @param {Agent} p */
   agentRow(p) {
     const name = button('', 'receiving-agent', () => this.choose(p.id), {
       'data-receiving-agent': p.id,
@@ -239,9 +179,9 @@ export class ReceivingPage {
     );
   }
 
-  /** @param {ReceivingAgent[]} current */
+  /** @param {Agent[]} current */
   renderRows(current) {
-    const { filter, tbody, data } = this;
+    const { filter, tbody } = this;
     const empty = $('.receiving-empty');
     const visible = current.filter(filters[filter]);
     // A row's two buttons carry different attributes; at most one of them has focus.
@@ -251,22 +191,22 @@ export class ReceivingPage {
       ),
     );
     empty.hidden = visible.length > 0;
-    empty.textContent = !data
+    empty.textContent = !state.observedAt
       ? 'Loading receiving status…'
-      : data.items.length
+      : current.length
         ? 'No Agents match this filter.'
         : 'No Agents connected yet. Connect an Agent in Settings.';
   }
-  /** @param {ReceivingAgent} p */
+  /** @param {Agent} p */
   backlog(p) {
     if (!p.active) return 'Disabled';
     if (!p.pending_count) return 'No pending messages';
     const oldest = p.oldest_pending;
     return (
-      `${p.pending_count} pending` + (oldest ? ` · oldest ${this.ago(oldest.created_at)}` : '')
+      `${p.pending_count} pending` + (oldest ? ` · oldest ${relative(oldest.created_at)}` : '')
     );
   }
-  /** @param {ReceivingAgent[]} current */
+  /** @param {Agent[]} current */
   renderDetail(current) {
     const { detail, selected, layout, options } = this;
     const p = current.find((item) => item.id === selected);
@@ -307,17 +247,13 @@ export class ReceivingPage {
   }
 
   render() {
-    const { data, uncertain, error } = this;
-    const freshness = $('.receiving-actions .fine');
-    freshness.textContent = data
-      ? `Observed at ${new Date(data.observed_at).toLocaleTimeString()}`
+    const { agents: current, observedAt, statusLoaded } = state;
+    $('.receiving-actions .fine').textContent = observedAt
+      ? 'Observed at ' + new Date(observedAt).toLocaleTimeString()
       : 'Loading receiving status…';
-    error.hidden = !uncertain;
-    error.textContent =
+    this.error.hidden = statusLoaded || !observedAt;
+    this.error.textContent =
       'Status could not be refreshed. Previous records are stale; current connections are unknown.';
-
-    const items = data?.items ?? [];
-    const current = uncertain ? items.map((p) => (p.active ? unknownNow(p) : p)) : items;
     for (const tab of this.tabs) {
       const key = tab.dataset.receivingFilter ?? 'all';
       tab.textContent = `${tab.dataset.label} ${current.filter(filters[key]).length}`;

@@ -167,6 +167,6 @@ test('context changes, IME and Escape cannot select stale mentions; mobile sugge
   await page.locator('.mention-picker:visible').waitFor();
   await topic.press('Tab');
   assert.deepEqual(await page.evaluate(() => fixture.selections), ['muse']);
-  await page.evaluate(() => fixture.controllers.topic.destroy());
-  assert.equal(await page.locator('#topic').getAttribute('aria-autocomplete'), null);
+  await page.evaluate(() => fixture.controllers.topic.close());
+  assert.equal(await page.locator('#topic').getAttribute('aria-expanded'), 'false');
 });

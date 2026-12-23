@@ -1,8 +1,4 @@
-// The CLI fixtures also write this bundle to disk for their subprocesses.
-import { bundleSource } from '../../scripts/build/source-bundle.mjs';
-
-const { source: workerSource, module } = await bundleSource(
-  "export {default} from './src/index.ts'; export {hash} from './src/security.ts';",
-);
-export { workerSource };
-export const { default: worker, hash } = module;
+// Exercise the same bundle as the packaged server. Build once before running focused tests.
+import { hash as digest } from 'node:crypto';
+export { default as worker } from '../../dist/server/worker.mjs';
+export const hash = (value) => digest('sha256', value);

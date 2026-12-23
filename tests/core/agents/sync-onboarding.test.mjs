@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { delimiter, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { serveCli } from '../../helpers/cli.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { runtimeRecipe } from '../../../scripts/listener-recipes.mjs';
 import {
@@ -101,10 +102,9 @@ test('a host without a wake API installs the skill but never claims a listener; 
   );
 });
 test('setup and native listeners agree on PATH order and explicit overrides', async (t) => {
-  const first = await mkdtemp(join(tmpdir(), 'openrelay-first-'));
-  const second = await mkdtemp(join(tmpdir(), 'openrelay-second-'));
+  const first = await tempDirectory(t, 'openrelay-first-');
+  const second = await tempDirectory(t, 'openrelay-second-');
   for (const dir of [first, second]) {
-    t.after(() => rm(dir, { recursive: true, force: true }));
     await writeFile(join(dir, 'codex'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
   }
   const env = { PATH: [first, second].join(delimiter) };
@@ -133,7 +133,6 @@ test(
   'an ordinary Claude setup socket is not mistaken for a persistent receiving session',
   { timeout: 20000 },
   async (t) => {
-    const { createServer } = await import('node:http');
     const { createServer: createSocket } = await import('node:net');
     const { automation } = await import('../../../scripts/automation.mjs');
     const home = await mkdtemp(join(tmpdir(), 'apc-ephemeral-')),
@@ -143,7 +142,7 @@ test(
     const local = createSocket();
     local.listen(socket);
     await new Promise((done) => local.once('listening', done));
-    const server = createServer((req, res) => {
+    const url = await serveCli(t, (req, res) => {
       res.setHeader('Content-Type', 'application/json');
       if (req.url === '/api/v1/me')
         return res.end(JSON.stringify({ principal: { id: 'agt_peer', kind: 'agent' } }));
@@ -154,11 +153,10 @@ test(
       res.statusCode = 404;
       res.end('{}');
     });
-    await new Promise((done) => server.listen(0, '127.0.0.1', done));
     await writeFile(
       profile,
       JSON.stringify({
-        url: 'http://127.0.0.1:' + server.address().port,
+        url,
         principal_id: 'agt_peer',
         token: 'private-fixture',
       }),
@@ -179,13 +177,10 @@ test(
       NODE_USE_ENV_PROXY: '0',
       OPENRELAY_CONFIG: profile,
     };
-    t.after(async () => {
-      await automation('listen', ['remove'], { cli, env });
-      server.closeAllConnections();
-      await new Promise((done) => server.close(done));
-      await new Promise((done) => local.close(done));
-      await rm(home, { recursive: true, force: true });
-    });
+    // The listener must still be able to read its profile during removal.
+    t.after(() => automation('listen', ['remove'], { cli, env }));
+    t.after(() => new Promise((done) => local.close(done)));
+    t.after(() => rm(home, { recursive: true, force: true }));
     const result = await onboard({
       profile,
       cli,

@@ -1,6 +1,6 @@
 // Identity operations: status and setup, browser sessions, invitation redemption, the caller and
 // principal discovery. Agent observation and administration are in agent-routes.ts and admin-routes.ts.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import pkg from '../../package.json';
 import { isPrincipal } from '../types';
 import {

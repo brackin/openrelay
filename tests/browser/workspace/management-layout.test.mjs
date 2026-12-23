@@ -1,17 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { proofDirectory } from '../../helpers/browser.mjs';
+import { captureProof } from '../../helpers/browser.mjs';
 import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
-const proof = proofDirectory('management-layout');
-await mkdir(proof, { recursive: true });
 const capture = (page, name) =>
-  page.screenshot({
-    path: join(proof, `${process.env.OPENRELAY_MANAGEMENT_PROOF_PREFIX || 'after'}-${name}.png`),
-    fullPage: !name.includes('dialog'),
-    animations: 'disabled',
-  });
+  captureProof(
+    page,
+    `management-layout/${process.env.OPENRELAY_MANAGEMENT_PROOF_PREFIX || 'after'}-${name}.png`,
+    { fullPage: !name.includes('dialog'), animations: 'disabled' },
+  );
 
 browserTest(
   'Access stays readable at narrow widths with long names and device labels, and its forms remain usable',

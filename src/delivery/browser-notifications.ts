@@ -1,5 +1,5 @@
 // Human notification feed: addressed deliveries with plain previews and the explicit bulk read.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import { fail } from '../security';
 import { storedNotificationPreview } from './notification-preview';
 import { many, maybe, num, one, run, shape, text, type Db, type Decoded } from '../db';

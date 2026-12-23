@@ -5,7 +5,6 @@ import type { SignedIn } from '../operations';
 import { run, tx } from '../db';
 import {
   bounded,
-  canonical,
   due,
   isAvailable,
   optionalId,
@@ -237,7 +236,7 @@ export async function change<A extends Action>(
     );
   const now = new Date().toISOString();
   let task = rule.apply(current, input, { actor: principal, now });
-  const changed = canonical(task) !== canonical(current);
+  const changed = taskFields.some((key) => task[key] !== current[key]);
   if (changed)
     task = { ...task, revision: current.revision + 1, updated_at: now, updated_by: principal.id };
   bounded(task);

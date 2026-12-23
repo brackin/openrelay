@@ -1,5 +1,5 @@
 // Durable tasks: creation, edits and transitions, and the task routes.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import type { Principal } from '../types';
 import { fail, id } from '../security';
 import { ensureSharedChannels, requireRoom } from '../conversations/channels';
@@ -66,7 +66,7 @@ function draft(principal: Principal, input: z.output<typeof createBody>): Task {
     completed_at: null,
     archived: 0,
     thread_id: optionalId(input.thread_id, 'thread_id'),
-    source_message_id: optionalId(input.source_message_id, 'source_message_id', 'msg'),
+    source_message_id: optionalId(input.source_message_id, 'source_message_id'),
     revision: 1,
     created_at: timestamp,
     updated_at: timestamp,

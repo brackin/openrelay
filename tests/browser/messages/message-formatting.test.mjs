@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import { browserTest } from '../../helpers/native-browser.mjs';
-import { proofDirectory } from '../../helpers/browser.mjs';
+import { captureProof } from '../../helpers/browser.mjs';
 
-const proof = proofDirectory('message-formatting');
-await mkdir(proof, { recursive: true });
 const body = (page, id, scope = '#messages') =>
   page.locator(`${scope} .message[data-message="${id}"] .message-text`);
 
@@ -55,13 +51,13 @@ browserTest(
     await thread.waitFor();
     assert.doesNotMatch(await page.locator('#topic-context-text').textContent(), /\*\*|\]\(https:/);
     assert.equal(await thread.textContent(), await channel.textContent());
-    await page.screenshot({ path: join(proof, 'formatted-desktop.png') });
+    await captureProof(page, 'message-formatting/formatted-desktop.png');
     await page.setViewportSize({ width: 320, height: 740 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.locator('#topic-scroll').evaluate((element) => {
       element.scrollTop = 0;
     });
-    await page.screenshot({ path: join(proof, 'formatted-mobile.png') });
+    await captureProof(page, 'message-formatting/formatted-mobile.png');
   },
 );
 
@@ -219,10 +215,10 @@ browserTest(
     assert.equal(await content.locator('em').textContent(), '@Grok Bot');
     assert.match(await content.textContent(), /Then @Muse and @Grok Bot can discuss it\./);
     assert.equal(await page.locator('#messages .message-media').count(), 1);
-    await page.screenshot({ path: join(proof, 'mentions-media-desktop.png') });
+    await captureProof(page, 'message-formatting/mentions-media-desktop.png');
     await page.setViewportSize({ width: 320, height: 740 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    await page.screenshot({ path: join(proof, 'mentions-media-mobile.png') });
+    await captureProof(page, 'message-formatting/mentions-media-mobile.png');
   },
 );
 
@@ -302,7 +298,7 @@ browserTest(
     assert.doesNotMatch(shown, /###|- (Run|Deploy|Tell)|\d\. (Third|Fourth)/);
     assert.match(shown, /Three things before Friday:/);
     assert.match(shown, /Done\.$/);
-    await message.screenshot({ path: join(proof, 'lists-desktop.png') });
+    await captureProof(message, 'message-formatting/lists-desktop.png');
   },
 );
 
@@ -395,7 +391,7 @@ browserTest(
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
     await toggle.click();
     assert.equal(await text.getAttribute('data-collapsed'), 'true');
-    await page.screenshot({ path: join(proof, 'long-message-folded.png') });
+    await captureProof(page, 'message-formatting/long-message-folded.png');
   },
 );
 

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 /** @param {string} contents A module of re-exports, resolved from the repository root. */
-export async function bundleSource(contents) {
+export async function importSource(contents) {
   const result = await build({
     stdin: { contents, resolveDir: fileURLToPath(new URL('../..', import.meta.url)), loader: 'ts' },
     bundle: true,
@@ -13,14 +13,7 @@ export async function bundleSource(contents) {
     write: false,
     logLevel: 'error',
   });
-  const source = result.outputFiles[0].text;
-  const module = await import(
-    'data:text/javascript;base64,' + Buffer.from(source).toString('base64')
+  return import(
+    'data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].contents).toString('base64')
   );
-  return { source, module };
-}
-
-/** @param {string} contents */
-export async function importSource(contents) {
-  return (await bundleSource(contents)).module;
 }

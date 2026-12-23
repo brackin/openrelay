@@ -9,7 +9,7 @@ import {
   isOwner,
   dateText,
   setError,
-  byName,
+  agentsByName,
   agentStatus,
   activity,
 } from './settings/settings-session.js';
@@ -79,9 +79,11 @@ function showSignedOut(message = '') {
   resetPreferences();
   state.epoch++;
   state.me = null;
-  access.reset();
+  clearTimeout(refreshTimer);
   state.agents = [];
   state.statusLoaded = false;
+  state.observedAt = 0;
+  access.reset();
   details.reset();
   connection.reset();
   wakeDialog.reset();
@@ -137,11 +139,12 @@ function agentRow(agent) {
 }
 function renderAgents() {
   const list = $('#agent-list');
-  keepFocus(list, 'data-agent-id', () => list.replaceChildren(...state.agents.map(agentRow)));
+  keepFocus(list, 'data-agent-id', () => list.replaceChildren(...agentsByName().map(agentRow)));
   $('#agent-count').textContent = state.statusLoaded ? String(state.agents.length) : '–';
   $('#no-agents').hidden = !state.statusLoaded || state.agents.length > 0;
-  connection.updateSetupProgress();
+  if ($('dialog#connect-dialog').open) connection.updateSetupProgress();
   details.updateAgentDetail();
+  if (!$('#receiving').hidden) access.receivingPage.render();
 }
 /** @param {boolean} value */
 function setBusy(value) {
@@ -167,40 +170,33 @@ function markReceivingUnavailable() {
   }));
   wakeDialog.unavailable();
 }
-/**
- * Loads the agents and their receiving status; false if the status could not be loaded, or the
- * page went stale before it was.
- * @param {() => boolean} current
- */
-async function loadAgents(current) {
+/** @param {() => boolean} current */
+async function refreshAgents(current) {
   try {
     const { items, observed_at } = await api('/agents/receiving');
     if (!current()) return false;
     if (!Array.isArray(items)) throw new Error('The agent list is unavailable.');
-    state.agents = [...items].sort(byName);
+    state.agents = items;
     state.observedAt = Date.parse(observed_at) || Date.now();
     state.statusLoaded = true;
+    if (paused() && settingsView() === 'receiving') {
+      markReceivingUnavailable();
+      return false;
+    }
     await wakeDialog.update();
     return true;
   } catch (error) {
     if (!current()) return false;
     if (error.status === 401) throw error;
     markReceivingUnavailable();
-    return false;
-  }
-}
-/** Shows the owner's agents; false when the refresh stops here. @param {() => boolean} current */
-async function refreshAgents(current) {
-  const loaded = await loadAgents(current);
-  if (!current()) return false;
-  renderAgents();
-
-  if (!loaded)
     setError(
       'Agent status could not be loaded. Shared instructions are still available. Retry to refresh status.',
       'refresh',
     );
-  return loaded;
+    return false;
+  } finally {
+    if (current()) renderAgents();
+  }
 }
 /** Shows the shared instructions and, for the owner, the agents; then clears a refresh error. @param {() => boolean} current */
 async function loadPage(current) {
@@ -215,14 +211,21 @@ async function loadPage(current) {
   if (!agents.value) return;
   if (state.errorScope !== 'action') setError();
 }
-// A refresh after a write supersedes an older snapshot still in flight.
-// Ordinary background checks never overlap.
-const canRefresh = (force) =>
-  state.me !== null &&
-  !state.mutationBusy &&
-  (force || (!state.refreshRequest && !document.hidden));
+// Settings and diagnostics share one request and one clock. A refresh after a
+// write supersedes older snapshots. Resume events coalesce while one is in flight.
+const refreshButton = $('button#receiving-refresh');
+let refreshTimer = 0,
+  retryDelay = 0,
+  resumePending = false;
+const paused = () => document.hidden || !navigator.onLine;
+function canRefresh(force) {
+  return state.me && !state.mutationBusy && (force || (!state.refreshRequest && !paused()));
+}
 async function refresh({ force = false } = {}) {
   if (!canRefresh(force)) return;
+  clearTimeout(refreshTimer);
+  refreshButton.disabled = true;
+  resumePending = false;
   const request = Symbol(),
     epoch = state.epoch,
     current = () => epoch === state.epoch && state.refreshRequest === request;
@@ -232,8 +235,24 @@ async function refresh({ force = false } = {}) {
   } catch (error) {
     if (current()) handleError(error, 'refresh');
   } finally {
-    if (current()) state.refreshRequest = null;
+    if (current()) {
+      state.refreshRequest = null;
+      refreshButton.disabled = false;
+      if (!paused()) scheduleRefresh();
+    }
   }
+}
+function scheduleRefresh() {
+  const diagnostics = settingsView() === 'receiving';
+  const delay = diagnostics ? 15000 : 20000;
+  retryDelay = diagnostics && !state.statusLoaded ? Math.min((retryDelay || delay) * 2, 300000) : 0;
+  refreshTimer = window.setTimeout(
+    () => {
+      if (!paused()) void details.agentTest.inspect();
+      void refresh();
+    },
+    resumePending ? 0 : retryDelay || delay,
+  );
 }
 // Settings sections: [section, tab]. Connection diagnostics open from Agents.
 const views = {
@@ -302,6 +321,7 @@ async function consumeWakeLink() {
 
 window.addEventListener('hashchange', () => {
   void routeSettings();
+  if (settingsView() === 'receiving' || retryDelay) void refresh();
 });
 async function boot() {
   const epoch = state.epoch;
@@ -343,20 +363,29 @@ $('#retry-load').addEventListener('click', () => {
   $('#loading').hidden = false;
   void boot();
 });
+refreshButton.addEventListener('click', () => void refresh());
 function resumeSettings() {
+  if (paused()) {
+    clearTimeout(refreshTimer);
+    if (state.statusLoaded && settingsView() === 'receiving') {
+      markReceivingUnavailable();
+      renderAgents();
+    }
+    return;
+  }
+  retryDelay = 0;
   void connection.invitations.check();
   void details.agentTest.inspect();
-  void refresh();
+  if (state.refreshRequest) resumePending = true;
+  else void refresh();
 }
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) resumeSettings();
-});
+document.addEventListener('visibilitychange', resumeSettings);
 window.addEventListener('online', resumeSettings);
-window.addEventListener('offline', () => {
-  if (state.me) setError('You’re offline. Your draft is kept on this page.');
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) resumeSettings();
 });
-setInterval(() => {
-  if (!document.hidden) void details.agentTest.inspect();
-  void refresh();
-}, 20000);
+window.addEventListener('offline', () => {
+  resumeSettings();
+  if (state.me) setError('You’re offline. Your draft is kept on this page.', 'refresh');
+});
 void boot();

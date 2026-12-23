@@ -1,10 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
 import { sendWithEnter, wakeRecipients } from '../../helpers/chat-browser.mjs';
 import { browserTest, nativeBrowserFixture as fixture } from '../../helpers/native-browser.mjs';
-import { proofDirectory } from '../../helpers/browser.mjs';
+import { captureProof } from '../../helpers/browser.mjs';
 
 browserTest(
   'Enter sends Team messages and replies to everyone; Shift+Enter inserts a newline and selected recipients narrow delivery',
@@ -111,8 +109,7 @@ browserTest(
     await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
     await page.locator('#topic-messages .message').last().waitFor();
     await page.evaluate(() => document.fonts.ready);
-    const proof = proofDirectory('composer-polish');
-    await mkdir(proof, { recursive: true });
+
     for (const width of [1440, 1163, 1024, 800, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       const prefixes = width >= 800 ? ['main', 'topic'] : ['topic'];
@@ -168,7 +165,7 @@ browserTest(
           'account name fits instead of clipping',
         );
       }
-      await page.screenshot({ path: join(proof, `${width}.png`) });
+      await captureProof(page, `composer-polish/${width}.png`);
     }
   },
 );

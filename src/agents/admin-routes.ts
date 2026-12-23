@@ -1,6 +1,6 @@
 // Administration: the owner creates Agents, edits principals and manages human invitations; humans
 // manage their access keys.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import { isPrincipal, type Env } from '../types';
 import { fail, hash, id, mintToken, owner, secret, usableToken } from '../security';
 import { avatarValue, newAgentAvatar, newAgentAvatarField } from './avatar';

@@ -1,6 +1,6 @@
 // Agent observation for workspace viewers and the owner: presence, receiving status, the read-only
 // mailbox, and the retired realtime ticket.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import { fail } from '../security';
 import { receivingStatus, agentPresence } from '../delivery/receiving';
 import { agentMailbox } from './mailbox';

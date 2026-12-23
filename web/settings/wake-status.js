@@ -79,10 +79,11 @@ const cardTexts = {
   attention: 'Message notifications need attention',
   waiting: 'Messages wait for the next check',
 };
-/** The Settings card's line: the overall state, or the first set-up connection's own status. */
-export function agentWakeSummary(receiving) {
-  if (!receiving) return cardTexts.unknown;
-  const { state, connections } = agentWake(receiving);
+/** The Settings card's line: the overall state, or the first set-up connection's own status.
+ * @param {ReturnType<typeof agentWake> | undefined} wake */
+export function agentWakeSummary(wake) {
+  if (!wake) return cardTexts.unknown;
+  const { state, connections } = wake;
   if (state !== 'connected') return cardTexts[state];
   const notable = connections.find((value) => value.configured && value.text !== 'Connected');
   return notable ? 'Notifications: ' + notable.text : 'Receives message notifications';

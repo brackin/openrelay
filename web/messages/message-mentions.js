@@ -60,17 +60,11 @@ function attachList(input) {
   list.setAttribute('aria-label', 'People in this conversation');
   picker.append(caption, list);
   document.body.append(picker);
-  const previousAttributes = new Map(
-    ['aria-autocomplete', 'aria-controls', 'aria-expanded', 'aria-activedescendant'].map((name) => [
-      name,
-      input.getAttribute(name),
-    ]),
-  );
   input.setAttribute('aria-autocomplete', 'list');
   input.setAttribute('aria-controls', list.id);
   input.setAttribute('aria-expanded', 'false');
 
-  return { picker, list, previousAttributes };
+  return { picker, list };
 }
 
 export class MentionComposer {
@@ -79,7 +73,6 @@ export class MentionComposer {
   applying = false;
   selected = 0;
   signature = '';
-  listening = new AbortController();
   /** @type {{ start: number, end: number } | null} The @query being typed. */ range = null;
   /** @type {Person[]} */ options = [];
   /**
@@ -93,11 +86,10 @@ export class MentionComposer {
     getContext = () => input.dataset.context || '',
     onSelect = () => {},
   }) {
-    const { picker, list, previousAttributes } = attachList(input);
+    const { picker, list } = attachList(input);
     this.input = input;
     this.picker = picker;
     this.list = list;
-    this.previousAttributes = previousAttributes;
     this.getCandidates = getCandidates;
     this.getSelfId = getSelfId;
     this.getContext = getContext;
@@ -289,8 +281,6 @@ export class MentionComposer {
 
   listen() {
     const { input, picker } = this;
-    const { signal } = this.listening;
-    const capture = { capture: true, signal };
     input.addEventListener(
       'input',
       (event) => {
@@ -299,55 +289,30 @@ export class MentionComposer {
         this.suppressed = event.inputType === 'insertFromPaste';
         this.query();
       },
-      capture,
+      true,
     );
-    input.addEventListener('keydown', (event) => this.keydown(event), capture);
-    input.addEventListener(
-      'compositionstart',
-      () => {
-        this.composing = true;
+    input.addEventListener('keydown', (event) => this.keydown(event), true);
+    input.addEventListener('compositionstart', () => {
+      this.composing = true;
+      this.close();
+    });
+    input.addEventListener('compositionend', () => {
+      this.composing = false;
+      this.query();
+    });
+    input.addEventListener('blur', () => this.close());
+    document.addEventListener('selectionchange', () => {
+      if (!picker.hidden && document.activeElement === input) this.query();
+    });
+    document.addEventListener('pointerdown', (event) => {
+      if (event.target !== input && !picker.contains(/** @type {Node} */ (event.target)))
         this.close();
-      },
-      { signal },
-    );
-    input.addEventListener(
-      'compositionend',
-      () => {
-        this.composing = false;
-        this.query();
-      },
-      { signal },
-    );
-    input.addEventListener('blur', () => this.close(), { signal });
-    document.addEventListener(
-      'selectionchange',
-      () => {
-        if (!picker.hidden && document.activeElement === input) this.query();
-      },
-      { signal },
-    );
-    document.addEventListener(
-      'pointerdown',
-      (event) => {
-        if (event.target !== input && !picker.contains(/** @type {Node} */ (event.target)))
-          this.close();
-      },
-      { signal },
-    );
+    });
     const reposition = () => {
       if (!picker.hidden) position(picker, input);
     };
-    window.addEventListener('resize', reposition, { signal });
-    window.visualViewport?.addEventListener('resize', reposition, { signal });
-    window.visualViewport?.addEventListener('scroll', reposition, { signal });
-  }
-  destroy() {
-    this.close();
-    this.listening.abort();
-    this.picker.remove();
-    for (const [name, value] of this.previousAttributes) {
-      if (value === null) this.input.removeAttribute(name);
-      else this.input.setAttribute(name, value);
-    }
+    window.addEventListener('resize', reposition);
+    window.visualViewport?.addEventListener('resize', reposition);
+    window.visualViewport?.addEventListener('scroll', reposition);
   }
 }

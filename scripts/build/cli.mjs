@@ -95,10 +95,10 @@ const bundled = staging + '/cli';
 const source = staging + '/source';
 try {
   await cp(directory, bundled, { recursive: true });
-  await copyFile(bundled + '/openrelay.mjs', bundled + '/agentpeerchat.mjs');
+  await copyFile('cli/agentgram.mjs', bundled + '/agentpeerchat.mjs');
   for (const file of [...root.files, 'README.md'])
     await cp(file, source + '/' + file, { recursive: true });
-  await copyFile('cli/openrelay.mjs', source + '/cli/agentpeerchat.mjs');
+  await copyFile('cli/agentgram.mjs', source + '/cli/agentpeerchat.mjs');
   await cp('skills/openrelay', source + '/skills/agentpeerchat', { recursive: true });
   for (const old of [legacy, previous]) {
     const aliases = ['agentpeerchat', ...(old === previous ? ['relay-chat'] : [])];

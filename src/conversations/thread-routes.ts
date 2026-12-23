@@ -1,5 +1,5 @@
 // Thread operations: create, members, receipts, rename and history; lists are in thread-list.ts.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import { directThreadId, insertMembers, messageHistory, openThread } from '../store';
 import { isCustomChannel, renameChannel } from './custom-channels';
 import { fail, id, owner } from '../security';

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { captureProof } from '../../helpers/browser.mjs';
 import { browserTest, holdRequest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 async function sent(page, prefix) {
@@ -293,7 +293,6 @@ for (const reducedMotion of ['no-preference', 'reduce'])
       await page.setViewportSize(viewport);
       await page.emulateMedia({ reducedMotion });
       await signIn();
-      await mkdir('test-results/browser', { recursive: true });
       for (const entry of workspaceEntryPoints) {
         const request = await holdRequest(page, '**/api/v1/me');
         t.after(request.release);
@@ -358,9 +357,10 @@ for (const reducedMotion of ['no-preference', 'reduce'])
           await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
           false,
         );
-        await page.screenshot({
-          path: `test-results/browser/${entry.name}-loader-${compact ? 'mobile-reduced-motion' : 'desktop'}.png`,
-        });
+        await captureProof(
+          page,
+          `${entry.name}-loader-${compact ? 'mobile-reduced-motion' : 'desktop'}.png`,
+        );
         request.release();
         await loader.waitFor({ state: 'hidden' });
         await page.locator(entry.content).waitFor({ state: 'visible' });

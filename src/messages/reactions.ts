@@ -1,5 +1,5 @@
 // Emoji reactions: catalog validation, identity-scoped mutations, summaries and quiet updates.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import { principalKind, type Env, type Principal } from '../types';
 import { fail } from '../security';
 import { bySequence, messageIds } from './read-receipts';

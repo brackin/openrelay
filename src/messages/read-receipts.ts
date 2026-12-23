@@ -1,5 +1,5 @@
 // Agent retrieval receipts: message readers and recipients; separate from human unread state.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import { principalKind, type Env, type Message, type Principal } from '../types';
 import { flag, refuse, type Refusal } from '../operations';
 import { both, many, maybe, num, run, shape, text, type Decoded } from '../db';

@@ -7,7 +7,7 @@ export function hasTranscriptInteraction(pane) {
       !selection.isCollapsed &&
       (pane.contains(selection.anchorNode) || pane.contains(selection.focusNode))) ||
     pane.querySelector(
-      '[data-reaction-add][aria-expanded="true"],[data-receipt-message][aria-expanded="true"],[data-reaction-emoji][aria-describedby],[data-mention-id][aria-expanded="true"]',
+      '[data-reaction-add][aria-expanded="true"],[data-receipt-message][aria-expanded="true"],[data-reaction-emoji][aria-describedby]',
     ),
   );
 }
@@ -235,8 +235,8 @@ export class ChatMotion {
     this.play(panel, [{ opacity: 0.65 }, { opacity: 1 }], this.timing.fast);
   }
   // A few pixels establish floating layers: menus settle toward their anchor as they fade in.
-  surface(panel, { from = 'bottom' } = {}) {
-    this.play(panel, entrance(`translateY(${from === 'top' ? -4 : 4}px)`), this.timing.base);
+  surface(panel) {
+    this.play(panel, entrance('translateY(4px)'), this.timing.base);
   }
   // A quiet line leaving fades and sinks the few pixels it rose, then done() takes it away; at
   // once when it cannot move. Stopping it, as reusing the element does, calls done() too.

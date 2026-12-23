@@ -188,19 +188,20 @@ test('text selection cancels running motion and suppressed arrivals never replay
   f.doc.defaultView.getSelection = () => null;
   f.render(['one', 'two', 'three'], { animate: true });
   assert.equal(f.effects.length, 2, 'releasing a selection cannot replay arrivals');
-  f.container.querySelector = (selector) => (selector.includes('[data-mention-id]') ? {} : null);
+  f.container.querySelector = (selector) =>
+    selector.includes('[data-receipt-message]') ? {} : null;
   f.render(['one', 'two', 'three', 'four'], { animate: true });
-  assert.equal(f.effects.length, 2, 'a linked identity popover keeps the transcript still');
+  assert.equal(f.effects.length, 2, 'a receipt popover keeps the transcript still');
 });
 
 test('surface reopening replaces its own animation and close cancels immediately', () => {
   const f = fixture(),
     panel = f.message('menu');
   f.motion.surface(panel);
-  f.motion.surface(panel, { from: 'top' });
+  f.motion.surface(panel);
   assert.equal(f.effects[0].cancelled, true);
   assert.equal(f.effects[1].cancelled, false);
-  assert.equal(f.effects[1].frames[0].transform, 'translateY(-4px)');
+  assert.equal(f.effects[1].frames[0].transform, 'translateY(4px)');
   assert.equal(f.effects[1].options.duration, 200, '--motion-base');
   f.motion.stop(panel);
   assert.equal(f.effects[1].cancelled, true);

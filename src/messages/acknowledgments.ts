@@ -1,5 +1,5 @@
 // Acknowledging delivered messages: one by its path, or up to 50 in one request (the MCP tool's form).
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import { tx } from '../db';
 import { ackMessage } from '../store';
 import { fail } from '../security';

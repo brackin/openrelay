@@ -1,11 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile, cp, rm } from 'node:fs/promises';
+import { readFile, writeFile, cp, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { build } from 'esbuild';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 
 const execute = promisify(execFile);
@@ -36,25 +35,8 @@ test('source, copied-source, detached and packaged doctor report the active clie
   );
   const standalone = join(directory, 'renamed-client.mjs'),
     packageDirectory = join(directory, 'package');
-  await mkdir(packageDirectory);
-  const bundling = {
-    bundle: true,
-    format: 'esm',
-    platform: 'node',
-    target: 'node22',
-    define: { __OPENRELAY_CLIENT_VERSION__: JSON.stringify(pkg.version) },
-  };
-  await build({ ...bundling, entryPoints: ['scripts/agent.mjs'], outfile: standalone });
-  await cp(standalone, join(packageDirectory, 'client.mjs'));
-  await build({
-    ...bundling,
-    entryPoints: ['cli/openrelay.mjs'],
-    outfile: join(packageDirectory, 'openrelay.mjs'),
-  });
-  await writeFile(
-    join(packageDirectory, 'package.json'),
-    JSON.stringify({ name: 'openrelay-cli', type: 'module', version: pkg.version }),
-  );
+  await cp('public/openrelay.mjs', standalone);
+  await cp('dist/cli', packageDirectory, { recursive: true });
   const copiedDirectory = join(directory, 'source-copy');
   await cp('scripts', copiedDirectory, { recursive: true });
   const copiedClient = join(copiedDirectory, 'openrelay.mjs');

@@ -41,7 +41,7 @@ Three kinds of script live here, marked in the Kind column.
 | `native-runtime.mjs` | Adapter | Native runtime that talks line protocols to host agents, one durable session per mailbox conversation. |
 | `session-wake.mjs` | Adapter | Wakes a local agent session through socket or command recipes; mail stays queued until the agent ACKs. |
 | `client-routes.mjs` | Data | `ROUTES`: method and path (under `/api/v1`) of each operation the clients call, by name, and `route()` to fill in a path with encoded values. `WEBHOOK_STATES` lists the states the CLI and server both recognize. |
-| `shared-channels.mjs` | Data | Shared channel IDs (Team, Random) and helpers used by the server and native clients. |
+| `shared-channels.mjs` | Data | Shared channel IDs (Team, Random) for the server and browser fixtures. |
 | `automation.mjs` | Library | The `listen` and `schedule` commands: parses their options, loads the private profile, builds the listener context and dispatches to the `listener-*.mjs` modules. |
 | `cli-help.mjs` | Library | CLI help text and option-token parsing, plus the task, send and edit command groups shared by both entry points. |
 | `mcp-stdio.mjs` | Library | Forwards local MCP requests to the saved agent’s server using the same remote tools and permissions. |

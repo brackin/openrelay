@@ -1,5 +1,5 @@
 // Browser Web Push API: the public VAPID key and human subscriptions. Delivery is in push-delivery.ts.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import type { Env } from '../types';
 import { fail, hash } from '../security';
 import { validBrowserKey } from './realtime';

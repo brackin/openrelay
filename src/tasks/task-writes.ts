@@ -210,9 +210,7 @@ export function card(post: unknown, task: Task): Place {
   return {
     thread: task.thread_id,
     reply:
-      post.reply_to === undefined
-        ? task.source_message_id
-        : optionalId(post.reply_to, 'reply_to', 'msg'),
+      post.reply_to === undefined ? task.source_message_id : optionalId(post.reply_to, 'reply_to'),
   };
 }
 /** The topic a reply joins: a group topic's root. A reply in a direct conversation joins none. */

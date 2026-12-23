@@ -2,9 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
-import { runCli } from '../../helpers/cli.mjs';
-import { mkdtemp, readFile, writeFile, stat, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { cliFixture, serveCli, runCli } from '../../helpers/cli.mjs';
+import { readFile, writeFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 function execute(args, input, env = {}, entry = 'scripts/agent.mjs') {
   return runCli(
@@ -15,13 +14,12 @@ function execute(args, input, env = {}, entry = 'scripts/agent.mjs') {
   );
 }
 test('standalone connect verifies identity, saves private config and retries confirmation idempotently', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'agentgram-connect-'));
   let kind = 'agent',
     identityId = 'agt_fixture',
     sends = 0;
   const keys = [],
     requests = [];
-  const server = createServer(async (req, res) => {
+  const { root: directory, url } = await cliFixture(t, async (req, res) => {
     requests.push(req.url);
     assert.equal(req.headers.authorization, 'Bearer agt_fixture_key');
     res.setHeader('Content-Type', 'application/json');
@@ -41,13 +39,8 @@ test('standalone connect verifies identity, saves private config and retries con
     res.statusCode = 404;
     res.end('{}');
   });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(async () => {
-    await new Promise((resolve) => server.close(resolve));
-    await rm(directory, { recursive: true, force: true });
-  });
   const config = {
-    url: `http://127.0.0.1:${server.address().port}/private`,
+    url: url + '/private',
     principal_id: identityId,
     token: 'agt_fixture_key',
     token_id: 'tok_fixture',
@@ -149,19 +142,17 @@ test(
     skip: !process.allowedNodeEnvironmentFlags.has('--use-env-proxy'),
   },
   async (t) => {
-    const server = createServer((_req, response) => {
+    const url = await serveCli(t, (_req, response) => {
       response.setHeader('Content-Type', 'application/json');
       response.end(JSON.stringify({ principal: { id: 'agt_local', kind: 'agent' } }));
     });
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-    t.after(() => server.close());
     // A deliberately unavailable proxy makes a missing local exception observable.
     for (const entry of ['scripts/agent.mjs', 'cli/openrelay.mjs']) {
       const result = await execute(
         ['me'],
         '',
         {
-          OPENRELAY_URL: 'http://127.0.0.1:' + server.address().port,
+          OPENRELAY_URL: url,
           OPENRELAY_TOKEN: 'agt_local_fixture',
           HTTP_PROXY: 'http://127.0.0.1:1',
           http_proxy: 'http://127.0.0.1:1',
@@ -178,11 +169,10 @@ test(
 );
 
 test('summary persists membership discovery across restarts, finds an old group newly joined without messages, and never acks', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'openrelay-summary-'));
   let joined = false,
     pending = true;
   const calls = [];
-  const server = createServer((req, res) => {
+  const { root: directory, url } = await cliFixture(t, (req, res) => {
     calls.push(req.method + ' ' + req.url);
     res.setHeader('Content-Type', 'application/json');
     if (req.url === '/api/v1/me')
@@ -213,19 +203,8 @@ test('summary persists membership discovery across restarts, finds an old group 
     res.statusCode = 404;
     res.end('{}');
   });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(async () => {
-    await new Promise((resolve) => server.close(resolve));
-    await rm(directory, { recursive: true, force: true });
-  });
   const path = join(directory, 'config.json');
-  await import('node:fs/promises').then((fs) =>
-    fs.writeFile(
-      path,
-      JSON.stringify({ url: `http://127.0.0.1:${server.address().port}`, token: 'agt_fixture' }),
-      { mode: 0o600 },
-    ),
-  );
+  await writeFile(path, JSON.stringify({ url, token: 'agt_fixture' }), { mode: 0o600 });
   const env = { OPENRELAY_CONFIG: path };
   let result = await execute(['summary', '--once'], '', env);
   assert.equal(result.code, 0, result.stderr);
@@ -279,7 +258,7 @@ test('summary persists membership discovery across restarts, finds an old group 
     '{truncated',
     'null',
     JSON.stringify({
-      url: `http://127.0.0.1:${server.address().port}/api/v1`,
+      url: url + '/api/v1',
       principal_id: 'agt_fixture',
       thread_ids: { bad: true },
     }),
@@ -317,26 +296,14 @@ test('summary persists membership discovery across restarts, finds an old group 
 });
 
 test('summary reads once and never starts a resident stream', { timeout: 10000 }, async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'openrelay-summary-once-'));
   let requests = 0;
-  const server = createServer((req, res) => {
+  const { root: directory, url } = await cliFixture(t, (req, res) => {
     requests++;
     res.statusCode = 500;
     res.end();
   });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const path = join(directory, 'config.json');
-  await import('node:fs/promises').then((fs) =>
-    fs.writeFile(
-      path,
-      JSON.stringify({ url: `http://127.0.0.1:${server.address().port}`, token: 'agt_fixture' }),
-      { mode: 0o600 },
-    ),
-  );
-  t.after(async () => {
-    await new Promise((resolve) => server.close(resolve));
-    await rm(directory, { recursive: true, force: true });
-  });
+  await writeFile(path, JSON.stringify({ url, token: 'agt_fixture' }), { mode: 0o600 });
   for (const args of [['summary'], ['summary', '--wait'], ['watch']]) {
     const result = await execute(args, '', { OPENRELAY_CONFIG: path });
     assert.equal(result.code, 1);

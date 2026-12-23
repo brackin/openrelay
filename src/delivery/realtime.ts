@@ -1,5 +1,5 @@
 // Browser live updates: the native server-sent event stream and its session-key check.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import type { Env } from '../types';
 import { fail, checkOrigin, usableToken } from '../security';
 import { exists } from '../db';

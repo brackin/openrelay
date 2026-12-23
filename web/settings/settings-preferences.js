@@ -6,7 +6,7 @@ import { createInboxBadge, watchInboxBadge } from '../inbox/inbox-badge.js';
 // Browser notifications for this person. The badge's push controller owns the state.
 const pushButton = $('button#browser-push-button'),
   pushHelp = $('#browser-push-help');
-export const badge = createInboxBadge({ api, onPush: undefined, onPushChange: renderPush });
+export const badge = createInboxBadge({ api, onPushChange: renderPush });
 watchInboxBadge(badge);
 pushHelp.textContent =
   /Safari/.test(navigator.userAgent) && !/Chrome|Chromium|Edg/.test(navigator.userAgent)

@@ -271,6 +271,9 @@ browserTest(
         sessionStorage.setItem(
           'openrelay-drafts:' + identity,
           JSON.stringify([
+            ['topic:msg_channel:root', { text: 'Parked', targets: [] }],
+            ['topic:msg_channel:msg_reply', { text: 'Earlier reply', targets: [] }],
+            ['topic:msg_channel', { text: 'Reply', targets: [], anchor: { id: 'msg_reply' } }],
             ['topic:' + root.id, { text: 'Keep this unsent draft', targets: [], attempt: null }],
             [
               'topic:' + other.id,
@@ -281,10 +284,15 @@ browserTest(
       },
       { identity: owner.principal.id, root, other, attempt: { key, data } },
     );
+    const lookups = [];
+    page.on('request', (r) => {
+      if (r.url().includes('/messages/msg_channel')) lookups.push(r.url());
+    });
     await page.reload();
     await page.waitForFunction(
       () => document.querySelector('#main-message').value === 'Keep this unsent draft',
     );
+    assert.deepEqual(lookups, [], 'DM recovery skips parked and anchored channel replies');
     await page.locator('#direct-saved-draft').selectOption('topic:' + other.id);
     await page.locator('.direct-drafts button').click();
     assert.equal(await page.locator('#main-message').inputValue(), data.content);

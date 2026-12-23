@@ -74,7 +74,7 @@ function renderPrincipals() {
   renderPeople(principals, { start: startThread, starting: startingThread, edit, toggle });
 }
 
-const receivingPage = new ReceivingPage({
+export const receivingPage = new ReceivingPage({
   api,
   avatar: personAvatar,
   openWake: (agent) => {
@@ -114,6 +114,7 @@ export function reset() {
 /** @param {string} next */
 export function show(next) {
   if (view === next) return;
+  if (view === 'receiving') receivingPage.stop();
   if (view === 'access') leaveWorkspace();
   else navigation++;
   view = next;
@@ -125,8 +126,7 @@ export function show(next) {
       keys.scrollIntoView({ block: 'start' });
     }
   }
-  if (view === 'receiving') receivingPage.start();
-  else receivingPage.stop();
+  if (view === 'receiving') receivingPage.render();
 }
 /** @param {boolean} disabled */
 function disableMessaging(disabled) {
@@ -340,11 +340,6 @@ function singleClick(selector, work) {
     control.disabled = false;
   });
 }
-function resume() {
-  receivingPage.availabilityChanged();
-  void refresh();
-}
-
 /** @param {() => void} onSignOut */
 export function init(onSignOut) {
   createAppExperience({
@@ -355,7 +350,7 @@ export function init(onSignOut) {
       openModal(title, description);
       $('#modal-submit').textContent = 'Close';
     },
-    onResume: resume,
+    onResume: refresh,
   });
   $('#logout').addEventListener('click', () =>
     attempt(async () => {
@@ -378,7 +373,6 @@ export function init(onSignOut) {
   $('#create-key').addEventListener('click', createKey);
   singleClick('#invite-human', inviteHuman);
   singleClick('#export-history', exportHistory);
-  document.addEventListener('visibilitychange', resume);
-  window.addEventListener('offline', () => receivingPage.availabilityChanged());
+  document.addEventListener('visibilitychange', refresh);
   setInterval(() => void refresh(), 30000);
 }

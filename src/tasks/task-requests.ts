@@ -1,5 +1,5 @@
 // Task requests: write bodies, shared query and path parameters, MCP arguments and request digests.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import { hash } from '../security';
 import {
   compact,

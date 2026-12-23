@@ -1,6 +1,6 @@
 // Durable task records: rows and snapshots, field values, access, permissions and how a task is shown.
 import type { Env, Principal } from '../types';
-import { fail, hash, str } from '../security';
+import { fail, hash } from '../security';
 import { findThread, memberOf, isMember } from '../conversations/conversation-access';
 import type { SignedIn } from '../operations';
 import {
@@ -70,11 +70,11 @@ export const isReceipt = shape({
 export const columns = taskFields.map((field) => 't.' + field).join(',');
 export function snapshot(saved: string): Task {
   const value = parseJsonColumn(saved);
-  const fields: Row = Object.fromEntries(
-    taskFields.map((field) => [field, record(value) ? value[field] : undefined]),
-  );
+  const fields: Row = {};
+  if (record(value)) for (const field of taskFields) fields[field] = value[field];
   // Snapshots saved before 0035 have no availability; it projects as false.
-  return decode(isTask, { ...fields, available_to_agents: fields.available_to_agents ?? 0 });
+  fields.available_to_agents ??= 0;
+  return decode(isTask, fields);
 }
 /** JSON with sorted object keys, so equal values have one text. */
 export function canonical(value: unknown): string {
@@ -89,17 +89,22 @@ export function bounded(task: Task) {
   if (new TextEncoder().encode(JSON.stringify(task)).length > 60000)
     fail(400, 'task_too_large', 'Task text must fit within 60 KiB.');
 }
-export function optionalId(value: unknown, field: string, prefix?: string): string | null {
+export function optionalId(value: unknown, field: string): string | null {
   if (value == null) return null;
-  const result = str(value, field, 80);
+  if (typeof value !== 'string' || !value.trim() || value.length > 80)
+    fail(400, 'invalid_field', `${field} must be a nonempty string of at most 80 characters.`);
+  const result = value.trim();
   if (field === 'requested_to' && result.toLowerCase() === 'any')
     fail(
       400,
       'invalid_field',
       'requested_to needs a person ID. To offer work to any agent, use available_to_agents:true with requested_to:null (CLI: --any-agent).',
     );
-  if (prefix !== undefined && !new RegExp(`^${prefix}_[A-Za-z0-9_-]{1,76}$`).test(result))
-    fail(400, 'invalid_field', `${field} must be a ${prefix}_ ID.`);
+  if (
+    (field === 'source_message_id' || field === 'reply_to') &&
+    !/^msg_[A-Za-z0-9_-]{1,76}$/.test(result)
+  )
+    fail(400, 'invalid_field', field + ' must be a msg_ ID.');
   return result;
 }
 export const isAvailable = (task: Task) =>

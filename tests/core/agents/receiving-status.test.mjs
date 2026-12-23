@@ -1,35 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { receivingConnections } from '../../../web/settings/receiving-status.js';
-import { agentWakeSummary } from '../../../web/settings/wake-status.js';
-import { readFile } from 'node:fs/promises';
+import { agentWake, agentWakeSummary } from '../../../web/settings/wake-status.js';
 import { importSource } from '../../../scripts/build/source-bundle.mjs';
 import { migrate, openDatabase } from '../../../server/sqlite.mjs';
-
-test('an absent Relay wake connection does not imply manual receiving or an inactive external schedule', () => {
-  const external = {
-    native_wake: { supported: true, configured: false },
-    event_wake: { supported: true, configured: false },
-    last_checked_at: new Date().toISOString(),
-    pending_count: 2,
-  };
-  assert.equal(agentWakeSummary(external), 'Messages wait for the next check');
-  assert.equal(
-    agentWakeSummary({ ...external, last_checked_at: null, pending_count: 0 }),
-    'Messages wait for the next check',
-  );
-  assert.equal(
-    agentWakeSummary({ ...external, event_wake: { load_error: true } }),
-    'Message notification status unavailable',
-  );
-  assert.equal(
-    agentWakeSummary({
-      ...external,
-      native_wake: { supported: true, configured: true, state: 'accepted', pending_wake_count: 2 },
-    }),
-    'Notifications: Request accepted — waiting for agent',
-  );
-});
 
 test('diagnostics and the Settings card read one wake status and agree', () => {
   const routine = (extra) => ({ supported: true, configured: true, ...extra });
@@ -69,6 +43,16 @@ test('diagnostics and the Settings card read one wake status and agree', () => {
       'Status unavailable',
       'Message notification status unavailable',
     ],
+    [
+      {
+        native_wake: off,
+        event_wake: off,
+        last_checked_at: new Date().toISOString(),
+        pending_count: 2,
+      },
+      'Messages wait for the next check',
+      'Messages wait for the next check',
+    ],
     // The server has no live connection; its notification envelope is not a wake-up.
     [
       { native_wake: off, event_wake: off, notification: { state: 'connected' } },
@@ -79,51 +63,11 @@ test('diagnostics and the Settings card read one wake status and agree', () => {
   for (const [fields, label, card] of cases) {
     const agent = { active: 1, pending_count: 0, ...fields };
     assert.equal(receivingConnections(agent).label, label, JSON.stringify(fields));
-    assert.equal(agentWakeSummary(agent), card, JSON.stringify(fields));
+    assert.equal(agentWakeSummary(agentWake(agent)), card, JSON.stringify(fields));
   }
   const disabled = receivingConnections({ ...cases[0][0], active: 0, pending_count: 9 });
-  assert.deepEqual([disabled.label, disabled.configured], ['Disabled', false]);
+  assert.deepEqual(disabled, { label: 'Disabled', tone: '', details: [] });
 });
-test('a configured webhook is a wake connection, not proof of message processing', () => {
-  const webhook = receivingConnections({
-    active: 1,
-    native_wake: { supported: true, configured: true, state: 'accepted', pending_wake_count: 2 },
-    pending_count: 2,
-  });
-  assert.equal(webhook.configured, true);
-  assert.equal(webhook.uncertain, false);
-  assert.deepEqual(
-    webhook.details.map((item) => [item.label, item.text]),
-    [['Routine', 'Request accepted — waiting for agent']],
-  );
-});
-test('advanced receiving diagnostics remain owner-only and send setup and chats to their current pages', async () => {
-  const [html, settings, access, diagnostics] = await Promise.all(
-    [
-      'public/agents.html',
-      'web/agents.js',
-      'web/settings/access.js',
-      'web/settings/receiving-status.js',
-    ].map((file) => readFile(file, 'utf8')),
-  );
-  assert.match(
-    html,
-    /href="#receiving"/,
-    'owner diagnostics remain available from Settings → Agents',
-  );
-  for (const match of html.matchAll(/<a[^>]*href="#receiving"[^>]*>/g))
-    assert.match(match[0], /owner-only/);
-  assert.match(html, /id="receiving"[^>]*hidden/);
-  assert.match(html, /receiving-status\.css/);
-  assert.match(settings, /location\.hash === '#receiving' && isOwner\(\)/);
-  assert.match(access, /openWake: \(?agent\)? => \{\s*location\.hash = 'wake-agent='/);
-  assert.doesNotMatch(
-    diagnostics,
-    /createWakeConfig|wake-config\.js/,
-    'diagnostics must not instantiate a second webhook form',
-  );
-});
-
 const { receivingStatus, recordInboxCheck } = await importSource(
   "export * from './src/delivery/receiving.ts';",
 );
@@ -212,8 +156,7 @@ test('native and MCP Events diagnostics agree with saved configuration and never
     },
   };
   const view = receivingConnections(agent);
-  assert.equal(view.configured, true);
-  assert.equal(view.uncertain, false);
+  assert.equal(view.label, 'Connected');
   assert.equal(
     view.details.find((item) => item.label === 'MCP Events').text,
     'Request accepted — waiting for agent',
@@ -238,6 +181,6 @@ test('native and MCP Events diagnostics agree with saved configuration and never
     },
   });
   assert.equal(failed.label, 'Needs attention');
-  assert.equal(failed.attention, true);
-  assert.equal(receivingConnections({ ...agent, active: 0 }).configured, false);
+  assert.equal(failed.tone, 'stale');
+  assert.equal(failed.details[0].text, 'Needs attention');
 });

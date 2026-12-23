@@ -1252,74 +1252,12 @@ section.agent-detail-section:has(#agent-detail-update[hidden]) {
   }
 }
 
-/* The shared form dialog (#modal), toast and connection banner, also used by the sign-in page. */
-#modal input:not([type='checkbox']),
-#modal select,
-#modal textarea {
-  margin-top: 7px;
-}
-#modal {
-  width: min(480px, calc(100vw - 24px));
-  overflow: auto;
-  padding: var(--space-6);
-}
-.modal-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-#modal h2 {
-  font-size: var(--text-dialog);
-  font-weight: 600;
-  line-height: var(--leading-tight);
-  letter-spacing: var(--tracking-title);
-  margin: var(--space-3-5) 0 var(--space-2);
-}
-#modal-description {
-  font-size: var(--text-sm);
-  color: var(--muted);
-  line-height: var(--leading-relaxed);
-}
-#modal-fields > label {
-  display: block;
-  font-size: var(--text-sm);
-  font-weight: 500;
-  margin: var(--space-4-5) 0;
-}
-#modal-fields textarea {
-  min-height: 140px;
-  resize: vertical;
-}
-#modal-submit {
-  margin-top: var(--space-4-5);
-}
-#modal .secret-box {
-  min-height: 180px;
-  font-size: var(--text-xs);
-  line-height: var(--leading-relaxed);
-}
 .connection-banner {
   margin: var(--space-3) var(--space-6);
   padding: var(--space-3);
   border-radius: var(--radius-control);
   background: var(--wash);
   font-size: var(--text-sm);
-}
-#toast {
-  position: fixed;
-  z-index: var(--z-toast);
-  bottom: 24px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: calc(100vw - 32px);
-  padding: var(--space-3) var(--space-4-5);
-  background: var(--ink);
-  color: var(--on-accent);
-  border-radius: var(--radius-card);
-  font-size: var(--text-sm);
-  line-height: var(--leading-normal);
-  box-shadow: var(--shadow-popover);
 }
 @media (max-width: 720px) {
   .section-heading h2,
@@ -1403,9 +1341,6 @@ section.agent-detail-section:has(#agent-detail-update[hidden]) {
   }
   .setup-progress {
     padding: var(--space-3);
-  }
-  #modal {
-    padding: var(--space-5) var(--space-4-5);
   }
 }
 

@@ -89,7 +89,6 @@
     "scripts/native-peer.mjs",
     "scripts/native-runtime.mjs",
     "scripts/native-mailbox.mjs",
-    "scripts/shared-channels.mjs",
     "scripts/client-routes.mjs",
     "scripts/message-output.mjs",
     "scripts/direct-delivery.mjs",

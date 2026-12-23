@@ -1,6 +1,6 @@
 // Operation registry: each API operation is defined once. Its zod schemas parse the HTTP path, query
 // and body and drive the MCP tools, OpenAPI and the CLI's request shapes; run() does the work.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import type { McpServer } from '@modelcontextprotocol/server';
 import type { Env, Principal, RequestContext } from './types';
 import { body as jsonBody, checkOrigin, fail, type Identity } from './security';

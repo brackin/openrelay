@@ -1,9 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { nativeBrowserFixture } from '../../helpers/native-browser.mjs';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { proofDirectory } from '../../helpers/browser.mjs';
+import { captureProof } from '../../helpers/browser.mjs';
 
 test(
   'Help shares app navigation, contents anchors and usable mobile developer documentation',
@@ -79,9 +77,8 @@ test(
         .locator('#inbox-and-notifications')
         .evaluate((element) => Math.abs(element.getBoundingClientRect().top) < 100),
     );
-    const proof = proofDirectory('documentation');
-    await mkdir(proof, { recursive: true });
-    await page.screenshot({ path: join(proof, 'guide-mobile.png'), fullPage: true });
+
+    await captureProof(page, 'documentation/guide-mobile.png', { fullPage: true });
 
     const management = page.getByRole('link', { name: 'Workspace', exact: true });
     assert.equal(await management.getAttribute('href'), '/agents.html#access');
@@ -112,6 +109,6 @@ test(
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(base + '/guide.html');
     await assertFits('Desktop Help');
-    await page.screenshot({ path: join(proof, 'guide-desktop.png'), fullPage: true });
+    await captureProof(page, 'documentation/guide-desktop.png', { fullPage: true });
   },
 );

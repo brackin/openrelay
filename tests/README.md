@@ -21,7 +21,7 @@ To run a group after building, use `node --test "tests/core/chat/*.test.mjs"` or
 
 ## Conventions
 
-- Run focused tests with `node --test` after `npm run build:server`; browser and installed-client tests need current generated assets.
+- Run focused tests with `node --test` after `npm run build:server`; the API, browser and installed-client tests use the built server and assets. Rebuild after source changes.
 - Use `importSource` from `scripts/build/source-bundle.mjs` for TypeScript exports. Put dependencies that share classes or state in the same bundle. For a complete API use `helpers/worker.mjs`.
 - Run send, retry and task workflows on the source launcher, standalone download and extracted package. Test shared behavior once on source. Check help options in process and verify write-command help makes no requests through each entry point. Keep separate checks for installation, updates and older clients.
 - API tests use `helpers/conversation-api.mjs`: in-memory SQLite, migrations, seeded owner and agent identities and the bundled `src/`.
@@ -63,7 +63,7 @@ For a first install, start with [local setup](core/server/setup-local.test.mjs),
 | `helpers/conversation-api.mjs` | Test helper | API fixture with seeded identities, authenticated calls, an owner-only option and optional pre-migration schema. |
 | `helpers/frontend.mjs` | Test helper | Rebuilds edited frontend sources in a temporary checkout of `web/` and `public/`. |
 | `helpers/mcp-client.mjs` | Test helper | Connects a real MCP client to an in-memory API fixture for the selected protocol version. |
-| `helpers/worker.mjs` | Test helper | Bundles `src/index.ts` once per test process. Exposes the API worker, hash helper and bundle source for CLI subprocesses. |
+| `helpers/worker.mjs` | Test helper | Loads the built API worker for fixtures and CLI subprocesses. Computes expected hashes independently with Node crypto. |
 | `helpers/native-browser.mjs` | Test helper | Starts an isolated app and browser, tracks requests and detects page errors. Use `initialize: false` to seed custom identities and `holdRequest` to pause the next request. |
 | `helpers/native-server.mjs` | Test helper | Shared disposable app, loopback server and cleanup for browser, server, CLI and delivery tests. |
 | `helpers/setup-api.mjs` | Test helper | In-memory API before owner creation, with a replaceable default access key. |

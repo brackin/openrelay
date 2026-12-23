@@ -95,10 +95,9 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `messages/reaction-popovers.js` | Library | Emoji search, picker and the list of people who reacted. |
 | `shared/modal.js` | Library | The shared form dialog, one-time secret display and toast for the sign-in page and Access. |
 | `chat/paged-feed.js` | Library | Paged history shared by the chat transcript, its reply thread, Tasks, the Inbox and the agent mailbox: cursors, older pages, merging and de-duplication. |
-| `shared/polling-scheduler.js` | Library | Connection diagnostics polling. Concurrent refreshes share a cycle with one catch-up when the page is visible. |
 | `shared/pwa.js` | Library | Install button, offline banner and viewport sizing shared by app pages. |
 | `messages/read-receipts.js` | Library | Fetches and shows who has read a message in a hover or pinned popover. |
-| `settings/receiving-status.js` | Library | Connection diagnostics and wake status. Keep filters and detail actions mounted across refreshes so keyboard focus stays put. |
+| `settings/receiving-status.js` | Library | Connection diagnostics and wake status, using the same observations and refresh timer as the Agents tab. Keep filters and detail actions mounted across refreshes so keyboard focus stays put. |
 | `settings/shared-instructions.js` | Library | Shared instruction editor, unsaved drafts and version conflicts. |
 | `shared/submit-shortcut.js` | Library | Platform shortcut labels and keyboard submission for forms and editable fields. |
 | `messages/emoji-data.d.ts` | Types | Shape of the generated emoji catalog consumed by the reaction picker. |
@@ -131,7 +130,7 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `styles/owner-questions.css` | The "Waiting on you" rows and Resolve, and the question banner in a thread or DM |
 | `styles/tasks.css` | The Tasks section and dialogs |
 | `styles/agents.css`, `styles/access.css`, `styles/receiving-status.css` | Settings, Access and connection diagnostics |
-| `styles/management.css` | Owner setup, sign-in, and invitation forms |
+| `styles/management.css`, `styles/modal.css` | Owner setup, sign-in and invitation forms, plus the key dialog and toast shared with Settings |
 | `styles/profile-icons.css` | Shared icon picker for Settings and new MCP identities |
 | `styles/mcp-connect.css` | MCP consent |
 | `styles/help.css` | Published Help pages |

@@ -1,9 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { nativeBrowserFixture } from '../../helpers/native-browser.mjs';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { proofDirectory } from '../../helpers/browser.mjs';
+import { captureProof } from '../../helpers/browser.mjs';
 
 test(
   'Team UI preserves existing agent messages, scoped replies, direct privacy and retry-safe drafts',
@@ -39,8 +37,7 @@ test(
           reply_to: topic.id,
         }),
       );
-    const proof = proofDirectory('team');
-    await mkdir(proof, { recursive: true });
+
     const mutations = [];
     page.on('request', (request) => {
       if (request.method() === 'POST') mutations.push(new URL(request.url()).pathname);
@@ -159,7 +156,7 @@ test(
     assert.deepEqual(await recipients(scoped), [grok.principal.id]);
     assert.equal(await page.locator('#topic-attention-label').innerText(), 'Notify: Everyone');
 
-    await page.screenshot({ path: join(proof, 'team-desktop.png') });
+    await captureProof(page, 'team/team-desktop.png');
     await page.locator('#close-topic').click();
     await page.locator('[data-action="open-topic"][data-id="' + saved.id + '"]').click();
     // The default label appears before the new topic has loaded and is sendable.
@@ -255,19 +252,19 @@ test(
       await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
       false,
     );
-    await page.screenshot({ path: join(proof, 'team-mobile.png') });
+    await captureProof(page, 'team/team-mobile.png');
     await page.locator('[data-action="open-topic"][data-id="' + topic.id + '"]').click();
     await page.locator('#topic-messages .message').first().waitFor();
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
       false,
     );
-    await page.screenshot({ path: join(proof, 'topic-mobile.png') });
+    await captureProof(page, 'team/topic-mobile.png');
     await page.locator('#close-topic').click();
     await page.locator('#open-nav').click();
     await page.locator('#new-dm').click();
     assert.equal(await page.locator('#dm-person option').count(), 3);
-    await page.screenshot({ path: join(proof, 'navigation-mobile.png') });
+    await captureProof(page, 'team/navigation-mobile.png');
     await page.goto(base + '/agents.html');
     await page.locator('#workspace').waitFor({ state: 'visible' });
     await page.locator('#agent-list .agent-card').first().waitFor();
@@ -275,6 +272,6 @@ test(
       await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
       false,
     );
-    await page.screenshot({ path: join(proof, 'settings-mobile.png') });
+    await captureProof(page, 'team/settings-mobile.png');
   },
 );

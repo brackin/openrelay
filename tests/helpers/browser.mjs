@@ -1,4 +1,4 @@
-// Launches the pinned headless Chromium for browser tests and names proof output directories.
+// Launches the pinned headless Chromium for browser tests and saves their CI screenshots.
 // Honours OPENRELAY_BROWSER_CHANNEL.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
@@ -21,7 +21,10 @@ export async function launchBrowser() {
   return chromium.launch(options);
 }
 
-export const proofDirectory = (name) => resolve('test-results', 'browser', name);
+// Playwright creates parent directories for both Page and Locator screenshots.
+export function captureProof(target, file, options = {}) {
+  return target.screenshot({ ...options, path: resolve('test-results', 'browser', file) });
+}
 
 // Component tests load the actual module graph without a server or a second list of imports.
 export async function componentPage(t, html, options) {

@@ -1,5 +1,5 @@
 // Task details, compact lists, receipts and mutation results.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import {
   date,
   nullableDate,

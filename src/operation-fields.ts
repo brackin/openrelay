@@ -1,5 +1,5 @@
 // Shared fields for HTTP requests and the MCP arguments that produce them.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import { refuse, type Refusal } from './validation';
 
 /** Measure text in UTF-16 code units to preserve the API's length limits. */

@@ -1,6 +1,12 @@
 // @ts-check
 // Wake setup dialog: native and MCP Events wake-ups with write-only credentials.
-import { pendingWake, wakeSummary, subscriptionActive, agentWakeSummary } from './wake-status.js';
+import {
+  pendingWake,
+  wakeSummary,
+  subscriptionActive,
+  agentWake,
+  agentWakeSummary,
+} from './wake-status.js';
 import { $, el, button } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
 import { copyField, say, tree } from './settings-content.js';
@@ -204,7 +210,8 @@ export class WakeDialog {
     this.clearMessages();
     const known = getReceiving(agent.id);
     $('#wake-agent-name').textContent = agent.name;
-    $('#wake-behavior').textContent = `${agent.name}: ${agentWakeSummary(known)}.`;
+    $('#wake-behavior').textContent =
+      `${agent.name}: ${agentWakeSummary(known && agentWake(known))}.`;
     $('details#wake-setup-details').open = true;
     this.method.value = openingMethod(known?.native_wake, known?.event_wake);
 

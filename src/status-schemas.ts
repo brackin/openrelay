@@ -1,6 +1,6 @@
 // Inbox, notifications, agent connections, coordination and client releases.
 import { WEBHOOK_STATES } from '../scripts/client-routes.mjs';
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import {
   date,
   nullableDate,

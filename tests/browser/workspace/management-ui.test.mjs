@@ -1,8 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { proofDirectory } from '../../helpers/browser.mjs';
+import { captureProof } from '../../helpers/browser.mjs';
 import {
   browserTest,
   holdRequest,
@@ -91,9 +89,8 @@ browserTest(
       true,
     );
     await page.setViewportSize({ width: 390, height: 844 });
-    const proof = proofDirectory('management');
-    await mkdir(proof, { recursive: true });
-    await page.screenshot({ path: join(proof, 'access-mobile.png') });
+
+    await captureProof(page, 'management/access-mobile.png');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.goto(base + '/manage.html#agent=' + muse.principal.id);
     await page.locator('#agent-dialog').waitFor();
@@ -154,9 +151,8 @@ browserTest(
     assert.equal(await page.locator('[data-receiving-action="wake"]').count(), 0);
     assert.doesNotMatch(await page.locator('.receiving-detail').innerText(), /Not reported/);
     await page.setViewportSize({ width: 390, height: 844 });
-    const proof = proofDirectory('management');
-    await mkdir(proof, { recursive: true });
-    await page.screenshot({ path: join(proof, 'diagnostics-mobile.png') });
+
+    await captureProof(page, 'management/diagnostics-mobile.png');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.equal(
       await page
@@ -217,8 +213,14 @@ browserTest(
     const name = page.locator('[data-receiving-agent="' + muse.principal.id + '"]'),
       detail = page.locator('.receiving-detail');
     await name.waitFor();
+    await waitForAppIdle(page);
+    let calls = 0;
+    page.on('request', (request) => {
+      if (request.url().endsWith('/agents/receiving')) calls++;
+    });
     /** Focuses a control, refreshes the diagnostics in the background, and checks the focus stayed. */
     async function keepsFocus(control, label) {
+      const before = calls;
       await control.focus();
       const refreshed = page.waitForResponse(
         (response) => new URL(response.url()).pathname === '/api/v1/agents/receiving',
@@ -226,6 +228,7 @@ browserTest(
       await page.evaluate(() => window.dispatchEvent(new Event('online')));
       await refreshed;
       await waitForAppIdle(page);
+      assert.equal(calls - before, 1, 'one status request for both Settings views');
       assert.ok(await control.evaluate((node) => node === document.activeElement), label);
     }
     await keepsFocus(page.locator('[data-receiving-filter="all"]'), 'the active filter');
@@ -244,6 +247,9 @@ browserTest(
       detail.getByRole('button', { name: 'Message notifications', exact: true }),
       'the details’ Message notifications',
     );
+    await detail.locator('[data-receiving-action="setup"]').click();
+    await page.locator('#wake-dialog').waitFor();
+    assert.equal(await page.locator('#wake-agent-name').innerText(), 'Muse');
   },
 );
 

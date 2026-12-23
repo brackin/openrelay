@@ -1,5 +1,5 @@
 // Response schemas of the published API contract: the OpenAPI components that operations reference.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 
 /** Name a plain response object once for OpenAPI references. */
 export const component = <T extends z.ZodRawShape>(id: string, fields: T) =>

@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { proofDirectory } from '../../helpers/browser.mjs';
+import { captureProof } from '../../helpers/browser.mjs';
 import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 const panel = '#read-receipts-popover';
@@ -170,9 +168,8 @@ browserTest(
       dimensions.panel.width <= 260 && dimensions.panel.height < 120,
       'two readers fit in a compact card',
     );
-    const proof = proofDirectory('read-receipts');
-    await mkdir(proof, { recursive: true });
-    await page.screenshot({ path: join(proof, 'read-receipts-mobile.png') });
+
+    await captureProof(page, 'read-receipts/read-receipts-mobile.png');
     await button.tap();
     await page.locator(panel).waitFor({ state: 'hidden' });
     await context.close();
@@ -233,9 +230,8 @@ browserTest(
     );
     assert.equal(await page.locator('#read-receipts-title').innerText(), 'Seen by');
     assert.equal(await page.locator('.receipt-note').count(), 0);
-    const proof = proofDirectory('compact-popovers');
-    await mkdir(proof, { recursive: true });
-    await page.screenshot({ path: join(proof, 'read-receipts-desktop.png') });
+
+    await captureProof(page, 'compact-popovers/read-receipts-desktop.png');
     // Yesterday spans a 25-hour day when daylight saving time ends.
     times.splice(
       0,

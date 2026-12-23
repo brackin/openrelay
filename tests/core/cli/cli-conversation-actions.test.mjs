@@ -4,6 +4,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cliApi as fixture, distributions } from '../../helpers/cli-api.mjs';
 
+const ids = (items) => items.map((item) => item.id);
+
 test('topic-reply accepts roots or nested reply IDs, preserves recipients and leaves legacy reply targets unchanged', async (t) => {
   const f = await fixture(t);
   for (const destination of [
@@ -56,13 +58,7 @@ test('topic order preserves defaults and bounded descending cursors, and invalid
       await f.send(0, { thread_id: root.thread_id, reply_to: root.id, content: 'Reply ' + index }),
     );
   const newest = await f.success(1, ['topic', root.id, '--order', 'desc']);
-  assert.deepEqual(
-    newest.items.map((item) => item.id),
-    replies
-      .slice(3)
-      .reverse()
-      .map((item) => item.id),
-  );
+  assert.deepEqual(ids(newest.items), ids(replies.slice(3)).reverse());
   assert.equal(newest.has_more, true);
   assert.equal(newest.next_cursor, String(replies[3].seq));
   const reads = f.db
@@ -83,33 +79,18 @@ test('topic order preserves defaults and bounded descending cursors, and invalid
     '--order',
     'desc',
   ]);
-  assert.deepEqual(
-    older.items.map((item) => item.id),
-    replies
-      .slice(0, 3)
-      .reverse()
-      .map((item) => item.id),
-  );
+  assert.deepEqual(ids(older.items), ids(replies.slice(0, 3)).reverse());
   assert.equal(older.has_more, false);
   assert.equal(older.next_cursor, String(replies[0].seq));
   const compatible = await f.success(1, ['topic', root.id], { entry: 'scripts/agent.mjs' });
-  assert.deepEqual(
-    compatible.items.map((item) => item.id),
-    replies.slice(0, 20).map((item) => item.id),
-  );
+  assert.deepEqual(ids(compatible.items), ids(replies.slice(0, 20)));
   const second = await f.send(0, { thread_id: root.thread_id, content: 'Another root' });
-  assert.deepEqual(
-    (await f.success(1, ['team'])).topics.items.map((item) => item.id),
-    [second.id, root.id],
-  );
-  assert.deepEqual(
-    (await f.success(1, ['topics'])).items.map((item) => item.id),
-    [second.id, root.id],
-  );
-  assert.deepEqual(
-    (await f.success(1, ['topics', root.thread_id, '--order', 'asc'])).items.map((item) => item.id),
-    [root.id, second.id],
-  );
+  assert.deepEqual(ids((await f.success(1, ['team'])).topics.items), [second.id, root.id]);
+  assert.deepEqual(ids((await f.success(1, ['topics'])).items), [second.id, root.id]);
+  assert.deepEqual(ids((await f.success(1, ['topics', root.thread_id, '--order', 'asc'])).items), [
+    root.id,
+    second.id,
+  ]);
   const before = (await f.requests()).length;
   for (const flags of [
     ['--order'],
@@ -142,13 +123,7 @@ test('topic limits preserve paging and invalid commands fail briefly without req
       }),
     );
   const team = await f.success(1, ['team', '--limit', '2']);
-  assert.deepEqual(
-    team.topics.items.map((item) => item.id),
-    roots
-      .slice(-2)
-      .reverse()
-      .map((item) => item.id),
-  );
+  assert.deepEqual(ids(team.topics.items), ids(roots.slice(-2)).reverse());
   assert.equal(team.topics.has_more, true);
   const earlier = await f.success(1, [
     'team',
@@ -158,28 +133,13 @@ test('topic limits preserve paging and invalid commands fail briefly without req
     '--limit',
     '2',
   ]);
-  assert.deepEqual(
-    earlier.topics.items.map((item) => item.id),
-    roots
-      .slice(1, 3)
-      .reverse()
-      .map((item) => item.id),
-  );
+  assert.deepEqual(ids(earlier.topics.items), ids(roots.slice(1, 3)).reverse());
   const topics = await f.success(1, ['topics', 'thr_team', '--limit', '1', '--order', 'asc']);
-  assert.deepEqual(
-    topics.items.map((item) => item.id),
-    [roots[0].id],
-  );
+  assert.deepEqual(ids(topics.items), [roots[0].id]);
   assert.equal(topics.next_cursor, String(roots[0].seq));
   assert.equal(topics.has_more, true);
   const newest = await f.success(1, ['topic', roots[0].id, '--limit', '2', '--order', 'desc']);
-  assert.deepEqual(
-    newest.items.map((item) => item.id),
-    replies
-      .slice(-2)
-      .reverse()
-      .map((item) => item.id),
-  );
+  assert.deepEqual(ids(newest.items), ids(replies.slice(-2)).reverse());
   assert.equal(newest.root.id, roots[0].id);
   assert.equal(newest.has_more, true);
   const older = await f.success(1, [
@@ -194,20 +154,11 @@ test('topic limits preserve paging and invalid commands fail briefly without req
     '2',
     '--compact',
   ]);
-  assert.deepEqual(
-    older.items.map((item) => item.id),
-    replies
-      .slice(1, 3)
-      .reverse()
-      .map((item) => item.id),
-  );
+  assert.deepEqual(ids(older.items), ids(replies.slice(1, 3)).reverse());
   assert.equal(older.next_cursor, String(replies[1].seq));
   assert.equal(older.has_more, true);
   const all = await f.success(1, ['topic', roots[0].id, '--limit', '100']);
-  assert.deepEqual(
-    all.items.map((item) => item.id),
-    replies.map((item) => item.id),
-  );
+  assert.deepEqual(ids(all.items), ids(replies));
   assert.equal(all.has_more, false);
 
   const before = (await f.requests()).length;
@@ -581,10 +532,7 @@ test('topic collaboration preserves catch-up cursors and client identity', async
     '1',
     '--compact',
   ]);
-  assert.deepEqual(
-    page.items.map((item) => item.id),
-    [reply.id],
-  );
+  assert.deepEqual(ids(page.items), [reply.id]);
   assert.equal(page.items[0].sender_name, 'Beta');
   assert.equal(page.next_cursor, String(reply.seq));
   assert.equal(page.has_more, true);
@@ -597,10 +545,7 @@ test('topic collaboration preserves catch-up cursors and client identity', async
     'author names are already present; no extra directory read',
   );
   const next = await f.success(0, ['topic-catch-up', root.id, '--after', page.next_cursor]);
-  assert.deepEqual(
-    next.items.map((item) => item.id),
-    [last.id],
-  );
+  assert.deepEqual(ids(next.items), [last.id]);
   assert.equal(next.has_more, false);
   assert.deepEqual(
     f.db

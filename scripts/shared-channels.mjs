@@ -1,6 +1,5 @@
 // @ts-check
-// Shared channel identities (Team, Random), used by the server and native clients. The API
-// operations the clients call are in client-routes.mjs.
+// Shared channel identities for the server and browser fixtures.
 /** @typedef {{ readonly id: string, readonly title: string }} Channel */
 /** @type {readonly [team: Channel, random: Channel]} */
 export const SHARED_CHANNELS = Object.freeze([

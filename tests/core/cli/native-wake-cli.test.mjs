@@ -1,11 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
+import { cliEnv, cliFixture } from '../../helpers/cli.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { conversationFixture, worker } from '../../helpers/conversation-api.mjs';
 import { NativeWakeDispatcher } from '../../../server/wake-dispatcher.mjs';
 import { createHash } from 'node:crypto';
@@ -64,8 +63,7 @@ for (const client of clients)
     const queue =
       f.db.prepare('SELECT * FROM native_wake_queue WHERE principal_id=?').get(agent.id) ?? null;
     const requests = [];
-    let base;
-    const server = createServer(async (incoming, outgoing) => {
+    const { root: directory, url: base } = await cliFixture(t, async (incoming, outgoing) => {
       requests.push(incoming.method + ' ' + incoming.url);
       try {
         const response = await worker.fetch(
@@ -79,13 +77,6 @@ for (const client of clients)
         outgoing.end('Fixture request failed.');
       }
     });
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-    t.after(async () => {
-      server.closeAllConnections();
-      await new Promise((resolve) => server.close(resolve));
-    });
-    base = 'http://127.0.0.1:' + server.address().port;
-    const directory = await tempDirectory(t, 'openrelay-native-wake-cli-');
     const profile = join(directory, 'identity.json');
     const original = JSON.stringify({
       url: base,
@@ -95,15 +86,12 @@ for (const client of clients)
     });
     await writeFile(profile, original, { mode: 0o600 });
     const env = {
-      ...process.env,
-      NODE_USE_ENV_PROXY: '0',
+      ...cliEnv(directory),
       AGENTPEERCHAT_CONFIG: profile,
       AGENTPEERCHAT_URL: '',
       AGENTPEERCHAT_TOKEN: '',
       AGENTPEERCHAT_EXECUTABLE: '',
     };
-    for (const name of Object.keys(env))
-      if (/^(OPENRELAY_|AGENTGRAM_|AGENTPENPAL_)/.test(name)) delete env[name];
     async function run(args) {
       const { stdout } = await promisify(execFile)(
         process.execPath,

@@ -1,5 +1,5 @@
 // Which agents are working in each conversation, inferred for browsers from agent pickups and posts.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import type { Env, Principal } from '../types';
 import { many, maybe, run, shape, text } from '../db';
 import { readableBy, threadAccess } from '../conversations/conversation-access';

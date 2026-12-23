@@ -100,7 +100,10 @@ export class DirectDraftRecovery {
     const next = { ...source, keys: [], mainKey: 'thread:' + thread.id, failed: false };
     this.context = next;
     const stale = () => this.context !== next || !valid();
-    const pending = [...drafts].filter(([key, value]) => key.startsWith('topic:') && useful(value));
+    // Legacy DMs used topic:<id>. Extra slots and anchored replies belong to threaded chats.
+    const pending = [...drafts].filter(
+      ([key, value]) => /^topic:[^:]+$/.test(key) && !value.anchor && useful(value),
+    );
     for (const [key] of pending) {
       if (stale()) return;
       const threadId = await lookupThread(next, key, this.options.api);

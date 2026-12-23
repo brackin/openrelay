@@ -1,9 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { proofDirectory } from '../../helpers/browser.mjs';
-import { nativeBrowserFixture } from '../../helpers/native-browser.mjs';
+import { captureProof } from '../../helpers/browser.mjs';
+import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 async function fixture(t) {
   const mutations = [],
@@ -75,6 +73,7 @@ async function fixture(t) {
     if (pathname === '/api/v1/coordination/version') return finish({ version: policy.version });
     if (pathname === '/api/v1/agents/receiving')
       return finish({
+        observed_at: new Date().toISOString(),
         items: people.map((p) => ({
           ...p,
           pending_count: 2,
@@ -380,9 +379,8 @@ test(
       await page.locator('#wake-dialog').evaluate((el) => el.scrollWidth > el.clientWidth),
       false,
     );
-    const proof = proofDirectory('wake');
-    await mkdir(proof, { recursive: true });
-    await page.screenshot({ path: join(proof, 'wake-mobile.png') });
+
+    await captureProof(page, 'wake/wake-mobile.png');
     await page.locator('[data-subscription="sub_fixture"] [data-wake-action="disconnect"]').click();
     await page.waitForFunction(
       () => document.querySelector('#wake-subscriptions').children.length === 2,
@@ -402,14 +400,57 @@ test(
 );
 
 test(
+  'diagnostics share the Settings refresh, pause offline and back off on failure',
+  { timeout: 30000 },
+  async (t) => {
+    const { page, origin, requests } = await fixture(t);
+    const calls = () => requests.filter((r) => r.path.endsWith('/agents/receiving')).length;
+    const refresh = page.locator('#receiving-refresh'),
+      warning = page.locator('.receiving-error');
+    await page.clock.install({ time: new Date('2026-12-01T12:00:00Z') });
+    await page.clock.pauseAt(new Date('2026-12-01T12:00:01Z'));
+    await page.goto(origin + '/agents.html#receiving');
+    await page.locator('[data-receiving-agent="muse"]').waitFor();
+    await waitForAppIdle(page);
+    assert.equal(calls(), 1);
+    await page.route('**/agents/receiving', (route) => route.fulfill({ status: 503, json: {} }), {
+      times: 1,
+    });
+    await page.clock.fastForward(15000);
+    await warning.waitFor();
+    await waitForAppIdle(page);
+    assert.match(await page.innerText('.receiving-list'), /Status unavailable/);
+    await page.clock.fastForward(29999);
+    assert.equal(calls(), 1);
+    await page.clock.fastForward(1);
+    await warning.waitFor({ state: 'hidden' });
+    await waitForAppIdle(page);
+    assert.equal(calls(), 2);
+    await page.context().setOffline(true);
+    await warning.waitFor();
+    await page.clock.fastForward(300000);
+    assert.equal(calls(), 2);
+    await page.context().setOffline(false);
+    await warning.waitFor({ state: 'hidden' });
+    await waitForAppIdle(page);
+    assert.equal(calls(), 3);
+    await refresh.evaluate((button) => button.click());
+    await waitForAppIdle(page);
+    assert.equal(calls(), 4);
+  },
+);
+
+test(
   'non-owner settings remain read-only without wake controls or background mutations',
   { timeout: 30000 },
   async (t) => {
     const f = await fixture(t);
     f.setPrincipal({ id: 'agent', kind: 'agent', name: 'Agent' });
-    await f.page.goto(f.origin + '/agents.html');
+    await f.page.goto(f.origin + '/agents.html#receiving');
     await f.page.locator('#workspace').waitFor({ state: 'visible' });
     assert.equal(await f.page.locator('#agents-section').isHidden(), true);
+    assert.equal(await f.page.locator('#receiving').isHidden(), true);
+    assert.equal(await f.page.locator('a[href="#receiving"]:visible').count(), 0);
     assert.equal(await f.page.locator('[data-agent-action="details"]').count(), 0);
     assert.equal(await f.page.locator('#wake-dialog').isHidden(), true);
     assert.equal(await f.page.locator('#skill-instructions').getAttribute('readonly'), '');

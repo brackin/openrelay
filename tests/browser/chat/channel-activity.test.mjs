@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { unread, waitForUnread } from '../../helpers/chat-browser.mjs';
-import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, holdRequest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 const dot = (page) => page.locator('#random-link .conversation-unread');
 const randomChannel = (items) => items.find((item) => item.thread_id === 'thr_random');
@@ -84,18 +84,7 @@ browserTest(
     await page.unroute(path);
     await page.locator('#team-link').click();
     await waitForAppIdle(page);
-    const { promise: started, resolve: requested } = Promise.withResolvers();
-    const { promise: held, resolve: release } = Promise.withResolvers();
-    await page.route(
-      path,
-      async (route) => {
-        const response = await route.fetch();
-        requested();
-        await held;
-        await route.fulfill({ response });
-      },
-      { times: 1 },
-    );
+    const { requested: started, release } = await holdRequest(page, path, { afterFetch: true });
     try {
       await page.locator('#random-link').click();
       await started;

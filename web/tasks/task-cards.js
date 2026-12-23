@@ -80,21 +80,18 @@ export function statusMark(task, { decorative = false } = {}) {
     decorative ? { 'aria-hidden': 'true' } : { role: 'img', 'aria-label': taskStatus(task) },
   );
 }
-/** Whether a URL is this app's page, with no query or credentials. @param {URL} url @param {string} origin */
-function isAppPage(url, origin) {
-  return (
-    url.origin === origin &&
-    ['/', '/index.html'].includes(url.pathname) &&
-    !url.search &&
-    !url.username &&
-    !url.password
-  );
-}
-/** The task ID a link to this app's task view names, or null. @param {string} value */
-function taskURL(value, origin = location.origin) {
+/** The task ID of a local app link without a query or credentials. @param {string} value */
+function taskURL(value) {
   try {
-    const url = new URL(value, origin);
-    if (!isAppPage(url, origin)) return null;
+    const url = new URL(value, location.origin);
+    if (
+      url.origin !== location.origin ||
+      !['/', '/index.html'].includes(url.pathname) ||
+      url.search ||
+      url.username ||
+      url.password
+    )
+      return null;
     const params = new URLSearchParams(url.hash.slice(1)),
       id = params.get('task');
     return params.size === 1 && TASK_ID.test(id || '') ? id : null;

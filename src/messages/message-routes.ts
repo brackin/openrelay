@@ -1,5 +1,5 @@
 // Message operations: inbox, delivery ACK, receipts, reading and export; sending is in send-message.ts.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import { taskUpdates } from '../tasks/task-records';
 import type { Env, Principal } from '../types';
 import { decodeMessage, isHistoryRow, isMessageRow, listInbox } from '../store';

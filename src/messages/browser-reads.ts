@@ -1,5 +1,5 @@
 // Browser change polling and human seen/unread state: /browser/changes, /unread, /read.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import type { Env } from '../types';
 import { fail } from '../security';
 import { taskChangeToken } from '../tasks/task-records';

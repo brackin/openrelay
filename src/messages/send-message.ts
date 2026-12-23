@@ -1,5 +1,5 @@
 // Resolve the authorized conversation and commit each validated send or replay once.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import type { Env, Message as Stored, MessagePlan, Principal } from '../types';
 import { decodeMessage, directThreadId, isMessageRow, putMessage, replyTopic } from '../store';
 import { fail, hash, id, sameRequest } from '../security';

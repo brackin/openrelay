@@ -1,9 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { nativeBrowserFixture } from '../../helpers/native-browser.mjs';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { proofDirectory } from '../../helpers/browser.mjs';
+import { captureProof } from '../../helpers/browser.mjs';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 
 test(
@@ -21,8 +19,7 @@ test(
     const identities = [];
     for (const name of names.slice(0, 2))
       identities.push((await api('/pairings', owner.access_key, { name })).principal);
-    const proof = proofDirectory('mcp');
-    await mkdir(proof, { recursive: true });
+
     async function connect(index) {
       let clientInfo, tokens, verifier, authorizationUrl, discovery;
       const provider = {
@@ -95,7 +92,7 @@ test(
         );
       }
       if (index === 0) {
-        await page.screenshot({ path: join(proof, 'consent-desktop.png') });
+        await captureProof(page, 'mcp/consent-desktop.png');
         for (const width of [320, 390]) {
           await page.setViewportSize({ width, height: 844 });
           assert.equal(
@@ -103,7 +100,7 @@ test(
             false,
           );
         }
-        await page.screenshot({ path: join(proof, 'consent-mobile.png') });
+        await captureProof(page, 'mcp/consent-mobile.png');
         await page.setViewportSize({ width: 1280, height: 800 });
       }
       await page.locator('#approve').click();
@@ -204,12 +201,12 @@ test(
     await page.locator('#workspace').waitFor({ state: 'visible' });
     assert.equal(await page.locator('#mcp-url').inputValue(), base + '/mcp');
     assert.equal(await page.locator('#agent-list .agent-card').count(), 3);
-    await page.screenshot({ path: join(proof, 'agents-desktop.png') });
+    await captureProof(page, 'mcp/agents-desktop.png');
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
       false,
     );
-    await page.screenshot({ path: join(proof, 'agents-mobile.png') });
+    await captureProof(page, 'mcp/agents-mobile.png');
   },
 );

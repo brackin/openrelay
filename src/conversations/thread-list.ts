@@ -1,5 +1,5 @@
 // Conversation lists, sorted by creation or latest activity, and the compact summaries MCP returns.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import { fail } from '../security';
 import { memberOf, viewerTitle } from './conversation-access';
 import { messagePaging } from '../messages/message-pages';

@@ -1,5 +1,5 @@
 // Versioned central coordination policy: reads with ETag revalidation and owner updates.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import type { Env, Principal } from '../types';
 import { expectRevision, fail, hash } from '../security';
 import pkg from '../../package.json';

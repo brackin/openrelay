@@ -1,5 +1,5 @@
 // Agent invitations: the owner issues a single-use link; redeeming it binds and activates one device.
-import { z } from 'zod/v4';
+import * as z from 'zod/v4';
 import { newAgentAvatar, newAgentAvatarField } from './avatar';
 import { isPrincipal, type Env, type Principal as Identity } from '../types';
 import { fail, hash, id, secret } from '../security';

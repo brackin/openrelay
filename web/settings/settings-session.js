@@ -10,7 +10,8 @@ import { ago } from '../shared/time.js';
  * @typedef {import('../types.js').Person & { active: number, description?: string }} Principal
  * @typedef {{ id: string, name: string, active: number, avatar?: string | null,
  *   connection_state: 'connected' | 'invited' | 'disabled' | 'not_connected',
- *   pending_count?: number, last_checked_at?: string | null, last_sent_at?: string | null,
+ *   pending_count: number, last_checked_at?: string | null, last_sent_at?: string | null, last_ack_at?: string | null,
+ *   oldest_pending?: { id: string, thread_id: string, topic_root_id?: string | null, created_at: string } | null,
  *   native_wake?: any, event_wake?: any }} Agent
  */
 /**
@@ -55,7 +56,9 @@ export function setError(message = '', scope = 'action') {
   say($('#connect-error'), message);
 }
 /** @param {Agent} a @param {Agent} b */
-export const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1);
+const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1);
+// Diagnostics keeps server order (active agents first). Cards and the picker use names.
+export const agentsByName = () => state.agents.toSorted(byName);
 // Credentials, receiving method and actual inbox checks are independent observations.
 /** @param {Agent} agent */
 export function agentStatus(agent) {
@@ -91,7 +94,7 @@ export function agentStatus(agent) {
     .join(' and ');
   return {
     label: 'Automatic',
-    help: methods + ' · ' + agentWakeSummary(agent) + '. The agent host must be running to reply.',
+    help: methods + ' · ' + agentWakeSummary(wake) + '. The agent host must be running to reply.',
   };
 }
 /** @param {Agent} agent */

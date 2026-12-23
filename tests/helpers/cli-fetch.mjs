@@ -1,11 +1,10 @@
 // Loaded with --import only in the CLI subprocess. Keep all requests inside the test worker.
 import { appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { worker } from './worker.mjs';
 import { openDatabase } from '../../server/sqlite.mjs';
 
 const root = process.env.OPENRELAY_TEST_ROOT;
-const { default: worker } = await import(pathToFileURL(join(root, 'worker.mjs')).href);
 const db = openDatabase(join(root, 'messages.sqlite'));
 process.on('exit', () => db.close());
 

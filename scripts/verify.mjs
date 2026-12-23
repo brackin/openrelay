@@ -2,7 +2,7 @@
 // Release verification (npm run verify -- --scope all|core|browser): lint, build, tests, package,
 // smoke.
 import { spawn } from 'node:child_process';
-import { readdir, mkdir, writeFile, rename } from 'node:fs/promises';
+import { mkdir, writeFile, rename } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
@@ -23,11 +23,6 @@ async function saveReport() {
 }
 const npm = process.env.npm_execpath;
 if (!npm) throw new Error('Run this check with npm run verify.');
-const tests = async (directory) =>
-  (await readdir(directory, { recursive: true }))
-    .filter((name) => name.endsWith('.test.mjs'))
-    .sort()
-    .map((name) => directory + '/' + name);
 async function run(name, command, arguments_) {
   const phase = { name, status: 'running', duration_ms: 0 };
   report.phases.push(phase);
@@ -64,13 +59,13 @@ try {
     await node('unit and API contracts', [
       '--test',
       '--test-concurrency=3',
-      ...(await tests('tests/core')),
+      'tests/core/**/*.test.mjs',
     ]);
   if (scope !== 'core')
     await node('browser journeys', [
       '--test',
       '--test-concurrency=3',
-      ...(await tests('tests/browser')),
+      'tests/browser/**/*.test.mjs',
     ]);
   if (scope !== 'browser') {
     await run('release package', 'python3', ['scripts/package-server.py']);
