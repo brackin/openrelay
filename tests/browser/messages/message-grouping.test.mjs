@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, holdRequest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 const rowFor = (page, message, scope = '#messages') =>
   page.locator(`${scope} .message[data-message="${message.id}"]`);
@@ -215,7 +215,20 @@ browserTest(
     }
     await f.start('thread=' + groups[0].records[0].thread_id);
     for (const { scope, records } of groups) {
-      if (scope === '#topic-messages') await openTopic(f, root);
+      if (scope === '#topic-messages') {
+        // Finish the channel-only unread lookup after its thread has opened.
+        const channel = await holdRequest(
+          page,
+          (url) =>
+            url.pathname === '/api/v1/browser/unread' &&
+            url.searchParams.get('message_ids') === root.id,
+        );
+        const opening = openTopic(f, root);
+        await channel.requested;
+        await rowFor(page, records[1], scope).waitFor();
+        channel.release();
+        await opening;
+      }
       const before = await verifyUnreadRun(page, records.slice(1), scope);
       await f.refresh();
       assert.deepEqual(

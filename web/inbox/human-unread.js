@@ -177,7 +177,8 @@ export class HumanUnread {
   }
 
   async read(token) {
-    const revision = this.revision;
+    // A channel-only snapshot cannot mark a thread opened while this read was in flight.
+    const { revision, topic } = this;
     const ids = this.snapshotIds();
     try {
       const result = await this.options.api(
@@ -193,7 +194,7 @@ export class HumanUnread {
       this.apply(result, ids);
       // Publishing pre-mark counts would briefly flash a dot for messages
       // already on screen. A write always queues a fresh summary instead.
-      if (!(await this.markShown(token)) && token === this.generation) {
+      if (!(await this.markShown(token, topic)) && token === this.generation) {
         this.conversations = new Map(result.conversations.map((item) => [item.thread_id, item]));
         this.options.onChange();
       }
@@ -229,10 +230,10 @@ export class HumanUnread {
     }
     return ids;
   }
-  async markShown(token) {
+  /** @param {number} token @param {OpenedTopic | null} opened */
+  async markShown(token, opened) {
     if (document.hidden) return false;
-    const opened = this.topic;
-    const markTopic = opened && opened.current();
+    const markTopic = opened && opened === this.topic && opened.current();
     if (markTopic) {
       await this.options.api('/browser/read', {
         method: 'POST',

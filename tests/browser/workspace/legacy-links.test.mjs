@@ -77,7 +77,10 @@ test('saved links preserve onboarding, route conversations to main chat, and cle
   assert.match(await page.locator('#wake-agent-name').innerText(), /Fixture trusted agent/);
   await page.goto(base + '/');
   await page.locator('#workspace').waitFor({ state: 'visible' });
-  assert.equal(await page.locator('#thread-title').innerText(), 'Team');
+  await page
+    .locator('#thread-title')
+    .filter({ hasText: /^Team$/ })
+    .waitFor();
   await page.evaluate((id) => {
     sessionStorage.setItem('agentpeerchat-drafts:' + id, 'prior draft');
     sessionStorage.setItem('openrelay-drafts:' + id, 'private message draft');

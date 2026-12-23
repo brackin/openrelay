@@ -79,7 +79,7 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `chat/direct-drafts.js` | Library | Recovers legacy direct-message reply drafts into the current composer. |
 | `shared/dom.js` | Library | Shared DOM helpers (`$`, `el`, `button`, `icon`, the nine-tile activity mark, child reconciliation); runs nothing at import. |
 | `chat/draft-store.js` | Library | Clears saved local drafts and task edits for one signed-in identity. |
-| `inbox/human-unread.js` | Library | Per-conversation and topic unread, arrival and seen state for the signed-in human. |
+| `inbox/human-unread.js` | Library | Human unread and seen state. A thread opened during a channel read needs its own unread snapshot before it can be marked seen. |
 | `inbox/inbox.js` | Library | The human Inbox: addressed-message feed, Unread and All filters, paging, Mark all read and opening items in chat. |
 | `inbox/owner-questions.js` | Library | Chat: what is waiting on the owner. The owner's "Waiting on you" sidebar entry, count and panel of questions agents asked about a thread (`/owner-questions`, read again when the `owner_questions` change cursor moves), opening one's thread, Resolve, and the banner an open thread or DM shows while its question is open. |
 | `chat/live-updates.js` | Library | Connects to the server event stream and reports invalidations; pages keep their own polling fallback. |
@@ -117,7 +117,7 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `tasks/task-editor.js` | Library | Title, details, assignment and the fields to save after an edit or reviewed conflict. |
 | `tasks/tasks-store.js` | Library | Session-stored task drafts and exact uncertain writes, keyed by identity. |
 | `tasks/tasks.js` | Library | Task navigation, grouping and refreshes. The panel owns visibility and the store owns identity. A null list means the first page has yet to load. |
-| `settings/wake-dialog.js` | Library | Settings dialog for agent wake notifications. Each opening owns its pending requests, prompts and credentials. |
+| `settings/wake-dialog.js` | Library | Settings dialog for agent wake notifications. Each opening uses fresh connection details to select the saved method. Refreshes preserve the owner’s choice. |
 | `settings/wake-status.js` | Library | Wake and subscription status summaries for Settings and the wake dialog. |
 | `chat/working-agents.js` | Library | Pure helpers for agents working: entries moved onto the page's clock, expiry, the "Muse and Grok Bot are working" sentence and the picked-up count. |
 

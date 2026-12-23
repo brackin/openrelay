@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { proofDirectory } from '../../helpers/browser.mjs';
 import {
   browserTest,
+  holdRequest,
   nativeBrowserFixture as fixture,
   waitForAppIdle,
 } from '../../helpers/native-browser.mjs';
@@ -23,7 +24,10 @@ browserTest(
     await page.locator('#wake-method').selectOption('grok');
     await page.locator('#wake-url').fill('https://api2.cursor.sh/automations/webhook/fixture');
     await page.locator('#wake-token').fill('fixture-private-sender-key');
+    // Reopen while the list still shows the previous connection method.
+    const summary = await holdRequest(page, '**/api/v1/agents/receiving');
     await page.locator('#wake-save').click();
+    await summary.requested;
     await page.waitForFunction(
       () => document.querySelector('#wake-state').textContent === 'Connected',
     );
@@ -31,6 +35,7 @@ browserTest(
     assert.equal(await page.locator('#wake-url').inputValue(), '');
     await page.goto(base + '/agents.html#wake-agent=' + muse.principal.id);
     await page.locator('#wake-dialog').waitFor({ state: 'visible' });
+    summary.release();
     await page.waitForFunction(
       () => document.querySelector('#wake-state').textContent === 'Connected',
     );

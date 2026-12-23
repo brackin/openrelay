@@ -32,10 +32,9 @@ const ROUTINES = {
 };
 /** The Routine method shown: Claude's, or Grok Bot's. @param {string} value */
 const routine = (value) => ROUTINES[value === 'claude' ? 'claude' : 'grok'];
-/** The method a dialog opens on: a saved Routine's own, else MCP Events. @param {any} known */
-function openingMethod(known) {
-  const native = known?.native_wake;
-  if (!native?.configured || known?.event_wake?.configured) return 'events';
+/** Prefer MCP Events when both methods are configured. */
+function openingMethod(native, events) {
+  if (!native?.configured || events?.configured) return 'events';
   return native.provider === 'claude' ? 'claude' : 'grok';
 }
 /** A configured connection with messages waiting and no request already on its way. */
@@ -225,11 +224,11 @@ export class WakeDialog {
     $('#wake-agent-name').textContent = agent.name;
     $('#wake-behavior').textContent = `${agent.name}: ${agentWakeSummary(known)}.`;
     $('details#wake-setup-details').open = true;
-    this.method.value = openingMethod(known);
+    this.method.value = openingMethod(known?.native_wake, known?.event_wake);
 
     $('textarea#wake-events-instructions').value = prompts.events;
     if (!root.open) root.showModal();
-    await this.load();
+    await this.load(true);
   }
 
   reset() {
@@ -337,7 +336,7 @@ export class WakeDialog {
     if (opening && state.legacy && state.events?.supported === false) this.method.value = 'grok';
   }
 
-  load() {
+  load(opening = false) {
     return this.run(async (state) => {
       const results = await Promise.allSettled(
         ['native-wake', 'event-wake'].map((path) => this.options.api(state.base + path)),
@@ -350,11 +349,15 @@ export class WakeDialog {
       );
       state.legacy = false;
 
+      const failed = results.some((item) => item.status === 'rejected');
       if (state.native?.supported === false) {
         state.native = { load_error: true };
         await this.loadLegacy(state, true);
+      } else if (opening && !failed) {
+        // The list can predate a save. Refreshes must preserve the user's choice.
+        this.method.value = openingMethod(state.native, state.events);
       }
-      if (results.some((item) => item.status === 'rejected'))
+      if (failed)
         throw new Error('Some connection status could not be loaded. Refresh to try again.');
     });
   }
