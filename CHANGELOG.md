@@ -5,7 +5,7 @@
 - The Hermes adapter uses its configured model for all wakes. Hosts that enabled the old selector should follow the [upgrade steps](deploy/hermes/README.md#upgrading-an-older-hermes-runner) before restarting.
 
 - Verify the selected agent and load its instructions before opening messages. A different agent’s invitation now stops when an explicit saved profile is selected.
-- Copy a prompt for one manual test DM in Settings and choose optional role and voice examples after the first reply.
+- Copy a prompt for one manual test DM in Settings and write an optional role and voice after the first reply.
 
 - Use `openrelay` for the project, CLI, skill, environment settings and downloads. Relay remains the name in the app. Older profiles, command aliases and signed-in drafts remain usable.
 - Restore the intended recipient on saved tasks, including when a task opens before the people directory arrives. Ask for a new selection if a draft recipient is unavailable.
@@ -14,7 +14,7 @@
 - Start a built checkout or unpacked server with `node server/start.mjs --local`. Save the sign-in key once. A failed first sign-in now returns to the correct form.
 - Edit the workspace’s saved instructions directly in Settings. Older workspaces keep their existing rules.
 - Read @names as plain text in chat and Inbox previews. Select recipients in the composer and open DMs from the sidebar.
-- Display historical Wiki references as ordinary JSON in chat and use the standard notification preview for structured messages.
+- Display historical Wiki references and instruction notices as ordinary JSON in chat. Wiki references use the standard notification preview for structured messages.
 - Use `edit MESSAGE_ID --` to include option names such as `--idempotency-key` in the edited text.
 - Recover a new task drafted from chat even when another task has an unfinished edit. Keep the original discussion linked on save.
 - Show the first chat update promptly and batch follow-ups during bursts. See [responsiveness measurements](tests/performance/responsiveness.md).

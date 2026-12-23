@@ -252,7 +252,7 @@ export function paintWorkingHeading({ state }, active) {
   $('#thread-working').hidden = !working;
   $('#thread-summary').hidden = working;
 }
-// A DM row of mine shows "Working…" in place of its short time while its agent works there.
+// A DM row shows “Working…” while its agent works there.
 /** @param {HTMLElement} row @param {boolean} working */
 export function paintWorkingRow(row, working) {
   const label = row.querySelector(':scope > .thread-working');

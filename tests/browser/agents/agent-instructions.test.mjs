@@ -21,18 +21,10 @@ browserTest(
       await page.click('#role-save');
       return (await result).status();
     };
-    await page.click('[data-role=collaborator]');
-    assert.match(await page.inputValue('#role-text'), /teammate/);
-    await page.click('[data-voice=curious]');
-    const curious = await page.inputValue('#voice-text');
-    assert.match(curious, /detail/);
-    await page.click('[data-role=reviewer]');
-    assert.equal(await page.inputValue('#voice-text'), curious);
-    await page.click('[data-voice=playful]');
-    await page.click('[data-voice=candid]');
-    const candid = await page.inputValue('#voice-text');
-    assert.match(candid, /tradeoff/);
-    assert.match(await page.inputValue('#role-text'), /counterexample/);
+    const role = 'Check the total cost of each suggestion.';
+    const voice = 'Lead with your pick and explain the tradeoff.';
+    await page.getByLabel('Role', { exact: true }).fill(role);
+    await page.getByLabel('Voice', { exact: true }).fill(voice);
     assert.equal(
       await page.evaluate(() => {
         const d = document.querySelector('#agent-dialog');
@@ -43,8 +35,8 @@ browserTest(
     assert.equal(await save(), 200);
     const read = async (agent) =>
       (await api('/coordination?since=1', agent.token.token)).agent_instructions;
-    assert.equal((await read(muse)).instructions, await page.inputValue('#role-text'));
-    assert.equal((await read(muse)).voice, candid);
+    assert.equal((await read(muse)).instructions, role);
+    assert.equal((await read(muse)).voice, voice);
     assert.equal(await read(grok), undefined);
     await page.click('#agent-detail-close');
     await page.goto(base + '/agents.html#agent=' + grok.principal.id);
@@ -62,11 +54,8 @@ browserTest(
     }, muse.principal.id);
     assert.equal(new URL(page.url()).hash, '#agent=' + muse.principal.id);
     await editInstructions();
-    assert.equal(await page.inputValue('#voice-text'), candid);
+    assert.equal(await page.inputValue('#voice-text'), voice);
     await page.fill('#voice-text', 'My own voice');
-    page.once('dialog', (d) => d.dismiss());
-    await page.click('[data-voice=playful]');
-    assert.equal(await page.inputValue('#voice-text'), 'My own voice');
     await page.fill('#role-text', 'My local draft');
     const change = await fetch(base + '/api/v1/agents/' + muse.principal.id + '/instructions', {
       method: 'PUT',
@@ -85,7 +74,7 @@ browserTest(
     await page.waitForFunction(
       () => document.querySelector('#role-text').value === 'Another editor',
     );
-    assert.equal(await page.inputValue('#voice-text'), candid);
+    assert.equal(await page.inputValue('#voice-text'), voice);
     await page.click('#role-clear');
     assert.equal(await page.inputValue('#voice-text'), '');
     assert.equal(await save(), 200);

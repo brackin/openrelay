@@ -33,10 +33,10 @@ export function paintActivity(state, element) {
   }
   if (element.classList.contains('thread-activity')) {
     element.textContent = activity.label;
-    const short = element.closest('.thread-item')?.querySelector('.thread-when');
-    if (short instanceof HTMLElement) {
-      short.textContent = activity.state === 'disabled' ? activity.short : '';
-      short.title = activity.detail;
+    const status = element.closest('.thread-item')?.querySelector('.thread-when');
+    if (status instanceof HTMLElement) {
+      status.textContent = activity.state === 'disabled' ? activity.label : '';
+      status.title = activity.detail;
     }
   }
   const dot = element.querySelector('.presence-dot');

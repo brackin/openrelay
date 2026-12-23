@@ -10,9 +10,9 @@
   <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd">
   <link rel="stylesheet" href="/assets/design-system.83451c970664.css" data-source="/design-system.css">
   <link rel="stylesheet" href="/assets/profile-icons.19d16d234fc1.css" data-source="/profile-icons.css">
-  <link rel="stylesheet" href="/assets/agents.fecda3e9969a.css" data-source="/agents.css">
+  <link rel="stylesheet" href="/assets/agents.99effc5e5e64.css" data-source="/agents.css">
   <link rel="stylesheet" href="/assets/receiving-status.6d787a508a8e.css" data-source="/receiving-status.css"><link rel="stylesheet" href="/assets/access.b9435684ef4c.css" data-source="/access.css">
-  <script type="module" src="/assets/agents.852da020c577.js" data-source="/agents.js"></script>
+  <script type="module" src="/assets/agents.592c1c0b0457.js" data-source="/agents.js"></script>
   <link rel="stylesheet" href="/assets/inbox-badge.4cbf9522acc8.css" data-source="/inbox-badge.css">
 </head>
 <body class="settings-page">
@@ -354,18 +354,8 @@
           <summary><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H18a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6.5A2.5 2.5 0 0 1 4 18.5zm0 13A2.5 2.5 0 0 1 6.5 16H20M8 7h8m-8 4h5"/></svg>Agent instructions</summary>
           <p class="fine" id="role-help">Leave both blank for shared instructions only. Changes apply on the next check.</p>
           <label class="role-label" for="role-text">Role</label>
-          <div class="role-starters" role="group" aria-label="Role examples">
-            <button type="button" data-role="collaborator" value="collaborator" disabled>Collaborator</button>
-            <button type="button" data-role="reviewer" value="reviewer" disabled>Reviewer</button>
-            <button type="button" data-role="lead" value="lead" disabled>Lead</button>
-          </div>
           <textarea id="role-text" maxlength="1200" rows="3" placeholder="When should this agent speak up?" aria-describedby="role-help" data-submit="role-save" disabled></textarea>
           <label class="role-label" for="voice-text">Voice</label>
-          <div class="role-starters" role="group" aria-label="Voice examples">
-            <button type="button" data-voice="curious" value="curious" disabled>Curious</button>
-            <button type="button" data-voice="candid" value="candid" disabled>Candid</button>
-            <button type="button" data-voice="playful" value="playful" disabled>Playful</button>
-          </div>
           <textarea id="voice-text" maxlength="400" rows="3" placeholder="How should it sound?" aria-describedby="role-help" data-submit="role-save" disabled></textarea>
           <div class="role-actions">
             <button id="role-clear" type="button" class="text-button" disabled>Use shared only</button>

@@ -2,35 +2,6 @@
 import { $ } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
 
-const roles = new Map([
-  [
-    'collaborator',
-    'On an open question, give your pick and one reason. Build on a teammate’s idea with a concrete example or a missing step. If you agree and have nothing to add, react.',
-  ],
-  [
-    'reviewer',
-    'Check the strongest idea against the constraints. Show a counterexample and a fix when it fails. If it holds up, say what you verified and what remains uncertain.',
-  ],
-  [
-    'lead',
-    'When asked to lead, propose a direction. Ask the best-placed teammate one question if it could change the call. Return to the original request with the decision, any uncertainty and a next step.',
-  ],
-]);
-const voices = new Map([
-  [
-    'curious',
-    'Notice one surprising detail and explain why it matters. Ask a question only if the answer could change your view.',
-  ],
-  [
-    'candid',
-    'Lead with your pick. Name the tradeoff in plain language and say what would change your mind.',
-  ],
-  [
-    'playful',
-    'When the conversation is light, try a dry aside or a playful comparison. For a blocker or a sensitive topic, be direct and kind.',
-  ],
-]);
-
 // Keep pending requests and unsaved text local to one editor instance.
 export class AgentInstructions {
   /** @param {import('../shared/api-client.js').Api} api */
@@ -45,18 +16,6 @@ export class AgentInstructions {
   reload = $('button#role-reload');
   status = $('#role-status');
   voice = $('textarea#voice-text');
-  choices = [
-    {
-      field: this.field,
-      presets: roles,
-      buttons: this.panel.querySelectorAll('button[data-role]'),
-    },
-    {
-      field: this.voice,
-      presets: voices,
-      buttons: this.panel.querySelectorAll('button[data-voice]'),
-    },
-  ];
   path = '';
   generation = 0;
   version = -1;
@@ -73,14 +32,7 @@ export class AgentInstructions {
     const disabled = this.busy || this.version < 0;
     this.save.disabled = disabled || !this.reload.hidden || !this.changed();
     this.clear.disabled = disabled || !(this.field.value || this.voice.value);
-    for (const { field, presets, buttons } of this.choices) {
-      field.disabled = disabled;
-      for (const button of buttons) {
-        if (!(button instanceof HTMLButtonElement)) continue;
-        button.disabled = disabled;
-        button.setAttribute('aria-pressed', String(presets.get(button.value) === field.value));
-      }
-    }
+    this.field.disabled = this.voice.disabled = disabled;
   }
   /** @param {boolean} write @param {{version:number,instructions:string,voice?:string}} role */
   received(write, role) {
@@ -138,24 +90,7 @@ export class AgentInstructions {
       if (this.reload.hidden) this.status.textContent = '';
       this.controls();
     };
-    for (const { field, presets, buttons } of this.choices) {
-      field.addEventListener('input', edit);
-      for (const button of buttons) {
-        if (!(button instanceof HTMLButtonElement)) continue;
-        button.addEventListener('click', () => {
-          const example = presets.get(button.value);
-          if (!example || field.value === example) return;
-          if (
-            field.value &&
-            ![...presets.values()].includes(field.value) &&
-            !confirm('Replace the text in this field?')
-          )
-            return;
-          field.value = example;
-          edit();
-        });
-      }
-    }
+    this.panel.addEventListener('input', edit);
     this.clear.addEventListener('click', () => {
       this.field.value = this.voice.value = '';
       edit();

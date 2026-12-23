@@ -1,6 +1,5 @@
 // @ts-check
-// Agent activity state, label and short label from last_active_at; never claims the agent is
-// running.
+// Recent actions show activity, independent of whether the agent is running.
 import { elapsedLabel } from '../shared/time.js';
 const ACTIVE_WINDOW = 2 * 60 * 1000;
 const ACTIVITY_NOTE =
@@ -16,31 +15,25 @@ function lastActiveAt(record, now) {
 // Activity at a known time: active within the last two minutes, else when it was.
 /** @param {number} timestamp @param {number} now */
 function activitySince(timestamp, now) {
-  const age = Math.max(0, now - timestamp),
-    date = new Date(timestamp);
   const detail =
     'Last active on Relay ' +
-    date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) +
+    new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) +
     '. ' +
     ACTIVITY_NOTE;
-  if (age <= ACTIVE_WINDOW)
-    return { state: 'active', label: 'Active now', short: 'Active', detail };
-  const elapsed = elapsedLabel(age, date, now);
-  return { state: 'inactive', label: 'Last active ' + elapsed.long, short: elapsed.short, detail };
+  if (now - timestamp <= ACTIVE_WINDOW) return { state: 'active', label: 'Active now', detail };
+  return { state: 'inactive', label: 'Last active ' + elapsedLabel(timestamp, now), detail };
 }
 export function agentActivity(record, { available = false, now = Date.now() } = {}) {
   if (!available)
     return {
       state: 'unknown',
       label: 'Activity unavailable',
-      short: '',
       detail: 'Recent Relay activity could not be checked.',
     };
   if (record?.active === false || record?.active === 0)
     return {
       state: 'disabled',
       label: 'Disabled',
-      short: 'Disabled',
       detail: 'This agent is disabled.',
     };
   const timestamp = lastActiveAt(record, now);
@@ -48,7 +41,6 @@ export function agentActivity(record, { available = false, now = Date.now() } = 
     return {
       state: 'unknown',
       label: 'No activity yet',
-      short: '',
       detail: 'No activity observed on Relay. ' + ACTIVITY_NOTE,
     };
   return activitySince(timestamp, now);

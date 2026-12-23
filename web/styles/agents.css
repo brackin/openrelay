@@ -1416,42 +1416,15 @@ section.agent-detail-section:has(#agent-detail-update[hidden]) {
 .role-actions {
   position: sticky;
   bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
   padding-block: var(--space-2);
   background: var(--surface);
 }
 #agent-instructions #role-help {
   margin-top: 0;
-}
-.role-starters,
-.role-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-.role-starters {
-  padding: 3px;
-  background: var(--wash);
-  border-radius: var(--radius-md);
-  gap: 2px;
-}
-.role-starters button {
-  flex: 1;
-  font-size: var(--text-xs);
-  font-weight: 500;
-  color: var(--muted);
-  padding: var(--space-2) var(--space-1);
-  border-radius: var(--radius-sm);
-  border: 0;
-  background: transparent;
-}
-.role-starters button:hover {
-  color: var(--ink);
-}
-.role-starters button[aria-pressed='true'] {
-  background: var(--surface);
-  color: var(--accent);
-  box-shadow: var(--control-shadow);
 }
 .role-label {
   display: block;
@@ -1463,7 +1436,7 @@ section.agent-detail-section:has(#agent-detail-update[hidden]) {
 #role-text,
 #voice-text {
   display: block;
-  margin: var(--space-3) 0;
+  margin-bottom: var(--space-3);
   width: 100%;
   padding: var(--space-3);
   font: inherit;
@@ -1486,7 +1459,6 @@ section.agent-detail-section:has(#agent-detail-update[hidden]) {
     min-height: 6.5em;
     font-size: 16px;
   }
-  .role-starters button,
   .role-actions button {
     min-height: 44px;
   }

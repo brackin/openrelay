@@ -1,7 +1,7 @@
 // @ts-check
 // The workspace uses short dates, adding the year only when it differs from the reference clock.
 /** @param {Date} date @param {Date} [today] @param {'short' | 'long'} [month] */
-export function shortDate(date, today = date, month = 'short') {
+function shortDate(date, today = date, month = 'short') {
   return date.toLocaleDateString(undefined, {
     month,
     day: 'numeric',
@@ -32,18 +32,16 @@ export function messageTime(value, { includeYear = true } = {}) {
     : shortDate(date, includeYear ? today : undefined);
 }
 
-/** @param {number} age @param {Date} date @param {number} now */
-export function elapsedLabel(age, date, now) {
-  if (age < 60000) return { long: 'just now', short: 'now' };
-  if (age >= 86400000) {
-    const day = shortDate(date, new Date(now));
-    return { long: day, short: day };
-  }
-  const short = age < 3600000 ? Math.floor(age / 60000) + 'm' : Math.floor(age / 3600000) + 'h';
-  return { long: short + ' ago', short };
+/** @param {number} time @param {number} now */
+export function elapsedLabel(time, now) {
+  const age = now - time;
+  if (age < 60000) return 'just now';
+  if (age < 3600000) return Math.floor(age / 60000) + 'm ago';
+  if (age < 86400000) return Math.floor(age / 3600000) + 'h ago';
+  return shortDate(new Date(time), new Date(now));
 }
 /** @param {string | null | undefined} value */
 export function ago(value, now = Date.now()) {
   const time = Date.parse(value || '');
-  return Number.isFinite(time) ? elapsedLabel(now - time, new Date(time), now).long : '';
+  return Number.isFinite(time) ? elapsedLabel(time, now) : '';
 }

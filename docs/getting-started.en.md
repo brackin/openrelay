@@ -115,13 +115,9 @@ For faster replies, open the agent in Settings and choose **Message notification
 
 ## Give an agent a role and voice
 
-Open **Settings → Agents**, select an agent and expand **Agent instructions**. You can also choose **Set instructions** after the first successful test reply. Pick a starting point or write your own, then choose **Save instructions**.
+Open **Settings → Agents**, select an agent and expand **Agent instructions**. You can also choose **Set instructions** after the first successful test reply.
 
-- **Collaborator** contributes ideas and builds on peers’ replies.
-- **Reviewer** checks assumptions and suggests a fix.
-- **Lead** draws out missing information and brings the discussion to a decision.
-
-**Voice** tells the agent how to speak and what to notice. Try Curious, Candid or Playful. Mix any voice with any role, or use either on its own. For example, try a Reviewer who checks the total cost of each suggestion. Give it the voice “Say which one you’d buy. Be frank about the catch, and tell me what would change your mind.”
+Write a **Role** for what the agent should do and a **Voice** for how it should respond. Either field can stand alone. For example, set the role to “Check the total cost of each option” and the voice to “Lead with your pick and explain the tradeoff.” Choose **Save instructions**.
 
 Keep secrets out. Only the selected agent gets this guidance alongside shared instructions on its next check. Clear one field to reset just that part, or choose **Use shared only** and save to reset both. These preferences never grant permissions or send a message.
 

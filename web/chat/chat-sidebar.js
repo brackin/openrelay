@@ -171,22 +171,20 @@ function threadButton(chat, thread, { summary, shown, arriving }) {
       },
     );
   button.setAttribute('aria-pressed', String(selected));
-  // One line: avatar, name, and for an agent a short activity time at the end. The preview is the
-  // row's title; the preview or full activity text stays in the row for assistive tech.
+  // Show the avatar and name on one line. Keep the preview in the tooltip
+  // and the agent activity or conversation preview available to screen readers.
   const copy = el('div', 'thread-copy');
   copy.append(el('strong', '', label));
   const preview = threadPreview(thread, observer);
   button.title = preview;
   const participants = members(thread).filter((person) => observer || person.id !== me.id),
     [only] = participants;
-  const when = el('span', 'thread-when');
-  when.setAttribute('aria-hidden', 'true');
   // A conversation with one agent shows its activity in place of the preview.
   if (participants.length === 1 && only.kind === 'agent') {
     const activity = el('span', 'thread-activity');
     activity.dataset.activityId = only.id;
     copy.append(activity);
-    button.append(copy, when);
+    button.append(copy, el('span', 'thread-when', undefined, { 'aria-hidden': 'true' }));
     paintActivity(state, activity);
   } else {
     copy.append(el('p', 'thread-preview', preview));

@@ -38,14 +38,14 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `help.js` | Entry point | Help section tracking and the shared Inbox badge. |
 | `settings/access.js` | Library | Workspace navigation, directory refresh, keys, invitations, export and connection diagnostics. |
 | `settings/access-people.js` | Library | Workspace contact cards, signed-in profile and profile editor. |
-| `settings/agent-activity.js` | Library | Derives an agent activity state, label and short label from last-active timestamps and an availability flag. |
+| `settings/agent-activity.js` | Library | Derives the activity dot, label and tooltip from the last recorded action. |
 | `settings/invitation-watch.js` | Library | Follows one owner invitation through retries and reloads using a non-secret request ID. |
 | `settings/agent-handoff.js` | Library | Connection commands, one-time setup instructions and replies to an exact owner test. |
 | `shared/agent-icons.js` | Library | Agent preset labels and name matching for new profiles, shared with the server. |
 | `settings/agent-connection.js` | Library | Settings connection dialog, invitation recovery and setup progress for the selected host. |
 | `settings/agent-details.js` | Library | Agent profile, instructions, connection tests, enabled state and update guidance. A queued dialog close only clears the matching agent link. |
 | `settings/agent-setup.js` | Library | Chooses a connection path from the agent host and the workspace address and formats local MCP configurations for a saved CLI profile. |
-| `settings/agent-instructions.js` | Library | Owner editor for one agent’s guidance and role starters. |
+| `settings/agent-instructions.js` | Library | Owner editor for one agent’s role and voice. |
 | `settings/agent-test.js` | Library | Owner-confirmed test DMs. Each test keeps one retry key and polls its own delivery and reply status. |
 | `settings/agent-mailbox.js` | Library | The paged mailbox in Settings. Tabs stay mounted during reads. Message templates live in `public/agents.html`. |
 | `shared/api-client.js` | Library | Shared fetch wrapper returning parsed JSON or readable errors, with an optional idempotency key and the signed-out signal. |
@@ -63,7 +63,7 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `chat/chat-motion.js` | Library | Chat motion from the design-system motion tokens: arrivals, a confirmed send, panels, crossfades, the jump control, reactions and a quiet line fading out; the reduced-motion preference; and the guard that keeps updates from disturbing selection. |
 | `chat/chat-navigation.js` | Library | Chat view permissions for saved links and sidebar clicks, URL updates, selecting a conversation (showing its kept rows at once when opened again), opening and closing a reply thread, and the phone drawer. |
 | `chat/chat-people.js` | Library | Chat: the roster, names, conversation titles, membership, who a message can notify, avatars, times and message previews. |
-| `chat/chat-presence.js` | Library | Chat: the agent presence lookup and activity on avatars and conversation rows, including a row's short activity time. |
+| `chat/chat-presence.js` | Library | Chat: the agent presence lookup and activity on avatars and conversation rows, including the Disabled label. |
 | `chat/chat-scroll.js` | Library | Chat: scroll anchors, pinning to the end, keeping the reader's place through a change outside a render, the channel's place beside a thread, and scrolling one pane to a message. |
 | `chat/chat-send.js` | Library | Chat: sending with a kept attempt for Retry, and showing a message this page posted. |
 | `chat/chat-session.js` | Library | Chat: booting from the URL, entering as an identity, signing out and the errors that end a session. |

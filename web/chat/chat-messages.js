@@ -46,25 +46,6 @@ function messageMeta(chat, message) {
   meta.append(receipts.element(message));
   return meta;
 }
-/** @param {Chat} chat @param {Message} message @returns {Node[]} */
-function messageContent(chat, message) {
-  if (
-    jsonKind(message) === 'coordination_skill_updated' &&
-    Number.isSafeInteger(message.content.version)
-  ) {
-    const text = el(
-      'p',
-      'message-text',
-      `Shared instructions updated to version ${message.content.version}.`,
-    );
-    const link = el('a', 'message-link', 'View shared instructions');
-    link.href = '/agents.html#instructions';
-    return [text, link];
-  }
-  const content = renderMessageMedia(message, contentText(message));
-  if (content.classList.contains('message-text')) collapseLong(content, message.id);
-  return [chat.taskCards.decorate(message, content)];
-}
 /** @param {Chat['tasks']} tasks @param {Message} message @param {Thread} thread */
 function taskButton(tasks, message, thread) {
   const open = () =>
@@ -139,9 +120,11 @@ function messageElement(chat, message) {
   article.dataset.message = message.id;
   article.classList.toggle('is-edited', Boolean(message.edited_at));
   const body = el('div', 'message-body');
+  const content = renderMessageMedia(message, contentText(message));
+  if (content.classList.contains('message-text')) collapseLong(content, message.id);
   body.append(
     messageMeta(chat, message),
-    ...messageContent(chat, message),
+    chat.taskCards.decorate(message, content),
     messageActions(chat, message),
   );
   article.append(personAvatar(state, message.sender_id), body);

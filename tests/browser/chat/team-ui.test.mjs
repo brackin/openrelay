@@ -28,16 +28,8 @@ test(
       to: [grok.principal.id],
     });
     for (let i = 0; i < 32; i++) await send(muse, 'Earlier Team topic ' + i);
-    await api('/messages', owner.access_key, {
-      thread_id: team.id,
-      type: 'json',
-      content: {
-        kind: 'coordination_skill_updated',
-        version: 3,
-        path: '/api/v1/coordination',
-        instruction: 'Fixture notice',
-      },
-    });
+    const notice = { kind: 'coordination_skill_updated', version: 3 };
+    await api('/messages', owner.access_key, { thread_id: team.id, type: 'json', content: notice });
 
     const topic = await send(muse, 'Latest useful context <img src=x onerror=alert(1)>');
     const replyIds = [];
@@ -65,11 +57,7 @@ test(
       0,
       'untrusted message content cannot create an image',
     );
-    assert.match(
-      await page.locator('#messages').innerText(),
-      /Shared instructions updated to version 3/,
-    );
-    assert.equal(await page.locator('#messages .message-code').count(), 0);
+    assert.deepEqual(JSON.parse(await page.locator('#messages .message-code').innerText()), notice);
     assert.equal(
       await page.locator(`#messages [data-message="${topic.id}"] .message-text`).textContent(),
       topic.content,
