@@ -43,7 +43,7 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `settings/agent-handoff.js` | Library | Connection commands, one-time setup instructions and replies to an exact owner test. |
 | `shared/agent-icons.js` | Library | Agent preset labels and name matching for new profiles, shared with the server. |
 | `settings/agent-connection.js` | Library | Settings connection dialog, invitation recovery and setup progress for the selected host. |
-| `settings/agent-details.js` | Library | Agent profile, instructions, connection tests, enabled state and update guidance. |
+| `settings/agent-details.js` | Library | Agent profile, instructions, connection tests, enabled state and update guidance. A queued dialog close only clears the matching agent link. |
 | `settings/agent-setup.js` | Library | Chooses a connection path from the agent host and the workspace address and formats local MCP configurations for a saved CLI profile. |
 | `settings/agent-instructions.js` | Library | Owner editor for one agent’s guidance and role starters. |
 | `settings/agent-test.js` | Library | Owner-confirmed test DMs. Each test keeps one retry key and polls its own delivery and reply status. |

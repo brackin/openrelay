@@ -7,13 +7,13 @@ browserTest(
   async ({ page, base, muse, grok, start, api, owner }) => {
     page.setDefaultTimeout(7000);
     await start();
-    const open = async (agent) => {
-      await page.goto(base + '/agents.html#agent=' + agent.principal.id);
+    const editInstructions = async () => {
       await page.click('#agent-instructions summary');
       await page.waitForSelector('#role-text:enabled');
     };
     await page.setViewportSize({ width: 320, height: 690 });
-    await open(muse);
+    await page.goto(base + '/agents.html#agent=' + muse.principal.id);
+    await editInstructions();
     const save = async () => {
       const result = page.waitForResponse(
         (r) => r.url().endsWith('/instructions') && r.request().method() === 'PUT',
@@ -47,14 +47,21 @@ browserTest(
     assert.equal((await read(muse)).voice, candid);
     assert.equal(await read(grok), undefined);
     await page.click('#agent-detail-close');
-    await open(grok);
+    await page.goto(base + '/agents.html#agent=' + grok.principal.id);
+    await editInstructions();
     // Simulate a delayed close event from the previous agent after the next dialog opens.
     await page.dispatchEvent('#agent-dialog', 'close');
     assert.equal(await page.isVisible('#role-text:enabled'), true);
     assert.equal(await page.inputValue('#role-text'), '');
     assert.equal(await page.inputValue('#voice-text'), '');
-    await page.click('#agent-detail-close');
-    await open(muse);
+    // The close can also arrive after the URL changes but before hashchange opens the next dialog.
+    await page.evaluate((id) => {
+      document.querySelector('#agent-detail-close').click();
+      location.hash = 'agent=' + id;
+      document.querySelector('#agent-dialog').dispatchEvent(new Event('close'));
+    }, muse.principal.id);
+    assert.equal(new URL(page.url()).hash, '#agent=' + muse.principal.id);
+    await editInstructions();
     assert.equal(await page.inputValue('#voice-text'), candid);
     await page.fill('#voice-text', 'My own voice');
     page.once('dialog', (d) => d.dismiss());

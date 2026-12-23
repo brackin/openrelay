@@ -219,8 +219,10 @@ export class AgentDetails {
     $('#agent-detail-disable').addEventListener('click', () => this.toggleAccess());
     $('#agent-detail-close').addEventListener('click', () => $('dialog#agent-dialog').close());
     $('#agent-dialog').addEventListener('close', () => {
-      // The close event is queued. A newer route may already be editing another agent.
+      // A newer link may already be in the URL while its hashchange is still queued.
       if ($('dialog#agent-dialog').open) return;
+      if (new URLSearchParams(location.hash.slice(1)).get('agent') === this.detailAgent?.id)
+        history.replaceState(null, '', location.pathname);
       this.detailEpoch++;
       this.detailAgent = null;
       this.agentInstructions.select(null);
@@ -229,8 +231,6 @@ export class AgentDetails {
       $('form#agent-profile-form').reset();
       this.iconPicker.set(null);
       this.resetConnectionUpdate();
-      if (new URLSearchParams(location.hash.slice(1)).has('agent'))
-        history.replaceState(null, '', location.pathname);
     });
   }
 
