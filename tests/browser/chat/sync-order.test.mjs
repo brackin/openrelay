@@ -98,7 +98,7 @@ for (const [stage, matches] of stages)
   test(`a sync replaced by a new sign-in while waiting on its ${stage} does no more work`, async (t) => {
     const f = await fixture(t),
       { page } = f;
-    await f.send(f.muse.token.token, 'Context before signing in again.', { thread_id: f.team.id });
+    await f.send(f.muse, 'Context before signing in again.');
     const { held, settled, release } = await replaceHeldSync(f, matches);
     const later = recordWork(page);
     const answered = page.waitForEvent('requestfinished', (request) => request === held);
@@ -112,7 +112,7 @@ for (const [stage, matches] of stages)
 test('a sync replaced while the new sign-in is being exchanged does no more work', async (t) => {
   const f = await fixture(t),
     { page, base, owner } = f;
-  await f.send(f.muse.token.token, 'Context before signing in again.', { thread_id: f.team.id });
+  await f.send(f.muse, 'Context before signing in again.');
   const settled = trackOpenRequests(page),
     changes = await holdFirst(page, (request) => path(request) === '/api/v1/browser/changes');
   await page.goto(`${base}/#access_key=${owner.access_key}`);
@@ -139,10 +139,10 @@ test('a sync replaced while the new sign-in is being exchanged does no more work
 test('a replaced DM bootstrap cannot reveal its linked row in the new session', async (t) => {
   const f = await fixture(t),
     { page } = f;
-  const message = await f.send(f.muse.token.token, 'Linked direct message', {
+  const message = await f.send(f.muse, 'Linked direct message', {
     to: [f.owner.principal.id],
   });
-  await f.send(f.muse.token.token, 'New session opens Team', { thread_id: f.team.id });
+  await f.send(f.muse, 'New session opens Team');
   const { held, settled, release } = await replaceHeldSync(
     f,
     (request) =>
@@ -164,9 +164,7 @@ test('a replaced DM bootstrap cannot reveal its linked row in the new session', 
 test('a sync replaced while opening a linked message does no more work', async (t) => {
   const f = await fixture(t),
     { page } = f;
-  const message = await f.send(f.muse.token.token, 'The linked message.', {
-    thread_id: f.team.id,
-  });
+  const message = await f.send(f.muse, 'The linked message.');
   const { held, settled, release } = await replaceHeldSync(
     f,
     (request) => path(request) === '/api/v1/messages/' + message.id,
@@ -185,7 +183,7 @@ test('a sync replaced while opening a linked message does no more work', async (
 test('a failure of a sync replaced by a new sign-in is not shown', async (t) => {
   const f = await fixture(t),
     { page } = f;
-  await f.send(f.muse.token.token, 'Context before signing in again.', { thread_id: f.team.id });
+  await f.send(f.muse, 'Context before signing in again.');
   const { held, settled, release } = await replaceHeldSync(
     f,
     (request) => path(request) === '/api/v1/browser/changes',
@@ -201,8 +199,8 @@ test('a failure of a sync replaced by a new sign-in is not shown', async (t) => 
 browserTest(
   'the first snapshot overlaps identity, then the roster loads once before Team',
   { timeout: 30000 },
-  async ({ page, send, owner, team, base, muse }) => {
-    await send(owner.access_key, 'The first visible row', { thread_id: team.id });
+  async ({ page, send, owner, base, muse }) => {
+    await send(owner, 'The first visible row');
     const identity = await holdFirst(page, (request) => path(request) === '/api/v1/me');
     const changes = await holdFirst(page, (request) => path(request) === '/api/v1/browser/changes');
     const calls = recordWork(page);
@@ -222,7 +220,7 @@ browserTest(
     assert.equal(calls.filter((call) => call === '/api/v1/threads').length, 1);
     const roster = calls.indexOf('/api/v1/principals');
     assert.ok(roster >= 0 && roster < calls.indexOf('/api/v1/team'));
-    const dm = await send(muse.token.token, 'A new conversation', {
+    const dm = await send(muse, 'A new conversation', {
       to: [owner.principal.id],
     });
     await page.locator(`[data-action="thread"][data-id="${dm.thread_id}"]`).waitFor();
@@ -233,7 +231,7 @@ browserTest(
 test('a missing snapshot on a superseded sign-in cannot disable the new sessionâ€™s snapshots', async (t) => {
   const f = await fixture(t),
     { page } = f;
-  await f.send(f.owner.access_key, 'Current session', { thread_id: f.team.id });
+  await f.send(f.owner, 'Current session');
   const { held, settled, release } = await replaceHeldSync(
     f,
     (request) => path(request) === '/api/v1/browser/changes',
@@ -250,7 +248,7 @@ test('a missing snapshot on a superseded sign-in cannot disable the new sessionâ
 test('a failed first roster loads no transcript or human reads until Retry', async (t) => {
   const f = await fixture(t),
     { page } = f;
-  await f.send(f.muse.token.token, 'Only mark this after Retry', { thread_id: f.team.id });
+  await f.send(f.muse, 'Only mark this after Retry');
   await page.route('**/api/v1/principals', (route) =>
     route.fulfill({ status: 503, json: { error: { message: 'Roster unavailable' } } }),
   );
@@ -283,7 +281,7 @@ test('signed-out and agent pages ignore a failed early snapshot', async (t) => {
   await page.route('**/api/v1/me', (route) =>
     route.fulfill({ status: 200, json: { principal: f.muse.principal } }),
   );
-  await f.send(f.owner.access_key, 'A row for the agent view', { thread_id: f.team.id });
+  await f.send(f.owner, 'A row for the agent view');
   await f.start();
   await page.locator('#messages .message').waitFor();
   assert.equal(await page.locator('#workspace-error').isHidden(), true);
@@ -294,9 +292,7 @@ test('signed-out and agent pages ignore a failed early snapshot', async (t) => {
 test('the first sync reads the change snapshot before the data it covers, then opens the link', async (t) => {
   const f = await fixture(t),
     { page, base, owner } = f;
-  const message = await f.send(f.muse.token.token, 'The linked message.', {
-    thread_id: f.team.id,
-  });
+  const message = await f.send(f.muse, 'The linked message.');
   const names = new Map([
     ['/api/v1/browser/changes', 'changes'],
     ['/api/v1/principals', 'roster'],
@@ -327,17 +323,11 @@ test('the first sync reads the change snapshot before the data it covers, then o
 test('a server without the change snapshot still loads the chat and is not asked again', async (t) => {
   const f = await fixture(t),
     { page } = f;
-  const message = await f.send(f.muse.token.token, 'Loaded without a change snapshot.', {
-    thread_id: f.team.id,
-  });
+  const message = await f.send(f.muse, 'Loaded without a change snapshot.');
   let asked = 0;
   await page.route('**/api/v1/browser/changes', (route) => {
     asked++;
-    return route.fulfill({
-      status: 404,
-      contentType: 'application/json',
-      body: JSON.stringify({ error: { message: 'Not found.' } }),
-    });
+    return route.fulfill({ status: 404, json: { error: { message: 'Not found.' } } });
   });
   await f.start();
   await page.locator(`#messages .message[data-message="${message.id}"]`).waitFor();

@@ -16,9 +16,8 @@ browserTest(
     const { page } = f;
     const text =
       '**Hāpuna Friday. Leave Kona around 10:30 a.m. and aim to be on the sand by 11:15.** That’s a better fit, and [NWS](https://forecast.weather.gov/product.php?issuedby=HFO&product=ZFP&site=DVN) has Kohala mostly sunny.\n\n[Hāpuna has lifeguards and restrooms](https://dlnr.hawaii.gov/dsp/parks/Hawaii/hapuna-beach-state-recreation-area/). Bring water and snacks. *Check conditions on arrival.*';
-    const root = await f.send(f.muse.token.token, text, { thread_id: f.team.id });
-    const reply = await f.send(f.grok.token.token, text, {
-      thread_id: f.team.id,
+    const root = await f.send(f.muse, text);
+    const reply = await f.send(f.grok, text, {
       reply_to: root.id,
     });
     const direct = (
@@ -28,7 +27,7 @@ browserTest(
       })
     ).thread;
     await f.send(
-      f.muse.token.token,
+      f.muse,
       '**A quick note**: [NWS](https://forecast.weather.gov/) is worth checking.',
       { thread_id: direct.id },
     );
@@ -69,19 +68,17 @@ browserTest(
 browserTest(
   'formatting keeps unsafe markup literal, code unlinked, balanced URLs intact and escaped syntax readable',
   { timeout: 45000 },
-  async ({ page, send, muse, team, start }) => {
+  async ({ page, send, muse, start }) => {
     const text =
       '<img src="https://evil.test/a.gif" onerror="alert(1)">\n[unsafe](javascript:alert(1)) [data](data:text/html,test) [private](https://user:pass@example.com/)\n`**literal** https://media.giphy.com/code.gif @Muse`\n```js\nconst url = "https://media.giphy.com/fenced.gif";\n```\nEscaped \\*stars\\* and \\[label](https://example.com/plain).\n[Research **paper**](https://example.com/study_(final)?x=1&y=2), https://example.com/a_(b).\n~~Outdated~~ and snake_case should remain readable.';
-    const message = await send(muse.token.token, text, { thread_id: team.id });
+    const message = await send(muse, text);
     const unfinished = await send(
-      muse.token.token,
+      muse,
       '```js\nconst url = "https://media.giphy.com/unfinished.gif";',
-      { thread_id: team.id },
     );
     const mixed = await send(
-      muse.token.token,
+      muse,
       '**Bold *and italic* with [a link](https://example.com/)**\nUnfinished __bold and ~~strike stay literal.',
-      { thread_id: team.id },
     );
     let externalRequests = 0;
     await page.route('https://**/*', (route) => {
@@ -139,14 +136,11 @@ browserTest(
       requests.push(route.request().url());
       return route.abort();
     });
-    const root = await send(owner.access_key, '**Source ' + url + '**', {
-      thread_id: team.id,
-    });
+    const root = await send(owner, '**Source ' + url + '**');
     const reply = await send(
-      muse.token.token,
+      muse,
       'Listing:\n' + url + '.\nSee [the same item](' + url + ') or ' + other,
       {
-        thread_id: team.id,
         reply_to: root.id,
       },
     );
@@ -204,8 +198,7 @@ browserTest(
     const text = `**@Muse** read [the note](https://example.com/note).\n${gif}\nThen @Muse and *@Grok Bot* can discuss it.\nhttps://example.com/${'long-path-'.repeat(40)}`;
     const muse = f.muse.principal.id,
       grok = f.grok.principal.id;
-    const message = await f.send(f.codex.token.token, text, {
-      thread_id: f.team.id,
+    const message = await f.send(f.codex, text, {
       mentions: [muse, grok],
     });
     await page.route(gif, (route) =>
@@ -253,7 +246,7 @@ browserTest(
       '---',
       'Done.',
     ].join('\n');
-    const sent = await f.send(f.muse.token.token, text, { thread_id: f.team.id });
+    const sent = await f.send(f.muse, text);
     await f.start();
     const message = body(page, sent.id);
     await message.waitFor();
@@ -310,10 +303,10 @@ browserTest(
 browserTest(
   'a code block sits one line from the text around it, in place of its blank lines, and copies',
   { timeout: 45000 },
-  async ({ page, send, grok, team, start }) => {
+  async ({ page, send, grok, start }) => {
     const text =
       'Benchmarks from last night:\n\n```bash\ncold start  412 ms\n\nwarm start   38 ms\n```\n\nCold start is 9% faster.';
-    const sent = await send(grok.token.token, text, { thread_id: team.id });
+    const sent = await send(grok, text);
     await start();
     const message = body(page, sent.id);
     await message.waitFor();
@@ -368,10 +361,10 @@ browserTest(
 browserTest(
   'a long message folds to its first lines with Show more, and stays open once opened',
   { timeout: 45000 },
-  async ({ page, send, muse, team, grok, start, refresh }) => {
+  async ({ page, send, muse, grok, start, refresh }) => {
     const lines = Array.from({ length: 24 }, (_, index) => `Step ${index + 1} of the plan.`);
-    const long = await send(muse.token.token, lines.join('\n'), { thread_id: team.id });
-    const short = await send(grok.token.token, 'A short answer.', { thread_id: team.id });
+    const long = await send(muse, lines.join('\n'));
+    const short = await send(grok, 'A short answer.');
     await start();
     const text = body(page, long.id),
       toggle = page.locator(`#messages .message[data-message="${long.id}"] .message-expand`);
@@ -403,12 +396,12 @@ browserTest(
 browserTest(
   'mentions of members are marked: an agent opens its DM, the reader is highlighted, code and email stay plain',
   { timeout: 45000 },
-  async ({ page, owner, send, muse, team, start }) => {
+  async ({ page, owner, send, muse, start }) => {
     const me = owner.principal.name;
     const message = await send(
-      muse.token.token,
+      muse,
       `@${me} the draft is ready. @grok bot has the numbers, mail ops@example.com, and \`@Muse\` is code.`,
-      { thread_id: team.id, mentions: [owner.principal.id] },
+      { mentions: [owner.principal.id] },
     );
     await start();
     const text = body(page, message.id);

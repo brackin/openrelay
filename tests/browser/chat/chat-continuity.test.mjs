@@ -38,12 +38,10 @@ function firstInView(page, scroll, rows) {
 browserTest(
   'reply drafts and their recipients are kept per thread across threads, conversations and a reload',
   { timeout: 60000 },
-  async ({ page, base, owner, muse, team, send, start }) => {
-    const first = await send(muse.token.token, 'The first discussion.', { thread_id: team.id });
-    const second = await send(muse.token.token, 'The second discussion.', {
-      thread_id: team.id,
-    });
-    const direct = await send(muse.token.token, 'A direct question.', {
+  async ({ page, base, owner, muse, send, start }) => {
+    const first = await send(muse, 'The first discussion.');
+    const second = await send(muse, 'The second discussion.');
+    const direct = await send(muse, 'A direct question.', {
       to: [owner.principal.id],
     });
     await start();
@@ -173,18 +171,13 @@ browserTest(
 browserTest(
   'loading earlier messages and replies keeps the first message in view in place',
   { timeout: 90000 },
-  async ({ page, muse, grok, team, send, start }) => {
+  async ({ page, muse, grok, send, start }) => {
     const roots = [];
     for (let index = 0; index < 40; index++)
-      roots.push(
-        await send(index % 2 ? grok.token.token : muse.token.token, `Earlier root ${index}.`, {
-          thread_id: team.id,
-        }),
-      );
+      roots.push(await send(index % 2 ? grok : muse, `Earlier root ${index}.`));
     const thread = roots.at(-1);
     for (let index = 0; index < 40; index++)
-      await send(index % 2 ? grok.token.token : muse.token.token, `Earlier reply ${index}.`, {
-        thread_id: team.id,
+      await send(index % 2 ? grok : muse, `Earlier reply ${index}.`, {
         reply_to: thread.id,
       });
     await start();
@@ -233,11 +226,10 @@ browserTest(
 browserTest(
   'an agent page marks a reply thread read through its latest loaded reply; a person page posts no marker',
   { timeout: 60000 },
-  async ({ page, base, muse, grok, team, send, start }) => {
-    const root = await send(muse.token.token, 'A discussion to read.', { thread_id: team.id });
-    await send(grok.token.token, 'The first reply.', { thread_id: team.id, reply_to: root.id });
-    const latest = await send(muse.token.token, 'The second reply.', {
-      thread_id: team.id,
+  async ({ page, base, muse, grok, send, start }) => {
+    const root = await send(muse, 'A discussion to read.');
+    await send(grok, 'The first reply.', { reply_to: root.id });
+    const latest = await send(muse, 'The second reply.', {
       reply_to: root.id,
     });
     const markers = [];
@@ -275,8 +267,7 @@ browserTest(
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await waitForAppIdle(page);
     assert.equal(markers.length, 1);
-    const newer = await send(grok.token.token, 'A newer reply.', {
-      thread_id: team.id,
+    const newer = await send(grok, 'A newer reply.', {
       reply_to: root.id,
     });
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
@@ -295,7 +286,7 @@ test('Load more conversations follows the conversation list cursor', async (t) =
   const directs = [];
   for (const agent of [muse, grok, codex])
     directs.push(
-      await f.send(agent.token.token, 'Hello from ' + agent.principal.name, {
+      await f.send(agent, 'Hello from ' + agent.principal.name, {
         to: [owner.principal.id],
       }),
     );

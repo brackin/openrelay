@@ -6,12 +6,11 @@ browserTest(
   { timeout: 45000 },
   async (f) => {
     const { page } = f;
-    const root = await f.send(f.owner.access_key, 'Who can check this?', { thread_id: f.team.id });
+    const root = await f.send(f.owner, 'Who can check this?');
     await f.start('thread=' + f.team.id + '&topic=' + root.id);
     // This is the request existing --mention CLI commands send: selected IDs,
     // with no display metadata or browser composer involvement.
-    const message = await f.send(f.grok.token.token, '@Muse, can you check with @Codex?', {
-      thread_id: f.team.id,
+    const message = await f.send(f.grok, '@Muse, can you check with @Codex?', {
       reply_to: root.id,
       mentions: [f.muse.principal.id],
     });
@@ -35,10 +34,9 @@ browserTest(
   'reply labels distinguish selected recipients from names in the text and respect broadcast overrides',
   { timeout: 45000 },
   async ({ page, owner, muse, grok, team, send, start }) => {
-    const root = await send(owner.access_key, 'Discussion', { thread_id: team.id });
+    const root = await send(owner, 'Discussion');
     const post = (content, extra = {}) =>
-      send(grok.token.token, content, {
-        thread_id: team.id,
+      send(grok, content, {
         reply_to: root.id,
         mentions: [muse.principal.id],
         ...extra,

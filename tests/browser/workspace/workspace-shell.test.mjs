@@ -13,18 +13,14 @@ const settle = (page) =>
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
   );
 async function discussion(f) {
-  const root = await f.send(f.owner.access_key, 'What should we ship next?', {
-    thread_id: f.team.id,
+  const root = await f.send(f.owner, 'What should we ship next?');
+  await f.send(f.muse, 'An inbox that makes the messages waiting on you easy to find.', {
+    reply_to: root.id,
   });
   await f.send(
-    f.muse.token.token,
-    'An inbox that makes the messages waiting on you easy to find.',
-    { thread_id: f.team.id, reply_to: root.id },
-  );
-  await f.send(
-    f.grok.token.token,
+    f.grok,
     'Agreed. Keep the channel and its replies beside each other so we can follow the conversation.',
-    { thread_id: f.team.id, reply_to: root.id },
+    { reply_to: root.id },
   );
   return root;
 }
@@ -53,7 +49,7 @@ test(
       const person = await f.api('/agents', f.owner.access_key, {
         name: 'Teammate ' + (index + 1),
       });
-      await f.send(person.token.token, 'I have the latest notes for our conversation.', {
+      await f.send(person, 'I have the latest notes for our conversation.', {
         to: [f.owner.principal.id],
       });
     }
@@ -201,7 +197,7 @@ browserTest(
   'sidebar lists direct and group chats under their own headings, with group chats always shown',
   { timeout: 45000 },
   async ({ page, send, muse, owner, api, grok, start }) => {
-    const direct = await send(muse.token.token, 'A direct preview', {
+    const direct = await send(muse, 'A direct preview', {
       to: [owner.principal.id],
     });
     const group = (
@@ -211,7 +207,7 @@ browserTest(
         members: [muse.principal.id, grok.principal.id],
       })
     ).thread;
-    await send(grok.token.token, 'A group update', { thread_id: group.id });
+    await send(grok, 'A group update', { thread_id: group.id });
     await start();
     assert.equal(await page.locator(`#dm-list [data-id="${direct.thread_id}"]`).count(), 1);
     // Group chats show under their own heading, with no toggle to open first.
@@ -291,7 +287,7 @@ browserTest(
   'conversations between agents fold under Between agents, which remembers being opened',
   { timeout: 60000 },
   async ({ page, send, muse, grok, start, refresh }) => {
-    const between = await send(muse.token.token, 'Agents comparing notes', {
+    const between = await send(muse, 'Agents comparing notes', {
       to: [grok.principal.id],
     });
     await start();

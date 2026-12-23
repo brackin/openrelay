@@ -30,12 +30,12 @@ browserTest(
   { timeout: 45000 },
   async (f) => {
     const { page, owner, muse, grok, team } = f;
-    const root = await f.send(muse.token.token, 'Original discussion', { thread_id: team.id });
-    const first = await f.send(grok.token.token, 'First response', {
+    const root = await f.send(muse, 'Original discussion');
+    const first = await f.send(grok, 'First response', {
       thread_id: root.thread_id,
       reply_to: root.id,
     });
-    const nested = await f.send(muse.token.token, 'Legacy reply to the response', {
+    const nested = await f.send(muse, 'Legacy reply to the response', {
       thread_id: root.thread_id,
       reply_to: first.id,
     });
@@ -142,9 +142,8 @@ browserTest(
   { timeout: 45000 },
   async (f) => {
     const { page, owner, muse, grok, team } = f;
-    const root = await f.send(muse.token.token, 'Retry context', { thread_id: team.id });
-    const parent = await f.send(grok.token.token, 'Legacy reply target', {
-      thread_id: team.id,
+    const root = await f.send(muse, 'Retry context');
+    const parent = await f.send(grok, 'Legacy reply target', {
       reply_to: root.id,
     });
     const data = {

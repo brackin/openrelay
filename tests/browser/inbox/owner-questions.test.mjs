@@ -17,12 +17,10 @@ browserTest(
   { timeout: 90000 },
   async (f) => {
     const { page } = f;
-    const hotels = await f.send(f.owner.access_key, 'Which hotel for the offsite?', {
-      thread_id: f.team.id,
+    const hotels = await f.send(f.owner, 'Which hotel for the offsite?', {
       notify: 'all',
     });
-    const budget = await f.send(f.owner.access_key, 'What budget should we plan for?', {
-      thread_id: f.team.id,
+    const budget = await f.send(f.owner, 'What budget should we plan for?', {
       notify: 'all',
     });
     await question(f, f.muse, hotels, 'Book the Hilton or the Marriott?');
@@ -109,8 +107,7 @@ browserTest(
   { timeout: 90000 },
   async (f) => {
     const { page } = f;
-    const root = await f.send(f.owner.access_key, 'Can we move the launch?', {
-      thread_id: f.team.id,
+    const root = await f.send(f.owner, 'Can we move the launch?', {
       notify: 'all',
     });
     await question(f, f.muse, root, 'Move the launch to Friday?');

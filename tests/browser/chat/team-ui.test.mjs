@@ -9,7 +9,7 @@ test(
   'Team UI preserves existing agent messages, scoped replies, direct privacy and retry-safe drafts',
   { timeout: 120000 },
   async (t) => {
-    const { app, base, page, api, setupSecret } = await nativeBrowserFixture(t, {
+    const { app, base, page, api, send, setupSecret } = await nativeBrowserFixture(t, {
       initialize: false,
       pageOptions: { viewport: { width: 1440, height: 1000 } },
     });
@@ -23,14 +23,11 @@ test(
         members: [muse.principal.id],
       })
     ).thread;
-    const send = async (key, content, destination) =>
-      (await api('/messages', key, { type: 'text', content, ...destination })).message;
-    await send(muse.token.token, 'Existing agent access still works.', { thread_id: legacy.id });
-    const direct = await send(muse.token.token, 'A private agent conversation.', {
+    await send(muse, 'Existing agent access still works.', { thread_id: legacy.id });
+    const direct = await send(muse, 'A private agent conversation.', {
       to: [grok.principal.id],
     });
-    for (let i = 0; i < 32; i++)
-      await send(muse.token.token, 'Earlier Team topic ' + i, { thread_id: team.id });
+    for (let i = 0; i < 32; i++) await send(muse, 'Earlier Team topic ' + i);
     await api('/messages', owner.access_key, {
       thread_id: team.id,
       type: 'json',
@@ -42,16 +39,11 @@ test(
       },
     });
 
-    const topic = await send(
-      muse.token.token,
-      'Latest useful context <img src=x onerror=alert(1)>',
-      { thread_id: team.id },
-    );
+    const topic = await send(muse, 'Latest useful context <img src=x onerror=alert(1)>');
     const replyIds = [];
     for (let i = 0; i < 31; i++)
       replyIds.push(
-        await send(grok.token.token, 'Relevant reply ' + i, {
-          thread_id: team.id,
+        await send(grok, 'Relevant reply ' + i, {
           reply_to: topic.id,
         }),
       );

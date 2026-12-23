@@ -7,6 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
+import { TEAM_THREAD_ID } from '../../scripts/shared-channels.mjs';
 import { worker } from './worker.mjs';
 import { createApplication } from '../../server/app.mjs';
 import { launchBrowser } from './browser.mjs';
@@ -161,7 +162,12 @@ export async function nativeBrowserFixture(
     assert.ok(response.ok, path + ': ' + response.status);
     return response.json();
   }
-  if (!initialize) return { app, browser, page, base, api, setupSecret };
+  async function send(sender, content, options = {}) {
+    const key = sender.access_key ?? sender.token.token;
+    const destination = options.to ? options : { thread_id: TEAM_THREAD_ID, ...options };
+    return (await api('/messages', key, { type: 'text', content, ...destination })).message;
+  }
+  if (!initialize) return { app, browser, page, base, api, send, setupSecret };
   const owner = await api('/setup', null, { name: 'Owner', setup_secret: setupSecret });
   async function signIn() {
     const session = await page.request.post(base + '/api/v1/session', {
@@ -174,8 +180,6 @@ export async function nativeBrowserFixture(
     grok = await api('/agents', owner.access_key, { name: 'Grok Bot' }),
     codex = await api('/agents', owner.access_key, { name: 'Codex' });
   const team = (await api('/team', owner.access_key)).thread;
-  const send = async (key, content, destination) =>
-    (await api('/messages', key, { type: 'text', content, ...destination })).message;
   const status = (message) => api('/messages/' + message.id + '/receipts', owner.access_key);
   const receipt = (message, scope = '#messages') =>
     page.locator(`${scope} button[data-receipt-message="${message.id}"]`);

@@ -20,8 +20,7 @@ browserTest(
   { timeout: 70000 },
   async (f) => {
     const { page } = f;
-    const root = await f.send(f.owner.access_key, 'Can someone check the fares?', {
-      thread_id: f.team.id,
+    const root = await f.send(f.owner, 'Can someone check the fares?', {
       notify: 'all',
     });
     assert.equal((await agentReply(f, root, 'Done: the 9:10 is cheapest.')).status, 201);

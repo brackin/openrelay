@@ -15,10 +15,8 @@ const inside = (inner, outer) =>
 browserTest(
   'messages rest on the composer in a centred column that still scrolls with many messages',
   { timeout: 60000 },
-  async ({ page, muse, team, send, start }) => {
-    const first = await send(muse.token.token, 'The first message of the day', {
-      thread_id: team.id,
-    });
+  async ({ page, muse, send, start }) => {
+    const first = await send(muse, 'The first message of the day');
     await start();
     const scroller = page.locator('#message-scroll'),
       column = page.locator('#message-scroll > .message-column'),
@@ -42,9 +40,7 @@ browserTest(
     );
     assert.ok(few.last.top > few.scroller.top + few.scroller.height / 2);
     for (let index = 0; index < 40; index++)
-      await send(muse.token.token, `Status line ${index + 1} of the long afternoon`, {
-        thread_id: team.id,
-      });
+      await send(muse, `Status line ${index + 1} of the long afternoon`);
     await page
       .locator('#messages .message-text', { hasText: 'Status line 40 of the long afternoon' })
       .waitFor();
@@ -79,9 +75,9 @@ browserTest(
 browserTest(
   'a direct message row is one line, its dot alone showing activity, with the full "Last active" text for assistive tech',
   { timeout: 45000 },
-  async ({ page, owner, muse, team, send, start }, t) => {
-    const direct = await send(owner.access_key, 'Hello Muse', { to: [muse.principal.id] });
-    await send(muse.token.token, 'Observed activity', { thread_id: team.id });
+  async ({ page, owner, muse, send, start }, t) => {
+    const direct = await send(owner, 'Hello Muse', { to: [muse.principal.id] });
+    await send(muse, 'Observed activity');
     await page.addInitScript(() => {
       const current = Date.now.bind(Date);
       window.clockOffset = 0;
@@ -129,8 +125,8 @@ browserTest(
 browserTest(
   'the desktop floating action bar is reachable by keyboard, Reply included, and shows while focused',
   { timeout: 45000 },
-  async ({ page, muse, team, send, start }) => {
-    const message = await send(muse.token.token, 'A message to act on', { thread_id: team.id });
+  async ({ page, muse, send, start }) => {
+    const message = await send(muse, 'A message to act on');
     await start();
     const entry = page.locator(`#messages .topic-entry[data-message="${message.id}"]`),
       bar = entry.locator('.reaction-tools'),
@@ -201,8 +197,8 @@ browserTest(
 browserTest(
   'the members control shows an avatar stack and count named "4 members", and a phone shows them as a subtitle',
   { timeout: 45000 },
-  async ({ page, team, send, muse, start }) => {
-    await send(muse.token.token, 'Hello', { thread_id: team.id });
+  async ({ page, send, muse, start }) => {
+    await send(muse, 'Hello');
     await start();
     const people = page.locator('#thread-people');
     assert.equal(await people.isVisible(), true);

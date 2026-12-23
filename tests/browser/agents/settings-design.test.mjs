@@ -9,7 +9,7 @@ import {
 test('Settings follows the chat typography and navigation layout', async (t) => {
   const f = await nativeBrowserFixture(t);
   const { page, muse } = f;
-  await f.send(muse.token.token, 'A short message.', { thread_id: f.team.id });
+  await f.send(muse, 'A short message.');
   await page.setViewportSize({ width: 1260, height: 810 });
   await f.start();
   const type = (selector) =>
@@ -250,8 +250,7 @@ browserTest(
       });
       assert.equal(response.ok(), true);
     }
-    const sent = await f.send(muse.token.token, 'The same saved icon follows this message.', {
-      thread_id: f.team.id,
+    const sent = await f.send(muse, 'The same saved icon follows this message.', {
       notify: 'all',
     });
     await page.reload();

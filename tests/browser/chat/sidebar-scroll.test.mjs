@@ -48,27 +48,21 @@ async function assertAppFits(page, label) {
 browserTest(
   'sidebar wheel scrolling stays within chat on desktop, short windows and mobile',
   { timeout: 60000 },
-  async ({ page, owner, muse, team, send, api, start }) => {
-    const root = await send(muse.token.token, 'Long discussion\n' + 'Context line.\n'.repeat(100), {
-      thread_id: team.id,
-    });
-    await send(muse.token.token, 'A long reply\n' + 'Reply context.\n'.repeat(100), {
-      thread_id: team.id,
+  async ({ page, owner, muse, send, api, start }) => {
+    const root = await send(muse, 'Long discussion\n' + 'Context line.\n'.repeat(100));
+    await send(muse, 'A long reply\n' + 'Reply context.\n'.repeat(100), {
       reply_to: root.id,
     });
     // Long messages fold, so medium ones under the fold keep both transcripts taller than the window.
     for (let i = 0; i < 4; i++) {
-      await send(muse.token.token, 'Channel notes\n' + 'More context.\n'.repeat(11), {
-        thread_id: team.id,
-      });
-      await send(muse.token.token, 'Reply notes\n' + 'More context.\n'.repeat(11), {
-        thread_id: team.id,
+      await send(muse, 'Channel notes\n' + 'More context.\n'.repeat(11));
+      await send(muse, 'Reply notes\n' + 'More context.\n'.repeat(11), {
         reply_to: root.id,
       });
     }
     for (let i = 0; i < 18; i++) {
       const agent = await api('/agents', owner.access_key, { name: 'Scroll fixture ' + i });
-      await send(agent.token.token, 'Sidebar message ' + i, { to: [owner.principal.id] });
+      await send(agent, 'Sidebar message ' + i, { to: [owner.principal.id] });
     }
     await page.setViewportSize({ width: 1280, height: 600 });
     await start();

@@ -16,8 +16,8 @@ async function waitForUnread(f, predicate) {
 browserTest(
   'skip navigation focuses the workspace without a full-pane outline and preserves control focus rings',
   { timeout: 45000 },
-  async ({ page, send, muse, team, start }) => {
-    await send(muse.token.token, 'Keep keyboard navigation clear.', { thread_id: team.id });
+  async ({ page, send, muse, start }) => {
+    await send(muse, 'Keep keyboard navigation clear.');
     await start();
     await page.keyboard.press('Tab');
     await page.locator('.skip-link').focus();
@@ -52,19 +52,15 @@ browserTest(
 browserTest(
   'mobile chat distinguishes notification targets from visibility and keeps reply context available',
   { timeout: 60000 },
-  async ({ page, owner, muse, grok, team, send, start }) => {
-    const root = await send(muse.token.token, 'Coordinate the launch briefing', {
-      thread_id: team.id,
-    });
-    const reply = await send(grok.token.token, 'The outline is ready', {
-      thread_id: team.id,
+  async ({ page, owner, muse, grok, send, start }) => {
+    const root = await send(muse, 'Coordinate the launch briefing');
+    const reply = await send(grok, 'The outline is ready', {
       reply_to: root.id,
     });
-    const nested = await send(muse.token.token, 'Please add the timing', {
-      thread_id: team.id,
+    const nested = await send(muse, 'Please add the timing', {
       reply_to: reply.id,
     });
-    const direct = await send(muse.token.token, 'A private scheduling question', {
+    const direct = await send(muse, 'A private scheduling question', {
       to: [owner.principal.id],
     });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -145,14 +141,13 @@ browserTest(
   'opening a reply thread marks its original and replies seen, and the pinned preview keeps its place',
   { timeout: 60000 },
   async (f) => {
-    const { page, muse, team } = f;
+    const { page, muse } = f;
     const root = await f.send(
-      muse.token.token,
+      muse,
       'Original context that should be opened.\n' + 'Details. '.repeat(120),
-      { thread_id: team.id },
     );
     for (let i = 0; i < 35; i++)
-      await f.send(muse.token.token, 'Follow-up ' + i + '\n' + 'More discussion. '.repeat(20), {
+      await f.send(muse, 'Follow-up ' + i + '\n' + 'More discussion. '.repeat(20), {
         thread_id: root.thread_id,
         reply_to: root.id,
       });

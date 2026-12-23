@@ -14,8 +14,8 @@ browserTest(
   { timeout: 90000 },
   async (f) => {
     const { page } = f;
-    const mine = await f.send(f.owner.access_key, 'Fares: $$ $(oops)', { thread_id: f.team.id });
-    const theirs = await f.send(f.muse.token.token, 'Muse’s note', { thread_id: f.team.id });
+    const mine = await f.send(f.owner, 'Fares: $$ $(oops)');
+    const theirs = await f.send(f.muse, 'Muse’s note');
     await f.start();
     const other = await f.browser.newPage({ viewport: { width: 1280, height: 900 } });
     trackRequests(other);

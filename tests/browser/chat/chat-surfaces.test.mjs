@@ -155,11 +155,7 @@ test(
   async (t) => {
     const f = await fixture(t),
       { page } = f;
-    const original = await f.send(
-      f.muse.token.token,
-      'Keep this text selected while a reply arrives.',
-      { thread_id: f.team.id },
-    );
+    const original = await f.send(f.muse, 'Keep this text selected while a reply arrives.');
     await f.start();
     const before = await page
       .locator(`.message[data-message="${original.id}"] .message-text`)
@@ -170,11 +166,7 @@ test(
         getSelection().addRange(range);
         return { text: getSelection().toString(), top: element.getBoundingClientRect().top };
       });
-    const incoming = await f.send(
-      f.grok.token.token,
-      'Arriving without distracting someone who is copying.',
-      { thread_id: f.team.id },
-    );
+    const incoming = await f.send(f.grok, 'Arriving without distracting someone who is copying.');
     await page.locator(`.message[data-message="${incoming.id}"]`).waitFor();
     assert.equal(
       await page.evaluate(

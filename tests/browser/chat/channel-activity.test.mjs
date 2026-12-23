@@ -10,10 +10,10 @@ browserTest(
   { timeout: 45000 },
   async (f) => {
     const { page } = f;
-    const root = await f.send(f.muse.token.token, 'A topic with unread replies', {
+    const root = await f.send(f.muse, 'A topic with unread replies', {
       thread_id: 'thr_random',
     });
-    const reply = await f.send(f.muse.token.token, 'This reply is still hidden', {
+    const reply = await f.send(f.muse, 'This reply is still hidden', {
       thread_id: 'thr_random',
       reply_to: root.id,
     });
@@ -43,11 +43,11 @@ browserTest(
     const refresh = page.waitForResponse(
       (response) => new URL(response.url()).pathname === '/api/v1/browser/unread',
     );
-    await f.send(f.owner.access_key, 'My own later post', { thread_id: 'thr_random' });
+    await f.send(f.owner, 'My own later post', { thread_id: 'thr_random' });
     await refresh;
     await waitForAppIdle(page);
     assert.equal(await dot(page).count(), 0, 'own posts are never unread');
-    const later = await f.send(f.muse.token.token, 'A new root while away', {
+    const later = await f.send(f.muse, 'A new root while away', {
       thread_id: 'thr_random',
     });
     await dot(page).waitFor();
@@ -69,7 +69,7 @@ browserTest(
   { timeout: 45000 },
   async (f) => {
     const { page } = f;
-    const root = await f.send(f.muse.token.token, 'A new root in Random', {
+    const root = await f.send(f.muse, 'A new root in Random', {
       thread_id: 'thr_random',
     });
     await f.start();

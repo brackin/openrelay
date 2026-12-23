@@ -17,22 +17,14 @@ function separate(a, b, label) {
 browserTest(
   'phone message actions share one floating bar that takes no space and crowds nothing',
   { timeout: 60000 },
-  async ({ page, owner, team, send, muse, start, api }) => {
-    const first = await send(owner.access_key, 'The launch checklist is ready.', {
-      thread_id: team.id,
-    });
-    const second = await send(owner.access_key, 'Please check the final copy.', {
-      thread_id: team.id,
-    });
-    const discussion = await send(muse.token.token, 'A separate discussion.', {
-      thread_id: team.id,
-    });
-    const reply = await send(owner.access_key, 'First reply.', {
-      thread_id: team.id,
+  async ({ page, owner, send, muse, start, api }) => {
+    const first = await send(owner, 'The launch checklist is ready.');
+    const second = await send(owner, 'Please check the final copy.');
+    const discussion = await send(muse, 'A separate discussion.');
+    const reply = await send(owner, 'First reply.', {
       reply_to: discussion.id,
     });
-    const continuation = await send(owner.access_key, 'One more detail.', {
-      thread_id: team.id,
+    const continuation = await send(owner, 'One more detail.', {
       reply_to: discussion.id,
     });
     await page.setViewportSize({ width: 390, height: 844 });

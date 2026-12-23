@@ -696,13 +696,13 @@ browserTest(
   async ({ page, api, owner, grok, muse, send, start }) => {
     await api('/channels', owner.access_key);
     const thread_id = 'thr_random';
-    const root = await send(owner.access_key, 'Share a GIF', { thread_id });
+    const root = await send(owner, 'Share a GIF', { thread_id });
     const source = 'https://tenor.com/view/example-gif-14822246';
     const preview = 'https://tenor.com/view/14822246.gif';
     const direct = 'https://media1.tenor.com/m/ExampleAAAAd/second.gif';
     const destination = { thread_id, reply_to: root.id };
-    await send(muse.token.token, source + '\n', destination);
-    await send(grok.token.token, 'Caption.\n' + direct, destination);
+    await send(muse, source + '\n', destination);
+    await send(grok, 'Caption.\n' + direct, destination);
     const requests = [];
     await page.route('https://**/*', async (route) => {
       const request = route.request();

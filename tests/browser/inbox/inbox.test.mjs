@@ -10,20 +10,17 @@ test(
   async (t) => {
     const f = await fixture(t),
       { page } = f;
-    const root = await f.send(f.muse.token.token, 'A shared update', {
-      thread_id: f.team.id,
+    const root = await f.send(f.muse, 'A shared update', {
       notify: 'all',
     });
-    const reply = await f.send(f.grok.token.token, 'The exact reply to open', {
-      thread_id: f.team.id,
+    const reply = await f.send(f.grok, 'The exact reply to open', {
       reply_to: root.id,
       notify: 'all',
     });
-    const dm = await f.send(f.muse.token.token, 'A direct question', {
+    const dm = await f.send(f.muse, 'A direct question', {
       to: [f.owner.principal.id],
     });
-    const excluded = await f.send(f.muse.token.token, 'Only another agent needs this', {
-      thread_id: f.team.id,
+    const excluded = await f.send(f.muse, 'Only another agent needs this', {
       mentions: [f.grok.principal.id],
     });
     await page.locator('#main-message').fill('Keep this Random draft');
@@ -68,13 +65,13 @@ test(
   async (t) => {
     const f = await fixture(t),
       { page } = f;
-    const oldest = await f.send(f.muse.token.token, 'An older unread question', {
+    const oldest = await f.send(f.muse, 'An older unread question', {
       to: [f.owner.principal.id],
     });
     const recent = [];
     for (let index = 0; index < 105; index++)
       recent.push(
-        await f.send(f.grok.token.token, `Already read update ${index}`, {
+        await f.send(f.grok, `Already read update ${index}`, {
           to: [f.owner.principal.id],
         }),
       );
@@ -119,7 +116,7 @@ test(
   async (t) => {
     const f = await fixture(t),
       { page } = f;
-    const first = await f.send(f.muse.token.token, 'Addressed before clearing', {
+    const first = await f.send(f.muse, 'Addressed before clearing', {
       to: [f.owner.principal.id],
     });
     await refresh(page, 1);
@@ -140,11 +137,11 @@ test(
     await page.locator('.inbox-retry').click();
     await page.locator('.inbox-empty').waitFor({ state: 'visible' });
     assert.equal((await feed(f)).unread_count, 0, 'Try again retries the failed read action');
-    const before = await f.send(f.muse.token.token, 'Another message before the snapshot', {
+    const before = await f.send(f.muse, 'Another message before the snapshot', {
       to: [f.owner.principal.id],
     });
     await row(page, before).waitFor();
-    const second = await f.send(f.grok.token.token, 'Arrives while Inbox is open', {
+    const second = await f.send(f.grok, 'Arrives while Inbox is open', {
       to: [f.owner.principal.id],
     });
     await row(page, second).waitFor();
@@ -155,7 +152,7 @@ test(
       const sent = await request;
       assert.equal(sent.through_seq, String(second.seq));
       assert.equal(sent.expected_principal_id, f.owner.principal.id);
-      const later = await f.send(f.muse.token.token, 'Arrived after the action began', {
+      const later = await f.send(f.muse, 'Arrived after the action began', {
         to: [f.owner.principal.id],
       });
       release();
@@ -186,7 +183,7 @@ test(
     const f = await fixture(t),
       { page } = f;
     const message = await f.send(
-      f.muse.token.token,
+      f.muse,
       'A private message with enough preview text to wrap on a phone',
       { to: [f.owner.principal.id] },
     );
@@ -265,7 +262,7 @@ test(
   async (t) => {
     const f = await fixture(t);
     const { page } = f;
-    const send = (text) => f.send(f.muse.token.token, text, { to: [f.owner.principal.id] });
+    const send = (text) => f.send(f.muse, text, { to: [f.owner.principal.id] });
     const first = await send('Before marking');
     await refresh(page, 1);
     await open(page);
@@ -302,7 +299,7 @@ test(
   async (t) => {
     const f = await fixture(t),
       { page } = f;
-    const first = await f.send(f.muse.token.token, 'Initial unread message', {
+    const first = await f.send(f.muse, 'Initial unread message', {
       to: [f.owner.principal.id],
     });
     await refresh(page, 1);
@@ -348,17 +345,15 @@ test(
   async (t) => {
     const f = await fixture(t),
       { page } = f;
-    const root = await f.send(f.muse.token.token, 'Open this discussion', {
-      thread_id: f.team.id,
+    const root = await f.send(f.muse, 'Open this discussion', {
       notify: 'all',
     });
     for (let i = 0; i < 35; i++)
-      await f.send(f.grok.token.token, 'Earlier reply ' + i, {
-        thread_id: f.team.id,
+      await f.send(f.grok, 'Earlier reply ' + i, {
         reply_to: root.id,
         notify: 'all',
       });
-    const other = await f.send(f.muse.token.token, 'Keep this unread', {
+    const other = await f.send(f.muse, 'Keep this unread', {
       to: [f.owner.principal.id],
     });
     await open(page);
@@ -373,8 +368,7 @@ test(
     );
     await open(page);
     assert.equal(await page.locator(`.inbox-item[data-inbox-message="${root.id}"]`).count(), 0);
-    const later = await f.send(f.grok.token.token, 'New reply after viewing', {
-      thread_id: f.team.id,
+    const later = await f.send(f.grok, 'New reply after viewing', {
       reply_to: root.id,
       notify: 'all',
     });

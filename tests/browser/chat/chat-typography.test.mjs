@@ -55,15 +55,15 @@ browserTest(
       ['Random', { thread_id: 'thr_random' }],
       ['Muse', { to: [owner.principal.id] }],
     ]) {
-      const historical = await send(muse.token.token, name + ' historical root.', destination);
-      const recent = await send(muse.token.token, name + ' current root.', {
+      const historical = await send(muse, name + ' historical root.', destination);
+      const recent = await send(muse, name + ' current root.', {
         thread_id: historical.thread_id,
       });
-      const oldReply = await send(muse.token.token, name + ' historical reply.', {
+      const oldReply = await send(muse, name + ' historical reply.', {
         thread_id: historical.thread_id,
         reply_to: historical.id,
       });
-      const newReply = await send(muse.token.token, name + ' current reply.', {
+      const newReply = await send(muse, name + ' current reply.', {
         thread_id: historical.thread_id,
         reply_to: historical.id,
       });
@@ -188,9 +188,7 @@ browserTest(
   'the self-hosted Inter font is served as WOFF2 and actually renders message glyphs',
   { timeout: 30000 },
   async ({ page, muse, send, start, base }) => {
-    await send(muse.token.token, 'Reliable context, thoughtfully shared.', {
-      thread_id: 'thr_team',
-    });
+    await send(muse, 'Reliable context, thoughtfully shared.');
     const downloaded = page.waitForResponse(
       (response) => new URL(response.url()).pathname === '/InterVariable.woff2',
     );
@@ -233,9 +231,7 @@ browserTest(
   'mobile channel and thread composers start compact, grow for multiline drafts and stay inside the viewport',
   { timeout: 30000 },
   async ({ page, muse, send, start }) => {
-    const root = await send(muse.token.token, 'A little room to talk.', {
-      thread_id: 'thr_team',
-    });
+    const root = await send(muse, 'A little room to talk.');
     await page.setViewportSize({ width: 390, height: 844 });
     await start();
     for (const viewport of [

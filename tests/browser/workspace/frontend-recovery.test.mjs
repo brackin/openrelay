@@ -10,8 +10,8 @@ async function expireSession(page) {
 browserTest(
   'drafts restore after session expiry and explicit sign-out clears private drafts',
   { timeout: 30000 },
-  async ({ page, owner, send, muse, team, start }) => {
-    await send(muse.token.token, 'A conversation', { thread_id: team.id });
+  async ({ page, owner, send, muse, start }) => {
+    await send(muse, 'A conversation');
     await start();
     await page.locator('#main-message').fill('Keep this unsent message.');
     await expireSession(page);
@@ -59,10 +59,10 @@ browserTest(
   { timeout: 30000 },
   async (f) => {
     const { page } = f;
-    const direct = (agent) => f.send(f.owner.access_key, 'Direct', { to: [agent.principal.id] });
+    const direct = (agent) => f.send(f.owner, 'Direct', { to: [agent.principal.id] });
     const muse = await direct(f.muse),
       grok = await direct(f.grok);
-    const topicMessage = (text) => f.send(f.muse.token.token, text, { thread_id: f.team.id });
+    const topicMessage = (text) => f.send(f.muse, text);
     const a = await topicMessage('Topic a'),
       b = await topicMessage('Topic b');
     await f.start();

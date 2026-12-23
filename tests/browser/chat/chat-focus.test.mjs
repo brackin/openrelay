@@ -13,7 +13,7 @@ browserTest(
   'cached conversation headings match the selected conversation while fresh metadata is loading',
   { timeout: 30000 },
   async ({ page, send, muse, owner, start }) => {
-    const direct = await send(muse.token.token, 'A private conversation', {
+    const direct = await send(muse, 'A private conversation', {
       to: [owner.principal.id],
     });
     await start();
@@ -60,8 +60,8 @@ browserTest(
 browserTest(
   'confirmed click-send returns focus to the matching channel or thread composer',
   { timeout: 30000 },
-  async ({ page, send, muse, team, start }) => {
-    const root = await send(muse.token.token, 'Discuss this here', { thread_id: team.id });
+  async ({ page, send, muse, start }) => {
+    const root = await send(muse, 'Discuss this here');
     await start();
     for (const prefix of ['main', 'topic']) {
       if (prefix === 'topic') {
@@ -145,8 +145,8 @@ browserTest(
 browserTest(
   'keyboard opening a mobile thread moves focus into it; pointer, hash and live updates do not autofocus',
   { timeout: 45000 },
-  async ({ page, send, muse, team, start, grok }) => {
-    const root = await send(muse.token.token, 'A focused discussion', { thread_id: team.id });
+  async ({ page, send, muse, start, grok }) => {
+    const root = await send(muse, 'A focused discussion');
     await page.setViewportSize({ width: 390, height: 844 });
     await start();
     await page.locator('#main-message').fill('Preserve the channel draft');
@@ -186,8 +186,7 @@ browserTest(
     );
 
     await page.locator('#topic-message').fill('Keep typing while the conversation updates');
-    const reply = await send(grok.token.token, 'A new reply arrived', {
-      thread_id: team.id,
+    const reply = await send(grok, 'A new reply arrived', {
       reply_to: root.id,
     });
     await page.locator(`#topic-messages .message[data-message="${reply.id}"]`).waitFor();
@@ -207,7 +206,7 @@ browserTest(
       const agent = await api('/agents', owner.access_key, {
         name: `Fixture teammate ${index + 1}`,
       });
-      await send(agent.token.token, 'A short conversation preview', {
+      await send(agent, 'A short conversation preview', {
         to: [owner.principal.id],
       });
     }

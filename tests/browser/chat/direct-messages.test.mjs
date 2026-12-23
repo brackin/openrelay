@@ -23,18 +23,18 @@ for (const group of [false, true])
     { timeout: 45000 },
     async (f) => {
       const { page, owner, muse, grok } = f;
-      const root = await f.send(muse.token.token, 'The original conversation', {
+      const root = await f.send(muse, 'The original conversation', {
         to: [owner.principal.id, ...(group ? [grok.principal.id] : [])],
       });
       // Current multi-recipient sends create groups; keep compatibility with older
       // stored direct conversations that already contain more than two members.
       if (group)
         f.app.database.prepare("UPDATE threads SET kind='direct' WHERE id=?").run(root.thread_id);
-      const first = await f.send(owner.access_key, 'An old reply', {
+      const first = await f.send(owner, 'An old reply', {
         thread_id: root.thread_id,
         reply_to: root.id,
       });
-      const nested = await f.send(muse.token.token, 'A legacy nested reply', {
+      const nested = await f.send(muse, 'A legacy nested reply', {
         thread_id: root.thread_id,
         reply_to: first.id,
       });
@@ -59,7 +59,7 @@ for (const group of [false, true])
           selection.removeAllRanges();
           selection.addRange(range);
         });
-      const live = await f.send(muse.token.token, 'A new agent reply lands inline', {
+      const live = await f.send(muse, 'A new agent reply lands inline', {
         thread_id: root.thread_id,
         reply_to: nested.id,
       });
@@ -112,10 +112,10 @@ for (const listed of [true, false])
     `opening a ${listed ? 'listed' : 'paged-off'} DM link only requests missing details`,
     { timeout: 45000 },
     async ({ page, owner, muse, send, api, base }) => {
-      const root = await send(muse.token.token, 'Private conversation', {
+      const root = await send(muse, 'Private conversation', {
         to: [owner.principal.id],
       });
-      const linked = await send(owner.access_key, 'Linked reply', {
+      const linked = await send(owner, 'Linked reply', {
         thread_id: root.thread_id,
         reply_to: root.id,
       });
@@ -126,7 +126,7 @@ for (const listed of [true, false])
             title: 'Other group ' + i,
             members: [muse.principal.id],
           });
-          await send(owner.access_key, 'Newer activity', { thread_id: thread.id });
+          await send(owner, 'Newer activity', { thread_id: thread.id });
         }
       }
       const history = [];
@@ -164,13 +164,13 @@ browserTest(
   'DM history paginates without gaps and older notification links open the exact inline message on mobile',
   { timeout: 45000 },
   async ({ page, owner, muse, send, start }) => {
-    const root = await send(muse.token.token, 'Beginning of a long DM', {
+    const root = await send(muse, 'Beginning of a long DM', {
         to: [owner.principal.id],
       }),
       messages = [root];
     for (let index = 1; index <= 65; index++)
       messages.push(
-        await send(muse.token.token, 'DM message ' + index, {
+        await send(muse, 'DM message ' + index, {
           thread_id: root.thread_id,
           ...(index % 3 ? { reply_to: messages[index - 1].id } : {}),
         }),
@@ -226,10 +226,10 @@ browserTest(
   'private group conversations keep their reply threads',
   { timeout: 45000 },
   async ({ page, owner, muse, grok, send, start }) => {
-    const root = await send(muse.token.token, 'A shared group discussion', {
+    const root = await send(muse, 'A shared group discussion', {
       to: [owner.principal.id, grok.principal.id],
     });
-    const reply = await send(grok.token.token, 'A group reply', {
+    const reply = await send(grok, 'A group reply', {
       thread_id: root.thread_id,
       reply_to: root.id,
     });
@@ -245,8 +245,8 @@ browserTest(
   'legacy DM drafts are recoverable and uncertain replies keep their exact retry while new messages stay flat',
   { timeout: 45000 },
   async ({ page, owner, muse, send, base, start, app }) => {
-    const root = await send(muse.token.token, 'First DM topic', { to: [owner.principal.id] });
-    const other = await send(muse.token.token, 'Another DM topic', { thread_id: root.thread_id });
+    const root = await send(muse, 'First DM topic', { to: [owner.principal.id] });
+    const other = await send(muse, 'Another DM topic', { thread_id: root.thread_id });
     const data = {
         thread_id: root.thread_id,
         type: 'text',

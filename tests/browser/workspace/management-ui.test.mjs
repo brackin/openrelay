@@ -114,10 +114,10 @@ browserTest(
       }),
     });
     assert.equal(configured.status, 200);
-    const root = await send(owner.access_key, 'Question with a private reply', {
+    const root = await send(owner, 'Question with a private reply', {
       to: [grok.principal.id],
     });
-    const reply = await send(owner.access_key, 'Pending reply hidden under its root', {
+    const reply = await send(owner, 'Pending reply hidden under its root', {
       thread_id: root.thread_id,
       reply_to: root.id,
     });

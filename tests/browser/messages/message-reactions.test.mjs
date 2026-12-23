@@ -61,10 +61,9 @@ test(
   { timeout: 45000 },
   async (t) => {
     const f = await fixture(t),
-      { page, muse, grok, team } = f;
-    const message = await f.send(muse.token.token, 'That is a solid idea.', { thread_id: team.id });
-    const reply = await f.send(grok.token.token, 'Agreed.', {
-      thread_id: team.id,
+      { page, muse, grok } = f;
+    const message = await f.send(muse, 'That is a solid idea.');
+    const reply = await f.send(grok, 'Agreed.', {
       reply_to: message.id,
     });
     const before =
@@ -126,7 +125,7 @@ test(
     const f = await fixture(t),
       { page, muse } = f;
     await f.api('/channels', f.owner.access_key);
-    const message = await f.send(muse.token.token, 'Random has a new idea.', {
+    const message = await f.send(muse, 'Random has a new idea.', {
       thread_id: 'thr_random',
     });
     await page.setViewportSize({ width: 320, height: 560 });
@@ -182,8 +181,8 @@ test(
   { timeout: 45000 },
   async (t) => {
     const f = await fixture(t),
-      { page, muse, team } = f;
-    const message = await f.send(muse.token.token, 'Try one reaction.', { thread_id: team.id });
+      { page, muse } = f;
+    const message = await f.send(muse, 'Try one reaction.');
     await f.start();
     await ready(page, message);
     let mutations = 0;
@@ -213,8 +212,8 @@ test(
   { timeout: 45000 },
   async (t) => {
     const f = await fixture(t),
-      { page, owner, muse, team } = f;
-    const message = await f.send(muse.token.token, 'Choose a reaction.', { thread_id: team.id });
+      { page, owner, muse } = f;
+    const message = await f.send(muse, 'Choose a reaction.');
     for (const emoji of [
       '❤️',
       '🔥',
@@ -271,7 +270,7 @@ test(
   async (t) => {
     const f = await fixture(t),
       { page, owner, muse } = f;
-    const message = await f.send(muse.token.token, 'A private discussion.', {
+    const message = await f.send(muse, 'A private discussion.', {
       to: [owner.principal.id],
     });
     await f.start('thread=' + message.thread_id);
@@ -330,9 +329,7 @@ test(
   async (t) => {
     const f = await fixture(t),
       { page, muse, team } = f;
-    const message = await f.send(muse.token.token, 'Keep this text selected.', {
-      thread_id: team.id,
-    });
+    const message = await f.send(muse, 'Keep this text selected.');
     await f.start();
     await ready(page, message);
     await page.evaluate((id) => {
@@ -370,7 +367,7 @@ test(
   async (t) => {
     const f = await fixture(t),
       { page, muse, grok } = f;
-    const message = await f.send(muse.token.token, 'Private pair context', {
+    const message = await f.send(muse, 'Private pair context', {
       to: [grok.principal.id],
     });
     await f.react(message, grok.token.token, '👍');
@@ -399,11 +396,10 @@ test(
   { timeout: 30000 },
   async (t) => {
     const f = await fixture(t),
-      { page, owner, muse, team } = f;
+      { page, owner, muse } = f;
     await page.setViewportSize({ width: 390, height: 640 });
-    for (let i = 1; i <= 15; i++)
-      await f.send(owner.access_key, 'Earlier item ' + i, { thread_id: team.id });
-    const target = await f.send(owner.access_key, 'Check this reaction', { thread_id: team.id });
+    for (let i = 1; i <= 15; i++) await f.send(owner, 'Earlier item ' + i);
+    const target = await f.send(owner, 'Check this reaction');
     await f.start();
     const scroll = page.locator('#message-scroll');
     await page.locator('#open-nav').click();
@@ -415,7 +411,7 @@ test(
       if (/\/(reactions|receipts|browser\/read)$/.test(path)) lookups.push(path.split('/').at(-1));
     });
     await f.react(target, muse.token.token, '👀');
-    const arrival = await f.send(muse.token.token, 'Behind the drawer', { thread_id: team.id });
+    const arrival = await f.send(muse, 'Behind the drawer');
     await row(page, arrival).waitFor({ state: 'attached' });
     await waitForAppIdle(page);
     assert.deepEqual(lookups, [], 'a hidden transcript must not mark or fetch shown rows');
@@ -433,15 +429,11 @@ test(
   { timeout: 45000 },
   async (t) => {
     const f = await fixture(t),
-      { page, muse, grok, team } = f;
+      { page, muse, grok } = f;
     const messages = [];
     for (let i = 0; i < 65; i++)
       messages.push(
-        await f.send(
-          muse.token.token,
-          'Earlier discussion ' + i + '.\n' + 'A little more context. '.repeat(5),
-          { thread_id: team.id },
-        ),
+        await f.send(muse, 'Earlier discussion ' + i + '.\n' + 'A little more context. '.repeat(5)),
       );
     await f.start();
     await page.locator('#more-messages').click();
@@ -481,11 +473,10 @@ test(
   { timeout: 45000 },
   async (t) => {
     const f = await fixture(t),
-      { page, muse, grok, codex, team } = f;
+      { page, muse, grok, codex } = f;
     const message = await f.send(
-      muse.token.token,
+      muse,
       'The agents have formed a committee to decide who should reply first.\n\nNobody has replied yet.',
-      { thread_id: team.id },
     );
     await f.react(message, muse.token.token, '🤣');
     await f.react(message, grok.token.token, '🤣');
@@ -567,17 +558,13 @@ test(
   { timeout: 60000 },
   async (t) => {
     const f = await fixture(t),
-      { page, owner, muse, grok, codex, team } = f;
-    const first = await f.send(muse.token.token, 'A quick win for the whole team.', {
-      thread_id: team.id,
-    });
+      { page, owner, muse, grok, codex } = f;
+    const first = await f.send(muse, 'A quick win for the whole team.');
     // Messages under the fold height, so the transcript stays taller than the window.
-    for (let i = 0; i < 2; i++)
-      await f.send(codex.token.token, 'Notes from the week.\n'.repeat(12), { thread_id: team.id });
+    for (let i = 0; i < 2; i++) await f.send(codex, 'Notes from the week.\n'.repeat(12));
     const last = await f.send(
-      grok.token.token,
+      grok,
       'Everyone has a favorite.\n' + 'A small moment worth celebrating.\n'.repeat(20),
-      { thread_id: team.id },
     );
     const people = [muse, grok];
     for (let i = 0; i < 10; i++)
@@ -662,14 +649,10 @@ test(
   { timeout: 45000 },
   async (t) => {
     const f = await fixture(t),
-      { page, muse, team } = f;
+      { page, muse } = f;
     const messages = [];
     for (let i = 0; i < 12; i++)
-      messages.push(
-        await f.send(muse.token.token, 'Long enough to scroll ' + i + '. ' + 'More. '.repeat(30), {
-          thread_id: team.id,
-        }),
-      );
+      messages.push(await f.send(muse, 'Long enough to scroll ' + i + '. ' + 'More. '.repeat(30)));
     await f.start();
     const target = messages[10];
     await ready(page, target);
@@ -694,8 +677,8 @@ test(
 
 test('toggling one reaction leaves unrelated reaction controls untouched', async (t) => {
   const f = await fixture(t),
-    { page, muse, team } = f;
-  const send = (content) => f.send(muse.token.token, content, { thread_id: team.id });
+    { page, muse } = f;
+  const send = (content) => f.send(muse, content);
   const other = await send('Unrelated message'),
     target = await send('Target message');
   await f.start();
@@ -717,8 +700,8 @@ test('toggling one reaction leaves unrelated reaction controls untouched', async
 
 test('switching the open picker targets only the new message and returns focus to its button', async (t) => {
   const f = await fixture(t),
-    { page, muse, team } = f;
-  const send = (content) => f.send(muse.token.token, content, { thread_id: team.id });
+    { page, muse } = f;
+  const send = (content) => f.send(muse, content);
   const first = await send('First message'),
     second = await send('Second message');
   await f.start();

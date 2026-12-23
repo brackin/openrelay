@@ -66,11 +66,7 @@ browserTest(
     await page.locator('#task-description-input').fill('Updated details');
     await page.route('**/api/v1/tasks/' + task.id, (route) =>
       route.request().method() === 'PATCH'
-        ? route.fulfill({
-            status: 400,
-            contentType: 'application/json',
-            body: JSON.stringify({ error: 'Synthetic validation error' }),
-          })
+        ? route.fulfill({ status: 400, json: { error: 'Synthetic validation error' } })
         : route.continue(),
     );
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
@@ -101,11 +97,7 @@ browserTest(
     await page.route('**/api/v1/tasks/' + task.id + '/history?*', (route) => {
       attempts++;
       return attempts === 1
-        ? route.fulfill({
-            status: 503,
-            contentType: 'application/json',
-            body: JSON.stringify({ error: 'Synthetic temporary outage' }),
-          })
+        ? route.fulfill({ status: 503, json: { error: 'Synthetic temporary outage' } })
         : route.continue();
     });
     await page.locator('.task-history > summary').click();

@@ -35,10 +35,10 @@ browserTest(
   'a late conversation response after switching conversations is dropped',
   { timeout: 60000 },
   async ({ page, owner, muse, grok, send, start }) => {
-    const fromMuse = await send(muse.token.token, 'Only in the Muse conversation.', {
+    const fromMuse = await send(muse, 'Only in the Muse conversation.', {
       to: [owner.principal.id],
     });
-    const fromGrok = await send(grok.token.token, 'Only in the Grok conversation.', {
+    const fromGrok = await send(grok, 'Only in the Grok conversation.', {
       to: [owner.principal.id],
     });
     await start();
@@ -103,17 +103,13 @@ browserTest(
 browserTest(
   'a late reply-thread page after switching reply threads is dropped',
   { timeout: 45000 },
-  async ({ page, muse, grok, team, send, start }) => {
-    const first = await send(muse.token.token, 'The first discussion.', { thread_id: team.id });
-    const firstReply = await send(grok.token.token, 'A reply in the first discussion.', {
-      thread_id: team.id,
+  async ({ page, muse, grok, send, start }) => {
+    const first = await send(muse, 'The first discussion.');
+    const firstReply = await send(grok, 'A reply in the first discussion.', {
       reply_to: first.id,
     });
-    const second = await send(muse.token.token, 'The second discussion.', {
-      thread_id: team.id,
-    });
-    const secondReply = await send(grok.token.token, 'A reply in the second discussion.', {
-      thread_id: team.id,
+    const second = await send(muse, 'The second discussion.');
+    const secondReply = await send(grok, 'A reply in the second discussion.', {
       reply_to: second.id,
     });
     await start();
@@ -161,15 +157,13 @@ browserTest(
 browserTest(
   'a send confirmed while a sync is loading the transcript shows once, and the sync follows up',
   { timeout: 45000 },
-  async ({ page, muse, team, send, start }) => {
-    await send(muse.token.token, 'Earlier context.', { thread_id: team.id });
+  async ({ page, muse, send, start }) => {
+    await send(muse, 'Earlier context.');
     await start();
     const newer = (url) =>
       url.pathname === '/api/v1/team' && url.searchParams.get('order') === 'asc';
     const held = await holdFirst(page, newer);
-    const arrival = await send(muse.token.token, 'Arrives while I am typing.', {
-      thread_id: team.id,
-    });
+    const arrival = await send(muse, 'Arrives while I am typing.');
     const sync = await held.reached;
     await page.locator('#main-message').fill('Sent during the sync.');
     const response = page.waitForResponse(messagePosted);
@@ -205,11 +199,9 @@ browserTest(
 browserTest(
   'a reply send confirmed after switching reply threads clears only its own draft',
   { timeout: 45000 },
-  async ({ page, owner, muse, team, send, start }) => {
-    const first = await send(muse.token.token, 'The first discussion.', { thread_id: team.id });
-    const second = await send(muse.token.token, 'The second discussion.', {
-      thread_id: team.id,
-    });
+  async ({ page, owner, muse, send, start }) => {
+    const first = await send(muse, 'The first discussion.');
+    const second = await send(muse, 'The second discussion.');
     await start();
     // While the send is held the page is never idle, so wait for the thread's composer instead.
     const open = async (root) => {

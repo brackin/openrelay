@@ -128,14 +128,12 @@ const arrivalCount = (page, id) =>
 browserTest(
   'live arrivals and thread opening animate once; ordinary refreshes and reduced motion stay still',
   { timeout: 45000 },
-  async ({ page, muse, grok, team, send, start }) => {
+  async ({ page, muse, grok, send, start }) => {
     await trackMotion(page);
-    const initial = await send(muse.token.token, 'Existing context', { thread_id: team.id });
+    const initial = await send(muse, 'Existing context');
     await start();
     assert.deepEqual(await page.evaluate(() => window.chatEffects), []);
-    const fresh = await send(grok.token.token, 'A new update arriving live', {
-      thread_id: team.id,
-    });
+    const fresh = await send(grok, 'A new update arriving live');
     await assertArrival(page, fresh.id);
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await waitForAppIdle(page);
@@ -149,8 +147,7 @@ browserTest(
       ),
       1,
     );
-    const reply = await send(muse.token.token, 'A new thread reply', {
-      thread_id: team.id,
+    const reply = await send(muse, 'A new thread reply', {
       reply_to: fresh.id,
     });
     await assertArrival(page, reply.id);
@@ -171,8 +168,7 @@ browserTest(
     );
     await assertArrival(page, sent.id, { own: true });
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    const quiet = await send(grok.token.token, 'Respect reduced motion', {
-      thread_id: team.id,
+    const quiet = await send(grok, 'Respect reduced motion', {
       reply_to: fresh.id,
     });
     await page.locator(`#topic-messages .message[data-message="${quiet.id}"]`).waitFor();
@@ -186,13 +182,13 @@ browserTest(
   { timeout: 45000 },
   async ({ page, owner, muse, send, start }) => {
     await trackMotion(page);
-    const initial = await send(muse.token.token, 'Existing direct conversation', {
+    const initial = await send(muse, 'Existing direct conversation', {
       to: [owner.principal.id],
     });
     await start('thread=' + initial.thread_id);
     assert.equal(await arrivalCount(page, initial.id), 0);
     await page.locator('#main-message').fill('Keep composing this reply');
-    const fresh = await send(muse.token.token, 'A new direct message', {
+    const fresh = await send(muse, 'A new direct message', {
       thread_id: initial.thread_id,
     });
     await assertArrival(page, fresh.id);
@@ -207,14 +203,10 @@ browserTest(
 browserTest(
   'offscreen arrivals preserve the reading anchor and never replay when scrolled into view',
   { timeout: 45000 },
-  async ({ page, owner, muse, team, send, start }) => {
+  async ({ page, owner, muse, send, start }) => {
     await trackMotion(page);
     for (let index = 0; index < 12; index++)
-      await send(
-        owner.access_key,
-        `Earlier message ${index}. ` + 'Context to keep reading. '.repeat(30),
-        { thread_id: team.id },
-      );
+      await send(owner, `Earlier message ${index}. ` + 'Context to keep reading. '.repeat(30));
     await start();
     const anchor = await page.evaluate(async () => {
       const scroll = document.getElementById('message-scroll');
@@ -230,9 +222,7 @@ browserTest(
         scrollTop: scroll.scrollTop,
       };
     });
-    const fresh = await send(muse.token.token, 'An update below the visible transcript', {
-      thread_id: team.id,
-    });
+    const fresh = await send(muse, 'An update below the visible transcript');
     await page.locator(`#messages .message[data-message="${fresh.id}"]`).waitFor();
     await waitForAppIdle(page);
     const position = await page.evaluate(

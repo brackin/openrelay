@@ -22,19 +22,19 @@ browserTest(
   { timeout: 45000 },
   async (f) => {
     const { page } = f;
-    const root = await f.send(f.codex.token.token, 'A discussion with compact replies', {
-      thread_id: f.team.id,
-    });
+    const root = await f.send(f.codex, 'A discussion with compact replies');
     const groups = [];
     for (const scope of ['team', 'direct', 'topic']) {
       const destination =
         scope === 'direct'
           ? { to: [f.owner.principal.id] }
-          : { thread_id: f.team.id, ...(scope === 'topic' ? { reply_to: root.id } : {}) };
+          : scope === 'topic'
+            ? { reply_to: root.id }
+            : undefined;
       const records = [];
       for (let index = 0; index < 4; index++) {
-        const key = index < 2 || scope === 'direct' ? f.muse.token.token : f.grok.token.token;
-        const message = await f.send(key, `${scope} line ${index}`, destination);
+        const sender = index < 2 || scope === 'direct' ? f.muse : f.grok;
+        const message = await f.send(sender, `${scope} line ${index}`, destination);
         f.app.database
           .prepare('UPDATE messages SET created_at=? WHERE id=?')
           .run(`2026-11-19T18:${['00', '01', '02', '10'][index]}:00.000Z`, message.id);
@@ -82,7 +82,7 @@ browserTest(
   { timeout: 45000 },
   async (f) => {
     const { page } = f;
-    const root = await f.send(f.muse.token.token, 'Reply here too', { thread_id: f.team.id });
+    const root = await f.send(f.muse, 'Reply here too');
     await f.start();
     const metadata = [];
     page.on('request', (request) => {
@@ -264,18 +264,13 @@ for (const prefix of ['main', 'topic'])
     async (f) => {
       const { page } = f;
       await page.setViewportSize({ width: prefix === 'main' ? 320 : 390, height: 720 });
-      const root = await f.send(f.muse.token.token, 'The discussion root', {
-        thread_id: f.team.id,
-      });
-      const destination = {
-          thread_id: f.team.id,
-          ...(prefix === 'topic' ? { reply_to: root.id } : {}),
-        },
+      const root = await f.send(f.muse, 'The discussion root');
+      const destination = prefix === 'topic' ? { reply_to: root.id } : undefined,
         records = [];
       for (let index = 0; index < 25; index++)
         records.push(
           await f.send(
-            f.grok.token.token,
+            f.grok,
             `Keep this reading context ${index}. There is enough detail in each line to make the transcript scroll.`,
             destination,
           ),
@@ -309,11 +304,7 @@ for (const prefix of ['main', 'topic'])
         'the selected message is actually at the top of the reading pane',
       );
       for (let index = 0; index < 3; index++) {
-        const arrival = await f.send(
-          f.muse.token.token,
-          `An incoming update ${index}`,
-          destination,
-        );
+        const arrival = await f.send(f.muse, `An incoming update ${index}`, destination);
         await messageRow(page, arrival, scope).waitFor();
       }
       await page.waitForFunction(
@@ -391,12 +382,9 @@ for (const prefix of ['main', 'topic'])
 browserTest(
   'a notification highlights its exact reply while reduced motion disables animated feedback',
   { timeout: 30000 },
-  async ({ page, send, muse, team, grok, start }) => {
-    const root = await send(muse.token.token, 'A discussion to revisit', {
-      thread_id: team.id,
-    });
-    const reply = await send(grok.token.token, 'This is the exact reply to reveal', {
-      thread_id: team.id,
+  async ({ page, send, muse, grok, start }) => {
+    const root = await send(muse, 'A discussion to revisit');
+    const reply = await send(grok, 'This is the exact reply to reveal', {
       reply_to: root.id,
     });
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -439,19 +427,17 @@ browserTest(
   { timeout: 45000 },
   async (f) => {
     const { page } = f;
-    const root = await f.send(f.grok.token.token, 'Discuss the launch here', {
-      thread_id: f.team.id,
-    });
+    const root = await f.send(f.grok, 'Discuss the launch here');
     const runs = [];
     for (const isTopic of [false, true]) {
-      const destination = { thread_id: f.team.id, ...(isTopic ? { reply_to: root.id } : {}) },
+      const destination = isTopic ? { reply_to: root.id } : undefined,
         items = [];
       for (const text of [
         'The first useful thought.',
         'A short follow-up.',
         'Another detail, with reactions.',
       ])
-        items.push(await f.send(f.muse.token.token, text, destination));
+        items.push(await f.send(f.muse, text, destination));
       for (const emoji of ['👍', '🎉', '❤️']) {
         const response = await fetch(`${f.base}/api/v1/messages/${items[2].id}/reactions`, {
           method: 'PUT',

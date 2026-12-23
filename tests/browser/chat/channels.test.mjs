@@ -136,7 +136,7 @@ test('a lost create response is safe to retry and new messages invalidate a dele
   const id = new URLSearchParams(new URL(page.url()).hash.slice(1)).get('thread');
   await page.click('#channel-options');
   await page.click('#channel-delete');
-  await f.send(muse.token.token, 'An update during confirmation', { thread_id: id });
+  await f.send(muse, 'An update during confirmation', { thread_id: id });
   await page.click('#channel-submit');
   await page.waitForSelector('#channel-error');
   assert.match(await page.innerText('#channel-error'), /channel changed/i);

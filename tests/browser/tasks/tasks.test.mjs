@@ -4,6 +4,9 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
+const button = (scope, name) => scope.getByRole('button', { name, exact: true });
+const dialogButton = (page, name) => button(page.locator('.task-dialog'), name);
+
 async function fixture(t) {
   const f = await nativeBrowserFixture(t);
   await f.start();
@@ -46,14 +49,11 @@ async function mutation(f, id, action, fields = {}, key = f.owner.access_key) {
   return response.json();
 }
 async function create(page, { title = 'Prepare a short research brief', owner } = {}) {
-  await page.getByRole('button', { name: 'New task', exact: true }).click();
+  await button(page, 'New task').click();
   await page.locator('#task-title-input').fill(title);
   await page.locator('#task-description-input').fill('One current answer, with sources.');
   if (owner) await page.locator('#task-owner-input').selectOption(owner);
-  await page
-    .locator('.task-dialog')
-    .getByRole('button', { name: 'Create task', exact: true })
-    .click();
+  await dialogButton(page, 'Create task').click();
   await page.locator('.task-detail h2').filter({ hasText: title }).waitFor();
   await waitForAppIdle(page);
   return new URLSearchParams(new URL(page.url()).hash.slice(1)).get('task');
@@ -66,7 +66,7 @@ test(
     const f = await fixture(t),
       { page } = f;
     await tasks(page);
-    const add = page.getByRole('button', { name: 'New task', exact: true });
+    const add = button(page, 'New task');
     for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 844 });
       const face = await add.evaluate(async (button, narrow) => {
@@ -111,21 +111,15 @@ test(
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.keyboard.press('Escape');
     await tasks(page);
-    assert.equal(
-      await page.getByRole('button', { name: 'Continue your task draft', exact: true }).count(),
-      0,
-    );
-    await page.getByRole('button', { name: 'New task', exact: true }).click();
+    assert.equal(await button(page, 'Continue your task draft').count(), 0);
+    await button(page, 'New task').click();
     assert.equal(
       await page.locator('#task-title-input').inputValue(),
       'Find the best train',
       'draft recovers without a banner',
     );
     assert.equal(await page.locator('#task-owner-input').inputValue(), 'any_agent');
-    await page
-      .locator('.task-dialog')
-      .getByRole('button', { name: 'Create task', exact: true })
-      .click();
+    await dialogButton(page, 'Create task').click();
     await page
       .locator('.task-detail h2')
       .getByText('Find the best train', { exact: true })
@@ -135,17 +129,10 @@ test(
     assert.equal(created.available_to_agents, true);
     assert.equal(created.requested_to, null);
     assert.equal(created.thread_id, null);
-    assert.equal(
-      await page.getByRole('button', { name: 'Claim task', exact: true }).count(),
-      0,
-      'owner does not claim agent work',
-    );
-    await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+    assert.equal(await button(page, 'Claim task').count(), 0, 'owner does not claim agent work');
+    await button(page, 'Edit task').click();
     await page.locator('#task-description-input').fill('Compare two routes with sources.');
-    await page
-      .locator('.task-dialog')
-      .getByRole('button', { name: 'Save changes', exact: true })
-      .click();
+    await dialogButton(page, 'Save changes').click();
     await page
       .locator('.task-description')
       .getByText('Compare two routes with sources.', { exact: true })
@@ -247,7 +234,7 @@ test(
     await page.reload();
     await waitForAppIdle(page);
     await tasks(page);
-    await page.getByRole('button', { name: 'New task', exact: true }).click();
+    await button(page, 'New task').click();
     assert.equal(
       await page.locator(`#task-owner-input option[value="${f.codex.principal.id}"]`).count(),
       0,
@@ -261,7 +248,7 @@ test(
     await page.keyboard.press('Escape');
     for (const existing of [privateTask, inactiveTask]) {
       await page.locator(`[data-task-row="${existing.id}"]`).click();
-      await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+      await button(page, 'Edit task').click();
       const selected = page.locator('#task-owner-input');
       assert.equal(await selected.inputValue(), existing.requested_to || '');
       assert.equal(
@@ -277,10 +264,7 @@ test(
           request.method() === 'PATCH' &&
           new URL(request.url()).pathname === '/api/v1/tasks/' + existing.id,
       );
-      await page
-        .locator('.task-dialog')
-        .getByRole('button', { name: 'Save changes', exact: true })
-        .click();
+      await dialogButton(page, 'Save changes').click();
       const payload = (await request).postDataJSON();
       assert.equal('requested_to' in payload, false);
       assert.equal('available_to_agents' in payload, false);
@@ -303,12 +287,11 @@ test('an unfinished edit does not hide the next task drafted from chat', async (
   await tasks(page);
   const id = await create(page);
   const title = page.locator('#task-title-input');
-  await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+  await button(page, 'Edit task').click();
   await title.fill('Keep my edit');
   await page.keyboard.press('Escape');
   await page.locator('#team-link').click();
-  const message = await f.send(f.owner.access_key, 'Another request', {
-    thread_id: f.team.id,
+  const message = await f.send(f.owner, 'Another request', {
     notify: 'all',
   });
   const row = page.locator(`[data-message="${message.id}"]`).first();
@@ -318,9 +301,9 @@ test('an unfinished edit does not hide the next task drafted from chat', async (
   await page.keyboard.press('Escape');
   await page.reload();
   await tasks(page);
-  await page.getByRole('button', { name: 'New task', exact: true }).click();
+  await button(page, 'New task').click();
   assert.equal(await title.inputValue(), 'Follow up in Team');
-  await page.getByRole('button', { name: 'Create task', exact: true }).click();
+  await button(page, 'Create task').click();
   await page.locator('.task-detail h2').filter({ hasText: 'Follow up in Team' }).waitFor();
   const created = new URLSearchParams(new URL(page.url()).hash.slice(1)).get('task');
   assert.equal(
@@ -328,7 +311,7 @@ test('an unfinished edit does not hide the next task drafted from chat', async (
     message.id,
   );
   await page.locator(`[data-task-row="${id}"]`).click();
-  await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+  await button(page, 'Edit task').click();
   assert.equal(await title.inputValue(), 'Keep my edit');
 });
 
@@ -338,8 +321,7 @@ test(
   async (t) => {
     const f = await fixture(t),
       { page } = f;
-    const source = await f.send(f.owner.access_key, 'Someone compare the hotels', {
-      thread_id: f.team.id,
+    const source = await f.send(f.owner, 'Someone compare the hotels', {
       notify: 'all',
     });
     await page.locator(`[data-message="${source.id}"]`).first().waitFor();
@@ -356,11 +338,8 @@ test(
     );
     await page.keyboard.press('Escape');
     await tasks(page);
-    assert.equal(
-      await page.getByRole('button', { name: 'Continue your task draft', exact: true }).count(),
-      0,
-    );
-    await page.getByRole('button', { name: 'New task', exact: true }).click();
+    assert.equal(await button(page, 'Continue your task draft').count(), 0);
+    await button(page, 'New task').click();
     assert.equal(
       await page.locator('#task-title-input').inputValue(),
       'Compare hotels',
@@ -372,10 +351,7 @@ test(
       'This conversation’s agents can claim it.',
       'draft retains its conversation visibility',
     );
-    await page
-      .locator('.task-dialog')
-      .getByRole('button', { name: 'Create task', exact: true })
-      .click();
+    await dialogButton(page, 'Create task').click();
     await page.locator('.task-detail h2').getByText('Compare hotels', { exact: true }).waitFor();
     const id = new URLSearchParams(new URL(page.url()).hash.slice(1)).get('task');
     assert.equal(
@@ -383,23 +359,17 @@ test(
       source.id,
       'recovered draft keeps its source message',
     );
-    await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+    await button(page, 'Edit task').click();
     await page.getByLabel('Assign to', { exact: true }).selectOption(f.grok.principal.id);
-    await page
-      .locator('.task-dialog')
-      .getByRole('button', { name: 'Save changes', exact: true })
-      .click();
+    await dialogButton(page, 'Save changes').click();
     await page.locator('.task-dialog').waitFor({ state: 'hidden' });
     const assigned = (await f.api('/tasks/' + id, f.owner.access_key)).task;
     assert.equal(assigned.available_to_agents, false);
     assert.equal(assigned.requested_to, f.grok.principal.id);
     assert.equal(assigned.thread_id, f.team.id);
-    await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+    await button(page, 'Edit task').click();
     await page.getByLabel('Assign to', { exact: true }).selectOption({ label: 'Any agent' });
-    await page
-      .locator('.task-dialog')
-      .getByRole('button', { name: 'Save changes', exact: true })
-      .click();
+    await dialogButton(page, 'Save changes').click();
     await page.locator('.task-dialog').waitFor({ state: 'hidden' });
     const available = (await f.api('/tasks/' + id, f.owner.access_key)).task;
     assert.equal(available.available_to_agents, true);
@@ -415,7 +385,7 @@ test(
     );
     assert.equal(new Set(messages.map((message) => message.id)).size, 3);
     assert.ok(messages.every((message) => message.topic_root_id === source.id));
-    await page.getByRole('button', { name: 'Original discussion', exact: true }).click();
+    await button(page, 'Original discussion').click();
     const cards = messages.map((message) =>
       page.locator(`#topic-panel [data-message="${message.id}"] .task-card[data-task-id="${id}"]`),
     );
@@ -466,30 +436,21 @@ test(
       due_timezone: 'America/Los_Angeles',
     });
     await page.locator('.task-facts').getByText('Due', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+    await button(page, 'Edit task').click();
     assert.equal(await page.locator('#task-due-input').count(), 0, 'the form asks for no deadline');
     await page.locator('#task-description-input').fill('Three checked sources.');
-    await page
-      .locator('.task-dialog')
-      .getByRole('button', { name: 'Save changes', exact: true })
-      .click();
+    await dialogButton(page, 'Save changes').click();
     await page.locator('.task-dialog').waitFor({ state: 'hidden' });
     const edited = (await f.api('/tasks/' + id, f.owner.access_key)).task;
     assert.equal(edited.description, 'Three checked sources.');
     assert.equal(new Date(edited.due_at).toISOString(), '2027-06-16T21:30:00.000Z');
     assert.equal(edited.due_timezone, 'America/Los_Angeles');
     assert.equal(task.source_message_id, null, 'creation from Tasks invents no chat source');
-    await page.getByRole('button', { name: 'Accept task', exact: true }).click();
-    await page
-      .locator('.task-dialog')
-      .getByRole('button', { name: 'Accept task', exact: true })
-      .click();
-    await page.getByRole('button', { name: 'Complete with result', exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Complete with result', exact: true }).click();
-    await page
-      .locator('.task-dialog')
-      .getByRole('button', { name: 'Complete with result', exact: true })
-      .click();
+    await button(page, 'Accept task').click();
+    await dialogButton(page, 'Accept task').click();
+    await button(page, 'Complete with result').waitFor();
+    await button(page, 'Complete with result').click();
+    await dialogButton(page, 'Complete with result').click();
     assert.equal((await f.api('/tasks/' + id, f.owner.access_key)).task.status, 'accepted');
     await page.locator('#task-action-text').fill('The brief is ready with three checked sources.');
     // Command-Enter completes from the result field, as the footer says.
@@ -505,7 +466,7 @@ test(
     assert.equal(await page.locator('#main-message').inputValue(), 'A chat draft stays here');
     await page.reload();
     await tasks(page);
-    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await button(page, 'Done').click();
     await page.locator(`[data-task-row="${id}"]`).waitFor();
   },
 );
@@ -516,8 +477,7 @@ test(
   async (t) => {
     const f = await fixture(t),
       { page } = f;
-    const source = await f.send(f.owner.access_key, 'Please check the trip timing', {
-      thread_id: f.team.id,
+    const source = await f.send(f.owner, 'Please check the trip timing', {
       notify: 'all',
     });
     await page.locator(`[data-message="${source.id}"]`).first().waitFor();
@@ -530,13 +490,10 @@ test(
     await page.locator('#task-title-input').fill('Check Paris timing');
     await page.locator('#task-owner-input').selectOption(f.muse.principal.id);
     assert.equal(await page.getByText('Context & visibility', { exact: true }).count(), 0);
-    await page
-      .locator('.task-dialog')
-      .getByRole('button', { name: 'Create task', exact: true })
-      .click();
+    await dialogButton(page, 'Create task').click();
     await page.locator('.task-detail h2').filter({ hasText: 'Check Paris timing' }).waitFor();
     const id = new URLSearchParams(new URL(page.url()).hash.slice(1)).get('task');
-    await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+    await button(page, 'Edit task').click();
     await page
       .locator('#task-description-input')
       .fill('Keep the original discussion when editing.');
@@ -551,7 +508,7 @@ test(
       .getByText('Muse', { exact: true })
       .first()
       .waitFor();
-    await page.getByRole('button', { name: 'Original discussion', exact: true }).click();
+    await button(page, 'Original discussion').click();
     await page.locator(`#topic-panel .task-card[data-task-id="${id}"]`).first().waitFor();
     await mutation(
       f,
@@ -636,8 +593,7 @@ test(
     assert.equal(await card.locator('.is-overdue').count(), 0, 'a finished task is no longer late');
     assert.equal(await page.locator('#main-message').inputValue(), 'Keep my chat draft');
 
-    const source = await f.send(f.owner.access_key, 'Check the hotel too', {
-      thread_id: f.team.id,
+    const source = await f.send(f.owner, 'Check the hotel too', {
       notify: 'all',
     });
     const reply = await f.api('/tasks', f.muse.token.token, {
@@ -686,13 +642,10 @@ test(
       }
       return route.fulfill({ response });
     });
-    await page.getByRole('button', { name: 'New task', exact: true }).click();
+    await button(page, 'New task').click();
     await page.locator('#task-title-input').fill('Exactly one task');
-    await page
-      .locator('.task-dialog')
-      .getByRole('button', { name: 'Create task', exact: true })
-      .click();
-    await page.getByRole('button', { name: 'Retry save', exact: true }).click();
+    await dialogButton(page, 'Create task').click();
+    await button(page, 'Retry save').click();
     await page.locator('.task-detail h2').filter({ hasText: 'Exactly one task' }).waitFor();
     assert.equal(attempts.length, 2);
     assert.deepEqual(attempts[1], attempts[0]);
@@ -707,7 +660,7 @@ test(
       if (width === 390 || width === 320) await capture(page, 'tasks-' + width);
     }
     await capture(page, 'tasks-mobile');
-    await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+    await button(page, 'Edit task').click();
     assert.ok(
       (await page
         .locator('#task-title-input')
@@ -717,12 +670,10 @@ test(
     await page.keyboard.press('Escape');
     await page.locator('.task-dialog').waitFor({ state: 'hidden' });
     assert.equal(
-      await page
-        .getByRole('button', { name: 'Edit task', exact: true })
-        .evaluate((element) => element === document.activeElement),
+      await button(page, 'Edit task').evaluate((element) => element === document.activeElement),
       true,
     );
-    await page.getByRole('button', { name: 'Close task', exact: true }).click();
+    await button(page, 'Close task').click();
     await page.locator('.tasks-list').waitFor({ state: 'visible' });
     await page.locator('#tasks-open-nav').click();
     await page.locator('#sidebar').waitFor({ state: 'visible' });
@@ -738,17 +689,14 @@ test(
       { page } = f;
     await tasks(page);
     const id = await create(page);
-    await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+    await button(page, 'Edit task').click();
     await page.locator('#task-description-input').fill('My important unsaved edit.');
     await mutation(f, id, '', {
       description: 'A newer saved fact.',
       requested_to: f.grok.principal.id,
       available_to_agents: false,
     });
-    await page
-      .locator('.task-dialog')
-      .getByRole('button', { name: 'Save changes', exact: true })
-      .click();
+    await dialogButton(page, 'Save changes').click();
     await page
       .locator('.task-conflict-review')
       .getByText('A newer saved fact.', { exact: true })
@@ -757,13 +705,13 @@ test(
       await page.locator('#task-description-input').inputValue(),
       'My important unsaved edit.',
     );
-    await page.getByRole('button', { name: 'Keep my edits on this version', exact: true }).click();
+    await button(page, 'Keep my edits on this version').click();
     assert.equal(
       await page.locator('#task-owner-input').inputValue(),
       f.grok.principal.id,
       'an untouched assignment adopts the reviewed latest assignment',
     );
-    await page.locator('.task-dialog').getByRole('button', { name: 'Save', exact: true }).click();
+    await dialogButton(page, 'Save').click();
     await page
       .locator('.task-description')
       .getByText('My important unsaved edit.', { exact: true })
@@ -774,10 +722,10 @@ test(
       f.grok.principal.id,
       'saving unrelated fields does not restore the old assignment',
     );
-    await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+    await button(page, 'Edit task').click();
     await page.locator('#task-title-input').fill('Recover this edit after closing');
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Edit task', exact: true }).click();
+    await button(page, 'Edit task').click();
     assert.equal(
       await page.locator('#task-title-input').inputValue(),
       'Recover this edit after closing',
@@ -794,16 +742,13 @@ test(
     await tasks(page);
     const id = await create(page, { owner: f.owner.principal.id });
     await mutation(f, id, 'accept');
-    await page.getByRole('button', { name: 'Complete with result', exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Complete with result', exact: true }).click();
+    await button(page, 'Complete with result').waitFor();
+    await button(page, 'Complete with result').click();
     await page.locator('#task-action-text').fill('My carefully checked result.');
     await mutation(f, id, '', {
       description: 'Context updated while the result was being written.',
     });
-    await page
-      .locator('.task-dialog')
-      .getByRole('button', { name: 'Complete with result', exact: true })
-      .click();
+    await dialogButton(page, 'Complete with result').click();
     await page
       .locator('.task-conflict-review')
       .getByText('Context updated while the result was being written.', { exact: true })
@@ -813,11 +758,8 @@ test(
       'My carefully checked result.',
     );
     assert.equal(await page.locator('[data-task-submit]').isDisabled(), true);
-    await page.getByRole('button', { name: 'Use latest version', exact: true }).click();
-    await page
-      .locator('.task-dialog')
-      .getByRole('button', { name: 'Complete with result', exact: true })
-      .click();
+    await button(page, 'Use latest version').click();
+    await dialogButton(page, 'Complete with result').click();
     await page
       .locator('.task-outcome')
       .getByText('My carefully checked result.', { exact: true })
@@ -827,20 +769,17 @@ test(
       'My carefully checked result.',
     );
     await mutation(f, id, 'reopen');
-    await page.getByRole('button', { name: 'Complete with result', exact: true }).click();
+    await button(page, 'Complete with result').click();
     await page.locator('#task-action-text').fill('Keep this second result.');
     await mutation(f, id, 'complete', { result: 'Someone resolved it already.' });
-    await page
-      .locator('.task-dialog')
-      .getByRole('button', { name: 'Complete with result', exact: true })
-      .click();
+    await dialogButton(page, 'Complete with result').click();
     await page
       .locator('.task-conflict-review')
       .getByText('Someone resolved it already.', { exact: true })
       .waitFor();
     assert.equal(await page.locator('#task-action-text').inputValue(), 'Keep this second result.');
     assert.equal(
-      await page.getByRole('button', { name: 'Use latest version', exact: true }).count(),
+      await button(page, 'Use latest version').count(),
       0,
       'an invalid transition cannot be retried',
     );
@@ -858,8 +797,8 @@ test(
     await tasks(page);
     const id = await create(page, { owner: f.owner.principal.id });
     await mutation(f, id, 'accept');
-    await page.getByRole('button', { name: 'Complete with result', exact: true }).waitFor();
-    await page.getByRole('button', { name: 'New task', exact: true }).click();
+    await button(page, 'Complete with result').waitFor();
+    await button(page, 'New task').click();
     await page.locator('#task-title-input').fill('Keep this separate draft');
     await page.keyboard.press('Escape');
     let dropped = false;
@@ -870,20 +809,14 @@ test(
       }
       return route.continue();
     });
-    await page.getByRole('button', { name: 'Complete with result', exact: true }).click();
+    await button(page, 'Complete with result').click();
     await page.locator('#task-action-text').fill('The outcome survives closing this dialog.');
-    await page
-      .locator('.task-dialog')
-      .getByRole('button', { name: 'Complete with result', exact: true })
-      .click();
-    await page.getByRole('button', { name: 'Retry save', exact: true }).waitFor();
+    await dialogButton(page, 'Complete with result').click();
+    await button(page, 'Retry save').waitFor();
     await page.keyboard.press('Escape');
     await mutation(f, id, '', { description: 'Updated context before retry.' });
-    await page.getByRole('button', { name: 'Complete with result', exact: true }).click();
-    await page
-      .locator('.task-dialog')
-      .getByRole('button', { name: 'Retry save', exact: true })
-      .click();
+    await button(page, 'Complete with result').click();
+    await dialogButton(page, 'Retry save').click();
     await page
       .locator('.task-conflict-review')
       .getByText('Updated context before retry.', { exact: true })
@@ -892,20 +825,17 @@ test(
       await page.locator('#task-retry-text').inputValue(),
       'The outcome survives closing this dialog.',
     );
-    await page.getByRole('button', { name: 'Use latest version', exact: true }).click();
+    await button(page, 'Use latest version').click();
     assert.equal(
       await page.locator('#task-action-text').inputValue(),
       'The outcome survives closing this dialog.',
     );
-    await page
-      .locator('.task-dialog')
-      .getByRole('button', { name: 'Complete with result', exact: true })
-      .click();
+    await dialogButton(page, 'Complete with result').click();
     await page
       .locator('.task-outcome')
       .getByText('The outcome survives closing this dialog.', { exact: true })
       .waitFor();
-    await page.getByRole('button', { name: 'New task', exact: true }).click();
+    await button(page, 'New task').click();
     assert.equal(await page.locator('#task-title-input').inputValue(), 'Keep this separate draft');
   },
 );
@@ -917,7 +847,7 @@ test(
     const f = await fixture(t),
       { page } = f;
     await tasks(page);
-    await page.getByRole('button', { name: 'New task', exact: true }).click();
+    await button(page, 'New task').click();
     await page.locator('#task-title-input').press('Meta+Enter');
     assert.equal((await f.api('/tasks', f.owner.access_key)).items.length, 0);
     assert.equal(await page.locator('.task-submit-hint').count(), 1);
@@ -968,7 +898,7 @@ test('switching tasks keeps the live rows and ignores an older detail still load
   assert.equal(await node.evaluate((element) => element.isConnected), true);
   assert.equal(await row(first).getAttribute('aria-current'), 'false');
   assert.equal(await row(second).getAttribute('aria-current'), 'true');
-  await page.getByRole('button', { name: 'Close task', exact: true }).click();
+  await button(page, 'Close task').click();
   assert.equal(await page.locator('.task-row.selected').count(), 0);
   assert.deepEqual(listCalls, []);
 });
@@ -1046,7 +976,7 @@ test('linked task choices follow channel membership, including restored drafts a
   await page.fill('#task-title-input', 'Check the shortlist');
   await page.keyboard.press('Escape');
   await tasks(page);
-  await page.getByRole('button', { name: 'New task', exact: true }).click();
+  await button(page, 'New task').click();
   assert.equal(await picker.inputValue(), muse.principal.id);
   assert.equal(await picker.locator('option[value="' + grok.principal.id + '"]').count(), 0);
   await page.route('**/api/v1/tasks', async (route) => {
@@ -1070,7 +1000,7 @@ test('without agents a new task starts with me and offers a deliberate future as
   const { page, owner } = f;
   await f.start();
   await tasks(page);
-  await page.getByRole('button', { name: 'New task', exact: true }).click();
+  await button(page, 'New task').click();
   const picker = page.locator('#task-owner-input');
   assert.equal(await picker.inputValue(), owner.principal.id);
   assert.equal(await picker.locator('option:checked').innerText(), 'Me');

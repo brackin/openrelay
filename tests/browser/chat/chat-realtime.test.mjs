@@ -17,9 +17,7 @@ browserTest(
         }
       };
     });
-    const own = await f.send(f.owner.access_key, 'An update waiting for an agent to read', {
-      thread_id: f.team.id,
-    });
+    const own = await f.send(f.owner, 'An update waiting for an agent to read');
     let probes = 0;
     page.on('request', (request) => {
       if (new URL(request.url()).pathname === '/api/v1/browser/changes') probes++;
@@ -30,11 +28,7 @@ browserTest(
     const baseline = probes;
     await page.waitForTimeout(2500);
     assert.equal(probes, baseline, 'healthy chat does not keep the old two-second polling loop');
-    const message = await f.send(
-      f.muse.token.token,
-      'A live update delivered over the open connection',
-      { thread_id: f.team.id },
-    );
+    const message = await f.send(f.muse, 'A live update delivered over the open connection');
     await page
       .locator(`#messages .message[data-message="${message.id}"]`)
       .waitFor({ timeout: 1800 });
@@ -68,14 +62,12 @@ browserTest(
 browserTest(
   'chat falls back to bounded refresh when the event endpoint is unavailable',
   { timeout: 30000 },
-  async ({ page, start, send, muse, team }) => {
+  async ({ page, start, send, muse }) => {
     await page.route('**/api/v1/browser/events?*', (route) =>
       route.fulfill({ status: 503, json: { error: { message: 'Stream unavailable' } } }),
     );
     await start();
-    const message = await send(muse.token.token, 'A message delivered by the fallback', {
-      thread_id: team.id,
-    });
+    const message = await send(muse, 'A message delivered by the fallback');
     await page
       .locator(`#messages .message[data-message="${message.id}"]`)
       .waitFor({ timeout: 6000 });

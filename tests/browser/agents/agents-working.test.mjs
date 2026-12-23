@@ -50,10 +50,9 @@ browserTest(
   'a request picked up shows who is working under the last message, as one status line',
   { timeout: 60000 },
   async (f) => {
-    const { page, owner, muse, grok, team } = f;
+    const { page, owner, muse, grok } = f;
     const requests = workingRequests(page);
-    const ask = await f.send(owner.access_key, 'Please share a short summary when you are done.', {
-      thread_id: team.id,
+    const ask = await f.send(owner, 'Please share a short summary when you are done.', {
       mentions: [muse.principal.id, grok.principal.id],
     });
     await f.start();
@@ -206,11 +205,9 @@ browserTest(
   'four agents show one row: two names, a count of the others, and +3 on the avatar',
   { timeout: 60000 },
   async (f) => {
-    const { page, owner, muse, grok, codex, team } = f;
+    const { page, owner, muse, grok, codex } = f;
     const hermes = await f.api('/agents', owner.access_key, { name: 'Hermes' });
-    const ask = await f.send(owner.access_key, 'Who can take the release notes?', {
-      thread_id: team.id,
-    });
+    const ask = await f.send(owner, 'Who can take the release notes?');
     await f.start();
     await pickUp(f, muse, ask);
     await line(page).waitFor();
@@ -229,7 +226,7 @@ browserTest(
   'a reply ends its agent’s line as it renders, and a reply in a thread ends it in the channel',
   { timeout: 60000 },
   async (f) => {
-    const { page, owner, muse, grok, team } = f;
+    const { page, owner, muse, grok } = f;
     // Answers who is working from the server until frozen, then repeats the last answer, as a
     // read that raced the reply would.
     let frozen = null,
@@ -240,11 +237,8 @@ browserTest(
       last = await response.json();
       await route.fulfill({ response, json: last });
     });
-    const root = await f.send(muse.token.token, 'Release notes draft is in progress.', {
-      thread_id: team.id,
-    });
-    const ask = await f.send(owner.access_key, 'Muse and Grok, please summarize them.', {
-      thread_id: team.id,
+    const root = await f.send(muse, 'Release notes draft is in progress.');
+    const ask = await f.send(owner, 'Muse and Grok, please summarize them.', {
       mentions: [muse.principal.id, grok.principal.id],
     });
     await f.start();
@@ -255,7 +249,7 @@ browserTest(
     );
     frozen = last;
     assert.equal(frozen.threads[0].agents.length, 2);
-    const answer = await f.send(muse.token.token, 'Here is the summary.', { thread_id: team.id });
+    const answer = await f.send(muse, 'Here is the summary.');
     await page.locator(`#messages .message[data-message="${answer.id}"]`).waitFor();
     // The repeated read still names Muse; her reply on screen ends her row.
     assert.equal(await names(page), 'Grok Bot');
@@ -265,8 +259,7 @@ browserTest(
 
     // A reply in a topic belongs to the channel's conversation: the server's next read ends it.
     frozen = null;
-    await f.send(grok.token.token, 'Added the API changes.', {
-      thread_id: team.id,
+    await f.send(grok, 'Added the API changes.', {
       reply_to: root.id,
     });
     await line(page).waitFor({ state: 'detached' });
@@ -278,7 +271,7 @@ browserTest(
   'an entry ends at expires_at on the page’s own clock, without another read',
   { timeout: 60000 },
   async (f) => {
-    const { page, owner, muse, team } = f;
+    const { page, owner, muse } = f;
     const requests = workingRequests(page);
     // The server's clock runs an hour ahead of the page's; Muse picked up 42s ago and her entry
     // ends 2.5s after the answer, whenever it is read.
@@ -297,8 +290,7 @@ browserTest(
       }
       await route.fulfill({ response, json: answer || body });
     });
-    const ask = await f.send(owner.access_key, 'Quick question for you.', {
-      thread_id: team.id,
+    const ask = await f.send(owner, 'Quick question for you.', {
       mentions: [muse.principal.id],
     });
     await f.start();
@@ -318,7 +310,7 @@ browserTest(
   { timeout: 60000 },
   async (f) => {
     const { page, owner, muse } = f;
-    const ask = await f.send(owner.access_key, 'Could you draft the release summary?', {
+    const ask = await f.send(owner, 'Could you draft the release summary?', {
       to: [muse.principal.id],
     });
     await f.start();
@@ -374,7 +366,7 @@ browserTest(
       0,
     );
 
-    await f.send(muse.token.token, 'Done: the summary is in the notes.', {
+    await f.send(muse, 'Done: the summary is in the notes.', {
       thread_id: ask.thread_id,
     });
     await line(page).waitFor({ state: 'detached' });
@@ -389,7 +381,7 @@ browserTest(
 browserTest('reduced motion shows still text', { timeout: 60000 }, async (f) => {
   const { page, owner, muse } = f;
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  const ask = await f.send(owner.access_key, 'One more thing.', { to: [muse.principal.id] });
+  const ask = await f.send(owner, 'One more thing.', { to: [muse.principal.id] });
   await pickUp(f, muse, ask);
   await f.start('thread=' + ask.thread_id);
   await line(page).waitFor();
@@ -417,20 +409,11 @@ browserTest(
   'the line never moves a reader holding their place, and keeps a pinned reader pinned',
   { timeout: 90000 },
   async (f) => {
-    const { page, owner, muse, grok, codex, team } = f;
-    const root = await f.send(muse.token.token, 'Thread for the API notes.', {
-      thread_id: team.id,
-    });
+    const { page, owner, muse, grok, codex } = f;
+    const root = await f.send(muse, 'Thread for the API notes.');
     for (let index = 0; index < 36; index++)
-      await f.send(
-        muse.token.token,
-        `Status line ${index + 1} of the long afternoon\nand its details`,
-        {
-          thread_id: team.id,
-        },
-      );
-    const ask = await f.send(owner.access_key, 'Grok, please check the API notes.', {
-      thread_id: team.id,
+      await f.send(muse, `Status line ${index + 1} of the long afternoon\nand its details`);
+    const ask = await f.send(owner, 'Grok, please check the API notes.', {
       mentions: [grok.principal.id],
     });
     await f.start();
@@ -462,8 +445,7 @@ browserTest(
     assert.equal(during.id, reading.id);
     assert.ok(Math.abs(during.top - reading.top) < 1, JSON.stringify({ reading, during }));
     // Grok replies in a thread: the next read ends the line, which fades and then goes.
-    await f.send(grok.token.token, 'Checked: two endpoints changed.', {
-      thread_id: team.id,
+    await f.send(grok, 'Checked: two endpoints changed.', {
       reply_to: root.id,
     });
     await line(page).waitFor({ state: 'detached' });
@@ -476,8 +458,7 @@ browserTest(
     await scroller.evaluate((scroll) => {
       scroll.scrollTop = scroll.scrollHeight;
     });
-    const next = await f.send(owner.access_key, 'Codex, one for you too.', {
-      thread_id: team.id,
+    const next = await f.send(owner, 'Codex, one for you too.', {
       mentions: [codex.principal.id],
     });
     await page.locator(`#messages .message[data-message="${next.id}"]`).waitFor();
@@ -492,7 +473,7 @@ browserTest(
         (await scroller.evaluate((scroll) => scroll.getBoundingClientRect().bottom)),
       'the line shows',
     );
-    const reply = await f.send(codex.token.token, 'On it, done.', { thread_id: team.id });
+    const reply = await f.send(codex, 'On it, done.');
     await page.locator(`#messages .message[data-message="${reply.id}"]`).waitFor();
     await line(page).waitFor({ state: 'detached' });
     await waitForAppIdle(page);
@@ -501,10 +482,9 @@ browserTest(
 );
 
 browserTest('an agent’s session never asks who is working', { timeout: 60000 }, async (f) => {
-  const { page, base, owner, muse, team } = f;
+  const { page, base, owner, muse } = f;
   const requests = workingRequests(page);
-  const ask = await f.send(owner.access_key, 'For the record.', {
-    thread_id: team.id,
+  const ask = await f.send(owner, 'For the record.', {
     mentions: [muse.principal.id],
   });
   await pickUp(f, muse, ask);
@@ -529,12 +509,9 @@ browserTest(
   'work picked up in a reply thread shows in that thread, and on its reply link while it is closed',
   { timeout: 60000 },
   async (f) => {
-    const { page, owner, muse, team } = f;
-    const root = await f.send(owner.access_key, 'Plan for the Friday release.', {
-      thread_id: team.id,
-    });
-    const ask = await f.send(owner.access_key, 'Muse, can you check the dates?', {
-      thread_id: team.id,
+    const { page, owner, muse } = f;
+    const root = await f.send(owner, 'Plan for the Friday release.');
+    const ask = await f.send(owner, 'Muse, can you check the dates?', {
       reply_to: root.id,
       mentions: [muse.principal.id],
     });
@@ -584,8 +561,7 @@ browserTest(
     assert.deepEqual(placed, { below: true, avatar: 0 });
 
     // Her reply lands in the thread and ends the row.
-    const answer = await f.send(muse.token.token, 'Dates checked: Friday works.', {
-      thread_id: team.id,
+    const answer = await f.send(muse, 'Dates checked: Friday works.', {
       reply_to: root.id,
     });
     await page.locator(`#topic-messages > .message[data-message="${answer.id}"]`).waitFor();
@@ -598,7 +574,7 @@ browserTest(
   'work in a thread whose first message is not loaded shows under the transcript, marked as in a thread',
   { timeout: 60000 },
   async (f) => {
-    const { page, owner, muse, team } = f;
+    const { page, owner, muse } = f;
     await page.route(WORKING, async (route) => {
       const response = await route.fetch(),
         body = await response.json();
@@ -606,8 +582,7 @@ browserTest(
         for (const agent of entry.agents) agent.topic_root_id = 'msg_not_loaded';
       await route.fulfill({ response, json: body });
     });
-    const ask = await f.send(owner.access_key, 'Muse, a quick one.', {
-      thread_id: team.id,
+    const ask = await f.send(owner, 'Muse, a quick one.', {
       mentions: [muse.principal.id],
     });
     await f.start();
@@ -623,9 +598,8 @@ browserTest(
   'an agent’s own status replaces “Working” live and clears back',
   { timeout: 60000 },
   async (f) => {
-    const { page, owner, muse, team } = f;
-    const ask = await f.send(owner.access_key, 'Find me three flight options.', {
-      thread_id: team.id,
+    const { page, owner, muse } = f;
+    const ask = await f.send(owner, 'Find me three flight options.', {
       mentions: [muse.principal.id],
     });
     await f.start();

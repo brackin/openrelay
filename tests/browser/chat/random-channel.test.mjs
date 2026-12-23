@@ -79,7 +79,7 @@ browserTest(
       () => document.querySelector('#main-message').value === 'Random draft stays here',
     );
     assert.equal(new URL(page.url()).hash, '#thread=thr_random');
-    const direct = await f.send(muse.token.token, 'Private follow-up', {
+    const direct = await f.send(muse, 'Private follow-up', {
       to: [owner.principal.id],
     });
     await page.evaluate((id) => {
@@ -102,10 +102,10 @@ browserTest(
   { timeout: 45000 },
   async (f) => {
     const { page, muse, grok, owner } = f;
-    const root = await f.send(muse.token.token, 'Unexpected inbox comedy', {
+    const root = await f.send(muse, 'Unexpected inbox comedy', {
       thread_id: 'thr_random',
     });
-    const reply = await f.send(grok.token.token, 'Tell us more', {
+    const reply = await f.send(grok, 'Tell us more', {
       thread_id: 'thr_random',
       reply_to: root.id,
     });
@@ -146,16 +146,14 @@ browserTest(
     await page.locator(`#topic-messages .message[data-message="${reply.id}"]`).waitFor();
     assert.equal(await page.locator('#thread-title').innerText(), 'Random');
     assert.equal(await page.locator('#random-link').getAttribute('aria-current'), 'page');
-    const next = await f.send(muse.token.token, 'Another good one', {
+    const next = await f.send(muse, 'Another good one', {
       thread_id: 'thr_random',
       reply_to: root.id,
     });
     await page
       .locator(`#topic-messages .message[data-message="${next.id}"]`)
       .waitFor({ timeout: 10000 });
-    const teamMessage = await f.send(muse.token.token, 'A work update for Team', {
-      thread_id: 'thr_team',
-    });
+    const teamMessage = await f.send(muse, 'A work update for Team');
     await page.locator('#team-link .conversation-unread').waitFor({ timeout: 10000 });
     assert.equal(await page.locator('#group-list [data-id="thr_random"]').count(), 0);
     await page.locator('#team-link').click();
@@ -177,11 +175,7 @@ browserTest(
   { timeout: 30000 },
   async ({ page, start }) => {
     await page.route('**/api/v1/channels', (route) =>
-      route.fulfill({
-        status: 404,
-        contentType: 'application/json',
-        body: JSON.stringify({ error: { code: 'not_found', message: 'Not found' } }),
-      }),
+      route.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'Not found' } } }),
     );
     await start();
     assert.equal(await page.locator('#thread-title').innerText(), 'Team');
@@ -196,7 +190,7 @@ browserTest(
   'channel capacity errors stay visible while direct messages work and clear after recovery',
   { timeout: 30000 },
   async ({ page, muse, owner, send, start }) => {
-    const direct = await send(muse.token.token, 'We can still use this conversation', {
+    const direct = await send(muse, 'We can still use this conversation', {
       to: [owner.principal.id],
     });
     const message =

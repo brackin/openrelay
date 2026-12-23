@@ -47,9 +47,7 @@ browserTest(
   { timeout: 60000 },
   async (f) => {
     const { page, owner, muse, team } = f;
-    const root = await f.send(owner.access_key, 'Thread for a compact conversation', {
-      thread_id: team.id,
-    });
+    const root = await f.send(owner, 'Thread for a compact conversation');
     const groups = [];
     for (const scope of ['#messages', '#topic-messages']) {
       const records = [];
@@ -59,7 +57,7 @@ browserTest(
             ? { to: [muse.principal.id] }
             : { thread_id: team.id, reply_to: root.id };
         const message = await f.send(
-          owner.access_key,
+          owner,
           `A short ${scope === '#messages' ? 'direct' : 'thread'} message ${index}`,
           destination,
         );
@@ -197,9 +195,7 @@ browserTest(
   { timeout: 60000 },
   async (f) => {
     const { page, owner, muse, team } = f;
-    const root = await f.send(owner.access_key, 'Thread with a new message run', {
-      thread_id: team.id,
-    });
+    const root = await f.send(owner, 'Thread with a new message run');
     const groups = [];
     for (const scope of ['#messages', '#topic-messages']) {
       const records = [];
@@ -208,11 +204,7 @@ browserTest(
           scope === '#messages'
             ? { to: [owner.principal.id] }
             : { thread_id: team.id, reply_to: root.id };
-        const message = await f.send(
-          muse.token.token,
-          `A grouped update ${index} in ${scope}`,
-          destination,
-        );
+        const message = await f.send(muse, `A grouped update ${index} in ${scope}`, destination);
         await timestamp(f, message, index + 1);
         records.push(message);
       }
@@ -250,9 +242,9 @@ browserTest(
   'a live first reply keeps focus, joins the count line, and clears when switching threads',
   { timeout: 60000 },
   async (f) => {
-    const { page, owner, muse, team } = f;
-    const root = await f.send(owner.access_key, 'Waiting for feedback', { thread_id: team.id });
-    const empty = await f.send(owner.access_key, 'A second discussion', { thread_id: team.id });
+    const { page, owner, muse } = f;
+    const root = await f.send(owner, 'Waiting for feedback');
+    const empty = await f.send(owner, 'A second discussion');
     await timestamp(f, root, 1);
     await timestamp(f, empty, 2);
     await f.start();
@@ -266,8 +258,7 @@ browserTest(
         .evaluate((node) => getComputedStyle(node, '::after').content);
     await button(root).focus();
     assert.equal(await position(), 'absolute');
-    const reply = await f.send(muse.token.token, 'Feedback for the owner', {
-      thread_id: team.id,
+    const reply = await f.send(muse, 'Feedback for the owner', {
       reply_to: root.id,
       mentions: [owner.principal.id],
     });
@@ -304,15 +295,12 @@ browserTest(
   { timeout: 60000 },
   async (f) => {
     const { page, owner, team } = f;
-    const root = await f.send(owner.access_key, 'Thread for a long grouped reply', {
-      thread_id: team.id,
-    });
+    const root = await f.send(owner, 'Thread for a long grouped reply');
     const words =
       'The receipt belongs beside the first line only, and every later line of this reply should use the whole column. ';
     const records = [];
     for (const [index, text] of ['A short opener.', words.repeat(5)].entries()) {
-      const message = await f.send(owner.access_key, text, {
-        thread_id: team.id,
+      const message = await f.send(owner, text, {
         reply_to: root.id,
       });
       await timestamp(f, message, index + 1);

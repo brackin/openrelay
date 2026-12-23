@@ -37,27 +37,23 @@ async function random(f) {
   );
 }
 async function addressed(f) {
-  const root = await f.send(f.muse.token.token, 'A shared update for the whole team', {
-    thread_id: f.team.id,
+  const root = await f.send(f.muse, 'A shared update for the whole team', {
     notify: 'all',
   });
-  const direct = await f.send(f.grok.token.token, 'A private question for the owner', {
+  const direct = await f.send(f.grok, 'A private question for the owner', {
     to: [f.owner.principal.id],
   });
-  const reply = await f.send(f.muse.token.token, 'A follow-up in the shared thread', {
-    thread_id: f.team.id,
+  const reply = await f.send(f.muse, 'A follow-up in the shared thread', {
     reply_to: root.id,
     notify: 'all',
   });
-  const narrowed = await f.send(f.muse.token.token, 'A question addressed only to another agent', {
-    thread_id: f.team.id,
+  const narrowed = await f.send(f.muse, 'A question addressed only to another agent', {
     mentions: [f.grok.principal.id],
   });
-  const observed = await f.send(f.muse.token.token, 'An agent-to-agent discussion', {
+  const observed = await f.send(f.muse, 'An agent-to-agent discussion', {
     to: [f.grok.principal.id],
   });
-  const own = await f.send(f.owner.access_key, 'The owner’s own update', {
-    thread_id: f.team.id,
+  const own = await f.send(f.owner, 'The owner’s own update', {
     notify: 'all',
   });
   return { root, direct, reply, narrowed, observed, own };
@@ -129,7 +125,7 @@ test(
       const body = await request;
       assert.equal(body.expected_principal_id, f.owner.principal.id);
       assert.equal(body.through_seq, String(messages.reply.seq));
-      const later = await f.send(f.grok.token.token, 'Arrived after the clear action began', {
+      const later = await f.send(f.grok, 'Arrived after the clear action began', {
         to: [f.owner.principal.id],
       });
       release();
@@ -159,19 +155,16 @@ test(
     const f = await fixture(t),
       { page } = f;
     await random(f);
-    const root = await f.send(f.muse.token.token, 'Earlier shared discussion', {
-      thread_id: f.team.id,
+    const root = await f.send(f.muse, 'Earlier shared discussion', {
       notify: 'all',
     });
-    const reply = await f.send(f.muse.token.token, 'The earlier reply to reveal', {
-      thread_id: f.team.id,
+    const reply = await f.send(f.muse, 'The earlier reply to reveal', {
       reply_to: root.id,
       notify: 'all',
     });
     for (let index = 0; index < 55; index++) {
-      await f.send(f.owner.access_key, `Later channel context ${index}`, { thread_id: f.team.id });
-      await f.send(f.owner.access_key, `Later thread context ${index}`, {
-        thread_id: f.team.id,
+      await f.send(f.owner, `Later channel context ${index}`);
+      await f.send(f.owner, `Later thread context ${index}`, {
         reply_to: root.id,
       });
     }
@@ -208,7 +201,7 @@ test(
       { page } = f;
     await random(f);
     const direct = await f.send(
-      f.muse.token.token,
+      f.muse,
       'A mobile notification with enough preview to wrap neatly',
       { to: [f.owner.principal.id] },
     );
@@ -248,11 +241,9 @@ test(
     const f = await fixture(t),
       { page } = f;
     await random(f);
-    const message = await f.send(
-      f.muse.token.token,
-      'A message waiting while I read another page',
-      { to: [f.owner.principal.id] },
-    );
+    const message = await f.send(f.muse, 'A message waiting while I read another page', {
+      to: [f.owner.principal.id],
+    });
     const label = (count) =>
       page.waitForFunction(
         (count) =>
@@ -270,7 +261,7 @@ test(
       );
       assert.equal(await page.locator('.topbar [data-inbox-count]').textContent(), '1');
     }
-    await f.send(f.grok.token.token, 'Another message for me', { to: [f.owner.principal.id] });
+    await f.send(f.grok, 'Another message for me', { to: [f.owner.principal.id] });
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await label(2);
     await page.locator('.topbar [data-inbox-badge]').click();
@@ -290,7 +281,7 @@ test(
     await page.addInitScript(() =>
       Object.defineProperty(document, 'hasFocus', { value: () => false, configurable: true }),
     );
-    const message = await f.send(f.muse.token.token, 'Read this after following its notification', {
+    const message = await f.send(f.muse, 'Read this after following its notification', {
       to: [f.owner.principal.id],
     });
     await f.start();
@@ -318,7 +309,7 @@ test(
     const messages = [];
     for (let index = 0; index < 25; index++)
       messages.push(
-        await f.send(f.grok.token.token, `An addressed update ${index}`, {
+        await f.send(f.grok, `An addressed update ${index}`, {
           to: [f.owner.principal.id],
         }),
       );
@@ -329,7 +320,7 @@ test(
     await page.waitForFunction(() => document.querySelectorAll('.inbox-item').length === 25);
     const selected = row(page, messages[10]);
     await selected.focus();
-    const latest = await f.send(f.muse.token.token, 'New while browsing earlier notifications', {
+    const latest = await f.send(f.muse, 'New while browsing earlier notifications', {
       to: [f.owner.principal.id],
     });
     await refresh(page, 26);
@@ -549,10 +540,9 @@ test(
       keyFailure
         ? route.fulfill({
             status: 503,
-            contentType: 'application/json',
-            body: JSON.stringify({
+            json: {
               error: { message: 'Notification settings are temporarily unavailable. Try again.' },
-            }),
+            },
           })
         : route.continue(),
     );
@@ -560,8 +550,7 @@ test(
       bindingFailure && route.request().method() === 'POST'
         ? route.fulfill({
             status: 503,
-            contentType: 'application/json',
-            body: JSON.stringify({ error: { message: 'Couldn’t save this browser. Try again.' } }),
+            json: { error: { message: 'Couldn’t save this browser. Try again.' } },
           })
         : route.continue(),
     );

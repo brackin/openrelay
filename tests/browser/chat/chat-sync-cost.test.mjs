@@ -17,8 +17,7 @@ test(
       if (origin === f.base && pathname.startsWith('/api/v1/') && !pathname.endsWith('/events'))
         requests.push(pathname.slice(7));
     });
-    for (let i = 1; i <= 20; i++)
-      await f.send(f.owner.access_key, 'Preparation item ' + i, { thread_id: f.team.id });
+    for (let i = 1; i <= 20; i++) await f.send(f.owner, 'Preparation item ' + i);
     await f.start();
     const samples = [];
     const trials = process.env.OPENRELAY_SYNC_BENCH === '1' ? 5 : 1;
@@ -38,7 +37,7 @@ test(
         window.firstFrame = null;
         const start = performance.now();
       }, text);
-      const message = await f.send(f.muse.token.token, text, { thread_id: f.team.id });
+      const message = await f.send(f.muse, text);
       await page.locator(`#messages .message[data-message="${message.id}"]`).waitFor();
       await page.waitForFunction(() => window.firstFrame !== null);
       await waitForAppIdle(page);
@@ -96,8 +95,7 @@ test(
     // A different tab can mark a hidden reply seen. Its cursor must still clear both the
     // thread's unread badge and the Inbox count without touching agent receipts or reactions.
     const root = samples.at(-1).id;
-    const reply = await f.send(f.muse.token.token, 'A hidden reply', {
-      thread_id: f.team.id,
+    const reply = await f.send(f.muse, 'A hidden reply', {
       reply_to: root,
       notify: 'all',
     });

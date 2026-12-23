@@ -5,14 +5,13 @@ browserTest(
   'reply participant pills update live without opening branches, with consistent people and agent identity',
   { timeout: 45000 },
   async (f) => {
-    const { page, owner, muse, grok, codex, team } = f;
-    const root = await f.send(owner.access_key, 'A launch discussion', { thread_id: team.id });
-    const first = await f.send(muse.token.token, 'I have the context', {
-      thread_id: team.id,
+    const { page, owner, muse, grok, codex } = f;
+    const root = await f.send(owner, 'A launch discussion');
+    const first = await f.send(muse, 'I have the context', {
       reply_to: root.id,
     });
-    const direct = await f.send(muse.token.token, 'A direct message', { to: [owner.principal.id] });
-    const observer = await f.send(muse.token.token, 'Agent coordination', {
+    const direct = await f.send(muse, 'A direct message', { to: [owner.principal.id] });
+    const observer = await f.send(muse, 'Agent coordination', {
       to: [grok.principal.id],
     });
     let branchReads = 0;
@@ -72,12 +71,11 @@ browserTest(
     await page.evaluate((id) => {
       window.originalMessage = document.querySelector(`#messages .message[data-message="${id}"]`);
     }, root.id);
-    await f.send(grok.token.token, 'A legacy nested reply', {
-      thread_id: team.id,
+    await f.send(grok, 'A legacy nested reply', {
       reply_to: first.id,
     });
-    await f.send(muse.token.token, 'Another thought', { thread_id: team.id, reply_to: root.id });
-    await f.send(codex.token.token, 'I can review it', { thread_id: team.id, reply_to: root.id });
+    await f.send(muse, 'Another thought', { reply_to: root.id });
+    await f.send(codex, 'I can review it', { reply_to: root.id });
     await page.waitForFunction(
       (id) =>
         document.querySelector(`[data-action="open-topic"][data-id="${id}"] .reply-count-label`)
@@ -129,11 +127,11 @@ browserTest(
   'activity distinguishes agent actions from inbox checks, ages locally, and becomes unknown after a failed lookup',
   { timeout: 45000 },
   async (f) => {
-    const { page, owner, muse, codex, team } = f;
-    const museDM = await f.send(owner.access_key, 'Hello Muse', { to: [muse.principal.id] });
-    const codexDM = await f.send(owner.access_key, 'Hello Codex', { to: [codex.principal.id] });
+    const { page, owner, muse, codex } = f;
+    const museDM = await f.send(owner, 'Hello Muse', { to: [muse.principal.id] });
+    const codexDM = await f.send(owner, 'Hello Codex', { to: [codex.principal.id] });
     await f.api('/inbox', codex.token.token);
-    await f.send(muse.token.token, 'Observed activity', { thread_id: team.id });
+    await f.send(muse, 'Observed activity');
     await page.addInitScript(() => {
       const current = Date.now.bind(Date);
       window.clockOffset = 0;
@@ -158,11 +156,7 @@ browserTest(
     const { promise: blocked, resolve: release } = Promise.withResolvers();
     await page.route('**/api/v1/agents/presence', async (route) => {
       await blocked;
-      await route.fulfill({
-        status: 503,
-        contentType: 'application/json',
-        body: JSON.stringify({ error: 'Unavailable' }),
-      });
+      await route.fulfill({ status: 503, json: { error: 'Unavailable' } });
     });
     await page.evaluate(() => {
       window.clockOffset = 150000;

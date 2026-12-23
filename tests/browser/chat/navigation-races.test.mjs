@@ -26,17 +26,15 @@ for (const prefix of ['main', 'topic'])
         { page } = f;
       const root =
         prefix === 'topic'
-          ? await f.send(f.muse.token.token, 'A thread with context worth returning to.', {
-              thread_id: f.team.id,
-            })
+          ? await f.send(f.muse, 'A thread with context worth returning to.')
           : null;
       const history = [];
       for (let index = 0; index < 18; index++)
         history.push(
           await f.send(
-            index % 2 ? f.grok.token.token : f.muse.token.token,
+            index % 2 ? f.grok : f.muse,
             `Earlier discussion ${index}.\nThis is the context I want to read while my message is sending.\nKeep this paragraph selected when its confirmation arrives.`,
-            { thread_id: f.team.id, ...(root ? { reply_to: root.id } : {}) },
+            root ? { reply_to: root.id } : undefined,
           ),
         );
       await f.start();
@@ -154,18 +152,16 @@ test(
   async (t) => {
     const f = await fixture(t),
       { page } = f;
-    const older = await f.send(
-      f.muse.token.token,
-      'The older notification whose history is slow.',
-      { to: [f.owner.principal.id] },
-    );
+    const older = await f.send(f.muse, 'The older notification whose history is slow.', {
+      to: [f.owner.principal.id],
+    });
     for (let index = 0; index < 43; index++)
       await f.send(
-        f.owner.access_key,
+        f.owner,
         `Intervening private context ${index}.\nThere is enough history to require another page.`,
         { thread_id: older.thread_id },
       );
-    const newer = await f.send(f.muse.token.token, 'The newer notification I choose instead.', {
+    const newer = await f.send(f.muse, 'The newer notification I choose instead.', {
       thread_id: older.thread_id,
     });
     await f.start('thread=' + older.thread_id);

@@ -20,12 +20,10 @@ test(
       data: { avatar: null },
     });
     assert.equal(reset.status(), 200);
-    const saved = await f.send(f.muse.token.token, 'A saved identity in the Inbox.', {
-      thread_id: f.team.id,
+    const saved = await f.send(f.muse, 'A saved identity in the Inbox.', {
       notify: 'all',
     });
-    const fallback = await f.send(f.codex.token.token, 'An initials identity in the Inbox.', {
-      thread_id: f.team.id,
+    const fallback = await f.send(f.codex, 'An initials identity in the Inbox.', {
       notify: 'all',
     });
     await refresh(page);
@@ -72,8 +70,7 @@ test(
   { timeout: 45000 },
   async (t) => {
     const f = await fixture(t);
-    const message = await f.send(f.muse.token.token, 'A notification on a touch device.', {
-      thread_id: f.team.id,
+    const message = await f.send(f.muse, 'A notification on a touch device.', {
       notify: 'all',
     });
     const touch = await f.browser.newContext({

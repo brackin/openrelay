@@ -39,7 +39,7 @@ browserTest(
     assert.deepEqual(wakeRecipients(f, targeted), [muse.principal.id]);
     assert.equal(await page.locator('#topic-attention-label').innerText(), 'Notify: Everyone');
     await page.locator('#close-topic').click();
-    const direct = await f.send(muse.token.token, 'Direct conversation', {
+    const direct = await f.send(muse, 'Direct conversation', {
       to: [owner.principal.id],
     });
     await page.evaluate((id) => {
@@ -96,19 +96,15 @@ browserTest(
   'narrow desktop thread composers keep delivery, visibility and send actions readable',
   { timeout: 45000 },
   async (f) => {
-    const { page, owner, muse, grok, team } = f;
+    const { page, owner, muse, grok } = f;
     f.app.database
       .prepare('UPDATE principals SET name=? WHERE id=?')
       .run('Alexandra Example', owner.principal.id);
-    const root = await f.send(owner.access_key, 'What should we focus on this week?', {
-      thread_id: team.id,
-    });
-    await f.send(muse.token.token, 'I can explore a few options and share the tradeoffs.', {
-      thread_id: team.id,
+    const root = await f.send(owner, 'What should we focus on this week?');
+    await f.send(muse, 'I can explore a few options and share the tradeoffs.', {
       reply_to: root.id,
     });
-    await f.send(grok.token.token, 'Let’s start with the smallest useful improvement.', {
-      thread_id: team.id,
+    await f.send(grok, 'Let’s start with the smallest useful improvement.', {
       reply_to: root.id,
     });
     await f.start();
@@ -180,15 +176,13 @@ browserTest(
 browserTest(
   'notification menus keep every recipient reachable in both composers on narrow and short screens',
   { timeout: 60000 },
-  async ({ page, owner, muse, team, api, send, start }) => {
+  async ({ page, owner, muse, api, send, start }) => {
     for (let i = 0; i < 12; i++)
       await api('/agents', owner.access_key, {
         name: 'Teammate ' + String(i + 1).padStart(2, '0'),
       });
     await api('/team', owner.access_key);
-    const root = await send(muse.token.token, 'A discussion for the whole team.', {
-      thread_id: team.id,
-    });
+    const root = await send(muse, 'A discussion for the whole team.');
     await start();
     for (const viewport of [
       { width: 320, height: 480 },
@@ -262,12 +256,10 @@ browserTest(
 test('named replies, separate side drafts and clearing the last person survive a reload', async (t) => {
   const f = await fixture(t),
     { page, muse, grok, owner } = f;
-  const root = await f.send(owner.access_key, 'Compare these', {
-    thread_id: 'thr_team',
+  const root = await f.send(owner, 'Compare these', {
     mentions: [muse.principal.id, grok.principal.id],
   });
-  const aside = await f.send(muse.token.token, 'One detail?', {
-    thread_id: 'thr_team',
+  const aside = await f.send(muse, 'One detail?', {
     reply_to: root.id,
     mentions: [owner.principal.id],
   });

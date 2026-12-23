@@ -10,8 +10,7 @@ test('a page that keeps rejecting a valid session stops on the sign-in form inst
   await page.route('**/api/v1/team**', (route) =>
     route.fulfill({
       status: 401,
-      contentType: 'application/json',
-      body: JSON.stringify({ error: { code: 'unauthorized', message: 'Sign in again.' } }),
+      json: { error: { code: 'unauthorized', message: 'Sign in again.' } },
     }),
   );
   let chatVisits = 0;

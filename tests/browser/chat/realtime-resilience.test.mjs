@@ -7,9 +7,7 @@ for (const prefix of ['main', 'topic'])
     { timeout: 45000 },
     async (f) => {
       const { page, owner, muse, grok, team } = f;
-      const root = await f.send(muse.token.token, 'The original discussion', {
-        thread_id: team.id,
-      });
+      const root = await f.send(muse, 'The original discussion');
       await f.start(prefix === 'topic' ? 'topic=' + root.id : '');
       const requests = [];
       let committed;
@@ -29,11 +27,7 @@ for (const prefix of ['main', 'topic'])
         const response = await route.fetch();
         assert.equal(response.status(), 201);
         committed = (await response.json()).message;
-        await route.fulfill({
-          status: 408,
-          contentType: 'application/json',
-          body: JSON.stringify({ error: { message: 'Request timed out' } }),
-        });
+        await route.fulfill({ status: 408, json: { error: { message: 'Request timed out' } } });
       });
       await page.locator(`#${prefix}-attention-label`).click();
       await page.locator(`#${prefix}-targets input[value="${grok.principal.id}"]`).check();
@@ -105,10 +99,8 @@ for (const prefix of ['main', 'topic'])
 browserTest(
   'slow presence never blocks chat and an old identity response cannot expire a new session',
   { timeout: 45000 },
-  async ({ page, owner, muse, team, send, base }, t) => {
-    const root = await send(muse.token.token, 'Ready before activity metadata', {
-      thread_id: team.id,
-    });
+  async ({ page, owner, muse, send, base }, t) => {
+    const root = await send(muse, 'Ready before activity metadata');
     let release,
       requests = 0;
     const blocked = new Promise((resolve) => {
@@ -122,11 +114,7 @@ browserTest(
         return;
       }
       await blocked;
-      await route.fulfill({
-        status: 401,
-        contentType: 'application/json',
-        body: JSON.stringify({ error: { message: 'An old session expired' } }),
-      });
+      await route.fulfill({ status: 401, json: { error: { message: 'An old session expired' } } });
     });
     await page.goto(base + '/#access_key=' + owner.access_key);
     await page.locator(`#messages .message[data-message="${root.id}"]`).waitFor({ timeout: 5000 });
@@ -174,12 +162,12 @@ browserTest(
   'existing DM previews and ordering update live through summaries without opening hidden histories',
   { timeout: 45000 },
   async ({ page, owner, muse, codex, send, start }) => {
-    const direct = await send(muse.token.token, 'Old preview', { to: [owner.principal.id] });
-    await send(codex.token.token, 'Initially newest conversation', { to: [owner.principal.id] });
+    const direct = await send(muse, 'Old preview', { to: [owner.principal.id] });
+    await send(codex, 'Initially newest conversation', { to: [owner.principal.id] });
     await start();
     const paths = [];
     page.on('request', (request) => paths.push(new URL(request.url()).pathname));
-    await send(muse.token.token, 'A fresh preview, arriving now', { to: [owner.principal.id] });
+    await send(muse, 'A fresh preview, arriving now', { to: [owner.principal.id] });
     await page.waitForFunction(
       (id) =>
         document
@@ -215,11 +203,8 @@ for (const scope of ['#messages', '#topic-messages'])
     `arrivals preserve selected text and the open emoji picker in ${scope}`,
     { timeout: 45000 },
     async ({ page, muse, grok, team, send, start }) => {
-      const root = await send(muse.token.token, 'Keep the channel context', {
-        thread_id: team.id,
-      });
-      const reply = await send(grok.token.token, 'Keep the reply context', {
-        thread_id: team.id,
+      const root = await send(muse, 'Keep the channel context');
+      const reply = await send(grok, 'Keep the reply context', {
         reply_to: root.id,
       });
       await start('topic=' + root.id);
@@ -240,11 +225,7 @@ for (const scope of ['#messages', '#topic-messages'])
         selection.removeAllRanges();
         selection.addRange(range);
       }, selector);
-      const arrival = await send(
-        muse.token.token,
-        'A new message alongside the selection',
-        destination,
-      );
+      const arrival = await send(muse, 'A new message alongside the selection', destination);
       await page.locator(`${scope} .message[data-message="${arrival.id}"]`).waitFor();
       assert.equal(await page.evaluate(() => window.retainedMessage.isConnected), true);
       assert.equal(await page.evaluate(() => getSelection().toString()), message.content);
@@ -252,11 +233,7 @@ for (const scope of ['#messages', '#topic-messages'])
       await page.locator(selector).hover();
       await page.locator(`${selector} .reaction-tools [data-reaction-add]`).click();
       await page.getByRole('searchbox', { name: 'Search emoji' }).fill('party');
-      const second = await send(
-        grok.token.token,
-        'Another message while choosing a reaction',
-        destination,
-      );
+      const second = await send(grok, 'Another message while choosing a reaction', destination);
       await page.locator(`${scope} .message[data-message="${second.id}"]`).waitFor();
       assert.equal(await page.locator('#emoji-picker').isVisible(), true);
       assert.equal(

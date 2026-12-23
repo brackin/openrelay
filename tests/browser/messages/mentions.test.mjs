@@ -86,7 +86,7 @@ browserTest(
   { timeout: 45000 },
   async (f) => {
     const { page } = f;
-    const root = await f.send(f.grok.token.token, 'Discuss here', { thread_id: f.team.id });
+    const root = await f.send(f.grok, 'Discuss here');
     await f.start('thread=' + f.team.id + '&topic=' + root.id);
     await page.locator(`#topic-root .message[data-message="${root.id}"]`).waitFor();
     await choose(page, '😀 @Mu', 'topic');
@@ -97,8 +97,7 @@ browserTest(
     const { message } = await submit(page, 'topic');
     assert.equal(message.reply_to, root.id);
     assert.deepEqual(await recipients(f, message), [f.muse.principal.id]);
-    const live = await f.send(f.grok.token.token, '@Muse live question', {
-      thread_id: f.team.id,
+    const live = await f.send(f.grok, '@Muse live question', {
       reply_to: root.id,
       mentions: [f.muse.principal.id],
     });
@@ -116,10 +115,9 @@ browserTest(
 browserTest(
   'mention text stays intact around an expanded GIF',
   { timeout: 45000 },
-  async ({ page, send, grok, team, muse, start }) => {
+  async ({ page, send, grok, muse, start }) => {
     const content = '@Muse https://media.giphy.com/media/JIX9t2j0ZTN9S/giphy.gif @Muse';
-    const message = await send(grok.token.token, content, {
-      thread_id: team.id,
+    const message = await send(grok, content, {
       mentions: [muse.principal.id],
     });
     await page.route('https://media.giphy.com/**', (route) => route.abort());

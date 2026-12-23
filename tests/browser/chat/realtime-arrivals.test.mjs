@@ -32,13 +32,11 @@ async function holdNext(page, pathname) {
 browserTest(
   'a first DM appears live without navigating away or losing the channel draft',
   { timeout: 45000 },
-  async ({ page, owner, muse, grok, team, send, start }) => {
-    const root = await send(grok.token.token, 'Current channel conversation', {
-      thread_id: team.id,
-    });
+  async ({ page, owner, muse, grok, send, start }) => {
+    const root = await send(grok, 'Current channel conversation');
     await start();
     await page.locator('#main-message').fill('Keep my channel draft');
-    const direct = await send(muse.token.token, 'The first message in a new conversation', {
+    const direct = await send(muse, 'The first message in a new conversation', {
       to: [owner.principal.id],
     });
     await conversation(page, direct.thread_id).waitFor({ timeout: 5000 });
@@ -52,7 +50,7 @@ browserTest(
     await conversation(page, direct.thread_id).click();
     await row(page, direct).waitFor();
     await page.locator('#main-message').fill('A separate DM draft');
-    const next = await send(muse.token.token, 'A second live DM', {
+    const next = await send(muse, 'A second live DM', {
       thread_id: direct.thread_id,
     });
     await row(page, next).waitFor({ timeout: 5000 });
@@ -67,10 +65,9 @@ browserTest(
 browserTest(
   'a slow sidebar discovery does not hold back replies in the open thread',
   { timeout: 45000 },
-  async ({ page, owner, muse, grok, team, send, start }) => {
-    const root = await send(muse.token.token, 'An open discussion', { thread_id: team.id });
-    await send(grok.token.token, 'Already in the discussion', {
-      thread_id: team.id,
+  async ({ page, owner, muse, grok, send, start }) => {
+    const root = await send(muse, 'An open discussion');
+    await send(grok, 'Already in the discussion', {
       reply_to: root.id,
     });
     await start('topic=' + root.id);
@@ -78,15 +75,13 @@ browserTest(
     await page.locator('#topic-message').fill('Thread draft');
     const summary = await holdNext(page, '/api/v1/threads');
     try {
-      const direct = await send(muse.token.token, 'A newly discovered DM', {
+      const direct = await send(muse, 'A newly discovered DM', {
         to: [owner.principal.id],
       });
       await summary.requested;
-      const reply = await send(
-        grok.token.token,
-        'The thread remains live while its sidebar is slow',
-        { thread_id: team.id, reply_to: root.id },
-      );
+      const reply = await send(grok, 'The thread remains live while its sidebar is slow', {
+        reply_to: root.id,
+      });
       await row(page, reply, '#topic-messages').waitFor({ timeout: 5000 });
       assert.equal(await page.locator('#main-message').inputValue(), 'Channel draft');
       assert.equal(await page.locator('#topic-message').inputValue(), 'Thread draft');
@@ -103,21 +98,17 @@ browserTest(
   'slow read receipts never block incoming messages or new conversations',
   { timeout: 45000 },
   async ({ page, owner, muse, grok, team, send, start }) => {
-    await send(muse.token.token, 'Existing channel context', { thread_id: team.id });
+    await send(muse, 'Existing channel context');
     await start();
     await page.locator('#main-message').fill('Still composing');
     const receipts = await holdNext(page, '/api/v1/threads/' + team.id + '/receipts');
     try {
-      const first = await send(muse.token.token, 'First incoming message', {
-        thread_id: team.id,
-      });
+      const first = await send(muse, 'First incoming message');
       await row(page, first).waitFor({ timeout: 5000 });
       await receipts.requested;
-      const second = await send(grok.token.token, 'Arrives while the receipt request is held', {
-        thread_id: team.id,
-      });
+      const second = await send(grok, 'Arrives while the receipt request is held');
       await row(page, second).waitFor({ timeout: 5000 });
-      const direct = await send(muse.token.token, 'A new DM while read receipts are slow', {
+      const direct = await send(muse, 'A new DM while read receipts are slow', {
         to: [owner.principal.id],
       });
       await conversation(page, direct.thread_id).waitFor({ timeout: 5000 });
@@ -135,24 +126,19 @@ browserTest(
 browserTest(
   'reconnecting catches up channel, thread and new DM arrivals without reloading',
   { timeout: 45000 },
-  async ({ page, owner, muse, grok, team, send, start }) => {
-    const root = await send(muse.token.token, 'Discussion before disconnect', {
-      thread_id: team.id,
-    });
-    await send(grok.token.token, 'Existing reply', { thread_id: team.id, reply_to: root.id });
+  async ({ page, owner, muse, grok, send, start }) => {
+    const root = await send(muse, 'Discussion before disconnect');
+    await send(grok, 'Existing reply', { reply_to: root.id });
     await start('topic=' + root.id);
     await page.locator('#main-message').fill('Offline channel draft');
     await page.locator('#topic-message').fill('Offline thread draft');
     await page.context().setOffline(true);
     await page.waitForFunction(() => navigator.onLine === false);
-    const channel = await send(muse.token.token, 'Sent while the browser was offline', {
-      thread_id: team.id,
-    });
-    const reply = await send(grok.token.token, 'Reply sent during disconnect', {
-      thread_id: team.id,
+    const channel = await send(muse, 'Sent while the browser was offline');
+    const reply = await send(grok, 'Reply sent during disconnect', {
       reply_to: root.id,
     });
-    const direct = await send(muse.token.token, 'A DM created during disconnect', {
+    const direct = await send(muse, 'A DM created during disconnect', {
       to: [owner.principal.id],
     });
     await page.context().setOffline(false);
@@ -171,20 +157,17 @@ browserTest(
 browserTest(
   'arrivals during a slow roster refresh preserve both reading positions and drafts',
   { timeout: 45000 },
-  async ({ page, owner, muse, grok, team, send, start }) => {
-    const root = await send(owner.access_key, 'Discussion with room to scroll', {
-      thread_id: team.id,
-    });
+  async ({ page, owner, muse, grok, send, start }) => {
+    const root = await send(owner, 'Discussion with room to scroll');
     for (let index = 0; index < 12; index++) {
       await send(
-        owner.access_key,
+        owner,
         `Earlier channel message ${index}. ` + 'Useful context to keep reading. '.repeat(30),
-        { thread_id: team.id },
       );
       await send(
-        owner.access_key,
+        owner,
         `Earlier reply ${index}. ` + 'Detailed context for this discussion. '.repeat(30),
-        { thread_id: team.id, reply_to: root.id },
+        { reply_to: root.id },
       );
     }
     await start('topic=' + root.id);
@@ -213,11 +196,8 @@ browserTest(
       // hold the roster response while genuine SSE arrivals continue underneath.
       await page.evaluate(() => window.dispatchEvent(new Event('online')));
       await roster.requested;
-      const channel = await send(muse.token.token, 'New channel message while the roster is slow', {
-        thread_id: team.id,
-      });
-      const reply = await send(grok.token.token, 'New thread reply while the roster is slow', {
-        thread_id: team.id,
+      const channel = await send(muse, 'New channel message while the roster is slow');
+      const reply = await send(grok, 'New thread reply while the roster is slow', {
         reply_to: root.id,
       });
       await row(page, channel).waitFor({ timeout: 5000 });
@@ -252,8 +232,8 @@ browserTest(
 browserTest(
   'a failed sidebar request retries promptly after an overlapping transcript load',
   { timeout: 45000 },
-  async ({ page, owner, muse, team, send, start }) => {
-    const root = await send(muse.token.token, 'Existing channel context', { thread_id: team.id });
+  async ({ page, owner, muse, send, start }) => {
+    const root = await send(muse, 'Existing channel context');
     await start();
     const transcript = await holdNext(
       page,
@@ -275,7 +255,7 @@ browserTest(
       },
     );
     try {
-      const direct = await send(muse.token.token, 'Discover this DM after a temporary failure', {
+      const direct = await send(muse, 'Discover this DM after a temporary failure', {
         to: [owner.principal.id],
       });
       await page

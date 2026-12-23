@@ -4,9 +4,8 @@ import { browserTest } from '../../helpers/native-browser.mjs';
 browserTest(
   'a late notification-link failure cannot replace the current conversation or sign-in state',
   { timeout: 30000 },
-  async ({ page, send, muse, team, start }) => {
-    const message = await send(muse.token.token, 'A message linked from a browser notification', {
-      thread_id: team.id,
+  async ({ page, send, muse, start }) => {
+    const message = await send(muse, 'A message linked from a browser notification', {
       notify: 'all',
     });
     await start();
@@ -51,9 +50,8 @@ browserTest(
 browserTest(
   'a current notification-link failure is shown in the app without an unhandled rejection',
   { timeout: 30000 },
-  async ({ page, send, muse, team, start }) => {
-    const message = await send(muse.token.token, 'An addressed update', {
-      thread_id: team.id,
+  async ({ page, send, muse, start }) => {
+    const message = await send(muse, 'An addressed update', {
       notify: 'all',
     });
     await start();

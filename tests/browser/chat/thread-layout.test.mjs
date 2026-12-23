@@ -67,20 +67,17 @@ async function assertIndependentScroll(page) {
 browserTest(
   'thread and channel remain usable together across desktop and compact widths, with a focused mobile thread',
   { timeout: 60000 },
-  async ({ page, muse, grok, team, send, start }) => {
-    const root = await send(muse.token.token, 'Keep the launch discussion beside the channel', {
-      thread_id: team.id,
-    });
+  async ({ page, muse, grok, send, start }) => {
+    const root = await send(muse, 'Keep the launch discussion beside the channel');
     for (let index = 0; index < 18; index++) {
       await send(
-        muse.token.token,
+        muse,
         `Channel update ${index + 1}.\nContext that stays available while reading the replies.`,
-        { thread_id: team.id },
       );
       await send(
-        grok.token.token,
+        grok,
         `Reply ${index + 1}.\nA thread response with enough detail to exercise its own scrolling transcript.`,
-        { thread_id: team.id, reply_to: root.id },
+        { reply_to: root.id },
       );
     }
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -254,29 +251,19 @@ browserTest(
 browserTest(
   'quiet metadata refresh preserves a reading position just above the bottom in either pane',
   { timeout: 45000 },
-  async ({ page, send, muse, team, grok, start, base }) => {
+  async ({ page, send, muse, grok, start, base }) => {
     await page.setViewportSize({ width: 900, height: 900 });
-    const root = await send(muse.token.token, 'A discussion with independent reading positions.', {
-      thread_id: team.id,
-    });
+    const root = await send(muse, 'A discussion with independent reading positions.');
     for (let index = 0; index < 18; index++) {
-      await send(
-        muse.token.token,
-        `Channel update ${index}.\nEnough context to make the transcript scroll.`,
-        { thread_id: team.id },
-      );
-      await send(
-        grok.token.token,
-        `Reply ${index}.\nEnough context to make the thread scroll independently.`,
-        { thread_id: team.id, reply_to: root.id },
-      );
+      await send(muse, `Channel update ${index}.\nEnough context to make the transcript scroll.`);
+      await send(grok, `Reply ${index}.\nEnough context to make the thread scroll independently.`, {
+        reply_to: root.id,
+      });
     }
     const gaps = [82, 40, 0],
       unseen = [];
     for (const gap of gaps)
-      unseen.push(
-        await send(muse.token.token, 'Read in another tab ' + gap, { thread_id: 'thr_random' }),
-      );
+      unseen.push(await send(muse, 'Read in another tab ' + gap, { thread_id: 'thr_random' }));
     await start();
     await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
     await page.locator('#topic-messages .message').last().waitFor();
@@ -325,23 +312,21 @@ for (const width of [1440, 390])
   browserTest(
     `opening and closing a thread preserves the channel reading position at ${width}px`,
     { timeout: 45000 },
-    async ({ page, send, muse, team, grok, start }) => {
+    async ({ page, send, muse, grok, start }) => {
       await page.setViewportSize({ width, height: 900 });
       const roots = [];
       for (let index = 0; index < 24; index++)
         roots.push(
           await send(
-            muse.token.token,
+            muse,
             `Discussion ${index}. ` +
               'This is enough real conversation text to wrap differently when the side thread opens. '.repeat(
                 6,
               ),
-            { thread_id: team.id },
           ),
         );
       const selected = roots[12];
-      await send(grok.token.token, 'A reply worth opening.', {
-        thread_id: team.id,
+      await send(grok, 'A reply worth opening.', {
         reply_to: selected.id,
       });
       await start();
@@ -381,20 +366,18 @@ for (const width of [1024, 800])
   browserTest(
     `opening a thread keeps the latest discussion in view at ${width}px`,
     { timeout: 45000 },
-    async ({ page, send, muse, team, grok, start }) => {
+    async ({ page, send, muse, grok, start }) => {
       await page.setViewportSize({ width, height: 800 });
       let latest;
       for (let index = 0; index < 16; index++)
         latest = await send(
-          muse.token.token,
+          muse,
           `Discussion ${index}. ` +
             'The actual transcript can have quite a lot of text before you get to the final reply button. '.repeat(
               index === 15 ? 20 : 3,
             ),
-          { thread_id: team.id },
         );
-      await send(grok.token.token, 'A reply to the latest discussion.', {
-        thread_id: team.id,
+      await send(grok, 'A reply to the latest discussion.', {
         reply_to: latest.id,
       });
       await start();

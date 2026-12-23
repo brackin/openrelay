@@ -10,14 +10,11 @@ browserTest(
     await page.addInitScript(() =>
       Object.defineProperty(document, 'hasFocus', { value: () => false, configurable: true }),
     );
-    const root = await f.send(muse.token.token, 'Team update to catch up on', {
-      thread_id: team.id,
-    });
-    const reply = await f.send(muse.token.token, 'A reply that is still hidden', {
-      thread_id: team.id,
+    const root = await f.send(muse, 'Team update to catch up on');
+    const reply = await f.send(muse, 'A reply that is still hidden', {
       reply_to: root.id,
     });
-    const direct = await f.send(muse.token.token, 'A direct message in another conversation', {
+    const direct = await f.send(muse, 'A direct message in another conversation', {
       to: [owner.principal.id],
     });
     await f.start();
@@ -99,12 +96,12 @@ browserTest(
   async (f) => {
     const { page, owner, muse } = f;
     const first = await f.send(
-      muse.token.token,
+      muse,
       'Opening line of a long update.\n' + 'Detailed context for the update.\n'.repeat(80),
       { thread_id: 'thr_random' },
     );
     for (let i = 0; i < 12; i++)
-      await f.send(owner.access_key, 'Later context ' + i, { thread_id: 'thr_random' });
+      await f.send(owner, 'Later context ' + i, { thread_id: 'thr_random' });
     await page.setViewportSize({ width: 390, height: 620 });
     await f.start();
     assert.equal((await unread(f))[0].first_unread_message_id, first.id);
@@ -135,7 +132,7 @@ browserTest(
   { timeout: 30000 },
   async (f) => {
     const { page, owner, muse } = f;
-    const message = await f.send(muse.token.token, 'Unread in a slow-loading conversation', {
+    const message = await f.send(muse, 'Unread in a slow-loading conversation', {
       to: [owner.principal.id],
     });
     await f.start();

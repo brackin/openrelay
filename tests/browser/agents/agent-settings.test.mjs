@@ -65,10 +65,14 @@ test('a test DM needs confirmation, targets one agent and tracks pickup, ACK and
   await status(page, 'Message retrieved');
   assert.equal(await page.isVisible('#test-instructions'), false);
   await f.api('/messages/' + id + '/ack', muse.token.token, {});
-  await f.send(muse.token.token, 'Unrelated message', { to: [f.owner.principal.id] });
+  await f.send(muse, 'Unrelated message', { to: [f.owner.principal.id] });
   await page.click('#test-refresh');
   await status(page, 'Acknowledged');
-  await f.send(muse.token.token, 'I can read it.', { reply_to: id });
+  await f.api('/messages', muse.token.token, {
+    type: 'text',
+    content: 'I can read it.',
+    reply_to: id,
+  });
   await page.click('#test-refresh');
   await status(page, 'Reply received');
   await page.click('#test-customize');

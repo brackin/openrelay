@@ -23,13 +23,9 @@ browserTest(
   'a single gray check turns blue and updates its count automatically while hover details and the draft stay open',
   { timeout: 45000 },
   async (f) => {
-    const { page, owner, muse, grok, team } = f;
-    const root = await f.send(owner.access_key, 'Please check this context.', {
-      thread_id: team.id,
-    });
-    const handled = await f.send(owner.access_key, 'Handled input without a read receipt.', {
-      thread_id: team.id,
-    });
+    const { page, owner, muse, grok } = f;
+    const root = await f.send(owner, 'Please check this context.');
+    const handled = await f.send(owner, 'Handled input without a read receipt.');
     await f.api('/messages/' + handled.id + '/ack', muse.token.token, {});
     await f.start();
     assert.equal(await f.receipt(root).isVisible(), true);
@@ -92,9 +88,7 @@ browserTest(
       await f.receipt(root).evaluate((element) => element === document.activeElement),
       true,
     );
-    await f.send(owner.access_key, 'A fresh message must not reopen dismissed details.', {
-      thread_id: team.id,
-    });
+    await f.send(owner, 'A fresh message must not reopen dismissed details.');
     await page
       .getByText('A fresh message must not reopen dismissed details.', { exact: true })
       .waitFor();
@@ -115,16 +109,14 @@ browserTest(
   'context readers and paged reply receipts stay accessible by tap on a phone',
   { timeout: 45000 },
   async (f) => {
-    const { owner, muse, grok, codex, team } = f;
-    const root = await f.send(owner.access_key, 'A question for Muse and Grok.', {
-      thread_id: team.id,
+    const { owner, muse, grok, codex } = f;
+    const root = await f.send(owner, 'A question for Muse and Grok.', {
       mentions: [muse.principal.id, grok.principal.id],
     });
     const replies = [];
     for (let i = 0; i < 32; i++)
       replies.push(
-        await f.send(owner.access_key, 'Topic follow-up ' + i, {
-          thread_id: team.id,
+        await f.send(owner, 'Topic follow-up ' + i, {
           reply_to: root.id,
           mentions: [muse.principal.id],
         }),
@@ -191,10 +183,8 @@ browserTest(
   'view times use the local calendar and keep full dates available',
   { timeout: 45000 },
   async (f) => {
-    const { owner, muse, grok, codex, team } = f;
-    const message = await f.send(owner.access_key, 'A quick look at view times.', {
-      thread_id: team.id,
-    });
+    const { owner, muse, grok, codex } = f;
+    const message = await f.send(owner, 'A quick look at view times.');
     const context = await f.browser.newContext({
       viewport: { width: 1280, height: 900 },
       locale: 'en-US',
@@ -273,10 +263,10 @@ browserTest(
   { timeout: 45000 },
   async (f) => {
     const { page, owner, muse, grok } = f;
-    const first = await f.send(owner.access_key, 'First conversation.', {
+    const first = await f.send(owner, 'First conversation.', {
       to: [muse.principal.id],
     });
-    const second = await f.send(owner.access_key, 'Second conversation.', {
+    const second = await f.send(owner, 'Second conversation.', {
       to: [grok.principal.id],
     });
     await f.start('thread=' + first.thread_id);
@@ -336,7 +326,7 @@ browserTest(
     await readCount(page, first, 1);
     await f.receipt(first).hover();
     await page.locator(panel).waitFor({ state: 'visible' });
-    await f.send(owner.access_key, 'Another message replaces the visible list.', {
+    await f.send(owner, 'Another message replaces the visible list.', {
       thread_id: first.thread_id,
     });
     await page
@@ -368,11 +358,9 @@ browserTest(
   { timeout: 45000 },
   async (f) => {
     const { page, owner, muse } = f;
-    const message = await f.send(
-      owner.access_key,
-      'A read whose metadata is temporarily unavailable.',
-      { to: [muse.principal.id] },
-    );
+    const message = await f.send(owner, 'A read whose metadata is temporarily unavailable.', {
+      to: [muse.principal.id],
+    });
     await f.api('/messages/' + message.id, muse.token.token);
     const streams = [];
     page.on('request', (request) => {
@@ -387,10 +375,9 @@ browserTest(
       unavailable
         ? route.fulfill({
             status: 503,
-            contentType: 'application/json',
-            body: JSON.stringify({
+            json: {
               error: { code: 'temporary', message: 'Temporary test outage' },
-            }),
+            },
           })
         : route.continue(),
     );

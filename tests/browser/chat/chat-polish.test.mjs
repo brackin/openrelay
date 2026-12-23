@@ -32,7 +32,7 @@ browserTest(
   { timeout: 45000 },
   async (f) => {
     const { page } = f;
-    const root = await f.send(f.muse.token.token, 'A thread to answer', { thread_id: f.team.id });
+    const root = await f.send(f.muse, 'A thread to answer');
     await f.start();
     const send = page.locator('#main-send');
     assert.equal(
@@ -83,10 +83,8 @@ browserTest(
 browserTest(
   'a slow send shows at once in its final place, and its saved row replaces it without a shift',
   { timeout: 45000 },
-  async ({ page, send, owner, team, app, start }) => {
-    const earlier = await send(owner.access_key, 'An earlier message from me', {
-      thread_id: team.id,
-    });
+  async ({ page, send, owner, app, start }) => {
+    const earlier = await send(owner, 'An earlier message from me');
     // Hold the two clocks on opposite sides of a minute, including on runs near midnight.
     const sentAt = '2026-11-19T12:34:59.000Z';
     app.database.prepare('UPDATE messages SET created_at=? WHERE id=?').run(sentAt, earlier.id);
@@ -151,10 +149,8 @@ browserTest(
   { timeout: 30000 },
   async ({ page, send, owner, team, start }) => {
     for (let i = 1; i <= 28; i++)
-      await send(owner.access_key, 'Earlier item ' + i + '\nwith context\nand detail', {
-        thread_id: team.id,
-      });
-    const latest = await send(owner.access_key, 'Still here', { thread_id: team.id });
+      await send(owner, 'Earlier item ' + i + '\nwith context\nand detail');
+    const latest = await send(owner, 'Still here');
     await start();
     await page.locator('#main-message').fill('Jumping to the end');
     await page.locator('#message-scroll').evaluate((pane) => {
@@ -180,12 +176,11 @@ browserTest(
 browserTest(
   'jump to latest floats once the reader is a screen up and glides back, instantly under reduced motion',
   { timeout: 60000 },
-  async ({ page, send, grok, team, start }) => {
+  async ({ page, send, grok, start }) => {
     for (let index = 0; index < 30; index++)
       await send(
-        grok.token.token,
+        grok,
         `Line ${index}. ` + 'Enough words to make this transcript several screens tall. '.repeat(8),
-        { thread_id: team.id },
       );
     await start();
     const jump = page.locator('#jump-latest'),
@@ -233,10 +228,10 @@ browserTest(
 browserTest(
   'on a phone, a tapped or focused message shows its actions in a floating bar that takes no space',
   { timeout: 45000 },
-  async ({ page, send, muse, team, start }) => {
+  async ({ page, send, muse, start }) => {
     const messages = [];
     for (const text of ['First thought.', 'Second thought.', 'The latest thought.'])
-      messages.push(await send(muse.token.token, text, { thread_id: team.id }));
+      messages.push(await send(muse, text));
     await page.setViewportSize({ width: 390, height: 844 });
     await start();
     const entry = (message) =>
@@ -322,13 +317,11 @@ browserTest(
 browserTest(
   'on a touch phone, receipts show on my latest message and on a tapped or focused one',
   { timeout: 45000 },
-  async ({ send, muse, team, owner, grok, browser, base }, t) => {
-    const other = await send(muse.token.token, 'A message from Muse.', {
-      thread_id: team.id,
-    });
-    const earlier = await send(owner.access_key, 'My earlier note.', { thread_id: team.id });
-    await send(grok.token.token, 'Grok in between.', { thread_id: team.id });
-    const latest = await send(owner.access_key, 'My latest note.', { thread_id: team.id });
+  async ({ send, muse, owner, grok, browser, base }, t) => {
+    const other = await send(muse, 'A message from Muse.');
+    const earlier = await send(owner, 'My earlier note.');
+    await send(grok, 'Grok in between.');
+    const latest = await send(owner, 'My latest note.');
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
       isMobile: true,
@@ -376,14 +369,14 @@ browserTest(
 browserTest(
   'reduced motion turns chat animation off: arrivals, panels, the skeleton and transitions',
   { timeout: 45000 },
-  async ({ page, send, muse, team, start, grok }) => {
+  async ({ page, send, muse, start, grok }) => {
     await recordAnimations(page);
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    const root = await send(muse.token.token, 'Open this thread', { thread_id: team.id });
+    const root = await send(muse, 'Open this thread');
     await start();
     await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
     await page.locator('#topic-root .message').waitFor();
-    const live = await send(grok.token.token, 'A live arrival', { thread_id: team.id });
+    const live = await send(grok, 'A live arrival');
     await row(page, live).waitFor();
     await page.locator('#close-topic').click();
     await page.locator('#main-message').fill('Typing');
@@ -409,9 +402,9 @@ browserTest(
 browserTest(
   'a thread panel slides in and out, and a reaction you add pops',
   { timeout: 45000 },
-  async ({ page, send, muse, team, start, base, grok }) => {
+  async ({ page, send, muse, start, base, grok }) => {
     await recordAnimations(page);
-    const root = await send(muse.token.token, 'React to this', { thread_id: team.id });
+    const root = await send(muse, 'React to this');
     await start();
     await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
     await page.locator('#topic-root .message').waitFor();
@@ -473,9 +466,9 @@ browserTest(
 browserTest(
   'a conversation opened again shows its last rows at once while its transcript loads',
   { timeout: 45000 },
-  async ({ page, send, muse, team, owner, start }) => {
-    const teamMessage = await send(muse.token.token, 'Team context', { thread_id: team.id });
-    const direct = await send(muse.token.token, 'A direct note', {
+  async ({ page, send, muse, owner, start }) => {
+    const teamMessage = await send(muse, 'Team context');
+    const direct = await send(muse, 'A direct note', {
       to: [owner.principal.id],
     });
     await start();

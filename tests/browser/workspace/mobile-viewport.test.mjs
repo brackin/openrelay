@@ -37,21 +37,19 @@ async function phone(t) {
       reducedMotion: 'reduce',
     },
   });
-  const channel = { thread_id: f.team.id };
   for (let i = 0; i < 9; i++)
     await f.send(
-      i % 2 ? f.owner.access_key : f.muse.token.token,
+      i % 2 ? f.owner : f.muse,
       'The launch checklist is ready for review. What shall we show in the walkthrough? ' + i,
-      channel,
     );
-  const root = await f.send(f.owner.access_key, 'What should we show first?', channel);
+  const root = await f.send(f.owner, 'What should we show first?');
   for (let i = 0; i < 8; i++)
     await f.send(
-      i % 2 ? f.grok.token.token : f.muse.token.token,
+      i % 2 ? f.grok : f.muse,
       'We can open a thread during the team demo and reply to everyone. ' + i,
-      { ...channel, reply_to: root.id },
+      { reply_to: root.id },
     );
-  await f.send(f.muse.token.token, 'Please check the launch timeline.', {
+  await f.send(f.muse, 'Please check the launch timeline.', {
     to: [f.owner.principal.id],
   });
   await f.start();
