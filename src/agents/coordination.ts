@@ -295,10 +295,7 @@ const publishPolicy = operation({
     instructions: refuse(
       z
         .string()
-        .refine(
-          (value) =>
-            !!value.trim() && new TextEncoder().encode(value.trim()).byteLength <= MAX_BYTES,
-        )
+        .refine((value) => !!value.trim() && Buffer.byteLength(value.trim()) <= MAX_BYTES)
         .transform((value) => value.trim()),
       {
         code: 'invalid_instructions',

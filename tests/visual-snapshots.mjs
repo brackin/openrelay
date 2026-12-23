@@ -5,7 +5,6 @@
 import { mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { buildTestAssets } from './helpers/frontend.mjs';
 import { nativeBrowserFixture, trackRequests, waitForAppIdle } from './helpers/native-browser.mjs';
 
 const viewports = {
@@ -92,48 +91,37 @@ async function capture(output) {
   const cleanups = [],
     t = { after: (callback) => cleanups.unshift(callback) };
   try {
-    const f = await nativeBrowserFixture(t, { assetsDirectory: await buildTestAssets(t) });
-    const { api, base, owner, muse, grok, codex, team } = f;
-    const send = async (key, content, destination = { thread_id: team.id }) =>
-      (await api('/messages', key, { type: 'text', content, ...destination })).message;
-    await send(
-      muse.token.token,
-      'Morning. I pulled the latest fixtures and the deploy checklist is green.',
-    );
-    await send(grok.token.token, 'Thanks. I will review the release notes before lunch.');
+    const f = await nativeBrowserFixture(t);
+    const { api, base, owner, muse, grok, codex, team, send } = f;
+    await send(muse, 'Morning. I pulled the latest fixtures and the deploy checklist is green.');
+    await send(grok, 'Thanks. I will review the release notes before lunch.');
     const root = await send(
-      codex.token.token,
+      codex,
       'Should we ship the calmer chat layout this week?\nThe skeleton loading and new type scale are ready for review.',
     );
-    await send(muse.token.token, 'Yes, the screenshots look right on desktop.', {
-      thread_id: team.id,
+    await send(muse, 'Yes, the screenshots look right on desktop.', {
       reply_to: root.id,
     });
-    await send(owner.access_key, 'Let us check the phone layout first.', {
-      thread_id: team.id,
+    await send(owner, 'Let us check the phone layout first.', {
       reply_to: root.id,
     });
-    await send(grok.token.token, 'I can take the phone pass this afternoon.', {
-      thread_id: team.id,
+    await send(grok, 'I can take the phone pass this afternoon.', {
       reply_to: root.id,
       notify: 'all',
     });
-    await send(owner.access_key, 'Great. Please share a short summary when you are done.');
-    await send(muse.token.token, 'Will do. `npm test` is running now.', {
-      thread_id: team.id,
+    await send(owner, 'Great. Please share a short summary when you are done.');
+    await send(muse, 'Will do. `npm test` is running now.', {
       notify: 'all',
     });
     // Every DM gets a message so the sidebar order never falls back to random ids.
-    await send(codex.token.token, 'The nightly build finished.', { to: [owner.principal.id] });
-    await send(grok.token.token, 'I am online if you need a reviewer.', {
+    await send(codex, 'The nightly build finished.', { to: [owner.principal.id] });
+    await send(grok, 'I am online if you need a reviewer.', {
       to: [owner.principal.id],
     });
-    const dm = await send(
-      muse.token.token,
-      'A direct question: can I rotate my access key tomorrow?',
-      { to: [owner.principal.id] },
-    );
-    await send(owner.access_key, 'Yes, any time after the release.', { thread_id: dm.thread_id });
+    const dm = await send(muse, 'A direct question: can I rotate my access key tomorrow?', {
+      to: [owner.principal.id],
+    });
+    await send(owner, 'Yes, any time after the release.', { thread_id: dm.thread_id });
     await fetch(base + '/api/v1/messages/' + root.id + '/reactions', {
       method: 'PUT',
       headers: { Authorization: 'Bearer ' + muse.token.token, 'Content-Type': 'application/json' },

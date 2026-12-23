@@ -41,3 +41,25 @@ export async function jsonRequest(worker, env, url, options) {
     data: response.status === 304 ? null : await response.json(),
   };
 }
+
+// Compare complete messages across HTTP, CLI and MCP. Any new field must survive
+// compact reads unless the contract explicitly omits it.
+export function expectCompactMessages(compact, full, senderName, label) {
+  const project = ({ idempotency_key, request_hash, reply_participant_ids, ...body }) => ({
+    ...body,
+    sender_name: senderName(body.sender_id),
+  });
+  if (Array.isArray(full)) return assert.deepEqual(compact, full.map(project), label);
+  const { followers, thread, items, topics, root, ...envelope } = full;
+  assert.deepEqual(
+    compact,
+    {
+      ...envelope,
+      ...(thread && { thread: { id: thread.id, title: thread.title, kind: thread.kind } }),
+      ...(items && { items: items.map(project) }),
+      ...(root && { root: project(root) }),
+      ...(topics && { topics: { ...topics, items: topics.items.map(project) } }),
+    },
+    label,
+  );
+}

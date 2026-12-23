@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { writeState as privateWrite } from '../shared/private-state.mjs';
 import { route } from '../shared/routes.mjs';
-import { hasVisibleText } from '../shared/message-output.mjs';
+import { hasVisibleText } from '../shared/message-text.mjs';
 import { interval, readJSON, locked, call, verifyIdentity } from './context.mjs';
 import { dispatchActive } from './units.mjs';
 

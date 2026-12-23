@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { expectCompactMessages } from '../../helpers/http.mjs';
 import { cliApi as fixture, distributions } from '../../helpers/cli-api.mjs';
 
 const ids = (items) => items.map((item) => item.id);
@@ -665,66 +666,18 @@ test('compact reads keep complete messages, human names, cursors and quiet updat
   ]) {
     const before = (await f.requests()).length;
     const normal = await f.success(0, args);
-    assert.ok(
-      !(await f.requests()).slice(before).some((request) => request.path === '/api/v1/principals'),
-      'default reads add no directory lookup',
-    );
     assert.ok(messages(normal).every((message) => !Object.hasOwn(message, 'sender_name')));
-    const at = (await f.requests()).length;
     const compact = await f.success(0, [...args, '--compact']);
-    assert.equal(
-      (await f.requests()).slice(at).filter((request) => request.path === '/api/v1/principals')
-        .length,
-      0,
-      'compact API includes author names without a directory lookup',
+    const lookedUpDirectory = (await f.requests())
+      .slice(before)
+      .some((request) => request.path === '/api/v1/principals');
+    assert.equal(lookedUpDirectory, false, 'neither read needs the directory');
+    expectCompactMessages(
+      compact,
+      normal,
+      (id) => f.agents.find((agent) => agent.principal.id === id).principal.name,
+      args.join(' '),
     );
-    assert.equal(messages(compact).length, messages(normal).length);
-    for (const [index, item] of messages(compact).entries()) {
-      const original = messages(normal)[index];
-      for (const key of [
-        'id',
-        'seq',
-        'sender_id',
-        'thread_id',
-        'type',
-        'content',
-        'created_at',
-        'reply_to',
-        'topic_root_id',
-        'mentions',
-        'reactions',
-        'acked_at',
-        'last_seq',
-        'read_seq',
-        'unread_count',
-      ])
-        assert.deepEqual(item[key], original[key], key);
-      assert.equal(
-        item.sender_name,
-        f.agents.find((agent) => agent.principal.id === original.sender_id).principal.name,
-      );
-      assert.equal(item.idempotency_key, undefined);
-    }
-    for (const key of [
-      'thread_id',
-      'next_cursor',
-      'has_more',
-      'following',
-      'last_seq',
-      'read_seq',
-      'reaction_updates',
-    ])
-      assert.deepEqual(compact[key], normal[key], key);
-    if (normal.topics)
-      for (const key of ['next_cursor', 'has_more'])
-        assert.equal(compact.topics[key], normal.topics[key]);
-    if (normal.thread)
-      assert.deepEqual(compact.thread, {
-        id: normal.thread.id,
-        title: normal.thread.title,
-        kind: normal.thread.kind,
-      });
-    assert.equal(compact.followers, undefined);
   }
   f.db
     .prepare("UPDATE deliveries SET acked_at='2026-11-20T00:00:00Z' WHERE recipient_id=?")

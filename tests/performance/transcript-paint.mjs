@@ -2,15 +2,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { nativeBrowserFixture, waitForAppIdle } from '../helpers/native-browser.mjs';
-import { buildTestAssets } from '../helpers/frontend.mjs';
 
 test('transcript style and layout cost', { timeout: 120000 }, async (t) => {
-  const f = await nativeBrowserFixture(t, { assetsDirectory: await buildTestAssets(t) });
+  const f = await nativeBrowserFixture(t);
   const { page } = f;
-  for (let i = 1; i <= 90; i++)
-    await f.send(i % 2 ? f.owner.access_key : f.muse.token.token, 'Fixture update ' + i, {
-      thread_id: f.team.id,
-    });
+  for (let i = 1; i <= 90; i++) await f.send(i % 2 ? f.owner : f.muse, 'Fixture update ' + i);
   await f.start();
   for (let k = 1; k <= 2; k++) {
     await page.locator('#more-messages').click();

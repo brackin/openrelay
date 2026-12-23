@@ -40,13 +40,43 @@ assert.ok(count > 3500 && count < 5000);
 assert.equal(new Set(result.flatMap((group) => group.emoji)).size, count);
 const hash = createHash('sha256').update(source).digest('hex');
 const header = `// Generated from ${sourceURL}\n// Source SHA-256: ${hash}\n// Copyright © 2025 Unicode, Inc. Licensed under Unicode License V3; see Unicode-LICENSE.txt.\n`;
-await writeFile(
-  'web/messages/emoji-data.js',
-  // Keep labels in catalog order. The server only imports groups, so it ships no picker text.
-  header +
-    `export const EMOJI_GROUPS = ${JSON.stringify(result)};\n` +
-    `export const EMOJI_NAMES = ${JSON.stringify(names)};\n`,
+// Fold only complete runs whose five values round-trip exactly. Mixed tones,
+// flags, and any future exceptions stay literal and retain their catalog order.
+function series(values, tones, helper) {
+  const entries = [];
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    if (
+      value.includes(tones[0]) &&
+      tones.every((tone, offset) => values[i + offset] === value.replace(tones[0], tone))
+    ) {
+      entries.push('...' + helper + '(' + JSON.stringify(value) + ')');
+      i += tones.length - 1;
+    } else entries.push(JSON.stringify(value));
+  }
+  return '[' + entries.join(',') + ']';
+}
+
+const glyphs = ['🏻', '🏼', '🏽', '🏾', '🏿'];
+const labels = ['light', 'medium-light', 'medium', 'medium-dark', 'dark'].map(
+  (t) => t + ' skin tone',
 );
+const catalog = result.map(
+  ({ id, name, emoji }) =>
+    `{id:${JSON.stringify(id)},name:${JSON.stringify(name)},emoji:${series(emoji, glyphs, 'glyphs')}}`,
+);
+// Keep the picker labels separate so the server can import just the glyphs.
+const output = `${header}const glyphs = value => ${JSON.stringify(glyphs)}.map(t => value.replace("🏻", t));
+export const EMOJI_GROUPS = [${catalog.join(',')}];
+const labels = value => ${JSON.stringify(labels)}.map(t => value.replace("light skin tone", t));
+export const EMOJI_NAMES = /* @__PURE__ */ (() => ${series(names, labels, 'labels')})();
+`;
+const generated = await import(
+  'data:text/javascript;base64,' + Buffer.from(output).toString('base64')
+);
+assert.deepEqual(generated.EMOJI_GROUPS, result);
+assert.deepEqual(generated.EMOJI_NAMES, names);
+await writeFile('web/messages/emoji-data.js', output);
 await writeFile('public/Unicode-LICENSE.txt', license);
 await writeFile(
   'web/messages/emoji-data.d.ts',

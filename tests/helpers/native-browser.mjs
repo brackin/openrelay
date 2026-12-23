@@ -3,12 +3,11 @@
 // waitForAppIdle ignores the long-lived event stream.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolve } from 'node:path';
 import { createServer } from 'node:net';
 import { TEAM_THREAD_ID } from '../../src/conversations/shared-channels.mjs';
 import { fixtureApi } from './http.mjs';
 import { nativeServer } from './native-server.mjs';
-import { launchBrowser } from './browser.mjs';
+import { testPage } from './browser.mjs';
 
 const requests = new WeakMap();
 export function trackRequests(page) {
@@ -102,24 +101,16 @@ export function browserTest(name, options, run) {
 
 export async function nativeBrowserFixture(
   t,
-  {
-    initialize = true,
-    assetsDirectory = resolve('public'),
-    launch = launchBrowser,
-    pageOptions = { viewport: { width: 1280, height: 900 } },
-  } = {},
+  { initialize = true, launch, pageOptions = { viewport: { width: 1280, height: 900 } } } = {},
 ) {
+  // Open the browser before reserving a port. Drop the live stream before server teardown.
+  const { browser, page } = await testPage(t, pageOptions, launch);
   const socket = createServer();
   await new Promise((done) => socket.listen(0, '127.0.0.1', done));
   const port = socket.address().port;
   await new Promise((done) => socket.close(done));
-  let browser;
   const errors = [],
     batches = [];
-  // Close the browser before the server. Defer errors so cleanup still runs.
-  t.after(async () => {
-    await browser?.close().catch((error) => errors.push(error.message));
-  });
   const {
     app,
     url: base,
@@ -127,11 +118,8 @@ export async function nativeBrowserFixture(
   } = await nativeServer(t, {
     port,
     publicUrl: 'http://127.0.0.1:' + port,
-    assetsDirectory,
   });
   t.after(() => assert.deepEqual(errors, []));
-  browser = await launch();
-  const page = await browser.newPage(pageOptions);
   trackRequests(page);
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('request', (request) => {

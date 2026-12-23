@@ -1,7 +1,7 @@
 // @ts-check
 // Shared parsing and input limits. Callers decide when a command may read stdin.
 import { createReadStream } from 'node:fs';
-import { hasVisibleText } from '../shared/message-output.mjs';
+import { hasVisibleText } from '../shared/message-text.mjs';
 
 // Count positional arguments after the shared switches have been removed.
 /** @param {string[]} args @param {number} count */
@@ -49,7 +49,7 @@ export function unexpected(command, value, { allowed, usage }) {
   return new Error(`${command} takes no ${value}.${near ? ` Did you mean ${near}?` : ''} ${usage}`);
 }
 // Message, topic, task and linked record IDs share one shape.
-export const recordId = (value) => /^[A-Za-z0-9_-]{1,80}$/.test(value ?? '');
+export const recordId = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value);
 export const bigCursor = (value) => BigInt(value) > 9223372036854775807n;
 
 /**

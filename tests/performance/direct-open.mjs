@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { nativeBrowserFixture, waitForAppIdle } from '../helpers/native-browser.mjs';
-import { buildTestAssets } from '../helpers/frontend.mjs';
 
 function profile({ id, thread, delay }) {
   const original = window.fetch;
@@ -39,11 +38,11 @@ function profile({ id, thread, delay }) {
 }
 
 test('open a signed-in direct message link', { timeout: 90000 }, async (t) => {
-  const f = await nativeBrowserFixture(t, { assetsDirectory: await buildTestAssets(t) });
+  const f = await nativeBrowserFixture(t);
   const { page } = f;
   let message;
   for (let i = 1; i <= 20; i++)
-    message = await f.send(f.owner.access_key, 'Preparation item ' + i, {
+    message = await f.send(f.owner, 'Preparation item ' + i, {
       to: [f.muse.principal.id],
     });
   await f.start();

@@ -9,7 +9,7 @@ import {
   threadAccess,
   threadMembers,
   threadMessageReferences,
-  viewerTitle,
+  threadMetadata,
   peerName,
   requireThreadMember,
 } from './conversation-access';
@@ -23,13 +23,7 @@ import {
 import { withPageMetadata } from '../messages/message-metadata';
 import { agentRead } from '../agents/agent-output';
 import { agentReads, messagePaging } from '../messages/message-pages';
-import {
-  listThreads,
-  order,
-  principalSummary,
-  threadSummary,
-  type Conversation,
-} from './thread-list';
+import { listThreads, order, principalSummary, threadSummary } from './thread-list';
 import {
   compact,
   identifier,
@@ -44,6 +38,7 @@ import {
   text,
   historyPage,
   type Operation,
+  type SignedIn,
 } from '../operations';
 import { run, tx } from '../db';
 import {
@@ -95,11 +90,7 @@ const createThread = operation({
         kind: body.kind ?? 'group',
       }),
     );
-    const list = threadMembers(env, thread);
-    return reply(
-      { thread: { ...viewerTitle(threadAccess(env, thread, p), list, p.id), members: list } },
-      201,
-    );
+    return reply({ thread: threadMetadata({ env, p }, threadAccess(env, thread, p), false) }, 201);
   },
   mcp: {
     readOnly: false,
@@ -207,6 +198,20 @@ const renameThread = operation({
   },
 });
 
+function threadHistory(
+  { env, p }: SignedIn,
+  thread: string,
+  query: Parameters<typeof messageHistory>[2] & { compact: boolean },
+) {
+  const page = withPageMetadata(env, p, messageHistory(env.DB, { thread }, query));
+  const output = agentRead(
+    env,
+    { ...page, peer_reads: peerReads(env, p.id, { thread }) },
+    query.compact,
+  );
+  recordMessageReads(env, p, page.items);
+  return output;
+}
 const readThread = operation({
   client: 'read_thread',
   auth: 'signed-in',
@@ -224,21 +229,11 @@ const readThread = operation({
   summary: 'Read a conversation and optionally paged message history',
   description: agentReads,
   responses: z.union([ThreadPage, z.object({ thread: z.union([Thread, CompactThread]) })]),
-  run({ env, p }, { params: { id: thread }, query }) {
-    const current = threadAccess(env, thread, p);
-    // Compact group reads need no roster. DMs still use their authorized pair
-    // to preserve the existing viewer-relative conversation title.
-    const members = query.compact && current.kind !== 'direct' ? [] : threadMembers(env, thread);
-    const metadata = { ...viewerTitle(current, members, p.id), members };
-    if (query.metadata_only) return reply(agentRead(env, { thread: metadata }, query.compact));
-    const page = withPageMetadata(env, p, messageHistory(env.DB, { thread }, query));
-    const output = agentRead(
-      env,
-      { thread: metadata, ...page, peer_reads: peerReads(env, p.id, { thread }) },
-      query.compact,
-    );
-    recordMessageReads(env, p, page.items);
-    return reply(output);
+  run(c, { params: { id }, query }) {
+    const { env, p } = c;
+    const thread = threadMetadata(c, threadAccess(env, id, p), query.compact);
+    const history = query.metadata_only ? undefined : threadHistory(c, id, query);
+    return reply({ thread, ...history });
   },
   mcp: {
     readOnly: true,
@@ -257,8 +252,7 @@ const readThread = operation({
       args.compact === true
         ? result
         : {
-            // Not compact, so agentRead() returned the page unchanged.
-            thread: threadSummary(result.thread as Conversation),
+            thread: threadSummary(result.thread),
             items: result.items,
             next_cursor: result.next_cursor,
             has_more: result.has_more,

@@ -1,17 +1,16 @@
 // Validate wire data before looking up a conversation. Edits reuse the same text rule.
-import { hasVisibleText } from '../../scripts/shared/message-output.mjs';
+import { hasVisibleText } from '../../scripts/shared/message-text.mjs';
 import * as z from 'zod/v4';
 import { record } from '../db';
 import type { MessageBody } from '../types';
 import { issue, principalIds, refuse, strict, text, type Refusal } from '../operations';
 
-const bytes = (value: string) => new TextEncoder().encode(value).length;
 const messageTypes = z.enum(['text', 'json', 'url', 'artifact']);
 type Ctx = z.core.$RefinementCtx;
 
 /** Text content: something besides whitespace, in at most 16384 UTF-8 bytes. Editing a text message checks it the same way. */
 export const isText = (content: unknown): content is string =>
-  typeof content === 'string' && hasVisibleText(content) && bytes(content) <= 16384;
+  typeof content === 'string' && hasVisibleText(content) && Buffer.byteLength(content) <= 16384;
 export const textRefusal = {
   code: 'invalid_content',
   message: 'Text must contain 1–16384 UTF-8 bytes and at least one visible character.',
@@ -22,7 +21,7 @@ function textBody(content: unknown, ctx: Ctx): MessageBody | undefined {
   return issue(ctx, textRefusal);
 }
 function jsonBody(content: unknown, ctx: Ctx): MessageBody | undefined {
-  if (content !== undefined && bytes(JSON.stringify(content)) <= 32768)
+  if (content !== undefined && Buffer.byteLength(JSON.stringify(content)) <= 32768)
     return { type: 'json', content };
   return issue(ctx, {
     code: 'invalid_content',

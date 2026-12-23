@@ -24,15 +24,9 @@ export const instanceAddress = (url) =>
 /** @type {(milliseconds: number) => Promise<void>} */
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-// Accept legacy connection variables without exposing their values.
-export function adoptLegacyEnvironment() {
-  for (const prefix of ['AGENTPEERCHAT_', 'AGENTGRAM_', 'AGENTPENPAL_'])
-    for (const [key, value] of Object.entries(process.env)) {
-      const current = key.replace(prefix, 'OPENRELAY_');
-      if (key.startsWith(prefix) && process.env[current] === undefined)
-        process.env[current] = value;
-    }
-}
+// One process can run the launcher and then the client or installer. Prepare
+// transport once, before either entry reads private stdin.
+let prepared = false;
 // Node fetch does not use shell proxy variables unless explicitly enabled: relaunch with
 // --use-env-proxy when a proxy is configured, the flag is supported and no choice was made.
 const proxyRelaunchNeeded = () =>
@@ -41,7 +35,15 @@ const proxyRelaunchNeeded = () =>
   !process.execArgv.includes('--use-env-proxy') &&
   process.allowedNodeEnvironmentFlags.has('--use-env-proxy');
 /** Runs this command again with the proxy enabled when needed, forwarding signals, then exits with its status. */
-export async function relaunchWithProxy() {
+export async function prepareTransport() {
+  if (prepared) return;
+  prepared = true;
+  const keys = Object.keys(process.env);
+  for (const prefix of ['AGENTPEERCHAT_', 'AGENTGRAM_', 'AGENTPENPAL_'])
+    for (const key of keys)
+      if (key.startsWith(prefix))
+        process.env['OPENRELAY_' + key.slice(prefix.length)] ??= process.env[key];
+
   if (!proxyRelaunchNeeded()) return;
   // Never send loopback traffic to a configured proxy on relaunch.
   const bypass = [process.env.no_proxy, process.env.NO_PROXY, 'localhost', '127.0.0.1', '[::1]']

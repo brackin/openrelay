@@ -86,7 +86,7 @@ export function canonical(value: unknown): string {
   );
 }
 export function bounded(task: Task) {
-  if (new TextEncoder().encode(JSON.stringify(task)).length > 60000)
+  if (Buffer.byteLength(JSON.stringify(task)) > 60000)
     fail(400, 'task_too_large', 'Task text must fit within 60 KiB.');
 }
 export function optionalId(value: unknown, field: string): string | null {

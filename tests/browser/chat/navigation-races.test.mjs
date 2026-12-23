@@ -1,29 +1,12 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { buildTestAssets } from '../../helpers/frontend.mjs';
-import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
-
-async function fixture(t) {
-  // Allows an isolated before-fix source to prove these regressions without
-  // reverting or rebuilding the shared checkout.
-  const source = process.env.OPENRELAY_TEST_NAVIGATION_SOURCE;
-  const assetsDirectory = await buildTestAssets(t, {
-    prepare: source
-      ? (directory) => copyFile(source, join(directory, 'web', 'conversations.js'))
-      : undefined,
-  });
-  return nativeBrowserFixture(t, { assetsDirectory });
-}
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 for (const prefix of ['main', 'topic'])
-  test(
+  browserTest(
     `confirming a held ${prefix} send preserves older selected text and its scroll anchor`,
     { timeout: 45000 },
-    async (t) => {
-      const f = await fixture(t),
-        { page } = f;
+    async (f) => {
+      const { page } = f;
       const root =
         prefix === 'topic'
           ? await f.send(f.muse, 'A thread with context worth returning to.')
@@ -146,12 +129,11 @@ for (const prefix of ['main', 'topic'])
     },
   );
 
-test(
+browserTest(
   'a later loaded DM notification wins over an older notification whose history request is still pending',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     const older = await f.send(f.muse, 'The older notification whose history is slow.', {
       to: [f.owner.principal.id],
     });

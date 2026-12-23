@@ -4,9 +4,9 @@
 import { readFile, readdir, access } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { readProfile, profileHomes, profileDirectory } from '../scripts/shared/private-profile.mjs';
-import { adoptLegacyEnvironment, relaunchWithProxy } from '../scripts/shared/transport.mjs';
+import { prepareTransport } from '../scripts/shared/transport.mjs';
 import {
   onboard,
   installSkill,
@@ -18,20 +18,10 @@ import { cliHelp, cliOptionTokens } from '../scripts/commands/help.mjs';
 import { serveStdio } from './mcp-stdio.mjs';
 import { readState, writeState } from '../scripts/shared/private-state.mjs';
 
-// Accept legacy connection variables without exposing their values.
-adoptLegacyEnvironment();
-/**
- * Where the commands, skill and package metadata are. A release bundle ships client.mjs beside
- * this file; a Git source install keeps the commands in scripts/ and the skill in
- * skills/openrelay. Both layouts resolve without a build step.
- */
-async function clientLayout() {
-  const directory = dirname(fileURLToPath(import.meta.url));
-  const bundled = await access(join(directory, 'client.mjs')).then(
-    () => true,
-    () => false,
-  );
-  const root = bundled ? directory : dirname(directory);
+const bundled = typeof __OPENRELAY_CLIENT_VERSION__ === 'string';
+
+function clientLayout() {
+  const root = bundled ? import.meta.dirname : dirname(import.meta.dirname);
   const sources = bundled ? root : join(root, 'scripts');
   return {
     sources,
@@ -40,7 +30,7 @@ async function clientLayout() {
     packagePath: join(root, 'package.json'),
   };
 }
-/** @typedef {Awaited<ReturnType<typeof clientLayout>>} ClientLayout */
+/** @typedef {ReturnType<typeof clientLayout>} ClientLayout */
 /**
  * Applies --profile AGENT_ID, given at most once, and removes it from the arguments. It selects
  * that agent's saved profile, or must name the agent of an explicit OPENRELAY_CONFIG.
@@ -229,7 +219,7 @@ function clientEntry(args, layout) {
   const joining = args[0] === 'join';
   const entry = joining ? join(layout.sources, 'install.mjs') : layout.clientPath;
   process.argv = [process.argv[0], entry, ...(joining ? joinArguments(args) : args)];
-  return pathToFileURL(entry).href;
+  return joining ? pathToFileURL(entry).href : 'client';
 }
 /**
  * listen and schedule print their result, or their error with exit status 1.
@@ -245,9 +235,9 @@ async function automationCommand(command, args) {
   }
   process.exit(process.exitCode || 0);
 }
-/** Runs a wrapper command or returns the client or installer module to import. */
+/** Runs a wrapper command or selects the client or installer. */
 async function main() {
-  await relaunchWithProxy();
+  await prepareTransport();
   const args = process.argv.slice(2);
   const optionTokens = cliOptionTokens(args);
   // Resolve help before touching a profile, parsing private input, or mutating files.
@@ -259,7 +249,7 @@ async function main() {
   if (process.env.OPENRELAY_CONFIG)
     process.env.OPENRELAY_CONFIG = resolve(process.env.OPENRELAY_CONFIG);
   const profileId = await applyProfile(args, optionTokens);
-  const layout = await clientLayout();
+  const layout = clientLayout();
   const command = args[0];
   if (command === '--version') {
     console.log(JSON.parse(await readFile(layout.packagePath, 'utf8')).version);
@@ -276,14 +266,15 @@ async function main() {
   return clientEntry(args, layout);
 }
 
-/** @type {string | void} */
-let client = undefined;
-try {
-  client = await main();
-} catch (error) {
-  console.error(error instanceof Error ? error.message : 'Unable to complete the command.');
-  process.exitCode = 1;
-}
-// Outside the try, so a failure the client does not handle itself is reported exactly as it was
-// when the client was the entry point of its own process.
-if (client) await import(client);
+// Only the package entry selects a saved profile. A direct download stays standalone,
+// even if copied beside another installation. Keep command failures outside the setup catch.
+const launcher = !bundled || import.meta.url.endsWith('?launcher');
+const entry = launcher
+  ? await main().catch((error) => {
+      console.error(error instanceof Error ? error.message : 'Unable to complete the command.');
+      process.exitCode = 1;
+    })
+  : 'client';
+
+if (entry === 'client') await import('../scripts/agent.mjs');
+else if (entry) await import(entry);

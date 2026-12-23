@@ -171,6 +171,7 @@ browserTest(
     });
     await page.locator('#waiting-empty').waitFor();
     await banner.waitFor({ state: 'hidden' });
+    await other.close();
     assert.deepEqual(errors, []);
   },
 );

@@ -8,11 +8,6 @@ import { notificationLabel, storedNotificationPreview } from './notification-pre
 import { exists, many, one, run, shape, text, num, type Decoded } from '../db';
 
 const PUSH_CONCURRENCY = 8;
-const encode = (data: Uint8Array) =>
-  btoa(String.fromCharCode(...data))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
 const isConfiguration = shape({ public_key: text, private_key: text });
 type PushConfiguration = Decoded<typeof isConfiguration>;
 const pushHosts = ['fcm.googleapis.com', 'web.push.apple.com', 'updates.push.services.mozilla.com'];
@@ -53,7 +48,7 @@ async function generatedConfiguration(): Promise<PushConfiguration> {
   const privateJwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
   if (!(publicRaw instanceof ArrayBuffer) || !('d' in privateJwk) || !privateJwk.d)
     throw new Error('Key export failed');
-  return { public_key: encode(new Uint8Array(publicRaw)), private_key: privateJwk.d };
+  return { public_key: Buffer.from(publicRaw).toString('base64url'), private_key: privateJwk.d };
 }
 export async function configuration(env: Env): Promise<PushConfiguration> {
   const stored = storedConfiguration(env);

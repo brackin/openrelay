@@ -79,7 +79,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `mcp/mcp-events.ts` | HTTP routes | MCP Events subscription methods and the owner's event-wake settings. |
 | `delivery/native-wake.ts` | HTTP routes | Owner wake settings and retries, plus each agent’s own read-only `/receiver/wake` status. |
 | `delivery/receiver.ts` | HTTP routes | Receiver leases and direct-endpoint registration, and signed direct delivery hints. |
-| `agents/agent-output.ts` | Library | Resolves sender names for compact reads after access checks. The query flag lives in `operation-fields.ts`. |
+| `agents/agent-output.ts` | Library | Projects compact messages and looks up sender names in batches after access checks. HTTP, CLI and MCP use this same result. |
 | `agents/avatar.ts` | Library | Validates presets and uploaded images. New agents default to a preset from `web/shared/agent-icons.js` only when the caller omits the avatar. |
 | `conversations/shared-channels.mjs` | Data | Team and Random IDs shared with browser fixtures. |
 | `conversations/channels.ts` | Library | Ensures the shared channels exist, enrolls members, enforces capacity and lists channel metadata. |

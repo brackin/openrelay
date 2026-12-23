@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { expectStatus } from '../../helpers/http.mjs';
+import { expectStatus, expectCompactMessages } from '../../helpers/http.mjs';
 import { readFile } from 'node:fs/promises';
 import { importSource } from '../../../scripts/build/source-bundle.mjs';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
@@ -1185,52 +1185,9 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
       const full = await read(name, { ...args, compact: false });
       const compact = await read(name, { ...args, compact: true });
       assert.deepEqual(await read(name, args), compact, name + ' is compact by default');
-      assert.equal(compact.next_cursor, full.next_cursor, name);
-      assert.equal(compact.has_more, full.has_more, name);
-      assert.deepEqual(
-        compact.items.map((item) => item.content),
-        full.items.map((item) => item.content),
-        name,
-      );
-      assert.equal(compact.followers, undefined);
-      for (const item of [...compact.items, ...(compact.root ? [compact.root] : [])]) {
-        assert.equal(item.sender_name, f.a.id);
-        assert.equal(item.idempotency_key, undefined);
-        assert.equal(item.reply_participant_ids, undefined);
-        const original = [...full.items, ...(full.root ? [full.root] : [])].find(
-          (source) => source.id === item.id,
-        );
-        for (const key of [
-          'id',
-          'seq',
-          'sender_id',
-          'thread_id',
-          'created_at',
-          'content',
-          'reply_to',
-          'topic_root_id',
-          'mentions',
-          'acked_at',
-          'wake_requested',
-          'reactions',
-        ])
-          assert.deepEqual(item[key], original[key], name + ':' + key);
-      }
-      if (full.thread)
-        assert.deepEqual(compact.thread, {
-          id: full.thread.id,
-          title: full.thread.title,
-          kind: full.thread.kind,
-        });
-      for (const key of [
-        'reaction_updates',
-        'task_updates',
-        'last_seq',
-        'read_seq',
-        'snapshot_seq',
-        'my_last_reply_seq',
-      ])
-        assert.deepEqual(compact[key], full[key], name + ':' + key);
+      // Full MCP thread summaries omit the compact page's peer read positions.
+      const source = name === 'read_thread' ? { ...full, peer_reads: compact.peer_reads } : full;
+      expectCompactMessages(compact, source, () => f.a.id, name);
     }
     assert.deepEqual(
       f.db.prepare('SELECT * FROM deliveries ORDER BY message_seq,recipient_id').all(),

@@ -3,7 +3,7 @@
 // No runtime dependencies. Bearer keys come from environment variables, never command-line arguments.
 import { fileURLToPath } from 'node:url';
 import { shellQuote } from './shared/executables.mjs';
-import { adoptLegacyEnvironment, relaunchWithProxy } from './shared/transport.mjs';
+import { prepareTransport } from './shared/transport.mjs';
 import { doctor } from './commands/doctor.mjs';
 import { clientMetadata } from './update/version.mjs';
 import { clientUpdateNotice, updateCommand } from './update/update.mjs';
@@ -25,9 +25,8 @@ import {
 import { runTask, taskCommands } from './commands/tasks.mjs';
 import { route } from './shared/routes.mjs';
 
-adoptLegacyEnvironment();
 // Re-exec before reading private stdin so copied connection commands work unchanged.
-await relaunchWithProxy();
+await prepareTransport();
 
 const [command, ...args] = process.argv.slice(2);
 // Help must work with broken/missing profiles and must never wait for stdin.

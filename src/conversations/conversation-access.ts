@@ -123,3 +123,17 @@ export function viewerTitle<T extends Record<string, unknown>>(
   const peer = participants.find((participant) => participant.id !== viewerId);
   return peer ? { ...thread, title: peer.name } : thread;
 }
+
+// Resolve a DM title for this viewer before dropping the roster. Compact group
+// reads never need to load the roster in the first place.
+export function threadMetadata(
+  { env, p }: { env: Env; p: Principal },
+  current: ReturnType<typeof threadAccess>,
+  compact: boolean,
+) {
+  const members = compact && current.kind !== 'direct' ? [] : threadMembers(env, current.id);
+  const thread = viewerTitle(current, members, p.id);
+  return compact
+    ? { id: thread.id, title: thread.title, kind: thread.kind }
+    : { ...thread, members };
+}

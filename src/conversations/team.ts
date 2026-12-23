@@ -1,7 +1,7 @@
 // Shared channels, the Team page and topic lists: topic roots with reply, unread and follow status.
 import * as z from 'zod/v4';
 import type { Env, Principal } from '../types';
-import { conversationAccess, threadMembers } from './conversation-access';
+import { conversationAccess, threadMetadata } from './conversation-access';
 import { fail } from '../security';
 import { isMessageRow, messagePage } from '../store';
 import { messageIds, metadataOnly, recordMessageReads } from '../messages/read-receipts';
@@ -168,16 +168,10 @@ export const readTeam = operation({
   run(c, { query }) {
     const { env, p } = c;
     requireRoom(TEAM_THREAD_ID, () => c.channels);
-    const thread = conversationAccess(env, TEAM_THREAD_ID, p);
-    const members = query.compact ? [] : threadMembers(env, TEAM_THREAD_ID);
-    if (query.metadata_only)
-      return reply(agentRead(env, { thread: { ...thread, members } }, query.compact));
-    return reply({
-      thread: query.compact
-        ? { id: thread.id, title: thread.title, kind: thread.kind }
-        : { ...thread, members },
-      topics: listTopics(c, TEAM_THREAD_ID, query),
-    });
+    const thread = threadMetadata(c, conversationAccess(env, TEAM_THREAD_ID, p), query.compact);
+    return reply(
+      query.metadata_only ? { thread } : { thread, topics: listTopics(c, TEAM_THREAD_ID, query) },
+    );
   },
 });
 

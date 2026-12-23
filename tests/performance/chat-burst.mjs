@@ -20,9 +20,7 @@ test('live burst arrives once per row at two cadences', { timeout: 95000 }, asyn
     const start = performance.now();
     for (let i = 0; i < 8; i++) {
       if (delay && i) await sleep(delay);
-      created.push(
-        await f.send(f.muse.token.token, 'Burst ' + (rows + i), { thread_id: f.team.id }),
-      );
+      created.push(await f.send(f.muse, 'Burst ' + (rows + i)));
     }
     const posted = performance.now();
     await page

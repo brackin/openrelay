@@ -1,28 +1,6 @@
 import { row, open, feed, refresh, untilFeed, holdMarkRead } from '../../helpers/inbox.mjs';
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { buildTestAssets } from '../../helpers/frontend.mjs';
-import { renderDocumentationPage } from '../../../scripts/build/documentation.mjs';
-import { nativeBrowserFixture } from '../../helpers/native-browser.mjs';
-
-async function fixture(t) {
-  const assetsDirectory = await buildTestAssets(t, {
-    prepare: async (directory) => {
-      const source = 'docs/getting-started.en.md';
-      await writeFile(
-        join(directory, 'public', 'guide.html'),
-        renderDocumentationPage(await readFile(source, 'utf8'), {
-          source,
-          output: 'guide.html',
-          title: 'Help',
-        }),
-      );
-    },
-  });
-  return nativeBrowserFixture(t, { assetsDirectory });
-}
+import { browserTest } from '../../helpers/native-browser.mjs';
 
 async function settings(f) {
   await f.start();
@@ -58,12 +36,11 @@ async function addressed(f) {
   });
   return { root, direct, reply, narrowed, observed, own };
 }
-test(
+browserTest(
   'the Inbox includes only addressed messages and opening it does not record reads',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     await random(f);
     const messages = await addressed(f);
     await refresh(page, 3);
@@ -108,12 +85,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'Mark all read uses its snapshot, preserves later messages and does not acknowledge agent work',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     await random(f);
     const messages = await addressed(f);
     await refresh(page, 3);
@@ -148,12 +124,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'the Inbox reveals an older root and the exact hidden reply beyond the initial history page',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     await random(f);
     const root = await f.send(f.muse, 'Earlier shared discussion', {
       notify: 'all',
@@ -193,12 +168,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'the mobile conversation header shows the Inbox badge, which opens the Inbox',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     await random(f);
     const direct = await f.send(
       f.muse,
@@ -234,12 +208,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'Settings and Help show the Inbox badge, which opens the Inbox in Chat',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     await random(f);
     const message = await f.send(f.muse, 'A message waiting while I read another page', {
       to: [f.owner.principal.id],
@@ -272,12 +245,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'opening an Inbox message marks it seen, even in an embedded host without document focus',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     await page.addInitScript(() =>
       Object.defineProperty(document, 'hasFocus', { value: () => false, configurable: true }),
     );
@@ -299,12 +271,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'loading earlier Inbox messages preserves keyboard context through live refresh and clearing unread',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     await random(f);
     const messages = [];
     for (let index = 0; index < 25; index++)
@@ -351,12 +322,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'returning from changed browser permission settings refreshes the Settings control',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     await settings(f);
     await page.evaluate(() => {
       window.fixtureNotificationPermission = 'denied';
@@ -447,12 +417,11 @@ async function browserPushFixture(page, origin, permission = 'prompt') {
   return setPermission;
 }
 
-test(
+browserTest(
   'Enable in Settings uses a user gesture, real worker and API binding; live browser permission changes update it',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     const setPermission = await browserPushFixture(page, f.base);
     await settings(f);
     const button = page.locator('#browser-push-button');
@@ -519,12 +488,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'browser setup exposes worker, key, provider and server-binding failures and recovers with Retry',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     await browserPushFixture(page, f.base, 'granted');
     await settings(f);
     await page.evaluate(() => {

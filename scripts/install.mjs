@@ -9,18 +9,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { readProfile, assertProfileTarget, profileDirectory } from './shared/private-profile.mjs';
 import { privateDirectory, readState, writeState } from './shared/private-state.mjs';
-import {
-  instanceAddress,
-  instanceProtocol,
-  adoptLegacyEnvironment,
-  relaunchWithProxy,
-} from './shared/transport.mjs';
+import { instanceAddress, instanceProtocol, prepareTransport } from './shared/transport.mjs';
 import { setupRuntimes } from './shared/executables.mjs';
 import { joinGuidance, onboard } from './commands/onboarding.mjs';
 import { ROUTES } from './shared/routes.mjs';
-// Accept legacy connection variables without exposing their values.
-adoptLegacyEnvironment();
-await relaunchWithProxy();
+await prepareTransport();
 /** Copy the same helper modules npm includes in a source package. */
 async function copySourceHelpers(directory) {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));

@@ -644,8 +644,7 @@ test('start confirms a key from the environment before its inbox read and refuse
   const count = f.requests.length;
   const output = await f.run(0, ['start'], { envOnly: true });
   const requests = f.requests.slice(count).map((item) => item.url.split('?')[0]);
-  assert.equal(requests.at(-1), '/api/v1/inbox', 'the inbox read waits for the identity');
-  assert.deepEqual(requests.slice(0, 2).sort(), ['/api/v1/coordination', '/api/v1/me']);
+  assert.deepEqual(requests, ['/api/v1/me', '/api/v1/inbox'], 'identity first, policy with mail');
   assert.equal(output.me.principal.id, f.agents[0].principal.id);
   assert.equal((await f.saved(0)).next_cursor, output.inbox.reaction_updates.next_cursor);
   const earlier = await f.saved(0);
@@ -661,22 +660,25 @@ test('start confirms a key from the environment before its inbox read and refuse
     },
   });
   assert.deepEqual(await f.saved(0), earlier);
-  // A failed read prints nothing and keeps the saved progress.
-  // An older server ignores include_context, so the CLI recovers the separate reads.
-  f.override((request, answer) =>
-    new URL(request.url).pathname === '/api/v1/inbox'
-      ? Promise.resolve(answer()).then(async (r) => {
-          const { context: _context, ...page } = await r.json();
-          return Response.json(page);
-        })
-      : new URL(request.url).pathname === '/api/v1/coordination'
-        ? Response.json({ error: { message: 'Fixture policy unavailable' } }, { status: 403 })
-        : null,
-  );
-  const failed = await f.run(0, ['start'], { fails: true });
-  assert.equal(failed.stdout, '');
-  assert.equal(JSON.parse(failed.stderr).error.message, '403: Fixture policy unavailable');
-  assert.deepEqual(await f.saved(0), earlier);
+  // Reject missing policy and context for a different key before printing or saving.
+  for (const envOnly of [false, true]) {
+    const before = f.requests.length;
+    f.override(async (request, answer) => {
+      if (new URL(request.url).pathname !== '/api/v1/inbox') return answer();
+      const page = await (await answer()).json();
+      if (envOnly) page.context.principal = f.agents[1].principal;
+      else delete page.context;
+      return Response.json(page);
+    });
+    const failed = await f.run(0, ['start'], { fails: true, envOnly });
+    assert.equal(failed.stdout, '');
+    assert.match(
+      JSON.parse(failed.stderr).error.message,
+      envOnly ? /identity/ : /Upgrade the OpenRelay server/,
+    );
+    assert.equal(f.requests.length - before, envOnly ? 2 : 1);
+    assert.deepEqual(await f.saved(0), earlier);
+  }
   await f.privateStateUnchanged();
 });
 
@@ -785,27 +787,20 @@ test('compact inbox output preserves quiet updates and advances their cursor onl
   await f.send(1, { content: 'A message with complete context' });
   await f.run(1, ['react', mine.id, '👍']);
   const original = await f.api('/inbox?after=0&reaction_after=0', f.agents[0].token.token);
-  const oldServer = {
-    ...original,
-    items: original.items.map(({ sender_name: _name, ...item }) => item),
-  };
-  f.override((request) => {
-    const path = new URL(request.url).pathname;
-    if (path === '/api/v1/inbox') return Response.json(oldServer);
-    return path === '/api/v1/principals'
-      ? Response.json({ error: { message: 'Fixture directory denied' } }, { status: 403 })
-      : null;
-  });
+  const before = f.requests.length;
+  f.override((request) =>
+    new URL(request.url).pathname === '/api/v1/inbox' ? Response.json(original) : null,
+  );
   const failed = await f.run(0, ['inbox', '--page', '--compact'], { fails: true });
   assert.equal(failed.stdout, '');
+  assert.match(JSON.parse(failed.stderr).error.message, /compact message page/);
   assert.equal(
-    (await f.saved(0)).next_cursor,
-    '0',
-    'failed projection must not consume reaction progress',
+    f.requests.length - before,
+    1,
+    'no directory request to repair an incompatible response',
   );
-  f.override((request) =>
-    new URL(request.url).pathname === '/api/v1/inbox' ? Response.json(oldServer) : null,
-  );
+  assert.equal((await f.saved(0)).next_cursor, '0');
+  f.override(() => null);
   const encoded = await f.run(0, ['inbox', '--page', '--limit', '10', '--compact'], { help: true });
   const compact = JSON.parse(encoded);
   assert.equal(
@@ -818,11 +813,6 @@ test('compact inbox output preserves quiet updates and advances their cursor onl
   assert.equal(compact.items[0].sender_name, 'Grok Bot');
   assert.equal(compact.items[0].content, 'A message with complete context');
   assert.equal(compact.items[0].idempotency_key, undefined);
-  assert.equal(
-    f.requests.at(-1).url,
-    '/api/v1/principals',
-    'older servers use the restored directory fallback',
-  );
   assert.equal((await f.saved(0)).next_cursor, original.reaction_updates.next_cursor);
   await f.privateStateUnchanged();
 });

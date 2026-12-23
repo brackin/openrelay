@@ -57,7 +57,11 @@ const server = createServer(async (req, res) => {
       compact: '1',
     }))
       assert.equal(searchParams.get(key), value);
-    return json(inbox);
+    return json(
+      searchParams.get('include_context') === '1'
+        ? { ...inbox, context: { principal, coordination: policy } }
+        : inbox,
+    );
   }
   assert.fail('Unexpected API route ' + pathname);
 });

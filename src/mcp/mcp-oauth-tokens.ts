@@ -1,5 +1,6 @@
 // MCP OAuth tokens: PKCE code exchange, rotating refresh grants and revocation, and the checks that
 // keep OAuth access keys to their grant, their audience and the MCP endpoint.
+import { createHash } from 'node:crypto';
 import type { Env } from '../types';
 import { fail, hash, id, secret } from '../security';
 import { both, exists, maybe, one, run, shape, text, num, tx, type Decoded } from '../db';
@@ -19,16 +20,10 @@ import {
 } from './mcp-oauth-params';
 import { isAuthorizationRequest } from './mcp-oauth-consent';
 
-async function pkce(verifier: string) {
+function pkce(verifier: string) {
   if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier))
     bad('invalid_grant', 'Invalid authorization grant.');
-  const digest = new Uint8Array(
-    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)),
-  );
-  return btoa(String.fromCharCode(...digest))
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replace(/=+$/, '');
+  return createHash('sha256').update(verifier).digest('base64url');
 }
 const GRANT_VALID = `g.revoked_at IS NULL AND g.expires_at > ? AND p.active = 1 AND p.kind = 'agent'
   AND parent.revoked_at IS NULL AND (parent.expires_at IS NULL OR parent.expires_at > ?)`;
@@ -189,10 +184,10 @@ function createGrant(env: Env, request: ReturnType<typeof redeemable>, times: Ti
   );
   return grant;
 }
-async function exchangeCode(env: Env, params: URLSearchParams, client: Client) {
+function exchangeCode(env: Env, params: URLSearchParams, client: Client) {
   const codeHash = hash(parameter(params, 'code', 100)),
     redirectUri = parameter(params, 'redirect_uri');
-  const challenge = await pkce(parameter(params, 'code_verifier', 128));
+  const challenge = pkce(parameter(params, 'code_verifier', 128));
   const stamp = now(),
     grantExpires = later(GRANT_SECONDS);
   const tokens = tx(env.DB, () => {

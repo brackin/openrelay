@@ -28,7 +28,7 @@ To run a group after building, use `node --test "tests/core/chat/*.test.mjs"` or
 - API tests use `helpers/conversation-api.mjs`: in-memory SQLite, migrations, seeded owner and agent identities and the bundled `src/`.
 - Browser tests use `helpers/native-browser.mjs`: a disposable native server on a free port, temporary SQLite and fresh identities. Use `await f.signIn()` when sign-in itself is outside the test. Intercept only the requests needed to simulate delays, outages or older hosts.
 - Wait with `waitForAppIdle(page)` or a visible-state assertion, never network idle: the event stream keeps the network busy.
-- For a standard browser fixture, `browserTest(name, options, run)` registers one Node test and passes `(fixture, t)` to `run`. Use `send(muse, 'Hello')` for Team, pass `{ reply_to: root.id }` for a Team reply or specify `thread_id` or `to` for another destination. Use `api` directly to test a specific request shape. For a custom build, pass `assetsDirectory: await buildTestAssets(t, { prepare })` to `nativeBrowserFixture`. Only the temporary copy is edited.
+- For a standard browser fixture, `browserTest(name, options, run)` registers one Node test and passes `(fixture, t)` to `run`. Use `send(muse, 'Hello')` for Team, pass `{ reply_to: root.id }` for a Team reply or specify `thread_id` or `to` for another destination. Use `api` directly to test a specific request shape. Each test gets a fresh browser context and a disposable server. Browser tests in a worker reuse the Chromium process and serve the build in `public/`.
 - For an isolated browser component, `componentPage(t, html, options)` in `helpers/browser.mjs` loads its imports directly from `web/`. Use the native fixture for CSP, API and bundled app checks.
 - Chromium comes from `helpers/browser.mjs`; `OPENRELAY_BROWSER_CHANNEL` overrides it. Proof output goes under `test-results/browser/`.
 - Never edit `fixtures/cli-0.1.29-conversations.2/`: the previous released client proves compatibility with existing installs.
@@ -62,7 +62,6 @@ For a first install, start with [local setup](core/server/setup-local.test.mjs),
 | `helpers/cli-api.mjs` | Test helper | Runs CLI distributions against a temporary SQLite database and checks that commands preserve profiles and keep keys private. |
 | `helpers/cli-fetch.mjs` | Test helper | Subprocess preload that sends requests to the test worker, records them and can simulate losing a committed response. |
 | `helpers/conversation-api.mjs` | Test helper | API fixture with seeded identities, authenticated calls, an owner-only option and optional pre-migration schema. |
-| `helpers/frontend.mjs` | Test helper | Rebuilds edited frontend sources in a temporary checkout of `web/` and `public/`. |
 | `helpers/mcp-client.mjs` | Test helper | Connects a real MCP client to an in-memory API fixture for the selected protocol version. |
 | `helpers/worker.mjs` | Test helper | Loads the built API worker for fixtures and CLI subprocesses. Computes expected hashes independently with Node crypto. |
 | `helpers/native-browser.mjs` | Test helper | Starts an isolated app and browser, tracks requests and detects page errors. Use `initialize: false` to seed custom identities and `holdRequest` to pause the next request. `waitForAppIdle(page, ignored)` can skip one deliberately stalled request. |

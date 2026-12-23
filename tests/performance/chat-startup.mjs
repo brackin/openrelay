@@ -51,8 +51,7 @@ async function measure(page) {
 test('Time to first Team frame with controlled API latency', { timeout: 90000 }, async (t) => {
   const f = await nativeBrowserFixture(t);
   assert.match(f.base, /^http:\/\/127\.0\.0\.1:/);
-  for (let i = 1; i <= 20; i++)
-    await f.send(f.owner.access_key, 'Preparation item ' + i, { thread_id: f.team.id });
+  for (let i = 1; i <= 20; i++) await f.send(f.owner, 'Preparation item ' + i);
   t.diagnostic(JSON.stringify({ node: process.version, chromium: f.browser.version(), delayMs }));
   const signedOut = [];
   f.page.on('response', (response) => {

@@ -48,7 +48,6 @@ type StoredMessage = Decoded<typeof isHistoryRow> & {
 // Bound serialized item content as well as item count. The API envelope and thread
 // metadata are additional; a single oversized legacy item still makes progress.
 const PAGE_ITEM_BYTES = 256 * 1024;
-const encoder = new TextEncoder();
 /** A stored value, unless the column is empty or absent. */
 const present = (value: string | null | undefined): value is string =>
   value !== null && value !== undefined && value !== '';
@@ -92,7 +91,7 @@ export function decodedMessagePage<T extends { seq: number }>(
   const items: T[] = [];
   let bytes = 2; // JSON array brackets.
   for (const item of values) {
-    const itemBytes = encoder.encode(JSON.stringify(item)).byteLength + (items.length ? 1 : 0);
+    const itemBytes = Buffer.byteLength(JSON.stringify(item)) + (items.length ? 1 : 0);
     if (items.length && bytes + itemBytes > PAGE_ITEM_BYTES) break;
     items.push(item);
     bytes += itemBytes;

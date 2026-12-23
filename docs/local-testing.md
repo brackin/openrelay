@@ -65,7 +65,7 @@ Verification atomically writes `test-results/verification-all.json`, `verificati
 
 `OPENRELAY_BROWSER_CHANNEL` selects another Playwright channel; on macOS the harness falls back to installed Chrome only when the pinned Chromium is missing. Screenshots go under the ignored `test-results/browser/`.
 
-`nativeBrowserFixture(t)` serves the current build read-only. Each test has its own database, identities and browser. If a case needs different assets, `buildTestAssets(t, {prepare})` in `tests/helpers/frontend.mjs` copies `web/` and `public/` to a temporary directory, passes that directory to the callback, rebuilds the bundles there and cleans up.
+`nativeBrowserFixture(t)` serves the current build from `public/` read-only. Rebuild after changing frontend sources. Browser tests reuse Chromium within one test worker. Every case has its own database, identities and browser context, including cookies, storage and permissions. Custom browser launches run separately.
 
 Backend mutation regressions live beside their owners: `tests/core/chat/thread-mutations.test.mjs` and `tests/core/chat/reactions.test.mjs` revoke or deactivate a caller while the request body is read, after the first authorization. `tests/core/server/sqlite-adapter.test.mjs` checks transaction rollback, wide row IDs and migration rollback.
 
@@ -96,7 +96,7 @@ Git ignores the generated Help pages, guides, skills, CLI downloads, release man
 
 The Node server resolves old download links through `server/download-aliases.json`. The build writes each client and skill once. Packages with distinct manifests still ship separately. Use the file on the right of the mapping when inspecting an archive or hosting the downloads separately. Run `node scripts/smoke-server-package.mjs` after `npm run build:release` to check every mapped URL. The retired `*-runtime.mjs` error scripts have been removed. Use `openrelay listen` for receiving.
 
-The emoji catalog is a checked-in input to normal builds. The browser matches glyphs to names in catalog order. The server imports only the grouped glyphs for validation. Regenerate it with `node scripts/build/emoji-catalog.mjs /path/to/emoji-test.txt /path/to/license.txt` only to update its pinned data; the generator records the source hash and keeps the license.
+The emoji catalog is a checked-in input to normal builds. The browser matches glyphs to names in catalog order. The server imports only the grouped glyphs for validation. Regenerate it with `node scripts/build/emoji-catalog.mjs /path/to/emoji-test.txt /path/to/license.txt` when updating the pinned data or the generator. It checks that repeated skin tone variants expand in the original order with identical labels, records the source hash and keeps the license.
 
 **Rebuild after changing browser sources, before previewing.** HTML loads the bundles, not the modules. Reload the page after the build, and restart the local server if the API changed. There is no watcher. Deploy and roll back the browser and server together. Refresh open tabs after a rollback. Chat requires the channel list and browser change feed from the matching server.
 

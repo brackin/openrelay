@@ -5,13 +5,13 @@ import { mkdir, readdir, rm, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
+import { recordId } from './input.mjs';
 import { readState, writeState, ownPrivate } from '../shared/private-state.mjs';
 
 const cursor = (value) =>
   typeof value === 'string' &&
   /^(0|[1-9]\d{0,18})$/.test(value) &&
   BigInt(value) <= 9223372036854775807n;
-const identifier = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value);
 const invalidPage = () =>
   new Error('Invalid reaction updates response. Saved reaction progress was not advanced.');
 const stateError = () =>
@@ -30,7 +30,7 @@ const pageShape = (page, limit) =>
 const emojiText = (value) => typeof value === 'string' && value !== '' && value.length <= 64;
 const timestamp = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value));
 const actor = (value) =>
-  identifier(value?.principal_id) &&
+  recordId(value?.principal_id) &&
   typeof value.name === 'string' &&
   principalKinds.includes(value.kind);
 /** A reaction update after `previous`, with well-formed IDs, action, emoji, time and actor. */
@@ -38,8 +38,8 @@ const reactionUpdate = (item, previous) =>
   Boolean(item) &&
   cursor(item.seq) &&
   BigInt(item.seq) > BigInt(previous) &&
-  identifier(item.message_id) &&
-  identifier(item.thread_id) &&
+  recordId(item.message_id) &&
+  recordId(item.thread_id) &&
   ['added', 'removed'].includes(item.action) &&
   emojiText(item.emoji) &&
   timestamp(item.created_at) &&
@@ -273,7 +273,7 @@ function reactionPage(value, inbox) {
  */
 export function confirmedPrincipal(me, expectedPrincipalId) {
   if (
-    !identifier(me?.principal?.id) ||
+    !recordId(me?.principal?.id) ||
     !principalKinds.includes(me.principal.kind) ||
     (expectedPrincipalId !== undefined && expectedPrincipalId !== me.principal.id)
   )
@@ -286,7 +286,7 @@ export function confirmedPrincipal(me, expectedPrincipalId) {
  * Prints one validated page of reaction updates (alone, or inside an inbox page), then saves
  * the cursor only after the output was completely written.
  * @param {{ instance: string, expectedPrincipalId?: string, identity: () => Promise<any>, load: (after: string | undefined) => Promise<any>,
- *   after?: string, limit?: number, inbox?: boolean, project?: (value: any) => Promise<unknown>, compact?: boolean, output?: Output }} options
+ *   after?: string, limit?: number, inbox?: boolean, project?: (value: any, principalId?: string) => Promise<unknown>, compact?: boolean, output?: Output }} options
  */
 export async function emitReactionUpdates({
   instance,
@@ -302,13 +302,16 @@ export async function emitReactionUpdates({
 }) {
   let state;
   if (after === undefined) {
-    state = await openCursor(instance, confirmedPrincipal(await identity(), expectedPrincipalId));
+    expectedPrincipalId = confirmedPrincipal(await identity(), expectedPrincipalId);
+    state = await openCursor(instance, expectedPrincipalId);
     after = state.after;
   }
   const value = await load(after);
   const page = reactionPage(value, inbox);
   validateReactionPage(page, { after, limit });
   const nextCursor = page.next_cursor;
-  await writeJSONOutput(project ? await project(value) : value, output, { compact });
+  await writeJSONOutput(project ? await project(value, expectedPrincipalId) : value, output, {
+    compact,
+  });
   if (state) await state.save(nextCursor);
 }

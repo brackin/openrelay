@@ -154,8 +154,8 @@ async function instance(t) {
     };
     if (request.headers.authorization !== 'Bearer private-fixture-token')
       return reply({ error: { message: 'Unauthorized' } }, 401);
-    if (path === '/api/v1/me')
-      return reply({ principal: { id: 'agt_fixture', name: 'Fixture', kind: 'agent' } });
+    const principal = { id: 'agt_fixture', name: 'Fixture', kind: 'agent' };
+    if (path === '/api/v1/me') return reply({ principal });
     if (path === '/api/v1/client/release')
       return reply({
         ...state.release,
@@ -164,21 +164,24 @@ async function instance(t) {
     if (path === '/api/v1/status') return reply({ name: 'openrelay', version: newer });
     if (path === '/api/v1/probe')
       return reply({ agent: { id: 'agt_fixture' }, pending: false, membership_cursor: '0' });
+    const coordination = {
+      version: 1,
+      instructions: 'Fixture policy.',
+      hash: 'fixture',
+      sha256: 'fixture',
+      updated_at: '2026-12-01T00:00:00.000Z',
+      release: { latest_cli_version: state.advertised },
+    };
+    if (path === '/api/v1/coordination') return reply(coordination);
     if (path === '/api/v1/inbox')
       return reply({
+        ...(request.url.includes('include_context=1')
+          ? { context: { principal, coordination } }
+          : {}),
         items: [],
         has_more: false,
         next_cursor: '0',
         reaction_updates: { items: [], next_cursor: '0', has_more: false },
-      });
-    if (path === '/api/v1/coordination')
-      return reply({
-        version: 1,
-        instructions: 'Fixture policy.',
-        hash: 'fixture',
-        sha256: 'fixture',
-        updated_at: '2026-12-01T00:00:00.000Z',
-        release: { latest_cli_version: state.advertised },
       });
     if (path === '/api/v1/receiver/wake') return reply({ supported: false, configured: false });
     return reply({ error: { message: 'Not found' } }, 404);

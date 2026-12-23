@@ -1,13 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { expectStatus } from '../../helpers/http.mjs';
+import { expectStatus, expectCompactMessages } from '../../helpers/http.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
-import {
-  compactRead,
-  readMessages,
-  compactContext,
-} from '../../../scripts/shared/message-output.mjs';
-
 const append = (path, query) => path + (path.includes('?') ? '&' : '?') + query;
 const returnedMessages = (value) =>
   Array.isArray(value)
@@ -128,65 +122,7 @@ for (const [label, route] of routes)
     }
     const messages = returnedMessages(compact),
       originals = returnedMessages(normal);
-    assert.deepEqual(
-      messages.map((message) => message.id),
-      originals.map((message) => message.id),
-    );
-    for (const [index, message] of messages.entries()) {
-      const original = originals[index];
-      for (const field of [
-        'id',
-        'seq',
-        'thread_id',
-        'sender_id',
-        'type',
-        'content',
-        'created_at',
-        'reply_to',
-        'topic_root_id',
-        'mentions',
-        'acked_at',
-        'wake_requested',
-        'reply_count',
-        'last_seq',
-        'last_activity',
-        'unread_count',
-        'following',
-        'read_seq',
-        'reactions',
-      ])
-        assert.deepEqual(message[field], original[field], `${label}: ${field}`);
-      assert.equal(
-        message.sender_name,
-        original.sender_id,
-        'current fixture names resolve beside unchanged sender IDs',
-      );
-      for (const field of ['idempotency_key', 'request_hash', 'reply_participant_ids'])
-        assert.equal(Object.hasOwn(message, field), false, field);
-    }
-    for (const field of [
-      'thread_id',
-      'next_cursor',
-      'has_more',
-      'following',
-      'last_seq',
-      'read_seq',
-      'reaction_updates',
-      'task_updates',
-      'snapshot_seq',
-      'my_last_reply_seq',
-    ])
-      assert.deepEqual(compact[field], normal[field], `${label}: ${field}`);
-    if (normal.topics)
-      for (const field of ['next_cursor', 'has_more'])
-        assert.equal(compact.topics[field], normal.topics[field]);
-    if (normal.thread)
-      assert.deepEqual(compact.thread, {
-        id: normal.thread.id,
-        title: normal.thread.title,
-        kind: normal.thread.kind,
-      });
-    assert.equal(Object.hasOwn(compact, 'followers'), false);
+    expectCompactMessages(compact, normal, (id) => id, label);
     assert.deepEqual(
       await handling(f),
       before,
@@ -380,87 +316,6 @@ test('compact direct conversations keep viewer-relative titles and metadata-only
     before,
     'retrieval remains separate from handling in direct conversations',
   );
-});
-
-test('shared compact projection keeps content and mutation guards while removing display-only metadata', () => {
-  const message = {
-    id: 'msg_1',
-    seq: 1,
-    sender_id: 'agt_1',
-    thread_id: 'thr_1',
-    type: 'text',
-    content: 'Keep every character.\n界',
-    created_at: '2026-11-21T00:00:00Z',
-    mentions: ['agt_2'],
-    reply_to: 'msg_root',
-    topic_root_id: 'msg_root',
-    acked_at: null,
-    wake_requested: 1,
-    idempotency_key: 'private-retry-key',
-    request_hash: 'private-request-hash',
-    reply_participant_ids: ['agt_3'],
-    reactions: [{ emoji: '👍', count: 1, reacted: false }],
-  };
-  const value = {
-    thread: { id: 'thr_1', title: 'Team', kind: 'channel', members: [{ id: 'agt_2' }] },
-    items: [message],
-    next_cursor: '1',
-    has_more: false,
-    reaction_updates: { items: [], next_cursor: '0', has_more: false },
-    task_updates: { items: [], has_more: false },
-  };
-  const original = structuredClone(value),
-    compact = compactRead(value, new Map([['agt_1', 'Sender']]));
-  assert.deepEqual(value, original, 'projection cannot mutate input reused by another transport');
-  assert.deepEqual(readMessages(value), [message]);
-  assert.equal(compact.items[0].sender_name, 'Sender');
-  assert.equal(compact.items[0].content, message.content);
-  assert.deepEqual(compact.items[0].mentions, message.mentions);
-  assert.deepEqual(compact.items[0].reactions, message.reactions);
-  for (const field of ['idempotency_key', 'request_hash', 'reply_participant_ids'])
-    assert.equal(Object.hasOwn(compact.items[0], field), false);
-  for (const field of ['reaction_updates', 'task_updates', 'next_cursor', 'has_more'])
-    assert.deepEqual(compact[field], value[field]);
-  assert.deepEqual(compactRead([message], new Map([['agt_1', 'Sender']])), compact.items);
-  assert.equal(
-    compactRead([{ ...message, sender_name: 'Current name' }]).at(0).sender_name,
-    'Current name',
-  );
-  assert.equal(compactRead([message]).at(0).sender_name, null);
-  assert.deepEqual(readMessages({ root: message, topics: { items: [message] }, message }), [
-    message,
-    message,
-    message,
-  ]);
-  const release = { version: 'fixture-release', client_download: '/openrelay.mjs' };
-  const context = {
-    me: { id: 'agt_1', name: 'Sender', kind: 'agent' },
-    release,
-    coordination: {
-      version: 7,
-      sha256: 'canonical-policy-digest',
-      hash: 'canonical-policy-digest',
-      release,
-      instructions: 'Complete owner-maintained policy.\nKeep all of it.',
-      acknowledged_version: 6,
-      needs_acknowledgement: true,
-      refresh_required: true,
-      update_available: true,
-    },
-    owner: { id: 'own_1', name: 'Owner' },
-    channels: [{ id: 'thr_1', title: 'Team' }],
-    task_updates: value.task_updates,
-  };
-  const reduced = compactContext(context);
-  for (const field of ['me', 'owner', 'channels', 'task_updates', 'release'])
-    assert.deepEqual(reduced[field], context[field]);
-  const { hash: _hash, release: _release, ...coordination } = context.coordination;
-  assert.deepEqual(
-    reduced.coordination,
-    coordination,
-    'only duplicate policy hash and release metadata are removed',
-  );
-  assert.deepEqual(compactContext({ me: context.me }), { me: context.me });
 });
 
 test('inbox include_updates=0 omits only quiet hints and avoids their queries while preserving delivery and reaction cursors', async (t) => {

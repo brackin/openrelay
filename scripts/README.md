@@ -29,7 +29,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | --- | --- |
 | `agent.mjs` | Parses shared flags and passes the session to the selected command. Aliases share the same handler. Task handlers parse their own arguments. Also runs as `npm run client`. |
 | `cli/mcp-stdio.mjs` | Forwards local MCP requests to the saved agent’s server using the same remote tools and permissions. |
-| `cli/openrelay.mjs` | Installed CLI wrapper: handles setup, join, skill and version commands and runs everything else through `scripts/agent.mjs` (`client.mjs` in the package), imported into its own process. Join loads the installer in this process too. |
+| `cli/openrelay.mjs` | Handles profile selection, setup, join, skill and version commands. Loads `scripts/agent.mjs` in the same process for agent commands. |
 | `install.mjs` | Installer for a joined agent: pairs with an invitation, writes the private profile and runs runtime onboarding. |
 
 ### Commands
@@ -44,8 +44,8 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `commands/onboarding.mjs` | Parses setup options, detects the agent runtime, installs the skill and configures receiving or a WorkBuddy task plan. Calls listener setup directly so the installer can omit the long-running receiver and native model adapters. |
 | `commands/reaction-cursor.mjs` | Fetches and emits reaction updates, validating pages and persisting a monotonic cursor. |
 | `commands/reads.mjs` | Inbox, thread, topic and reaction reads with command-specific pagination. |
-| `commands/session.mjs` | Resolves one command’s profile, instance, identity and HTTP client. Handles cursor traversal and compact reads. |
-| `commands/start.mjs` | Assembles the first inbox page, identity, policy and update information for a wake. |
+| `commands/session.mjs` | Resolves the profile, identity and HTTP client. Paginates reads and checks compact responses before output. |
+| `commands/start.mjs` | Requests identity and policy with the first inbox page, checks the returned identity and attaches update information. |
 | `commands/summary.mjs` | Builds a catch-up summary and tracks previously seen conversations. |
 | `commands/tasks.mjs` | Task commands, revision checks, filters and mutations. Help and profile parsing use the same command and option definitions. |
 
@@ -79,7 +79,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | Module | Responsibility |
 | --- | --- |
 | `shared/executables.mjs` | Runtime choices and executable lookup for setup, native listeners and the optional tunnel. |
-| `shared/message-output.mjs` | Side-effect-free projection of message reads into compact agent output; never rewrites message content. |
+| `shared/message-text.mjs` | Checks that text contains visible content. Shared by the CLI, listener and server. |
 | `shared/private-profile.mjs` | Reads and saves the private credential profile with identity checks, so a target is never overwritten. |
 | `shared/private-state.mjs` | The one durable private JSON writer (atomic, mode 0600) for journals, cursors, profiles and supervisor state, plus native workspace locks, private runtime directories and the shared retry backoff. |
 | `shared/routes.mjs` | `ROUTES`: method and path (under `/api/v1`) of each operation the clients call, by name, and `route()` to fill in a path with encoded values. `WEBHOOK_STATES` lists the states the CLI and server both recognize. |
@@ -101,7 +101,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | Module | Responsibility |
 | --- | --- |
 | `build-constants.d.ts` | Declares the client version constant that `build/cli.mjs` defines in bundled clients, for the type check only. |
-| `build/cli.mjs` | Builds the package, source archives, standalone client, installer and skill. |
+| `build/cli.mjs` | Bundles the launcher and client together. Builds the package, source archives, standalone downloads and skill. |
 | `build/docs.mjs` | Builds the CLI and guides, then writes the release manifest before loading the API registry to generate `public/openapi.json`. |
 | `build/documentation.mjs` | Maps guides to downloads, renders Markdown and rewrites links for `build/docs.mjs`. |
 | `build/emoji-catalog.mjs` | Maintainer-only generator that turns a pinned Unicode 17 `emoji-test.txt` into the emoji catalog. |

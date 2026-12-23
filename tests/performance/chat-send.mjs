@@ -61,8 +61,7 @@ for (const rows of [20, 120])
   test('Send from the end of ' + rows + ' loaded Team rows', { timeout: 60000 }, async (t) => {
     const f = await nativeBrowserFixture(t);
     assert.match(f.base, /^http:\/\/127\.0\.0\.1:/);
-    for (let i = 1; i <= rows; i++)
-      await f.send(f.owner.access_key, 'Preparation item ' + i, { thread_id: f.team.id });
+    for (let i = 1; i <= rows; i++) await f.send(f.owner, 'Preparation item ' + i);
     const { page } = f;
     await page.addInitScript(instrument);
     await f.start();

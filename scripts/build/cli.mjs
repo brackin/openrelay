@@ -1,10 +1,10 @@
 // @ts-check
-// Builds the CLI package: esbuild bundles openrelay, client and install to dist/cli.
+// Builds the CLI package: bundle the client and installer to dist/cli.
 // Pack OpenRelay and compatibility downloads from the same client and skill.
 import { createHash } from 'node:crypto';
 import { globSync } from 'node:fs';
 import { build } from 'esbuild';
-import { mkdir, readFile, writeFile, copyFile, chmod, rm, cp, rename } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, copyFile, rm, cp, rename } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { currentPackage, legacy, previous } from '../update/release-compat.mjs';
@@ -13,8 +13,7 @@ await rm(directory, { recursive: true, force: true });
 await mkdir(directory, { recursive: true });
 
 const entries = [
-  ['cli/openrelay.mjs', 'openrelay'],
-  ['scripts/agent.mjs', 'client'],
+  ['cli/openrelay.mjs', 'client'],
   ['scripts/install.mjs', 'install'],
 ];
 const root = JSON.parse(await readFile('package.json', 'utf8'));
@@ -46,7 +45,12 @@ for (const [source, name] of entries) {
 await copyFile('skills/openrelay/SKILL.md', directory + '/SKILL.md');
 await copyFile('LICENSE', directory + '/LICENSE');
 await copyFile('NOTICE', directory + '/NOTICE');
-await chmod(directory + '/openrelay.mjs', 0o755);
+// One module graph for the launcher and client. A direct download has no package or skill.
+await writeFile(
+  directory + '/openrelay.mjs',
+  "#!/usr/bin/env node\nimport './client.mjs?launcher';\n",
+  { mode: 0o755 },
+);
 await cp('skills/openrelay/references', directory + '/references', { recursive: true });
 
 // npm names its output after the manifest. Always publish under a stable download name.

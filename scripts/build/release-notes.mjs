@@ -14,6 +14,7 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'Upgrade the server before using start or compact message reads so the CLI can use the context and sender names returned with each page.',
       'Git and source archive CLI installs now need only Node.js and the client files.',
       'The obsolete *-runtime.mjs error downloads are gone. Use openrelay listen for receiving.',
       'Setup keeps saved listener commands intact. Use openrelay listen install --runtime with your workspace and saved interval to switch an older runner to native sessions.',

@@ -1,5 +1,5 @@
 // Authentication, tokens and sessions, role and origin checks, input and pagination validation.
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { isPrincipal, type Env, type Principal } from './types';
 import { both, literal, one, run, shape, text, record } from './db';
 
@@ -38,8 +38,7 @@ export function sameRequest(earlier: { request_hash: string }, digest: string, m
 }
 export const id = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll('-', '')}`;
 export function secret(prefix: string) {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return `${prefix}_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+  return prefix + '_' + randomBytes(32).toString('hex');
 }
 export const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 export const equalsSecret = (a: string, b: string) => hash(a) === hash(b);

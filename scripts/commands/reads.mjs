@@ -1,9 +1,9 @@
 // @ts-check
-// Page options belong to the read that consumes them. Keep compact projection after validation.
+// Page options belong to the read that consumes them.
 import { route } from '../shared/routes.mjs';
 import { emitReactionUpdates } from './reaction-cursor.mjs';
 import { requireArgs, bigCursor, readOptions, recordId, between, safeCount } from './input.mjs';
-import { pages, compactRead } from './session.mjs';
+import { pages } from './session.mjs';
 /** @typedef {import('./session.mjs').Session} Session */
 /** @typedef {import('../shared/routes.mjs').Target} Target */
 /** @param {string} command @param {string[]} flags */
@@ -126,7 +126,7 @@ function listing(session, target, flags) {
  * their cursor parameters start with reaction_).
  * @param {Session} session
  * @param {URLSearchParams} parameters
- * @param {{ inbox?: boolean, project?: (value: any) => Promise<unknown>, compact?: boolean, identity?: () => Promise<any> }} [options]
+ * @param {{ inbox?: boolean, compact?: boolean }} [options]
  */
 function reactionUpdates({ request, base, config, signedIn }, parameters, options = {}) {
   const target = options.inbox ? route('check_inbox') : route('get_reaction_updates');
@@ -146,7 +146,7 @@ function reactionUpdates({ request, base, config, signedIn }, parameters, option
   });
 }
 /** @param {Session} session @param {Target} target @param {string[]} flags */
-async function topicPage(session, target, flags) {
+function topicPage(session, target, flags) {
   const { command, request, compactQuery } = session;
   const newest = command !== 'topic';
   const options = readOptions(command, flags, {
@@ -168,26 +168,21 @@ async function topicPage(session, target, flags) {
   });
   if (options.has('--after') && !options.has('--page'))
     throw new Error('Use --page --after CURSOR to continue a bounded page.');
-  const page = await request(target, {
+  return request(target, {
     query: `?after=${options.get('--after') ?? '0'}&limit=${options.get('--limit') ?? 20}&order=${options.get('--order') ?? (newest ? 'desc' : 'asc')}${compactQuery}`,
   });
-  return session.compact ? compactRead(session, page) : page;
 }
 
 /** @param {Session} session */
-async function inbox(session) {
+function inbox(session) {
   const { args, command } = session;
   const { flags, query } = inboxOptions(args);
-  if (!flags.length) {
-    const items = await pages(session, route('check_inbox'), query + session.compactQuery);
-    return session.compact ? compactRead(session, items) : items;
-  }
+  if (!flags.length) return pages(session, route('check_inbox'), query + session.compactQuery);
   return reactionUpdates(
     session,
     new URLSearchParams(singlePageQuery(command, flags).slice(1) + query + session.compactQuery),
     {
       inbox: true,
-      project: session.compact ? (page) => compactRead(session, page) : undefined,
       compact: session.compact,
     },
   );
@@ -212,23 +207,21 @@ export const readCommands = {
     requireArgs(args, 1);
     return topicPage(session, route('read_topic', args[0]), args.slice(1));
   },
-  async 'topic-catch-up'(session) {
+  'topic-catch-up'(session) {
     const { command, args, request, compactQuery } = session;
     if (!recordId(args[0])) throw new Error('Provide a valid topic root message ID.');
-    const page = await request(route('catch_up_topic', args[0]), {
+    return request(route('catch_up_topic', args[0]), {
       query: '?' + boundedTopicQuery(command, args.slice(1)) + compactQuery,
     });
-    return session.compact ? compactRead(session, page) : page;
   },
   principals: ({ request }) => request(route('list_principals')),
   chats: (session) => listing(session, route('list_threads'), session.args),
   'reaction-updates': reactionFeed,
   get_reaction_updates: reactionFeed,
   inbox,
-  async thread(session) {
+  thread(session) {
     const { args } = session;
     requireArgs(args, 1);
-    const page = await listing(session, route('read_thread', args[0]), args.slice(1));
-    return session.compact ? compactRead(session, page) : page;
+    return listing(session, route('read_thread', args[0]), args.slice(1));
   },
 };

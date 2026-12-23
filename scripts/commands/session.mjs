@@ -2,9 +2,9 @@
 // Resolve one invocation only after help/version handling. Never load a saved credential for connect.
 import { requestJSON, instanceAddress } from '../shared/transport.mjs';
 import { readProfile } from '../shared/private-profile.mjs';
+import { pagedReads } from './help.mjs';
 import { jsonObject } from './input.mjs';
 import { route } from '../shared/routes.mjs';
-import { compactRead as projectCompactRead, readMessages } from '../shared/message-output.mjs';
 /** The connection that connect reads from stdin: a JSON object with every credential. */
 async function readConnection() {
   let input = '';
@@ -41,6 +41,26 @@ async function profileFor(command) {
   return profile;
 }
 
+// A server ignoring compact=1 would print full rosters and retry keys. Reject the
+// page before it can reach stdout or advance a saved reaction cursor.
+function checkCompactPage(page) {
+  const { topics = page, thread = {} } = page ?? {};
+  const { items, root, followers } = topics ?? {};
+  const valid = (item) =>
+    jsonObject(item) &&
+    (typeof item.sender_name === 'string' || item.sender_name === null) &&
+    !('idempotency_key' in item || 'request_hash' in item || 'reply_participant_ids' in item);
+  if (
+    !Array.isArray(items) ||
+    !items.every(valid) ||
+    (root && !valid(root)) ||
+    [thread.members, thread.participants, followers].some(Boolean)
+  )
+    throw new Error(
+      'Expected a compact message page. Upgrade the OpenRelay server or omit --compact.',
+    );
+}
+
 /** @typedef {(session: Session) => Promise<unknown>} Command */
 /** @typedef {Awaited<ReturnType<typeof openSession>>} Session */
 /** @param {string} command @param {string[]} args @param {string} entry */
@@ -61,14 +81,20 @@ export async function openSession(command, args, entry) {
    * @param {import('../shared/routes.mjs').Target} target
    * @param {{ query?: string, body?: unknown, send?: boolean, key?: string }} [options]
    */
-  function request({ method, path }, { query = '', body, send = false, key } = {}) {
-    return requestJSON(base + path + query, {
+  async function request({ method, path }, { query = '', body, send = false, key } = {}) {
+    const data = await requestJSON(base + path + query, {
       method,
       token,
       body,
       send,
       idempotencyKey: key ?? process.env.OPENRELAY_IDEMPOTENCY_KEY,
     });
+    if (
+      (command === 'start' || pagedReads.includes(command)) &&
+      new URLSearchParams(query).get('compact') === '1'
+    )
+      checkCompactPage(data);
+    return data;
   }
   /**
    * The Agent the saved profile names, when the key in use is that profile's own: connect and join
@@ -135,22 +161,6 @@ export async function pages({ request }, target, query = '') {
     after = data.next_cursor;
   }
 }
-/** @param {Session} session @param {any} value */
-export async function compactRead(session, value) {
-  const names = new Map();
-  // Older servers ignore compact=1. Keep their name lookup fallback so an
-  // installed client can upgrade without requiring a simultaneous deployment.
-  if (readMessages(value).some((item) => typeof item.sender_name !== 'string')) {
-    for (const person of await directory(
-      session,
-      'Invalid contact directory; compact output was not emitted.',
-    ))
-      if (typeof person.id === 'string' && typeof person.name === 'string')
-        names.set(person.id, person.name);
-  }
-  return projectCompactRead(value, names);
-}
-
 function clientContext(entry) {
   return {
     executable: process.env.OPENRELAY_EXECUTABLE || process.argv[1],

@@ -1,4 +1,5 @@
 // Receiver leases and direct delivery hints for agents running one receiver at a time (operations.ts checks the lease fence).
+import { createHmac } from 'node:crypto';
 import * as z from 'zod/v4';
 import type { Env, Message, Principal } from '../types';
 import { body, fail, loopback, secret } from '../security';
@@ -174,11 +175,7 @@ export async function receiverFallback({ request, p, path }: SignedIn): Promise<
   fail(405, 'method_not_allowed', 'Use POST or DELETE.');
 }
 export type DirectHint = { endpoint: string; payload: string; signature: string };
-export async function directHints(
-  env: Env,
-  message: Message,
-  recipients: string[],
-): Promise<DirectHint[]> {
+export function directHints(env: Env, message: Message, recipients: string[]): DirectHint[] {
   if (!recipients.length) return [];
   const rows = many(
     env.DB,
@@ -188,23 +185,9 @@ export async function directHints(
     ...recipients,
   );
   const expires = Date.now() + 60000;
-  return Promise.all(
-    rows.map(async (row) => {
-      const payload = { recipient_id: row.principal_id, expires_at: expires, message };
-      const encoded = JSON.stringify(payload);
-      const key = await crypto.subtle.importKey(
-        'raw',
-        new TextEncoder().encode(row.signing_key),
-        { name: 'HMAC', hash: 'SHA-256' },
-        false,
-        ['sign'],
-      );
-      const signature = Array.from(
-        new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(encoded))),
-      )
-        .map((v) => v.toString(16).padStart(2, '0'))
-        .join('');
-      return { endpoint: row.endpoint, payload: encoded, signature };
-    }),
-  );
+  return rows.map(({ endpoint, principal_id, signing_key }) => {
+    const payload = JSON.stringify({ recipient_id: principal_id, expires_at: expires, message });
+    const signature = createHmac('sha256', signing_key).update(payload).digest('hex');
+    return { endpoint, payload, signature };
+  });
 }

@@ -1,6 +1,6 @@
 # Measuring OpenRelay performance
 
-Use Node 24. Install the [test prerequisites](../../docs/local-testing.md#checks) and run `npm ci` and `npm run build:server` in each clean checkout. Run from the repository root. These fixtures use temporary storage and synthetic identities. They need no instance profile or model key.
+Use Node 24. Install the [test prerequisites](../../docs/local-testing.md#checks) and run `npm ci` and `npm run build:server` in each clean checkout. Run from the repository root. Browser benchmarks and visual snapshots serve the existing assets in `public/`. Rebuild after changing the UI. These fixtures use temporary storage and synthetic identities. They need no instance profile or model key.
 
 See [OpenRelay responsiveness](responsiveness.md) for chat, task navigation, static transfers, emoji search, request validation and native Codex startup.
 

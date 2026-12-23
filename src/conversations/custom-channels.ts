@@ -1,7 +1,7 @@
 // Owner-created channels are named groups. Their messages, members and tasks
 // use the same thread IDs as ordinary conversations on every client.
 import * as z from 'zod/v4';
-import { hasVisibleText } from '../../scripts/shared/message-output.mjs';
+import { hasVisibleText } from '../../scripts/shared/message-text.mjs';
 import { activePrincipals, memberOf, threadAccess, threadMembers } from './conversation-access';
 import { exists, many, maybe, one, run, shape, text as column, tx, type Db } from '../db';
 import {

@@ -1,12 +1,11 @@
 // @ts-check
-// A wake reads one inbox page. Older servers need separate identity and policy reads.
+// A wake gets policy, identity and messages from one inbox snapshot.
 // Print inbox first and only advance the reaction cursor after the write succeeds.
 import { route } from '../shared/routes.mjs';
 import { clientReleaseMetadata } from '../update/version.mjs';
 import { scheduleUpdate } from '../update/auto-update.mjs';
 import { confirmedPrincipal, emitReactionUpdates } from './reaction-cursor.mjs';
 import { readOptions, between } from './input.mjs';
-import { compactRead } from './session.mjs';
 /** @typedef {import('./session.mjs').Session} Session */
 /**
  * Include client metadata and omit the full policy only when the caller already has it.
@@ -71,41 +70,26 @@ function startOptions(values) {
     knownVersion: options.get('--known-version'),
   };
 }
-/** @type {(promise: Promise<any>) => Promise<{ value?: any, error?: unknown }>} */
-const settle = (promise) =>
-  promise.then(
-    (value) => ({ value }),
-    (error) => ({ error }),
-  );
-/** @type {(result: { value?: any, error?: unknown }) => any} */
-const valueOf = (result) => {
-  if ('error' in result) throw result.error;
-  return result.value;
-};
-
-/** @param {Session} session */
-function readContext({ request }, knownVersion) {
-  return Promise.all([
-    settle(request(route('read_me'))),
-    // A held version gets the check, or only the sections changed since it.
-    settle(
-      request(route('read_coordination'), {
-        query: knownVersion === undefined ? '' : '?since=' + knownVersion,
-      }),
-    ),
-  ]);
-}
-async function startResult(session, { me, policy, page, knownVersion }, noticeFor) {
+async function startResult(
+  session,
+  { context, ...inbox },
+  { principalId, knownVersion, noticeFor },
+) {
+  if (!context?.coordination || !Number.isSafeInteger(context.coordination.version))
+    throw new Error(
+      'The inbox did not include wake context. Upgrade the OpenRelay server before using start.',
+    );
+  confirmedPrincipal(context, principalId);
   const result = {
-    inbox: await compactRead(session, page),
-    me: { principal: compactPrincipal(me.principal) },
-    coordination: await withClient(session, policy, knownVersion),
+    inbox,
+    me: { principal: compactPrincipal(context.principal) },
+    coordination: await withClient(session, context.coordination, knownVersion),
   };
   const notice = await noticeFor();
   if (
     notice?.allowed &&
-    me.principal.kind === 'agent' &&
-    scheduleAgentUpdate(session, me.principal.id, notice.latest_version)
+    context.principal.kind === 'agent' &&
+    scheduleAgentUpdate(session, context.principal.id, notice.latest_version)
   ) {
     delete result.coordination.client.update_guidance;
     return {
@@ -117,44 +101,23 @@ async function startResult(session, { me, policy, page, knownVersion }, noticeFo
 }
 /** @param {Session} session */
 export async function start(session, noticeFor) {
-  const { request, profileIdentity, signedIn, base, config, args } = session;
+  const { request, signedIn, base, config, args } = session;
   const { query, knownVersion } = startOptions(args);
-  const reads = profileIdentity() ? null : readContext(session, knownVersion);
-  const parameters = new URLSearchParams(query);
-  /** @type {any} */
-  let me;
-  /** @type {any} */
-  let policy;
   return emitReactionUpdates({
     instance: base,
     expectedPrincipalId: config.principal_id,
-    // A profile's own key names its Agent; any other key's Agent is confirmed before the inbox read.
-    identity: reads ? async () => valueOf((await reads)[0]) : signedIn,
+    // An override key must identify itself before we open its cursor or read mail.
+    identity: signedIn,
     inbox: true,
     compact: true,
-    load: async (after) => {
+    load: (after) => {
+      const parameters = new URLSearchParams(query);
       if (after !== undefined) parameters.set('reaction_after', after);
-      if (!reads) {
-        parameters.set('include_context', '1');
-        if (knownVersion !== undefined) parameters.set('since', String(knownVersion));
-      }
-      const page = await settle(request(route('check_inbox'), { query: '?' + parameters }));
-      // Older instances ignore include_context. Recover only the missing reads, never the page.
-      const context = reads ? undefined : page.value?.context;
-      if (context === undefined) {
-        const [identity, coordination] = await (reads ?? readContext(session, knownVersion));
-        me = valueOf(identity);
-        confirmedPrincipal(me, config.principal_id);
-        policy = valueOf(coordination);
-      } else {
-        confirmedPrincipal(context, config.principal_id);
-        me = context;
-        policy = context.coordination;
-      }
-      const { context: _context, ...inbox } = valueOf(page);
-      return inbox;
+      parameters.set('include_context', '1');
+      if (knownVersion !== undefined) parameters.set('since', String(knownVersion));
+      return request(route('check_inbox'), { query: '?' + parameters });
     },
-
-    project: (page) => startResult(session, { me, policy, page, knownVersion }, noticeFor),
+    project: (page, principalId) =>
+      startResult(session, page, { principalId, knownVersion, noticeFor }),
   });
 }
