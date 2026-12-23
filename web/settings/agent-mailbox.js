@@ -180,18 +180,22 @@ export class AgentMailbox {
     return this.status === 'pending' ? emptyStates.pending : emptyStates.other;
   }
 
-  render(loading = !!this.request) {
-    const { agent, items, list } = this;
-    const identity = $('.mailbox-identity');
-    $('.mailbox-identity h2').textContent = agent.name;
-    identity.querySelector('.avatar')?.remove();
-    identity.prepend(this.options.avatar(agent));
+  renderTabs() {
     for (const tab of this.tabs) {
       const key = tab.dataset.mailboxStatus ?? '';
       tab.setAttribute('aria-pressed', String(this.status === key));
       const count = key === 'all' ? this.totals.total : this.totals[key];
       $('.mailbox-tab-count', tab).textContent = String(count ?? '—');
     }
+  }
+
+  render(loading = !!this.request) {
+    const { agent, items, list } = this;
+    const identity = $('.mailbox-identity');
+    $('.mailbox-identity h2').textContent = agent.name;
+    identity.querySelector('.avatar')?.remove();
+    identity.prepend(this.options.avatar(agent));
+    this.renderTabs();
     keepFocus(list, 'data-mailbox-message', () =>
       list.replaceChildren(...items.map((item) => this.messageButton(item))),
     );

@@ -122,6 +122,22 @@ function selectedConnection(report, { config, token, url }) {
   }
   return true;
 }
+/** @param {Diagnosis} report @param {any} principal @param {string | undefined} selectedId */
+function checkIdentity(report, principal, selectedId) {
+  if (
+    principal?.kind !== 'agent' ||
+    typeof principal.id !== 'string' ||
+    (selectedId && principal.id !== selectedId)
+  ) {
+    report.check('identity', 'fail', 'The instance did not confirm the selected Agent identity.');
+    report.advise('Check the instance URL and access, then reconnect if access was revoked.');
+    return false;
+  }
+  report.result.connected = true;
+  report.result.agent = { id: principal.id, name: principal.name };
+  report.check('identity', 'pass', 'The instance confirmed this Agent identity.');
+  return true;
+}
 /**
  * What comparing the active CLI with the server says.
  * @param {number | null} difference
@@ -413,7 +429,7 @@ export async function doctor({
   url,
   request,
   listenerStatus,
-  client = {},
+  client,
   now = Date.now(),
 }) {
   const metadata = await clientMetadata(client);
@@ -422,18 +438,7 @@ export async function doctor({
   if (!selectedConnection(report, { config, token, url })) return result;
   const reads = sendReads(request);
   const principal = (await reads.me)?.principal;
-  if (
-    principal?.kind !== 'agent' ||
-    typeof principal.id !== 'string' ||
-    (config.principal_id && principal.id !== config.principal_id)
-  ) {
-    report.check('identity', 'fail', 'The instance did not confirm the selected Agent identity.');
-    report.advise('Check the instance URL and access, then reconnect if access was revoked.');
-    return result;
-  }
-  result.connected = true;
-  result.agent = { id: principal.id, name: principal.name };
-  report.check('identity', 'pass', 'The instance confirmed this Agent identity.');
+  if (!checkIdentity(report, principal, config.principal_id)) return result;
   await checkVersions(report, reads.status, metadata.version);
   report.check(
     'mcp_host',

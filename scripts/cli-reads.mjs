@@ -77,7 +77,7 @@ function inboxOptions(values) {
     if (name === '--no-updates') {
       if (noUpdates) throw new Error('Use --no-updates once.');
       noUpdates = true;
-    } else if (name === '--reaction-after' || name === '--reaction-limit')
+    } else if (['--reaction-after', '--reaction-limit'].includes(name))
       reactions.push(name.replace('--reaction-', '--'), mailbox.flags[++index]);
     else flags.push(name);
   }
