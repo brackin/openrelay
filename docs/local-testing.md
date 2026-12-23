@@ -4,7 +4,7 @@ Use a disposable local instance for development. Never point routine tests at a 
 
 ## Native server
 
-Use Node.js 24 and npm. From the source directory containing `package-lock.json`, run these commands in order.
+Use Node.js 24 and npm. Include development dependencies when building from source. The build bundles the server libraries into `dist/server/worker.mjs`. From the directory containing `package-lock.json`, run these commands in order.
 
 ```sh
 npm ci
@@ -32,7 +32,7 @@ Legacy `AGENTGRAM_*` variables are read as their `OPENRELAY_*` equivalents. For 
 
 Running OpenRelay and verifying a release have different prerequisites.
 
-- **Core tests and packaging** need a Git checkout with a commit, Git on your path, Python 3 and `tar`. The Git install test installs the current `HEAD` from a local file URL. A downloaded ZIP has no commit history.
+- **Core tests and packaging** need a Git checkout with a commit, Git on your path, Python 3 and `tar`. The Git install test installs the current `HEAD` from a local file URL with an empty npm cache and registry access disabled. A downloaded ZIP has no commit history.
 - **Browser tests** need permission to bind local ports. After `npm ci`, install the pinned browser with `npx playwright install chromium`. On Linux, CI uses `npx playwright install --with-deps chromium`.
 - **Full verification** needs both sets of tools. It builds the project and starts disposable test servers. No cloud credentials or model accounts are required.
 
@@ -152,7 +152,7 @@ Migration tests seed the previous schema through its SQL, apply the new migratio
 
 For a new browser component, keep transport independent of page state and give asynchronous work an identity and view lifetime. Reuse the receipt, unread, reaction and media helpers instead of reinterpreting message state. Test navigation while a request is pending, and live arrivals while someone is composing.
 
-For a new CLI helper, add it to `files` in `package.json`. The source installer uses this list too. Check both installed and standalone entry points.
+Put CLI helpers in `scripts/commands/`, `scripts/shared/`, `scripts/listener/` or `scripts/update/`. The package and profile installer use the same `files` patterns. Keep CLI imports limited to Node built-ins and shipped modules. Test the Git install, source archive and standalone download.
 
 For a new published guide, register it in `scripts/build/documentation.mjs`. For a new skill reference, add it to the downloads in `scripts/build/documentation.mjs` and to the static allowlist in `server/app.mjs`, then check the source installer and the standalone package; a working repository link does not prove it ships.
 

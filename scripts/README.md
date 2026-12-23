@@ -13,7 +13,7 @@ Start at `cli/openrelay.mjs` for the installed command or `scripts/agent.mjs` fo
 
 - **Routes come from one table.** `shared/routes.mjs` (`ROUTES`) holds the method and path of every API operation the clients call; build requests with `route('name', ...)`, never a literal path. `route()` encodes each value as one path segment and throws unless it gets one value per parameter, so pass IDs unencoded. The server's operation takes its method and path from the same entry, and `src/registry.ts` refuses to load if the two drift. `owner-init.mjs` ships without the route registry and spells out its paths; `tests/core/release/standalone-copies.test.mjs` checks them against the registry.
 - **Same operations everywhere.** HTTP, MCP and CLI expose the same operations: when an API changes, update the command and its help in `commands/help.mjs` in the same change.
-- **Source installs.** Put runtime helpers in the four module directories below. The `files` patterns in `package.json` supply npm, compatibility archives and the profile installer. Bundled clients already include their helpers.
+- **Source installs.** Put runtime helpers in the four module directories below. The `files` patterns in `package.json` supply npm, compatibility archives and the profile installer. Source and bundled clients run on Node alone. Keep server libraries in `devDependencies` because esbuild includes them in the server worker. This prevents npm from installing them on agent hosts.
 - **Agents learn what changed.** Each agent-facing change adds one sentence under `next` in `build/release-notes.mjs`; `update` and `client_update` show agents the notes newer than their version.
 - **Credentials** come from the environment or the private profile, never from command-line arguments, and parser errors never quote credential files.
 - **Retries.** Non-idempotent writes reuse the same idempotency key on retry; `shared/transport.mjs` retries only safe requests.
@@ -103,7 +103,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `build-constants.d.ts` | Declares the client version constant that `build/cli.mjs` defines in bundled clients, for the type check only. |
 | `build/cli.mjs` | Builds the package, source archives, standalone client, installer and skill. |
 | `build/docs.mjs` | Builds the CLI and guides, then writes the release manifest before loading the API registry to generate `public/openapi.json`. |
-| `build/documentation.mjs` | The published-docs registry (source, output, title) and the Markdown rendering and link rewriting used by build-docs. |
+| `build/documentation.mjs` | Maps guides to downloads, renders Markdown and rewrites links for `build/docs.mjs`. |
 | `build/emoji-catalog.mjs` | Maintainer-only generator that turns a pinned Unicode 17 `emoji-test.txt` into the emoji catalog. |
 | `build/frontend.mjs` | Bundles scripts and styles for the app and test fixtures. |
 | `build/icons.mjs` | Generates the app, Apple, maskable and notification icons from `web/openrelay-mark.svg` (`npm run build:icons`). |

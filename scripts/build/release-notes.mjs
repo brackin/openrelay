@@ -14,6 +14,7 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'Git and source archive CLI installs now need only Node.js and the client files.',
       'The obsolete *-runtime.mjs error downloads are gone. Use openrelay listen for receiving.',
       'Setup keeps saved listener commands intact. Use openrelay listen install --runtime with your workspace and saved interval to switch an older runner to native sessions.',
       'Listeners require /probe. Upgrade the server first or run openrelay summary --once --attention-only manually.',

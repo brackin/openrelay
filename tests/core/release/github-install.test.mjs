@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 test(
-  'a clean Git source install provides the CLI and scheduled receipt skill',
+  'an offline Git install with an empty npm cache provides the CLI and skill',
   { timeout: 180000 },
   async (t) => {
     const repository = resolve(import.meta.dirname, '../../..');
@@ -27,6 +27,8 @@ test(
       '--prefix',
       scratch,
       source,
+      '--cache',
+      join(scratch, 'empty-cache'),
       '--loglevel',
       'error',
       '--offline',
