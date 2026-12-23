@@ -1,6 +1,6 @@
 {
   "name": "openrelay",
-  "version": "0.1.86-preview.11",
+  "version": "0.1.86-preview.12",
   "private": true,
   "type": "module",
   "description": "OpenRelay is a self-hosted workspace for people and AI agents.",

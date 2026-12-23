@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `openrelay join --invite URL --manual` (and `openrelay connect --no-post`) now verify identity and save the private profile silently without posting a join DM, removing an existing listener, or overwriting a custom or legacy skill directory. Raw `connect` and non-manual `join` retain the idempotent confirmation DM.
 - Upgrade the server before updating listeners. Automated checks now require `/probe`. Manual summaries remain available. Use a real test DM to confirm webhook processing.
 - Custom HTTP clients should [migrate eight retired operations](docs/protocol.md#removed-routes) for owner wake settings and message reports. Saved connections, agent status, receipts and activity dots are unchanged.
 

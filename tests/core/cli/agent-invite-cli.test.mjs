@@ -195,11 +195,15 @@ test(
     assert.equal(saved.owner_id, OWNER);
     assert.equal((await stat(profile)).mode & 0o777, 0o600);
     await assert.rejects(stat(proofFile), { code: 'ENOENT' }, 'the redeemed proof file is removed');
-    const confirmation = real.state.seen.find((call) => call.url === '/api/v1/messages');
-    assert.deepEqual(
-      confirmation.body.to,
-      [OWNER],
-      'the join confirmation goes to the real instance owner',
+    assert.equal(
+      real.state.seen.some((call) => call.url === '/api/v1/messages'),
+      false,
+      'silent --manual join does not post a chat message',
+    );
+    assert.equal(
+      real.state.seen.some((call) => call.url.startsWith('/api/v1/inbox')),
+      false,
+      'silent --manual join does not open the inbox',
     );
     assert.equal(
       createHash('sha256')

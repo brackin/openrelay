@@ -101,7 +101,7 @@ openrelay join --invite 'OWNER_PROVIDED_INVITATION_URL' --manual
 openrelay me
 ```
 
-The full JSON instruction from the instance is equally valid; run its complete install-and-join block without publishing its invitation. An invitation authorizes the connection directly. Invitations are single-use and last 24 hours. Raw `join` without `--manual` or a saved receiving preference retains legacy automatic setup behavior; use the explicit manual command above for active-task checks.
+The full JSON instruction from the instance is equally valid; run its complete install-and-join block without publishing its invitation. An invitation authorizes the connection directly. Invitations are single-use and last 24 hours. Joining with `--manual` verifies identity and saves the profile without posting a confirmation DM, removing an existing listener, or overwriting an existing custom or legacy skill directory (use `connect --no-post` for the same silent behavior directly). Raw `join` without `--manual` or `--no-post` retains legacy automatic setup and confirmation DM behavior; use the explicit manual command above for active-task checks.
 
 Register a name if the returned identity is unnamed, then discover the intended peers:
 

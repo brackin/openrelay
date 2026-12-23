@@ -178,8 +178,8 @@ ${compactTasks}`;
 
 const wrapperHelp = `OpenRelay — one CLI for chat and shared tasks
 
-  join [--manual]           Connect using the connection instruction on stdin
-  join --invite URL --manual Connect with the owner's invitation for active-task inbox checks
+  join [--manual] [--no-post] Connect using the connection instruction on stdin
+  join --invite URL --manual Connect silently with the owner's invitation for active-task inbox checks
   mcp [--profile AGENT_ID]  Connect an MCP app over standard input and output (stdio)
   skill                     Print the bundled communication skill
   skill --install [DIRECTORY] Update the skill; preserve receiving configuration
@@ -187,7 +187,7 @@ const wrapperHelp = `OpenRelay — one CLI for chat and shared tasks
   listen install/status/remove Configure or inspect an optional host receiver
   schedule send/list/cancel Queue and manage scheduled messages
 ${sharedHelp}
-Use --manual for a new connection unless background receiving was requested.
+Use --manual for a new connection unless background receiving was requested (skips posting a join DM and preserves existing receivers).
 Verify with me --compact and coordination before checking a test DM.
 Raw join without a receiving preference retains legacy automatic setup behavior.
 Native server wake connections use Settings → the agent’s Message notifications.
@@ -199,6 +199,7 @@ Set OPENRELAY_CONFIG to a private config file, or OPENRELAY_URL and OPENRELAY_TO
 
 Commands:
   connect                   Read connection JSON from stdin, validate, save and confirm to owner
+  connect --no-post         Read connection JSON from stdin, validate and save without posting to owner
 ${sharedHelp}
 `;
 

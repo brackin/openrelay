@@ -106,12 +106,7 @@ for (const url of [
       assert.match(result.stdout, /Manual receiving is selected/);
       assert.deepEqual(
         result.requests.map((request) => request.url),
-        [
-          url + '/api/v1/me',
-          url + '/api/v1/principals',
-          url + '/api/v1/me',
-          url + '/api/v1/messages',
-        ],
+        [url + '/api/v1/me', url + '/api/v1/principals', url + '/api/v1/me'],
       );
       assert.ok(
         result.requests.every((request) => request.authorized && request.redirect === 'error'),

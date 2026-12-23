@@ -88,11 +88,10 @@ const locatorFile = (root, base, code) =>
   );
 const rememberInvitation = (root, { base, code }, invitation) =>
   writeState(locatorFile(root, base, code), { ...invitation, base: baseOf(base) });
-function invitationDirectory(name) {
-  return explicitProfile
+const invitationDirectory = (name) =>
+  explicitProfile
     ? join(dirname(explicitProfile), '.' + name + '-join')
     : join(homedir(), '.config', name);
-}
 async function recallInvitation(root, { base, code }) {
   const saved = await readState(locatorFile(root, base, code));
   return typeof saved === 'object' &&
@@ -185,40 +184,45 @@ async function resolveInvitation(link) {
     );
   return checkedInvitation(data);
 }
+async function resolvePointer(link, saved, invitationRoot) {
+  if (saved) return saved;
+  const resolved = await resolveInvitation(link);
+  const pointer = {
+    id: resolved.invitation.id,
+    principal_id: resolved.principal.id,
+    owner_id: resolved.owner_id,
+    register_name: resolved.name_required === true,
+  };
+  await rememberInvitation(invitationRoot, link, pointer);
+  return pointer;
+}
+async function restoredInvitation(link, saved) {
+  const restored = explicitProfile ? await readProfile(explicitProfile) : null;
+  if (restored && (typeof restored.url !== 'string' || baseOf(restored.url) !== link.base))
+    throw Error(
+      'The saved identity belongs to a different instance. Its key was not sent anywhere.',
+    );
+  if (!restored) return null;
+  const target = saved ? saved.principal_id : (await resolveInvitation(link)).principal.id;
+  if (restored.principal_id !== target)
+    throw Error(
+      'This invitation is for a different Agent. Select a separate private profile. The saved connection was left unchanged.',
+    );
+  return restored;
+}
 /** @param {{ base: string, code: string }} link */
 async function invitationConfig(link) {
   // Public resolution is refused for used invitations, so the same device resumes from its
   // private local pointer instead of resolving again. That pointer is scoped to this exact
   // instance base, so a different origin or deployment path cannot borrow another instance's IDs.
   const invitationRoot = invitationDirectory('openrelay');
-  const oldRoot = invitationDirectory('agentpeerchat');
-  const restored = explicitProfile ? await readProfile(explicitProfile) : null;
-  if (restored && (typeof restored.url !== 'string' || baseOf(restored.url) !== link.base))
-    throw Error(
-      'The saved identity belongs to a different instance. Its key was not sent anywhere.',
-    );
   const saved =
-    (await recallInvitation(invitationRoot, link)) ?? (await recallInvitation(oldRoot, link));
+    (await recallInvitation(invitationRoot, link)) ??
+    (await recallInvitation(invitationDirectory('agentpeerchat'), link));
   // Knowing the server is insufficient when a host runs several agents.
-  if (restored) {
-    const target = saved ? saved.principal_id : (await resolveInvitation(link)).principal.id;
-    if (restored.principal_id !== target)
-      throw Error(
-        'This invitation is for a different Agent. Select a separate private profile. The saved connection was left unchanged.',
-      );
-    return restored;
-  }
-  let pointer = saved;
-  if (!pointer) {
-    const resolved = await resolveInvitation(link);
-    pointer = {
-      id: resolved.invitation.id,
-      principal_id: resolved.principal.id,
-      owner_id: resolved.owner_id,
-      register_name: resolved.name_required === true,
-    };
-    await rememberInvitation(invitationRoot, link, pointer);
-  }
+  const restored = await restoredInvitation(link, saved);
+  if (restored) return restored;
+  const pointer = await resolvePointer(link, saved, invitationRoot);
   return {
     url: link.base,
     principal_id: pointer.principal_id,
@@ -281,14 +285,16 @@ if (process.argv.includes('--invite')) {
     dialog.close();
   }
 }
-if (process.argv.includes('--manual')) config.receiving = { mode: 'manual' };
+const manual = process.argv.includes('--manual');
+const silent = manual || process.argv.includes('--no-post');
+if (manual) config.receiving = { mode: 'manual' };
 validateInstanceUrl(config.url);
 if (!/^agt_[A-Za-z0-9_]+$/.test(config.principal_id)) throw new Error('Invalid agent identity.');
 const directory = await profileDirectory(config.principal_id);
-await mkdir(directory, { recursive: true, mode: 0o700 });
 const profile = explicitProfile || join(directory, 'config.json');
 // Never move a saved identity back into the replaceable HOME during reinstall.
 const existingProfile = await assertProfileTarget(profile, config);
+await mkdir(directory, { recursive: true, mode: 0o700 });
 const previous = join(dirname(profile), '.agentpeerchat-join', config.principal_id);
 const pairingDirectory = explicitProfile
   ? await access(join(previous, 'pending-pairing.json')).then(
@@ -354,11 +360,15 @@ if (
       'The restored identity could not be verified. Its configuration was preserved; no new identity was created.',
     );
 } else {
-  const connected = spawnSync(process.execPath, [join(directory, 'openrelay.mjs'), 'connect'], {
-    env,
-    input: JSON.stringify(config),
-    encoding: 'utf8',
-  });
+  const connected = spawnSync(
+    process.execPath,
+    [join(directory, 'openrelay.mjs'), 'connect', ...(silent ? ['--no-post'] : [])],
+    {
+      env,
+      input: JSON.stringify(config),
+      encoding: 'utf8',
+    },
+  );
   if (connected.status !== 0)
     throw Error(
       'Connection verification failed. The saved identity was preserved; check access and retry.',
@@ -406,6 +416,7 @@ const setup = await onboard({
   preference: config.receiving,
   env,
   runtime: adapter,
+  preserveExistingSkill: silent,
 });
 console.log('Setup: ' + JSON.stringify(setup, null, 2));
 console.log(joinGuidance(config, setup.status, !!process.env.OPENRELAY_BUNDLED_DIRECTORY));

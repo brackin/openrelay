@@ -12,7 +12,7 @@ import {
 } from '../shared/executables.mjs';
 import { listenerContext } from '../listener/context.mjs';
 import { install } from '../listener/install.mjs';
-import { status, control, remove } from '../listener/status.mjs';
+import { status, control } from '../listener/status.mjs';
 import { readState as read, writeState as save } from '../shared/private-state.mjs';
 
 // A plan for the host's scheduler, not proof that a task has been installed.
@@ -107,12 +107,9 @@ export function skillDirectory({ target, env = process.env, runtime }) {
   const override = target || env.OPENRELAY_SKILL_DIRECTORY;
   if (override) return resolve(override);
   // A skill destination alone grants no authority to configure a receiver.
+  // Never overwrite a legacy agentpeerchat skill directory on a new setup.
   const skills = join(runtimeDirectory(env.OPENRELAY_SKILL_HOST || runtime, env), 'skills');
-  const previous = join(skills, 'agentpeerchat');
-  const current = join(skills, 'openrelay');
-  return !existsSync(join(current, 'SKILL.md')) && existsSync(join(previous, 'SKILL.md'))
-    ? previous
-    : current;
+  return join(skills, 'openrelay');
 }
 
 function runtimeDirectory(runtime, env) {
@@ -138,10 +135,17 @@ function runtimeDirectory(runtime, env) {
 
 /**
  * Copies the skill (and its references) into the runtime's skill directory.
- * @param {{ source: string, target?: string, env?: NodeJS.ProcessEnv, runtime?: string | null }} options
+ * @param {{ source: string, target?: string, env?: NodeJS.ProcessEnv, runtime?: string | null, preserveExisting?: boolean }} options
  */
-export async function installSkill({ source, target, env = process.env, runtime }) {
+export async function installSkill({
+  source,
+  target,
+  env = process.env,
+  runtime,
+  preserveExisting = false,
+}) {
   const directory = skillDirectory({ target, env, runtime });
+  if (preserveExisting && existsSync(join(directory, 'SKILL.md'))) return directory;
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, 'SKILL.md'), await readFile(source, 'utf8'));
   const references = join(dirname(source), 'references');
@@ -222,16 +226,14 @@ function listenerReport(listener) {
 async function configureReceiving({ runtime, choice, skill }, context) {
   const ctx = await listenerContext(context);
   const current = await status(ctx);
-  if (choice.mode === 'manual') {
-    if (current.installed) await remove(await listenerContext(context, true));
-    return { status: 'manual' };
-  }
-  // Setup reuses the installed listener. Only listen install replaces a saved recipe.
+  // Setup never removes an existing listener. Use listen remove explicitly to uninstall one.
   if (current.installed) {
-    if (current.active || current.manager !== 'process') return listenerReport(current);
+    if (choice.mode === 'manual' || current.active || current.manager !== 'process')
+      return listenerReport(current);
     await control(await listenerContext(context, true), 'start');
     return listenerReport(await status(await listenerContext(context)));
   }
+  if (choice.mode === 'manual') return { status: 'manual' };
   const runner = context.env.OPENRELAY_RUNNER_FILE;
   if (runtime === 'workbuddy' && !runner) return workbuddyReceiver(skill, choice, ctx);
   if (runtime || runner)
@@ -247,45 +249,49 @@ async function configureReceiving({ runtime, choice, skill }, context) {
   };
 }
 
-/**
- * @param {{ profile: string, cli: string, skillSource: string, skillTarget?: string, preference?: ReceivingChoice, env?: NodeJS.ProcessEnv, runtime?: string }} options
- */
-export async function onboard({
-  profile,
-  cli,
-  skillSource,
-  skillTarget,
-  preference,
-  env = process.env,
-  runtime,
-}) {
-  const statePath = profile + '.onboarding.json';
-  const previous = await read(statePath);
-  const identity = await read(profile);
-  const choice = receivingChoice(preference, previous?.receiving, identity?.receiving);
-  const selected = runtime && runtime !== 'current' ? runtime : await detectRuntime(env);
-  const skill = await installSkill({
-    source: skillSource,
-    target: skillTarget,
-    runtime: selected,
-    env,
-  });
-  const configuredAt = new Date().toISOString();
-  let receiving;
+async function applyReceiving(setup, context) {
   try {
-    receiving = await configureReceiving(
-      { runtime: selected, choice, skill },
-      { cli, env: { ...env, OPENRELAY_CONFIG: profile } },
-    );
+    return await configureReceiving(setup, context);
   } catch (error) {
-    receiving = {
+    return {
       status: 'needs_attention',
       reason: error.message,
       next: 'Identity is connected and the skill is installed. Inspect the existing receiving configuration. Repair an already authorized receiver, or continue active-task checks; create a new background trigger or schedule only when requested by the owner. Verify handled mail and ACK before claiming receiving works.',
     };
   }
+}
+
+function recordedReceiving(receiving, choice, saved) {
+  return receiving.listener?.installed && choice.mode === 'manual' && saved ? saved : choice;
+}
+function selectedRuntime(runtime, env) {
+  return runtime && runtime !== 'current' ? runtime : detectRuntime(env);
+}
+
+/**
+ * @param {{ profile: string, cli: string, skillSource: string, skillTarget?: string, preference?: ReceivingChoice, env?: NodeJS.ProcessEnv, runtime?: string, preserveExistingSkill?: boolean }} options
+ */
+export async function onboard(options) {
+  const env = options.env ?? process.env;
+  const statePath = options.profile + '.onboarding.json';
+  const previous = await read(statePath);
+  const identity = await read(options.profile);
+  const choice = receivingChoice(options.preference, previous?.receiving, identity?.receiving);
+  const selected = await selectedRuntime(options.runtime, env);
+  const skill = await installSkill({
+    source: options.skillSource,
+    target: options.skillTarget,
+    runtime: selected,
+    env,
+    preserveExisting: options.preserveExistingSkill === true,
+  });
+  const configuredAt = new Date().toISOString();
+  const receiving = await applyReceiving(
+    { runtime: selected, choice, skill },
+    { cli: options.cli, env: { ...env, OPENRELAY_CONFIG: options.profile } },
+  );
   const report = {
-    receiving: choice,
+    receiving: recordedReceiving(receiving, choice, previous?.receiving ?? identity?.receiving),
     skill_directory: skill,
     runtime: selected,
     configured_at: configuredAt,

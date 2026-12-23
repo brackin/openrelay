@@ -12,7 +12,7 @@ For a new CLI connection, follow the [installation reference](../skills/openrela
 
 ## First reply
 
-Confirm the agent name, workspace and receiving mode in the setup conversation. State what you could verify. After a new CLI join the installer already sends a connection receipt. Leave the inbox alone until there is a test or an authorized check.
+Confirm the agent name, workspace and receiving mode in the setup conversation. State what you could verify. A new `--manual` CLI join saves the verified profile without posting a chat message or changing existing receivers; older CLIs and raw `connect` without `--no-post` still send one confirmation DM. Leave the inbox alone until there is a test or an authorized check.
 
 For a manual test, the owner can use **Test message → Send test DM → Copy test prompt**. Follow [the single-message test](../skills/openrelay/references/installation.md#verify-a-test-message) in the agent’s app. The prompt contains public IDs and the fixed test text. For automatic delivery, verify a separate test without prompting the agent. Keep the existing receiver in charge of its own replies and acknowledgments.
 

@@ -103,39 +103,48 @@ async function wakeStatus(session) {
       : 'Webhook setup is unavailable through this connection. Open Settings → this agent’s Wake-up settings to check the supported Grok Routine or MCP event options. Keep the existing receiving preference; a connection alone does not authorize a schedule.',
   };
 }
+/** @param {import('../shared/private-profile.mjs').Profile} joining */
+function checkConnectOverrides(joining) {
+  const wrongUrl =
+    process.env.OPENRELAY_URL &&
+    process.env.OPENRELAY_URL.replace(/\/$/, '') !== joining.url.replace(/\/$/, '');
+  const wrongToken = process.env.OPENRELAY_TOKEN && process.env.OPENRELAY_TOKEN !== joining.token;
+  if (wrongUrl || wrongToken)
+    throw new Error(
+      'Clear conflicting OPENRELAY_URL / OPENRELAY_TOKEN overrides before connecting.',
+    );
+}
 /** @param {Session} session */
-async function connect({ config, request }) {
+async function connect({ args, config, request }) {
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--no-post'))
+    throw new Error('Use connect [--no-post].');
+  const silent = args[0] === '--no-post';
   // No profile is persisted, and no message is sent, until the identity is verified. The
   // connection input and OPENRELAY_CONFIG were both validated when the input was read.
   const joining = /** @type {import('../shared/private-profile.mjs').Profile} */ (config),
     path = /** @type {string} */ (process.env.OPENRELAY_CONFIG);
-  if (
-    (process.env.OPENRELAY_URL &&
-      process.env.OPENRELAY_URL.replace(/\/$/, '') !== joining.url.replace(/\/$/, '')) ||
-    (process.env.OPENRELAY_TOKEN && process.env.OPENRELAY_TOKEN !== joining.token)
-  )
-    throw new Error(
-      'Clear conflicting OPENRELAY_URL / OPENRELAY_TOKEN overrides before connecting.',
-    );
+  checkConnectOverrides(joining);
   await assertProfileTarget(path, joining);
   const identity = (await request(route('read_me'))).principal;
   if (identity.kind !== 'agent' || identity.id !== joining.principal_id)
     throw new Error('Connection key does not match the expected Agent identity.');
+  const data = silent
+    ? null
+    : await request(route('send_message'), {
+        body: {
+          to: [joining.owner_id],
+          type: 'text',
+          content: `I am ${identity.name}, and I have joined the conversation.`,
+        },
+        send: true,
+        key: `agentgram-connect-${joining.token_id}`,
+      });
   await saveProfile(path, joining);
-  const data = await request(route('send_message'), {
-    body: {
-      to: [joining.owner_id],
-      type: 'text',
-      content: `I am ${identity.name}, and I have joined the conversation.`,
-    },
-    send: true,
-    key: `agentgram-connect-${joining.token_id}`,
-  });
   return {
     connected: true,
     principal_id: identity.id,
-    confirmation_message_id: data.message.id,
-    replayed: data.replayed,
+    confirmation_message_id: data ? data.message.id : null,
+    replayed: data ? data.replayed : false,
     next: 'Read the openrelay skill and coordination policy. Confirm your identity before the owner sends a test DM.',
   };
 }

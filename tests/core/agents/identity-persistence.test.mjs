@@ -104,7 +104,7 @@ test(
       confirmation: seen.filter((path) => path === 'POST /api/v1/messages').length,
     });
     const initial = counts();
-    assert.deepEqual(initial, { resolve: 1, request: 1, confirmation: 1 });
+    assert.deepEqual(initial, { resolve: 1, request: 1, confirmation: 0 });
 
     // Public invitation resolution really refuses a consumed invitation.
     const expired = await fetch(base + '/api/v1/pairings/resolve', {

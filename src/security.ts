@@ -1,5 +1,5 @@
 // Authentication, tokens and sessions, role and origin checks, input and pagination validation.
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isPrincipal, type Env, type Principal } from './types';
 import { both, literal, one, run, shape, text, record } from './db';
 
@@ -41,7 +41,8 @@ export function secret(prefix: string) {
   return prefix + '_' + randomBytes(32).toString('hex');
 }
 export const hash = (value: string) => createHash('sha256').update(value).digest('hex');
-export const equalsSecret = (a: string, b: string) => hash(a) === hash(b);
+export const equalsSecret = (a: string, b: string) =>
+  timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
 
 // Browsers renew this persistent cookie when they restore their saved session.
 // Server-side sessions remain valid until explicitly revoked.

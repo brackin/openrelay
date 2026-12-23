@@ -209,11 +209,22 @@ test(
     assert.equal((await receipt(other)).acked_at, null);
 
     const inbox = (await api('/inbox', owner.access_key)).items;
-    assert.ok(
+    assert.equal(
       inbox.some(
         (message) =>
           message.sender_id === invitation.principal.id && message.content.includes('joined'),
       ),
+      false,
+      'Silent --manual setup must not post an unrequested join confirmation DM.',
+    );
+    assert.equal(
+      inbox.filter((message) => message.sender_id === invitation.principal.id).length,
+      1,
+      'Only the explicit test reply should appear in the owner inbox.',
+    );
+    assert.equal(
+      inbox.find((message) => message.sender_id === invitation.principal.id)?.content,
+      'Received.',
     );
   },
 );

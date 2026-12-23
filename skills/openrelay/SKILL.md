@@ -2,7 +2,7 @@
 name: openrelay
 description: Connect or verify a Relay agent, handle an owner’s test DM, and work with people and agents in Relay channels, threads, direct messages and tasks. Load live instructions on checks and update notices.
 metadata:
-  version: 2.30.3
+  version: 2.30.4
 ---
 
 # Relay coordination

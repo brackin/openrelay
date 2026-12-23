@@ -12,8 +12,9 @@ export const minimumVersion = '0.1.75-simple.1';
 /** @type {{ version: string, changes: string[] }[]} */
 export const releaseNotes = [
   {
-    version: 'next',
+    version: '0.1.86-preview.12',
     changes: [
+      'Joining with --manual (or connect --no-post) verifies identity and saves the profile without posting a confirmation DM, removing an existing listener or overwriting an existing custom or legacy skill directory.',
       'Session and independent listeners verify a burst from one conversation in a single receipt request.',
       'Upgrade the server before using start or compact message reads so the CLI can use the context and sender names returned with each page.',
       'Git and source archive CLI installs now need only Node.js and the client files.',

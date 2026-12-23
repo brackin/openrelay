@@ -5,6 +5,7 @@ import { NativePeer, awaitResult } from './native-peer.mjs';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { readState, writeState, workspaceTurn } from '../shared/private-state.mjs';
+import { clientMetadata } from '../update/version.mjs';
 /**
  * A native recipe: the receiver answers each message itself through a resident host session.
  * @typedef {{ mode: 'native', argv: string[], cwd: string, timeout_seconds: number, result_protocol: 'codex' | 'claude' | 'opencode' | 'openclaw', agent_id?: string }} NativeRecipe
@@ -94,7 +95,11 @@ export class NativeRuntime {
         });
     });
     await p.request('initialize', {
-      clientInfo: { name: 'openrelay', title: 'Relay receiver', version: '0.1.28' },
+      clientInfo: {
+        name: 'openrelay',
+        title: 'Relay receiver',
+        version: (await clientMetadata()).version ?? '0.1.0',
+      },
     });
     p.send({ method: 'initialized' });
     this.codex = p;
