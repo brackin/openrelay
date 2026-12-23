@@ -3,13 +3,11 @@
 // waitForAppIdle ignores the long-lived event stream.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { createServer } from 'node:net';
 import { TEAM_THREAD_ID } from '../../scripts/shared-channels.mjs';
-import { worker } from './worker.mjs';
-import { createApplication } from '../../server/app.mjs';
+import { fixtureApi } from './http.mjs';
+import { nativeServer } from './native-server.mjs';
 import { launchBrowser } from './browser.mjs';
 
 const requests = new WeakMap();
@@ -110,36 +108,23 @@ export async function nativeBrowserFixture(
   await new Promise((done) => socket.listen(0, '127.0.0.1', done));
   const port = socket.address().port;
   await new Promise((done) => socket.close(done));
-  const base = `http://127.0.0.1:${port}`,
-    directory = await mkdtemp(join(tmpdir(), 'apc-live-ui-'));
-  const setupSecret = 'native-browser-fixture-secret-only';
-  const app = await createApplication({
-    worker,
-    databasePath: join(directory, 'store.sqlite'),
-    setupSecret,
-    publicUrl: base,
-    assetsDirectory,
-    migrationsDirectory: resolve('migrations'),
-  });
   let browser;
   const errors = [],
     batches = [];
-  // Setup can fail while listening, launching the browser, or creating a page.
-  // Register cleanup before any of those operations can leave a live server.
+  // Close the browser before the server. Defer errors so cleanup still runs.
   t.after(async () => {
-    try {
-      await browser?.close();
-    } finally {
-      app.server.closeAllConnections();
-      try {
-        await app.close();
-      } finally {
-        await rm(directory, { recursive: true, force: true });
-      }
-    }
-    assert.deepEqual(errors, []);
+    await browser?.close().catch((error) => errors.push(error.message));
   });
-  await new Promise((done) => app.server.listen(port, '127.0.0.1', done));
+  const {
+    app,
+    url: base,
+    secret: setupSecret,
+  } = await nativeServer(t, {
+    port,
+    publicUrl: 'http://127.0.0.1:' + port,
+    assetsDirectory,
+  });
+  t.after(() => assert.deepEqual(errors, []));
   browser = await launch();
   const page = await browser.newPage(pageOptions);
   trackRequests(page);
@@ -148,20 +133,7 @@ export async function nativeBrowserFixture(
     const url = new URL(request.url());
     if (/\/threads\/[^/]+\/receipts$/.test(url.pathname)) batches.push(url);
   });
-  async function api(path, key, body) {
-    const response = await fetch(base + '/api/v1' + path, {
-      method: body ? 'POST' : 'GET',
-      headers: {
-        ...(key ? { Authorization: 'Bearer ' + key } : {}),
-        ...(body
-          ? { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }
-          : {}),
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    });
-    assert.ok(response.ok, path + ': ' + response.status);
-    return response.json();
-  }
+  const api = fixtureApi(base);
   async function send(sender, content, options = {}) {
     const key = sender.access_key ?? sender.token.token;
     const destination = options.to ? options : { thread_id: TEAM_THREAD_ID, ...options };

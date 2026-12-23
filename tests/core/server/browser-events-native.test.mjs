@@ -1,52 +1,31 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { expectStatus } from '../../helpers/http.mjs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { worker } from '../../helpers/worker.mjs';
-import { createApplication } from '../../../server/app.mjs';
+import { expectStatus, jsonInit } from '../../helpers/http.mjs';
+import { nativeServer } from '../../helpers/native-server.mjs';
 import { BrowserEventsService } from '../../../server/browser-events.mjs';
 
 const origin = 'http://127.0.0.1';
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function fixture(t, options = {}) {
-  const directory = await mkdtemp(join(tmpdir(), 'openrelay-browser-events-'));
-  const setup = 'openrelay-browser-events-fixture-secret';
-  const app = await createApplication({
-    worker,
-    databasePath: join(directory, 'store.sqlite'),
-    setupSecret: setup,
-    publicUrl: origin,
-    assetsDirectory: resolve('public'),
-    migrationsDirectory: resolve('migrations'),
-    wakeOptions: { autoStart: false },
-    eventsOptions: { autoStart: false },
-    browserEventsOptions: options,
-  });
-  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
-  const base = origin + ':' + app.server.address().port;
-  t.after(async () => {
-    await app.close();
-    await rm(directory, { recursive: true, force: true });
-  });
-  async function request(
-    path,
-    { key, cookie, body, method = body === undefined ? 'GET' : 'POST', headers = {} } = {},
-  ) {
+  const {
+    app,
+    url: base,
+    secret: setup,
+  } = await nativeServer(t, { publicUrl: origin, autoStart: false, browserEventsOptions: options });
+  async function request(path, { key, cookie, body, method, headers } = {}) {
     return fetch(base + '/api/v1' + path, {
-      method,
-      headers: {
-        Origin: origin,
-        ...(key ? { Authorization: 'Bearer ' + key } : {}),
-        ...(cookie ? { Cookie: cookie } : {}),
-        ...(body === undefined
-          ? {}
-          : { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }),
-        ...headers,
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...jsonInit({
+        key,
+        body,
+        method,
+        headers: {
+          Origin: origin,
+          ...(cookie ? { Cookie: cookie } : {}),
+          ...(body === undefined ? {} : { 'Idempotency-Key': crypto.randomUUID() }),
+          ...headers,
+        },
+      }),
       signal: AbortSignal.timeout(5000),
     });
   }

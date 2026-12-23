@@ -1,30 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { createApplication } from '../../../server/app.mjs';
+import { nativeApplication } from '../../helpers/native-server.mjs';
 
-async function fixture(t, worker) {
-  const directory = await mkdtemp(join(tmpdir(), 'apc-server-lifecycle-'));
-  const app = await createApplication({
-    worker,
-    databasePath: join(directory, 'store.sqlite'),
-    setupSecret: 'server-lifecycle-fixture-setup-secret',
-    publicUrl: 'http://127.0.0.1',
-    assetsDirectory: resolve('public'),
-    migrationsDirectory: resolve('migrations'),
-    eventsOptions: { autoStart: false },
-    wakeOptions: { autoStart: false },
-  });
-  t.after(async () => {
-    app.server.closeAllConnections();
-    try {
-      await app.close();
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
-  });
+async function fixture(t, handler) {
+  const { app } = await nativeApplication(t, { handler, autoStart: false });
   return app;
 }
 

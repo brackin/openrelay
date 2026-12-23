@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { fixtureApi } from './http.mjs';
 import { worker, workerSource } from './worker.mjs';
 import { migrate, openDatabase } from '../../server/sqlite.mjs';
 import { cliEnv, runCli } from './cli.mjs';
@@ -30,24 +31,7 @@ export async function cliApi(
   });
   migrate(db, 'migrations');
   const env = { DB: db, SETUP_SECRET: 'cli-actions-fixture-secret-only-32' };
-  async function api(path, key, body) {
-    const response = await worker.fetch(
-      new Request(origin + '/api/v1' + path, {
-        method: body === undefined ? 'GET' : 'POST',
-        headers: {
-          ...(key ? { Authorization: 'Bearer ' + key } : {}),
-          ...(body === undefined
-            ? {}
-            : { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }),
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }),
-      env,
-    );
-    const result = await response.json();
-    assert.ok(response.ok, path + ': ' + JSON.stringify(result));
-    return result;
-  }
+  const api = fixtureApi(origin, (request) => worker.fetch(request, env));
   const owner = await api('/setup', null, { name: 'Owner', setup_secret: env.SETUP_SECRET });
   const agents = [];
   for (const name of names) agents.push(await api('/agents', owner.access_key, { name }));

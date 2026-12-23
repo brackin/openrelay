@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, stat, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { jsonInit } from '../../helpers/http.mjs';
 import { worker } from '../../helpers/worker.mjs';
 import { createApplication } from '../../../server/app.mjs';
 import { automation } from '../../../scripts/automation.mjs';
@@ -25,16 +26,11 @@ test('server persists messages, acknowledgments and keys across restart; HTTP pr
     app = await createApplication({ ...options, databasePath: join(directory, 'store.sqlite') });
     await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   }
-  async function call(path, { method = 'GET', key, body, headers = {} } = {}) {
-    const response = await fetch(`http://127.0.0.1:${app.server.address().port}${path}`, {
-      method,
-      headers: {
-        ...(key ? { Authorization: `Bearer ${key}` } : {}),
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-        ...headers,
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+  async function call(path, options) {
+    const response = await fetch(
+      `http://127.0.0.1:${app.server.address().port}${path}`,
+      jsonInit({ method: 'GET', ...options }),
+    );
     return { status: response.status, headers: response.headers, data: await response.json() };
   }
   try {

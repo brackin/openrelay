@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, symlink, readFile, stat, rm, access } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve, delimiter } from 'node:path';
+import { mkdir, symlink, readFile, stat, access } from 'node:fs/promises';
+import { join, delimiter } from 'node:path';
 import { spawn } from 'node:child_process';
-import { worker } from '../../helpers/worker.mjs';
-import { createApplication } from '../../../server/app.mjs';
+import { nativeServer } from '../../helpers/native-server.mjs';
+import { jsonInit } from '../../helpers/http.mjs';
+import { cliEnv } from '../../helpers/cli.mjs';
 import {
   invitationHandoff,
   inviteCommand,
@@ -17,7 +17,11 @@ test(
   'copied connection command works when npm global binaries are absent from PATH',
   { timeout: 30000 },
   async (t) => {
-    const directory = await mkdtemp(join(tmpdir(), 'openrelay-copied-command-'));
+    let child;
+    t.after(() => {
+      child?.kill('SIGTERM');
+    });
+    const { root: directory, secret, url } = await nativeServer(t);
     const home = join(directory, 'home'),
       tools = join(directory, 'npm tools'),
       minimalBin = join(directory, 'path');
@@ -43,33 +47,12 @@ test(
       ['sh', '/bin/sh'],
     ])
       await symlink(path, join(minimalBin, name));
-    const secret = 'copied-command-private-setup-secret';
-    const app = await createApplication({
-      worker,
-      setupSecret: secret,
-      publicUrl: 'http://127.0.0.1',
-      databasePath: join(directory, 'data.sqlite'),
-      assetsDirectory: resolve('public'),
-      migrationsDirectory: resolve('migrations'),
-    });
-    await new Promise((done) => app.server.listen(0, '127.0.0.1', done));
-    let child;
-    t.after(async () => {
-      child?.kill('SIGTERM');
-      await app.close();
-      await rm(directory, { recursive: true, force: true });
-    });
-    const url = 'http://127.0.0.1:' + app.server.address().port;
     async function api(path, key, method = 'GET', body) {
-      const response = await fetch(url + '/api/v1' + path, {
-        method,
-        headers: {
-          ...(key ? { Authorization: 'Bearer ' + key } : {}),
-          ...(path === '/messages' ? { 'Idempotency-Key': crypto.randomUUID() } : {}),
-          ...(body ? { 'Content-Type': 'application/json' } : {}),
-        },
-        body: body ? JSON.stringify(body) : undefined,
-      });
+      const headers = path === '/messages' ? { 'Idempotency-Key': crypto.randomUUID() } : {};
+      const response = await fetch(
+        url + '/api/v1' + path,
+        jsonInit({ key, method, body, headers }),
+      );
       assert.ok(response.ok, path + ' ' + response.status);
       return response.json();
     }
@@ -83,14 +66,9 @@ test(
     );
     const script = setupPrompt.split('```sh\n')[1].split('\n```')[0];
     assert.ok(script === inviteCommand(url, invitation.pairing.code));
-    const env = { ...process.env, HOME: home, PATH: minimalBin, NODE_USE_ENV_PROXY: '0' };
+    const env = { ...cliEnv(home), PATH: minimalBin };
     for (const key of Object.keys(env))
-      if (
-        /^(OPENRELAY|AGENTGRAM|AGENTPENPAL)_/.test(key) ||
-        /^(https?|all)_proxy$/i.test(key) ||
-        /^npm_config_/i.test(key)
-      )
-        delete env[key];
+      if (/^(https?|all)_proxy$/i.test(key) || /^npm_config_/i.test(key)) delete env[key];
     // Isolate the inner npm from the outer `npm test` process so its global prefix and cache are local.
     env.NPM_CONFIG_PREFIX = tools;
     async function runShell(source) {

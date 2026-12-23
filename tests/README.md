@@ -55,7 +55,7 @@ For a first install, start with [local setup](core/server/setup-local.test.mjs),
 | `helpers/browser.mjs` | Test helper | Playwright browser launcher, isolated component pages and the proof directory path. |
 | `helpers/chat-browser.mjs` | Test helper | Shared browser steps for composing messages, checking drafts, observing sends and wake recipients, and waiting for unread state. |
 | `helpers/temp-directory.mjs` | Test helper | Creates an isolated directory and registers cleanup with the test runner. |
-| `helpers/http.mjs` | Test helper | Shared JSON requests to the in-memory worker and status-only assertions. |
+| `helpers/http.mjs` | Test helper | JSON request options, fixtureApi for successful fixture reads and writes, in-memory requests and status assertions. |
 | `helpers/inbox.mjs` | Test helper | Reads the notification feed, opens the Inbox and holds a mark-read request for race tests. |
 | `helpers/cli.mjs` | Test helper | Isolated CLI environment, offline package installation and subprocess runner. `cliFixture` starts a loopback server for tests that supply HTTP responses. |
 | `helpers/cli-api.mjs` | Test helper | Runs CLI distributions against a temporary SQLite database and checks that commands preserve profiles and keep keys private. |
@@ -66,6 +66,6 @@ For a first install, start with [local setup](core/server/setup-local.test.mjs),
 | `helpers/mcp-client.mjs` | Test helper | Connects a real MCP client to an in-memory API fixture for the selected protocol version. |
 | `helpers/worker.mjs` | Test helper | Bundles `src/index.ts` once per test process. Exposes the API worker, hash helper and bundle source for CLI subprocesses. |
 | `helpers/native-browser.mjs` | Test helper | Starts an isolated app and browser, tracks requests and detects page errors. Use `initialize: false` to seed custom identities and `holdRequest` to pause the next request. |
-| `helpers/native-server.mjs` | Test helper | Temporary loopback server and owner setup for CLI and delivery tests. |
+| `helpers/native-server.mjs` | Test helper | Shared disposable app, loopback server and cleanup for browser, server, CLI and delivery tests. |
 | `helpers/setup-api.mjs` | Test helper | In-memory API before owner creation, with a replaceable default access key. |
 | `visual-snapshots.mjs` | Tool | Not part of `npm test`: screenshots every main surface of a seeded workspace at desktop and phone sizes, and compares two runs. |

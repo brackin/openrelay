@@ -8,6 +8,8 @@ import { createHash } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { promisify } from 'node:util';
 import { worker } from '../../helpers/worker.mjs';
+import { fixtureApi } from '../../helpers/http.mjs';
+import { cliEnv } from '../../helpers/cli.mjs';
 import { nativeServer } from '../../helpers/native-server.mjs';
 import { emitReactionUpdates } from '../../../scripts/reaction-cursor.mjs';
 
@@ -48,24 +50,8 @@ async function fixture(t) {
   app.server.on('request', (request) =>
     requests.push({ method: request.method, url: request.url }),
   );
-  async function api(path, key, body) {
-    const response = await fetch(url + '/api/v1' + path, {
-      method: body ? 'POST' : 'GET',
-      headers: {
-        ...(key ? { Authorization: 'Bearer ' + key } : {}),
-        ...(body
-          ? { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }
-          : {}),
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    });
-    assert.equal(response.ok, true, path + ': ' + response.status);
-    return response.json();
-  }
-  const owner = await api('/setup', null, {
-    name: 'Owner',
-    setup_secret: secret,
-  });
+  const api = fixtureApi(url);
+  const owner = await api('/setup', null, { name: 'Owner', setup_secret: secret });
   const agents = [];
   for (const name of ['Muse', 'Grok Bot', 'Claude'])
     agents.push(await api('/agents', owner.access_key, { name }));
@@ -92,9 +78,7 @@ async function fixture(t) {
     originals.push(source);
   }
   function environment(index, { envOnly = false, extraEnv = {} } = {}) {
-    const env = { ...process.env, HOME: scratch, NODE_USE_ENV_PROXY: '0' };
-    for (const name of Object.keys(env))
-      if (/^AGENT(PEERCHAT|GRAM|PENPAL)_/.test(name)) delete env[name];
+    const env = cliEnv(scratch);
     if (envOnly) {
       env.OPENRELAY_URL = url;
       env.OPENRELAY_TOKEN = agents[index].token.token;

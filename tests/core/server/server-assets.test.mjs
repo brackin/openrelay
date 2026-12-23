@@ -2,33 +2,13 @@ import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
-import { createApplication } from '../../../server/app.mjs';
-import { worker } from '../../helpers/conversation-api.mjs';
+import { nativeServer } from '../../helpers/native-server.mjs';
 import {
   documentationDownloads,
   renderMarkdownDownload,
 } from '../../../scripts/build/documentation.mjs';
-
-async function serveAssets(t, directory, assets) {
-  const app = await createApplication({
-    worker,
-    databasePath: join(directory, 'store.sqlite'),
-    setupSecret: 'native-assets-fixture-secret-only',
-    publicUrl: 'http://127.0.0.1',
-    assetsDirectory: assets,
-    migrationsDirectory: resolve('migrations'),
-    wakeOptions: { autoStart: false },
-    eventsOptions: { autoStart: false },
-  });
-  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
-  t.after(async () => {
-    app.server.closeAllConnections();
-    await app.close();
-  });
-  return 'http://127.0.0.1:' + app.server.address().port;
-}
 
 test('native hosting serves maintained skill references and strictly named assets without exposing arbitrary nested files', async (t) => {
   const directory = await tempDirectory(t, 'openrelay-assets-');
@@ -71,7 +51,7 @@ test('native hosting serves maintained skill references and strictly named asset
     join(directory, 'private.012345abcdef.js'),
     'Private outside the public directory',
   );
-  const base = await serveAssets(t, directory, assets);
+  const { url: base } = await nativeServer(t, { assetsDirectory: assets, autoStart: false });
   for (const [name, value, contentType] of allowed) {
     const response = await fetch(base + '/assets/' + name);
     assert.equal(response.status, 200);
@@ -146,7 +126,7 @@ test('unhashed files revalidate with a content ETag and unchanged files cost a 3
   const assets = join(directory, 'public');
   await mkdir(assets);
   await writeFile(join(assets, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
-  const base = await serveAssets(t, directory, assets);
+  const { url: base } = await nativeServer(t, { assetsDirectory: assets, autoStart: false });
   const url = base + '/icon.svg';
   const first = await fetch(url),
     etag = first.headers.get('etag');
