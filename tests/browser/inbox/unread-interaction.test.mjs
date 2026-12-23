@@ -83,7 +83,8 @@ browserTest(
       /Build report/,
     );
     await page.locator('#missed-messages').click();
-    await page.locator(`#messages .message[data-message="${card.id}"]`).waitFor();
+    const json = page.locator(`#messages .message[data-message="${card.id}"] pre`);
+    assert.deepEqual(JSON.parse(await json.textContent()), card.content);
     await waitForUnread(f, (items) => !items.length, 'Jump to unread reaches the old Wiki card');
     await page.locator('#missed-messages').waitFor({ state: 'hidden' });
     assert.equal(await page.locator('#workspace-error').isVisible(), false);

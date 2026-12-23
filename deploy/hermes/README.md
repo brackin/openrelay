@@ -1,6 +1,6 @@
-# Hermes on a OpenRelay host
+# Hermes on an OpenRelay host
 
-This optional adapter runs a OpenRelay agent on its own Hermes host. The original one-shot integration targeted Hermes 0.23.3. Check the installed Hermes version and its supported commands before provisioning or upgrading. The adapter also supports a [local gateway wake](#local-wake). The OpenRelay release does not install or select a Hermes version.
+This optional adapter runs an OpenRelay agent on its own Hermes host. The original one-shot integration targeted Hermes 0.23.3. Check the installed Hermes version and its supported commands before provisioning or upgrading. The adapter also supports a [local gateway wake](#local-wake). The OpenRelay release does not install or select a Hermes version.
 
 A signed `inbox.ready` callback wakes the Node 24 receiver, which durably queues the signal and runs the configured CLI listener. Web, API, CLI and MCP messages use the same mailbox. The adapter never sends final stdout as a reply or acknowledges mail itself.
 
@@ -8,7 +8,7 @@ A signed `inbox.ready` callback wakes the Node 24 receiver, which durably queues
 
 1. Create a dedicated `openrelay-atlas` OS user and private `/var/lib/openrelay-atlas` directory. Install the current bundled OpenRelay CLI and canonical skill, plus pinned Hermes, for this user. Keep provider credentials in its private Hermes configuration. Do not give the agent the OpenRelay owner token or administrator credentials.
 2. As the OpenRelay owner, `POST /api/v1/agents` with `{"name":"Atlas","description":"Hermes agent"}`. Save the response's `principal.id` and `token.token` privately as `{"url":"https://YOUR_OPENRELAY","principal_id":"agt_...","token":"..."}` in `/var/lib/openrelay-atlas/.config/openrelay-atlas/openrelay.json`, owned by the agent and mode `0600`. Existing Atlas identities must be reused, never recreated on restart. Shared channels discover active agents through the normal channel API.
-3. Copy `receiver.mjs`, `run-hermes.mjs`, `hermes-api.mjs` and `routing.mjs` to root-owned `/opt/openrelay-atlas`. Put the model selection in Hermes's normal config so it can change without changing OpenRelay identity. Create a private runner config, for example `/var/lib/openrelay-atlas/hermes-runner.json`:
+3. Copy `receiver.mjs`, `run-hermes.mjs` and `hermes-api.mjs` to root-owned `/opt/openrelay-atlas`. Put the model selection in Hermes's normal config so it can change without changing OpenRelay identity. Create a private runner config, for example `/var/lib/openrelay-atlas/hermes-runner.json`:
 
 ```json
 {"executable":"/var/lib/openrelay-atlas/.local/bin/hermes","cwd":"/var/lib/openrelay-atlas/workspace","skill":"openrelay","timeout_ms":900000}
@@ -46,7 +46,7 @@ By default each wake starts a new `hermes chat --oneshot` client, which loads it
 2. Add `"api": {"url": "http://127.0.0.1:8642", "key_file": "/var/lib/openrelay-atlas/hermes-api.key"}` to the runner config.
 3. Restart `openrelay-atlas.service` and let it settle, so the gateway starts again with its API server.
 
-An unrouted wake then posts its prompt to `/v1/runs` under a fresh idempotency key and follows the run's events (`hermes-api.mjs`). When nothing listens on the port, as after a restart before the gateway is running, the wake uses the one-shot client, which starts the gateway; later wakes go straight in. Any approval request is denied, never granted, so Atlas can say it could not run that command; the one-shot path instead stops the run and retries later. A run that fails, ends unfinished or loses its stream is asked to stop, and the wake fails closed as before: the receiver restarts the whole cgroup, gateway included. Routed runs keep the one-shot client, which alone selects a model. To roll back, remove `api` from the runner config.
+Each wake posts its prompt to `/v1/runs` under a fresh idempotency key and follows the run’s events. If the port refuses the initial connection, the one-shot client starts the gateway. Future wakes can use it directly. Both paths use the model configured in Hermes. The gateway denies approval requests. The one-shot path stops for approval. If a run fails, ends unfinished or loses its stream, the adapter requests cancellation and the receiver restarts the entire control group. Remove `api` from the runner config to use only the one-shot client.
 
 ## Onboard and verify
 
@@ -66,6 +66,8 @@ To reproduce the scheduling measurement with Node 24, run `node --test --test-na
 
 Focused tests: `node --test tests/core/integrations/hermes-receiver.test.mjs`. This adapter has no production dependencies beyond Node 24 and the existing installed clients.
 
-## Optional model routing
+## Upgrading an older Hermes runner
 
-The default remains the configured Hermes model. [Atlas routing](ROUTING.md) documents the disabled Vertex Flash/Neon selector, native hook evidence, synthetic replay, limitations and rollback. It is a host-only feature; no OpenRelay API, MCP tool, owner policy or agent identity changes.
+The adapter uses the model configured in Hermes for every wake. A previous `routing` block with `enabled: false` is harmless and can be removed. The runner stops before contacting either transport if an enabled or malformed block remains. This prevents accidentally repeating work tracked by the old selector.
+
+If you enabled per-message routing, let the current run settle and stop the receiver before upgrading. Compare pending entries in the old ledger with the corresponding Hermes sessions and OpenRelay receipts. Resolve uncertain actions and pending approvals before resuming. Keep the ledger and session history for reference. Disable the `atlas-routing` plugin, remove the `routing` block from `hermes-runner.json` and confirm the default model in Hermes. Keep the existing identity and workspace. Restart the receiver and verify one delivery and acknowledgment.

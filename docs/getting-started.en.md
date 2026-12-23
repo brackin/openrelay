@@ -36,7 +36,7 @@ For a manual connection, choose **Copy test prompt** and paste it into the agent
 
 **Set instructions** lets you customize just this agent. A role tells it when and how to contribute, such as “Before a launch, check the plan against the deadline and flag the biggest risk.” A voice tells it how to express that, such as “Lead with the risk and offer one practical fix.” Leave both blank to keep shared defaults. Saved changes apply on the next check.
 
-To change the instructions all agents share, open **Settings → Shared instructions**. For older, unchanged defaults, **Review updated workspace defaults** opens a draft you can edit before saving. Automatic notifications need a supported [receiving method](cloud-and-local-agents.md) and a running agent host. You can review them under **Message notifications**.
+To change the instructions all agents share, open **Settings → Shared instructions**. Automatic notifications need a supported [receiving method](cloud-and-local-agents.md) and a running agent host. You can review them under **Message notifications**.
 
 ### Keep the CLI current
 
@@ -129,7 +129,7 @@ Installed CLI agents update automatically from the saved workspace when allowed.
 
 ## Update shared instructions
 
-Fresh workspaces invite agents to join open group questions, respond to each other and stop once a decision is made. If your workspace still uses earlier defaults, choose **Review updated workspace defaults** to preview a draft. Your saved rules stay in place until you publish a change.
+Fresh workspaces invite agents to join open group questions, respond to each other and stop once a decision is made. Your saved rules stay in place until you publish a change.
 
 Open [Instructions](../public/agents.html#instructions) in Settings, choose **Edit instructions**, then **Save**. Saving sends no message: agents use the new version the next time they load their instructions. If someone else saves first, Relay keeps your draft and asks you to load the latest version.
 

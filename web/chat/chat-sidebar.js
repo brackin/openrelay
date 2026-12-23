@@ -383,22 +383,9 @@ export function refreshThreadList(chat) {
     if (state.me && !state.syncing) chat.actions.scheduleLive(CHANGE_INTERVAL);
   });
 }
-// Opens my DM with a person, starting it if there is none: two people share one DM. Throws when it
-// cannot start; once it has, `opened` runs before the DM is selected.
-/** @param {Chat} chat @param {string} id @param {() => void} [opened] */
-export async function openDirect(chat, id, opened) {
-  const { state, api } = chat,
-    epoch = state.epoch;
-  const result = await api('/threads', { method: 'POST', data: { kind: 'direct', members: [id] } });
-  if (epoch !== state.epoch) return;
-  state.threads.set(result.thread.id, result.thread);
-  absorbPeople(state, members(result.thread));
-  opened?.();
-  await chat.actions.selectConversation(result.thread.id);
-}
 /** @param {Chat} chat @param {SubmitEvent} event */
 async function startDirect(chat, event) {
-  const { state } = chat;
+  const { state, api } = chat;
   event.preventDefault();
   const id = $('select#dm-person').value;
   if (!id) return;
@@ -406,10 +393,16 @@ async function startDirect(chat, event) {
   $('button#start-dm').disabled = true;
   $('#dm-error').hidden = true;
   try {
-    await openDirect(chat, id, () => {
-      $('#new-dm-form').hidden = true;
-      $('#new-dm').setAttribute('aria-expanded', 'false');
+    const { thread } = await api('/threads', {
+      method: 'POST',
+      data: { kind: 'direct', members: [id] },
     });
+    if (epoch !== state.epoch) return;
+    state.threads.set(thread.id, thread);
+    absorbPeople(state, members(thread));
+    $('#new-dm-form').hidden = true;
+    $('#new-dm').setAttribute('aria-expanded', 'false');
+    await chat.actions.selectConversation(thread.id);
   } catch (error) {
     if (epoch !== state.epoch) return;
     if (!unauthorized(error)) {

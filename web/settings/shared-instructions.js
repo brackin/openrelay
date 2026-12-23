@@ -7,25 +7,11 @@ import { renderInstructions, say } from './settings-content.js';
 import { api, dateText, state, setError, isOwner } from './settings-session.js';
 const MAX_BYTES = 12000;
 /**
- * @typedef {{ version: number, sha256?: string, instructions: string, updated_at?: string }} Skill
+ * @typedef {{ version: number, instructions: string, updated_at?: string }} Skill
  */
 
 const draftKey = () => 'openrelay-skill-draft:' + state.me?.id;
 const showResult = (text) => say($('#save-result'), text);
-
-// Only offer an editable draft for exact historical seeds. Never change a published revision.
-function legacyDefaults(skill) {
-  return (
-    skill?.version === 1 &&
-    [
-      '5f901f1056bb619a7a3b1b8ca25fb3a6a061c16b0dbf31dfc31526e746c94ab5',
-      '25890dadad03cbca0220bc3d57ed53e12827131816636583b0bb983d7c068c80',
-      '83be5e05723a534b4d6749781e3c00d08ebf393dc4f4ea73d1e072ca25e50f07',
-      '491ac2059cff6b3082b5c73e6e4df5d6f7fe99b3f73bc81edcc9932b6f8be6d7',
-      'f1393750da41aac72272703142271ecb5379c5665db634f10c85cd34a3422247',
-    ].includes(skill.sha256 || '')
-  );
-}
 
 function draftProblem(text, changed) {
   if (new TextEncoder().encode(text).length > MAX_BYTES)
@@ -52,13 +38,6 @@ export class SharedInstructions {
   constructor(actions) {
     this.actions = actions;
     const { editor } = this;
-    $('#review-defaults').addEventListener('click', () => {
-      if (!isOwner() || !legacyDefaults(this.current) || this.dirty || this.editing) return;
-      $('#edit-skill').click();
-      editor.value = __OPENRELAY_WORKSPACE_DEFAULTS__;
-      editor.dispatchEvent(new Event('input'));
-      editor.scrollTop = 0;
-    });
     $('#edit-skill').addEventListener('click', () => {
       if (isOwner()) this.editing = true;
       location.hash = 'instructions';
@@ -146,7 +125,7 @@ export class SharedInstructions {
     return problem;
   }
   render() {
-    const { editor, editing, dirty, current } = this;
+    const { editor, editing } = this;
     const busy = state.mutationBusy;
     const owner = isOwner();
     const problem = this.renderDraft();
@@ -157,7 +136,6 @@ export class SharedInstructions {
     $('#skill-editing').hidden = !editing;
     $('#skill-preview').hidden = editing;
     $('#edit-skill').hidden = !owner || editing;
-    $('#review-defaults').hidden = $('#edit-skill').hidden || dirty || !legacyDefaults(current);
   }
   /** @param {Skill} skill */
   display(skill, replace = false) {

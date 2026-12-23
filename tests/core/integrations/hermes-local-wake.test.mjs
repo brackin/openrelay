@@ -4,8 +4,7 @@ import { createServer } from 'node:http';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
-import { runConfiguredHermes, runHermes } from '../../../deploy/hermes/run-hermes.mjs';
-import { MODELS } from '../../../deploy/hermes/routing.mjs';
+import { runConfiguredHermes } from '../../../deploy/hermes/run-hermes.mjs';
 
 const KEY = 'k'.repeat(43);
 
@@ -211,24 +210,25 @@ test('a local API must be loopback with a real key, and a bad setup never falls 
   assert.equal(await h.oneshotUsed(), false);
 });
 
-test('runHermes stays the one-shot client: routed runs, which select a model, never use the API', async (t) => {
+test('an older enabled selector stops before either Hermes transport can replay work', async (t) => {
   const h = await home(t);
   const g = await gateway(t, { events: [], status: {} });
-  assert.equal((await runHermes(h.config(g.url), 'Check Relay.')).session_id, 'oneshot');
-  assert.equal(
-    (await runHermes(h.config(g.url), 'Check Relay.', { model: MODELS.flash })).session_id,
-    'oneshot',
-  );
+  for (const routing of [{ enabled: true }, { enabled: 'false' }, null])
+    await assert.rejects(
+      runConfiguredHermes({ ...h.config(g.url), routing }, 'Check Relay.'),
+      /reconciling pending Hermes runs/,
+    );
   assert.equal(g.seen.length, 0);
+  assert.equal(await h.oneshotUsed(), false);
 });
 
-test('a openrelay-wake-v1 envelope sends only its instruction to the gateway', async (t) => {
+test('a disabled legacy selector still passes only the wake instruction to the gateway', async (t) => {
   const h = await home(t);
   const g = await gateway(t, {
     events: [{ event: 'run.completed', output: 'Replied.' }],
     status: { status: 'completed', output: 'Replied.', session_id: 's' },
   });
   const input = JSON.stringify({ protocol: 'openrelay-wake-v1', instruction: 'Read your inbox.' });
-  await runConfiguredHermes(h.config(g.url), input);
+  await runConfiguredHermes({ ...h.config(g.url), routing: { enabled: false } }, input);
   assert.deepEqual(g.seen.find((r) => r.url === '/v1/runs').body, { input: 'Read your inbox.' });
 });

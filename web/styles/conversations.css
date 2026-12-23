@@ -850,34 +850,6 @@ body:has(#workspace:not([hidden])) > #main {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* A mention reads as part of the sentence: medium-weight coloured text, violet for an agent and
-   blue for a person, with no box, so it keeps the line's rhythm. An active agent's is a button that
-   opens your DM with it and shows a faint tint of its colour on hover; the tint is translucent, so
-   it stays even on a hovered row. The reader's own mention is highlighted. */
-.message-mention {
-  display: inline;
-  margin: 0 -2px;
-  padding: 0 2px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--accent);
-  font: inherit;
-  font-weight: 500;
-  line-height: inherit;
-  vertical-align: baseline;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
-  transition: background-color var(--motion-fast) var(--ease-out-quint);
-}
-.message-mention.is-agent {
-  color: var(--agent-ink);
-}
-.message-mention.is-me {
-  background: var(--highlight);
-  color: var(--ink-strong);
-  font-weight: 600;
-}
 .message.is-continuation:not(.is-unread-boundary) .message-notified {
   display: none;
 }
@@ -887,21 +859,6 @@ body:has(#workspace:not([hidden])) > #main {
   max-width: 100%;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.message-mention[data-reference] {
-  color: inherit;
-  font-weight: inherit;
-  background: transparent;
-}
-button.message-mention {
-  cursor: pointer;
-}
-button.message-mention:hover {
-  background: color-mix(in srgb, var(--agent-ink) 10%, transparent);
-}
-button.message-mention:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
 }
 .message-text strong {
   font-weight: 600;

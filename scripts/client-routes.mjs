@@ -3,10 +3,8 @@
 // clients call, by name, and route() to fill in a path. The CLI's routes are written only here:
 // each serving operation sets client to the route name, and src/operations.ts resolves its method
 // and path here. src/registry.ts requires exactly one matching operation per route.
-// Three files ship on their own, without this table, and spell the paths they call:
-// deploy/hermes/run-hermes.mjs (OPENRELAY_ROUTES), scripts/owner-init.mjs and
-// deploy/google/smoke-test.mjs. tests/core/release/standalone-copies.test.mjs checks each of their methods and
-// paths against this table or the registry's operations.
+// scripts/owner-init.mjs and deploy/google/smoke-test.mjs ship without this table.
+// tests/core/release/standalone-copies.test.mjs checks their requests against the registry.
 
 // The webhook status envelope is shared by the server schema and installed clients.
 export const WEBHOOK_STATES = /** @type {const} */ ([

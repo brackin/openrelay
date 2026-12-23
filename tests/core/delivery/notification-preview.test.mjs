@@ -66,8 +66,7 @@ test('artifact, URL and JSON previews describe content without treating envelope
   assert.equal(preview('artifact', {}), 'Shared an attachment');
   assert.equal(
     preview('json', { kind: 'page', page_id: 'pag_retired' }),
-    'Shared a Wiki page (the Wiki has been removed)',
-    'a card from the removed Wiki never shows its page ID',
+    'kind: page · page_id: pag_retired',
   );
   assert.equal(preview('json', { kind: 'page', title: 'Build report' }), 'Build report');
   assert.equal(preview('text', ''), 'New message');

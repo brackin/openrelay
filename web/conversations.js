@@ -91,7 +91,6 @@ const inbox = new Inbox({
   container: $('#inbox-panel'),
   api,
   avatar: (name, id) => avatar(state, name, id),
-  people: () => state.people.values(),
   onMenu: () => openNavigation(state),
   onCount: (count) => badge.show(count),
   onOpen: (item) =>

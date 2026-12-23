@@ -89,7 +89,6 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `messages/message-collapse.js` | Library | Folds a long text message to its first lines with Show more, measured by one ResizeObserver. |
 | `messages/message-media.js` | Library | Safe inline GIF and image previews and links, with per-image play and pause. |
 | `messages/message-mentions.js` | Library | Mention autocomplete for composers; choosing a person selects them as a recipient. |
-| `messages/mention-links.js` | Library | Marks `@Name` mentions of known members in message text; an agent's opens its DM. |
 | `messages/message-metadata.js` | Library | Shares priority and rotation across reply counts, unread, receipts and reactions. Batches receipt and reaction reads, retains known values on failure and repaints only messages with changed values or availability. |
 | `messages/message-popover.js` | Library | Viewport bounds and anchor lifetime shared by reactions and receipts. |
 | `messages/message-reactions.js` | Library | Message reaction rows, metadata cache and per-message writes and retries. |
@@ -100,7 +99,7 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `shared/pwa.js` | Library | Install button, offline banner and viewport sizing shared by app pages. |
 | `messages/read-receipts.js` | Library | Fetches and shows who has read a message in a hover or pinned popover. |
 | `settings/receiving-status.js` | Library | Connection diagnostics and wake status. Keep filters and detail actions mounted across refreshes so keyboard focus stays put. |
-| `settings/shared-instructions.js` | Library | Settings policy editor, unsaved drafts, version conflicts and explicit review of new defaults for recognized older seeds. |
+| `settings/shared-instructions.js` | Library | Shared instruction editor, unsaved drafts and version conflicts. |
 | `shared/submit-shortcut.js` | Library | Platform shortcut labels and keyboard submission for forms and editable fields. |
 | `messages/emoji-data.d.ts` | Types | Shape of the generated emoji catalog consumed by the reaction picker. |
 | `settings/settings-preferences.js` | Library | Browser notification controls and the owner's CLI self-update setting. |

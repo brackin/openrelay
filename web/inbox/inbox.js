@@ -1,12 +1,10 @@
 // @ts-check
 // Human Inbox: messages addressed to the signed-in human, with Unread/All filters, bounded
-// paging, Mark all read and opening the exact message in chat. It reads like the transcript: one
-// heading with the filters, rows under day dividers, and mentions marked in each preview.
+// paging, Mark all read and opening the exact message in chat.
 import { getChatMotion } from '../chat/chat-motion.js';
 import { button, reconcileChildren } from '../shared/dom.js';
 import { messageTime } from '../shared/time.js';
 import { dayDividers } from '../chat/chat-dom.js';
-import { linkMentions } from '../messages/mention-links.js';
 import { appendPage } from '../chat/paged-feed.js';
 import { signedOut } from '../shared/api-client.js';
 
@@ -34,7 +32,7 @@ function contextLabel(item) {
   return context + (item.topic_root_id && item.conversation.kind !== 'direct' ? ' · Reply' : '');
 }
 // Shows an item in its row: sender, avatar, context, time, preview and unread state.
-function paintRow(row, item, { avatar, members, renamed }) {
+function paintRow(row, item, avatar) {
   const face = row.querySelector('.inbox-avatar');
   row.classList.toggle('is-unread', !item.read_at);
   const icon = avatar(item.sender.name, item.sender.id);
@@ -46,10 +44,7 @@ function paintRow(row, item, { avatar, members, renamed }) {
   time.dateTime = item.created_at;
   time.title = new Date(item.created_at).toLocaleString();
   const preview = row.querySelector('.inbox-preview');
-  if (renamed || preview.textContent !== item.preview) {
-    preview.textContent = item.preview;
-    linkMentions(preview, members);
-  }
+  if (preview.textContent !== item.preview) preview.textContent = item.preview;
   row.querySelector('.inbox-unread-dot').hidden = Boolean(item.read_at);
   return row;
 }
@@ -73,7 +68,6 @@ export class Inbox {
   loadError = '';
   markError = '';
   openError = '';
-  memberNames = '';
 
   constructor(options) {
     this.options = options;
@@ -291,21 +285,14 @@ export class Inbox {
     const previous = new Map([...list.children].map((row) => [row.dataset.inboxMessage, row]));
     const dividerFor = dayDividers(list);
 
-    // Mark mentions without nesting a link inside a button. Members can load or
-    // change names after the first page, even if the number of people is unchanged.
-    const people = [...options.people()];
-    const names = JSON.stringify(people.map(({ id, name }) => [id, name]));
-    const members = { people, me: this.identity?.id };
-    const view = { avatar: options.avatar, members, renamed: names !== this.memberNames };
     /** @type {Element[]} */
     const nodes = [];
     items?.forEach((item) => {
       const divider = dividerFor(item);
       if (divider) nodes.push(divider);
       const row = previous.get(item.id) ?? this.rowFor(item.id);
-      nodes.push(paintRow(row, item, view));
+      nodes.push(paintRow(row, item, options.avatar));
     });
-    this.memberNames = names;
     reconcileChildren(list, nodes);
   }
 

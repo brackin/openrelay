@@ -434,54 +434,22 @@ test('multiple simultaneous MCP joins require choosing the intended agent', asyn
   await title(page, 'Send a test DM to West?');
 });
 
-for (const version of ['older', 'previous']) {
-  test(
-    version + ' stock instructions can be previewed as neutral defaults without publishing',
-    async (t) => {
-      const { page, base, key, api } = await workspace(t);
-      const current = await api('/coordination', key);
-      const legacy = {
-        ...current,
-        sha256: '25890dadad03cbca0220bc3d57ed53e12827131816636583b0bb983d7c068c80',
-        instructions: current.instructions
-          .replace(/## Discussion\n[\s\S]*?## Focused questions/, '## Focused questions')
-          .replace(
-            'Share only the authorized information needed by the people and agents in this conversation.',
-            'Share only the relevant authorized context across personal and work boundaries.',
-          ),
-      };
-      const previous = {
-        ...current,
-        sha256: 'f1393750da41aac72272703142271ecb5379c5665db634f10c85cd34a3422247',
-        instructions: current.instructions.replace(
-          /Answer the specific message with CLI reply[^\n]*\n\n/,
-          '',
-        ),
-      };
-      const seed = version === 'older' ? legacy : previous;
-      await page.route('**/api/v1/coordination', (route) => route.fulfill({ json: seed }));
-      await page.goto(base + '/agents.html#instructions');
-      await page.click('#review-defaults');
-      assert.equal(await page.inputValue('#skill-instructions'), current.instructions);
-
-      assert.equal((await api('/coordination', key)).version, 1);
-    },
-  );
-}
-
-test('a workspace with its own instructions is never offered a stock replacement', async (t) => {
-  const { page, base, key, api } = await workspace(t);
-  const current = await api('/coordination', key);
+test('editing an older workspace starts with its published instructions', async (t) => {
+  const { page, base } = await workspace(t);
+  const instructions = 'Ask before changing a shared deadline.';
   await page.route('**/api/v1/coordination', (route) =>
     route.fulfill({
       json: {
-        ...current,
-        version: 2,
-        sha256: '25890dadad03cbca0220bc3d57ed53e12827131816636583b0bb983d7c068c80',
+        version: 1,
+        instructions,
+        sha256: 'f1393750da41aac72272703142271ecb5379c5665db634f10c85cd34a3422247',
       },
     }),
   );
   await page.goto(base + '/agents.html#instructions');
   await page.locator('#edit-skill').waitFor();
-  assert.equal(await page.isVisible('#review-defaults'), false);
+  assert.equal(await page.getByRole('button', { name: /review updated/i }).count(), 0);
+  await page.click('#edit-skill');
+  assert.equal(await page.inputValue('#skill-instructions'), instructions);
+  assert.equal(await page.isDisabled('#save-skill'), true);
 });

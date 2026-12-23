@@ -56,7 +56,7 @@ samp {
   /* A reaction you added: a lighter blue tint than a selected surface. */
   --accent-tint: #f3f7ff;
   --accent-tint-line: #dce6fb;
-  /* Agent violet for mentions, task assignees and the Relay mark. */
+  /* Agent violet for task assignees and the Relay mark. */
   --agent-ink: #5b3fd1;
   --agent-soft: #f3f0ff;
   /* An agent working on a request: muted text a light band sweeps across, as ChatGPT and Ando

@@ -564,6 +564,22 @@ test('Hermes runner requires a successful nonempty terminal result, not prose or
   );
 });
 
+test('a pending approval preserves the original Hermes session', async (t) => {
+  const { dir } = await fixture(t);
+  const executable = join(dir, 'approval-hermes');
+  await writeFile(
+    executable,
+    '#!' +
+      process.execPath +
+      '\nconsole.log(JSON.stringify({ type: "result", exit_code: 3, session_id: "pending-session" })); process.exitCode = 3;',
+    { mode: 0o700 },
+  );
+  await assert.rejects(runHermes({ executable, cwd: dir }, 'Check Relay.'), {
+    kind: 'approval_pending',
+    session_id: 'pending-session',
+  });
+});
+
 test('Hermes wrapper passes literal stdin and exact noninteractive flags; emits no final prose or credentials', async (t) => {
   const f = await fixture(t);
   const executable = join(f.dir, 'fixture-hermes'),

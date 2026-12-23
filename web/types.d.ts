@@ -2,8 +2,6 @@
 // imports them with /** @import { Person } from './types.js' */.
 
 declare global {
-  // Filled by the Settings build from a new, in-memory workspace.
-  const __OPENRELAY_WORKSPACE_DEFAULTS__: string;
   // The modules use null for "no timer". WebIDL converts it to 0, which names no timer.
   function clearTimeout(id: number | null | undefined): void;
 }
@@ -46,7 +44,6 @@ export interface Message {
   topic_root_id?: string;
   mentions?: string[];
   notify?: 'all';
-  inherited?: boolean;
   requires_recipients?: boolean;
   idempotency_key?: string;
   /** Reply-thread counts on a conversation's topic list. */

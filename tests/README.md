@@ -62,7 +62,6 @@ For a first install, start with [local setup](core/server/setup-local.test.mjs),
 | `helpers/cli-fetch.mjs` | Test helper | Subprocess preload that sends requests to the test worker, records them and can simulate losing a committed response. |
 | `helpers/conversation-api.mjs` | Test helper | API fixture with seeded identities, authenticated calls, an owner-only option and optional pre-migration schema. |
 | `helpers/frontend.mjs` | Test helper | Rebuilds edited frontend sources in a temporary checkout of `web/` and `public/`. |
-| `helpers/hermes-routing.mjs` | Test helper | Local Hermes routing ledger, simulated model calls and acknowledgments. |
 | `helpers/mcp-client.mjs` | Test helper | Connects a real MCP client to an in-memory API fixture for the selected protocol version. |
 | `helpers/worker.mjs` | Test helper | Bundles `src/index.ts` once per test process. Exposes the API worker, hash helper and bundle source for CLI subprocesses. |
 | `helpers/native-browser.mjs` | Test helper | Starts an isolated app and browser, tracks requests and detects page errors. Use `initialize: false` to seed custom identities and `holdRequest` to pause the next request. |

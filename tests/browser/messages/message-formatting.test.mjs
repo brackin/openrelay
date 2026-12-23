@@ -400,7 +400,7 @@ browserTest(
 );
 
 browserTest(
-  'mentions of members are marked: an agent opens its DM, the reader is highlighted, code and email stay plain',
+  'addressed names stay plain in the transcript and Inbox while inline code still renders',
   { timeout: 45000 },
   async ({ page, owner, send, muse, start }) => {
     const me = owner.principal.name;
@@ -411,31 +411,15 @@ browserTest(
     );
     await start();
     const text = body(page, message.id);
-    await text.locator('.message-mention').first().waitFor();
-    const mine = text.locator('.message-mention.is-me');
-    assert.equal(await mine.innerText(), '@' + me);
-    assert.equal(
-      await mine.evaluate((node) => node.tagName),
-      'SPAN',
-      'my own mention is not a link',
-    );
-    const grok = text.getByRole('button', { name: '@grok bot', exact: true });
-    assert.equal(await grok.getAttribute('class'), 'message-mention is-agent');
-    assert.equal(
-      await text.locator('.message-mention').count(),
-      2,
-      'email and code are not mentions',
-    );
+    assert.ok((await text.innerText()).includes('@' + me + ' the draft is ready. @grok bot'));
+    assert.equal(await text.locator('button, a, [data-person-id]').count(), 0);
     assert.equal(await text.locator('code').innerText(), '@Muse');
-    await grok.click();
-    await page.locator('#thread-title').filter({ hasText: 'Grok Bot' }).waitFor();
-    assert.equal(await page.locator('#dm-list .thread-item.selected').count(), 1);
-    // The Inbox marks the same mention in its preview, without a link inside the row's button.
     await page.locator('#inbox-link').click();
     await page.locator('[data-inbox-filter="all"]').click();
     const item = page.locator(`.inbox-item[data-inbox-message="${message.id}"]`);
-    await item.locator('.message-mention.is-me').waitFor();
-    assert.equal(await item.locator('button').count(), 0);
+    const preview = item.locator('.inbox-preview');
+    assert.ok((await preview.innerText()).startsWith('@' + me + ' the draft is ready.'));
+    assert.equal(await preview.locator('*').count(), 0);
     assert.equal(
       await page.locator('.inbox-list > .message-day-divider').first().innerText(),
       'Today',

@@ -7,7 +7,6 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { migrate, openDatabase } from '../../server/sqlite.mjs';
 import { documentationPages } from './documentation.mjs';
 
 const pages = ['index.html', 'manage.html', 'agents.html', 'mcp-connect.html'];
@@ -29,32 +28,8 @@ const versionIconLinks = (html, versions) =>
     (link, start, path) => (versions.has(path) ? `${start}${path}?v=${versions.get(path)}"` : link),
   );
 
-// The same migrations initialize both a new workspace and the optional Settings preview.
-// Never read a developer's database or include any operator-published instructions.
-function workspaceDefaults() {
-  const db = openDatabase(':memory:');
-  try {
-    migrate(db, fileURLToPath(new URL('../../migrations/', import.meta.url)));
-    const seed = db
-      .prepare('SELECT instructions, hash FROM coordination_revisions WHERE version=1')
-      .get();
-    if (
-      typeof seed?.instructions !== 'string' ||
-      createHash('sha256').update(seed.instructions).digest('hex') !== seed.hash
-    )
-      throw new Error('Check the initial workspace instructions and their stored hash.');
-    return seed.instructions;
-  } finally {
-    db.close();
-  }
-}
-
 async function compileAsset(root, source) {
   if (source.endsWith('.js')) {
-    /** @type {Record<string, string>} */
-    const define = {};
-    if (source === '/agents.js')
-      define.__OPENRELAY_WORKSPACE_DEFAULTS__ = JSON.stringify(workspaceDefaults());
     const result = await build({
       absWorkingDir: resolve(root),
       entryPoints: ['web' + source],
@@ -63,7 +38,6 @@ async function compileAsset(root, source) {
       write: false,
       format: 'esm',
       platform: 'browser',
-      define,
       target: 'es2022',
       charset: 'utf8',
       legalComments: 'none',

@@ -1,7 +1,5 @@
-// Files that ship on their own cannot import the shared tables, so they keep copies: the routed
-// Hermes runner, owner initialization and the deployment smoke test spell the API paths they
-// call, and the Hermes runner keeps the read-tool list its native hook also keeps. Each copy
-// must still match its source.
+// The owner setup and VM smoke test ship without the shared route table.
+// Check the paths they call against the API registry.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -9,10 +7,8 @@ import { join } from 'node:path';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { importSource } from '../../../scripts/build/source-bundle.mjs';
 import { migrate, openDatabase } from '../../../server/sqlite.mjs';
-import { ROUTES } from '../../../scripts/client-routes.mjs';
 import { initializeOwner } from '../../../scripts/owner-init.mjs';
 import { runSmoke } from '../../../deploy/google/smoke-test.mjs';
-import { READ_TOOLS, OPENRELAY_ROUTES } from '../../../deploy/hermes/run-hermes.mjs';
 
 const { worker, operations } = await importSource(`
   export { default as worker } from './src/index.ts';
@@ -23,12 +19,6 @@ const { worker, operations } = await importSource(`
 function served(method, path) {
   return operations.some((op) => op.method === method && op.match(path) !== null);
 }
-
-test('the routed Hermes runner calls each Relay route with the client route table method and path', () => {
-  assert.ok(Object.keys(OPENRELAY_ROUTES).length > 0);
-  for (const [name, target] of Object.entries(OPENRELAY_ROUTES))
-    assert.deepEqual(target, ROUTES[name], `OPENRELAY_ROUTES.${name} differs from ROUTES.${name}`);
-});
 
 test('owner initialization and the deployment smoke test call only routes the registry serves', async (t) => {
   const db = openDatabase(':memory:');
@@ -92,15 +82,4 @@ test('owner initialization and the deployment smoke test call only routes the re
       `${call} is not a registry operation`,
     );
   }
-});
-
-test('the Hermes runner and its native hook treat the same tools as reads', async () => {
-  const plugin = await readFile(
-    new URL('../../../deploy/hermes/routing_plugin.py', import.meta.url),
-    'utf8',
-  );
-  const declaration = /^SAFE_READS = frozenset\(\{([^}]*)\}\)$/m.exec(plugin);
-  assert.ok(declaration, 'routing_plugin.py declares SAFE_READS');
-  const safeReads = [...(declaration?.[1] ?? '').matchAll(/"([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(safeReads.toSorted(), [...READ_TOOLS].toSorted());
 });

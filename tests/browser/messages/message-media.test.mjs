@@ -884,35 +884,3 @@ browserTest(
     assert.equal(stored.content.reply_to, root.id);
   },
 );
-
-browserTest(
-  'a card from the removed Wiki shows one plain line, without its page ID or a link, in the message and as its thread context',
-  { timeout: 30000 },
-  async ({ page, api, owner, muse, start }) => {
-    const team = (await api('/team', owner.access_key)).thread;
-    const card = (
-      await api('/messages', muse.token.token, {
-        thread_id: team.id,
-        type: 'json',
-        content: { kind: 'page', page_id: 'pag_retired_fixture' },
-      })
-    ).message;
-    const line = 'Shared a Wiki page (the Wiki has been removed)';
-    await start('thread=' + team.id);
-    const message = page.locator(`#messages .message[data-message="${card.id}"]`);
-    await message.waitFor();
-    assert.equal(await message.locator('.message-text').textContent(), line);
-    assert.equal(await message.locator('pre, a').count(), 0, 'no raw JSON and no dead link');
-    assert.doesNotMatch(await message.innerText(), /pag_retired_fixture|"kind"/);
-    await page.evaluate(
-      ([thread, topic]) => {
-        location.hash = 'thread=' + thread + '&topic=' + topic;
-      },
-      [card.thread_id, card.id],
-    );
-    await page.waitForFunction(
-      (text) => document.querySelector('#topic-context-text')?.textContent === text,
-      line,
-    );
-  },
-);

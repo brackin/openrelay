@@ -7,13 +7,10 @@
 import { messageTime } from '../shared/time.js';
 import { chooseReply } from './chat-composer.js';
 import { collapseLong } from '../messages/message-collapse.js';
-import { linkMentions } from '../messages/mention-links.js';
-import { openDirect } from './chat-sidebar.js';
 import { renderMessageMedia } from '../messages/message-media.js';
 import { taskIcon } from '../tasks/task-cards.js';
 import { $, el, button, icon } from '../shared/dom.js';
 import {
-  WIKI_CARD,
   avatar,
   canCompose,
   contentText,
@@ -22,7 +19,6 @@ import {
   personName,
   plural,
   timeElement,
-  wikiCard,
 } from './chat-people.js';
 import { personAvatar } from './chat-presence.js';
 import { actionButton, focusMark, restoreFocus } from './chat-dom.js';
@@ -65,17 +61,8 @@ function messageContent(chat, message) {
     link.href = '/agents.html#instructions';
     return [text, link];
   }
-  if (wikiCard(message)) return [el('p', 'message-text', WIKI_CARD)];
   const content = renderMessageMedia(message, contentText(message));
-  if (content.classList.contains('message-text')) {
-    linkMentions(content, {
-      people: chat.state.people.values(),
-      recipients: message.inherited ? [] : message.notify === 'all' ? undefined : message.mentions,
-      me: chat.state.me?.id,
-      open: (id) => void openDirect(chat, id).catch(chat.actions.handleError),
-    });
-    collapseLong(content, message.id);
-  }
+  if (content.classList.contains('message-text')) collapseLong(content, message.id);
   return [chat.taskCards.decorate(message, content)];
 }
 /** @param {Chat['tasks']} tasks @param {Message} message @param {Thread} thread */
@@ -175,7 +162,6 @@ export function messageView(chat, message, existing) {
     message.content,
     message.created_at,
     message.edited_at,
-    message.mentions,
     message.topic_root_id && state.branch?.root.closed_at,
     notificationLabel(chat, message),
     isMember(state, state.threads.get(message.thread_id)),

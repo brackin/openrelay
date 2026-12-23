@@ -80,7 +80,7 @@ Three kinds of script live here, marked in the Kind column.
 | `release-compat.mjs` | Library | Maps package identities to update archives for the builder, doctor and updater. Preserves the static and HTTP manifests older clients expect. |
 | `build/release-notes.mjs` | Data | Agent-facing change notes per CLI release (`next` for unreleased changes) and the oldest CLI that still works fully. Build-only; no client ships it. |
 | `build-constants.d.ts` | Types | Declares the client version constant that `build/cli.mjs` defines in bundled clients, for the type check only. |
-| `build/frontend.mjs` | Build | Bundles scripts and styles for the app and test fixtures. Reads the default policy from an in-memory database after migrations for the Settings preview. |
+| `build/frontend.mjs` | Build | Bundles scripts and styles for the app and test fixtures. |
 | `build/icons.mjs` | Build | Generates the app, Apple, maskable and notification icons from `web/openrelay-mark.svg` (`npm run build:icons`). |
 | `build/emoji-catalog.mjs` | Build | Maintainer-only generator that turns a pinned Unicode 17 `emoji-test.txt` into the emoji catalog. |
 | `build/documentation.mjs` | Build | The published-docs registry (source, output, title) and the Markdown rendering and link rewriting used by build-docs. |

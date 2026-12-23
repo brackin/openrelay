@@ -10,27 +10,18 @@ import { clockTime } from '../shared/time.js';
 import { el } from '../shared/dom.js';
 import { PANES, sharedChannel } from './chat-state.js';
 
-export const WIKI_CARD = 'Shared a Wiki page (the Wiki has been removed)';
 /** @param {Partial<Message> | null | undefined} message */
 export function contentText(message) {
   if (!message) return '';
   if (typeof message.content === 'string') return message.content;
   if (message.type === 'artifact')
     return String(message.content?.name || message.content?.url || 'Attachment');
-  if (wikiCard(message)) return WIKI_CARD;
   return JSON.stringify(message.content, null, 2) ?? '';
 }
 // The kind of a JSON message, such as 'task'.
 /** @param {Partial<Message> | null | undefined} message */
 export function jsonKind(message) {
   return message?.type === 'json' ? message.content?.kind : undefined;
-}
-// A card the removed Wiki posted, in exactly its shape. Other JSON of kind 'page' shows as JSON.
-// The server's notification preview recognizes the same shape.
-/** @param {Partial<Message> | null | undefined} message */
-export function wikiCard(message) {
-  const page = jsonKind(message) === 'page' ? message?.content.page_id : null;
-  return typeof page === 'string' && /^pag_[A-Za-z0-9_-]{1,76}$/.test(page);
 }
 /** @param {number} count @param {string} one @param {string} many */
 export function plural(count, one, many) {

@@ -49,13 +49,10 @@ browserTest(
     await row(broadcast).waitFor();
     assert.equal(await row(plain).locator('.message-notified').innerText(), 'Notified Muse');
     assert.equal(await row(ref).locator('.message-notified').innerText(), 'Notified Muse');
-    assert.equal(await row(ref).locator('[data-reference="true"]').count(), 2);
-    assert.equal(await row(ref).locator('.is-me').count(), 0);
     assert.equal(
       await row(broadcast).locator('.message-notified').innerText(),
       'Notified everyone',
     );
-    assert.equal(await row(broadcast).locator('.message-mention.is-me').count(), 1);
     await page.setViewportSize({ width: 375, height: 710 });
     await row(plain).locator('.message-notified').waitFor();
     await row(broadcast).locator('.message-notified').waitFor();

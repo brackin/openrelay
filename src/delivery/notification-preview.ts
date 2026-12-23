@@ -106,19 +106,10 @@ function previewText(type: string, content: unknown): string {
   if (type === 'url') return linkLabel(content) || 'Shared a link';
   return plainText(contentText(type, content));
 }
-/**
- * A card the removed Wiki posted, in exactly its shape. It reads as chat shows it, never with its
- * page ID; other JSON of kind 'page' is previewed like any JSON.
- */
-function wikiCard(type: string, object: Row | null): boolean {
-  const page = type === 'json' && object?.kind === 'page' ? object.page_id : null;
-  return typeof page === 'string' && /^pag_[A-Za-z0-9_-]{1,76}$/.test(page);
-}
 export function notificationPreview(type: string, content: unknown): string {
   const object = record(content);
   if (type === 'json' && object?.kind === 'task' && typeof object.task_id === 'string')
     return taskEvents.get(object.event) ?? 'Shared a task';
-  if (wikiCard(type, object)) return 'Shared a Wiki page (the Wiki has been removed)';
   return (
     notificationLabel(previewText(type, content), 240) ||
     (type === 'artifact' ? ATTACHMENT : type === 'json' ? DATA : 'New message')

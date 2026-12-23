@@ -176,14 +176,6 @@
     },
     {
       "files": [
-        "web/settings/shared-instructions.js"
-      ],
-      "globals": {
-        "__OPENRELAY_WORKSPACE_DEFAULTS__": "readonly"
-      }
-    },
-    {
-      "files": [
         "public/sw.js"
       ],
       "env": {
