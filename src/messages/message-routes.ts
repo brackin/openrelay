@@ -14,7 +14,6 @@ import { agentRead } from '../agents/agent-output';
 import { sendMessage } from './send-message';
 import { agentReads, cursorMessage, messagePaging } from './message-pages';
 import {
-  clientRoute,
   compact,
   cursor,
   flag,
@@ -60,7 +59,7 @@ export function readableMessage(env: Env, p: Principal, messageId: string) {
 }
 
 export const readInbox = operation({
-  ...clientRoute('check_inbox'),
+  client: 'check_inbox',
   auth: 'signed-in',
   mcpChannels: 'context',
   mcp: {
@@ -150,7 +149,7 @@ export const readInbox = operation({
 });
 
 const readMessageReceipts = operation({
-  ...clientRoute('get_message_receipts'),
+  client: 'get_message_receipts',
   auth: 'signed-in',
   mcpChannels: 'fresh',
   params: pathId,
@@ -173,7 +172,7 @@ const readMessageReceipts = operation({
 });
 
 const readMessage = operation({
-  ...clientRoute('read_message'),
+  client: 'read_message',
   auth: 'signed-in',
   params: pathId,
   summary: 'Read a message and all recipient receipts',

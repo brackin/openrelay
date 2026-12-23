@@ -3,16 +3,7 @@ import { z } from 'zod/v4';
 import { fail } from '../security';
 import { memberOf, viewerTitle } from './conversation-access';
 import { messagePaging } from '../messages/message-pages';
-import {
-  clientRoute,
-  limit,
-  operation,
-  pageQuery,
-  parse,
-  refuse,
-  reply,
-  toolPage,
-} from '../operations';
+import { limit, operation, pageQuery, parse, refuse, reply, toolPage } from '../operations';
 import {
   decode,
   literal,
@@ -126,7 +117,7 @@ function activityBoundary(after: string, descending: boolean) {
   };
 }
 export const listThreads = operation({
-  ...clientRoute('list_threads'),
+  client: 'list_threads',
   auth: 'signed-in',
   mcpChannels: 'fresh',
   query: z.object({

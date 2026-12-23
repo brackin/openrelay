@@ -4,14 +4,7 @@ import type { Principal } from '../types';
 import { fail, id } from '../security';
 import { ensureSharedChannels, requireRoom } from '../conversations/channels';
 import { queryReader } from '../validation';
-import {
-  clientRoute,
-  identifier,
-  mcpTool,
-  operation,
-  type Operation,
-  type SignedIn,
-} from '../operations';
+import { identifier, mcpTool, operation, type Operation, type SignedIn } from '../operations';
 import { TaskMutation } from './task-schemas';
 import { run, tx } from '../db';
 import {
@@ -92,7 +85,7 @@ function draft(principal: Principal, input: z.output<typeof createBody>): Task {
   return task;
 }
 const createTask = operation({
-  ...clientRoute('create_task'),
+  client: 'create_task',
   auth: 'signed-in',
   query: taskQuery,
   body: createBody,
@@ -179,7 +172,7 @@ const ownership =
   'Only the accepted owner or an authorized human manager changes owned progress. ';
 function taskChange(action: Action, summary: string, description = ownership) {
   return operation({
-    ...clientRoute(`${action}_task`),
+    client: `${action}_task`,
     auth: 'signed-in',
     params: taskPath,
     query: taskQuery,

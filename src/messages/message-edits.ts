@@ -11,7 +11,6 @@ import { isText, textRefusal } from './message-input';
 import { many, maybe, num, one, parseJsonColumn, run, shape, text, tx } from '../db';
 import {
   after,
-  clientRoute,
   identifier,
   limit,
   operation,
@@ -67,7 +66,7 @@ function replaceContent(env: Env, messageId: string, content: string) {
 }
 
 const editMessage = operation({
-  ...clientRoute('edit_message'),
+  client: 'edit_message',
   auth: 'signed-in',
   mcpChannels: 'fresh',
   params: pathId,

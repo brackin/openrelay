@@ -16,7 +16,6 @@ import {
   type Decoded,
 } from '../db';
 import {
-  clientRoute,
   documented,
   issue,
   operation,
@@ -75,7 +74,7 @@ function visible(env: Env, row: Pairing) {
 const code = text('code', 256).meta({ writeOnly: true });
 
 const resolvePairing = publicOperation({
-  ...clientRoute('resolve_invitation'),
+  client: 'resolve_invitation',
   body: z.object({ code }),
   summary: 'Read public invitation facts from a short link',
   description:
@@ -105,7 +104,7 @@ const resolvePairing = publicOperation({
   },
 });
 const requestPairing = publicOperation({
-  ...clientRoute('request_pairing'),
+  client: 'request_pairing',
   body: z.object({
     code,
     token_hash: text('token_hash', 64)

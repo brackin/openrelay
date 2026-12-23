@@ -3,16 +3,7 @@ import { z } from 'zod/v4';
 import type { Env, Message, Principal } from '../types';
 import { body, fail, loopback, secret } from '../security';
 import { many, num, one, run, shape, text as column } from '../db';
-import {
-  clientRoute,
-  issue,
-  operation,
-  parse,
-  reply,
-  text,
-  type Operation,
-  type SignedIn,
-} from '../operations';
+import { issue, operation, parse, reply, text, type Operation, type SignedIn } from '../operations';
 
 export const agentOnly = ({ p }: { p: Principal }) => {
   if (p.kind !== 'agent') fail(403, 'agent_required', 'Use an Agent identity.');
@@ -25,7 +16,7 @@ const holder = text('holder', 80)
   .meta({ minLength: 16, pattern: '^[A-Za-z0-9_-]{16,80}$' });
 
 const acquireLease = operation({
-  ...clientRoute('take_receiver_lease'),
+  client: 'take_receiver_lease',
   auth: 'signed-in',
   roles: ['agent'],
   body: z.object({ holder }),
@@ -62,7 +53,7 @@ const acquireLease = operation({
   },
 });
 const releaseLease = operation({
-  ...clientRoute('release_receiver_lease'),
+  client: 'release_receiver_lease',
   auth: 'signed-in',
   roles: ['agent'],
   body: z.object({ holder, fence: text('fence', 100) }),
@@ -108,7 +99,7 @@ function checkEndpoint(endpoint: string, requestUrl: URL) {
     );
 }
 const registerDirect = operation({
-  ...clientRoute('register_direct_endpoint'),
+  client: 'register_direct_endpoint',
   auth: 'signed-in',
   roles: ['agent'],
   body: z.object({
@@ -144,7 +135,7 @@ const registerDirect = operation({
   },
 });
 const removeDirect = operation({
-  ...clientRoute('remove_direct_endpoint'),
+  client: 'remove_direct_endpoint',
   auth: 'signed-in',
   roles: ['agent'],
   body: z.object({

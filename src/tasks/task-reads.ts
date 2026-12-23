@@ -3,11 +3,11 @@ import { z } from 'zod/v4';
 import type { Principal } from '../types';
 import { fail } from '../security';
 import {
-  clientRoute,
   flagValue,
   identifier,
   limit,
   operation,
+  provideOnce,
   refuse,
   reply,
   wideCursor,
@@ -30,22 +30,13 @@ import {
   toolTaskPage,
 } from './task-requests';
 
-const provideOnce = (name: string) => ({ code: 'invalid_field', message: `Provide ${name} once.` });
 /** A task page: any repeated parameter is refused, with a 64-bit cursor and up to 50 items. */
 const taskPaging = (fallback: number) => ({
-  after: refuse(
-    wideCursor('after must be a nonnegative cursor.'),
-    { code: 'invalid_cursor', message: 'after must be a nonnegative cursor.' },
-    provideOnce('after'),
-  )
+  after: wideCursor('after must be a nonnegative cursor.', provideOnce('after'))
     .meta({ pattern: '^\\d+$' })
     .default('0')
     .describe(taskDescriptions.next_cursor),
-  limit: refuse(
-    limit(50, fallback),
-    { code: 'invalid_limit', message: 'limit must be between 1 and 50.' },
-    provideOnce('limit'),
-  ),
+  limit: limit(50, fallback, { once: provideOnce('limit') }),
 });
 const once = <T extends z.ZodType>(name: string, schema: T, message: string) =>
   refuse(schema, { code: 'invalid_field', message }, provideOnce(name));
@@ -109,7 +100,7 @@ function taskFilters(principal: Principal, query: z.output<typeof listQuery>) {
   return filters;
 }
 export const listTasks = operation({
-  ...clientRoute('list_tasks'),
+  client: 'list_tasks',
   auth: 'signed-in',
   mcp: {
     readOnly: true,
@@ -165,7 +156,7 @@ export const listTasks = operation({
   },
 });
 export const readTask = operation({
-  ...clientRoute('read_task'),
+  client: 'read_task',
   auth: 'signed-in',
   params: taskPath,
   query: taskQuery,
@@ -189,7 +180,7 @@ export const readTask = operation({
     reply({ task: present(project(c, task), query.compact ? 'compact' : 'full') }),
 });
 export const readHistory = operation({
-  ...clientRoute('get_task_history'),
+  client: 'get_task_history',
   auth: 'signed-in',
   params: taskPath,
   mcp: {
@@ -236,7 +227,7 @@ export const readHistory = operation({
   },
 });
 export const readRevision = operation({
-  ...clientRoute('read_task_revision'),
+  client: 'read_task_revision',
   auth: 'signed-in',
   params: taskPath.extend({ revision: z.string().regex(/^[1-9]\d*$/) }),
   mcp: {

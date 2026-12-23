@@ -1,9 +1,8 @@
 // @ts-check
 // The client route table: the method and path (under /api/v1) of each API operation the native
 // clients call, by name, and route() to fill in a path. The CLI's routes are written only here:
-// the operation that serves each takes its method, path and name from clientRoute() in
-// src/operations.ts, and src/registry.ts refuses to load unless exactly one operation serves each
-// route, under its name.
+// each serving operation sets client to the route name, and src/operations.ts resolves its method
+// and path here. src/registry.ts requires exactly one matching operation per route.
 // Three files ship on their own, without this table, and spell the paths they call:
 // deploy/hermes/run-hermes.mjs (OPENRELAY_ROUTES), scripts/owner-init.mjs and
 // deploy/google/smoke-test.mjs. tests/core/release/standalone-copies.test.mjs checks each of their methods and

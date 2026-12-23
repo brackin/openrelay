@@ -11,15 +11,7 @@ import { customChannels, channelSummary } from './custom-channels';
 import { agentRead } from '../agents/agent-output';
 import { agentReads } from '../messages/message-pages';
 import { topicPaging } from './topics';
-import {
-  clientRoute,
-  compact,
-  operation,
-  reply,
-  pathId,
-  type Operation,
-  type SignedIn,
-} from '../operations';
+import { compact, operation, reply, pathId, type Operation, type SignedIn } from '../operations';
 import { both, many, maybe, shape, text, num } from '../db';
 import { withClosedAt } from './closed-topics';
 import { withOwnerQuestions } from './owner-questions';
@@ -160,7 +152,7 @@ const listChannels = operation({
 });
 
 export const readTeam = operation({
-  ...clientRoute('list_team_topics'),
+  client: 'list_team_topics',
   auth: 'signed-in',
   mcpChannels: 'fresh',
   query: z.object({ compact, metadata_only: metadataOnly, ...topicPaging }),
@@ -190,7 +182,7 @@ export const readTeam = operation({
 });
 
 export const listConversationTopics = operation({
-  ...clientRoute('list_topics'),
+  client: 'list_topics',
   auth: 'signed-in',
   mcpChannels: 'fresh',
   params: pathId,

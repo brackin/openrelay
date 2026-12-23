@@ -10,7 +10,6 @@ import {
 } from '../conversations/conversation-access';
 import { EMOJI_GROUPS } from '../../web/messages/emoji-data.js';
 import {
-  clientRoute,
   identifier,
   issue,
   limit,
@@ -191,7 +190,7 @@ export const reactionCursor =
   'Decimal event cursor, at most 9223372036854775807. Omit for the latest 20 visible events; use 0 to page all visible history. Supply once.';
 
 const readUpdates = operation({
-  ...clientRoute('get_reaction_updates'),
+  client: 'get_reaction_updates',
   auth: 'signed-in',
   mcp: {
     readOnly: true,
@@ -307,7 +306,7 @@ function react({ env, p, request }: SignedIn, id: string, emoji: string) {
 }
 
 const readMessageReactions = operation({
-  ...clientRoute('get_message_reactions'),
+  client: 'get_message_reactions',
   auth: 'signed-in',
   params: pathId,
   mcp: {
@@ -333,7 +332,7 @@ function reactionWrite(
   description: string,
 ) {
   return operation({
-    ...clientRoute(name),
+    client: name,
     auth: 'signed-in',
     params: pathId,
     body: emojiBody,

@@ -40,11 +40,9 @@ export const BrowserWorkingThread = component('BrowserWorkingThread', {
         since: date.describe(
           'When this agent last picked up a message that asks it for something here.',
         ),
-        topic_root_id: z
-          .string()
-          .max(80)
-          .nullable()
-          .describe('The reply thread of that pickup, or null for the conversation itself.'),
+        topic_root_id: nullableId.describe(
+          'The reply thread of that pickup, or null for the conversation itself.',
+        ),
         expires_at: date.describe(
           'since plus 180 seconds: stop showing the agent as working then.',
         ),
@@ -118,6 +116,8 @@ export const AgentInstructions = component('AgentInstructions', {
     .optional()
     .describe('How this agent speaks and what it values. Omitted when cleared.'),
 });
+const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
+const cliVersion = z.string().min(1).max(100);
 export const CoordinationVersion = component('CoordinationVersion', {
   agent_instructions: AgentInstructions.optional().describe(
     'Replace the role and voice at every check. Missing or empty fields clear that part of the guidance.',
@@ -128,17 +128,13 @@ export const CoordinationVersion = component('CoordinationVersion', {
     .optional()
     .describe('Agent guidance revision on metadata-only reads.'),
   version: positiveInteger,
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  sha256,
   updated_at: date,
   release: z.object({
-    latest_cli_version: z.string().min(1).max(100),
-    mcp_version: z
-      .string()
-      .min(1)
-      .max(100)
-      .describe(
-        'Current MCP server version. Refresh cached tool metadata on a change when supported.',
-      ),
+    latest_cli_version: cliVersion,
+    mcp_version: cliVersion.describe(
+      'Current MCP server version. Refresh cached tool metadata on a change when supported.',
+    ),
     guide_path: z.string().min(1).max(200),
     capabilities: z.array(id),
     retired_surfaces: z
@@ -159,14 +155,12 @@ export const CoordinationChanges = component('CoordinationChanges', {
 export const CoordinationPolicy = component('CoordinationPolicy', {
   ...CoordinationVersion.shape,
   instructions: z.string().min(1),
-  hash: z.string().regex(/^[a-f0-9]{64}$/),
+  hash: sha256,
 });
 export const CoordinationPublication = component('CoordinationPublication', {
   ...CoordinationPolicy.shape,
   created: z.boolean(),
 });
-const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
-const cliVersion = z.string().min(1).max(100);
 const ClientDownload = z.object({
   path: z
     .string()

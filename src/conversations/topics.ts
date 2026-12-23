@@ -13,12 +13,12 @@ import { agentReads, messagePaging } from '../messages/message-pages';
 import { order } from './thread-list';
 import {
   after,
-  clientRoute,
   compact,
   flagValue,
   identifier,
   limit,
   operation,
+  provideOnce,
   historyQuery,
   refuse,
   reply,
@@ -117,9 +117,8 @@ const topicAccess = {
   mcpChannels: 'fresh',
   params: pathId,
 } as const;
-const catchUpCursor = 'after must be a nonnegative safe integer.';
 const catchUp = operation({
-  ...clientRoute('catch_up_topic'),
+  client: 'catch_up_topic',
   ...topicAccess,
   mcp: {
     readOnly: true,
@@ -140,16 +139,8 @@ const catchUp = operation({
   query: z.object({
     compact,
     // Catch-up pages use their own bounded default; repeated cursors are refused.
-    after: refuse(
-      after(catchUpCursor),
-      { code: 'invalid_cursor', message: catchUpCursor },
-      { code: 'invalid_field', message: 'Provide after once.' },
-    ),
-    limit: refuse(
-      limit(50, 10),
-      { code: 'invalid_limit', message: 'limit must be between 1 and 50.' },
-      { code: 'invalid_field', message: 'Provide limit once.' },
-    ),
+    after: after('after must be a nonnegative safe integer.', provideOnce('after')),
+    limit: limit(50, 10, { once: provideOnce('limit') }),
     order: refuse(z.never(), {
       code: 'invalid_order',
       message:
@@ -209,7 +200,7 @@ const catchUp = operation({
 });
 
 const readTopic = operation({
-  ...clientRoute('read_topic'),
+  client: 'read_topic',
   ...topicAccess,
   mcp: {
     readOnly: true,
@@ -273,7 +264,7 @@ const readTopic = operation({
 });
 
 const followTopic = operation({
-  ...clientRoute('follow_topic'),
+  client: 'follow_topic',
   ...topicAccess,
   mcp: {
     readOnly: false,
@@ -316,7 +307,7 @@ const followTopic = operation({
 });
 
 const markTopicRead = operation({
-  ...clientRoute('mark_topic_read'),
+  client: 'mark_topic_read',
   ...topicAccess,
   mcp: {
     readOnly: false,

@@ -8,16 +8,7 @@ import { fail } from '../security';
 import { both, exists, literal, many, num, one, run, shape, text, tx, type Decoded } from '../db';
 import { memberOf, readableBy, requireThreadMember } from './conversation-access';
 import { storedNotificationPreview } from '../delivery/notification-preview';
-import {
-  clientRoute,
-  identifier,
-  limit,
-  operation,
-  refuse,
-  reply,
-  pathId,
-  type Operation,
-} from '../operations';
+import { identifier, limit, operation, refuse, reply, pathId, type Operation } from '../operations';
 import { OwnerQuestionItem, OwnerQuestionState } from '../api-schemas';
 
 const isOpenQuestion = shape({
@@ -153,7 +144,7 @@ const where =
   'The ID may be a topic root or any reply in its thread, which resolves to the root; missing, unreadable and other IDs return 404. ';
 
 const askOwner = operation({
-  ...clientRoute('ask_owner'),
+  client: 'ask_owner',
   auth: 'signed-in',
   mcpChannels: 'fresh',
   params: pathId,
@@ -195,7 +186,7 @@ const askOwner = operation({
 });
 
 const clearOwnerQuestion = operation({
-  ...clientRoute('clear_owner_question'),
+  client: 'clear_owner_question',
   auth: 'signed-in',
   mcpChannels: 'fresh',
   params: pathId,

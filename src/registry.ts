@@ -142,7 +142,7 @@ export const routes: Table = [
 export const operations = routes.filter((route): route is Operation => 'match' in route);
 
 /** Refuses a client route table that drifts from `ops`. Exactly one operation serves each route: at its
- * method and path, marked with its name by clientRoute(), and with a tool of that name if it has one.
+ * method and path, with its registered client name, and with a tool of that name if it has one.
  * Every operation marked with a client route is in the table. */
 export function checkClientRoutes(
   table: Readonly<Record<string, { method: string; path: string }>>,

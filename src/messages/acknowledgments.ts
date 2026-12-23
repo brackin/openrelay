@@ -3,13 +3,13 @@ import { z } from 'zod/v4';
 import { tx } from '../db';
 import { ackMessage } from '../store';
 import { fail } from '../security';
-import { clientRoute, identifier, operation, reply, pathId, type Operation } from '../operations';
+import { identifier, operation, reply, pathId, type Operation } from '../operations';
 import { date, id } from '../api-schemas';
 
 const acknowledgment = z.object({ message_id: id, acked_at: date });
 
 const acknowledgeMessage = operation({
-  ...clientRoute('ack_message'),
+  client: 'ack_message',
   auth: 'signed-in',
   fence: true,
   params: pathId,
@@ -27,7 +27,7 @@ const acknowledgeMessage = operation({
 const messageIds = z.array(identifier).min(1).max(50);
 // Several acknowledgments in one request, so an agent handles a page of its inbox in one step.
 const acknowledgeMessages = operation({
-  ...clientRoute('acknowledge_message'),
+  client: 'acknowledge_message',
   auth: 'signed-in',
   mcpChannels: 'fresh',
   fence: true,

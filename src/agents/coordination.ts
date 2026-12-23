@@ -4,7 +4,6 @@ import type { Env, Principal } from '../types';
 import { expectRevision, fail, hash } from '../security';
 import pkg from '../../package.json';
 import {
-  clientRoute,
   operation,
   positiveVersion,
   pathId,
@@ -262,7 +261,7 @@ function policy({ env, request, p }: SignedIn, metadataOnly: boolean, since?: nu
 const revalidation = { 'If-None-Match': { schema: z.string().min(1) } };
 
 export const readPolicy = operation({
-  ...clientRoute('read_coordination'),
+  client: 'read_coordination',
   auth: 'signed-in',
   mcpChannels: 'context',
   headers: revalidation,
@@ -279,7 +278,7 @@ export const readPolicy = operation({
   run: (c, { query: { since } }) => policy(c, false, since),
 });
 const readPolicyVersion = operation({
-  ...clientRoute('read_coordination_version'),
+  client: 'read_coordination_version',
   auth: 'signed-in',
   headers: revalidation,
   summary: 'Read compact shared policy version metadata',

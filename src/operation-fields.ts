@@ -33,16 +33,21 @@ export const principalIds = (field: string) =>
 /** A path segment: any nonempty text the route matched. */
 export const segment = z.string().min(1);
 export const pathId = z.object({ id: segment });
+export const provideOnce = (name: string) => ({
+  code: 'invalid_field',
+  message: `Provide ${name} once.`,
+});
 const safeInteger = (value: string) => /^\d+$/.test(value) && Number.isSafeInteger(Number(value));
 /** A query cursor: a nonnegative safe integer in decimal, kept as text. */
-export const cursor = (message: string) =>
-  refuse(z.string().refine(safeInteger), { code: 'invalid_cursor', message }).meta({
+export const cursor = (message: string, once?: Refusal) =>
+  refuse(z.string().refine(safeInteger), { code: 'invalid_cursor', message }, once).meta({
     type: 'integer',
     minimum: 0,
     maximum: Number.MAX_SAFE_INTEGER,
   });
 /** A page cursor that starts at 0. */
-export const after = (message: string) => cursor(message).default('0').meta({ default: 0 });
+export const after = (message: string, once?: Refusal) =>
+  cursor(message, once).default('0').meta({ default: 0 });
 // Both surfaces accept the positive SQLite row range and the initial cursor 0.
 // Check decimal syntax before BigInt because Zod can run refinements after a failed regex.
 const rowDigits = /^\d{1,19}$/;
@@ -51,12 +56,12 @@ const rowCursor = z
   .regex(rowDigits)
   .refine((value) => !rowDigits.test(value) || BigInt(value) <= 9223372036854775807n);
 /** A repeated HTTP cursor is refused. Normalize leading zeros for the query. */
-export const wideCursor = (message: string) => {
+export const wideCursor = (message: string, once?: Refusal) => {
   const refusal = { code: 'invalid_cursor', message };
   return refuse(
     rowCursor.transform((value) => BigInt(value).toString()),
     refusal,
-    refusal,
+    once ?? refusal,
   );
 };
 /** A query page size from 1 to `max`, `fallback` when absent; `once` refuses a repeated size the same way, or as it says. */
@@ -97,9 +102,8 @@ export const flag = (message: string, fallback = false, once = false) => {
 /** A field run() checks itself, in its own order and with its own refusals, documented as `docs`. */
 export const documented = (docs: Record<string, unknown>) => z.unknown().optional().meta(docs);
 /** The optional expected_principal_id a browser sends to confirm who is signed in (see Spec.identity). */
-export const expectedPrincipal = (
-  once: Refusal = { code: 'invalid_field', message: 'Provide expected_principal_id once.' },
-) => refuse(z.string().min(1).max(80), once, once).optional();
+export const expectedPrincipal = (once: Refusal = provideOnce('expected_principal_id')) =>
+  refuse(z.string().min(1).max(80), once, once).optional();
 export const browserIdentity = {
   identity: 'Your signed-in identity changed. Reload Relay.',
   query: z.object({

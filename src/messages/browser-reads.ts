@@ -4,7 +4,15 @@ import type { Env } from '../types';
 import { fail } from '../security';
 import { taskChangeToken } from '../tasks/task-records';
 import { many, maybe, num, one, rows, run, shape, text } from '../db';
-import { documented, operation, parse, refuse, reply, type Operation } from '../operations';
+import {
+  documented,
+  operation,
+  parse,
+  provideOnce,
+  refuse,
+  reply,
+  type Operation,
+} from '../operations';
 import { messageId, messageIdList, messageIdsDocs } from './read-receipts';
 import { id, Ok } from '../api-schemas';
 import { BrowserUnreadConversation } from '../status-schemas';
@@ -127,10 +135,7 @@ const unread = operation({
   path: '/browser/unread',
   auth: 'browser',
   query: z.object({
-    message_ids: messageIdList(100, listRefusal, {
-      code: 'invalid_field',
-      message: 'Provide message_ids once.',
-    })
+    message_ids: messageIdList(100, listRefusal, provideOnce('message_ids'))
       .optional()
       .describe(
         'Optional comma-separated IDs, supplied once. Returns the unread subset in requested order, deduplicated.',

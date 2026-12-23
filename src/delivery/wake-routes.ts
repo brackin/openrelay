@@ -14,7 +14,7 @@ import {
   webhook,
 } from './native-wake';
 import { agentOnly } from './receiver';
-import { clientRoute, operation, reply, type Operation, type SignedIn } from '../operations';
+import { operation, reply, type Operation, type SignedIn } from '../operations';
 import { ErrorBody } from '../api-schemas';
 import { WakeConfiguration } from '../status-schemas';
 
@@ -43,7 +43,7 @@ function enabledAgent({ env }: SignedIn, { id }: { id: string }) {
 const config = '/agents/{id}/wake/config';
 
 const agentStatus = operation({
-  ...clientRoute('read_wake_status'),
+  client: 'read_wake_status',
   auth: 'signed-in',
   roles: ['agent'],
   summary: 'Read this Agent’s webhook setup status and private owner page address',

@@ -31,7 +31,6 @@ import {
   type Conversation,
 } from './thread-list';
 import {
-  clientRoute,
   compact,
   identifier,
   toolMembers,
@@ -66,7 +65,7 @@ const threadKind = refuse(z.enum(['group', 'direct']), {
 });
 
 const createThread = operation({
-  ...clientRoute('create_thread'),
+  client: 'create_thread',
   auth: 'signed-in',
   mcpChannels: 'fresh',
   // A direct chat takes its title from the other participant, so title is checked only for groups.
@@ -118,7 +117,7 @@ const createThread = operation({
 });
 
 const addMembers = operation({
-  ...clientRoute('add_participants'),
+  client: 'add_participants',
   auth: 'signed-in',
   mcpChannels: 'fresh',
   params: pathId,
@@ -273,7 +272,7 @@ const renameThread = operation({
 });
 
 const readThread = operation({
-  ...clientRoute('read_thread'),
+  client: 'read_thread',
   auth: 'signed-in',
   mcpChannels: 'fresh',
   params: pathId,

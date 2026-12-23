@@ -37,6 +37,12 @@ const taskAssignment = {
 
 const taskTitle = z.string().min(1).max(160);
 const taskStatus = z.enum(['open', 'accepted', 'blocked', 'done']);
+const taskState = {
+  status: taskStatus,
+  archived: z.boolean(),
+  thread_id: nullableId,
+  source_message_id: nullableId,
+};
 // The updates feed contains only active tasks and shares the detail fields' bounds.
 export const TaskUpdates = component('TaskUpdates', {
   items: z.array(
@@ -60,10 +66,7 @@ export const Task = component('Task', {
   description: z.string().min(0).max(12000),
   ...taskAssignment,
   accepted_at: nullableDate,
-  status: taskStatus,
-  archived: z.boolean(),
-  thread_id: nullableId,
-  source_message_id: nullableId,
+  ...taskState,
   result: z.string().min(0).max(12000),
   blocked_reason: z.string().min(0).max(4000),
   blocked_on: nullableId,
@@ -88,12 +91,9 @@ export const Task = component('Task', {
 export const TaskReceipt = z
   .strictObject({
     id,
-    title: Task.shape.title,
+    title: taskTitle,
     ...taskAssignment,
-    status: Task.shape.status,
-    archived: Task.shape.archived,
-    thread_id: Task.shape.thread_id,
-    source_message_id: Task.shape.source_message_id,
+    ...taskState,
     blocked_on: Task.shape.blocked_on,
     revision: Task.shape.revision,
     updated_at: Task.shape.updated_at,

@@ -4,14 +4,7 @@ import type { Env, Principal } from '../types';
 import { many, maybe, run, shape, text } from '../db';
 import { readableBy, threadAccess } from '../conversations/conversation-access';
 import { SHARED_CHANNELS } from '../conversations/channels';
-import {
-  clientRoute,
-  browserIdentity,
-  identifier,
-  operation,
-  reply,
-  type Operation,
-} from '../operations';
+import { browserIdentity, identifier, operation, reply, type Operation } from '../operations';
 import { date, nullableId } from '../api-schemas';
 import { BrowserWorkingThread } from '../status-schemas';
 import { fail } from '../security';
@@ -163,7 +156,7 @@ const statusFields = {
 };
 
 const setWorkingStatus = operation({
-  ...clientRoute('set_working_status'),
+  client: 'set_working_status',
   auth: 'signed-in',
   roles: ['agent'],
   mcpChannels: 'fresh',

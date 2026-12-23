@@ -17,7 +17,6 @@ import {
 import { recordInboxCheck } from '../delivery/receiving';
 import { taskUpdates } from '../tasks/task-records';
 import {
-  clientRoute,
   documented,
   flag,
   operation,
@@ -40,7 +39,7 @@ const createdHuman = {
 };
 
 const status = publicOperation({
-  ...clientRoute('read_status'),
+  client: 'read_status',
   summary: 'Read initialization status',
   responses: z.object({
     name: z.string().min(1),
@@ -167,7 +166,7 @@ const redeemInvite = publicOperation({
 export const publicOperations: Operation[] = [status, setup, signInBrowser, redeemInvite];
 
 export const me = operation({
-  ...clientRoute('read_me'),
+  client: 'read_me',
   auth: 'signed-in',
   mcpChannels: 'context',
   summary: 'Read the authenticated identity',
@@ -189,7 +188,7 @@ export const me = operation({
   },
 });
 const probe = operation({
-  ...clientRoute('probe'),
+  client: 'probe',
   auth: 'signed-in',
   roles: ['agent'],
   query: z.object({
@@ -225,7 +224,7 @@ const probe = operation({
   },
 });
 const rename = operation({
-  ...clientRoute('update_me'),
+  client: 'update_me',
   auth: 'signed-in',
   roles: ['agent'],
   body: z.object({ name }),
@@ -254,7 +253,7 @@ const signOut = operation({
 });
 // Names and IDs are discoverable within the instance; message bodies remain scoped for agents.
 export const principals = operation({
-  ...clientRoute('list_principals'),
+  client: 'list_principals',
   auth: 'signed-in',
   mcpChannels: 'context',
   summary: 'Discover instance humans and agents',

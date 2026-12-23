@@ -13,14 +13,7 @@ import { recipientsIn } from './reply-audience';
 import { requireRoom } from '../conversations/channels';
 import { broadcastSequences } from './message-metadata';
 import { signalMessage } from './message-delivery';
-import {
-  clientRoute,
-  identifier,
-  toolMembers,
-  operation,
-  reply,
-  type SignedIn,
-} from '../operations';
+import { identifier, toolMembers, operation, reply, type SignedIn } from '../operations';
 import { sendBody, type Send } from './message-input';
 import { both, exists, many, one, shape, text as column, tx } from '../db';
 import { refuseClosed } from '../conversations/closed-topics';
@@ -133,7 +126,7 @@ async function resend(c: SignedIn, message: Stored) {
   return reply({ message: saved, replayed: true, direct });
 }
 export const sendMessage = operation({
-  ...clientRoute('send_message'),
+  client: 'send_message',
   auth: 'signed-in',
   mcpChannels: 'fresh',
   fence: true,

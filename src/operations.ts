@@ -53,8 +53,10 @@ export const reply = <T>(
 ): Reply<T> => ({ status, body, headers });
 
 // Operations.
-/** The method, path and name of the client route `name` (scripts/client-routes.mjs), for the operation that serves it. */
-export const clientRoute = <N extends RouteName>(name: N) => ({ client: name, ...ROUTES[name] });
+// A native client route owns its HTTP method and path. Other endpoints specify both here.
+type Endpoint =
+  | { client: RouteName; method?: never; path?: never }
+  | { client?: never; method: Method; path: string };
 /** An endpoint's own refusal format, documented here and written by the route table for every error its route throws. */
 export type Refusals = {
   description: string;
@@ -126,30 +128,27 @@ type Spec<
   K extends KeySource | undefined,
   T,
   V,
-> = Docs & {
-  method: Method;
-  path: string;
-  /** The client route this operation serves, with its method and path; set them with clientRoute(). */
-  client?: RouteName;
-  params?: P;
-  query?: Q;
-  /** The body, when the operation reads one. A schema that accepts undefined also accepts a request without a body. */
-  body?: B;
-  key?: K;
-  /** How the body is read, when not as a JSON object with the API's 413, 415 and 400 refusals: with another refusal,
-   * as a form, or not at all, handing run() the request for a transport to read. */
-  read?: (request: Request) => Promise<unknown>;
-  /** Check the optional X-OpenRelay-Receiver lease fence before reading the body. */
-  fence?: boolean;
-  /** Require a same-origin Origin header before reading the body. */
-  origin?: boolean;
-  /** The 409 identity_changed message when expected_principal_id names someone other than the caller. A read
-   * takes it from the query after refusing repeated parameters; a write from the body. Either is checked before other fields. */
-  identity?: string;
-  /** Access checks that must pass before the body is read; run() receives what they return. */
-  admit?: (c: C, params: z.output<P>) => V;
-  run: (c: C, input: Input<P, Q, B, K>, admitted: Awaited<V>) => Reply<T> | Promise<Reply<T>>;
-};
+> = Docs &
+  Endpoint & {
+    params?: P;
+    query?: Q;
+    /** The body, when the operation reads one. A schema that accepts undefined also accepts a request without a body. */
+    body?: B;
+    key?: K;
+    /** How the body is read, when not as a JSON object with the API's 413, 415 and 400 refusals: with another refusal,
+     * as a form, or not at all, handing run() the request for a transport to read. */
+    read?: (request: Request) => Promise<unknown>;
+    /** Check the optional X-OpenRelay-Receiver lease fence before reading the body. */
+    fence?: boolean;
+    /** Require a same-origin Origin header before reading the body. */
+    origin?: boolean;
+    /** The 409 identity_changed message when expected_principal_id names someone other than the caller. A read
+     * takes it from the query after refusing repeated parameters; a write from the body. Either is checked before other fields. */
+    identity?: string;
+    /** Access checks that must pass before the body is read; run() receives what they return. */
+    admit?: (c: C, params: z.output<P>) => V;
+    run: (c: C, input: Input<P, Q, B, K>, admitted: Awaited<V>) => Reply<T> | Promise<Reply<T>>;
+  };
 type ToolResult = {
   content: { type: 'text'; text: string }[];
   structuredContent: Record<string, unknown>;
@@ -260,7 +259,8 @@ function definition<
     body = (spec.body ?? none) as B;
   const { run, read = jsonBody, admit: checkAccess, identity, ...route } = spec;
   const admit = (checkAccess ?? (() => undefined)) as (c: C, params: z.output<P>) => V;
-  const { method, path, key, origin = false, fence = false } = route;
+  const { key, origin = false, fence = false } = route;
+  const { method, path } = route.client === undefined ? route : ROUTES[route.client];
   type Key = Input<P, Q, B, K>['key'];
   const readQuery = queryReader(query);
   const readKey = key && keyReader(key);
@@ -288,6 +288,8 @@ function definition<
   }
   return {
     ...route,
+    method,
+    path,
     client: spec.client,
     key,
     fence,
@@ -434,7 +436,7 @@ export function operation<
   if (mcp) {
     const name = mcp.name ?? rest.client;
     if (name === undefined || name === '')
-      throw new Error(`MCP tool for ${rest.path} needs a name or client route.`);
+      throw new Error(`MCP tool for ${op.path} needs a name or client route.`);
     entry.tool = mcpTool({
       ...mcp,
       name,
