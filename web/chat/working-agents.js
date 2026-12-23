@@ -62,15 +62,16 @@ export function workingEntries(response, receivedAt) {
  * @param {WorkingAgent[]} agents @param {number} now @param {Iterable<Message>} [messages]
  */
 export function stillWorking(agents, now, messages = []) {
-  /** @type {Map<string, number>} */
-  const latest = new Map();
-  for (const message of messages) {
-    const sent = Date.parse(message.created_at);
-    if (sent > (latest.get(message.sender_id) ?? -Infinity)) latest.set(message.sender_id, sent);
+  // The server reports one pickup per agent and conversation, in display order.
+  /** @type {Map<string, WorkingAgent>} */
+  const active = new Map();
+  for (const agent of agents) if (agent.expiresAt > now) active.set(agent.id, agent);
+  for (const { sender_id, created_at } of messages) {
+    const agent = active.get(sender_id);
+    if (agent && Date.parse(created_at) >= agent.since) active.delete(sender_id);
+    if (!active.size) break;
   }
-  return agents.filter(
-    (agent) => agent.expiresAt > now && (latest.get(agent.id) ?? -Infinity) < agent.since,
-  );
+  return [...active.values()];
 }
 /**
  * "Muse", "Muse and Grok Bot", "Muse, Grok Bot and Codex", then "Muse, Grok Bot and 2 others".
