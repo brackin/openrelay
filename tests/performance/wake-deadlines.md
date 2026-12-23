@@ -12,7 +12,7 @@ Comparing ad51afb with this release on Node 24.23.0, 20 local trials per transpo
 
 ## Earlier measurement (0.1.83)
 
-Run `node tests/performance/wake-deadlines.mjs` from the checkout root with Node 24 and installed dependencies. To compare with `cc912a5`, copy this benchmark and `tests/helpers/wake-deadlines.mjs` to the same paths there. Run `node --test tests/wake-scheduling.test.mjs` for the fixed-clock checks.
+Run `node tests/performance/wake-deadlines.mjs` from the checkout root with Node 24 and installed dependencies. To compare with `cc912a5`, copy this benchmark and `tests/helpers/wake-deadlines.mjs` to the same paths there. Run `node --test tests/core/delivery/wake-scheduling.test.mjs` for the fixed-clock checks.
 
 One local run used 20 separate in-memory instances. Each sent a Team message at a different offset from 50 to 1,950 ms in 100 ms steps. The benchmark uses the actual worker, delivery triggers, outbox timers and transport code with in-process callbacks. It excludes network transit and model execution. Values are milliseconds from the start of a send to callback entry. The last column measures time past the stored deadline.
 

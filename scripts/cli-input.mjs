@@ -3,6 +3,12 @@
 import { createReadStream } from 'node:fs';
 import { hasVisibleText } from './message-output.mjs';
 
+// Count positional arguments after the shared switches have been removed.
+/** @param {string[]} args @param {number} count */
+export function requireArgs(args, count) {
+  if (args.length < count) throw new Error('Missing arguments. Run this client with help.');
+}
+
 export const editCommands = ['edit', 'edit_message'];
 
 /** @param {unknown} value */

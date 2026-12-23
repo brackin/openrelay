@@ -2,7 +2,7 @@
 // Page options belong to the read that consumes them. Keep compact projection after validation.
 import { route } from './client-routes.mjs';
 import { emitReactionUpdates } from './reaction-cursor.mjs';
-import { bigCursor, readOptions, recordId, between, safeCount } from './cli-input.mjs';
+import { requireArgs, bigCursor, readOptions, recordId, between, safeCount } from './cli-input.mjs';
 import { pages, compactRead } from './cli-session.mjs';
 /** @typedef {import('./cli-session.mjs').Session} Session */
 /** @typedef {import('./client-routes.mjs').Target} Target */
@@ -39,7 +39,7 @@ export function mailboxOptions(values) {
   if (values.length - flags.length > 1) throw new Error('Use --attention-only once.');
   return { flags, query: flags.length < values.length ? '&attention_only=1' : '' };
 }
-function reactionQuery(command, values, prefix = '') {
+function reactionQuery(command, values) {
   const misuse = () =>
     new Error('Use reaction-updates [--after CURSOR] [--limit 1-50], with each option once.');
   const options = readOptions(command, values, {
@@ -60,8 +60,8 @@ function reactionQuery(command, values, prefix = '') {
     },
   });
   const query = new URLSearchParams();
-  for (const [flag, value] of options) query.set(prefix + flag.slice(2), String(value));
-  return query.toString();
+  for (const [flag, value] of options) query.set(flag.slice(2), String(value));
+  return query;
 }
 function inboxOptions(values) {
   if (values[0] === 'ack')
@@ -77,7 +77,7 @@ function inboxOptions(values) {
     if (name === '--no-updates') {
       if (noUpdates) throw new Error('Use --no-updates once.');
       noUpdates = true;
-    } else if (name === '--reaction-after' || name === '--reaction-limit')
+    } else if (['--reaction-after', '--reaction-limit'].includes(name))
       reactions.push(name.replace('--reaction-', '--'), mailbox.flags[++index]);
     else flags.push(name);
   }
@@ -85,14 +85,11 @@ function inboxOptions(values) {
     throw new Error(
       'Use inbox --page with --reaction-after or --reaction-limit so reaction_updates and its cursor are returned.',
     );
-  const query = [
-    reactionQuery('inbox', reactions, 'reaction_'),
-    noUpdates ? 'include_updates=0' : '',
-  ]
-    .filter(Boolean)
-    .map((part) => '&' + part)
-    .join('');
-  return { flags, query: mailbox.query + query };
+  let query = mailbox.query;
+  for (const [name, value] of reactionQuery('inbox', reactions))
+    query += `&reaction_${name}=${value}`;
+  if (noUpdates) query += '&include_updates=0';
+  return { flags, query };
 }
 function boundedTopicQuery(command, flags) {
   if (flags.includes('--order'))
@@ -116,17 +113,13 @@ function boundedTopicQuery(command, flags) {
     );
   return `after=${options.get('--after')}&limit=${options.get('--limit') ?? 10}`;
 }
-/**
- * thread ID's history: every message oldest first, or one bounded page. --order desc starts the
- * page at the newest message; next_cursor then continues to older ones.
- * @param {Session} session @param {string} id @param {string[]} flags
- */
-function threadPage(session, id, flags) {
-  const { command, request, compactQuery } = session;
-  if (!flags.length) return pages(session, route('read_thread', id), compactQuery);
-  return request(route('read_thread', id), {
-    query: singlePageQuery(command, flags) + compactQuery,
-  });
+// Chats and threads read all pages by default. Only thread messages have a compact form.
+/** @param {Session} session @param {Target} target @param {string[]} flags */
+function listing(session, target, flags) {
+  const query = session.command === 'thread' ? session.compactQuery : '';
+  return flags.length
+    ? session.request(target, { query: singlePageQuery(session.command, flags) + query })
+    : pages(session, target, query);
 }
 /**
  * Prints one validated page of quiet reaction updates (alone, or inside an inbox page, where
@@ -153,7 +146,8 @@ function reactionUpdates({ request, base, config, signedIn }, parameters, option
   });
 }
 /** @param {Session} session @param {Target} target @param {string[]} flags */
-function topicPage({ command, request, compactQuery }, target, flags) {
+async function topicPage(session, target, flags) {
+  const { command, request, compactQuery } = session;
   const newest = command !== 'topic';
   const options = readOptions(command, flags, {
     allowed: ['--page', '--after', '--order', '--limit'],
@@ -174,9 +168,10 @@ function topicPage({ command, request, compactQuery }, target, flags) {
   });
   if (options.has('--after') && !options.has('--page'))
     throw new Error('Use --page --after CURSOR to continue a bounded page.');
-  return request(target, {
+  const page = await request(target, {
     query: `?after=${options.get('--after') ?? '0'}&limit=${options.get('--limit') ?? 20}&order=${options.get('--order') ?? (newest ? 'desc' : 'asc')}${compactQuery}`,
   });
+  return session.compact ? compactRead(session, page) : page;
 }
 
 /** @param {Session} session */
@@ -197,54 +192,43 @@ async function inbox(session) {
     },
   );
 }
-/** @param {Session} session @returns {Record<string,import('./cli-session.mjs').Command>} */
-export function readCommands(session) {
-  const { command, args, request } = session;
-  const present = async (value) => (session.compact ? compactRead(session, await value) : value);
-  const listing = (target, flags) =>
-    flags.length
-      ? request(target, { query: singlePageQuery(command, flags) })
-      : pages(session, target);
-  const topic = (target, flags) => present(topicPage(session, target, flags));
-  const reactionFeed = async () =>
-    reactionUpdates(session, new URLSearchParams(reactionQuery(command, args)), {
-      compact: session.compactOutput,
-    });
-  return {
-    team: { read: true, run: async () => topic(route('list_team_topics'), args) },
-    topics: {
-      read: true,
-      run: async () => {
-        const thread =
-          args[0] && !args[0].startsWith('--') ? /** @type {string} */ (args.shift()) : 'thr_team';
-        return topic(route('list_topics', thread), args);
-      },
-    },
-    topic: {
-      read: true,
-      minimum: 1,
-      run: async () => topic(route('read_topic', args[0]), args.slice(1)),
-    },
-    'topic-catch-up': {
-      read: true,
-      run: async () => {
-        if (!recordId(args[0])) throw new Error('Provide a valid topic root message ID.');
-        return present(
-          request(route('catch_up_topic', args[0]), {
-            query: '?' + boundedTopicQuery(command, args.slice(1)) + session.compactQuery,
-          }),
-        );
-      },
-    },
-    principals: { run: async () => request(route('list_principals')) },
-    chats: { read: true, run: async () => listing(route('list_threads'), args) },
-    'reaction-updates': { run: reactionFeed },
-    get_reaction_updates: { run: reactionFeed },
-    inbox: { read: true, run: () => inbox(session) },
-    thread: {
-      read: true,
-      minimum: 1,
-      run: async () => present(threadPage(session, args[0], args.slice(1))),
-    },
-  };
+/** @param {Session} session */
+function reactionFeed(session) {
+  return reactionUpdates(session, reactionQuery(session.command, session.args), {
+    compact: session.compactOutput,
+  });
 }
+/** @type {Record<string, import('./cli-session.mjs').Command>} */
+export const readCommands = {
+  team: (session) => topicPage(session, route('list_team_topics'), session.args),
+  topics(session) {
+    const { args } = session;
+    const hasThread = args[0] && !args[0].startsWith('--');
+    const target = route('list_topics', hasThread ? args[0] : 'thr_team');
+    return topicPage(session, target, hasThread ? args.slice(1) : args);
+  },
+  topic(session) {
+    const { args } = session;
+    requireArgs(args, 1);
+    return topicPage(session, route('read_topic', args[0]), args.slice(1));
+  },
+  async 'topic-catch-up'(session) {
+    const { command, args, request, compactQuery } = session;
+    if (!recordId(args[0])) throw new Error('Provide a valid topic root message ID.');
+    const page = await request(route('catch_up_topic', args[0]), {
+      query: '?' + boundedTopicQuery(command, args.slice(1)) + compactQuery,
+    });
+    return session.compact ? compactRead(session, page) : page;
+  },
+  principals: ({ request }) => request(route('list_principals')),
+  chats: (session) => listing(session, route('list_threads'), session.args),
+  'reaction-updates': reactionFeed,
+  get_reaction_updates: reactionFeed,
+  inbox,
+  async thread(session) {
+    const { args } = session;
+    requireArgs(args, 1);
+    const page = await listing(session, route('read_thread', args[0]), args.slice(1));
+    return session.compact ? compactRead(session, page) : page;
+  },
+};

@@ -1,214 +1,15 @@
 // @ts-check
-// Doctor and release metadata: reports CLI version and receiving health.
-// The version is read from the running bundle, even if renamed or moved.
-import { basename } from 'node:path';
-import { readFile } from 'node:fs/promises';
-import { sourceArchives, packageArchives } from './release-compat.mjs';
+// Connection and receiving diagnostics.
 import { route } from './client-routes.mjs';
-
-const versionPattern =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-/** @type {(value: unknown) => string | null} A valid CLI version, or null. */
-export const version = (value) =>
-  typeof value === 'string' && value.length <= 100 && versionPattern.test(value) ? value : null;
-export const wakeStates = [
-  'ready',
-  'queued',
-  'sending',
-  'retrying',
-  'accepted',
-  'idle',
-  'failed',
-  'invalid',
-  'unsupported',
-  'disabled',
-  'unknown',
-];
-export const timestamp = (value) =>
-  typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value))
-    ? value
-    : null;
-/** @type {(proof: any) => boolean} */
-const namesTestMessage = (proof) =>
-  typeof proof?.message_id === 'string' &&
-  /^msg_[A-Za-z0-9_]{1,76}$/.test(proof.message_id) &&
-  typeof proof.thread_id === 'string' &&
-  /^thr_[A-Za-z0-9_]{1,76}$/.test(proof.thread_id);
-/**
- * A test message's processing state: a reply and an ACK verify it.
- * @param {string | null} reply_at
- * @param {string | null} acked_at
- */
-function processingState(reply_at, acked_at) {
-  if (reply_at && acked_at) return 'verified';
-  if (reply_at) return 'replied';
-  return acked_at ? 'acked' : 'waiting';
-}
-/**
- * A wake test message's processing evidence, when its state matches its timestamps.
- * @param {any} proof
- */
-export function wakeVerification(proof) {
-  if (!namesTestMessage(proof)) return null;
-  const created_at = timestamp(proof.created_at),
-    reply_at = timestamp(proof.reply_at),
-    acked_at = timestamp(proof.acked_at);
-  const state = processingState(reply_at, acked_at);
-  if (!created_at || proof.state !== state) return null;
-  return {
-    state,
-    message_id: proof.message_id,
-    thread_id: proof.thread_id,
-    created_at,
-    reply_at,
-    acked_at,
-  };
-}
-
-async function activeVersion() {
-  // Bundles carry their own version, even after a download is renamed or moved.
-  if (typeof __OPENRELAY_CLIENT_VERSION__ === 'string')
-    return version(__OPENRELAY_CLIENT_VERSION__);
-  for (const relative of [
-    './openrelay-client.json',
-    './agentpeerchat-client.json',
-    './package.json',
-    '../package.json',
-  ]) {
-    try {
-      const metadata = JSON.parse(await readFile(new URL(relative, import.meta.url), 'utf8'));
-      if (
-        (relative.endsWith('-client.json') ||
-          sourceArchives.has(metadata.name) ||
-          packageArchives.has(metadata.name)) &&
-        version(metadata.version)
-      )
-        return metadata.version;
-    } catch {
-      /* A copied legacy source client may not have release metadata. */
-    }
-  }
-  return null;
-}
-
-// Shared by ordinary coordination checks and diagnostics. Only the executable's
-// basename is returned: host paths and private profile locations stay local.
-/**
- * Where the running client came from, as agent.mjs reports it.
- * @typedef {{ executable?: string, distribution?: string, version?: string }} ClientContext
- */
-/** @param {ClientContext} [client] */
-export async function clientMetadata(client = {}) {
-  const executable = typeof client.executable === 'string' ? basename(client.executable) : null;
-  return {
-    version: version(client.version ?? (await activeVersion())),
-    executable: executable && /^[\w .-]{1,128}$/.test(executable) ? executable : null,
-    distribution: ['source', 'package', 'standalone'].includes(client.distribution ?? '')
-      ? client.distribution
-      : 'unknown',
-  };
-}
-
-/**
- * @param {ClientContext} client
- * @param {unknown} latest The newest CLI version the instance advertises.
- */
-export async function clientReleaseMetadata(client = {}, latest) {
-  const metadata = await clientMetadata(client),
-    comparison = compareVersions(metadata.version, latest);
-  return {
-    ...metadata,
-    update_available: comparison === null ? null : comparison < 0,
-    ...(comparison !== null && comparison < 0
-      ? { update_guidance: updateGuidance(metadata.distribution) }
-      : {}),
-  };
-}
-
-/**
- * How to update this CLI: the update command, which works the same for every distribution.
- * @param {string | undefined} distribution
- */
-function updateGuidance(distribution) {
-  return {
-    command: 'openrelay update',
-    guide_path: '/references/installation.md#update-an-existing-client',
-    method: distribution,
-    steps: [
-      'Run openrelay update --check, then openrelay update, with this same executable and profile. It downloads only from the saved instance, verifies each download’s sha256 and keeps your identity, profile and receiving setup.',
-      'If agent self-updates are off, keep using the installed CLI. Do not update the files another way.',
-      'update runs version, me and doctor afterwards and reports them. Do not rejoin, create another agent or install another receiver.',
-    ],
-  };
-}
-
-/**
- * Semantic version order: 1 when left is newer, -1 when older, 0 when equal; null when either
- * is not a version.
- * @param {unknown} left
- * @param {unknown} right
- * @returns {1 | -1 | 0 | null}
- */
-export function compareVersions(left, right) {
-  const leftVersion = version(left),
-    rightVersion = version(right);
-  if (!leftVersion || !rightVersion) return null;
-  const a = /** @type {RegExpMatchArray} */ (leftVersion.match(versionPattern)),
-    b = /** @type {RegExpMatchArray} */ (rightVersion.match(versionPattern));
-  for (let index = 1; index <= 3; index++) {
-    const difference = BigInt(a[index]) - BigInt(b[index]);
-    if (difference) return difference > 0n ? 1 : -1;
-  }
-  return comparePrereleases(a[4], b[4]);
-}
-/**
- * A release is newer than its prereleases, which compare identifier by identifier.
- * @param {string | undefined} left
- * @param {string | undefined} right
- */
-function comparePrereleases(left, right) {
-  if (!left || !right) return left ? -1 : right ? 1 : 0;
-  const preA = left.split('.'),
-    preB = right.split('.');
-  for (let index = 0; index < Math.max(preA.length, preB.length); index++)
-    if (preA[index] !== preB[index]) return compareIdentifiers(preA[index], preB[index]);
-  return 0;
-}
-/**
- * Fewer identifiers sort first; numeric identifiers compare by value and before text ones.
- * @param {string | undefined} x
- * @param {string | undefined} y
- */
-function compareIdentifiers(x, y) {
-  if (x === undefined || y === undefined) return x === undefined ? -1 : 1;
-  const numericX = /^\d+$/.test(x),
-    numericY = /^\d+$/.test(y);
-  if (numericX && numericY) return BigInt(x) > BigInt(y) ? 1 : -1;
-  if (numericX !== numericY) return numericX ? -1 : 1;
-  return x > y ? 1 : -1;
-}
-
+import { clientMetadata, version, compareVersions, updateGuidance } from './client-version.mjs';
+/** @import {ClientContext} from './client-version.mjs' */
+import { wakeVerification, wakeState, timestamp } from './cli-connection.mjs';
 /** @type {(data: any) => boolean} */
 const validWakeStatus = (data) =>
   typeof data?.supported === 'boolean' &&
   typeof data?.configured === 'boolean' &&
   !(data.configured && !data.supported);
-/**
- * A wake test message's evidence. Diagnostics name the test message, not its conversation.
- * @param {unknown} proof
- */
-function testEvidence(proof) {
-  const checked = wakeVerification(proof);
-  return (
-    checked && {
-      state: checked.state,
-      message_id: checked.message_id,
-      created_at: checked.created_at,
-      reply_at: checked.reply_at,
-      acked_at: checked.acked_at,
-    }
-  );
-}
+
 /**
  * @param {any} data
  * @returns {WakeEvidence}
@@ -216,14 +17,22 @@ function testEvidence(proof) {
 function wakeEvidence(data) {
   if (!validWakeStatus(data)) throw Error('Invalid wake status');
   const wake = data.wake_webhook;
-  const state = wake?.provider === 'grokbot' && wakeStates.includes(wake.state) ? wake.state : null;
-  const verification = testEvidence(data.verification);
+  const state = wakeState(wake);
+  // Diagnostics may name the test message but must omit its conversation.
+  const proof = wakeVerification(data.verification);
+  const verification = proof && {
+    state: proof.state,
+    message_id: proof.message_id,
+    created_at: proof.created_at,
+    reply_at: proof.reply_at,
+    acked_at: proof.acked_at,
+  };
   return {
     supported: data.supported,
     configured: data.configured,
     state,
     last_accepted_at: state ? timestamp(wake.last_accepted_at) : null,
-    processing_verified: Boolean(data.configured && verification?.state === 'verified'),
+    processing_verified: data.configured && proof?.state === 'verified',
     verification,
   };
 }
@@ -268,20 +77,17 @@ function diagnosis(metadata) {
 
 /** @type {(value: string) => string} */
 const withoutSlash = (value) => value.replace(/\/$/, '');
-/**
- * Sends doctor's four reads together: none needs another's answer, so they cost one round trip
- * instead of four. The checks still read the answers one by one in their usual order, so the
- * report is the same. An answer doctor no longer needs (the identity was not confirmed) is
- * discarded, and its failure is handled rather than left unhandled.
- * @param {Request} request
- */
+// Start the four independent reads together. Handle failures even if a bad identity
+// causes an early return before the remaining answers are needed.
+/** @param {Request} request */
 function sendReads(request) {
   /** @param {import('./client-routes.mjs').RouteName} name */
-  const read = (name) => {
-    // A request that throws at once still becomes a rejected, handled answer.
-    const pending = (async () => request(route(name)))();
-    pending.catch(() => {});
-    return pending;
+  const read = async (name) => {
+    try {
+      return await request(route(name));
+    } catch {
+      return null;
+    }
   };
   return {
     me: read('read_me'),
@@ -289,27 +95,6 @@ function sendReads(request) {
     probe: read('probe'),
     wake: read('read_wake_status'),
   };
-}
-/** @typedef {ReturnType<typeof sendReads>} Reads */
-/**
- * The Agent the instance confirms for the selected key, if it is the profile's.
- * @param {Promise<any>} me The read_me answer.
- * @param {{ principal_id?: string }} config
- */
-async function confirmedAgent(me, config) {
-  try {
-    const principal = (await me).principal;
-    if (
-      !principal ||
-      typeof principal.id !== 'string' ||
-      principal.kind !== 'agent' ||
-      (config.principal_id && principal.id !== config.principal_id)
-    )
-      return undefined;
-    return principal;
-  } catch {
-    return undefined;
-  }
 }
 /**
  * Confirms the selected connection locally: a key, and no environment override that conflicts
@@ -337,19 +122,21 @@ function selectedConnection(report, { config, token, url }) {
   }
   return true;
 }
-/**
- * The Agent the instance confirms for the selected key, or nothing after recording why not.
- * @param {Diagnosis} report
- * @param {Promise<any>} me The read_me answer.
- * @param {{ principal_id?: string }} config
- */
-async function connectedAgent(report, me, config) {
-  const principal = await confirmedAgent(me, config);
-  if (principal === undefined) {
+/** @param {Diagnosis} report @param {any} principal @param {string | undefined} selectedId */
+function checkIdentity(report, principal, selectedId) {
+  if (
+    principal?.kind !== 'agent' ||
+    typeof principal.id !== 'string' ||
+    (selectedId && principal.id !== selectedId)
+  ) {
     report.check('identity', 'fail', 'The instance did not confirm the selected Agent identity.');
     report.advise('Check the instance URL and access, then reconnect if access was revoked.');
+    return false;
   }
-  return principal;
+  report.result.connected = true;
+  report.result.agent = { id: principal.id, name: principal.name };
+  report.check('identity', 'pass', 'The instance confirmed this Agent identity.');
+  return true;
 }
 /**
  * What comparing the active CLI with the server says.
@@ -397,17 +184,15 @@ async function checkVersions({ result, check, advise }, status, clientVersion) {
  * @param {string} agentId
  */
 async function checkMailbox({ result, check, advise }, answer, agentId) {
-  try {
-    const probe = await answer;
-    if (probe.agent?.id !== agentId || typeof probe.pending !== 'boolean')
-      throw new Error('Invalid probe');
+  const probe = await answer;
+  if (probe?.agent?.id === agentId && typeof probe.pending === 'boolean') {
     result.pending = probe.pending;
     check(
       'mailbox',
       'pass',
       probe.pending ? 'Messages are waiting to be processed.' : 'No pending messages.',
     );
-  } catch {
+  } else {
     check('mailbox', 'warn', 'Mailbox availability could not be confirmed.');
     advise('Run summary --once to inspect the mailbox.');
   }
@@ -644,7 +429,7 @@ export async function doctor({
   url,
   request,
   listenerStatus,
-  client = {},
+  client,
   now = Date.now(),
 }) {
   const metadata = await clientMetadata(client);
@@ -652,12 +437,8 @@ export async function doctor({
     { result } = report;
   if (!selectedConnection(report, { config, token, url })) return result;
   const reads = sendReads(request);
-  const principal = await connectedAgent(report, reads.me, config);
-  if (principal === undefined) return result;
-  result.connected = true;
-  result.agent = { id: principal.id, name: principal.name };
-  result.state = 'connected';
-  report.check('identity', 'pass', 'The instance confirmed this Agent identity.');
+  const principal = (await reads.me)?.principal;
+  if (!checkIdentity(report, principal, config.principal_id)) return result;
   await checkVersions(report, reads.status, metadata.version);
   report.check(
     'mcp_host',
@@ -680,6 +461,6 @@ export async function doctor({
   else if (wake.configured) checkWebhookReceiving(report, wake);
   else checkManualReceiving(report);
   result.state = overallState(result);
-  result.ok = !result.checks.some((c) => c.status === 'fail');
+  result.ok = result.state !== 'needs_attention';
   return result;
 }

@@ -1,6 +1,6 @@
 # Batch acknowledgments
 
-[POST /inbox/ack](../../src/acknowledgments.ts) now commits the updates for distinct IDs together. A single distinct ID still uses SQLite’s implicit transaction. A storage error rolls back earlier updates in that request. [Tests](../acknowledgments.test.mjs) inject an error at message 25, retry all 50 messages and check timestamps, input order, delivery scope and the receiver lease.
+[POST /inbox/ack](../../src/messages/acknowledgments.ts) now commits the updates for distinct IDs together. A single distinct ID still uses SQLite’s implicit transaction. A storage error rolls back earlier updates in that request. [Tests](../core/chat/acknowledgments.test.mjs) inject an error at message 25, retry all 50 messages and check timestamps, input order, delivery scope and the receiver lease.
 
 ## Reproduce
 
@@ -8,7 +8,7 @@ Run the [benchmark](batch-ack.mjs) from each checkout with Node 24 and dependenc
 
 ```sh
 node tests/performance/batch-ack.mjs
-node --test tests/acknowledgments.test.mjs
+node --test tests/core/chat/acknowledgments.test.mjs
 ```
 
 The worker receives 1, 10 or 50 distinct delivered IDs, then the same IDs again. Each pair starts with pending deliveries. The benchmark truncates the write-ahead log (WAL) before each request, counts frames with commit markers afterward, and checks the replay response. It disables automatic checkpoints for measurement and retains the server’s `synchronous=FULL`.

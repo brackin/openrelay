@@ -1,6 +1,6 @@
 // Shared TypeScript types: Env bindings, Principal, Message, Page and new messages.
-import type { NativeWakeService } from './native-wake';
-import type { McpEventsService } from './mcp-events';
+import type { NativeWakeService } from './delivery/native-wake';
+import type { McpEventsService } from './mcp/mcp-events';
 import { literal, maybe, num, shape, text, type Db, type Decoded } from './db';
 // The request context server/app.mjs passes: background work it drains before closing storage.
 export interface RequestContext {
@@ -53,22 +53,27 @@ export interface Message {
   /** When the sender last edited the content; absent while it reads as sent. */
   edited_at?: string;
 }
+export type NewThread = { title: string; members: string[]; kind: 'group' | 'direct' };
 export type MessageOrder = 'asc' | 'desc';
-/** A message to write; an optional field may be left out or undefined. */
-export type NewMessage = MessageBody & {
-  id: string;
+/** The conversation and audience resolved before writing a message. */
+export interface MessagePlan {
   thread_id: string;
-  sender_id: string;
-  idempotency_key: string;
-  request_hash: string;
   reply_to?: string | undefined;
   mentions?: string[] | undefined;
   audience: 'all' | 'selected' | 'inherited' | 'review';
   topic_root_id?: string | undefined;
   topic_followers?: string[] | undefined;
   recipients: string[];
-  new_thread?: { title: string; members: string[]; kind: 'group' | 'direct' } | undefined;
-};
+  new_thread?: NewThread | undefined;
+}
+/** A message ready to write, with its delivery plan and retry identity. */
+export type NewMessage = MessageBody &
+  MessagePlan & {
+    id: string;
+    sender_id: string;
+    idempotency_key: string;
+    request_hash: string;
+  };
 export interface Page<T> {
   items: T[];
   next_cursor: string;

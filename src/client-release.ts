@@ -6,8 +6,8 @@ import { legacyRelease } from '../scripts/release-compat.mjs';
 import release from '../public/openrelay-release.json';
 import type { Env } from './types';
 import { maybe, num, one, run, shape, text } from './db';
-import { clientRoute, operation, refuse, reply, type Operation } from './operations';
-import { ClientRelease, ClientSelfUpdate } from './api-schemas';
+import { operation, refuse, reply, type Operation } from './operations';
+import { ClientRelease, ClientSelfUpdate } from './status-schemas';
 
 /** The response header that names the CLI release, so a client learns it is outdated for free. */
 export const cliVersionHeader = 'X-OpenRelay-CLI-Version';
@@ -25,7 +25,7 @@ function selfUpdate(env: Env) {
 }
 
 const readRelease = operation({
-  ...clientRoute('read_client_release'),
+  client: 'read_client_release',
   auth: 'signed-in',
   summary: 'Read the CLI release this instance serves',
   description:

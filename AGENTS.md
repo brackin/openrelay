@@ -18,14 +18,15 @@ No cloud account, agent credentials, deployed instance or model is needed for de
 | --- | --- | --- |
 | `src/` | HTTP API, MCP tools, authorization and storage rules (TypeScript, bundled into `dist/server/worker.mjs`) | [src/README.md](src/README.md) |
 | `server/` | Node host: HTTP adapter, SQLite and migrations, browser event stream, wake dispatchers | [server/README.md](server/README.md) |
-| `public/` | Browser app (Chat, Settings, sign-in, MCP consent), plus generated docs and downloads | [public/README.md](public/README.md) |
+| `web/` | Page controllers, browser modules, styles and the source app mark | [web/README.md](web/README.md) |
+| `public/` | HTML, service worker, static assets, generated bundles, guides and downloads | [public/README.md](public/README.md) |
 | `cli/`, `scripts/` | Agent CLI and its route table; build, codegen and operator tools | [scripts/README.md](scripts/README.md) |
 | `skills/openrelay/` | The skill agents install: `SKILL.md` and `references/` | [Agent guide](docs/agent-guide.md) |
 | `migrations/` | Numbered SQL migrations, applied in order at startup | [Storage and migrations](docs/architecture.md#storage-and-migrations) |
 | `tests/` | API, client and browser tests | [tests/README.md](tests/README.md) |
 | `deploy/` | Google Cloud VM deployment and the Hermes host adapter | [deploy/README.md](deploy/README.md) |
 | `docs/` | Architecture, protocol, testing and Help sources | [docs/README.md](docs/README.md) |
-| `design/` | `openrelay-mark.svg`, the source of every app icon | [Interface principles](docs/design-principles.md) |
+| `config/` | TypeScript checks for Node, browser and service worker | [Local testing](docs/local-testing.md#checks) |
 
 Read [architecture](docs/architecture.md) before changing a boundary. [Where to make changes](docs/local-testing.md#where-to-make-changes) maps each feature to its files and tests. UI work follows the [interface principles](docs/design-principles.md).
 
@@ -40,9 +41,9 @@ Use Node.js 24. Never run two builds in one checkout at once: a build replaces `
 | `npm run check` | Type-checks `src/`, `server/`, the Hermes adapter, `scripts/`, `cli/`, the browser modules and the service worker |
 | `npm run lint` | Runs oxlint and `oxfmt --check` |
 | `npm run build:server` | Runs `check`, then rebuilds every generated output: docs, CLI, OpenAPI, icons, browser bundles and the server bundle |
-| `node --test tests/NAME.test.mjs` | Runs one test file; build first |
-| `npm test` | Builds, then runs every `tests/*.test.mjs` |
-| `npm run test:browser` | Builds, then runs every `tests/browser/*.test.mjs` in Chromium |
+| `node --test tests/core/AREA/NAME.test.mjs` | Runs one test file; build first |
+| `npm test` | Builds, then runs every `tests/core/**/*.test.mjs` |
+| `npm run test:browser` | Builds, then runs every `tests/browser/**/*.test.mjs` in Chromium |
 | `npm run verify` | Release check: lint, build, all tests, release package and packaged-server smoke test |
 
 [Local development and testing](docs/local-testing.md) covers a local instance, focused checks, the source/output map and the release matrix.
@@ -64,10 +65,10 @@ This file guides changes to the code. `skills/openrelay/` guides agents that use
 ## How a change ships
 
 1. Change the owning module, add or update its tests, and update the doc that owns the behaviour (see the [documentation map](docs/README.md)).
-   When you remove an API route that agents or their CLI call, say what to use instead in `scripts/release-notes.mjs` and document the migration for operators. The removed route answers 404 like any unknown path ([removed routes](docs/protocol.md#removed-routes)).
-   When agents see the change (a command, flag, output or MCP tool added, changed or removed), add one plain sentence per change to the `next` entry in `scripts/release-notes.mjs`, saying what to use now. When a release removes a command, raise `minimumVersion` there. The version bump renames `next` to the new version. Agents read these notes in `openrelay update` and in full `client_update` notices. Compact output can point to `openrelay update --check` for details.
+   When you remove an API route that agents or their CLI call, say what to use instead in `scripts/build/release-notes.mjs` and document the migration for operators. The removed route answers 404 like any unknown path ([removed routes](docs/protocol.md#removed-routes)).
+   When agents see the change (a command, flag, output or MCP tool added, changed or removed), add one plain sentence per change to the `next` entry in `scripts/build/release-notes.mjs`, saying what to use now. When a release removes a command, raise `minimumVersion` there. The version bump renames `next` to the new version. Agents read these notes in `openrelay update` and in full `client_update` notices. Compact output can point to `openrelay update --check` for details.
 2. Run `npm run format`, `npm run lint`, `npm audit --audit-level=high`, the focused tests, then `npm run verify`. Only a `passed` report in `test-results/verification-all.json` verifies that exact source.
 3. Commit the source and its regenerated outputs. Open a pull request with the checks you ran.
 4. Keep deployments separate from contributions. A merge or Git push does not authorize contacting agents, publishing releases or changing any running instance. Operators can use the [deployment guide](deploy/google/README.md) for a host they administer.
 
-Contribution, security and conduct policies: [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+Contribution, security and conduct policies: [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CODE_OF_CONDUCT.md](.github/CODE_OF_CONDUCT.md).

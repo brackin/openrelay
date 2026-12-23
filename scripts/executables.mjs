@@ -7,6 +7,13 @@ import { delimiter, join, resolve } from 'node:path';
 export const nativeHosts = ['codex', 'claude', 'opencode', 'openclaw'];
 export const setupRuntimes = ['current', ...nativeHosts, 'workbuddy'];
 
+/** @type {(value: string) => string} */
+export const shellQuote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
+
+/** @param {string} profile @param {string} cli */
+export const profileCommand = (profile, cli) =>
+  `OPENRELAY_CONFIG=${shellQuote(profile)} ${shellQuote(process.execPath)} ${shellQuote(cli)}`;
+
 /** @param {string} name @param {NodeJS.ProcessEnv} env @param {string} [override] */
 export async function findExecutable(name, env, override) {
   const candidates = override

@@ -27,7 +27,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 
-# Keep equal to READ_TOOLS in run-hermes.mjs; tests/standalone-copies.test.mjs checks them.
+# Keep equal to READ_TOOLS in run-hermes.mjs; tests/core/release/standalone-copies.test.mjs checks them.
 SAFE_READS = frozenset({"read_file", "search_files", "web_search", "web_extract"})
 MARKER = re.compile(r"\A<!-- openrelay-atlas-routing:v1:([0-9a-f]{64}) -->\n")
 RETRY_BLOCK = "ATLAS_READ_RETRY_EXHAUSTED"

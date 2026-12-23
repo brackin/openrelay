@@ -1,0 +1,10 @@
+{
+  // The service worker has WebWorker globals and no DOM or Node globals.
+  "compilerOptions": {
+    "target": "ES2024", "module": "ESNext",
+    "lib": ["ES2024", "WebWorker"], "types": [],
+    "allowJs": true, "checkJs": true, "noEmit": true, "skipLibCheck": true,
+    "strict": true, "noImplicitAny": false, "useUnknownInCatchVariables": false
+  },
+  "include": ["../public/sw.js"]
+}

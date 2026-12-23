@@ -1,5 +1,12 @@
 // Atomic message persistence on SQLite: row decoding, bounded pages, delivery ACKs.
-import { messageType, type Message, type MessageOrder, type NewMessage, type Page } from './types';
+import {
+  messageType,
+  type Message,
+  type MessageOrder,
+  type NewMessage,
+  type NewThread,
+  type Page,
+} from './types';
 import {
   both,
   many,
@@ -29,7 +36,6 @@ const messageColumns = {
 /** Export pages select messages without their topic root. */
 export const isHistoryRow = shape(messageColumns);
 export const isMessageRow = shape({ ...messageColumns, topic_root_id: maybe(text) });
-export type MessageRow = Decoded<typeof isMessageRow>;
 // Whole-row reads also carry the private retry hash and the retired migration 0029 column; decoding drops both.
 // edited_at (migration 0043) is sent only once the sender edited the message, so unedited ones read as before.
 type StoredMessage = Decoded<typeof isHistoryRow> & {
@@ -39,28 +45,6 @@ type StoredMessage = Decoded<typeof isHistoryRow> & {
   edited_at?: unknown;
   audience?: unknown;
 };
-export type DecodedMessage<T extends StoredMessage> = Omit<
-  T,
-  | 'content'
-  | 'reply_to'
-  | 'mentions'
-  | 'topic_root_id'
-  | 'request_hash'
-  | 'text_mentions'
-  | 'edited_at'
-  | 'audience'
-> &
-  Pick<
-    Message,
-    | 'content'
-    | 'reply_to'
-    | 'mentions'
-    | 'topic_root_id'
-    | 'edited_at'
-    | 'notify'
-    | 'inherited'
-    | 'requires_recipients'
-  >;
 // Bound serialized item content as well as item count. The API envelope and thread
 // metadata are additional; a single oversized legacy item still makes progress.
 const PAGE_ITEM_BYTES = 256 * 1024;
@@ -75,7 +59,7 @@ export function mentionTargets(stored: string | null | undefined): string[] {
   return isTargets(targets) ? targets : [];
 }
 // Keep metadata selected by each caller, but never expose the private retry hash.
-export function decodeMessage<T extends StoredMessage>(row: T): DecodedMessage<T> {
+export function decodeMessage<T extends StoredMessage>(row: T) {
   const {
     content,
     request_hash: _hash,
@@ -123,7 +107,7 @@ export function messagePage<T extends StoredMessage>(
   rows: T[],
   cursor: number | string,
   limit: number,
-): Page<DecodedMessage<T>> {
+) {
   return decodedMessagePage(rows.slice(0, limit).map(decodeMessage), cursor, rows.length > limit);
 }
 
@@ -132,25 +116,28 @@ export const directThreadId = (members: string[]) =>
   `thr_dm_${hash([...members].sort().join(':')).slice(0, 40)}`;
 
 /** Creates a conversation with its members; a direct conversation may already exist. Call inside tx. */
-export function openThread(
-  db: Db,
-  threadId: string,
-  createdBy: string,
-  thread: { title: string; members: string[]; kind: 'group' | 'direct' },
-) {
+export function openThread(db: Db, thread: NewThread & { id: string; createdBy: string }) {
   const ignore = thread.kind === 'direct' ? 'OR IGNORE ' : '';
   run(
     db,
     `INSERT ${ignore}INTO threads(id, title, created_by, kind) VALUES (?, ?, ?, ?)`,
-    threadId,
+    thread.id,
     thread.title,
-    createdBy,
+    thread.createdBy,
     thread.kind,
   );
+  insertMembers(db, thread, thread.kind === 'direct');
+}
+export function insertMembers(
+  db: Db,
+  { id, members }: { id: string; members: string[] },
+  allowExisting = true,
+) {
+  const ignore = allowExisting ? 'OR IGNORE ' : '';
   run(
     db,
-    `INSERT ${ignore}INTO thread_members(thread_id, principal_id) VALUES ${thread.members.map(() => '(?, ?)').join(',')}`,
-    ...thread.members.flatMap((member) => [threadId, member]),
+    `INSERT ${ignore}INTO thread_members(thread_id, principal_id) VALUES ${members.map(() => '(?, ?)').join(',')}`,
+    ...members.flatMap((member) => [id, member]),
   );
 }
 
@@ -168,7 +155,7 @@ export function replyTopic(db: Db, messageId: string, threadId: string) {
 
 // Writes a message, its new conversation, deliveries, topic followers and thread counters. Call inside tx.
 export function writeMessage(db: Db, m: NewMessage) {
-  if (m.new_thread) openThread(db, m.thread_id, m.sender_id, m.new_thread);
+  if (m.new_thread) openThread(db, { ...m.new_thread, id: m.thread_id, createdBy: m.sender_id });
   run(
     db,
     `INSERT INTO messages(id, thread_id, sender_id, type, content, idempotency_key, request_hash, reply_to, mentions, topic_root_id, audience)
@@ -212,13 +199,7 @@ export function writeMessage(db: Db, m: NewMessage) {
 
 // The caller resolves recipients and writes in the same transaction.
 export function putMessage(db: Db, m: NewMessage): Message {
-  if (!m.new_thread)
-    run(
-      db,
-      'INSERT OR IGNORE INTO thread_members(thread_id, principal_id) VALUES (?, ?)',
-      m.thread_id,
-      m.sender_id,
-    );
+  if (!m.new_thread) insertMembers(db, { id: m.thread_id, members: [m.sender_id] });
   writeMessage(db, m);
   const message = getMessage(db, m.id);
   if (!message) throw new Error(`Message ${m.id} was not stored.`);
@@ -230,21 +211,21 @@ function getMessage(db: Db, id: string) {
   return row ? decodeMessage(row) : null;
 }
 
+type PageOptions = { after: string; limit: number };
 export function listInbox(
   db: Db,
   principal: string,
-  cursor: number,
-  limit: number,
-  includeAcked: boolean,
-  attentionOnly: boolean,
+  options: PageOptions & { include_acked: boolean; attention_only: boolean },
 ) {
+  const { after, limit, include_acked, attention_only } = options;
+  const cursor = Number(after);
   const rows = many(
     db,
     both(isMessageRow, shape({ acked_at: maybe(text) })),
     `SELECT m.*, d.acked_at FROM deliveries d
     JOIN messages m ON m.seq = d.message_seq
-    WHERE d.recipient_id = ? AND d.message_seq > ? ${includeAcked ? '' : 'AND d.acked_at IS NULL'}
-    ${attentionOnly ? 'AND d.wake_requested = 1' : ''}
+    WHERE d.recipient_id = ? AND d.message_seq > ? ${include_acked ? '' : 'AND d.acked_at IS NULL'}
+    ${attention_only ? 'AND d.wake_requested = 1' : ''}
     ORDER BY d.message_seq ASC LIMIT ?`,
     principal,
     cursor,
@@ -253,20 +234,22 @@ export function listInbox(
   return messagePage(rows, cursor, limit);
 }
 
-export function listThread(
+// The caller checks access. A thread contains all messages, a topic only its replies.
+export function messageHistory(
   db: Db,
-  thread: string,
-  cursor: number,
-  limit: number,
-  order: MessageOrder,
+  scope: { thread: string } | { topic: string },
+  { after, limit, order }: PageOptions & { order: MessageOrder },
 ) {
-  const descending = order === 'desc';
+  const descending = order === 'desc',
+    cursor = Number(after);
+  const [column, id] =
+    'thread' in scope ? ['thread_id', scope.thread] : ['topic_root_id', scope.topic];
   const rows = many(
     db,
     isMessageRow,
-    `SELECT * FROM messages WHERE thread_id = ?
+    `SELECT * FROM messages WHERE ${column} = ?
     AND ${descending ? '(?=0 OR seq<?)' : 'seq>?'} ORDER BY seq ${descending ? 'DESC' : 'ASC'} LIMIT ?`,
-    thread,
+    id,
     cursor,
     ...(descending ? [cursor] : []),
     limit + 1,

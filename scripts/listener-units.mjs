@@ -33,7 +33,7 @@ const PASSED_ENVIRONMENT = [
 ];
 
 /** @param {string} value */
-export function quoteUnit(value) {
+function quoteUnit(value) {
   if (/[\n\r\0]/.test(value)) throw new Error('Invalid unit path.');
   return (
     '"' +

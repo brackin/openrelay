@@ -152,13 +152,98 @@ async function tunnelEnvironment(root, env) {
   for (const key of Object.keys(childEnv)) if (key.startsWith('TUNNEL_')) delete childEnv[key];
   return { isolated, childEnv };
 }
-function closeReaders(readers) {
-  for (const reader of readers) reader.close();
-}
+
 /**
  * @typedef {'starting' | 'ready' | 'retrying' | 'stopped'} TunnelState
  * @typedef {{ readonly state: TunnelState, readonly endpoint: string | null, readonly lastError: string | null, close: () => Promise<void> }} QuickTunnel
+ * @typedef {Parameters<typeof startQuickTunnel>[0]} TunnelOptions
+ * @typedef {import('node:child_process').ChildProcessByStdio<null, import('node:stream').Readable, import('node:stream').Readable>} TunnelChild
  */
+
+/** @param {TunnelChild} child @param {AbortSignal} signal
+ * @param {{onReady: TunnelOptions['onReady'], startupMs?: number, publish: (url: string) => void}} options */
+async function monitor(child, signal, { onReady, startupMs = 45000, publish }) {
+  const attempt = new AbortController();
+  const { promise, resolve, reject } = Promise.withResolvers();
+  const timeout = setTimeout(() => reject(Error('Tunnel startup timed out.')), startupMs);
+  const abort = () => reject(Error('Tunnel stopping.'));
+  child.once('error', () => reject(Error('cloudflared could not start.')));
+  child.once('close', () => resolve(undefined));
+  signal.addEventListener('abort', abort, { once: true });
+
+  async function verify(url) {
+    await onReady(url, attempt.signal);
+    if (signal.aborted || attempt.signal.aborted || child.exitCode !== null || child.signalCode)
+      return;
+    clearTimeout(timeout);
+    publish(url);
+  }
+
+  /** @type {string | undefined} */
+  let candidate;
+  let registered = false;
+  /** @type {Promise<void> | undefined} */
+  let readyTask;
+  // Readline joins split writes. The URL and registration can arrive on either stream in any order.
+  function line(value) {
+    if (readyTask) return;
+    candidate ??= value
+      .slice(-8192)
+      .match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com\b/i)?.[0];
+    registered ||= value.includes('Registered tunnel connection');
+    if (candidate && registered)
+      readyTask = verify(candidate).catch(() =>
+        reject(Error('Tunnel endpoint verification failed.')),
+      );
+  }
+  const readers = [child.stdout, child.stderr].map((input) =>
+    createInterface({ input }).on('line', line),
+  );
+  try {
+    if (signal.aborted) abort();
+    await promise;
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener('abort', abort);
+    attempt.abort();
+    for (const reader of readers) reader.close();
+    await stopChild(child);
+    await readyTask;
+  }
+}
+
+/** @param {TunnelOptions} options @param {AbortSignal} signal @param {(url: string) => void} publish */
+async function runTunnel(options, signal, publish) {
+  const {
+    root,
+    env = process.env,
+    origin,
+    resolveBinary = cloudflaredBinary,
+    spawnImpl = spawn,
+    onReady,
+    startupMs,
+  } = options;
+  const binary = await resolveBinary({ root, env, signal });
+  signal.throwIfAborted();
+  const { isolated, childEnv } = await tunnelEnvironment(root, env);
+  signal.throwIfAborted();
+  const child = spawnImpl(
+    binary,
+    [
+      '--no-autoupdate',
+      'tunnel',
+      '--config',
+      join(isolated, 'config.yml'),
+      '--url',
+      origin,
+      '--protocol',
+      'http2',
+    ],
+    { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  return monitor(child, signal, { onReady, startupMs, publish });
+}
+
 /**
  * Keeps a Cloudflare quick tunnel to `origin` up, retrying with backoff until closed.
  * @param {{ origin: string, root: string, env?: NodeJS.ProcessEnv, signal?: AbortSignal,
@@ -166,125 +251,38 @@ function closeReaders(readers) {
  *   resolveBinary?: typeof cloudflaredBinary, spawnImpl?: typeof spawn, startupMs?: number, retryMs?: number }} options
  * @returns {QuickTunnel}
  */
-export function startQuickTunnel({
-  origin,
-  root,
-  env = process.env,
-  signal,
-  onReady,
-  onUnavailable,
-  resolveBinary = cloudflaredBinary,
-  spawnImpl = spawn,
-  startupMs = 45000,
-  retryMs = 1000,
-}) {
+export function startQuickTunnel(options) {
+  const { signal: parent, retryMs = 1000, onUnavailable } = options;
   const controller = new AbortController();
-  const abort = () => controller.abort();
-  signal?.addEventListener('abort', abort, { once: true });
-  if (signal?.aborted) abort();
-  /** @type {import('node:child_process').ChildProcessByStdio<null, import('node:stream').Readable, import('node:stream').Readable>} */
-  let child;
+  const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
   /** @type {TunnelState} */
   let state = 'starting';
   /** @type {string | null} */
   let endpoint = null;
   /** @type {string | null} */
   let lastError = null;
-  let closed = false;
+  let failures = 0;
+  const publish = (url) => {
+    endpoint = url;
+    state = 'ready';
+    failures = 0;
+    lastError = null;
+  };
   const task = (async () => {
-    let failures = 0;
-    while (!controller.signal.aborted) {
+    while (!signal.aborted) {
+      state = 'starting';
       try {
-        state = 'starting';
-        const binary = await resolveBinary({ root, env, signal: controller.signal });
-        controller.signal.throwIfAborted();
-        const { isolated, childEnv } = await tunnelEnvironment(root, env);
-        child = spawnImpl(
-          binary,
-          [
-            '--no-autoupdate',
-            'tunnel',
-            '--config',
-            join(isolated, 'config.yml'),
-            '--url',
-            origin,
-            '--protocol',
-            'http2',
-          ],
-          { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] },
-        );
-        /** @type {string | null | undefined} */
-        let candidate = null;
-        let registered = false,
-          notified = false,
-          buffer = '';
-        const lines = [],
-          attempt = new AbortController();
-        /** @type {Promise<void> | undefined} */ let readyTask;
-        try {
-          await new Promise((resolve, reject) => {
-            const timeout = setTimeout(() => fail(Error('Tunnel startup timed out.')), startupMs);
-            const abortAttempt = () => fail(Error('Tunnel stopping.'));
-            const finish = (fn) => (value) => {
-              clearTimeout(timeout);
-              controller.signal.removeEventListener('abort', abortAttempt);
-              fn(value);
-            };
-            const fail = finish(reject),
-              done = finish(resolve);
-            controller.signal.addEventListener('abort', abortAttempt, { once: true });
-            child.once('error', () => fail(Error('cloudflared could not start.')));
-            child.once('close', () => done());
-            const line = (value) => {
-              buffer = (buffer + value + '\n').slice(-8192);
-              candidate ??= buffer.match(
-                /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com\b/i,
-              )?.[0];
-              registered ||= /Registered tunnel connection/.test(buffer);
-              if (candidate && registered && !notified) {
-                notified = true;
-                readyTask = (async () => {
-                  await onReady(candidate, attempt.signal);
-                  if (
-                    controller.signal.aborted ||
-                    attempt.signal.aborted ||
-                    child.exitCode !== null ||
-                    child.signalCode
-                  )
-                    return;
-                  endpoint = candidate;
-                  state = 'ready';
-                  failures = 0;
-                  lastError = null;
-                  clearTimeout(timeout);
-                })().catch(() => fail(Error('Tunnel endpoint verification failed.')));
-              }
-            };
-            for (const stream of [child.stdout, child.stderr]) {
-              const reader = createInterface({ input: stream });
-              reader.on('line', line);
-              lines.push(reader);
-            }
-          });
-        } finally {
-          attempt.abort();
-          closeReaders(lines);
-          await stopChild(child);
-          await readyTask;
-        }
-        // cloudflared's own stderr is not republished; only our bounded, secret-free reasons are.
+        await runTunnel(options, signal, publish);
       } catch (error) {
-        /* Retain mailbox receiving; retry only the acceleration path. */ if (
-          !controller.signal.aborted
-        )
-          lastError = failureReason(error, 'Tunnel attempt failed.');
+        // The mailbox remains available. Never republish the connector's stderr.
+        if (!signal.aborted) lastError = failureReason(error, 'Tunnel attempt failed.');
       }
       endpoint = null;
-      state = controller.signal.aborted ? 'stopped' : 'retrying';
+      state = signal.aborted ? 'stopped' : 'retrying';
       await onUnavailable().catch(() => {});
-      if (!controller.signal.aborted)
-        await pause(backoff(failures++, retryMs, 300000), controller.signal);
+      if (!signal.aborted) await pause(backoff(failures++, retryMs, 300000), signal);
     }
+    state = 'stopped';
   })();
   return {
     get state() {
@@ -296,12 +294,9 @@ export function startQuickTunnel({
     get lastError() {
       return lastError;
     },
-    close: async () => {
-      if (closed) return task;
-      closed = true;
-      abort();
-      await task;
-      signal?.removeEventListener('abort', abort);
+    close() {
+      controller.abort();
+      return task;
     },
   };
 }

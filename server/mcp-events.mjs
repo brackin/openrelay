@@ -375,10 +375,7 @@ export class McpEventsService extends McpEventDelivery {
   }
   /** @param {string} principal */
   async status(principal) {
-    const agent = /** @type {{ active: number } | undefined} */ (
-      this.db.prepare("SELECT active FROM principals WHERE id=? AND kind='agent'").get(principal)
-    );
-    if (!agent) throw new Error('Agent not found.');
+    const agent = this.requireAgent(principal);
     const pending = this.pending(principal),
       stamp = this.clock();
     const results = /** @type {QueueRow[]} */ (

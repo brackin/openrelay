@@ -2,9 +2,53 @@
 // Agent identity, explicit connection confirmation and read-only notification diagnostics.
 import { instanceAddress } from './client-transport.mjs';
 import { assertProfileTarget, saveProfile } from './private-profile.mjs';
-import { wakeVerification, wakeStates, timestamp } from './doctor.mjs';
-import { route } from './client-routes.mjs';
+import { requireArgs } from './cli-input.mjs';
+import { route, WEBHOOK_STATES } from './client-routes.mjs';
 /** @typedef {import('./cli-session.mjs').Session} Session */
+export const wakeState = (wake) =>
+  wake?.provider === 'grokbot' && WEBHOOK_STATES.includes(wake.state) ? wake.state : null;
+
+export const timestamp = (value) =>
+  typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value))
+    ? value
+    : null;
+/** @type {(proof: any) => boolean} */
+const namesTestMessage = (proof) =>
+  typeof proof?.message_id === 'string' &&
+  /^msg_[A-Za-z0-9_]{1,76}$/.test(proof.message_id) &&
+  typeof proof.thread_id === 'string' &&
+  /^thr_[A-Za-z0-9_]{1,76}$/.test(proof.thread_id);
+/**
+ * A test message's processing state: a reply and an ACK verify it.
+ * @param {string | null} reply_at
+ * @param {string | null} acked_at
+ */
+function processingState(reply_at, acked_at) {
+  if (reply_at && acked_at) return 'verified';
+  if (reply_at) return 'replied';
+  return acked_at ? 'acked' : 'waiting';
+}
+/**
+ * A wake test message's processing evidence, when its state matches its timestamps.
+ * @param {any} proof
+ */
+export function wakeVerification(proof) {
+  if (!namesTestMessage(proof)) return null;
+  const created_at = timestamp(proof.created_at),
+    reply_at = timestamp(proof.reply_at),
+    acked_at = timestamp(proof.acked_at);
+  const state = processingState(reply_at, acked_at);
+  if (!created_at || proof.state !== state) return null;
+  return {
+    state,
+    message_id: proof.message_id,
+    thread_id: proof.thread_id,
+    created_at,
+    reply_at,
+    acked_at,
+  };
+}
+
 /** The instance origin wake status reports; a URL override must not name another instance. */
 function wakeOrigin({ instance, config }) {
   const url = new URL(instance);
@@ -38,7 +82,7 @@ function safeWake(wake) {
   if (wake?.provider !== 'grokbot') return null;
   return {
     provider: 'grokbot',
-    state: wakeStates.includes(wake.state) ? wake.state : 'unknown',
+    state: wakeState(wake) ?? 'unknown',
     attempts: Number.isSafeInteger(wake.attempts) && wake.attempts >= 0 ? wake.attempts : 0,
     last_attempt_at: timestamp(wake.last_attempt_at),
     last_accepted_at: timestamp(wake.last_accepted_at),
@@ -133,40 +177,35 @@ async function connect({ config, request }) {
   };
 }
 
-/** @param {Session} session @returns {Record<string,import('./cli-session.mjs').Command>} */
-export function connectionCommands(session) {
-  const { args, request, rawInstance } = session;
-  return {
-    wake: { run: () => wakeStatus(session) },
-    connect: { run: () => connect(session) },
-    register: {
-      minimum: 1,
-      run: async () => request(route('update_me'), { body: { name: args.join(' ') } }),
-    },
-    web: {
-      run: async () => {
-        if (args.length > 1 || args.some((arg) => !/^thr_[A-Za-z0-9_]{1,76}$/.test(arg)))
-          throw new Error('Use web [THREAD_ID].');
-        let url;
-        try {
-          url = new URL(rawInstance);
-        } catch {
-          throw new Error('Use a valid HTTPS instance URL.');
-        }
-        if (!instanceAddress(url))
-          throw new Error(
-            'Use an HTTPS instance URL without credentials, query or fragment (HTTP is allowed only for local development).',
-          );
-        const threadId = args[0];
-        return {
-          url:
-            url.href.replace(/\/+$/, '') +
-            '/' +
-            (threadId ? '#thread=' + encodeURIComponent(threadId) : ''),
-          thread_id: threadId ?? null,
-          next: 'This address opens the workspace in the owner’s signed-in browser. It carries no credentials; never share your Agent access key.',
-        };
-      },
-    },
-  };
-}
+/** @type {Record<string, import('./cli-session.mjs').Command>} */
+export const connectionCommands = {
+  wake: wakeStatus,
+  connect,
+  register({ args, request }) {
+    requireArgs(args, 1);
+    return request(route('update_me'), { body: { name: args.join(' ') } });
+  },
+  async web({ args, rawInstance }) {
+    if (args.length > 1 || args.some((arg) => !/^thr_[A-Za-z0-9_]{1,76}$/.test(arg)))
+      throw new Error('Use web [THREAD_ID].');
+    let url;
+    try {
+      url = new URL(rawInstance);
+    } catch {
+      throw new Error('Use a valid HTTPS instance URL.');
+    }
+    if (!instanceAddress(url))
+      throw new Error(
+        'Use an HTTPS instance URL without credentials, query or fragment (HTTP is allowed only for local development).',
+      );
+    const threadId = args[0];
+    return {
+      url:
+        url.href.replace(/\/+$/, '') +
+        '/' +
+        (threadId ? '#thread=' + encodeURIComponent(threadId) : ''),
+      thread_id: threadId ?? null,
+      next: 'This address opens the workspace in the owner’s signed-in browser. It carries no credentials; never share your Agent access key.',
+    };
+  },
+};

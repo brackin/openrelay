@@ -20,4 +20,4 @@ These are illustrative command timings from Node 24.23.0 on macOS arm64. The pro
 
 The historical 0.1.78-simple.1 standalone CLI from `a9b2d0f` also returned the expected identity, policy and inbox page in a separate fallback check. It made four GETs, including an extra identity read.
 
-The runner prompt is checked in `tests/automation.test.mjs` for both plain input and the `openrelay-wake-v1` envelope. `tests/reactions-cli.test.mjs` exercises the real server, comparing output and cursor progress with the separate commands.
+The runner prompt is checked in `tests/core/cli/automation.test.mjs` for both plain input and the `openrelay-wake-v1` envelope. `tests/core/cli/reactions-cli.test.mjs` exercises the real server, comparing output and cursor progress with the separate commands.

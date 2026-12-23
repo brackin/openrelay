@@ -22,9 +22,9 @@ Milliseconds per request on macOS arm64 with Node 24.23.0 and SQLite 3.54.1. Eac
 | Reactions for 50 messages | 2.16 → 0.42 | 15.30 → 0.48 | 89.19 → 0.31 |
 | Status of 30 roots | 1.31 → 1.27 | 7.07 → 0.62 | 37.88 → 0.54 |
 
-Other local work made timings variable. At 50,000 messages the three receipt medians ranged from 67.39 to 140.09 ms before and 0.98 to 11.56 ms after. The [regression tests](../message-batch-plans.test.mjs) check the actual query plans and API behavior without a wall-clock threshold.
+Other local work made timings variable. At 50,000 messages the three receipt medians ranged from 67.39 to 140.09 ms before and 0.98 to 11.56 ms after. The [regression tests](../core/chat/message-batch-plans.test.mjs) check the actual query plans and API behavior without a wall-clock threshold.
 
 ```sh
 npm run build:server
-node --test tests/message-batch-plans.test.mjs
+node --test tests/core/chat/message-batch-plans.test.mjs
 ```

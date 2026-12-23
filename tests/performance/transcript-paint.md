@@ -19,4 +19,4 @@ The fixture loads 90 Team rows and uses reduced motion. It toggles the Jump to l
 
 Local Chromium 141 on macOS arm64 with Node 24.23.0, 1280 × 850 and 390 × 850 CSS pixels. Small differences are sensitive to load. Individual stages are diagnostics from development runs. The regression suite checks behavior independently of timing.
 
-After `npm run build:server`, run `node --test tests/browser/message-grouping.test.mjs tests/browser/live-unread.test.mjs tests/browser/mobile-message-actions.test.mjs tests/browser/message-reactions.test.mjs`. Cover first replies, keyboard focus, thread switches, inline DM dividers, mobile controls and the picker lifecycle.
+After `npm run build:server`, run `node --test tests/browser/messages/message-grouping.test.mjs tests/browser/inbox/live-unread.test.mjs tests/browser/messages/mobile-message-actions.test.mjs tests/browser/messages/message-reactions.test.mjs`. Cover first replies, keyboard focus, thread switches, inline DM dividers, mobile controls and the picker lifecycle.

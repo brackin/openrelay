@@ -2,7 +2,7 @@
 
 Every notifications page carries the latest addressed sequence and the human’s unread count across all pages. The query now looks up the latest eligible delivery in descending recipient order, then counts only through that sequence. Looking up seen rows before message senders avoids fetching already-seen messages during the count. The cutoff also keeps a tail of quiet or self-addressed deliveries out of the second scan.
 
-Both parts use the same recipient and eligibility conditions within one SQL statement. Sequences remain SQLite integers until the response casts the latest sequence to text. The [regression tests](../notification-summary.test.mjs) cover zero, values above the JavaScript safe integer range, SQLite’s signed maximum, separate recipients, a disabled sender, older pages, independent ACK and seen state, and the query plan.
+Both parts use the same recipient and eligibility conditions within one SQL statement. Sequences remain SQLite integers until the response casts the latest sequence to text. The [regression tests](../core/delivery/notification-summary.test.mjs) cover zero, values above the JavaScript safe integer range, SQLite’s signed maximum, separate recipients, a disabled sender, older pages, independent ACK and seen state, and the query plan.
 
 ## Reproduce
 
@@ -11,7 +11,7 @@ Install dependencies with Node 24.23.0 and run the [benchmark](notification-summ
 ```sh
 node tests/performance/notification-summary.mjs
 npm run build:server
-node --test tests/notification-summary.test.mjs tests/browser-notifications.test.mjs
+node --test tests/core/delivery/notification-summary.test.mjs tests/core/delivery/browser-notifications.test.mjs
 ```
 
 The fixture uses an owner and three agents in two channels. At the newest end of the history, a self-delivery and a quiet delivery follow a message from an agent who has since been disabled. Badge requests fetch one item. Pages request 20 items, with older pages starting halfway through history. The partially seen workload marks about 94% of messages from other senders seen. The final case makes every recipient delivery quiet. The worker handles browser session requests against in-memory SQLite, excluding disk sync, network and rendering.

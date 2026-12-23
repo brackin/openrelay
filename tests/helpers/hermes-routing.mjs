@@ -1,11 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { tempDirectory } from './temp-directory.mjs';
 import { MODELS } from '../../deploy/hermes/routing.mjs';
 
 export async function routingFixture(t, content = 'Status?') {
-  const root = await mkdtemp(join(tmpdir(), 'openrelay-routing-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDirectory(t, 'openrelay-routing-');
   const config = {
     routing: {
       enabled: true,

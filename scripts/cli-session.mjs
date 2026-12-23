@@ -8,7 +8,7 @@ import { compactRead as projectCompactRead, readMessages } from './message-outpu
 /** The connection that connect reads from stdin: a JSON object with every credential. */
 async function readConnection() {
   let input = '';
-  for await (const chunk of process.stdin) {
+  for await (const chunk of process.stdin.setEncoding('utf8')) {
     input += chunk;
     if (input.length > 8192) throw new Error('Connection config is too large.');
   }
@@ -41,11 +41,7 @@ async function profileFor(command) {
   return profile;
 }
 
-/**
- * Reads support compact projection. Tasks parse their own options. Commands marked compact always
- * print compact JSON (and their errors as JSON), and `minimum` counts required arguments.
- * @typedef {{ run: () => Promise<unknown>, read?: true, task?: true, compact?: true, minimum?: number }} Command
- */
+/** @typedef {(session: Session) => Promise<unknown>} Command */
 /** @typedef {Awaited<ReturnType<typeof openSession>>} Session */
 /** @param {string} command @param {string[]} args @param {string} entry */
 export async function openSession(command, args, entry) {

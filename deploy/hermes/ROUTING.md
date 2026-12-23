@@ -70,7 +70,7 @@ Sources: [Hermes model selection](https://hermes-agent.nousresearch.com/docs/use
 Use Node 24 and the existing Python installation:
 
 ```sh
-node --test tests/hermes-routing.test.mjs tests/hermes-neon-effort.test.mjs tests/hermes-routing-plugin.test.mjs tests/hermes-receiver.test.mjs tests/automation.test.mjs
+node --test tests/core/integrations/hermes-routing.test.mjs tests/core/integrations/hermes-neon-effort.test.mjs tests/core/integrations/hermes-routing-plugin.test.mjs tests/core/integrations/hermes-receiver.test.mjs tests/core/cli/automation.test.mjs
 ```
 
 The offline tests exercise classification, effort flags, retries and approvals. Validate the actual CLI, gateway and model combination in isolation before enabling routing. A successful direct model call alone does not establish that the receiver can start a session.

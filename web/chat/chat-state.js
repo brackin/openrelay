@@ -1,0 +1,256 @@
+// @ts-check
+// Chat page state: the one state object, its types and constants, the pane table, and the fences
+// that let late async work check it still belongs to the view that started it. Every chat module
+// receives this state, with the page's services, as the Chat context passed to its functions.
+/** @import { Draft, Message, Person, Thread } from '../types.js' */
+/** @import { PagedHistory } from './paged-feed.js' */
+/** @import { Api } from '../shared/api-client.js' */
+import { emptyHistory } from './paged-feed.js';
+
+export const PAGE_SIZE = 30;
+export const CHANGE_INTERVAL = 2000;
+export const FALLBACK_INTERVAL = 12000;
+export const METADATA_INTERVAL = 30000;
+export const LIVE_RECONCILE_INTERVAL = 30000;
+export const SHARED_CHANNELS = [
+  { id: 'thr_team', name: 'Team', link: '#team-link' },
+  { id: 'thr_random', name: 'Random', link: '#random-link' },
+];
+/**
+ * A transcript's reading place: the first row in view, its offset and the scroll position, and
+ * whether the transcript was pinned to its end.
+ * @typedef {{ id: string | undefined, offset: number, scroll: number }} Anchor
+ * @typedef {{ anchor: Anchor, pinned: boolean }} FeedPosition
+ */
+/**
+ * The open conversation's transcript, and an open reply thread with its root message.
+ * @typedef {PagedHistory & { threadId: string | null, newCount?: number }} Feed
+ * @typedef {Partial<Message> & { id: string, seq: number }} TopicRoot A reply thread's first message, or a placeholder with its ID until it loads.
+ * @typedef {PagedHistory & { root: TopicRoot, thread_id: string | null, channelPosition: FeedPosition | undefined, readSeq: number,
+ *   lastSeq?: number, replyCount?: number, newCount?: number }} Branch A reply thread; its root's `closed_at` says whether the owner closed it.
+ */
+/**
+ * Where a link or notification asked to go once the page has loaded.
+ * @typedef {{ taskId?: string | null, view?: string | null, thread?: string | null, topic: string | null, message: string | null, replyFrom?: string | null }} Pending
+ * @typedef {Record<string, unknown>} Changes The /browser/changes counters. A changed counter means that part needs reading again.
+ * @typedef {'chat' | 'inbox' | 'tasks' | 'waiting'} ViewName The workspace shows a conversation, the Inbox, Tasks or what is waiting on the owner.
+ * @typedef {keyof typeof PANES} PaneName
+ * @typedef {Pick<Message, 'id' | 'thread_id' | 'seq' | 'topic_root_id'>} MessageTarget
+ */
+/**
+ * The agents working on a request, by conversation, as last read from /browser/working, on this
+ * page's clock; whether that read has succeeded yet and whether the server offers it; and the one
+ * timer that ticks while any of them shows.
+ * @typedef {{ threads: Map<string, import('./working-agents.js').WorkingAgent[]>, loaded: boolean,
+ *   supported: boolean, timer: number | null, requests?: number, changes?: Changes | null }} Working
+ */
+/**
+ * A question someone asked the owner about a discussion, as /owner-questions lists it.
+ * @typedef {{ topic_root_id: string, thread_id: string, conversation: { title: string, kind: string }, excerpt: string,
+ *   question: string, asked_by: string, asked_by_name: string, asked_at: string }} OwnerQuestion
+ * The open questions as last read for a person (none for an agent), how many there are, whether the
+ * server offers them, a read's error, and the ones being resolved.
+ * @typedef {{ items: OwnerQuestion[], total: number, loaded: boolean, supported: boolean, requests: number, error: string,
+ *   resolving: Set<string> }} Questions
+ * Where this page is in the edit history: the last edit applied (null until the first change
+ * snapshot), the newest a snapshot reported, and whether a read of the edits is running.
+ * @typedef {{ cursor: bigint | null, target: bigint, running: boolean }} EditsLane
+ */
+/**
+ * Page state for one signed-in identity, or for none. threads and sending are also read with the
+ * selected conversation's key, which is null before one is chosen. transcripts keeps the rows of
+ * the last few conversations left, by ID, to show at once when one opens again; they are a
+ * preview only, replaced by the conversation's own load.
+ * @typedef {{ me: Person | null, selected: string | null, team: Thread | null, view: ViewName, taskId: string | null,
+ *   people: Map<string, Person>, threads: Map<string | null | undefined, Thread>, channels: Map<string, Thread>,
+ *   customChannels: Map<string,Thread>, channelVersion: number,
+ *   channelErrors: Map<string, { thread_id: string, message: string }>, threadPages: { next: string, hasMore: boolean }[],
+ *   threadBusy: boolean, threadRefreshQueued: boolean, threadListDirty: boolean, feed: Feed, transcripts: Map<string, Element[]>, branch: Branch | null, pollPage: number,
+ *   drafts: Map<string, Draft>, sending: Set<string | null>, syncing: boolean, forceSync: boolean, changes: Changes | null,
+ *   changesSupported: boolean, detailsRunning: boolean, detailsChanges: Changes | null,
+ *   detailsPending: { snapshot: Changes | null, force: boolean, metadataFresh: boolean } | null, metadataAt: number, retryDelay: number,
+ *   working: Working, questions: Questions, edits: EditsLane }} IdentityState
+ * The page's own state, which outlives identities.
+ * @typedef {{ epoch: number, selection: number, branchSelection: number, pending: Pending | null, changeQueued: boolean,
+ *   liveTimer: number | null, rootStatusDirty: boolean, presence: Map<string, any>, presenceAvailable: boolean,
+ *   presenceObservedAt: string | null, presenceReceivedAt: number, activityRenderedAt: number, presencePending: object | null,
+ *   presenceRequestedAt: number, presenceGeneration: number }} PageState
+ * @typedef {PageState & IdentityState} ChatState
+ */
+/**
+ * Calls that go up the module graph, which the page controller binds: a rendered row or preview
+ * starts navigation or a send, a render or a list load asks for a sync, and any module reports an
+ * error. A lower module calls these instead of importing a module that imports it.
+ * @typedef {{
+ *   handleError: (error: any) => void,
+ *   scheduleLive: (delay: number) => void,
+ *   selectConversation: (id: string) => Promise<void>,
+ *   openTopic: (id: string, options?: { focus?: boolean }) => Promise<void>,
+ *   openMessage: (target: { id: string, thread: string | null | undefined, known?: MessageTarget | null }) => Promise<void>,
+ *   openDiscussion: (id: string) => Promise<void>,
+ *   send: (prefix: PaneName) => Promise<void>,
+ *   renderThreadState: (rootId: string) => void,
+ *   applyEdits: (edits: import('./chat-edits.js').Edit[]) => void,
+ * }} ChatActions
+ */
+/**
+ * What every chat module shares, passed as the first argument of its functions: the state, the
+ * page's services and the upward actions. The page controller makes one for the page's lifetime.
+ * @typedef {{
+ *   state: ChatState,
+ *   api: Api,
+ *   receipts: ReturnType<typeof import('../messages/read-receipts.js').createReadReceipts>,
+ *   unread: import('../inbox/human-unread.js').HumanUnread,
+ *   motion: import('./chat-motion.js').ChatMotion,
+ *   reactions: import('../messages/message-reactions.js').MessageReactions,
+ *   badge: ReturnType<typeof import('../inbox/inbox-badge.js').createInboxBadge>,
+ *   inbox: import('../inbox/inbox.js').Inbox,
+ *   tasks: import('../tasks/tasks.js').Tasks,
+ *   taskCards: ReturnType<typeof import('../tasks/task-cards.js').createTaskCards>,
+ *   liveUpdates: import('./live-updates.js').LiveUpdates,
+ *   directDrafts: import('./direct-drafts.js').DirectDraftRecovery,
+ *   mentionComposers: Map<PaneName, import('../messages/message-mentions.js').MentionComposer>,
+ *   messageSignatures: WeakMap<Element, string>,
+ *   actions: ChatActions,
+ * }} Chat
+ */
+
+// The two transcripts: the open conversation ('main') and its reply thread ('topic'). Each has
+// a composer whose elements are named after it, such as #topic-message, and a draft key.
+export const PANES = {
+  main: {
+    list: '#messages',
+    scroll: '#message-scroll',
+    jump: '#jump-latest',
+    row: '.topic-entry',
+    action: 'Send',
+    /** @param {ChatState} state @returns {Feed | Branch | null} */
+    view: (state) => state.feed,
+    /** @param {ChatState} state */
+    context: (state) => state.feed.threadId,
+    /** @param {ChatState} state */
+    key: (state) => state.selected && 'thread:' + state.selected,
+    /** @param {ChatState} state */
+    thread: (state) => state.threads.get(state.selected),
+  },
+  topic: {
+    list: '#topic-messages',
+    scroll: '#topic-scroll',
+    jump: '#jump-replies',
+    row: '.message',
+    action: 'Reply',
+    /** @param {ChatState} state @returns {Feed | Branch | null} */
+    view: (state) => state.branch,
+    /** @param {ChatState} state */
+    context: (state) =>
+      /** @type {Branch} The topic pane renders an open reply thread. */ (state.branch).root.id,
+    /** @param {ChatState} state */
+    key: (state) => state.branch && 'topic:' + state.branch.root.id,
+    /** @param {ChatState} state */
+    thread: (state) => state.threads.get(state.branch?.thread_id),
+  },
+};
+export const PANE_NAMES = /** @type {PaneName[]} The keys of PANES. */ (Object.keys(PANES));
+/** @param {string | null | undefined} id */
+export function sharedChannel(id) {
+  return SHARED_CHANNELS.find((channel) => channel.id === id);
+}
+/** Custom channels remain groups on the wire. Their IDs never belong to a DM or an ordinary group.
+ * @param {string | null | undefined} id */
+export function customChannel(id) {
+  return Boolean(id?.startsWith('thr_channel_'));
+}
+/** @param {string | null} threadId @returns {Feed} */
+export function emptyFeed(threadId) {
+  return { threadId, ...emptyHistory() };
+}
+// Page state for one signed-in identity, or for none. Changing identity replaces all of it.
+/** @param {Person | null} me @param {string | null} selected @returns {IdentityState} */
+export function identityState(me, selected) {
+  return {
+    me,
+    selected,
+    team: null,
+    view: 'chat',
+    taskId: null,
+    people: new Map(),
+    threads: new Map(),
+    channels: new Map(),
+    customChannels: new Map(),
+    channelVersion: 0,
+    channelErrors: new Map(),
+    threadPages: [],
+    threadBusy: false,
+    threadRefreshQueued: false,
+    threadListDirty: false,
+    feed: emptyFeed(selected),
+    transcripts: new Map(),
+    branch: null,
+    pollPage: 0,
+    drafts: new Map(),
+    sending: new Set(),
+    syncing: false,
+    forceSync: false,
+    changes: null,
+    changesSupported: true,
+    detailsRunning: false,
+    detailsPending: null,
+    detailsChanges: null,
+    metadataAt: 0,
+    retryDelay: CHANGE_INTERVAL,
+    working: { threads: new Map(), loaded: false, supported: true, timer: null },
+    questions: {
+      items: [],
+      total: 0,
+      loaded: false,
+      supported: true,
+      requests: 0,
+      error: '',
+      resolving: new Set(),
+    },
+    edits: { cursor: null, target: 0n, running: false },
+  };
+}
+// The page's state before anyone signs in. The object lives as long as the page: changing
+// identity assigns new identity fields to it rather than replacing it.
+/** @returns {ChatState} */
+export function createChatState() {
+  return {
+    epoch: 0,
+    selection: 0,
+    branchSelection: 0,
+    pending: null,
+    changeQueued: false,
+    liveTimer: null,
+    rootStatusDirty: false,
+    presence: new Map(),
+    presenceAvailable: false,
+    presenceObservedAt: null,
+    presenceReceivedAt: 0,
+    activityRenderedAt: 0,
+    presencePending: null,
+    presenceRequestedAt: 0,
+    presenceGeneration: 0,
+    ...identityState(null, null),
+  };
+}
+/** @param {ChatState} state */
+export function viewingChat(state) {
+  return state.view === 'chat';
+}
+// A hidden or offline page waits to sync until it is shown and online again.
+export function paused() {
+  return document.hidden || navigator.onLine === false;
+}
+// A check that the identity and conversation, and with thread also the reply thread, are still
+// those open when it was made.
+/** @param {ChatState} state */
+export function stillOpen(state, { thread = false } = {}) {
+  const epoch = state.epoch,
+    selection = state.selection,
+    branchSelection = state.branchSelection;
+  return () =>
+    epoch === state.epoch &&
+    selection === state.selection &&
+    (!thread || branchSelection === state.branchSelection);
+}

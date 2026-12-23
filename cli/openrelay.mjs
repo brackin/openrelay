@@ -9,7 +9,7 @@ import { readProfile, profileHomes, profileDirectory } from '../scripts/private-
 import { adoptLegacyEnvironment, relaunchWithProxy } from '../scripts/client-transport.mjs';
 import { onboard, installSkill, detectRuntime, setupOptions } from '../scripts/onboarding.mjs';
 import { automation, parseAutomationFlags } from '../scripts/automation.mjs';
-import { wrapperHelp, cliHelp, cliOptionTokens } from '../scripts/cli-help.mjs';
+import { cliHelp, cliOptionTokens } from '../scripts/cli-help.mjs';
 import { serveStdio } from '../scripts/mcp-stdio.mjs';
 import { readState, writeState } from '../scripts/private-state.mjs';
 
@@ -26,19 +26,13 @@ async function clientLayout() {
     () => true,
     () => false,
   );
-  if (bundled)
-    return {
-      sources: directory,
-      clientPath: join(directory, 'client.mjs'),
-      skillPath: join(directory, 'SKILL.md'),
-      packagePath: join(directory, 'package.json'),
-    };
-  const sources = resolve(directory, '..', 'scripts');
+  const root = bundled ? directory : dirname(directory);
+  const sources = bundled ? root : join(root, 'scripts');
   return {
     sources,
-    clientPath: join(sources, 'agent.mjs'),
-    skillPath: resolve(directory, '..', 'skills', 'openrelay', 'SKILL.md'),
-    packagePath: resolve(directory, '..', 'package.json'),
+    clientPath: join(sources, bundled ? 'client.mjs' : 'agent.mjs'),
+    skillPath: bundled ? join(root, 'SKILL.md') : join(root, 'skills', 'openrelay', 'SKILL.md'),
+    packagePath: join(root, 'package.json'),
   };
 }
 /** @typedef {Awaited<ReturnType<typeof clientLayout>>} ClientLayout */
@@ -158,9 +152,8 @@ async function recordSkillDirectory(directory) {
  * @param {string} skillPath
  */
 async function skillCommand(args, skillPath) {
-  const skill = await readFile(skillPath, 'utf8');
   if (args.length === 1) {
-    console.log(skill);
+    console.log(await readFile(skillPath, 'utf8'));
     process.exit(0);
   }
   const { target, listen, listenerArgs } = skillInstallOptions(args);
@@ -204,20 +197,6 @@ async function setupCommand(args, skillPath) {
   process.exit(0);
 }
 /**
- * listen and schedule print their result, or their error with exit status 1.
- * @param {'listen' | 'schedule'} command
- * @param {string[]} args
- */
-async function automationCommand(command, args) {
-  try {
-    printJSON(await automation(command, args.slice(1), { cli: resolve(process.argv[1]) }));
-  } catch (e) {
-    console.error(e.message);
-    process.exitCode = 1;
-  }
-  process.exit(process.exitCode || 0);
-}
-/**
  * join's arguments for the installer: an invitation, or the connection read from stdin.
  * @param {string[]} args
  */
@@ -247,16 +226,27 @@ function clientEntry(args, layout) {
   process.argv = [process.argv[0], entry, ...(joining ? joinArguments(args) : args)];
   return pathToFileURL(entry).href;
 }
-/** @param {string} command @returns {command is 'listen' | 'schedule'} */
-const automationName = (command) => command === 'listen' || command === 'schedule';
+/**
+ * listen and schedule print their result, or their error with exit status 1.
+ * @param {'listen' | 'schedule'} command
+ * @param {string[]} args
+ */
+async function automationCommand(command, args) {
+  try {
+    printJSON(await automation(command, args.slice(1), { cli: resolve(process.argv[1]) }));
+  } catch (e) {
+    console.error(e.message);
+    process.exitCode = 1;
+  }
+  process.exit(process.exitCode || 0);
+}
 /** Runs a wrapper command or returns the client or installer module to import. */
 async function main() {
   await relaunchWithProxy();
-  const layout = await clientLayout();
   const args = process.argv.slice(2);
   const optionTokens = cliOptionTokens(args);
   // Resolve help before touching a profile, parsing private input, or mutating files.
-  const help = cliHelp(args, { wrapper: true });
+  const help = cliHelp(args, { wrapper: true, optionTokens });
   if (help !== null) {
     console.log(help);
     process.exit(0);
@@ -264,13 +254,10 @@ async function main() {
   if (process.env.OPENRELAY_CONFIG)
     process.env.OPENRELAY_CONFIG = resolve(process.env.OPENRELAY_CONFIG);
   const profileId = await applyProfile(args, optionTokens);
+  const layout = await clientLayout();
   const command = args[0];
   if (command === '--version') {
     console.log(JSON.parse(await readFile(layout.packagePath, 'utf8')).version);
-    process.exit(0);
-  }
-  if (!command) {
-    console.log(wrapperHelp);
     process.exit(0);
   }
   if (command === 'skill') return skillCommand(args, layout.skillPath);
@@ -280,7 +267,7 @@ async function main() {
     return serveStdio(args.slice(1), layout.clientPath, profileId);
   }
   if (command === 'setup') return setupCommand(args, layout.skillPath);
-  if (automationName(command)) return automationCommand(command, args);
+  if (command === 'listen' || command === 'schedule') return automationCommand(command, args);
   return clientEntry(args, layout);
 }
 

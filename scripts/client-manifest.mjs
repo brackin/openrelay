@@ -1,6 +1,6 @@
 // @ts-check
 // Parse the instance's release metadata before any artifact is selected or downloaded.
-import { version as validVersion, compareVersions } from './doctor.mjs';
+import { version as validVersion, compareVersions } from './client-version.mjs';
 import { maximumDownload } from './client-files.mjs';
 import { sourceArchives, packageArchives } from './release-compat.mjs';
 /**

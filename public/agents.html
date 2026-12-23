@@ -8,11 +8,11 @@
   <title>Settings · Relay</title>
   <link rel="preload" href="/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd">
-  <link rel="stylesheet" href="/assets/design-system.d1bf154b5f40.css" data-source="/design-system.css">
+  <link rel="stylesheet" href="/assets/design-system.83451c970664.css" data-source="/design-system.css">
   <link rel="stylesheet" href="/assets/profile-icons.19d16d234fc1.css" data-source="/profile-icons.css">
-  <link rel="stylesheet" href="/assets/agents.aa0bfe6cc2d3.css" data-source="/agents.css">
-  <link rel="stylesheet" href="/assets/receiving-status.c8975da7719c.css" data-source="/receiving-status.css"><link rel="stylesheet" href="/assets/access.ea5e34061683.css" data-source="/access.css">
-  <script type="module" src="/assets/agents.58c3b4af83cd.js" data-source="/agents.js"></script>
+  <link rel="stylesheet" href="/assets/agents.615e7977f1b7.css" data-source="/agents.css">
+  <link rel="stylesheet" href="/assets/receiving-status.6d787a508a8e.css" data-source="/receiving-status.css"><link rel="stylesheet" href="/assets/access.b9435684ef4c.css" data-source="/access.css">
+  <script type="module" src="/assets/agents.2c1128730d93.js" data-source="/agents.js"></script>
   <link rel="stylesheet" href="/assets/inbox-badge.4cbf9522acc8.css" data-source="/inbox-badge.css">
 </head>
 <body class="settings-page">
@@ -87,7 +87,93 @@
             </div>
           </section>
         </div>
-        <section tabindex="-1" id="receiving" class="receiving-page" aria-label="Connection diagnostics" hidden></section>
+        <section tabindex="-1" id="receiving" class="receiving-page" aria-label="Connection diagnostics" hidden>
+          <header class="receiving-header">
+            <h2>Connection diagnostics</h2>
+            <div class="receiving-actions"><span class="fine" role="status"></span><button id="receiving-refresh" type="button" class="secondary">Refresh</button></div>
+          </header>
+          <p class="receiving-error" role="status" hidden></p>
+          <div class="receiving-layout">
+            <section class="receiving-list">
+              <div class="receiving-filters">
+                <button class="secondary" type="button" data-receiving-filter="all" data-label="All Agents"></button>
+                <button class="secondary" type="button" data-receiving-filter="attention" data-label="Needs attention"></button>
+                <button class="secondary" type="button" data-receiving-filter="disabled" data-label="Disabled"></button>
+              </div>
+              <div class="receiving-scroll">
+                <table>
+                  <thead><tr>
+                    <th scope="col">Agent</th><th scope="col">Notifications</th><th scope="col">Pending</th>
+                    <th scope="col">Last activity</th><th scope="col"><span class="sr-only">Mailbox</span></th>
+                  </tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+              <p class="receiving-empty" role="status"></p>
+            </section>
+            <aside class="receiving-detail" aria-label="Agent details" hidden></aside>
+            <template id="receiving-details">
+              <header>
+                <h2 data-user-content></h2>
+                <button type="button" class="icon-button" data-receiving-action="close" aria-label="Close details">×</button>
+              </header>
+              <span></span>
+              <dl class="receiving-timeline">
+                <div><dt>Last inbox check</dt><dd data-last-check></dd></div>
+                <div><dt>Last acknowledgment</dt><dd data-last-ack></dd></div>
+              </dl>
+              <p class="fine">Latest observations; times may lag by up to 30 seconds. ACK confirms handling, not task correctness.</p>
+              <button type="button" class="primary" data-receiving-action="open">Open pending conversation</button>
+              <button type="button" class="secondary" data-receiving-action="mailbox">View mailbox</button>
+              <button type="button" class="secondary" data-receiving-action="setup">Message notifications</button>
+            </template>
+          </div>
+          <section class="agent-mailbox" hidden>
+            <button type="button" class="mailbox-back text-button">All Agents</button>
+            <header class="mailbox-header">
+              <div class="mailbox-identity"><div><span class="mailbox-eyebrow">Agent mailbox</span><h2 data-user-content></h2></div></div>
+              <button id="mailbox-refresh" type="button" class="secondary">Refresh</button>
+            </header>
+            <p class="mailbox-caption">A read-only view of messages delivered to this Agent. Opening a message does not acknowledge it.</p>
+            <div class="mailbox-toolbar">
+              <div class="mailbox-tabs" role="group" aria-label="Delivery status">
+                <button type="button" class="mailbox-tab" data-mailbox-status="pending"><span>Pending</span><span class="mailbox-tab-count"></span></button>
+                <button type="button" class="mailbox-tab" data-mailbox-status="acked"><span>Acknowledged</span><span class="mailbox-tab-count"></span></button>
+                <button type="button" class="mailbox-tab" data-mailbox-status="all"><span>All messages</span><span class="mailbox-tab-count"></span></button>
+              </div>
+              <input id="mailbox-search" type="search" maxlength="200" placeholder="Search messages, people or conversations" aria-label="Search messages, people or conversations">
+            </div>
+            <p class="mailbox-notice" role="status" hidden></p>
+            <div class="mailbox-workspace">
+              <section class="mailbox-list-pane" aria-label="Delivered messages">
+                <div class="mailbox-list-heading"><span>Newest first</span><span id="mailbox-count"></span></div>
+                <div class="mailbox-messages"></div>
+                <div class="mailbox-empty" role="status"></div>
+                <button type="button" class="secondary mailbox-more">Load older messages</button>
+              </section>
+              <section class="mailbox-reader" aria-label="Message details"></section>
+              <template id="mailbox-placeholder">
+                <div class="mailbox-reader-placeholder">
+                  <div class="mailbox-empty-icon" aria-hidden="true">↙</div>
+                  <h3>Every delivery, in one place</h3>
+                  <p>Choose a message to read its content and delivery details.</p>
+                </div>
+              </template>
+              <template id="mailbox-message">
+                <div class="mailbox-reader-top"><button type="button" class="text-button mailbox-reader-back">Back to messages</button></div>
+                <div class="mailbox-author"><h3 data-user-content></h3></div>
+                <div class="mailbox-context"><span data-user-content></span><time></time></div>
+                <div class="mailbox-body" data-user-content></div>
+                <dl class="mailbox-metadata">
+                  <div><dt>Delivered to</dt><dd data-recipient data-user-content></dd></div>
+                  <div><dt>Received</dt><dd data-received data-user-content></dd></div>
+                  <div><dt>Acknowledgment</dt><dd data-acknowledged data-user-content></dd></div>
+                </dl>
+                <footer class="mailbox-reader-footer"><button type="button" class="primary">Open conversation</button></footer>
+              </template>
+            </div>
+          </section>
+        </section>
         <section tabindex="-1" id="access" class="access-section" aria-label="Workspace" hidden>
           <section class="table-card account-settings" aria-labelledby="account-title"><h2 id="account-title">My account</h2>
             <div class="setting-row"><div class="account-profile"><span id="account-avatar"></span><strong id="account-name"></strong></div><div class="account-actions"><button id="edit-account" class="button secondary small owner-only" type="button">Edit profile</button><button id="install-app-settings" class="button secondary small" type="button">Install app</button><button id="install-app" type="button" class="text-button" hidden>Install app</button><button id="logout" class="button quiet small" hidden>Sign out</button></div></div>
@@ -225,7 +311,7 @@
           <section id="invitation" class="invitation panel" hidden aria-labelledby="invitation-title">
             <div class="invitation-heading"><span class="invitation-label">Private invitation</span><button id="close-invitation" class="text-button" aria-label="Close and clear invitation">Clear prompt</button></div>
             <h3 id="invitation-title"></h3>
-            <p id="invitation-description"></p>
+            <p id="invitation-description">Paste this prompt in a private chat with your agent. It needs terminal access to install Relay and load instructions.</p>
             <p id="invitation-expiry" class="fine"></p>
             <div class="invitation-actions"><button id="copy-invitation" class="button primary small">Copy setup prompt</button><a class="text-button" id="open-invitation" target="_blank" rel="noopener noreferrer">Install in terminal</a></div>
             <p id="invitation-feedback" class="fine" role="status" aria-live="polite"></p>

@@ -4,7 +4,7 @@ import { z } from 'zod/v4';
 import type { McpServer } from '@modelcontextprotocol/server';
 import type { Env, Principal, RequestContext } from './types';
 import { body as jsonBody, checkOrigin, fail, type Identity } from './security';
-import { ensureSharedChannels } from './channels';
+import { ensureSharedChannels } from './conversations/channels';
 import { json } from './http';
 import { exists, record } from './db';
 import { ROUTES, type RouteName } from '../scripts/client-routes.mjs';
@@ -32,6 +32,11 @@ export type SignedIn = Context & {
   enrolledForRead?: true;
 };
 
+// Authentication and token scope checks belong to the HTTP and MCP entry points.
+export function signedIn(c: Context, identity: Identity): SignedIn {
+  return { ...c, identity, p: identity.principal, channels: new Set() };
+}
+
 /** Enroll once for the parallel reads of one MCP context call. Never mutate the
  * caller, which may also serve other requests in a legacy JSON-RPC batch. */
 export function contextReader(caller: SignedIn): SignedIn {
@@ -48,8 +53,10 @@ export const reply = <T>(
 ): Reply<T> => ({ status, body, headers });
 
 // Operations.
-/** The method, path and name of the client route `name` (scripts/client-routes.mjs), for the operation that serves it. */
-export const clientRoute = <N extends RouteName>(name: N) => ({ client: name, ...ROUTES[name] });
+// A native client route owns its HTTP method and path. Other endpoints specify both here.
+type Endpoint =
+  | { client: RouteName; method?: never; path?: never }
+  | { client?: never; method: Method; path: string };
 /** An endpoint's own refusal format, documented here and written by the route table for every error its route throws. */
 export type Refusals = {
   description: string;
@@ -101,12 +108,14 @@ export type Raw = {
 };
 /** An MCP tool for an operation: its arguments, the request they make and how its result is shown. The operation validates the request as it does over HTTP. */
 type ToolSpec<T, A extends z.ZodRawShape> = {
-  name: string;
+  /** Defaults to the registered client route name. */
+  name?: string;
   description: string;
   readOnly: boolean;
-  idempotent: boolean;
+  /** Reads are idempotent. Writes must opt in. */
+  idempotent?: boolean;
   /** Removes something rather than only adding to it. */
-  destructive?: true;
+  destructive?: boolean;
   args: A;
   request(args: z.output<z.ZodObject<A>>): Raw;
   present?(result: T, args: z.output<z.ZodObject<A>>): unknown;
@@ -119,30 +128,27 @@ type Spec<
   K extends KeySource | undefined,
   T,
   V,
-> = Docs & {
-  method: Method;
-  path: string;
-  /** The client route this operation serves, with its method and path; set them with clientRoute(). */
-  client?: RouteName;
-  params?: P;
-  query?: Q;
-  /** The body, when the operation reads one. A schema that accepts undefined also accepts a request without a body. */
-  body?: B;
-  key?: K;
-  /** How the body is read, when not as a JSON object with the API's 413, 415 and 400 refusals: with another refusal,
-   * as a form, or not at all, handing run() the request for a transport to read. */
-  read?: (request: Request) => Promise<unknown>;
-  /** Check the optional X-OpenRelay-Receiver lease fence before reading the body. */
-  fence?: boolean;
-  /** Require a same-origin Origin header before reading the body. */
-  origin?: boolean;
-  /** The 409 identity_changed message when expected_principal_id names someone other than the caller. A read
-   * takes it from the query after refusing repeated parameters; a write from the body. Either is checked before other fields. */
-  identity?: string;
-  /** Access checks that must pass before the body is read; run() receives what they return. */
-  admit?: (c: C, params: z.output<P>) => V;
-  run: (c: C, input: Input<P, Q, B, K>, admitted: Awaited<V>) => Reply<T> | Promise<Reply<T>>;
-};
+> = Docs &
+  Endpoint & {
+    params?: P;
+    query?: Q;
+    /** The body, when the operation reads one. A schema that accepts undefined also accepts a request without a body. */
+    body?: B;
+    key?: K;
+    /** How the body is read, when not as a JSON object with the API's 413, 415 and 400 refusals: with another refusal,
+     * as a form, or not at all, handing run() the request for a transport to read. */
+    read?: (request: Request) => Promise<unknown>;
+    /** Check the optional X-OpenRelay-Receiver lease fence before reading the body. */
+    fence?: boolean;
+    /** Require a same-origin Origin header before reading the body. */
+    origin?: boolean;
+    /** The 409 identity_changed message when expected_principal_id names someone other than the caller. A read
+     * takes it from the query after refusing repeated parameters; a write from the body. Either is checked before other fields. */
+    identity?: string;
+    /** Access checks that must pass before the body is read; run() receives what they return. */
+    admit?: (c: C, params: z.output<P>) => V;
+    run: (c: C, input: Input<P, Q, B, K>, admitted: Awaited<V>) => Reply<T> | Promise<Reply<T>>;
+  };
 type ToolResult = {
   content: { type: 'text'; text: string }[];
   structuredContent: Record<string, unknown>;
@@ -253,7 +259,8 @@ function definition<
     body = (spec.body ?? none) as B;
   const { run, read = jsonBody, admit: checkAccess, identity, ...route } = spec;
   const admit = (checkAccess ?? (() => undefined)) as (c: C, params: z.output<P>) => V;
-  const { method, path, key, origin = false, fence = false } = route;
+  const { key, origin = false, fence = false } = route;
+  const { method, path } = route.client === undefined ? route : ROUTES[route.client];
   type Key = Input<P, Q, B, K>['key'];
   const readQuery = queryReader(query);
   const readKey = key && keyReader(key);
@@ -281,6 +288,8 @@ function definition<
   }
   return {
     ...route,
+    method,
+    path,
     client: spec.client,
     key,
     fence,
@@ -350,6 +359,7 @@ export function toolInput<A extends z.ZodRawShape>(args: A) {
 }
 /** An MCP tool: its arguments, annotations, and what a call runs for the session's caller. */
 type ToolDefinition<A extends z.ZodRawShape> = Omit<ToolSpec<unknown, A>, 'request' | 'present'> & {
+  name: string;
   run(caller: SignedIn, args: z.output<z.ZodObject<A>>): Promise<unknown>;
 };
 /** An MCP tool for one or more operations: each call runs the definition for the session's caller. */
@@ -368,7 +378,7 @@ export function mcpTool<A extends z.ZodRawShape>(
           annotations: {
             readOnlyHint: tool.readOnly,
             destructiveHint: tool.destructive === true,
-            idempotentHint: tool.idempotent,
+            idempotentHint: tool.idempotent ?? tool.readOnly,
             openWorldHint: false,
           },
         },
@@ -422,20 +432,20 @@ export function operation<
     };
     return (await op.execute(c, raw.params ?? {})).body;
   }
-  const entry: Operation = {
-    ...op,
-    auth,
-    // Its tool's arguments make the request `invoke` runs for the session's caller.
-    tool:
-      mcp &&
-      mcpTool({
-        ...mcp,
-        run: async (caller, args) => {
-          const result = await invoke(caller, mcp.request(args));
-          return mcp.present ? mcp.present(result, args) : result;
-        },
-      }),
-  };
+  const entry: Operation = { ...op, auth, tool: undefined };
+  if (mcp) {
+    const name = mcp.name ?? rest.client;
+    if (name === undefined || name === '')
+      throw new Error(`MCP tool for ${op.path} needs a name or client route.`);
+    entry.tool = mcpTool({
+      ...mcp,
+      name,
+      run: async (caller, args) => {
+        const result = await invoke(caller, mcp.request(args));
+        return mcp.present ? mcp.present(result, args) : result;
+      },
+    });
+  }
   return { ...entry, invoke };
 }
 /** An operation anyone may call; admit() may still require credentials of its own. */

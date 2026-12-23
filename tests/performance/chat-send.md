@@ -10,7 +10,7 @@ The test starts a disposable OpenRelay server and SQLite database on loopback. I
 
 ## Results
 
-Medians of five sends per condition on Node 24.23.0 and Chromium 141.0.7390.37. The baseline was `cc912a5`. The only source difference in the comparison was the pending render in `chat-send.js` and `chat-transcript.js`.
+Medians of five sends per condition on Node 24.23.0 and Chromium 141.0.7390.37. The baseline was `cc912a5`. The only source difference in the comparison was the pending render in `web/chat/chat-send.js` and `web/chat/chat-transcript.js`.
 
 | Team rows | Version | Fetches before POST | Total fetches | POST dispatch | Saved row frame |
 | ---: | --- | ---: | ---: | ---: | ---: |

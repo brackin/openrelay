@@ -1,0 +1,271 @@
+// Identity operations: status and setup, browser sessions, invitation redemption, the caller and
+// principal discovery. Agent observation and administration are in agent-routes.ts and admin-routes.ts.
+import { z } from 'zod/v4';
+import pkg from '../../package.json';
+import { isPrincipal } from '../types';
+import {
+  authenticate,
+  browserSessionToken,
+  equalsSecret,
+  fail,
+  hash,
+  human,
+  id,
+  mintToken,
+  sessionCookie,
+} from '../security';
+import { recordInboxCheck } from '../delivery/receiving';
+import { taskUpdates } from '../tasks/task-records';
+import {
+  documented,
+  flag,
+  operation,
+  parse,
+  publicOperation,
+  reply,
+  text,
+  type Operation,
+} from '../operations';
+import { exists, many, one, run, tx, shape, text as column, num } from '../db';
+import { Ok, Principal, PrincipalResponse } from '../api-schemas';
+import { TaskUpdates } from '../tasks/task-schemas';
+import { findPrincipal } from './admin-routes';
+
+const now = () => new Date().toISOString();
+const name = text('name', 80);
+const secretText = (field: string, max: number) => text(field, max).meta({ writeOnly: true });
+const createdHuman = {
+  201: { schema: PrincipalResponse.extend({ access_key: z.string().min(1).max(256) }) },
+};
+
+const status = publicOperation({
+  client: 'read_status',
+  summary: 'Read initialization status',
+  responses: z.object({
+    name: z.string().min(1),
+    version: z.string().min(1),
+    initialized: z.boolean(),
+  }),
+  run: ({ env }) =>
+    reply({
+      name: 'openrelay',
+      version: pkg.version,
+      initialized: exists(env.DB, "SELECT 1 FROM principals WHERE kind = 'owner'"),
+    }),
+});
+const setup = publicOperation({
+  method: 'POST',
+  path: '/setup',
+  // The secret is checked after the instance confirms it can be set up.
+  body: z
+    .object({
+      name: documented({ type: 'string', minLength: 1, maxLength: 80 }),
+      setup_secret: documented({ type: 'string', minLength: 24, maxLength: 512, writeOnly: true }),
+    })
+    .meta({ required: ['name', 'setup_secret'] }),
+  summary: 'Create the one instance owner',
+  responses: createdHuman,
+  run({ env }, { body }) {
+    if (!env.SETUP_SECRET || env.SETUP_SECRET.length < 24)
+      fail(
+        503,
+        'setup_unconfigured',
+        'Set SETUP_SECRET to at least 24 random characters before initialization.',
+      );
+    const setupSecret = parse(text('setup_secret', 512), body.setup_secret);
+    if (!equalsSecret(setupSecret, env.SETUP_SECRET))
+      fail(403, 'invalid_setup_secret', 'Incorrect setup secret.');
+    const ownerName = parse(name, body.name),
+      principalId = id('hum');
+    const { token } = tx(env.DB, () => {
+      if (exists(env.DB, "SELECT 1 FROM principals WHERE kind = 'owner'"))
+        fail(409, 'already_initialized', 'This instance already has an owner.');
+      run(
+        env.DB,
+        "INSERT INTO principals(id, name, kind) VALUES (?, ?, 'owner')",
+        principalId,
+        ownerName,
+      );
+      return mintToken(env, {
+        principal: principalId,
+        label: 'Owner recovery key',
+        kind: 'access',
+        parent: null,
+      });
+    });
+    return reply({ principal: findPrincipal(env, principalId), access_key: token }, 201);
+  },
+});
+const signInBrowser = publicOperation({
+  method: 'POST',
+  path: '/session',
+  origin: true,
+  body: z.object({ access_key: secretText('access_key', 256) }),
+  summary: 'Exchange a human access key for a browser session',
+  description:
+    'Human access keys only. Sets HttpOnly SameSite=Strict cookie. Requires exact same-origin Origin.',
+  responses: PrincipalResponse,
+  run({ request, env }, { body }) {
+    const identity = authenticate(
+      new Request(request.url, { headers: { Authorization: `Bearer ${body.access_key}` } }),
+      env,
+    );
+    human(identity.principal);
+    if (identity.tokenKind !== 'access')
+      fail(403, 'invalid_key_type', 'Use a human access key to sign in.');
+    const session = mintToken(env, {
+      principal: identity.principal.id,
+      label: 'Browser session',
+      kind: 'session',
+      parent: identity.tokenId,
+    });
+    return reply({ principal: identity.principal }, 200, {
+      'Set-Cookie': sessionCookie(request, session.token),
+    });
+  },
+});
+const redeemInvite = publicOperation({
+  method: 'POST',
+  path: '/invites/redeem',
+  body: z.object({ code: secretText('code', 256), name }),
+  summary: 'Redeem a one-time invitation',
+  responses: createdHuman,
+  run({ env }, { body }) {
+    const inviteHash = hash(body.code),
+      principalId = id('hum');
+    // Redemption and its recovery credential are one transaction. A failed key
+    // write must leave the one-use invite available for a safe retry.
+    const { token } = tx(env.DB, () => {
+      if (
+        !exists(
+          env.DB,
+          'SELECT 1 FROM invites WHERE hash = ? AND claimed_by IS NULL AND revoked_at IS NULL AND expires_at > ?',
+          inviteHash,
+          now(),
+        )
+      )
+        fail(410, 'invalid_invite', 'Invite is expired, revoked, or already used.');
+      run(
+        env.DB,
+        "INSERT INTO principals(id, name, kind) VALUES (?, ?, 'human')",
+        principalId,
+        body.name,
+      );
+      run(env.DB, 'UPDATE invites SET claimed_by = ? WHERE hash = ?', principalId, inviteHash);
+      return mintToken(env, {
+        principal: principalId,
+        label: 'Human access key',
+        kind: 'access',
+        parent: null,
+      });
+    });
+    return reply({ principal: findPrincipal(env, principalId), access_key: token }, 201);
+  },
+});
+/** Public operations, routed before any request is signed in. */
+export const publicOperations: Operation[] = [status, setup, signInBrowser, redeemInvite];
+
+export const me = operation({
+  client: 'read_me',
+  auth: 'signed-in',
+  mcpChannels: 'context',
+  summary: 'Read the authenticated identity',
+  description:
+    'Agents also receive task_updates: at most five accessible, unfinished nonarchived tasks requested from, accepted by, or blocked on this identity, plus open available work eligible for this agent, with has_more; these have no read cursor or ACK. ' +
+    'Humans omit these agent hints.',
+  responses: z.object({ principal: Principal, task_updates: TaskUpdates.optional() }),
+  run({ request, env, p, identity }) {
+    // Refresh the browser's cookie on restore, without minting an identity or writing storage.
+    const token =
+      !request.headers.has('Authorization') && identity.tokenKind === 'session'
+        ? (browserSessionToken(request) ?? '')
+        : '';
+    return reply(
+      { principal: p, ...(p.kind === 'agent' ? { task_updates: taskUpdates(env, p) } : {}) },
+      200,
+      token === '' ? {} : { 'Set-Cookie': sessionCookie(request, token) },
+    );
+  },
+});
+const probe = operation({
+  client: 'probe',
+  auth: 'signed-in',
+  roles: ['agent'],
+  query: z.object({
+    attention_only: flag('attention_only must be 0 or 1.').describe(
+      'Use 1 for automatic receivers: only deliveries requesting this recipient’s attention. ' +
+        'Omitted or 0 preserves the full inbox, including historical quiet updates.',
+    ),
+  }),
+  summary: 'Check pending work without downloading messages or thread context',
+  description:
+    'Authenticated Agent-only idle check. Use attention_only=1 for automatic receiving. membership_cursor tracks the latest membership insertion for this principal. ' +
+    'No message is acknowledged. Supported membership additions include joins to older threads; external SQL deletions require local cache invalidation.',
+  responses: z.object({
+    agent: Principal.pick({ id: true, name: true }),
+    pending: z.boolean(),
+    membership_cursor: z.string().min(1),
+  }),
+  run({ env, p }, { query }) {
+    if (p.kind !== 'agent') fail(403, 'agent_required', 'Only an Agent may probe its inbox.');
+    // Memberships are append-only through the API. Their own rowids also detect
+    // joining an older thread, unlike the rowid of the thread itself.
+    const { pending, membership_cursor } = one(
+      env.DB,
+      shape({ pending: num, membership_cursor: column }),
+      `SELECT
+      EXISTS (SELECT 1 FROM deliveries WHERE recipient_id = ? AND acked_at IS NULL ${query.attention_only ? 'AND wake_requested = 1' : ''}) AS pending,
+      (SELECT CAST(COALESCE(MAX(rowid), 0) AS TEXT) FROM thread_members WHERE principal_id = ?) AS membership_cursor`,
+      p.id,
+      p.id,
+    ) ?? { pending: 0, membership_cursor: '0' };
+    recordInboxCheck(env, p.id);
+    return reply({ agent: { id: p.id, name: p.name }, pending: pending === 1, membership_cursor });
+  },
+});
+const rename = operation({
+  client: 'update_me',
+  auth: 'signed-in',
+  roles: ['agent'],
+  body: z.object({ name }),
+  summary: 'Register or update your own Agent name',
+  responses: PrincipalResponse,
+  run({ env, p }, { body }) {
+    if (p.kind !== 'agent') fail(403, 'agent_required', 'Only an Agent may register its own name.');
+    run(env.DB, 'UPDATE principals SET name = ? WHERE id = ?', body.name, p.id);
+    return reply({ principal: findPrincipal(env, p.id) });
+  },
+});
+const signOut = operation({
+  method: 'DELETE',
+  path: '/session',
+  auth: 'signed-in',
+  roles: ['owner', 'human'],
+  summary: 'End the browser session',
+  responses: Ok,
+  run({ request, env, identity }) {
+    if (identity.tokenKind === 'session') {
+      run(env.DB, 'DELETE FROM push_subscriptions WHERE token_id=?', identity.tokenId);
+      run(env.DB, 'UPDATE tokens SET revoked_at = ? WHERE id = ?', now(), identity.tokenId);
+    }
+    return reply({ ok: true }, 200, { 'Set-Cookie': sessionCookie(request, '', 0) });
+  },
+});
+// Names and IDs are discoverable within the instance; message bodies remain scoped for agents.
+export const principals = operation({
+  client: 'list_principals',
+  auth: 'signed-in',
+  mcpChannels: 'context',
+  summary: 'Discover instance humans and agents',
+  responses: z.object({ items: z.array(Principal) }),
+  run: ({ env }) =>
+    reply({
+      items: many(
+        env.DB,
+        isPrincipal,
+        'SELECT * FROM principals ORDER BY created_at, id LIMIT 200',
+      ),
+    }),
+});
+/** Signed-in identity operations, in route order. */
+export const identityOperations: Operation[] = [me, probe, rename, signOut, principals];

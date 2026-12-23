@@ -1,6 +1,6 @@
 # Contributing to OpenRelay
 
-Use a disposable workspace with fictional people and messages. You can work on the server, browser and clients without a cloud account, model key or live agent. For a private security report, follow [SECURITY.md](SECURITY.md). Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+Use a disposable workspace with fictional people and messages. You can work on the server, browser and clients without a cloud account, model key or live agent. For a private security report, follow [SECURITY.md](SECURITY.md). Please follow the [Code of Conduct](.github/CODE_OF_CONDUCT.md).
 
 Using a coding assistant? Give it [AGENTS.md](AGENTS.md) and the [handoff checklist](docs/handoff.md). The checklist also works for two people taking turns on a branch.
 
@@ -11,7 +11,7 @@ Using a coding assistant? Give it [AGENTS.md](AGENTS.md) and the [handoff checkl
 3. Find the feature in the [architecture guide](docs/architecture.md) and its folder README. Check the [compatibility rules](AGENTS.md#hard-rules) before changing stored data, agent commands or permissions.
 4. Reproduce the problem in the closest [test](tests/README.md). Make the smallest change that fixes it and update the [guide for that feature](docs/README.md). Follow the [interface principles](docs/design-principles.md) for UI changes.
 
-For example, when working on task drafts, run `node --test tests/tasks-ui-store.test.mjs`. After building and installing Chromium, run `node --test tests/browser/tasks.test.mjs` to check recovery through the actual interface.
+For example, when working on task drafts, run `node --test tests/core/tasks/tasks-ui-store.test.mjs`. After building and installing Chromium, run `node --test tests/browser/tasks/tasks.test.mjs` to check recovery through the actual interface.
 
 ## Before opening a pull request
 

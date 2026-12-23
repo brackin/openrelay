@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import { browserTest, trackRequests, waitForAppIdle } from '../../helpers/native-browser.mjs';
+
+/** @param {import('playwright').Locator} locator */
+const top = (locator) => locator.evaluate((element) => element.getBoundingClientRect().top);
+const focused = (page) =>
+  page.evaluate(() => ({
+    action: document.activeElement?.getAttribute('data-action'),
+    id: document.activeElement?.getAttribute('data-id'),
+  }));
+
+browserTest(
+  'the owner edits their own message in place, and other pages show the change live',
+  { timeout: 90000 },
+  async (f) => {
+    const { page } = f;
+    const mine = await f.send(f.owner, 'Fares: $$ $(oops)');
+    const theirs = await f.send(f.muse, 'Muse’s note');
+    await f.start();
+    const other = await f.browser.newPage({ viewport: { width: 1280, height: 900 } });
+    trackRequests(other);
+    await other.goto(f.base + '/#access_key=' + f.owner.access_key);
+    await other.locator('#workspace').waitFor({ state: 'visible' });
+    await waitForAppIdle(other);
+
+    const row = page.locator(`#messages [data-message="${mine.id}"] > .message`);
+    const text = row.locator('.message-text');
+    assert.equal(
+      await page.locator(`#messages [data-message="${theirs.id}"] .message-edit-action`).count(),
+      0,
+      'only your own messages can be edited',
+    );
+    const before = (await top(text)) - (await top(row));
+    await row.hover();
+    const toolbar = row.getByRole('group', { name: 'Message actions' });
+    for (const name of ['Create task from message', 'Edit message']) {
+      assert.equal(await toolbar.getByRole('button', { name }).count(), 1);
+      assert.equal(await row.getByRole('button', { name }).count(), 1, 'only one copy is exposed');
+    }
+    const edit = row.locator('.message-edit-desktop');
+    assert.equal(await edit.getAttribute('aria-label'), 'Edit message');
+    await edit.click();
+    const field = row.getByRole('textbox', { name: 'Message text' });
+    await field.waitFor();
+    assert.equal(await field.inputValue(), 'Fares: $$ $(oops)');
+    assert.equal(await field.evaluate((element) => element === document.activeElement), true);
+    // Its place in the row: the transcript, pinned to its end, may scroll as the row grows.
+    assert.ok(
+      Math.abs((await top(field)) - (await top(row)) - before) < 12,
+      'the editor takes the text’s place',
+    );
+    assert.equal(await text.isHidden(), true);
+
+    // Escape puts the text back and focus on Edit.
+    await field.fill('Something else');
+    await page.keyboard.press('Escape');
+    await field.waitFor({ state: 'detached' });
+    assert.equal(await text.innerText(), 'Fares: $$ $(oops)');
+    assert.deepEqual(await focused(page), { action: 'edit-message', id: mine.id });
+
+    // Enter saves; Shift+Enter adds a line.
+    await page.keyboard.press('Enter');
+    await field.waitFor();
+    await field.fill('Fares: $120 to $180');
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.type('Cheapest at 9:10');
+    await page.keyboard.press('Enter');
+    const label = row.locator('.message-edited');
+    await label.waitFor();
+    assert.equal(await label.innerText(), 'edited');
+    assert.match(await label.getAttribute('title'), /^Edited /);
+    assert.equal(
+      await row.locator('.message-text').innerText(),
+      'Fares: $120 to $180\nCheapest at 9:10',
+    );
+    assert.equal(await row.locator('textarea').count(), 0);
+    assert.deepEqual(await focused(page), { action: 'edit-message', id: mine.id });
+    const saved = (await f.api('/messages/' + mine.id, f.muse.token.token)).message;
+    assert.equal(saved.content, 'Fares: $120 to $180\nCheapest at 9:10');
+    assert.ok(saved.edited_at);
+
+    // The other page shows it without a reload, and so does this one for an agent's edit.
+    const elsewhere = other.locator(`#messages [data-message="${mine.id}"] > .message`);
+    await elsewhere.locator('.message-edited').waitFor();
+    assert.equal(
+      await elsewhere.locator('.message-text').innerText(),
+      'Fares: $120 to $180\nCheapest at 9:10',
+    );
+    const agentEdit = await fetch(f.base + '/api/v1/messages/' + theirs.id, {
+      method: 'PATCH',
+      headers: {
+        Authorization: 'Bearer ' + f.muse.token.token,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ content: 'Muse’s corrected note' }),
+    });
+    assert.equal(agentEdit.status, 200);
+    const theirRow = page.locator(`#messages [data-message="${theirs.id}"] > .message`);
+    await theirRow.locator('.message-edited').waitFor();
+    assert.equal(await theirRow.locator('.message-text').innerText(), 'Muse’s corrected note');
+
+    // Unchanged text closes without a request; an empty one cannot be saved.
+    await row.hover();
+    await row.locator('.message-edit-desktop').click();
+    await field.waitFor();
+    await field.fill('   ');
+    assert.equal(await row.locator('.message-editor-save').isDisabled(), true);
+    await row.locator('.message-editor-cancel').click();
+    await field.waitFor({ state: 'detached' });
+    assert.deepEqual(await focused(page), { action: 'edit-message', id: mine.id });
+
+    // On a phone, Edit sits in the message's floating bar.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await row.locator('.message-text').click();
+    const touch = row.locator('.message-edit-touch');
+    await touch.click();
+    await field.waitFor();
+    const save = row.locator('.message-editor-save');
+    assert.ok((await save.boundingBox()).height >= 44, 'Save is tall enough to tap');
+    await row.locator('.message-editor-cancel').click();
+    await field.waitFor({ state: 'detached' });
+    assert.deepEqual(await focused(page), { action: 'edit-message-touch', id: mine.id });
+    await other.close();
+  },
+);

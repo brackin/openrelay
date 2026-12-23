@@ -1,0 +1,123 @@
+.message-media-content {
+  min-width: 0;
+}
+.message-media {
+  width: min(100%, var(--media-width, 240px));
+  margin: 8px 0 0;
+  box-sizing: border-box;
+}
+.message-media-frame {
+  position: relative;
+  border-radius: var(--radius-card);
+}
+.message-media-frame > .message-link {
+  display: block;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--canvas);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: inherit;
+  text-decoration: none;
+}
+.message-media-preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: var(--media-ratio, 3 / 2);
+  overflow: hidden;
+}
+.message-media-preview img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.message-media-preview img.message-media-loading {
+  visibility: hidden;
+}
+.message-media-status {
+  padding: var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  text-align: center;
+}
+.message-media-footer {
+  margin-top: var(--space-1);
+  line-height: var(--leading-snug);
+}
+.message-media-caption {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font-size: var(--text-base);
+}
+.message-media-source {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.message-media-toggle {
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: #fff;
+  background: #252525cc;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-out-quint);
+}
+.message-media-toggle svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.8;
+}
+.message-media[data-playback='paused'] .message-media-toggle path {
+  fill: currentColor;
+  stroke-width: 1;
+}
+.message-media:hover .message-media-toggle,
+.message-media:focus-within .message-media-toggle,
+.message-media:not([data-playback='playing']) .message-media-toggle {
+  opacity: 1;
+  pointer-events: auto;
+}
+.message-media-small .message-media-toggle {
+  position: static;
+  margin-top: 4px;
+  opacity: 1;
+  pointer-events: auto;
+}
+.message-media-toggle:hover {
+  background: var(--ink);
+}
+.message-media :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+.message-media-toggle:focus-visible {
+  outline-color: #fff;
+}
+@media (pointer: coarse), (hover: none) {
+  .message-media-toggle {
+    width: 44px;
+    height: 44px;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .message-media-toggle {
+    transition: none;
+  }
+}

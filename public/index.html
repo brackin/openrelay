@@ -8,15 +8,15 @@
   <title>Chat · Relay</title>
   <link rel="preload" href="/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd">
-  <link rel="stylesheet" href="/assets/design-system.d1bf154b5f40.css" data-source="/design-system.css">
-  <link rel="stylesheet" href="/assets/conversations.e9511325a688.css" data-source="/conversations.css">
-  <link rel="stylesheet" href="/assets/message-media.5f7d61875baa.css" data-source="/message-media.css">
+  <link rel="stylesheet" href="/assets/design-system.83451c970664.css" data-source="/design-system.css">
+  <link rel="stylesheet" href="/assets/conversations.b47243b10732.css" data-source="/conversations.css">
+  <link rel="stylesheet" href="/assets/message-media.99fa30e9b713.css" data-source="/message-media.css">
   <link rel="stylesheet" href="/assets/message-mentions.89d9ce3791ea.css" data-source="/message-mentions.css">
-  <link rel="stylesheet" href="/assets/message-reactions.574d945f93ae.css" data-source="/message-reactions.css">
-  <link rel="stylesheet" href="/assets/tasks.64baec460d1b.css" data-source="/tasks.css">
-  <link rel="stylesheet" href="/assets/inbox.631c4335453c.css" data-source="/inbox.css">
-  <link rel="stylesheet" href="/assets/owner-questions.3e760adf38a5.css" data-source="/owner-questions.css">
-  <script type="module" src="/assets/conversations.de73711258d1.js" data-source="/conversations.js"></script>
+  <link rel="stylesheet" href="/assets/message-reactions.71fe5a057f8b.css" data-source="/message-reactions.css">
+  <link rel="stylesheet" href="/assets/tasks.a1b3221bdb74.css" data-source="/tasks.css">
+  <link rel="stylesheet" href="/assets/inbox.6e74f302810f.css" data-source="/inbox.css">
+  <link rel="stylesheet" href="/assets/owner-questions.7667eb7269ca.css" data-source="/owner-questions.css">
+  <script type="module" src="/assets/conversations.3ea79fb5d417.js" data-source="/conversations.js"></script>
   <link rel="stylesheet" href="/assets/inbox-badge.4cbf9522acc8.css" data-source="/inbox-badge.css">
   <link rel="manifest" href="/manifest.webmanifest">
 </head>
@@ -70,8 +70,34 @@
           <div class="sidebar-account"><span id="account-avatar" class="avatar small" aria-hidden="true"></span><div class="account-copy"><strong id="account-name"></strong></div><button id="logout" class="account-logout" type="button" aria-label="Sign out" title="Sign out" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4.5h3.5a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H14M10 16.5 14.5 12 10 7.5M14.5 12H4.5"/></svg></button></div>
         </footer>
       </aside>
-      <section id="tasks-panel" class="tasks-panel" aria-label="Tasks workspace" hidden></section>
-      <section id="inbox-panel" class="inbox-panel" aria-label="Inbox" hidden></section>
+      <section id="tasks-panel" class="tasks-panel" aria-label="Tasks workspace" hidden>
+        <header class="tasks-heading">
+          <button type="button" id="tasks-open-nav" class="icon-button mobile-nav" aria-label="Open conversations" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span class="sr-only">Open conversations</span></button>
+          <h1 tabindex="-1">Tasks</h1>
+          <div class="tasks-tabs" role="group" aria-label="Task filters">
+            <button type="button" class="tasks-tab" data-filter="open"><span>Open</span></button>
+            <button type="button" class="tasks-tab" data-filter="done"><span>Done</span></button>
+          </div>
+          <button type="button" class="task-button task-primary tasks-new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>New task</span></button>
+        </header>
+        <div class="tasks-layout">
+          <div class="tasks-list" aria-label="Tasks"></div>
+          <aside class="task-detail" aria-label="Task details" hidden></aside>
+        </div>
+        <p class="tasks-status" role="status" aria-live="polite"></p>
+      </section>
+      <section id="inbox-panel" class="inbox-panel" aria-label="Inbox" hidden>
+        <header class="inbox-heading"><button id="inbox-open-nav" class="icon-button mobile-nav" type="button" aria-label="Open conversations" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+        <h1 id="inbox-title" tabindex="-1">Inbox</h1>
+        <div class="inbox-filters" role="group" aria-label="Inbox filter"><button type="button" data-inbox-filter="unread" aria-pressed="true">Unread <span class="inbox-unread-total" hidden></span></button>
+        <button type="button" data-inbox-filter="all" aria-pressed="false">All</button></div>
+        <button class="inbox-mark" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 12 5 5L17 7M12 16l1 1L23 7"/></svg><span class="inbox-mark-label">Mark all read</span></button></header>
+        <div class="inbox-scroll"><div class="inbox-feed"><p class="inbox-status" role="status" aria-live="polite" hidden></p>
+        <button class="inbox-retry" type="button" hidden>Try again</button><div class="inbox-list" aria-label="Messages sent to you"></div>
+        <div class="inbox-empty" hidden><span class="inbox-empty-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m7 12 3 3 7-7"/></svg></span>
+        <h2></h2><p></p></div><button class="inbox-more" type="button" hidden>Show earlier</button>
+        <p class="inbox-limit" hidden>Showing the latest 100 messages.</p></div></div>
+      </section>
       <section id="waiting-panel" class="waiting-panel" aria-label="Waiting on you" hidden></section>
       <section id="conversation" class="conversation" aria-label="Selected conversation">
         <header class="conversation-heading"><button id="open-nav" class="icon-button mobile-nav" aria-label="Open conversations" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span id="nav-unread" class="nav-unread" aria-hidden="true" hidden></span></button><div class="conversation-title"><div class="conversation-title-line"><h1 id="thread-title" tabindex="-1">Team</h1><button id="channel-options" type="button" class="icon-button" aria-label="Channel details" aria-haspopup="dialog" title="Channel details" hidden><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 5 5 5-5"/></svg></button><span id="thread-kind" class="quiet-pill">Shared channel</span><span id="thread-working" class="conversation-working" hidden><span class="shimmer">Working…<span class="shimmer-band" aria-hidden="true" data-text="Working…"></span></span></span></div><p id="thread-members"></p><p id="thread-summary" class="conversation-summary"></p></div><div id="thread-people" class="conversation-people" role="group" aria-labelledby="thread-member-count"><span id="thread-avatars" class="header-avatar-stack" aria-hidden="true"></span><span id="thread-member-count" class="conversation-member-count"></span></div><a class="inbox-badge mobile-inbox-badge" href="#view=inbox" data-inbox-badge hidden aria-label="Inbox"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v1m-6 6a6 6 0 0 1 12 0v3c0 1.5.6 2.8 1.5 4H4.5A6.6 6.6 0 0 0 6 13v-3Z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg><span class="inbox-badge-count" data-inbox-count hidden></span></a></header><div id="conversation-question" class="owner-question-banner" role="note" aria-label="Question waiting on the owner" hidden><p class="owner-question-copy"><span class="owner-question-meta"><span class="owner-question-label"></span><span aria-hidden="true"> · </span><time></time></span><span class="owner-question-text"></span></p><button class="owner-question-resolve" type="button">Resolve</button></div>
@@ -135,5 +161,39 @@
       </footer>
     </form>
   </dialog>
+  <template id="task-dialog">
+    <dialog class="task-dialog" aria-labelledby="task-dialog-title">
+      <header class="task-dialog-heading">
+        <h2 id="task-dialog-title"></h2>
+        <button type="button" class="task-icon-button" aria-label="Close task dialog" data-dismiss><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg><span class="sr-only">Close task dialog</span></button>
+      </header>
+      <form class="task-form">
+        <p class="task-form-error" role="alert" hidden></p>
+        <footer class="task-dialog-footer">
+          <div class="task-dialog-actions">
+            <button type="button" class="task-button" data-dismiss><span>Cancel</span></button>
+            <button type="submit" class="task-button task-primary" data-task-submit="true"></button>
+          </div>
+        </footer>
+      </form>
+    </dialog>
+  </template>
+  <template id="task-editor-fields">
+    <div class="task-compose">
+      <label class="sr-only" for="task-title-input">Task</label>
+      <input id="task-title-input" class="task-title-field" required maxlength="160" placeholder="Task title" autocomplete="off">
+      <label class="sr-only" for="task-description-input">Details</label>
+      <textarea id="task-description-input" class="task-details-field" rows="3" maxlength="12000" placeholder="Add details or the outcome you have in mind (optional)"></textarea>
+    </div>
+    <div class="task-assign">
+      <label class="task-assign-label" for="task-owner-input">Assign to</label>
+      <span class="task-assignee">
+        <select id="task-owner-input" aria-describedby="task-assignment-hint"><option value="">Loading…</option></select>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+      </span>
+      <small class="task-assignment-hint" id="task-assignment-hint">Checking who can take this task…</small>
+      <a class="text-button" href="/agents.html#connect-agent" hidden>Connect an agent</a>
+    </div>
+  </template>
 </body>
 </html>

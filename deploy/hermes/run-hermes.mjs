@@ -2,6 +2,7 @@
 // Hermes v0.23.3 host recipe. Final prose is not automatically posted to OpenRelay.
 // The one-shot client can detach from its gateway on interruption. Fail closed;
 // the receiver restarts its dedicated systemd cgroup before an uncertain retry.
+import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
@@ -159,50 +160,47 @@ function exitError(code, output) {
 // Runs one Hermes one-shot process and resolves its output. A timeout, a stop
 // signal to this process or oversized output stops it; any failed exit rejects.
 /** @param {HermesConfig} config @param {string} prompt @param {string[]} args @returns {Promise<string>} */
-function spawnHermes(config, prompt, args) {
-  return new Promise((resolveRun, reject) => {
-    const child = spawn(config.executable, args, {
-      cwd: config.cwd,
-      env: process.env,
-      stdio: ['pipe', 'pipe', 'ignore'],
-    });
-    let output = '',
-      bytes = 0,
-      failed = false,
-      /** @type {NodeJS.Timeout | undefined} */ killTimer;
-    const stop = () => {
-      failed = true;
-      child.kill('SIGTERM');
-      killTimer ??= setTimeout(() => child.kill('SIGKILL'), 5000);
-      killTimer.unref();
-    };
-    const timer = setTimeout(stop, config.timeout_ms ?? 900000);
-    timer.unref();
-    const cleanup = () => {
-      clearTimeout(timer);
-      clearTimeout(killTimer);
-      process.removeListener('SIGTERM', stop);
-      process.removeListener('SIGINT', stop);
-    };
-    process.once('SIGTERM', stop);
-    process.once('SIGINT', stop);
-    child.stdout.on('data', (chunk) => {
-      bytes += chunk.length;
-      if (bytes > 8 * 1024 * 1024) stop();
-      else output += chunk;
-    });
-    child.once('error', () => {
-      cleanup();
-      reject(Error('hermes_unavailable'));
-    });
-    child.once('close', (code) => {
-      cleanup();
-      if (code !== 0 || failed) reject(exitError(code, output));
-      else resolveRun(output);
-    });
-    child.stdin.on('error', () => {});
-    child.stdin.end(prompt);
+async function spawnHermes(config, prompt, args) {
+  const child = spawn(config.executable, args, {
+    cwd: config.cwd,
+    env: process.env,
+    stdio: ['pipe', 'pipe', 'ignore'],
   });
+  /** @type {Buffer[]} */
+  const chunks = [];
+  let bytes = 0,
+    failed = false;
+  /** @type {NodeJS.Timeout | undefined} */ let killTimer;
+  const stop = () => {
+    failed = true;
+    child.kill('SIGTERM');
+    killTimer ??= setTimeout(() => child.kill('SIGKILL'), 5000);
+    killTimer.unref();
+  };
+  const timer = setTimeout(stop, config.timeout_ms ?? 900000);
+  timer.unref();
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
+  child.stdout.on('data', (chunk) => {
+    bytes += chunk.length;
+    if (bytes > 8 * 1024 * 1024) stop();
+    else chunks.push(chunk);
+  });
+  child.stdin.on('error', () => {});
+  child.stdin.end(prompt);
+  try {
+    const [code] = await once(child, 'close').catch(() => {
+      throw Error('hermes_unavailable');
+    });
+    const output = Buffer.concat(chunks).toString('utf8');
+    if (code !== 0 || failed) throw exitError(code, output);
+    return output;
+  } finally {
+    clearTimeout(timer);
+    clearTimeout(killTimer);
+    process.removeListener('SIGTERM', stop);
+    process.removeListener('SIGINT', stop);
+  }
 }
 
 /** @param {HermesConfig} config @param {string} prompt @param {RunOptions} [options] */
@@ -217,7 +215,7 @@ export async function runHermes(config, prompt, { model, effort } = {}) {
 // any write) counts as a possible write and forbids escalation. That default is the safe one, so
 // add a tool here only once it is known to be read-only.
 // Keep it equal to SAFE_READS in routing_plugin.py, the native hook that records these reads;
-// tests/standalone-copies.test.mjs checks that the two lists match.
+// tests/core/release/standalone-copies.test.mjs checks that the two lists match.
 export const READ_TOOLS = ['read_file', 'search_files', 'web_search', 'web_extract'];
 
 // Native hook receipts are required to prove that a second model is safe.
@@ -431,7 +429,7 @@ export async function runConfiguredHermes(config, input) {
 
 // The OpenRelay routes the routed runner calls, under their names in scripts/client-routes.mjs.
 // This file ships to the Hermes host without that table, so it spells them here;
-// tests/standalone-copies.test.mjs checks each method and path against ROUTES there.
+// tests/core/release/standalone-copies.test.mjs checks each method and path against ROUTES there.
 export const OPENRELAY_ROUTES = Object.freeze({
   get_message_receipts: { method: 'GET', path: '/messages/{id}/receipts' },
   ack_message: { method: 'POST', path: '/messages/{id}/ack' },
@@ -492,14 +490,16 @@ function routedRunner(config, routing, deadline) {
   };
 }
 
-/** @param {AsyncIterable<Buffer | string>} stdin */
+/** @param {AsyncIterable<Buffer>} stdin */
 async function readPrompt(stdin) {
-  let prompt = '';
+  const chunks = [];
+  let bytes = 0;
   for await (const chunk of stdin) {
-    prompt += chunk;
-    if (Buffer.byteLength(prompt) > 262144) throw Error('prompt_too_large');
+    bytes += chunk.length;
+    if (bytes > 262144) throw Error('prompt_too_large');
+    chunks.push(chunk);
   }
-  return prompt;
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -2,8 +2,10 @@
 // @ts-check
 // No runtime dependencies. Bearer keys come from environment variables, never command-line arguments.
 import { fileURLToPath } from 'node:url';
+import { shellQuote } from './executables.mjs';
 import { adoptLegacyEnvironment, relaunchWithProxy } from './client-transport.mjs';
-import { doctor, clientMetadata } from './doctor.mjs';
+import { doctor } from './doctor.mjs';
+import { clientMetadata } from './client-version.mjs';
 import { clientUpdateNotice, updateCommand } from './client-update.mjs';
 import { jsonObject, nearestCommand, sendKey } from './cli-input.mjs';
 import { openSession } from './cli-session.mjs';
@@ -13,7 +15,13 @@ import { messageCommands } from './cli-messages.mjs';
 import { summary } from './cli-summary.mjs';
 import { start, compactPrincipal, withClient } from './cli-start.mjs';
 import { automation } from './automation.mjs';
-import { cliHelp, cliOptionTokens, plainSendCommands, literalCommands } from './cli-help.mjs';
+import {
+  cliHelp,
+  cliOptionTokens,
+  pagedReads,
+  plainSendCommands,
+  literalCommands,
+} from './cli-help.mjs';
 import { runTask, taskCommands } from './cli-tasks.mjs';
 import { route } from './client-routes.mjs';
 
@@ -57,110 +65,94 @@ function shortNotice(notice) {
 /** @type {Map<string, Command>} */
 const commands = new Map(
   Object.entries({
-    ...connectionCommands(session),
-    ...readCommands(session),
-    ...messageCommands(session),
-    coordination: {
-      run: async () => {
-        const known = args[0] === '--known-version' ? args[1] : undefined;
-        if (
-          known === undefined
-            ? args.length > 1 || (args.length === 1 && args[0] !== 'check')
-            : args.length !== 2 || !/^[1-9]\d{0,8}$/.test(known)
-        )
-          throw new Error(
-            'Use coordination or coordination check; coordination --known-version N prints only what changed since version N.',
-          );
-        if (known !== undefined) {
-          // The version check while N is current, else only the sections changed since N. An
-          // older server ignores since and sends the whole policy.
-          const policy = await request(route('read_coordination'), { query: '?since=' + known });
-          return withClient(session, policy, Number(known));
-        }
-        return withClient(
-          session,
-          await request(
-            route(args[0] === 'check' ? 'read_coordination_version' : 'read_coordination'),
-          ),
+    ...connectionCommands,
+    ...readCommands,
+    ...messageCommands,
+    async coordination() {
+      const known = args[0] === '--known-version' ? args[1] : undefined;
+      if (
+        known === undefined
+          ? args.length > 1 || (args.length === 1 && args[0] !== 'check')
+          : args.length !== 2 || !/^[1-9]\d{0,8}$/.test(known)
+      )
+        throw new Error(
+          'Use coordination or coordination check; coordination --known-version N prints only what changed since version N.',
         );
-      },
+      if (known !== undefined) {
+        // The version check while N is current, else only the sections changed since N. An
+        // older server ignores since and sends the whole policy.
+        const policy = await request(route('read_coordination'), { query: '?since=' + known });
+        return withClient(session, policy, Number(known));
+      }
+      return withClient(
+        session,
+        await request(
+          route(args[0] === 'check' ? 'read_coordination_version' : 'read_coordination'),
+        ),
+      );
     },
-    summary: {
-      run: async () => {
-        const { flags, query } = mailboxOptions(args);
-        if (flags.length !== 1 || flags[0] !== '--once')
-          throw new Error('Use summary --once [--attention-only].');
-        return summary(session, query);
-      },
+    async summary() {
+      const { flags, query } = mailboxOptions(args);
+      if (flags.length !== 1 || flags[0] !== '--once')
+        throw new Error('Use summary --once [--attention-only].');
+      return summary(session, query);
     },
-    listen: { run: async () => automation('listen', args, { cli: process.argv[1] }) },
-    schedule: { run: async () => automation('schedule', args, { cli: process.argv[1] }) },
-    probe: {
-      run: async () => {
-        const { flags, query } = mailboxOptions(args);
-        if (flags.length) throw new Error('Use probe [--attention-only].');
-        return request(route('probe'), { query: query ? '?' + query.slice(1) : '' }).catch(
-          (error) => {
-            if (error.message.startsWith('404:')) return { supported: false };
-            throw error;
-          },
-        );
-      },
+    listen: () => automation('listen', args, { cli: process.argv[1] }),
+    schedule: () => automation('schedule', args, { cli: process.argv[1] }),
+    async probe() {
+      const { flags, query } = mailboxOptions(args);
+      if (flags.length) throw new Error('Use probe [--attention-only].');
+      return request(route('probe'), { query: query ? '?' + query.slice(1) : '' }).catch(
+        (error) => {
+          if (error.message.startsWith('404:')) return { supported: false };
+          throw error;
+        },
+      );
     },
-    doctor: {
-      run: async () => {
-        if (args.length) throw new Error('Use doctor without extra arguments.');
-        const report = await doctor({
-          config,
-          token,
-          url: instance,
-          request,
-          client,
-          listenerStatus: () =>
-            process.env.OPENRELAY_CONFIG
-              ? automation('listen', ['status'], {
-                  cli: process.env.OPENRELAY_EXECUTABLE ?? process.argv[1],
-                  env: process.env,
-                })
-              : Promise.resolve({ installed: false }),
-        });
-        if (!report.ok) process.exitCode = 1;
-        return report;
-      },
+    async doctor() {
+      if (args.length) throw new Error('Use doctor without extra arguments.');
+      const report = await doctor({
+        config,
+        token,
+        url: instance,
+        request,
+        client,
+        listenerStatus: () =>
+          process.env.OPENRELAY_CONFIG
+            ? automation('listen', ['status'], {
+                cli: process.env.OPENRELAY_EXECUTABLE ?? process.argv[1],
+                env: process.env,
+              })
+            : Promise.resolve({ installed: false }),
+      });
+      if (!report.ok) process.exitCode = 1;
+      return report;
     },
-    update: {
-      run: async () => {
-        const automatic = args.length === 2 && args[0] === '--automatic';
-        if (automatic && !profileIdentity())
-          throw new Error('Automatic updates require the saved identity.');
-        return updateCommand(automatic ? [] : args, {
-          automatic,
-          automaticVersion: automatic ? args[1] : undefined,
-          request,
-          current: (await clientMetadata(client)).version,
-          distribution: client.distribution,
-          entry: session.entry,
-          executable: client.executable,
-          instance,
-          savedUrl: config.url,
-          principalId: config.principal_id,
-        });
-      },
+    async update() {
+      const automatic = args.length === 2 && args[0] === '--automatic';
+      if (automatic && !profileIdentity())
+        throw new Error('Automatic updates require the saved identity.');
+      return updateCommand(automatic ? [] : args, {
+        automatic,
+        automaticVersion: automatic ? args[1] : undefined,
+        request,
+        current: (await clientMetadata(client)).version,
+        distribution: client.distribution,
+        entry: session.entry,
+        executable: client.executable,
+        instance,
+        savedUrl: config.url,
+        principalId: config.principal_id,
+      });
     },
-    me: {
-      read: true,
-      run: async () => {
-        if (args.length) throw new Error('Use me [--compact].');
-        const result = await request(route('read_me'));
-        return session.compact
-          ? { ...result, principal: compactPrincipal(result.principal) }
-          : result;
-      },
+    async me() {
+      if (args.length) throw new Error('Use me [--compact].');
+      const result = await request(route('read_me'));
+      return session.compact
+        ? { ...result, principal: compactPrincipal(result.principal) }
+        : result;
     },
-    start: { compact: true, run: () => start(session, () => updateNotice().then(shortNotice)) },
-    ...Object.fromEntries(
-      taskCommands.map((name) => [name, { task: true, run: () => runTask(name, args, request) }]),
-    ),
+    start: () => start(session, () => updateNotice().then(shortNotice)),
   }),
 );
 
@@ -196,36 +188,28 @@ function sentReceipt(result) {
   const { content: _content, ...message } = result.message;
   return { ...result, message };
 }
-/** @type {Command} */
-const unknownCommand = {
-  run: async () => {
-    const near = nearestCommand(command, [...commands.keys()]);
-    throw new Error(
-      `Unknown command: ${command}.` +
-        (near ? ` Did you mean ${near}?` : '') +
-        ' Run openrelay help to list commands.',
-    );
-  },
-};
-/** Parse shared flags and report whether a post or edit needs a compact receipt. @param {Command} spec */
-function takeSharedOptions(spec) {
-  const compact = takeCompactSwitch(Boolean(spec.read));
-  if (spec.read) session.compact = compact;
+function unknownCommand() {
+  const near = nearestCommand(command, [...commands.keys(), ...taskCommands]);
+  throw new Error(
+    `Unknown command: ${command}.` +
+      (near ? ` Did you mean ${near}?` : '') +
+      ' Run openrelay help to list commands.',
+  );
+}
+
+const task = taskCommands.includes(command);
+const read = command === 'me' || pagedReads.includes(command);
+async function run() {
+  if (task) return runTask(command, args, request);
+  const compact = takeCompactSwitch(read);
+  if (read) session.compact = compact;
   else if (compact) session.compactOutput = true;
   takeSendKey();
-  return compact && (plainSendCommands.includes(command) || literalCommands.includes(command));
-}
-async function run() {
-  const spec = commands.get(command) ?? unknownCommand;
-  session.compactOutput =
-    spec.compact === true ||
-    (Boolean(spec.read || spec.task) &&
-      cliOptionTokens(args, command).some(({ value }) => value === '--compact'));
-  if (spec.task) return spec.run();
-  const receipt = takeSharedOptions(spec);
-  if (args.length < (spec.minimum ?? 0))
-    throw new Error('Missing arguments. Run this client with help.');
-  return receipt ? sentReceipt(await spec.run()) : spec.run();
+  const handler = commands.get(command) ?? unknownCommand;
+  const result = await handler(session);
+  return compact && (plainSendCommands.includes(command) || literalCommands.includes(command))
+    ? sentReceipt(result)
+    : result;
 }
 /** The commands that report client_update when the instance serves a newer CLI. */
 const updateNotices = new Set([
@@ -252,50 +236,41 @@ async function withUpdateNotice(result) {
   return result;
 }
 try {
+  // Set the error format before validating flags. Tasks parse their own arguments.
+  session.compactOutput =
+    command === 'start' ||
+    ((read || task) && cliOptionTokens(args, command).some(({ value }) => value === '--compact'));
   const result = await withUpdateNotice(await run());
   if (result !== undefined)
     console.log(JSON.stringify(result, null, session.compactOutput ? undefined : 2));
 } catch (error) {
-  const task = taskCommands.includes(command);
   const message = task
     ? error.message.replace('The message delivery', 'The Task change')
     : error.message;
   const uncertain = error.deliveryUncertain && typeof error.idempotencyKey === 'string';
+  const details = {
+    code: error.code || undefined,
+    status: Number.isSafeInteger(error.status) ? error.status : undefined,
+    current_revision: Number.isSafeInteger(error.current_revision)
+      ? error.current_revision
+      : undefined,
+  };
   if (session.compactOutput) {
-    console.error(
-      JSON.stringify({
-        error: {
-          message,
-          ...(error.code ? { code: error.code } : {}),
-          ...(Number.isSafeInteger(error.status) ? { status: error.status } : {}),
-          ...(Number.isSafeInteger(error.current_revision)
-            ? { current_revision: error.current_revision }
-            : {}),
-          ...(uncertain
-            ? {
-                delivery_uncertain: true,
-                idempotency_key: error.idempotencyKey,
-                retry:
-                  'The change may already be saved. Retry the identical input, original revision and same idempotency key; do not create a new key.',
-              }
-            : {}),
-        },
-      }),
-    );
+    const retry = uncertain
+      ? {
+          delivery_uncertain: true,
+          idempotency_key: error.idempotencyKey,
+          retry:
+            'The change may already be saved. Retry the identical input, original revision and same idempotency key; do not create a new key.',
+        }
+      : undefined;
+    console.error(JSON.stringify({ error: { message, ...details, ...retry } }));
   } else {
     console.error(message);
-    if (task && error.code === 'task_conflict' && Number.isSafeInteger(error.current_revision))
-      console.error(
-        JSON.stringify({
-          error: {
-            code: error.code,
-            status: error.status,
-            current_revision: error.current_revision,
-          },
-        }),
-      );
+    if (task && details.code === 'task_conflict' && details.current_revision !== undefined)
+      console.error(JSON.stringify({ error: details }));
     if (uncertain) {
-      const key = "'" + error.idempotencyKey.replaceAll("'", "'\\''") + "'";
+      const key = shellQuote(error.idempotencyKey);
       console.error(
         command === 'connect'
           ? 'The connection confirmation may already be saved. Retry connect with the identical connection input; its confirmation key is reused automatically.'

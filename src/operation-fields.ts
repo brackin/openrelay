@@ -8,17 +8,17 @@ export const units = (min: number, max: number) =>
     .string()
     .refine((value) => value.length >= min && value.length <= max)
     .meta({ minLength: min, maxLength: max });
-/** A nonempty string of at most `max` characters, trimmed (the limit counts the untrimmed text). */
-export const text = (field: string, max = 120) =>
+/** Validate the untrimmed input. Task retries hash exactly what the caller sent. */
+export const words = (field: string, max: number) =>
   refuse(
-    units(1, max)
-      .refine((value) => !!value.trim())
-      .transform((value) => value.trim()),
+    units(1, max).refine((value) => !!value.trim()),
     {
       code: 'invalid_field',
       message: `${field} must be a nonempty string of at most ${max} characters.`,
     },
   );
+export const text = (field: string, max = 120) =>
+  words(field, max).transform((value) => value.trim());
 /** 1–32 principal IDs, without duplicates and sorted. */
 export const principalIds = (field: string) =>
   refuse(
@@ -33,16 +33,21 @@ export const principalIds = (field: string) =>
 /** A path segment: any nonempty text the route matched. */
 export const segment = z.string().min(1);
 export const pathId = z.object({ id: segment });
+export const provideOnce = (name: string) => ({
+  code: 'invalid_field',
+  message: `Provide ${name} once.`,
+});
 const safeInteger = (value: string) => /^\d+$/.test(value) && Number.isSafeInteger(Number(value));
 /** A query cursor: a nonnegative safe integer in decimal, kept as text. */
-export const cursor = (message: string) =>
-  refuse(z.string().refine(safeInteger), { code: 'invalid_cursor', message }).meta({
+export const cursor = (message: string, once?: Refusal) =>
+  refuse(z.string().refine(safeInteger), { code: 'invalid_cursor', message }, once).meta({
     type: 'integer',
     minimum: 0,
     maximum: Number.MAX_SAFE_INTEGER,
   });
 /** A page cursor that starts at 0. */
-export const after = (message: string) => cursor(message).default('0').meta({ default: 0 });
+export const after = (message: string, once?: Refusal) =>
+  cursor(message, once).default('0').meta({ default: 0 });
 // Both surfaces accept the positive SQLite row range and the initial cursor 0.
 // Check decimal syntax before BigInt because Zod can run refinements after a failed regex.
 const rowDigits = /^\d{1,19}$/;
@@ -51,12 +56,12 @@ const rowCursor = z
   .regex(rowDigits)
   .refine((value) => !rowDigits.test(value) || BigInt(value) <= 9223372036854775807n);
 /** A repeated HTTP cursor is refused. Normalize leading zeros for the query. */
-export const wideCursor = (message: string) => {
+export const wideCursor = (message: string, once?: Refusal) => {
   const refusal = { code: 'invalid_cursor', message };
   return refuse(
     rowCursor.transform((value) => BigInt(value).toString()),
     refusal,
-    refusal,
+    once ?? refusal,
   );
 };
 /** A query page size from 1 to `max`, `fallback` when absent; `once` refuses a repeated size the same way, or as it says. */
@@ -97,9 +102,8 @@ export const flag = (message: string, fallback = false, once = false) => {
 /** A field run() checks itself, in its own order and with its own refusals, documented as `docs`. */
 export const documented = (docs: Record<string, unknown>) => z.unknown().optional().meta(docs);
 /** The optional expected_principal_id a browser sends to confirm who is signed in (see Spec.identity). */
-export const expectedPrincipal = (
-  once: Refusal = { code: 'invalid_field', message: 'Provide expected_principal_id once.' },
-) => refuse(z.string().min(1).max(80), once, once).optional();
+export const expectedPrincipal = (once: Refusal = provideOnce('expected_principal_id')) =>
+  refuse(z.string().min(1).max(80), once, once).optional();
 export const browserIdentity = {
   identity: 'Your signed-in identity changed. Reload Relay.',
   query: z.object({
@@ -116,6 +120,7 @@ export const compact = flag('compact must be supplied once as 0 or 1.', false, t
 
 // MCP tool arguments. Each operation validates the request a tool makes, so these describe its inputs.
 export const identifier = z.string().min(1).max(80);
+export const toolMembers = z.array(identifier).min(1).max(32);
 // Models often pass a cursor as a number; a nonnegative safe integer is taken as its decimal string.
 const decimal = (value: unknown) =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : value;
@@ -147,8 +152,21 @@ export const toolCompact = {
 /** A boolean argument as a 0/1 query flag; omitted keeps the API default. */
 export const flagValue = (value: boolean | undefined) =>
   value === undefined ? undefined : value ? '1' : '0';
+type PageArgs = { after?: string | undefined; limit?: number | undefined };
 /** A page as MCP reads it: from the start, `size` (20 unless the tool says) at a time unless asked. */
-export const pageQuery = (
-  args: { after?: string | undefined; limit?: number | undefined },
-  size = 20,
-) => ({ after: args.after ?? '0', limit: String(args.limit ?? size) });
+export const pageQuery = (args: PageArgs, size = 20) => ({
+  after: args.after ?? '0',
+  limit: String(args.limit ?? size),
+});
+
+/** Thread and topic histories page forward by default. Listing topics starts with the newest. */
+export const historyPage = (order: 'asc' | 'desc') => ({
+  order: z.enum(['asc', 'desc']).default(order),
+  ...toolPage,
+  ...toolCompact,
+});
+export const historyQuery = (args: PageArgs & { order: string; compact: boolean }, size = 20) => ({
+  ...pageQuery(args, size),
+  order: args.order,
+  compact: flagValue(args.compact),
+});

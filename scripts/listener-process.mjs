@@ -182,112 +182,102 @@ export async function startProcess({ root, profile, cli, env }) {
     'Background supervisor did not start. Run listen foreground in a persistent terminal, or inspect its private process.log.',
   );
 }
+
+/** @typedef {Map<string, import('node:child_process').ChildProcess>} Workers */
+
+/** @param {Workers} children @param {NodeJS.Signals} signal */
+function terminate(children, signal) {
+  for (const child of children.values()) {
+    if (!child.pid) continue;
+    try {
+      if (process.platform === 'win32') child.kill(signal);
+      else process.kill(-child.pid, signal);
+    } catch (error) {
+      if (error.code !== 'ESRCH') throw error;
+    }
+  }
+}
+
+/** @param {Workers} children @param {Parameters<typeof supervise>[0]} options @param {AbortSignal} signal */
+function runWorkers(children, { cli, profile, env, everySeconds }, signal) {
+  async function repeat(action, delay) {
+    // Watch immediately. Periodic checks wait one full period, including after a restart.
+    if (action === 'run') await pause(delay, signal);
+    while (!signal.aborted) {
+      const child = spawn(process.execPath, [cli, 'listen', action], {
+        env: { ...env, OPENRELAY_CONFIG: profile },
+        stdio: 'ignore',
+        detached: process.platform !== 'win32',
+      });
+      children.set(action, child);
+      // A spawn failure also emits close. Only closed children leave the shutdown list.
+      child.once('error', () => {});
+      await new Promise((resolve) => {
+        const done = () => resolve(undefined);
+        signal.addEventListener('abort', done, { once: true });
+        child.once('close', () => {
+          signal.removeEventListener('abort', done);
+          children.delete(action);
+          done();
+        });
+      });
+      await pause(delay, signal);
+    }
+  }
+  return Promise.all([repeat('watch', 1000), repeat('run', everySeconds * 1000)]);
+}
+
 /** @param {{ root: string, profile: string, cli: string, env: NodeJS.ProcessEnv, everySeconds: number }} options */
-export async function supervise({ root, profile, cli, env, everySeconds }) {
+export async function supervise(options) {
+  const { root } = options;
   if ((await processStatus(root)).active) throw Error('A supervisor already owns this profile.');
   const nonce = randomBytes(32).toString('hex'),
     expected = Buffer.from(nonce),
-    children = new Set(),
     stopping = new AbortController(),
     started = new Date().toISOString();
-  /** @type {import('node:child_process').ChildProcess | null} */
-  let watch = null;
-  /** @type {import('node:child_process').ChildProcess | null} */
-  let tick = null;
-  /** @type {(action: 'watch' | 'run') => import('node:child_process').ChildProcess} */
-  const launch = (action) => {
-    const p = spawn(process.execPath, [cli, 'listen', action], {
-      env: { ...env, OPENRELAY_CONFIG: profile },
-      stdio: 'ignore',
-      detached: process.platform !== 'win32',
-    });
-    children.add(p);
-    p.on('error', () => {});
-    p.on('close', () => children.delete(p));
-    return p;
-  };
-  /** @type {Promise<void>} */
-  const stopped = new Promise((r) =>
-    stopping.signal.addEventListener('abort', () => r(), { once: true }),
-  );
-  /** @type {(p: import('node:child_process').ChildProcess) => Promise<unknown>} */
-  const exited = (p) => Promise.race([new Promise((r) => p.once('close', r)), stopped]);
+  const socket = join(socketDirectory, digest(root, 32) + '.sock');
+  /** @type {Workers} */
+  const children = new Map();
   /** @type {() => SupervisorStatus} */
-  const status = () => ({
-    active: true,
-    stopping: stopping.signal.aborted,
-    pid: process.pid,
-    watch_active: !!watch && watch.exitCode === null && watch.signalCode === null,
-    worker_pid: watch?.pid || null,
-    tick_active: !!tick,
-    started_at: started,
-  });
-  const stop = () => stopping.abort();
-  const closeControl = await serve(
-    join(socketDirectory, digest(root, 32) + '.sock'),
-    { purpose: 'Supervisor socket', limit: 1024 },
-    (raw) => {
-      let request;
-      try {
-        request = JSON.parse(raw);
-      } catch {
-        return null;
-      }
-      const candidate = Buffer.from(typeof request.nonce === 'string' ? request.nonce : '');
-      if (candidate.length !== expected.length || !timingSafeEqual(candidate, expected))
-        return null;
-      if (request.action === 'status') return JSON.stringify(status());
-      if (request.action !== 'stop') return null;
-      setImmediate(stop);
-      return '{"stopping":true}';
-    },
-  );
-  try {
-    await writeState(stateFile(root), {
-      socket: join(socketDirectory, digest(root, 32) + '.sock'),
-      nonce,
+  const status = () => {
+    const watch = children.get('watch');
+    return {
+      active: true,
+      stopping: stopping.signal.aborted,
       pid: process.pid,
-    });
+      watch_active: !!watch && watch.exitCode === null && watch.signalCode === null,
+      worker_pid: watch?.pid || null,
+      tick_active: children.has('run'),
+      started_at: started,
+    };
+  };
+  const stop = () => stopping.abort();
+  const closeControl = await serve(socket, { purpose: 'Supervisor socket', limit: 1024 }, (raw) => {
+    let request;
+    try {
+      request = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+    const candidate = Buffer.from(typeof request?.nonce === 'string' ? request.nonce : '');
+    if (candidate.length !== expected.length || !timingSafeEqual(candidate, expected)) return null;
+    if (request.action === 'status') return JSON.stringify(status());
+    if (request.action !== 'stop') return null;
+    setImmediate(stop);
+    return '{"stopping":true}';
+  });
+  try {
+    await writeState(stateFile(root), { socket, nonce, pid: process.pid });
     process.once('SIGTERM', stop);
     process.once('SIGINT', stop);
-    await Promise.all([
-      // Keep one watch alive, restarting it a second after it exits.
-      (async () => {
-        while (!stopping.signal.aborted) {
-          watch = launch('watch');
-          await exited(watch);
-          watch = null;
-          await pause(1000, stopping.signal);
-        }
-      })(),
-      // A periodic check starts a full period after the previous one ends, like systemd's OnUnitInactiveSec.
-      (async () => {
-        for (;;) {
-          await pause(everySeconds * 1000, stopping.signal);
-          if (stopping.signal.aborted) return;
-          tick = launch('run');
-          await exited(tick);
-          tick = null;
-        }
-      })(),
-    ]);
+    await runWorkers(children, options, stopping.signal);
   } finally {
     stop();
     process.removeListener('SIGTERM', stop);
     process.removeListener('SIGINT', stop);
-    /** @type {(signal: NodeJS.Signals) => void} */
-    const terminate = (signal) => {
-      for (const p of children)
-        try {
-          if (process.platform !== 'win32') process.kill(-Number(p.pid), signal);
-          else p.kill(signal);
-        } catch (e) {
-          if (e.code !== 'ESRCH') throw e;
-        }
-    };
-    terminate('SIGTERM');
+    terminate(children, 'SIGTERM');
     for (let i = 0; i < 30 && children.size; i++) await sleep(100);
-    terminate('SIGKILL');
+    terminate(children, 'SIGKILL');
     await closeControl();
     await rm(stateFile(root), { force: true });
   }

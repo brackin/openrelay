@@ -1,0 +1,12 @@
+{
+  // Include new browser modules automatically. The service worker has its own WebWorker project.
+  // The generated emoji catalog has a companion declaration file.
+  "compilerOptions": {
+    "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"], "types": [],
+    "allowJs": true, "checkJs": true, "noEmit": true, "skipLibCheck": true,
+    "strict": true, "noImplicitAny": false, "useUnknownInCatchVariables": false
+  },
+  "include": ["../web/**/*.js", "../web/**/*.d.ts"],
+  "exclude": ["../web/messages/emoji-data.js"]
+}

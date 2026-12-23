@@ -24,7 +24,7 @@ async function saveReport() {
 const npm = process.env.npm_execpath;
 if (!npm) throw new Error('Run this check with npm run verify.');
 const tests = async (directory) =>
-  (await readdir(directory))
+  (await readdir(directory, { recursive: true }))
     .filter((name) => name.endsWith('.test.mjs'))
     .sort()
     .map((name) => directory + '/' + name);
@@ -64,7 +64,7 @@ try {
     await node('unit and API contracts', [
       '--test',
       '--test-concurrency=3',
-      ...(await tests('tests')),
+      ...(await tests('tests/core')),
     ]);
   if (scope !== 'core')
     await node('browser journeys', [

@@ -10,7 +10,7 @@ Use Node 24 with dependencies installed. To measure the original revision, copy 
 
 ```sh
 node tests/performance/wake-slots.mjs
-node --test tests/native-wake-queue.test.mjs tests/mcp-events-service.test.mjs tests/dispatcher-lifecycle.test.mjs
+node --test tests/core/delivery/native-wake-queue.test.mjs tests/core/mcp/mcp-events-service.test.mjs tests/core/delivery/dispatcher-lifecycle.test.mjs
 ```
 
 The benchmark sends to one native agent. Once its callback starts, it sends a second message targeting six other agents. The first callback holds one slot for four seconds. Each later one waits 20 ms. The fixture runs the real API and SQLite triggers with in-process responses. It measures the second send through callback entry and checks the concurrency cap.

@@ -1,7 +1,7 @@
 // @ts-check
 // Owner creation on a fresh deploy: uses the setup secret and returns a private sign-in link.
 // It ships in the server release without scripts/client-routes.mjs, so it spells the three API
-// paths it calls; tests/standalone-copies.test.mjs checks them against the registry.
+// paths it calls; tests/core/release/standalone-copies.test.mjs checks them against the registry.
 import { readFile, writeFile, mkdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';

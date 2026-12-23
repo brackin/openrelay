@@ -4,7 +4,7 @@ These are observations from an isolated Mac with Node 24.23.0 and Chromium 141.0
 
 | Work measured | Before | After | Reproduce |
 | --- | ---: | ---: | --- |
-| First visible frame after a local Team send, median of 5 | 79 ms | 43 ms | `OPENRELAY_SYNC_BENCH=1 node --test tests/browser/chat-sync-cost.test.mjs` |
+| First visible frame after a local Team send, median of 5 | 79 ms | 43 ms | `OPENRELAY_SYNC_BENCH=1 node --test tests/browser/chat/chat-sync-cost.test.mjs` |
 | Enter to POST dispatch with 120 messages, median of 5 | 8.8 ms | 0.3 ms | `node --test tests/performance/chat-send.mjs` |
 | Enter to first confirmed frame, same run | 33.9 ms | 27.4 ms | Same command |
 | Five selections among 30 tasks, list rows inserted | 300 | 0 | `node --test tests/performance/task-detail.mjs` |

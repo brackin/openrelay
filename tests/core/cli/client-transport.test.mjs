@@ -1,0 +1,267 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { instanceApi, requestJSON } from '../../../scripts/client-transport.mjs';
+import { route } from '../../../scripts/client-routes.mjs';
+const json = (value, status = 200, headers = {}) =>
+  new Response(JSON.stringify(value), { status, headers });
+const url = 'https://example.invalid/api/v1/messages';
+function harness(replies) {
+  let clock = 0;
+  const requests = [],
+    delays = [];
+  return {
+    requests,
+    delays,
+    options: {
+      random: () => 0,
+      now: () => clock,
+      wait: async (delay) => {
+        delays.push(delay);
+        clock += delay;
+      },
+      fetchImpl: async (url, options) => {
+        requests.push({ url, ...options });
+        const reply = replies.shift();
+        if (reply instanceof Error) throw reply;
+        return reply;
+      },
+    },
+  };
+}
+
+test('uncertain sends retry identical serialized content and one generated key', async () => {
+  const h = harness([
+    new Error('private-provider-details'),
+    new Response('<html>unavailable</html>', { status: 502 }),
+    json({ message: { id: 'msg_1' } }),
+  ]);
+  assert.deepEqual(
+    await requestJSON(
+      url,
+      { method: 'POST', token: 'fixture', send: true, body: { content: { a: 1 } } },
+      h.options,
+    ),
+    { message: { id: 'msg_1' } },
+  );
+  assert.equal(h.requests.length, 3);
+  assert.deepEqual(h.delays, [250, 500]);
+  assert.equal(new Set(h.requests.map((r) => r.headers['Idempotency-Key'])).size, 1);
+  assert.equal(new Set(h.requests.map((r) => r.body)).size, 1);
+  assert.ok(h.requests.every((r) => r.redirect === 'error'));
+});
+test('supplied occurrence key is retained and Retry-After is honored', async () => {
+  const h = harness([json({}, 429, { 'Retry-After': '2' }), json({ ok: true })]);
+  await requestJSON(
+    url,
+    { method: 'POST', send: true, idempotencyKey: 'scheduled-fixture', body: { content: 'hello' } },
+    h.options,
+  );
+  assert.deepEqual(h.delays, [2000]);
+  assert.ok(h.requests.every((r) => r.headers['Idempotency-Key'] === 'scheduled-fixture'));
+});
+test('reads and acknowledgments retry, but unrelated mutations never do', async () => {
+  for (const [method, path, count] of [
+    ['GET', '/inbox', 2],
+    ['POST', '/messages/msg_1/ack', 2],
+    ['POST', '/threads', 1],
+    ['PATCH', '/me', 1],
+  ]) {
+    const h = harness([json({}, 503), json({ ok: true })]);
+    const result = requestJSON('https://example.invalid/api/v1' + path, { method }, h.options);
+    if (count === 1) await assert.rejects(result, /^Error: 503:/);
+    else await result;
+    assert.equal(h.requests.length, count);
+  }
+});
+test('permanent errors and long server cooldowns are not retried', async () => {
+  for (const status of [400, 401, 403, 404, 409, 422]) {
+    const h = harness([json({ error: { message: 'Rejected' } }, status)]);
+    await assert.rejects(
+      requestJSON(url, { method: 'POST', send: true }, h.options),
+      new RegExp(`${status}: Rejected`),
+    );
+    assert.equal(h.requests.length, 1);
+  }
+  const h = harness([
+    new Response('provider private details', { status: 503, headers: { 'Retry-After': '60' } }),
+  ]);
+  await assert.rejects(requestJSON(url, {}, h.options), /503: Request failed/);
+  assert.deepEqual(h.delays, []);
+});
+test('revision conflicts preserve bounded recovery metadata without retrying or retaining private response fields', async () => {
+  const h = harness([
+    json(
+      {
+        error: {
+          code: 'task_conflict',
+          message: 'Read the latest version.',
+          current_revision: 12,
+          private_details: 'not for output',
+        },
+        token: 'not for output',
+      },
+      409,
+    ),
+  ]);
+  await assert.rejects(
+    requestJSON(
+      'https://example.invalid/api/v1/tasks/tsk_fixture',
+      { method: 'PATCH', send: true, body: { expected_revision: 11 }, token: 'private-key' },
+      h.options,
+    ),
+    (error) => {
+      assert.equal(error.message, '409: Read the latest version.');
+      assert.equal(error.status, 409);
+      assert.equal(error.code, 'task_conflict');
+      assert.equal(error.current_revision, 12);
+      assert.deepEqual(Object.keys(error).sort(), ['code', 'current_revision', 'status']);
+      assert.equal(error.deliveryUncertain, undefined);
+      assert.doesNotMatch(JSON.stringify(error), /private|not for output/);
+      return true;
+    },
+  );
+  assert.equal(h.requests.length, 1);
+  assert.deepEqual(h.delays, []);
+});
+test('malformed API error metadata cannot become a revision or arbitrary error properties', async () => {
+  for (const revision of [-1, 0, '12', 1.5, Number.MAX_SAFE_INTEGER + 1, { private: 'details' }]) {
+    const h = harness([
+      json(
+        {
+          error: {
+            code: 'not a safe code\nprivate',
+            message: 'Rejected',
+            current_revision: revision,
+          },
+        },
+        409,
+      ),
+    ]);
+    await assert.rejects(requestJSON(url, {}, h.options), (error) => {
+      assert.equal(error.status, 409);
+      assert.equal(error.code, undefined);
+      assert.equal(error.current_revision, undefined);
+      assert.deepEqual(Object.keys(error), ['status']);
+      return true;
+    });
+  }
+});
+test('HTTP-date Retry-After, invalid dates and malformed successful JSON are bounded', async () => {
+  const dated = harness([
+    json({}, 503, { 'Retry-After': new Date(3000).toUTCString() }),
+    json({ ok: true }),
+  ]);
+  await requestJSON(url, {}, dated.options);
+  assert.deepEqual(dated.delays, [3000]);
+  const malformed = harness([
+    new Response('not json'),
+    json({}, 503, { 'Retry-After': 'invalid' }),
+    json({ ok: true }),
+  ]);
+  await requestJSON(url, {}, malformed.options);
+  assert.deepEqual(malformed.delays, [250, 500]);
+  const failed = harness([new Error('secret'), new Error('secret'), new Error('secret')]);
+  await assert.rejects(
+    requestJSON(url, {}, failed.options),
+    /^Error: No response was received from the instance before the request failed \(connection error or timeout\)\. This is usually a cold start or a network hiccup; run the same command again\.$/,
+  );
+  assert.equal(failed.requests.length, 3);
+});
+
+test('serialized envelopes are bounded before networking, including escaped text', async () => {
+  const h = harness([]);
+  await assert.rejects(
+    requestJSON(
+      url,
+      { method: 'POST', send: true, body: { content: '\0'.repeat(16384) } },
+      h.options,
+    ),
+    /64 KiB/,
+  );
+  assert.equal(h.requests.length, 0);
+});
+
+test('uncertain sends expose their retry key without bodies, credentials or unsafe rerun advice', async () => {
+  for (const responses of [
+    [new Error('private details'), new Error('private details'), new Error('private details')],
+    [json({}, 503, { 'Retry-After': '60' })],
+    [new Response('invalid JSON'), new Response('invalid JSON'), new Response('invalid JSON')],
+  ]) {
+    const h = harness(responses);
+    await assert.rejects(
+      requestJSON(
+        url,
+        {
+          method: 'POST',
+          token: 'private-token',
+          send: true,
+          body: { content: 'private message content' },
+        },
+        h.options,
+      ),
+      (error) => {
+        assert.equal(error.deliveryUncertain, true);
+        assert.equal(error.idempotencyKey, h.requests[0].headers['Idempotency-Key']);
+        assert.match(error.idempotencyKey, /^[0-9a-f-]{36}$/);
+        assert.doesNotMatch(
+          error.message,
+          /run the same command again|private details|private-token|private message content/,
+        );
+        assert.deepEqual(Object.keys(error).sort(), ['deliveryUncertain', 'idempotencyKey']);
+        return true;
+      },
+    );
+  }
+  const permanent = harness([json({ error: { message: 'Rejected' } }, 403)]);
+  await assert.rejects(
+    requestJSON(url, { method: 'POST', send: true }, permanent.options),
+    (error) => {
+      assert.equal(error.deliveryUncertain, undefined);
+      assert.equal(error.idempotencyKey, undefined);
+      return true;
+    },
+  );
+});
+
+test('route() encodes each path value as one segment and needs one value per parameter', () => {
+  assert.deepEqual(route('read_thread', 'thr_team'), { method: 'GET', path: '/threads/thr_team' });
+  assert.deepEqual(route('read_task_revision', 'tsk_1', 3), {
+    method: 'GET',
+    path: '/tasks/tsk_1/history/3',
+  });
+  assert.equal(route('read_thread', 'thr_a/b?c#d').path, '/threads/thr_a%2Fb%3Fc%23d');
+  assert.equal(route('read_thread', 'thr_%2F ü').path, '/threads/thr_%252F%20%C3%BC');
+  assert.deepEqual(route('check_inbox'), { method: 'GET', path: '/inbox' });
+  assert.throws(() => route('read_thread'), /takes 1 path values, not 0/);
+  assert.throws(() => route('read_thread', 'thr_a', 'thr_b'), /takes 1 path values, not 2/);
+  assert.throws(() => route('check_inbox', 'x'), /takes 0 path values, not 1/);
+});
+
+test('instanceApi always sends the route method and the identity key', async () => {
+  const calls = [];
+  const api = instanceApi(
+    { url: 'https://openrelay.example.test/', token: 'agt_fixture' },
+    async (url, options) => {
+      calls.push({ url, ...options });
+      return {};
+    },
+  );
+  // A stray method or token in the options must not replace the route's.
+  await api(
+    route('ack_message', 'msg_1'),
+    /** @type {any} */ ({
+      method: 'DELETE',
+      token: 'other',
+      query: '?x=1',
+      headers: { 'X-Fence': '1' },
+    }),
+  );
+  assert.deepEqual(calls, [
+    {
+      url: 'https://openrelay.example.test/api/v1/messages/msg_1/ack?x=1',
+      method: 'POST',
+      token: 'agt_fixture',
+      headers: { 'X-Fence': '1' },
+    },
+  ]);
+});

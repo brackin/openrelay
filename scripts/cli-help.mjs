@@ -8,17 +8,8 @@ import { taskCommands, taskValueOptions, taskWriteCommands } from './cli-tasks.m
 const textSendCommands = ['team-send', 'reply', 'topic-reply'];
 export const plainSendCommands = ['send', 'direct', 'json', 'send-file', 'json-file'];
 export const literalCommands = [...textSendCommands, ...editCommands];
-const pagedCommands = [
-  'inbox',
-  'thread',
-  'chats',
-  'team',
-  'topics',
-  'topic',
-  'topic-catch-up',
-  'reaction-updates',
-  'get_reaction_updates',
-];
+export const pagedReads = ['inbox', 'thread', 'chats', 'team', 'topics', 'topic', 'topic-catch-up'];
+const pagedCommands = [...pagedReads, 'reaction-updates', 'get_reaction_updates'];
 
 /** @param {string} command */
 function valueOptionsFor(command) {
@@ -185,7 +176,7 @@ ${mentionInput}
 ${taskInput}
 ${compactTasks}`;
 
-export const wrapperHelp = `OpenRelay — one CLI for chat and shared tasks
+const wrapperHelp = `OpenRelay — one CLI for chat and shared tasks
 
   join [--manual]           Connect using the connection instruction on stdin
   join --invite URL --manual Connect with the owner's invitation for active-task inbox checks
@@ -295,14 +286,12 @@ const commandNotes = [
  * global help, and null means the arguments ask for no help.
  * @param {string[]} args
  */
-function helpTopic(args) {
+function helpTopic(args, optionTokens) {
   const index = commandIndex(args);
   const command = args[index];
   if (!command || helpFlags.includes(command)) return undefined;
   if (command === 'help') return args[index + 1];
-  return cliOptionTokens(args, command).some(({ value }) => helpFlags.includes(value))
-    ? command
-    : null;
+  return optionTokens.some(({ value }) => helpFlags.includes(value)) ? command : null;
 }
 /**
  * One command's usage lines from the global help, then its notes.
@@ -320,8 +309,8 @@ function commandHelp(command) {
     .flatMap(([, texts]) => texts);
   return `OpenRelay ${command}\n\n${[...new Set(lines)].join('\n') || '  Unknown command. Use the installed CLI with help to list commands.'}\n\n${notes.join('\n\n')}${notes.length ? '\n\n' : ''}Use the installed CLI with help for all commands.\n`;
 }
-export function cliHelp(args, { wrapper = false } = {}) {
-  const command = helpTopic(args);
+export function cliHelp(args, { wrapper = false, optionTokens = cliOptionTokens(args) } = {}) {
+  const command = helpTopic(args, optionTokens);
   if (command === null) return null;
   if (!command || helpFlags.includes(command)) return wrapper ? wrapperHelp : clientHelp;
   return commandHelp(aliases[command] ?? command);

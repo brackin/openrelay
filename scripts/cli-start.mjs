@@ -2,7 +2,7 @@
 // A wake reads one inbox page. Older servers need separate identity and policy reads.
 // Print inbox first and only advance the reaction cursor after the write succeeds.
 import { route } from './client-routes.mjs';
-import { clientReleaseMetadata } from './doctor.mjs';
+import { clientReleaseMetadata } from './client-version.mjs';
 import { scheduleUpdate } from './client-auto-update.mjs';
 import { confirmedPrincipal, emitReactionUpdates } from './reaction-cursor.mjs';
 import { readOptions, between } from './cli-input.mjs';

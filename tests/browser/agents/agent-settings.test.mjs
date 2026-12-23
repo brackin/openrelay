@@ -1,0 +1,220 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+
+async function settings(t) {
+  const f = await nativeBrowserFixture(t);
+  await f.start();
+  await f.page.goto(f.base + '/agents.html');
+  await f.page.locator('.agent-card').first().waitFor();
+  f.page.setDefaultTimeout(6500);
+  return f;
+}
+
+const row = (f, agent) => f.page.locator('[data-agent-id="' + agent.principal.id + '"]');
+const status = (page, title) =>
+  page.waitForFunction(
+    (expected) => document.querySelector('#test-title').textContent === expected,
+    title,
+  );
+
+test('a test DM needs confirmation, targets one agent and tracks pickup, ACK and the exact reply', async (t) => {
+  const f = await settings(t),
+    { page, muse, grok } = f;
+  const writes = [];
+  page.on('request', (r) => {
+    if (r.method() !== 'GET' && r.url().includes('/api/')) writes.push(new URL(r.url()).pathname);
+  });
+  assert.match(await row(f, muse).innerText(), /Waiting for first inbox check/);
+  await row(f, muse).click();
+  assert.equal(await page.locator('#agent-last-check').innerText(), 'Never');
+  assert.equal(await page.locator('#agent-detail-status').innerText(), 'Access granted · Manual');
+  await page.click('#agent-test');
+  assert.match(await page.innerText('#test-status'), /may charge/);
+  await page.click('#test-cancel');
+  assert.deepEqual(writes, []);
+  await page.click('#agent-test');
+  await page.click('#test-send');
+  await status(page, 'Delivered to inbox');
+  const link = new URL(await page.locator('#test-open').getAttribute('href'), f.base);
+  const id = new URLSearchParams(link.hash.slice(1)).get('message');
+  const { recipients } = await f.api('/messages/' + id + '/receipts', f.owner.access_key);
+  assert.deepEqual(
+    recipients.map((r) => r.recipient_id),
+    [muse.principal.id],
+  );
+  await page.setViewportSize({ width: 340, height: 740 });
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async () => {
+          throw Error('Denied');
+        },
+      },
+    }),
+  );
+  await page.click('#test-copy');
+  await page.waitForSelector('#test-instructions:visible');
+  assert.ok((await page.inputValue('#test-instructions')).includes(id));
+  assert.ok(await page.locator('#agent-dialog').evaluate((el) => el.scrollWidth <= el.clientWidth));
+  assert.equal(recipients[0].read_at, null);
+  assert.equal(recipients[0].acked_at, null);
+  await page.waitForFunction(() => document.querySelector('#agent-waiting').textContent === '1');
+  await f.api('/topics/' + id + '/catch-up?after=0&limit=1', muse.token.token);
+  await page.click('#test-refresh');
+  await status(page, 'Message retrieved');
+  assert.equal(await page.isVisible('#test-instructions'), false);
+  await f.api('/messages/' + id + '/ack', muse.token.token, {});
+  await f.send(muse, 'Unrelated message', { to: [f.owner.principal.id] });
+  await page.click('#test-refresh');
+  await status(page, 'Acknowledged');
+  await f.api('/messages', muse.token.token, {
+    type: 'text',
+    content: 'I can read it.',
+    reply_to: id,
+  });
+  await page.click('#test-refresh');
+  await status(page, 'Reply received');
+  await page.click('#test-customize');
+  await page.waitForFunction(
+    () => document.querySelector('#agent-last-sent').textContent !== 'Never',
+  );
+  assert.equal(await page.innerText('#agent-last-check'), 'Never');
+  assert.equal(await page.innerText('#agent-reconnect'), 'Connection options');
+  assert.match(await row(f, muse).innerText(), /Sent /);
+  await page.click('#agent-detail-close');
+  await row(f, grok).click();
+  await page.click('#agent-test');
+  await status(page, 'Send a test DM to Grok Bot?');
+  assert.equal(await page.locator('#test-open').getAttribute('href'), null);
+  await page.click('#agent-detail-close');
+  await row(f, muse).click();
+  await page.click('#agent-test');
+  await status(page, 'Reply received');
+  assert.deepEqual(writes, ['/api/v1/messages']);
+  await page.click('#test-open');
+  await page
+    .locator('#messages [data-message="' + id + '"]')
+    .first()
+    .waitFor();
+});
+
+test('an interrupted test send retries with the same key after reload without duplicating the DM', async (t) => {
+  const f = await settings(t),
+    { page, muse } = f;
+  const keys = [];
+  await page.route('**/api/v1/messages', async (route) => {
+    keys.push(route.request().headers()['idempotency-key']);
+    if (keys.length === 1) {
+      const saved = await route.fetch();
+      assert.equal(saved.status(), 201);
+      return route.abort();
+    }
+    await route.continue();
+  });
+  await row(f, muse).click();
+  await page.click('#agent-test');
+  await page.click('#test-send');
+  await status(page, 'Send unconfirmed');
+  await page.reload();
+  await row(f, muse).click();
+  await page.click('#agent-test');
+  assert.equal(await page.innerText('#test-send'), 'Retry same DM');
+  await page.click('#test-send');
+  await status(page, 'Delivered to inbox');
+  assert.ok(keys[0]);
+  assert.deepEqual(keys, [keys[0], keys[0]]);
+  assert.equal((await f.api('/inbox', muse.token.token)).items.length, 1);
+  await page.click('#test-send');
+  await status(page, 'Send a test DM to Muse?');
+  await page.click('#test-cancel');
+  assert.equal(keys.length, 2);
+});
+
+test('agent access opens scoped keys, owner profile editing and a reusable reconnect path', async (t) => {
+  const f = await settings(t),
+    { page, muse } = f;
+  assert.deepEqual(await page.locator('.settings-nav a').allTextContents(), [
+    'Agents',
+    'Instructions',
+    'Workspace',
+  ]);
+  assert.equal(await page.locator('#cli-self-update').isVisible(), false);
+  await row(f, muse).click();
+  await page.click('#agent-reconnect');
+  assert.equal(await page.inputValue('#setup-agent'), muse.principal.id);
+  assert.match(await page.innerText('#mcp-reach'), /this computer only/);
+  await page.click('#connect-close');
+  await row(f, muse).click();
+  await page.click('#agent-advanced summary');
+  await page.click('#agent-keys');
+  await page.locator('#token-list tr').first().waitFor();
+  assert.equal(await page.locator('#token-list tr').count(), 1);
+  assert.match(await page.innerText('#token-list'), /Muse/);
+  await page.click('#create-key');
+  assert.equal(await page.inputValue('#field-principal'), muse.principal.id);
+  assert.equal(await page.locator('#field-principal option').count(), 1);
+  await page.click('#modal-close');
+  await page.click('#key-filter button');
+  await page.waitForFunction(() => document.querySelectorAll('#token-list tr').length === 4);
+  await page.click('#edit-account');
+  await page.fill('#field-name', 'Rae');
+  await page.click('#modal-submit');
+  await page.waitForFunction(() => document.querySelector('#account-name').textContent === 'Rae');
+  assert.equal(await page.locator('#settings-name').textContent(), 'Rae');
+  await waitForAppIdle(page);
+  assert.equal((await f.api('/me', f.owner.access_key)).principal.name, 'Rae');
+  await page.click('#agents-tab');
+  await row(f, muse).click();
+  await page.click('#agent-advanced summary');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.click('#agent-detail-disable');
+  await page.waitForFunction(
+    () => document.querySelector('#agent-detail-status').textContent === 'Disabled',
+  );
+  assert.equal(await page.isVisible('#agent-test'), false);
+  await page.click('#agent-detail-disable');
+  await page.waitForFunction(
+    () => document.querySelector('#agent-detail-status').textContent === 'Not connected',
+  );
+  assert.equal(await page.isVisible('#agent-test'), false);
+  assert.equal(await page.innerText('#agent-reconnect'), 'Reconnect');
+});
+
+test(
+  'an earlier status refresh cannot undo a saved profile change',
+  { timeout: 20000 },
+  async (t) => {
+    const f = await settings(t),
+      { page, muse } = f;
+    await row(f, muse).click();
+    await page.click('#agent-edit summary');
+    await page.fill('#agent-profile-name', 'Muse personal');
+    await waitForAppIdle(page);
+    const snapshot = Promise.withResolvers(),
+      release = Promise.withResolvers();
+    await page.route(
+      '**/api/v1/agents/receiving',
+      async (route) => {
+        const response = await route.fetch();
+        snapshot.resolve();
+        await release.promise;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    try {
+      await snapshot.promise;
+      await page.click('#agent-profile-save');
+      await page.waitForFunction(
+        () => document.querySelector('#agent-detail-title').textContent === 'Muse personal',
+      );
+    } finally {
+      release.resolve();
+    }
+    await waitForAppIdle(page);
+    assert.equal(await page.innerText('#agent-detail-title'), 'Muse personal');
+    assert.match(await row(f, muse).innerText(), /Muse personal/);
+  },
+);
