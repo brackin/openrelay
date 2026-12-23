@@ -59,7 +59,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `listener/context.mjs` | Builds one context per listener or schedule command. Owns mailbox probes, profile locks and subprocess limits. Decode output only after collecting its bounded bytes. |
 | `listener/direct-delivery.mjs` | Optional direct delivery of signed hints to an agent's local endpoint; the mailbox stays authoritative. |
 | `listener/direct-receiver.mjs` | Checks signed, time-limited direct hints, deduplicates message IDs and schedules mailbox reads. |
-| `listener/drains.mjs` | How a check drains pending mail by delivery mode (native runtime, woken session, independent model turn) and verifies message ACKs in [bounded batches](../tests/performance/listener.md). |
+| `listener/drains.mjs` | How a check drains pending mail by delivery mode (native runtime, woken session, independent model turn) and verifies message ACKs [by conversation or in bounded batches](../tests/performance/listener.md). |
 | `listener/install.mjs` | `listen install`: every check first (manager, recipe, interval, existing listener, identity), then the recipe, PATH launcher, settings and the supervisor or systemd units. |
 | `listener/native-host-cli.mjs` | Runs OpenCode and OpenClaw with a persistent session binding. Cleans up private prompt files even when a checkpoint fails. |
 | `listener/native-mailbox.mjs` | Drains the receiver mailbox under a lease: runs each message through the engine, fsyncs the result, then ACKs. |

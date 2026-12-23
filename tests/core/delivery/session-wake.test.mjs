@@ -95,6 +95,41 @@ test('wake receipt checks are bounded, retain input order and commit only after 
   assert.equal((await read('last-wake.json')).acknowledged, 5);
 });
 
+test('one thread receipt page verifies the whole wake without counting reads or peer ACKs', async (t) => {
+  const root = await tempDirectory(t, 'openrelay-thread-wake-');
+  const at = (file) => join(root, file);
+  const runner = { mode: 'session' },
+    identity = { principal_id: 'agt_fixture', url: 'https://fixture.invalid' };
+  const ids = ['msg_first', 'msg_second', 'msg_third'];
+  const wake = { ids, thread_id: 'thr_team', target: wakeTarget(identity, runner) };
+  await writeFile(at('wake.json'), JSON.stringify(wake));
+  const items = ids.map((message_id, index) => ({
+    message_id,
+    recipients: [
+      { recipient_id: 'agt_other', acked_at: 'now' },
+      { recipient_id: identity.principal_id, read_at: 'now', acked_at: index === 1 ? 'now' : null },
+    ],
+  }));
+  let response = items.slice(1);
+  const api = async ({ method, path }, { query }) => {
+    assert.equal(method, 'GET');
+    assert.equal(path + query, '/threads/thr_team/receipts?message_ids=' + ids.join(','));
+    return { items: response };
+  };
+  const verify = () =>
+    drains.session({ at, identity, api }, { runner, mailbox: { pending: false } });
+  const read = async (file) => JSON.parse(await readFile(at(file), 'utf8'));
+  await assert.rejects(verify(), /Incomplete thread receipts/);
+  response = items.toReversed();
+  await assert.rejects(verify(), /Incomplete thread receipts/);
+  assert.deepEqual(await read('wake.json'), wake);
+  await assert.rejects(stat(at('last-wake.json')), { code: 'ENOENT' });
+  response = items;
+  await verify();
+  assert.deepEqual((await read('wake.json')).ids, ['msg_first', 'msg_third']);
+  assert.equal((await read('last-wake.json')).acknowledged, 1);
+});
+
 // The bound only catches a hang; each step waits on its own event or result.
 test(
   'session listener submits authenticated Claude frames, suppresses repeats, and verifies processing only through Agent ACK',

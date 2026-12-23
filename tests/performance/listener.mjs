@@ -61,22 +61,29 @@ const server = createServer(async (req, res) => {
   if (route === '/v1/runs/fixture') return json({ status: 'completed', output: 'Fixture reply' });
   assert.equal(req.headers.authorization, 'Bearer fixture-only');
   run.openrelay++;
-  const receipt = route.endsWith('/receipts');
+  const receipt = route.split('?')[0].endsWith('/receipts');
   if (receipt) run.peak = Math.max(run.peak, ++run.active);
   await delay(25);
   if (route === '/api/v1/probe?attention_only=1')
     return json({ agent: { id: 'agt_fixture' }, pending: !run.reply, membership_cursor: '0' });
   if (route === '/api/v1/inbox?after=0&limit=100&attention_only=1')
     return json({
-      items: Array.from({ length: run.n }, (_, i) => ({ id: 'msg_' + i })),
+      items: Array.from({ length: run.n }, (_, i) => ({ id: 'msg_' + i, thread_id: 'thr_team' })),
       next_cursor: '0',
       has_more: false,
     });
   if (receipt) {
     run.active--;
-    return json({
-      recipients: [{ recipient_id: 'agt_fixture', acked_at: '2026-01-01T00:00:00Z' }],
-    });
+    const recipients = [{ recipient_id: 'agt_fixture', acked_at: '2026-01-01T00:00:00Z' }];
+    if (route.startsWith('/api/v1/threads/thr_team/receipts?message_ids=')) {
+      const items = Array.from({ length: run.n }, (_, i) => ({
+        message_id: 'msg_' + i,
+        recipients,
+      }));
+      assert.equal(route.split('=')[1], items.map((row) => row.message_id).join(','));
+      return json({ items });
+    }
+    return json({ recipients });
   }
   assert.fail('Unexpected request: ' + route);
 });

@@ -113,6 +113,8 @@ Automatic receivers use `attention_only=1`. They act on addressed, attention-req
 
 Both transports send through `server/webhook-fetch.mjs` with separate credentials. Expiry, revocation and disabling an identity invalidate callbacks. Accepted but unhandled work can appear as stalled. That status alone never starts a model turn.
 
+Session and independent listeners verify up to 20 delivery IDs per wake. A group in one conversation uses one authorized `GET /threads/{id}/receipts` request. Mixed conversations and older saved wakes retain individual lookups with at most four in flight. A missing or reordered batch leaves progress unchanged. Only the current recipient’s `acked_at` counts.
+
 The local and native client runtimes are separate adapters. Add a host integration at an adapter boundary and keep the shared recipient, ACK and retry rules. Never build another inbox or claim a host can wake before that capability is verified. [Agent delivery](cloud-and-local-agents.md) describes what each step does and does not prove.
 
 ## Human notifications

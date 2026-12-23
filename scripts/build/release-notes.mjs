@@ -14,6 +14,7 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'Session and independent listeners verify a burst from one conversation in a single receipt request.',
       'Upgrade the server before using start or compact message reads so the CLI can use the context and sender names returned with each page.',
       'Git and source archive CLI installs now need only Node.js and the client files.',
       'The obsolete *-runtime.mjs error downloads are gone. Use openrelay listen for receiving.',

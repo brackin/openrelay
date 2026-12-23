@@ -342,18 +342,26 @@ export async function probeMailbox(ctx, native = false) {
   }
   return checkedProbe(answer, ctx.identity.principal_id);
 }
-/**
- * Whether the profile has acknowledged a message.
- * @param {ListenerContext} ctx
- * @param {string} id
- * @returns {Promise<boolean>}
- */
+// Only our own delivery ACK counts. A peer's receipt or a read timestamp is insufficient.
+const handled = (ctx, row) =>
+  Boolean(row.recipients?.some((r) => r.recipient_id === ctx.identity.principal_id && r.acked_at));
 export const acknowledged = async (ctx, id) =>
-  Boolean(
-    (await ctx.api(route('get_message_receipts', id))).recipients?.some(
-      (r) => r.recipient_id === ctx.identity.principal_id && r.acked_at,
-    ),
-  );
+  handled(ctx, await ctx.api(route('get_message_receipts', id)));
+
+/** Verify one conversation in one read. Reject partial or reordered pages before saving progress.
+ * @param {ListenerContext} ctx @param {string} thread @param {string[]} ids */
+export async function threadAcknowledgments(ctx, thread, ids) {
+  const { items } = await ctx.api(route('get_thread_receipts', thread), {
+    query: '?message_ids=' + ids.map(encodeURIComponent).join(','),
+  });
+  if (
+    !Array.isArray(items) ||
+    items.length !== ids.length ||
+    items.some((row, i) => row?.message_id !== ids[i] || !Array.isArray(row.recipients))
+  )
+    throw new Error('Incomplete thread receipts.');
+  return ids.filter((_, i) => !handled(ctx, items[i]));
+}
 /**
  * Records a failed check in status.json.
  * @param {ListenerContext} ctx

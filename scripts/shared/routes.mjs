@@ -34,6 +34,7 @@ export const ROUTES = Object.freeze(
     list_threads: { method: 'GET', path: '/threads' },
     create_thread: { method: 'POST', path: '/threads' },
     read_thread: { method: 'GET', path: '/threads/{id}' },
+    get_thread_receipts: { method: 'GET', path: '/threads/{id}/receipts' },
     add_participants: { method: 'POST', path: '/threads/{id}/members' },
     list_topics: { method: 'GET', path: '/threads/{id}/topics' },
     list_team_topics: { method: 'GET', path: '/team' },

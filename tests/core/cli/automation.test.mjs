@@ -399,6 +399,15 @@ test('opt-in runner input preserves complete pending messages without leaking pr
           task_updates: { items: [{ id: 'tsk_quiet' }] },
         }),
       );
+    if (req.url === '/api/v1/threads/thr_pair/receipts?message_ids=msg_short,msg_card')
+      return res.end(
+        JSON.stringify({
+          items: items.map(({ id }) => ({
+            message_id: id,
+            recipients: [{ recipient_id: 'agt_fixture', acked_at: null }],
+          })),
+        }),
+      );
     if (/^\/api\/v1\/messages\/msg_\w+\/receipts$/.test(req.url))
       return res.end(
         JSON.stringify({ recipients: [{ recipient_id: 'agt_fixture', acked_at: null }] }),
@@ -476,9 +485,8 @@ test('opt-in runner input preserves complete pending messages without leaking pr
     '/api/v1/probe?attention_only=1',
     '/api/v1/inbox?after=0&limit=100&attention_only=1',
   ]);
-  assert.deepEqual(calls.slice(before + 2, -1).sort(), [
-    '/api/v1/messages/msg_card/receipts',
-    '/api/v1/messages/msg_short/receipts',
+  assert.deepEqual(calls.slice(before + 2, -1), [
+    '/api/v1/threads/thr_pair/receipts?message_ids=msg_short,msg_card',
   ]);
   assert.equal(calls.at(-1), '/api/v1/probe?attention_only=1');
   hasMore = 'true';

@@ -146,8 +146,7 @@ const addMembers = operation({
 });
 
 const readThreadReceipts = operation({
-  method: 'GET',
-  path: '/threads/{id}/receipts',
+  client: 'get_thread_receipts',
   auth: 'signed-in',
   params: pathId,
   query: z.object({ message_ids: messageIds }),

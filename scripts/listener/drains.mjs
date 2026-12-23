@@ -17,6 +17,7 @@ import {
   pendingPage,
   probeMailbox,
   acknowledged,
+  threadAcknowledgments,
 } from './context.mjs';
 
 /** @typedef {import('./context.mjs').ListenerContext} ListenerContext */
@@ -61,8 +62,13 @@ const RECEIPT_BATCH_SIZE = 4;
  * another batch, preserving the original order of failures and unacknowledged IDs.
  * @param {ListenerContext} ctx
  * @param {string[]} ids
+ * @param {string} [thread] Set only when the entire tracked burst belongs to one conversation.
  */
-async function receipts(ctx, ids) {
+async function receipts(ctx, ids, thread) {
+  if (thread && ids.length > 1) {
+    const unacknowledged = await threadAcknowledgments(ctx, thread, ids);
+    return { count: ids.length - unacknowledged.length, unacknowledged };
+  }
   const unacknowledged = [];
   for (let i = 0; i < ids.length; i += RECEIPT_BATCH_SIZE) {
     const batch = ids.slice(i, i + RECEIPT_BATCH_SIZE);
@@ -83,7 +89,7 @@ async function receipts(ctx, ids) {
 async function verifyWake(ctx, previous, target) {
   if (!previous?.ids?.length || previous.target !== target) return;
   const { identity, at } = ctx;
-  const { count, unacknowledged } = await receipts(ctx, previous.ids);
+  const { count, unacknowledged } = await receipts(ctx, previous.ids, previous.thread_id);
   if (count) {
     await privateWrite(at('last-wake.json'), {
       principal_id: identity.principal_id,
@@ -129,6 +135,18 @@ function pendingIds(page) {
     throw new Error('Invalid pending message identity.');
   return ids;
 }
+// The receiver tracks at most twenty IDs. Mixed conversations and older wake files
+// keep using the per-message route, which does not require a thread ID.
+function receiptThread(page) {
+  const items = page.items.slice(0, 20);
+  const thread = items[0]?.thread_id;
+  return items.length > 1 &&
+    typeof thread === 'string' &&
+    /^thr_[A-Za-z0-9_]+$/.test(thread) &&
+    items.every((item) => item.thread_id === thread)
+    ? thread
+    : undefined;
+}
 /**
  * Identifies the pending work a wake is for: the messages and the membership change.
  * @param {string[]} ids
@@ -151,9 +169,9 @@ const recentlyWoken = (previous, { target, fingerprint }) =>
  * Wakes the bound session and records the wake in wake.json.
  * @param {ListenerContext} ctx
  * @param {Drain} drain
- * @param {{ target: string, fingerprint: string, ids: string[] }} wake
+ * @param {{ target: string, fingerprint: string, ids: string[], thread?: string }} wake
  */
-async function submitWake(ctx, { runner, mailbox, state }, { target, fingerprint, ids }) {
+async function submitWake(ctx, { runner, mailbox, state }, { target, fingerprint, ids, thread }) {
   const accepted = await wakeSession(
     runner,
     wakePrompt({
@@ -168,6 +186,7 @@ async function submitWake(ctx, { runner, mailbox, state }, { target, fingerprint
     target,
     fingerprint,
     ids: ids.slice(0, 20),
+    thread_id: thread,
     submitted_at: new Date().toISOString(),
     transport: accepted.transport,
   });
@@ -185,14 +204,15 @@ async function session(ctx, drain) {
     target = wakeTarget(ctx.identity, runner);
   await verifyWake(ctx, previous, target);
   if (!mailbox.pending) return;
-  const ids = pendingIds(await pendingPage(ctx));
+  const page = await pendingPage(ctx);
+  const ids = pendingIds(page);
   if (!ids.length) {
     state.pending_after = false;
     return;
   }
   const fingerprint = wakeFingerprint(ids, mailbox);
   if (recentlyWoken(previous, { target, fingerprint })) state.wake_suppressed = true;
-  else await submitWake(ctx, drain, { target, fingerprint, ids });
+  else await submitWake(ctx, drain, { target, fingerprint, ids, thread: receiptThread(page) });
   state.awaiting_processing = true;
 }
 /**
@@ -282,7 +302,7 @@ async function independent(ctx, { runner, mailbox, state }) {
     runner.result_protocol,
   );
   state.model_finished_at = new Date().toISOString();
-  state.acknowledged = (await receipts(ctx, processingIds)).count;
+  state.acknowledged = (await receipts(ctx, processingIds, receiptThread(inputs))).count;
   state.pending_after = (await probeMailbox(ctx)).pending;
 }
 /** @type {Record<'native' | 'session' | 'independent', (ctx: ListenerContext, drain: Drain) => Promise<void>>} */
