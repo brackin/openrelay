@@ -108,7 +108,6 @@ const editMessage = operation({
     return reply({ message: decorated, changed });
   },
   mcp: {
-    name: 'edit_message',
     readOnly: false,
     idempotent: true,
     description:

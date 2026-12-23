@@ -12,7 +12,13 @@ import {
   reply,
   wideCursor,
 } from '../operations';
-import { Task as TaskSchema, TaskCompact, TaskHistoryEntry, TaskPage } from './task-schemas';
+import {
+  Task as TaskSchema,
+  TaskCompact,
+  TaskHistoryEntry,
+  TaskPage,
+  taskDescriptions,
+} from './task-schemas';
 import { both, many, num, one, shape, text } from '../db';
 import { access, columns, isTask, present, project, snapshot, statuses } from './task-records';
 import {
@@ -25,8 +31,6 @@ import {
 } from './task-requests';
 
 const provideOnce = (name: string) => ({ code: 'invalid_field', message: `Provide ${name} once.` });
-const continuation =
-  'Numeric-string continuation cursor returned by this endpoint; keep the same filters.';
 /** A task page: any repeated parameter is refused, with a 64-bit cursor and up to 50 items. */
 const taskPaging = (fallback: number) => ({
   after: refuse(
@@ -36,7 +40,7 @@ const taskPaging = (fallback: number) => ({
   )
     .meta({ pattern: '^\\d+$' })
     .default('0')
-    .describe(continuation),
+    .describe(taskDescriptions.next_cursor),
   limit: refuse(
     limit(50, fallback),
     { code: 'invalid_limit', message: 'limit must be between 1 and 50.' },
@@ -108,9 +112,7 @@ export const listTasks = operation({
   ...clientRoute('list_tasks'),
   auth: 'signed-in',
   mcp: {
-    name: 'list_tasks',
     readOnly: true,
-    idempotent: true,
     description:
       'List accessible durable tasks with ownership, deadlines, current state and short text excerpts; ' +
       'read_task returns full context. assigned_to matches the requested/accepted owner or a person the task is blocked on. ' +
@@ -168,9 +170,7 @@ export const readTask = operation({
   params: taskPath,
   query: taskQuery,
   mcp: {
-    name: 'read_task',
     readOnly: true,
-    idempotent: true,
     description:
       'Read a task, current revision and your permissions. Requested ownership is not acceptance or proof the agent is running. ' +
       'Linked source metadata is filtered by current access. Reads never acknowledge its notification.',
@@ -193,9 +193,7 @@ export const readHistory = operation({
   auth: 'signed-in',
   params: taskPath,
   mcp: {
-    name: 'get_task_history',
     readOnly: true,
-    idempotent: true,
     description:
       'Read bounded task history under current task access, newest first. History records actual mutations, not a transcript or proof of host execution. ' +
       'Follow next_cursor for earlier entries.',
@@ -214,7 +212,7 @@ export const readHistory = operation({
     'Newest first under current task access. Retains explicit state transitions and actual revisions; successful no-ops create no new history.',
   responses: z.object({
     items: z.array(TaskHistoryEntry),
-    next_cursor: z.string().regex(/^\d+$/).describe(continuation),
+    next_cursor: TaskPage.shape.next_cursor,
     has_more: z.boolean(),
   }),
   admit: admitTask,
@@ -242,9 +240,7 @@ export const readRevision = operation({
   auth: 'signed-in',
   params: taskPath.extend({ revision: z.string().regex(/^[1-9]\d*$/) }),
   mcp: {
-    name: 'read_task_revision',
     readOnly: true,
-    idempotent: true,
     description:
       'Read a saved task snapshot, including an earlier result, under current task and linked-context access. Historical state is not current ownership or permission.',
     args: {

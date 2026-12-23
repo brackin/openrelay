@@ -93,44 +93,40 @@ const unsupported = {
   state: 'unsupported',
   automatic_wake: false,
 };
-const path = '/agents/{id}/native-wake';
+const connection = {
+  path: '/agents/{id}/native-wake',
+  auth: 'owner',
+  params: agentPath,
+  responses: NativeWakeStatus,
+} as const;
 
 const readConnection = operation({
   method: 'GET',
-  path,
-  auth: 'owner',
-  params: agentPath,
+  ...connection,
   summary: 'Read a native server wake connection status',
   description:
     'Owner only. No URL or key is returned. unsupported on hosts without NATIVE_WAKE. pending_wake_count excludes historical quiet deliveries. Acceptance is separate from processing/ACK.',
-  responses: NativeWakeStatus,
   admit: ({ env }, { id }) => wakeAgent(env, id),
   run: async ({ env }, _input, agent) =>
     reply(env.NATIVE_WAKE ? await env.NATIVE_WAKE.status(agent.id) : unsupported),
 });
 const saveConnection = operation({
   method: 'PUT',
-  path,
-  auth: 'owner',
-  params: agentPath,
+  ...connection,
   body: webhook,
   read: readWebhook,
   summary: 'Configure or replace a native Routine wake connection',
   description:
     'Enabled agents only. provider grokbot takes a Grok Bot Routine at canonical HTTPS https://api2.cursor.sh/automations/webhook/<id> and its sender key; provider claude takes a Claude routine API trigger at https://api.anthropic.com/v1/claude_code/routines/trig_<id>/fire and its token. No query, fragment, user info or port. Credentials are private and write-only. A Claude fire starts a new routine session, so Claude wakes wait at least three minutes apart (20 an hour) and carry fixed text, never message content. Saving can queue outstanding attention-requesting deliveries. Software dispatch coalesces requests, applies retry/rate limits and never ACKs mail. Browser writes require same-origin; this API never configures a Muse adapter.',
-  responses: NativeWakeStatus,
   admit: enabledAgent,
   run: async (_c, { body }, { agent, service }) => reply(await service.configure(agent.id, body)),
 });
 const disconnect = operation({
   method: 'DELETE',
-  path,
-  auth: 'owner',
-  params: agentPath,
+  ...connection,
   summary: 'Disconnect a native wake connection',
   description:
     'Removes private destination credentials and cancels future attempts. An already sent request cannot be recalled. Identity, keys, messages and ACKs remain unchanged.',
-  responses: NativeWakeStatus,
   admit({ env, url }, { id }) {
     const agent = wakeAgent(env, id),
       service = wakeService(env);
@@ -141,14 +137,12 @@ const disconnect = operation({
 });
 const retry = operation({
   method: 'POST',
-  path: path + '/retry',
-  auth: 'owner',
-  params: agentPath,
+  ...connection,
+  path: connection.path + '/retry',
   body: noParameters,
   summary: 'Request another inbox check through the saved Routine',
   description:
     'Explicit owner action that can start an agent run. Requires an enabled agent and configured connection. No empty inbox wake, no ACK, no quota reset, and no reset of an already queued or uncertain delivery. Browser writes require same-origin.',
-  responses: NativeWakeStatus,
   admit: enabledAgent,
   run: async (_c, _input, { agent, service }) => reply(await retryWake(service, agent.id)),
 });

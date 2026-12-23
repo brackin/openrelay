@@ -152,7 +152,6 @@ const createTask = operation({
     });
   },
   mcp: {
-    name: 'create_task',
     readOnly: false,
     idempotent: true,
     description:
@@ -166,8 +165,8 @@ const createTask = operation({
     args: {
       ...toolTaskFields,
       ...toolTaskCompact,
-      thread_id: identifier.nullable().optional(),
-      source_message_id: identifier.nullable().optional(),
+      thread_id: identifier.nullish(),
+      source_message_id: identifier.nullish(),
       post_to_chat: z.strictObject({ reply_to: identifier.optional() }).optional(),
       idempotency_key: toolTaskWrite.idempotency_key,
     },
@@ -249,7 +248,7 @@ const updateTaskTool = mcpTool({
     ...toolTaskFields,
     title: toolTaskFields.title.optional(),
     reason: z.string().min(1).max(4000).optional(),
-    blocked_on: identifier.nullable().optional(),
+    blocked_on: identifier.nullish(),
     result: z.string().min(1).max(12000).optional(),
     archived: z.boolean().optional(),
   },

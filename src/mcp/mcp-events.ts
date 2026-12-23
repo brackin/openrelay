@@ -99,45 +99,42 @@ function eventService({ env, url }: SignedIn, { id }: { id: string }) {
   if (!secureOrLocal(url)) fail(400, 'https_required', 'Use HTTPS to change wake-up connections.');
   return { agent, service: env.MCP_EVENTS };
 }
-const path = '/agents/{id}/event-wake';
+const connection = {
+  path: '/agents/{id}/event-wake',
+  auth: 'owner',
+  params: agentPath,
+  responses: EventWakeStatus,
+} as const;
 
 const readEvents = operation({
   method: 'GET',
-  path,
-  auth: 'owner',
-  params: agentPath,
+  ...connection,
   summary: 'Read redacted MCP Events wake-up status',
   description:
     'Subscriptions are created by the authenticated MCP host through events/subscribe. Never returns callback URLs or signing secrets. Configured/active is distinct from accepted and handled. Pending count includes only attention-requesting deliveries.',
-  responses: EventWakeStatus,
   admit: ({ env }, { id }) => wakeAgent(env, id),
   run: async ({ env }, _input, agent) =>
     reply(env.MCP_EVENTS ? await env.MCP_EVENTS.status(agent.id) : unsupported),
 });
 const disconnectEvents = operation({
   method: 'DELETE',
-  path,
-  auth: 'owner',
-  params: agentPath,
+  ...connection,
   body: selection,
   summary: 'Disconnect selected MCP Events callbacks',
   description:
     'Stops selected callbacks and deletes their credentials without changing the inbox, agent identity, or Grok Routine. Browser writes require same-origin. An already sent callback cannot be recalled.',
-  responses: EventWakeStatus,
   admit: eventService,
   run: async (_c, { body }, { agent, service }) =>
     reply(await service.disconnect(agent.id, body?.subscription_id)),
 });
 const retryEvents = operation({
   method: 'POST',
-  path: path + '/retry',
-  auth: 'owner',
-  params: agentPath,
+  ...connection,
+  path: connection.path + '/retry',
   body: selection,
   summary: 'Request another inbox check through MCP Events',
   description:
     'Explicit owner action that can start an agent run. No ACK or quota reset; pending transport retries retain their stable event IDs. No callback is sent for an empty attention inbox. Expired or revoked subscriptions must reconnect.',
-  responses: EventWakeStatus,
   admit: eventService,
   async run(_c, { body }, { agent, service }) {
     if (!agent.active) fail(400, 'invalid_agent', 'Choose an enabled agent.');

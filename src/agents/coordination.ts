@@ -351,7 +351,6 @@ const acknowledgePolicy = operation({
   mcp: {
     name: 'acknowledge_skill',
     readOnly: true,
-    idempotent: true,
     description:
       'Kept for installed skills: policy adoption receipts are no longer recorded, so recorded is always false and is not an error. Returns the current policy version, and up_to_date:true when the reported version is that version; changes nothing.',
     args: { version: positiveVersion },

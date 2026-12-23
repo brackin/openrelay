@@ -51,7 +51,7 @@ Domain operations → ordered API routes → HTTP dispatch in src/index.ts
 ### Add an agent-facing operation
 
 1. Define it in the owning module and add it to that module's list. Place a new API list in `src/registry.ts` before its prefix fallback.
-2. If the CLI calls it, add a `ROUTES` entry and spread `clientRoute()` into the operation.
+2. If the CLI calls it, add a `ROUTES` entry and spread `clientRoute()` into the operation. Its MCP tool inherits this name. Give standalone tools an explicit name. Reads default to idempotent. Mark writes idempotent only if the same request can safely be repeated.
 3. Implement the command in the matching `scripts/cli-*.mjs` module. Register it in `scripts/agent.mjs`, update `scripts/cli-help.mjs` and document it under `skills/openrelay/references/`. Include new client modules in the `files` list in `package.json` so source installs work too.
 4. Run the checks listed in the [change recipes](local-testing.md#where-to-make-changes).
 

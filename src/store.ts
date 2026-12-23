@@ -36,7 +36,6 @@ const messageColumns = {
 /** Export pages select messages without their topic root. */
 export const isHistoryRow = shape(messageColumns);
 export const isMessageRow = shape({ ...messageColumns, topic_root_id: maybe(text) });
-export type MessageRow = Decoded<typeof isMessageRow>;
 // Whole-row reads also carry the private retry hash and the retired migration 0029 column; decoding drops both.
 // edited_at (migration 0043) is sent only once the sender edited the message, so unedited ones read as before.
 type StoredMessage = Decoded<typeof isHistoryRow> & {
@@ -46,28 +45,6 @@ type StoredMessage = Decoded<typeof isHistoryRow> & {
   edited_at?: unknown;
   audience?: unknown;
 };
-export type DecodedMessage<T extends StoredMessage> = Omit<
-  T,
-  | 'content'
-  | 'reply_to'
-  | 'mentions'
-  | 'topic_root_id'
-  | 'request_hash'
-  | 'text_mentions'
-  | 'edited_at'
-  | 'audience'
-> &
-  Pick<
-    Message,
-    | 'content'
-    | 'reply_to'
-    | 'mentions'
-    | 'topic_root_id'
-    | 'edited_at'
-    | 'notify'
-    | 'inherited'
-    | 'requires_recipients'
-  >;
 // Bound serialized item content as well as item count. The API envelope and thread
 // metadata are additional; a single oversized legacy item still makes progress.
 const PAGE_ITEM_BYTES = 256 * 1024;
@@ -82,7 +59,7 @@ export function mentionTargets(stored: string | null | undefined): string[] {
   return isTargets(targets) ? targets : [];
 }
 // Keep metadata selected by each caller, but never expose the private retry hash.
-export function decodeMessage<T extends StoredMessage>(row: T): DecodedMessage<T> {
+export function decodeMessage<T extends StoredMessage>(row: T) {
   const {
     content,
     request_hash: _hash,
@@ -130,7 +107,7 @@ export function messagePage<T extends StoredMessage>(
   rows: T[],
   cursor: number | string,
   limit: number,
-): Page<DecodedMessage<T>> {
+) {
   return decodedMessagePage(rows.slice(0, limit).map(decodeMessage), cursor, rows.length > limit);
 }
 

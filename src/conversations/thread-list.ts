@@ -185,9 +185,7 @@ export const listThreads = operation({
     });
   },
   mcp: {
-    name: 'list_threads',
     readOnly: true,
-    idempotent: true,
     description:
       'List conversations you belong to, with compact membership and message counts. Use read_thread for message content.',
     args: toolPage,

@@ -1,16 +1,8 @@
 // Task writes: operation records, the people a write names, receipts and replays, and chat events.
-import type { Env, Principal, NewMessage } from '../types';
+import type { Env, Principal, Message, NewMessage } from '../types';
 import { fail, id, sameRequest } from '../security';
 import { findThread, memberOf, isMember } from '../conversations/conversation-access';
-import {
-  writeMessage,
-  decodeMessage,
-  directThreadId,
-  isMessageRow,
-  replyTopic,
-  type DecodedMessage,
-  type MessageRow,
-} from '../store';
+import { writeMessage, decodeMessage, directThreadId, isMessageRow, replyTopic } from '../store';
 import { signalMessage } from '../messages/message-delivery';
 import type { DirectHint } from '../delivery/receiver';
 import { reply, type SignedIn } from '../operations';
@@ -128,7 +120,7 @@ async function publication(c: SignedIn, operationId: string, replayed: boolean) 
     key + ':',
     key,
   );
-  let primary: DecodedMessage<MessageRow> | undefined;
+  let primary: Message | undefined;
   const direct: DirectHint[] = [];
   // A receipt is not a durable permission grant. An agent who left the source
   // can still be the task requester but may no longer read its old chat card.

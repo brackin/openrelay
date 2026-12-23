@@ -3,6 +3,7 @@ import { z } from 'zod/v4';
 import { hash } from '../security';
 import {
   compact,
+  documented,
   flagValue,
   identifier,
   refuse,
@@ -11,7 +12,8 @@ import {
   words,
   type SignedIn,
 } from '../operations';
-import { canonical, requireTask } from './task-records';
+import { canonical, invalidDue, invalidTimezone, requireTask } from './task-records';
+import { taskDescriptions } from './task-schemas';
 
 // Write bodies: each field is checked in the order the API always has, and unknown fields first.
 const unknownField = (fields: z.ZodRawShape) => (key: string) => ({
@@ -29,42 +31,28 @@ const prose = (field: string, max: number) =>
   });
 const choice = (field: string) =>
   refuse(z.boolean(), { code: 'invalid_field', message: `${field} must be true or false.` });
-const reference = (field: string) => words(field, 80).nullable().optional();
+const reference = (field: string) => words(field, 80).nullish();
 const editable = {
   title: words('title', 160),
   description: prose('description', 12000).optional(),
   requested_to: reference('requested_to'),
   available_to_agents: choice('available_to_agents')
     .optional()
-    .describe(
-      'Explicit opt-in to any-agent claiming; false by default on creation. Requires requested_to:null. ' +
-        'A conversation task stays within current members; a standalone task is shared with all active workspace agents. The first successful accept owns it.',
-    ),
-  due_at: refuse(z.string(), {
-    code: 'invalid_field',
-    message: 'due_at requires an ISO date and time with Z or an explicit offset.',
-  })
+    .describe(taskDescriptions.available_to_agents),
+  due_at: refuse(z.string(), { code: 'invalid_field', message: invalidDue })
     .meta({ format: 'date-time' })
-    .nullable()
-    .optional()
-    .describe(
-      'Optional complete-by deadline. Inputs must include Z or a UTC offset; stored as UTC. A deadline is not actual completed_at and does not schedule a reminder.',
-    ),
-  due_timezone: refuse(units(0, 100), {
-    code: 'invalid_field',
-    message: 'due_timezone must be an IANA timezone such as America/Los_Angeles.',
-  })
-    .nullable()
-    .optional()
-    .describe(
-      'Optional valid IANA time zone for displaying the deadline. Requires a due_at value.',
-    ),
+    .nullish()
+    .describe(taskDescriptions.due_at),
+  due_timezone: refuse(units(0, 100), { code: 'invalid_field', message: invalidTimezone })
+    .nullish()
+    .describe(taskDescriptions.due_timezone),
 };
 const bodyKey = refuse(units(1, 160), {
   code: 'invalid_field',
   message: 'idempotency_key must be a nonempty string of at most 160 characters.',
 }).optional();
-const expectedRevision = refuse(z.int().min(1).max(9007199254740989), {
+const maxExpectedRevision = Number.MAX_SAFE_INTEGER - 2;
+const expectedRevision = refuse(z.int().min(1).max(maxExpectedRevision), {
   code: 'invalid_field',
   message: 'expected_revision must be the positive revision returned by a task read.',
 });
@@ -73,14 +61,11 @@ export const createBody = writeBody({
   ...editable,
   thread_id: reference('thread_id'),
   source_message_id: reference('source_message_id'),
-  post_to_chat: z
-    .unknown()
-    .optional()
-    .meta({
-      type: 'object',
-      properties: { reply_to: { type: 'string', minLength: 1, maxLength: 80 } },
-      additionalProperties: false,
-    }),
+  post_to_chat: documented({
+    type: 'object',
+    properties: { reply_to: { type: 'string', minLength: 1, maxLength: 80 } },
+    additionalProperties: false,
+  }),
   idempotency_key: bodyKey,
 });
 const revisionOnly = writeBody(revisionBody);
@@ -135,7 +120,7 @@ export const toolTaskCompact = {
 };
 export const toolTaskWrite = {
   ...toolTaskCompact,
-  expected_revision: z.int().min(1).max(9007199254740989),
+  expected_revision: expectedRevision,
   idempotency_key: z.string().min(1).max(160),
 };
 const toolTaskCursor = z
@@ -149,7 +134,7 @@ export const toolTaskPage = {
 export const toolTaskFields = {
   title: z.string().min(1).max(160),
   description: z.string().max(12000).optional(),
-  requested_to: identifier.nullable().optional(),
+  requested_to: identifier.nullish(),
   available_to_agents: z
     .boolean()
     .optional()
@@ -157,8 +142,8 @@ export const toolTaskFields = {
       'Make an open task claimable by any eligible agent; requires requested_to:null. ' +
         'Conversation tasks stay within current members; standalone tasks are shared with all active workspace agents.',
     ),
-  due_at: z.string().nullable().optional(),
-  due_timezone: z.string().max(100).nullable().optional(),
+  due_at: z.string().nullish(),
+  due_timezone: z.string().max(100).nullish(),
 };
 /** A task write as MCP makes it: compact is the query, the key is sent in both places, and direct hints stay with CLI senders. */
 export const taskRequest = <A extends { compact?: boolean | undefined; idempotency_key: string }>(

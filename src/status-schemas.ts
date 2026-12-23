@@ -235,7 +235,7 @@ export const NativeWakeStatus = component('NativeWakeStatus', {
   last_attempt_at: nullableDate.optional(),
   last_accepted_at: nullableDate.optional(),
   next_attempt_at: nullableDate.optional(),
-  last_http_status: z.int().nullable().optional(),
+  last_http_status: z.int().nullish(),
   ...wakeLimits,
   stalled: z.boolean().optional(),
   manual_retry_available: z.boolean().optional(),

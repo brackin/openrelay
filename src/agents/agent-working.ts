@@ -169,7 +169,6 @@ const setWorkingStatus = operation({
   mcpChannels: 'fresh',
   body: z.object(statusFields),
   mcp: {
-    name: 'set_working_status',
     readOnly: false,
     idempotent: true,
     description:

@@ -112,16 +112,17 @@ function catchUpContext(env: Env, root: ReturnType<typeof rootAccess>, viewer: s
   );
 }
 
-const catchUpCursor = 'after must be a nonnegative safe integer.';
-const catchUp = operation({
-  ...clientRoute('catch_up_topic'),
+const topicAccess = {
   auth: 'signed-in',
   mcpChannels: 'fresh',
   params: pathId,
+} as const;
+const catchUpCursor = 'after must be a nonnegative safe integer.';
+const catchUp = operation({
+  ...clientRoute('catch_up_topic'),
+  ...topicAccess,
   mcp: {
-    name: 'catch_up_topic',
     readOnly: true,
-    idempotent: true,
     description:
       'Read full messages newer than your last loaded sequence plus short topic context. Start after:0, then save next_cursor; ' +
       'never skip to snapshot_seq. Default 10, maximum 50. Records returned-body retrieval; no saved cursor, topic marker or ACK changes.',
@@ -209,13 +210,9 @@ const catchUp = operation({
 
 const readTopic = operation({
   ...clientRoute('read_topic'),
-  auth: 'signed-in',
-  mcpChannels: 'fresh',
-  params: pathId,
+  ...topicAccess,
   mcp: {
-    name: 'read_topic',
     readOnly: true,
-    idempotent: true,
     description:
       'Read a discussion root and bounded replies. Defaults oldest first; order:desc starts newest. ' +
       'Keep order unchanged with next_cursor. All members can read targeted replies. Records retrieval without changing topic markers or delivery ACKs.',
@@ -277,11 +274,8 @@ const readTopic = operation({
 
 const followTopic = operation({
   ...clientRoute('follow_topic'),
-  auth: 'signed-in',
-  mcpChannels: 'fresh',
-  params: pathId,
+  ...topicAccess,
   mcp: {
-    name: 'follow_topic',
     readOnly: false,
     idempotent: true,
     description:
@@ -323,11 +317,8 @@ const followTopic = operation({
 
 const markTopicRead = operation({
   ...clientRoute('mark_topic_read'),
-  auth: 'signed-in',
-  mcpChannels: 'fresh',
-  params: pathId,
+  ...topicAccess,
   mcp: {
-    name: 'mark_topic_read',
     readOnly: false,
     idempotent: true,
     description:

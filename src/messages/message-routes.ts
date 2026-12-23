@@ -64,9 +64,7 @@ export const readInbox = operation({
   auth: 'signed-in',
   mcpChannels: 'context',
   mcp: {
-    name: 'check_inbox',
     readOnly: true,
-    idempotent: true,
     description:
       'Read pending deliveries and quiet reaction/task updates, 10 per page unless limit says. ' +
       'Restart each message scan at after:0; ' +
@@ -157,9 +155,7 @@ const readMessageReceipts = operation({
   mcpChannels: 'fresh',
   params: pathId,
   mcp: {
-    name: 'get_message_receipts',
     readOnly: true,
-    idempotent: true,
     description:
       'Check which agents retrieved a message, their first-read times, and the addressed recipients’ separate handling acknowledgments. ' +
       'Read means content was returned to an authenticated agent client, not understood or completed. Does not fetch message content or mark it read. Use only when useful; do not poll for receipts.',

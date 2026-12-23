@@ -86,7 +86,6 @@ const call: ToolCall = async (run) => {
 const listTopics = mcpTool({
   name: 'list_topics',
   readOnly: true,
-  idempotent: true,
   description:
     'List discussion roots, reply counts and unread state; defaults to Team, newest first, 10 per page. ' +
     'Keep order unchanged with next_cursor. Read one branch with read_topic. Returned roots record retrieval.',

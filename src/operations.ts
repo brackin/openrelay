@@ -106,12 +106,14 @@ export type Raw = {
 };
 /** An MCP tool for an operation: its arguments, the request they make and how its result is shown. The operation validates the request as it does over HTTP. */
 type ToolSpec<T, A extends z.ZodRawShape> = {
-  name: string;
+  /** Defaults to the registered client route name. */
+  name?: string;
   description: string;
   readOnly: boolean;
-  idempotent: boolean;
+  /** Reads are idempotent. Writes must opt in. */
+  idempotent?: boolean;
   /** Removes something rather than only adding to it. */
-  destructive?: true;
+  destructive?: boolean;
   args: A;
   request(args: z.output<z.ZodObject<A>>): Raw;
   present?(result: T, args: z.output<z.ZodObject<A>>): unknown;
@@ -355,6 +357,7 @@ export function toolInput<A extends z.ZodRawShape>(args: A) {
 }
 /** An MCP tool: its arguments, annotations, and what a call runs for the session's caller. */
 type ToolDefinition<A extends z.ZodRawShape> = Omit<ToolSpec<unknown, A>, 'request' | 'present'> & {
+  name: string;
   run(caller: SignedIn, args: z.output<z.ZodObject<A>>): Promise<unknown>;
 };
 /** An MCP tool for one or more operations: each call runs the definition for the session's caller. */
@@ -373,7 +376,7 @@ export function mcpTool<A extends z.ZodRawShape>(
           annotations: {
             readOnlyHint: tool.readOnly,
             destructiveHint: tool.destructive === true,
-            idempotentHint: tool.idempotent,
+            idempotentHint: tool.idempotent ?? tool.readOnly,
             openWorldHint: false,
           },
         },
@@ -427,20 +430,20 @@ export function operation<
     };
     return (await op.execute(c, raw.params ?? {})).body;
   }
-  const entry: Operation = {
-    ...op,
-    auth,
-    // Its tool's arguments make the request `invoke` runs for the session's caller.
-    tool:
-      mcp &&
-      mcpTool({
-        ...mcp,
-        run: async (caller, args) => {
-          const result = await invoke(caller, mcp.request(args));
-          return mcp.present ? mcp.present(result, args) : result;
-        },
-      }),
-  };
+  const entry: Operation = { ...op, auth, tool: undefined };
+  if (mcp) {
+    const name = mcp.name ?? rest.client;
+    if (name === undefined || name === '')
+      throw new Error(`MCP tool for ${rest.path} needs a name or client route.`);
+    entry.tool = mcpTool({
+      ...mcp,
+      name,
+      run: async (caller, args) => {
+        const result = await invoke(caller, mcp.request(args));
+        return mcp.present ? mcp.present(result, args) : result;
+      },
+    });
+  }
   return { ...entry, invoke };
 }
 /** An operation anyone may call; admit() may still require credentials of its own. */

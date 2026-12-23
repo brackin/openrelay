@@ -222,36 +222,29 @@ function taskWriteArguments(command, args, write) {
   return { id, title, options, revision };
 }
 /**
- * The Task input: --body-file or --body-stdin text as `body`, a JSON object from --file or
- * --stdin, or nothing.
+ * Text input fills the action's field directly. JSON input must agree with any selected options.
  * @param {Map<string, any>} options
+ * @param {string | undefined} title
+ * @param {string | undefined} bodyField
  * @returns {Promise<Record<string, any>>}
  */
-async function taskInput(options) {
-  if (options.has('--body-file') || options.has('--body-stdin'))
-    return {
-      body: await fileContent(
-        'task-text',
-        options.has('--body-stdin') ? '-' : options.get('--body-file'),
-      ),
-    };
+async function taskInput(options, title, bodyField) {
   const source = options.has('--stdin') ? '-' : options.get('--file');
-  if (source === undefined) return {};
-  const input = await fileContent('task', source);
+  const input = source === undefined ? {} : await fileContent('task', source);
   if (!jsonObject(input)) throw new Error('Task input must be a JSON object.');
+  if (title !== undefined) assign(input, 'title', title);
+  if (bodyField && (options.has('--body-file') || options.has('--body-stdin'))) {
+    const path = options.has('--body-stdin') ? '-' : options.get('--body-file');
+    input[bodyField] = await fileContent('task-text', path);
+  }
   return input;
 }
 /**
  * Applies a Task write's options to its input; each must agree with the JSON input.
  * @param {Record<string, any>} input
  * @param {Map<string, any>} options
- * @param {string | undefined} bodyField The field --body-file or --body-stdin text fills.
  */
-function applyTaskOptions(input, options, bodyField) {
-  if (options.has('--body-file') || options.has('--body-stdin')) {
-    assign(input, bodyField, input.body);
-    delete input.body;
-  }
+function applyTaskOptions(input, options) {
   for (const [flag, field] of Object.entries(taskOptionFields))
     if (options.has(flag)) {
       const value = options.get(flag);
@@ -292,8 +285,7 @@ function applyTaskPost(input, options) {
     throw new Error('post_to_chat must be an object.');
   if (!options.has('--reply-to')) return;
   if (!input.post_to_chat) throw new Error('--reply-to requires --post or JSON post_to_chat.');
-  taskId(options.get('--reply-to'));
-  assign(input.post_to_chat, 'reply_to', options.get('--reply-to'));
+  assign(input.post_to_chat, 'reply_to', taskId(options.get('--reply-to')));
 }
 /** @type {(value: unknown, maximum: number) => boolean} */
 const textOf = (value, maximum) => typeof value === 'string' && value.length <= maximum;
@@ -308,11 +300,11 @@ function checkTaskText(input, create) {
     !(textOf(input.title, 160) && Boolean(input.title.trim()))
   )
     throw new Error('A task title must contain 1–160 characters.');
-  for (const [field, maximum] of /** @type {const} */ ([
-    ['description', 12000],
-    ['result', 12000],
-    ['reason', 4000],
-  ])) {
+  for (const [field, maximum] of Object.entries({
+    description: 12000,
+    result: 12000,
+    reason: 4000,
+  })) {
     if (input[field] !== undefined && !textOf(input[field], maximum))
       throw new Error('Task ' + field + ' must be text of at most ' + maximum + ' characters.');
   }
@@ -402,9 +394,8 @@ async function taskWrite(command, args, request) {
   if (!Object.hasOwn(taskWrites, action)) throw new Error('Unknown task command: ' + command);
   const write = taskWrites[action];
   const { id, title, options, revision } = taskWriteArguments(command, args, write);
-  const input = await taskInput(options);
-  if (title !== undefined) assign(input, 'title', title);
-  applyTaskOptions(input, options, write.body);
+  const input = await taskInput(options, title, write.body);
+  applyTaskOptions(input, options);
   checkTaskText(input, action === 'create');
   checkTaskLinks(input);
   checkTaskDue(input);

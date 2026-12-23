@@ -159,7 +159,6 @@ const askOwner = operation({
   params: pathId,
   body: z.object({ question: questionText }),
   mcp: {
-    name: 'ask_owner',
     readOnly: false,
     idempotent: true,
     description:
@@ -201,7 +200,6 @@ const clearOwnerQuestion = operation({
   mcpChannels: 'fresh',
   params: pathId,
   mcp: {
-    name: 'clear_owner_question',
     readOnly: false,
     idempotent: true,
     destructive: true,

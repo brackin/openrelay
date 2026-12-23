@@ -54,18 +54,18 @@ export async function deliverDirect(items, { fetchImpl = fetch } = {}) {
  *   | { configured: true, mode: 'endpoint' | 'cloudflare-tunnel', available: boolean, state: 'ready' | 'stopped' | import('./cloudflare-tunnel.mjs').TunnelState, endpoint: string | null, last_error: string | null }} DirectStatus
  * @typedef {{ readonly configured: boolean, readonly available: boolean, readonly endpoint?: string | null, readonly state: DirectStatus['state'], readonly status?: DirectStatus, close: () => Promise<void> }} DirectIngress
  */
+const inactive = /** @type {const} */ ({
+  configured: false,
+  mode: null,
+  available: false,
+  endpoint: null,
+  last_error: null,
+});
 /** @param {string} root */
 export async function clearDirectState(root) {
   // Teardown rewrites terminal states instead of unlinking files, so listen status
   // stays authoritative across crashes and never touches the private profile.
-  await writeState(join(root, 'direct-state.json'), {
-    configured: false,
-    mode: null,
-    available: false,
-    state: 'cleared',
-    endpoint: null,
-    last_error: null,
-  });
+  await writeState(join(root, 'direct-state.json'), { ...inactive, state: 'cleared' });
   await writeState(join(root, 'direct-key.json'), { cleared: true });
 }
 
@@ -87,14 +87,7 @@ async function disableDirect(root) {
   // The explicit opt-out is authoritative: a stale tunnel status from a previous
   // incarnation must not outlive it.
   /** @type {DirectStatus} */
-  const disabled = {
-    configured: false,
-    mode: null,
-    available: false,
-    state: 'disabled',
-    endpoint: null,
-    last_error: null,
-  };
+  const disabled = { ...inactive, state: 'disabled' };
   await writeState(join(root, 'direct-state.json'), disabled);
   return {
     configured: false,

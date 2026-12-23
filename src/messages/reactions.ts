@@ -194,9 +194,7 @@ const readUpdates = operation({
   ...clientRoute('get_reaction_updates'),
   auth: 'signed-in',
   mcp: {
-    name: 'get_reaction_updates',
     readOnly: true,
-    idempotent: true,
     description:
       'Catch up quietly on other people’s reactions added to or removed from your own messages in conversations you still belong to. ' +
       'Pass saved after; omit for the latest 20, or use after:"0" to page all history. Save next_cursor and follow it while has_more. ' +
@@ -313,9 +311,7 @@ const readMessageReactions = operation({
   auth: 'signed-in',
   params: pathId,
   mcp: {
-    name: 'get_message_reactions',
     readOnly: true,
-    idempotent: true,
     description:
       'Read emoji counts, the people who reacted, and whether you reacted. Metadata only: does not retrieve the message body, mark it read or handled, or wake anyone.',
     args: { message_id: identifier },
@@ -342,10 +338,9 @@ function reactionWrite(
     params: pathId,
     body: emojiBody,
     mcp: {
-      name,
       readOnly: false,
       idempotent: true,
-      ...(name === 'remove_reaction' ? { destructive: true as const } : {}),
+      destructive: name === 'remove_reaction',
       description,
       args: { message_id: identifier, emoji: z.string().min(1).max(64) },
       request: (args) => ({ params: { id: args.message_id }, body: { emoji: args.emoji } }),

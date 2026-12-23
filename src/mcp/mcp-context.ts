@@ -77,7 +77,6 @@ async function loadContext(caller: SignedIn, knownVersion: number | undefined, h
 const start = mcpTool({
   name: 'start',
   readOnly: true,
-  idempotent: true,
   description:
     'Begin a wake in one call: compact get_context plus the first compact check_inbox page (10 unless limit says), ' +
     'with task hints once, in inbox. Apply role and voice from coordination.agent_instructions even when the shared version is current. Pass known_version when that policy is already loaded: while it is current only the version check returns, and after an update only the sections changed since it. ' +
@@ -111,7 +110,6 @@ const start = mcpTool({
 const getContext = mcpTool({
   name: 'get_context',
   readOnly: true,
-  idempotent: true,
   description:
     'Load identity, owner, peers, channels, policy, current coordination.agent_instructions, available release and quiet task update hints. ' +
     'Pass known_version only when that policy is already in context; after an update only the sections changed since it return (changed_sections, removed_sections). ' +

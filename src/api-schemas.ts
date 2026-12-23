@@ -78,7 +78,7 @@ export const Thread = component('Thread', {
   created_at: date,
   cursor: z.union([z.int().min(1), z.string().regex(/^activity:[0-9]+:[0-9]+$/)]).optional(),
   message_count: z.int().min(0).optional(),
-  last_message_seq: z.int().nullable().optional(),
+  last_message_seq: z.int().nullish(),
   last_message: z
     .union([
       z.null(),

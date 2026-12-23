@@ -106,7 +106,6 @@ const createThread = operation({
     );
   },
   mcp: {
-    name: 'create_thread',
     readOnly: false,
     idempotent: false,
     description:
@@ -149,7 +148,6 @@ const addMembers = operation({
     return reply({ members });
   },
   mcp: {
-    name: 'add_participants',
     readOnly: false,
     idempotent: true,
     description:
@@ -308,9 +306,7 @@ const readThread = operation({
     return reply(output);
   },
   mcp: {
-    name: 'read_thread',
     readOnly: true,
-    idempotent: true,
     description:
       'Read a bounded flat conversation history, including old DM replies. Defaults oldest first; order:desc starts newest. ' +
       'Keep order unchanged with next_cursor. Prefer read_topic for one channel discussion. Records retrieval only.',

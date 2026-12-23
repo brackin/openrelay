@@ -1,6 +1,6 @@
 // Resolve the authorized conversation and commit each validated send or replay once.
 import { z } from 'zod/v4';
-import type { Env, Message as Stored, NewMessage, Principal } from '../types';
+import type { Env, Message as Stored, MessagePlan, Principal } from '../types';
 import { decodeMessage, directThreadId, isMessageRow, putMessage, replyTopic } from '../store';
 import { fail, hash, id, sameRequest } from '../security';
 import {
@@ -26,19 +26,8 @@ import { both, exists, many, one, shape, text as column, tx } from '../db';
 import { refuseClosed } from '../conversations/closed-topics';
 import { Message } from '../api-schemas';
 
-type Plan = Pick<
-  NewMessage,
-  | 'thread_id'
-  | 'recipients'
-  | 'new_thread'
-  | 'topic_root_id'
-  | 'topic_followers'
-  | 'mentions'
-  | 'audience'
-  | 'reply_to'
->;
 /** A first message to `recipients` opens their direct conversation, or a new group. */
-function newConversation(env: Env, p: Principal, recipients: string[]): Plan {
+function newConversation(env: Env, p: Principal, recipients: string[]): MessagePlan {
   if (recipients.includes(p.id)) fail(400, 'invalid_recipient', 'Send to another principal.');
   if (recipients.length > 31) fail(400, 'member_limit', 'Send to at most 31 other participants.');
   const participants = activePrincipals(env, recipients);
@@ -90,7 +79,7 @@ function replyThread(env: Env, p: Principal, replyTo: string) {
   return source.thread_id;
 }
 /** Where a new message goes: its conversation (existing, or new for `to`), its topic and its recipients. */
-function planMessage(c: Pick<SignedIn, 'env' | 'p' | 'channels'>, send: Send): Plan {
+function planMessage(c: Pick<SignedIn, 'env' | 'p' | 'channels'>, send: Send): MessagePlan {
   const { env, p } = c;
   const { destination, replyTo, mentions } = send;
   if (typeof destination !== 'string') return newConversation(env, p, destination);
@@ -215,7 +204,6 @@ export const sendMessage = operation({
     );
   },
   mcp: {
-    name: 'send_message',
     readOnly: false,
     idempotent: true,
     description:

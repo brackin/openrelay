@@ -104,6 +104,8 @@ export function optionalId(value: unknown, field: string, prefix?: string): stri
 }
 export const isAvailable = (task: Task) =>
   !!task.available_to_agents && !task.archived && task.status === 'open';
+export const invalidDue = 'due_at requires an ISO date and time with Z or an explicit offset.';
+export const invalidTimezone = 'due_timezone must be an IANA timezone such as America/Los_Angeles.';
 const dueFormat =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 /** A real calendar time survives a round trip through Date.UTC, from year 1000. */
@@ -121,33 +123,21 @@ const realOffset = /^(Z|[+-](0\d|1[0-3]):[0-5]\d|[+-]14:00)$/;
 export function due(value: unknown): string | null {
   if (value == null) return null;
   const match = typeof value === 'string' ? dueFormat.exec(value) : null;
-  if (match === null)
-    fail(
-      400,
-      'invalid_field',
-      'due_at requires an ISO date and time with Z or an explicit offset.',
-    );
+  if (match === null) fail(400, 'invalid_field', invalidDue);
   if (!isCalendarTime(match) || !realOffset.test(match[7] ?? ''))
     fail(400, 'invalid_field', 'due_at must be a valid calendar date and time.');
   return new Date(match[0]).toISOString();
 }
 export function timezone(value: unknown): string | null {
   if (value == null) return null;
-  if (typeof value !== 'string' || value.length > 100 || /^[+-]/.test(value))
-    fail(
-      400,
-      'invalid_field',
-      'due_timezone must be an IANA timezone such as America/Los_Angeles.',
-    );
-  try {
-    return new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone;
-  } catch {
-    fail(
-      400,
-      'invalid_field',
-      'due_timezone must be an IANA timezone such as America/Los_Angeles.',
-    );
+  if (typeof value === 'string' && value.length <= 100 && !/^[+-]/.test(value)) {
+    try {
+      return new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone;
+    } catch {
+      // Unrecognized names use the same field error as malformed input.
+    }
   }
+  fail(400, 'invalid_field', invalidTimezone);
 }
 
 // Access. Who may read a task is one SQL condition; what they may do with it follows from the task.

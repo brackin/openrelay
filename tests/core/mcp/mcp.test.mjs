@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
 import { readFile } from 'node:fs/promises';
 import { importSource } from '../../../scripts/build/source-bundle.mjs';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
@@ -119,23 +120,20 @@ test('MCP rejects unauthorized, expired, revoked, owner, cookie and hostile-orig
     missing.headers.get('WWW-Authenticate'),
     'Bearer resource_metadata="' + origin + '/.well-known/oauth-protected-resource/mcp"',
   );
-  assert.equal(
-    (await f.raw({ key: null, headers: { Cookie: 'ag_session=' + f.a.key } })).status,
-    401,
-  );
-  assert.equal((await f.raw({ key: f.owner.key })).status, 403);
-  assert.equal((await f.raw({ key: 'invalid' })).status, 401);
+  await expectStatus(401, f.raw({ key: null, headers: { Cookie: 'ag_session=' + f.a.key } }));
+  await expectStatus(403, f.raw({ key: f.owner.key }));
+  await expectStatus(401, f.raw({ key: 'invalid' }));
   const session = await f.identity('session', 'agent', 'session');
-  assert.equal((await f.raw({ key: session.key })).status, 403);
+  await expectStatus(403, f.raw({ key: session.key }));
   const expired = await f.identity('expired', 'agent', 'access', '2000-01-01T00:00:00Z');
-  assert.equal((await f.raw({ key: expired.key })).status, 401);
+  await expectStatus(401, f.raw({ key: expired.key }));
   f.db
     .prepare("UPDATE tokens SET revoked_at='2026-01-01T00:00:00Z' WHERE principal_id=?")
     .run(f.b.id);
-  assert.equal((await f.raw({ key: f.b.key })).status, 401);
+  await expectStatus(401, f.raw({ key: f.b.key }));
   assert.equal((await f.raw({ headers: { Origin: 'https://hostile.example' } })).status, 403);
-  assert.equal((await f.raw({ headers: { Origin: 'null' } })).status, 403);
-  assert.equal((await f.raw({ headers: { Origin: origin } })).status, 200);
+  await expectStatus(403, f.raw({ headers: { Origin: 'null' } }));
+  await expectStatus(200, f.raw({ headers: { Origin: origin } }));
   const context = await f.raw({
     headers: { Cookie: 'ag_session=never-forward-this-cookie' },
     body: {
@@ -147,11 +145,11 @@ test('MCP rejects unauthorized, expired, revoked, owner, cookie and hostile-orig
   });
   assert.equal(context.status, 200);
   assert.equal((await context.json()).result.structuredContent.me.id, f.a.id);
-  assert.equal((await f.raw({ query: '?access_token=not-accepted' })).status, 400);
-  assert.equal((await f.raw({ method: 'GET' })).status, 405);
-  assert.equal((await f.raw({ method: 'DELETE' })).status, 405);
-  assert.equal((await f.raw({ body: ' '.repeat(65537) })).status, 413);
-  assert.equal((await f.raw({ headers: { 'Content-Type': 'text/plain' } })).status, 415);
+  await expectStatus(400, f.raw({ query: '?access_token=not-accepted' }));
+  await expectStatus(405, f.raw({ method: 'GET' }));
+  await expectStatus(405, f.raw({ method: 'DELETE' }));
+  await expectStatus(413, f.raw({ body: ' '.repeat(65537) }));
+  await expectStatus(415, f.raw({ headers: { 'Content-Type': 'text/plain' } }));
   const mounted = await worker.fetch(
     new Request(origin + '/mcp', {
       method: 'POST',
@@ -187,23 +185,28 @@ test('tools/list gives every caller and request the same catalog', async (t) => 
     return response.text();
   };
   const first = await list(f.a);
-  assert.ok(JSON.parse(first).result.tools.length > 0);
+  const tools = new Map(
+    JSON.parse(first).result.tools.map(({ name, annotations }) => [name, annotations]),
+  );
+  assert.equal(tools.get('create_thread').idempotentHint, false);
+  assert.equal(tools.get('read_thread').idempotentHint, true);
+  assert.equal(tools.get('add_reaction').destructiveHint, false);
+  assert.equal(tools.get('remove_reaction').destructiveHint, true);
+  assert.equal(tools.get('acknowledge_skill').readOnlyHint, true);
   assert.equal(await list(f.a), first);
   assert.equal(await list(f.b), first);
   // A tool call between lists changes nothing in the catalog.
-  assert.equal(
-    (
-      await f.raw({
-        body: {
-          jsonrpc: '2.0',
-          id: 8,
-          method: 'tools/call',
-          params: { name: 'get_context', arguments: {} },
-        },
-        headers: { 'MCP-Protocol-Version': '2025-11-25' },
-      })
-    ).status,
+  await expectStatus(
     200,
+    f.raw({
+      body: {
+        jsonrpc: '2.0',
+        id: 8,
+        method: 'tools/call',
+        params: { name: 'get_context', arguments: {} },
+      },
+      headers: { 'MCP-Protocol-Version': '2025-11-25' },
+    }),
   );
   assert.equal(await list(f.c), first);
 });

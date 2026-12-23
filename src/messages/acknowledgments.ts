@@ -60,7 +60,6 @@ const acknowledgeMessages = operation({
     return reply({ acked, not_delivered: notDelivered });
   },
   mcp: {
-    name: 'acknowledge_message',
     readOnly: false,
     idempotent: true,
     description:

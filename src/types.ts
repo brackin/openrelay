@@ -55,13 +55,9 @@ export interface Message {
 }
 export type NewThread = { title: string; members: string[]; kind: 'group' | 'direct' };
 export type MessageOrder = 'asc' | 'desc';
-/** A message to write; an optional field may be left out or undefined. */
-export type NewMessage = MessageBody & {
-  id: string;
+/** The conversation and audience resolved before writing a message. */
+export interface MessagePlan {
   thread_id: string;
-  sender_id: string;
-  idempotency_key: string;
-  request_hash: string;
   reply_to?: string | undefined;
   mentions?: string[] | undefined;
   audience: 'all' | 'selected' | 'inherited' | 'review';
@@ -69,7 +65,15 @@ export type NewMessage = MessageBody & {
   topic_followers?: string[] | undefined;
   recipients: string[];
   new_thread?: NewThread | undefined;
-};
+}
+/** A message ready to write, with its delivery plan and retry identity. */
+export type NewMessage = MessageBody &
+  MessagePlan & {
+    id: string;
+    sender_id: string;
+    idempotency_key: string;
+    request_hash: string;
+  };
 export interface Page<T> {
   items: T[];
   next_cursor: string;

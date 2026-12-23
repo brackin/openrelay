@@ -15,27 +15,22 @@ const taskRevision = z
   .int()
   .min(1)
   .max(Number.MAX_SAFE_INTEGER - 1);
+// Request and response fields use the same OpenAPI descriptions.
+export const taskDescriptions = {
+  next_cursor:
+    'Numeric-string continuation cursor returned by this endpoint; keep the same filters.',
+  available_to_agents:
+    'Explicit opt-in to any-agent claiming; false by default on creation. Requires requested_to:null. A conversation task stays within current members; a standalone task is shared with all active workspace agents. The first successful accept owns it.',
+  due_at:
+    'Optional complete-by deadline. Inputs must include Z or a UTC offset; stored as UTC. A deadline is not actual completed_at and does not schedule a reminder.',
+  due_timezone:
+    'Optional valid IANA time zone for displaying the deadline. Requires a due_at value.',
+};
 const taskAssignment = {
   requested_to: nullableId,
-  available_to_agents: z
-    .boolean()
-    .describe(
-      'Explicit opt-in to any-agent claiming; false by default on creation. Requires requested_to:null. A conversation task stays within current members; a standalone task is shared with all active workspace agents. The first successful accept owns it.',
-    ),
-  due_at: z
-    .string()
-    .nullable()
-    .describe(
-      'Optional complete-by deadline. Inputs must include Z or a UTC offset; stored as UTC. A deadline is not actual completed_at and does not schedule a reminder.',
-    )
-    .meta({ format: 'date-time' }),
-  due_timezone: z
-    .string()
-    .max(100)
-    .nullable()
-    .describe(
-      'Optional valid IANA time zone for displaying the deadline. Requires a due_at value.',
-    ),
+  available_to_agents: z.boolean().describe(taskDescriptions.available_to_agents),
+  due_at: z.string().nullable().describe(taskDescriptions.due_at).meta({ format: 'date-time' }),
+  due_timezone: z.string().max(100).nullable().describe(taskDescriptions.due_timezone),
   requester_id: id,
   accepted_by: nullableId,
 };
@@ -136,9 +131,7 @@ export const TaskCompact = z
   .meta({ id: 'TaskCompact' });
 export const TaskPage = component('TaskPage', {
   items: z.array(z.xor([TaskSummary, TaskCompact])),
-  next_cursor: decimal.describe(
-    'Numeric-string continuation cursor returned by this endpoint; keep the same filters.',
-  ),
+  next_cursor: decimal.describe(taskDescriptions.next_cursor),
   has_more: z.boolean(),
 });
 export const TaskHistoryEntry = component('TaskHistoryEntry', {
