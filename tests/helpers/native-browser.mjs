@@ -1,6 +1,7 @@
 // Browser test fixture: starts a disposable native server and SQLite, opens Chromium and tracks
 // requests.
 // waitForAppIdle ignores the long-lived event stream.
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -89,6 +90,10 @@ export async function holdRequest(page, matcher) {
     { times: 1 },
   );
   return { release, requested };
+}
+
+export function browserTest(name, options, run) {
+  test(name, options, async (t) => run(await nativeBrowserFixture(t), t));
 }
 
 export async function nativeBrowserFixture(

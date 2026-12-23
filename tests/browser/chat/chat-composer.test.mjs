@@ -3,15 +3,14 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sendWithEnter, wakeRecipients } from '../../helpers/chat-browser.mjs';
-import { nativeBrowserFixture as fixture } from '../../helpers/native-browser.mjs';
+import { browserTest, nativeBrowserFixture as fixture } from '../../helpers/native-browser.mjs';
 import { proofDirectory } from '../../helpers/browser.mjs';
 
-test(
+browserTest(
   'Enter sends Team messages and replies to everyone; Shift+Enter inserts a newline and selected recipients narrow delivery',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, muse, grok, codex, owner } = f;
+  async (f) => {
+    const { page, muse, grok, codex, owner } = f;
     await f.start();
     const all = [muse.principal.id, grok.principal.id, codex.principal.id].sort();
     await page.locator('#main-message').fill('First line');
@@ -55,13 +54,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'composition, held Enter, and a second Enter while sending do not create accidental messages',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
-    await f.start();
+  async ({ page, start }) => {
+    await start();
     let requests = 0;
     page.on('request', (request) => {
       if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/messages')
@@ -95,12 +92,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'narrow desktop thread composers keep delivery, visibility and send actions readable',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, grok, team } = f;
+  async (f) => {
+    const { page, owner, muse, grok, team } = f;
     f.app.database
       .prepare('UPDATE principals SET name=? WHERE id=?')
       .run('Alexandra Example', owner.principal.id);
@@ -181,21 +177,19 @@ test(
   },
 );
 
-test(
+browserTest(
   'notification menus keep every recipient reachable in both composers on narrow and short screens',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, team } = f;
+  async ({ page, owner, muse, team, api, send, start }) => {
     for (let i = 0; i < 12; i++)
-      await f.api('/agents', owner.access_key, {
+      await api('/agents', owner.access_key, {
         name: 'Teammate ' + String(i + 1).padStart(2, '0'),
       });
-    await f.api('/team', owner.access_key);
-    const root = await f.send(muse.token.token, 'A discussion for the whole team.', {
+    await api('/team', owner.access_key);
+    const root = await send(muse.token.token, 'A discussion for the whole team.', {
       thread_id: team.id,
     });
-    await f.start();
+    await start();
     for (const viewport of [
       { width: 320, height: 480 },
       { width: 844, height: 390 },

@@ -27,7 +27,7 @@ To run a group after building, use `node --test "tests/core/chat/*.test.mjs"` or
 - API tests use `helpers/conversation-api.mjs`: in-memory SQLite, migrations, seeded owner and agent identities and the bundled `src/`.
 - Browser tests use `helpers/native-browser.mjs`: a disposable native server on a free port, temporary SQLite and fresh identities. Use `await f.signIn()` when sign-in itself is outside the test. Intercept only the requests needed to simulate delays, outages or older hosts.
 - Wait with `waitForAppIdle(page)` or a visible-state assertion, never network idle: the event stream keeps the network busy.
-- Use the built `public/` assets for ordinary browser tests. For a custom build, pass `assetsDirectory: await buildTestAssets(t, { prepare })` to `nativeBrowserFixture`. Only the temporary copy is edited.
+- For a standard browser fixture, `browserTest(name, options, run)` registers one Node test and passes `(fixture, t)` to `run`. For a custom build, pass `assetsDirectory: await buildTestAssets(t, { prepare })` to `nativeBrowserFixture`. Only the temporary copy is edited.
 - For an isolated browser component, `componentPage(t, html, options)` in `helpers/browser.mjs` loads its imports directly from `web/`. Use the native fixture for CSP, API and bundled app checks.
 - Chromium comes from `helpers/browser.mjs`; `OPENRELAY_BROWSER_CHANNEL` overrides it. Proof output goes under `test-results/browser/`.
 - Never edit `fixtures/cli-0.1.29-conversations.2/`: the previous released client proves compatibility with existing installs.
@@ -54,6 +54,7 @@ For a first install, start with [local setup](core/server/setup-local.test.mjs),
 | --- | --- | --- |
 | `helpers/browser.mjs` | Test helper | Playwright browser launcher, isolated component pages and the proof directory path. |
 | `helpers/chat-browser.mjs` | Test helper | Shared browser steps for composing messages, checking drafts, observing sends and wake recipients, and waiting for unread state. |
+| `helpers/temp-directory.mjs` | Test helper | Creates an isolated directory and registers cleanup with the test runner. |
 | `helpers/http.mjs` | Test helper | Shared JSON requests to the in-memory worker and status-only assertions. |
 | `helpers/inbox.mjs` | Test helper | Reads the notification feed, opens the Inbox and holds a mark-read request for race tests. |
 | `helpers/cli.mjs` | Test helper | Isolated CLI environment, offline package installation and subprocess runner. `cliFixture` starts a loopback server for tests that supply HTTP responses. |

@@ -1,6 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture as fixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 async function trackMotion(page) {
   await page.addInitScript(() => {
@@ -126,17 +125,15 @@ const arrivalCount = (page, id) =>
     id,
   );
 
-test(
+browserTest(
   'live arrivals and thread opening animate once; ordinary refreshes and reduced motion stay still',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, muse, grok, team } = f;
+  async ({ page, muse, grok, team, send, start }) => {
     await trackMotion(page);
-    const initial = await f.send(muse.token.token, 'Existing context', { thread_id: team.id });
-    await f.start();
+    const initial = await send(muse.token.token, 'Existing context', { thread_id: team.id });
+    await start();
     assert.deepEqual(await page.evaluate(() => window.chatEffects), []);
-    const fresh = await f.send(grok.token.token, 'A new update arriving live', {
+    const fresh = await send(grok.token.token, 'A new update arriving live', {
       thread_id: team.id,
     });
     await assertArrival(page, fresh.id);
@@ -152,7 +149,7 @@ test(
       ),
       1,
     );
-    const reply = await f.send(muse.token.token, 'A new thread reply', {
+    const reply = await send(muse.token.token, 'A new thread reply', {
       thread_id: team.id,
       reply_to: fresh.id,
     });
@@ -174,7 +171,7 @@ test(
     );
     await assertArrival(page, sent.id, { own: true });
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    const quiet = await f.send(grok.token.token, 'Respect reduced motion', {
+    const quiet = await send(grok.token.token, 'Respect reduced motion', {
       thread_id: team.id,
       reply_to: fresh.id,
     });
@@ -184,20 +181,18 @@ test(
   },
 );
 
-test(
+browserTest(
   'live DM arrivals animate once without moving the article or interrupting a draft',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse } = f;
+  async ({ page, owner, muse, send, start }) => {
     await trackMotion(page);
-    const initial = await f.send(muse.token.token, 'Existing direct conversation', {
+    const initial = await send(muse.token.token, 'Existing direct conversation', {
       to: [owner.principal.id],
     });
-    await f.start('thread=' + initial.thread_id);
+    await start('thread=' + initial.thread_id);
     assert.equal(await arrivalCount(page, initial.id), 0);
     await page.locator('#main-message').fill('Keep composing this reply');
-    const fresh = await f.send(muse.token.token, 'A new direct message', {
+    const fresh = await send(muse.token.token, 'A new direct message', {
       thread_id: initial.thread_id,
     });
     await assertArrival(page, fresh.id);
@@ -209,20 +204,18 @@ test(
   },
 );
 
-test(
+browserTest(
   'offscreen arrivals preserve the reading anchor and never replay when scrolled into view',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, team } = f;
+  async ({ page, owner, muse, team, send, start }) => {
     await trackMotion(page);
     for (let index = 0; index < 12; index++)
-      await f.send(
+      await send(
         owner.access_key,
         `Earlier message ${index}. ` + 'Context to keep reading. '.repeat(30),
         { thread_id: team.id },
       );
-    await f.start();
+    await start();
     const anchor = await page.evaluate(async () => {
       const scroll = document.getElementById('message-scroll');
       scroll.scrollTop = 180;
@@ -237,7 +230,7 @@ test(
         scrollTop: scroll.scrollTop,
       };
     });
-    const fresh = await f.send(muse.token.token, 'An update below the visible transcript', {
+    const fresh = await send(muse.token.token, 'An update below the visible transcript', {
       thread_id: team.id,
     });
     await page.locator(`#messages .message[data-message="${fresh.id}"]`).waitFor();

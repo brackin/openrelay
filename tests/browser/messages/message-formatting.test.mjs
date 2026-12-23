@@ -1,8 +1,7 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { nativeBrowserFixture as fixture } from '../../helpers/native-browser.mjs';
+import { browserTest } from '../../helpers/native-browser.mjs';
 import { proofDirectory } from '../../helpers/browser.mjs';
 
 const proof = proofDirectory('message-formatting');
@@ -10,12 +9,11 @@ await mkdir(proof, { recursive: true });
 const body = (page, id, scope = '#messages') =>
   page.locator(`${scope} .message[data-message="${id}"] .message-text`);
 
-test(
+browserTest(
   'chat renders labeled links and emphasis in channel and side thread without exposing Markdown punctuation',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     const text =
       '**Hāpuna Friday. Leave Kona around 10:30 a.m. and aim to be on the sand by 11:15.** That’s a better fit, and [NWS](https://forecast.weather.gov/product.php?issuedby=HFO&product=ZFP&site=DVN) has Kohala mostly sunny.\n\n[Hāpuna has lifeguards and restrooms](https://dlnr.hawaii.gov/dsp/parks/Hawaii/hapuna-beach-state-recreation-area/). Bring water and snacks. *Check conditions on arrival.*';
     const root = await f.send(f.muse.token.token, text, { thread_id: f.team.id });
@@ -68,31 +66,29 @@ test(
   },
 );
 
-test(
+browserTest(
   'formatting keeps unsafe markup literal, code unlinked, balanced URLs intact and escaped syntax readable',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async ({ page, send, muse, team, start }) => {
     const text =
       '<img src="https://evil.test/a.gif" onerror="alert(1)">\n[unsafe](javascript:alert(1)) [data](data:text/html,test) [private](https://user:pass@example.com/)\n`**literal** https://media.giphy.com/code.gif @Muse`\n```js\nconst url = "https://media.giphy.com/fenced.gif";\n```\nEscaped \\*stars\\* and \\[label](https://example.com/plain).\n[Research **paper**](https://example.com/study_(final)?x=1&y=2), https://example.com/a_(b).\n~~Outdated~~ and snake_case should remain readable.';
-    const message = await f.send(f.muse.token.token, text, { thread_id: f.team.id });
-    const unfinished = await f.send(
-      f.muse.token.token,
+    const message = await send(muse.token.token, text, { thread_id: team.id });
+    const unfinished = await send(
+      muse.token.token,
       '```js\nconst url = "https://media.giphy.com/unfinished.gif";',
-      { thread_id: f.team.id },
+      { thread_id: team.id },
     );
-    const mixed = await f.send(
-      f.muse.token.token,
+    const mixed = await send(
+      muse.token.token,
       '**Bold *and italic* with [a link](https://example.com/)**\nUnfinished __bold and ~~strike stay literal.',
-      { thread_id: f.team.id },
+      { thread_id: team.id },
     );
     let externalRequests = 0;
     await page.route('https://**/*', (route) => {
       externalRequests++;
       return route.abort();
     });
-    await f.start();
+    await start();
     const content = body(page, message.id);
     assert.equal(await content.locator('img,script,iframe').count(), 0);
     assert.equal(await page.locator('#messages .message-media').count(), 0);
@@ -131,12 +127,10 @@ test(
   },
 );
 
-test(
+browserTest(
   'long pasted sources keep their destination, readable host and original preview in a narrow reply',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async ({ page, send, owner, team, muse, start }) => {
     const url =
       'https://www.example.com/jellycat-amuseables-sardine-tin/p114700839?tracking=opaque#delivery';
     const other = 'https://' + 'long-subdomain.'.repeat(6) + 'example.org:8443/a-long-name';
@@ -145,18 +139,18 @@ test(
       requests.push(route.request().url());
       return route.abort();
     });
-    const root = await f.send(f.owner.access_key, '**Source ' + url + '**', {
-      thread_id: f.team.id,
+    const root = await send(owner.access_key, '**Source ' + url + '**', {
+      thread_id: team.id,
     });
-    const reply = await f.send(
-      f.muse.token.token,
+    const reply = await send(
+      muse.token.token,
       'Listing:\n' + url + '.\nSee [the same item](' + url + ') or ' + other,
       {
-        thread_id: f.team.id,
+        thread_id: team.id,
         reply_to: root.id,
       },
     );
-    await f.start('thread=' + f.team.id + '&topic=' + root.id);
+    await start('thread=' + team.id + '&topic=' + root.id);
     const message = body(page, reply.id, '#topic-messages');
     const source = message.getByRole('link', {
       name: 'example.com Jellycat amuseables sardine tin',
@@ -201,12 +195,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'formatted repeated mention text stays intact around links and GIFs and long URLs fit on phones',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     const gif = 'https://media.giphy.com/formatting.gif';
     const text = `**@Muse** read [the note](https://example.com/note).\n${gif}\nThen @Muse and *@Grok Bot* can discuss it.\nhttps://example.com/${'long-path-'.repeat(40)}`;
     const muse = f.muse.principal.id,
@@ -234,12 +227,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'Markdown lists and headings render as real lists and headings, and code keeps its lines',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     const text = [
       '### Release plan',
       'Three things before Friday:',
@@ -315,16 +307,14 @@ test(
   },
 );
 
-test(
+browserTest(
   'a code block sits one line from the text around it, in place of its blank lines, and copies',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async ({ page, send, grok, team, start }) => {
     const text =
       'Benchmarks from last night:\n\n```bash\ncold start  412 ms\n\nwarm start   38 ms\n```\n\nCold start is 9% faster.';
-    const sent = await f.send(f.grok.token.token, text, { thread_id: f.team.id });
-    await f.start();
+    const sent = await send(grok.token.token, text, { thread_id: team.id });
+    await start();
     const message = body(page, sent.id);
     await message.waitFor();
     const shape = await message.evaluate((element) => {
@@ -375,16 +365,14 @@ test(
   },
 );
 
-test(
+browserTest(
   'a long message folds to its first lines with Show more, and stays open once opened',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async ({ page, send, muse, team, grok, start, refresh }) => {
     const lines = Array.from({ length: 24 }, (_, index) => `Step ${index + 1} of the plan.`);
-    const long = await f.send(f.muse.token.token, lines.join('\n'), { thread_id: f.team.id });
-    const short = await f.send(f.grok.token.token, 'A short answer.', { thread_id: f.team.id });
-    await f.start();
+    const long = await send(muse.token.token, lines.join('\n'), { thread_id: team.id });
+    const short = await send(grok.token.token, 'A short answer.', { thread_id: team.id });
+    await start();
     const text = body(page, long.id),
       toggle = page.locator(`#messages .message[data-message="${long.id}"] .message-expand`);
     await toggle.waitFor();
@@ -404,7 +392,7 @@ test(
     assert.equal(await text.getAttribute('data-collapsed'), 'false');
     assert.ok((await text.evaluate((element) => element.clientHeight)) > 336);
     // A rebuilt row keeps it open.
-    await f.refresh();
+    await refresh();
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
     await toggle.click();
     assert.equal(await text.getAttribute('data-collapsed'), 'true');
@@ -412,19 +400,17 @@ test(
   },
 );
 
-test(
+browserTest(
   'mentions of members are marked: an agent opens its DM, the reader is highlighted, code and email stay plain',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
-    const me = f.owner.principal.name;
-    const message = await f.send(
-      f.muse.token.token,
+  async ({ page, owner, send, muse, team, start }) => {
+    const me = owner.principal.name;
+    const message = await send(
+      muse.token.token,
       `@${me} the draft is ready. @grok bot has the numbers, mail ops@example.com, and \`@Muse\` is code.`,
-      { thread_id: f.team.id, mentions: [f.owner.principal.id] },
+      { thread_id: team.id, mentions: [owner.principal.id] },
     );
-    await f.start();
+    await start();
     const text = body(page, message.id);
     await text.locator('.message-mention').first().waitFor();
     const mine = text.locator('.message-mention.is-me');

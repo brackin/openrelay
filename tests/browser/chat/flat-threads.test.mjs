@@ -1,6 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture as fixture } from '../../helpers/native-browser.mjs';
+import { browserTest } from '../../helpers/native-browser.mjs';
 
 async function sendEnter(page, prefix = 'topic') {
   const received = page.waitForResponse(
@@ -26,12 +25,11 @@ async function savedDraft(page, identity, key) {
   );
 }
 
-test(
+browserTest(
   'Team threads keep legacy nested history flat and new replies attached to the root',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, grok, team } = f;
+  async (f) => {
+    const { page, owner, muse, grok, team } = f;
     const root = await f.send(muse.token.token, 'Original discussion', { thread_id: team.id });
     const first = await f.send(grok.token.token, 'First response', {
       thread_id: root.thread_id,
@@ -139,12 +137,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'an uncertain legacy nested send retries its exact payload, then new replies use the root',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, grok, team } = f;
+  async (f) => {
+    const { page, owner, muse, grok, team } = f;
     const root = await f.send(muse.token.token, 'Retry context', { thread_id: team.id });
     const parent = await f.send(grok.token.token, 'Legacy reply target', {
       thread_id: team.id,

@@ -1,7 +1,6 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  nativeBrowserFixture as fixture,
+  browserTest,
   holdRequest,
   trackRequests,
   waitForAppIdle,
@@ -28,12 +27,11 @@ const style = (locator, property) =>
 const row = (page, message, scope = '#messages') =>
   page.locator(`${scope} .message[data-message="${message.id}"]`);
 
-test(
+browserTest(
   'the round send button is muted when empty, blue with text, and keeps its name',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     const root = await f.send(f.muse.token.token, 'A thread to answer', { thread_id: f.team.id });
     await f.start();
     const send = page.locator('#main-send');
@@ -82,22 +80,20 @@ test(
   },
 );
 
-test(
+browserTest(
   'a slow send shows at once in its final place, and its saved row replaces it without a shift',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
-    const earlier = await f.send(f.owner.access_key, 'An earlier message from me', {
-      thread_id: f.team.id,
+  async ({ page, send, owner, team, app, start }) => {
+    const earlier = await send(owner.access_key, 'An earlier message from me', {
+      thread_id: team.id,
     });
     // Hold the two clocks on opposite sides of a minute, including on runs near midnight.
     const sentAt = '2026-11-19T12:34:59.000Z';
-    f.app.database.prepare('UPDATE messages SET created_at=? WHERE id=?').run(sentAt, earlier.id);
-    f.app.database.exec(`CREATE TEMP TRIGGER confirm_next_minute AFTER INSERT ON messages
+    app.database.prepare('UPDATE messages SET created_at=? WHERE id=?').run(sentAt, earlier.id);
+    app.database.exec(`CREATE TEMP TRIGGER confirm_next_minute AFTER INSERT ON messages
       BEGIN UPDATE messages SET created_at='2026-11-19T12:35:00.000Z' WHERE id=NEW.id; END`);
     await page.clock.setFixedTime(new Date(sentAt));
-    await f.start();
+    await start();
     await page.evaluate(() => {
       window.shifts = [];
       new PerformanceObserver((list) => {
@@ -150,18 +146,16 @@ test(
   },
 );
 
-test(
+browserTest(
   'sending from earlier history still checks the saved messages revealed at the end',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async ({ page, send, owner, team, start }) => {
     for (let i = 1; i <= 28; i++)
-      await f.send(f.owner.access_key, 'Earlier item ' + i + '\nwith context\nand detail', {
-        thread_id: f.team.id,
+      await send(owner.access_key, 'Earlier item ' + i + '\nwith context\nand detail', {
+        thread_id: team.id,
       });
-    const latest = await f.send(f.owner.access_key, 'Still here', { thread_id: f.team.id });
-    await f.start();
+    const latest = await send(owner.access_key, 'Still here', { thread_id: team.id });
+    await start();
     await page.locator('#main-message').fill('Jumping to the end');
     await page.locator('#message-scroll').evaluate((pane) => {
       pane.scrollTop = 0;
@@ -169,7 +163,7 @@ test(
     await page.locator('#jump-latest').waitFor();
     const posted = await holdRequest(page, (url) => url.pathname === '/api/v1/messages');
     try {
-      const receipts = page.waitForRequest('**/api/v1/threads/' + f.team.id + '/receipts?*');
+      const receipts = page.waitForRequest('**/api/v1/threads/' + team.id + '/receipts?*');
       await page.locator('#main-message').press('Enter');
       await posted.requested;
       await page.locator('#messages .message.is-pending').waitFor();
@@ -183,19 +177,17 @@ test(
   },
 );
 
-test(
+browserTest(
   'jump to latest floats once the reader is a screen up and glides back, instantly under reduced motion',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async ({ page, send, grok, team, start }) => {
     for (let index = 0; index < 30; index++)
-      await f.send(
-        f.grok.token.token,
+      await send(
+        grok.token.token,
         `Line ${index}. ` + 'Enough words to make this transcript several screens tall. '.repeat(8),
-        { thread_id: f.team.id },
+        { thread_id: team.id },
       );
-    await f.start();
+    await start();
     const jump = page.locator('#jump-latest'),
       scroll = page.locator('#message-scroll');
     assert.equal(await jump.isHidden(), true);
@@ -238,17 +230,15 @@ test(
   },
 );
 
-test(
+browserTest(
   'on a phone, a tapped or focused message shows its actions in a floating bar that takes no space',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async ({ page, send, muse, team, start }) => {
     const messages = [];
     for (const text of ['First thought.', 'Second thought.', 'The latest thought.'])
-      messages.push(await f.send(f.muse.token.token, text, { thread_id: f.team.id }));
+      messages.push(await send(muse.token.token, text, { thread_id: team.id }));
     await page.setViewportSize({ width: 390, height: 844 });
-    await f.start();
+    await start();
     const entry = (message) =>
         page.locator(`#messages > .topic-entry[data-message="${message.id}"]`),
       add = (message) => row(page, message).locator('.reaction-add-inline'),
@@ -329,18 +319,17 @@ test(
   },
 );
 
-test(
+browserTest(
   'on a touch phone, receipts show on my latest message and on a tapped or focused one',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t);
-    const other = await f.send(f.muse.token.token, 'A message from Muse.', {
-      thread_id: f.team.id,
+  async ({ send, muse, team, owner, grok, browser, base }, t) => {
+    const other = await send(muse.token.token, 'A message from Muse.', {
+      thread_id: team.id,
     });
-    const earlier = await f.send(f.owner.access_key, 'My earlier note.', { thread_id: f.team.id });
-    await f.send(f.grok.token.token, 'Grok in between.', { thread_id: f.team.id });
-    const latest = await f.send(f.owner.access_key, 'My latest note.', { thread_id: f.team.id });
-    const context = await f.browser.newContext({
+    const earlier = await send(owner.access_key, 'My earlier note.', { thread_id: team.id });
+    await send(grok.token.token, 'Grok in between.', { thread_id: team.id });
+    const latest = await send(owner.access_key, 'My latest note.', { thread_id: team.id });
+    const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
       isMobile: true,
       hasTouch: true,
@@ -348,7 +337,7 @@ test(
     t.after(() => context.close().catch(() => {}));
     const page = await context.newPage();
     trackRequests(page);
-    await page.goto(f.base + '/#access_key=' + f.owner.access_key);
+    await page.goto(base + '/#access_key=' + owner.access_key);
     await page.locator('#workspace').waitFor({ state: 'visible' });
     await waitForAppIdle(page);
     const receipt = (message) =>
@@ -384,19 +373,17 @@ test(
   },
 );
 
-test(
+browserTest(
   'reduced motion turns chat animation off: arrivals, panels, the skeleton and transitions',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async ({ page, send, muse, team, start, grok }) => {
     await recordAnimations(page);
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    const root = await f.send(f.muse.token.token, 'Open this thread', { thread_id: f.team.id });
-    await f.start();
+    const root = await send(muse.token.token, 'Open this thread', { thread_id: team.id });
+    await start();
     await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
     await page.locator('#topic-root .message').waitFor();
-    const live = await f.send(f.grok.token.token, 'A live arrival', { thread_id: f.team.id });
+    const live = await send(grok.token.token, 'A live arrival', { thread_id: team.id });
     await row(page, live).waitFor();
     await page.locator('#close-topic').click();
     await page.locator('#main-message').fill('Typing');
@@ -419,15 +406,13 @@ test(
   },
 );
 
-test(
+browserTest(
   'a thread panel slides in and out, and a reaction you add pops',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async ({ page, send, muse, team, start, base, grok }) => {
     await recordAnimations(page);
-    const root = await f.send(f.muse.token.token, 'React to this', { thread_id: f.team.id });
-    await f.start();
+    const root = await send(muse.token.token, 'React to this', { thread_id: team.id });
+    await start();
     await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
     await page.locator('#topic-root .message').waitFor();
     const slides = () =>
@@ -461,10 +446,10 @@ test(
       pops.map((item) => item.frames.map((frame) => frame.transform)),
       [['scale(1)', 'scale(1.12)', 'scale(1)']],
     );
-    const response = await fetch(`${f.base}/api/v1/messages/${root.id}/reactions`, {
+    const response = await fetch(`${base}/api/v1/messages/${root.id}/reactions`, {
       method: 'PUT',
       headers: {
-        Authorization: 'Bearer ' + f.grok.token.token,
+        Authorization: 'Bearer ' + grok.token.token,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ emoji: '👍' }),
@@ -485,17 +470,15 @@ test(
   },
 );
 
-test(
+browserTest(
   'a conversation opened again shows its last rows at once while its transcript loads',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
-    const teamMessage = await f.send(f.muse.token.token, 'Team context', { thread_id: f.team.id });
-    const direct = await f.send(f.muse.token.token, 'A direct note', {
-      to: [f.owner.principal.id],
+  async ({ page, send, muse, team, owner, start }) => {
+    const teamMessage = await send(muse.token.token, 'Team context', { thread_id: team.id });
+    const direct = await send(muse.token.token, 'A direct note', {
+      to: [owner.principal.id],
     });
-    await f.start();
+    await start();
     await row(page, teamMessage).waitFor();
     const pill = () =>
       page

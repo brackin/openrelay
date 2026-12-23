@@ -1,14 +1,12 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { unread, waitForUnread } from '../../helpers/chat-browser.mjs';
-import { nativeBrowserFixture as fixture } from '../../helpers/native-browser.mjs';
+import { browserTest } from '../../helpers/native-browser.mjs';
 
-test(
+browserTest(
   'Jump to unread opens each unread conversation and marks what it shows seen, even in an embedded host without focus',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, team } = f;
+  async (f) => {
+    const { page, owner, muse, team } = f;
     await page.addInitScript(() =>
       Object.defineProperty(document, 'hasFocus', { value: () => false, configurable: true }),
     );
@@ -57,12 +55,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'JSON messages of kind page are shown, marked seen and reachable by Jump to unread',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, team } = f;
+  async (f) => {
+    const { page, owner, muse, team } = f;
     const report = (
       await f.api('/messages', muse.token.token, {
         thread_id: team.id,
@@ -96,12 +93,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'mobile Jump to unread reveals the start of a long message before positioning the hidden pane',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse } = f;
+  async (f) => {
+    const { page, owner, muse } = f;
     const first = await f.send(
       muse.token.token,
       'Opening line of a long update.\n' + 'Detailed context for the update.\n'.repeat(80),
@@ -135,12 +131,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'a slow-loading conversation is marked seen once its messages load',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse } = f;
+  async (f) => {
+    const { page, owner, muse } = f;
     const message = await f.send(muse.token.token, 'Unread in a slow-loading conversation', {
       to: [owner.principal.id],
     });

@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture as fixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  nativeBrowserFixture as fixture,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 
 // The chat sync reads the change snapshot, bootstraps the roster, loads the open transcripts, then
 // opens a pending link. A sign-in that replaces the identity mid-sync must stop the old sync at
@@ -194,18 +198,16 @@ test('a failure of a sync replaced by a new sign-in is not shown', async (t) => 
   assert.equal(await page.locator('#workspace-error-text').textContent(), '');
 });
 
-test(
+browserTest(
   'the first snapshot overlaps identity, then the roster loads once before Team',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
-    await f.send(f.owner.access_key, 'The first visible row', { thread_id: f.team.id });
+  async ({ page, send, owner, team, base, muse }) => {
+    await send(owner.access_key, 'The first visible row', { thread_id: team.id });
     const identity = await holdFirst(page, (request) => path(request) === '/api/v1/me');
     const changes = await holdFirst(page, (request) => path(request) === '/api/v1/browser/changes');
     const calls = recordWork(page);
     try {
-      await page.goto(f.base + '/#access_key=' + f.owner.access_key);
+      await page.goto(base + '/#access_key=' + owner.access_key);
       await Promise.all([identity.reached, changes.reached]);
       assert.deepEqual(calls, ['/api/v1/session', '/api/v1/me']);
       identity.release('continue');
@@ -220,8 +222,8 @@ test(
     assert.equal(calls.filter((call) => call === '/api/v1/threads').length, 1);
     const roster = calls.indexOf('/api/v1/principals');
     assert.ok(roster >= 0 && roster < calls.indexOf('/api/v1/team'));
-    const dm = await f.send(f.muse.token.token, 'A new conversation', {
-      to: [f.owner.principal.id],
+    const dm = await send(muse.token.token, 'A new conversation', {
+      to: [owner.principal.id],
     });
     await page.locator(`[data-action="thread"][data-id="${dm.thread_id}"]`).waitFor();
     assert.ok(calls.filter((call) => call === '/api/v1/threads').length > 1);

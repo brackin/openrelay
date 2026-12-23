@@ -1,19 +1,17 @@
 // Regression tests converted from the audit reproductions.
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture as fixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 async function tasks(f) {
   await f.page.locator('#tasks-link').click();
   await waitForAppIdle(f.page);
 }
 
-test(
+browserTest(
   'editing another task preserves the standalone new-task draft',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     const existing = (
       await f.api('/tasks', f.owner.access_key, {
         title: 'Existing task B',
@@ -37,12 +35,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'a rejected save keeps the assignee locked on an accepted task',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     const task = (
       await f.api('/tasks', f.owner.access_key, {
         title: 'Accepted task',
@@ -85,12 +82,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'task Activity retries after a transient history load failure',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     const task = (
       await f.api('/tasks', f.owner.access_key, {
         title: 'History recovery task',

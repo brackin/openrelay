@@ -1,13 +1,11 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture } from '../../helpers/native-browser.mjs';
+import { browserTest } from '../../helpers/native-browser.mjs';
 
-test(
+browserTest(
   'a selected recipient from an older client arrives live and notifies only that person',
   { timeout: 45000 },
-  async (t) => {
-    const f = await nativeBrowserFixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     const root = await f.send(f.owner.access_key, 'Who can check this?', { thread_id: f.team.id });
     await f.start('thread=' + f.team.id + '&topic=' + root.id);
     // This is the request existing --mention CLI commands send: selected IDs,
@@ -33,15 +31,13 @@ test(
   },
 );
 
-test(
+browserTest(
   'reply labels distinguish selected recipients from names in the text and respect broadcast overrides',
   { timeout: 45000 },
-  async (t) => {
-    const f = await nativeBrowserFixture(t);
-    const { page, owner, muse, grok, team } = f;
-    const root = await f.send(owner.access_key, 'Discussion', { thread_id: team.id });
+  async ({ page, owner, muse, grok, team, send, start }) => {
+    const root = await send(owner.access_key, 'Discussion', { thread_id: team.id });
     const post = (content, extra = {}) =>
-      f.send(grok.token.token, content, {
+      send(grok.token.token, content, {
         thread_id: team.id,
         reply_to: root.id,
         mentions: [muse.principal.id],
@@ -51,7 +47,7 @@ test(
     const ref = await post('@Codex and @Owner are on this project');
     const broadcast = await post('@Muse and @Owner can you check?', { notify: 'all' });
     const row = (m) => page.locator('#topic-messages [data-message="' + m.id + '"]');
-    await f.start('thread=' + team.id + '&topic=' + root.id);
+    await start('thread=' + team.id + '&topic=' + root.id);
     await row(broadcast).waitFor();
     assert.equal(await row(plain).locator('.message-notified').innerText(), 'Notified Muse');
     assert.equal(await row(ref).locator('.message-notified').innerText(), 'Notified Muse');

@@ -1,10 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  nativeBrowserFixture,
-  trackRequests,
-  waitForAppIdle,
-} from '../../helpers/native-browser.mjs';
+import { browserTest, trackRequests, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 // An agent asks the owner about a topic, or clears its question, as an agent would over HTTP.
 async function question(f, agent, root, text) {
@@ -17,11 +12,10 @@ async function question(f, agent, root, text) {
   return response.json();
 }
 
-test(
+browserTest(
   'the owner sees what is waiting on them, opens the thread and resolves it, live',
   { timeout: 90000 },
-  async (t) => {
-    const f = await nativeBrowserFixture(t);
+  async (f) => {
     const { page } = f;
     const hotels = await f.send(f.owner.access_key, 'Which hotel for the offsite?', {
       thread_id: f.team.id,
@@ -110,11 +104,10 @@ test(
   },
 );
 
-test(
+browserTest(
   'on a phone the list and banner keep touch targets, and other people see only the banner',
   { timeout: 90000 },
-  async (t) => {
-    const f = await nativeBrowserFixture(t);
+  async (f) => {
     const { page } = f;
     const root = await f.send(f.owner.access_key, 'Can we move the launch?', {
       thread_id: f.team.id,

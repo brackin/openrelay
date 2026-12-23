@@ -1,9 +1,8 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { proofDirectory } from '../../helpers/browser.mjs';
-import { nativeBrowserFixture as fixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 const panel = '#read-receipts-popover';
 async function readCount(page, message, count, scope = '#messages') {
@@ -20,12 +19,11 @@ async function readCount(page, message, count, scope = '#messages') {
   );
 }
 
-test(
+browserTest(
   'a single gray check turns blue and updates its count automatically while hover details and the draft stay open',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, grok, team } = f;
+  async (f) => {
+    const { page, owner, muse, grok, team } = f;
     const root = await f.send(owner.access_key, 'Please check this context.', {
       thread_id: team.id,
     });
@@ -113,12 +111,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'context readers and paged reply receipts stay accessible by tap on a phone',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { owner, muse, grok, codex, team } = f;
+  async (f) => {
+    const { owner, muse, grok, codex, team } = f;
     const root = await f.send(owner.access_key, 'A question for Muse and Grok.', {
       thread_id: team.id,
       mentions: [muse.principal.id, grok.principal.id],
@@ -190,12 +187,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'view times use the local calendar and keep full dates available',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { owner, muse, grok, codex, team } = f;
+  async (f) => {
+    const { owner, muse, grok, codex, team } = f;
     const message = await f.send(owner.access_key, 'A quick look at view times.', {
       thread_id: team.id,
     });
@@ -272,12 +268,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'late receipt responses and detached hover anchors cannot cross conversations or sign-out',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, grok } = f;
+  async (f) => {
+    const { page, owner, muse, grok } = f;
     const first = await f.send(owner.access_key, 'First conversation.', {
       to: [muse.principal.id],
     });
@@ -368,12 +363,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'unavailable receipt metadata stays unknown and recovers automatically without a refresh',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse } = f;
+  async (f) => {
+    const { page, owner, muse } = f;
     const message = await f.send(
       owner.access_key,
       'A read whose metadata is temporarily unavailable.',

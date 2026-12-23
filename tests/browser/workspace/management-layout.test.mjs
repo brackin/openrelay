@@ -1,9 +1,8 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { proofDirectory } from '../../helpers/browser.mjs';
-import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 const proof = proofDirectory('management-layout');
 await mkdir(proof, { recursive: true });
@@ -14,30 +13,28 @@ const capture = (page, name) =>
     animations: 'disabled',
   });
 
-test(
+browserTest(
   'Access stays readable at narrow widths with long names and device labels, and its forms remain usable',
   { timeout: 45000 },
-  async (t) => {
-    const f = await nativeBrowserFixture(t),
-      { page } = f;
-    const invitation = await f.api('/invites', f.owner.access_key, {});
-    const contact = await f.api('/invites/redeem', null, {
+  async ({ page, api, owner, base, app }) => {
+    const invitation = await api('/invites', owner.access_key, {});
+    const contact = await api('/invites/redeem', null, {
       code: invitation.invite.code,
       name: 'Darian Shirazi',
     });
-    await f.api('/invites', f.owner.access_key, {});
-    await f.api('/tokens', f.owner.access_key, { label: 'MacBook Pro · browser' });
-    await page.goto(f.base + '/manage.html#access_key=' + f.owner.access_key);
+    await api('/invites', owner.access_key, {});
+    await api('/tokens', owner.access_key, { label: 'MacBook Pro · browser' });
+    await page.goto(base + '/manage.html#access_key=' + owner.access_key);
     await page.locator('#access').waitFor();
     await waitForAppIdle(page);
     await page.locator('.access-keys summary').click();
     await capture(page, 'desktop');
     await page.setViewportSize({ width: 390, height: 844 });
     await capture(page, 'mobile');
-    f.app.database
+    app.database
       .prepare('UPDATE principals SET name=? WHERE id=?')
       .run('A'.repeat(80), contact.principal.id);
-    await f.api('/tokens', f.owner.access_key, { label: 'device_'.repeat(11) });
+    await api('/tokens', owner.access_key, { label: 'device_'.repeat(11) });
     await page.reload();
     await page.locator('.access-keys summary').click();
     await waitForAppIdle(page);

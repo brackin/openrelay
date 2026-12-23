@@ -1,6 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture as fixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 async function submit(page, prefix = 'main') {
   const response = page.waitForResponse(
@@ -31,12 +30,11 @@ async function choose(page, text, prefix = 'main') {
   assert.match(await input.inputValue(), /@Muse/);
 }
 
-test(
+browserTest(
   'selected channel mentions target delivery to a stable person',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     await f.start();
     await choose(page, 'Hey @Mu');
     assert.equal(await page.locator('#main-attention-label').innerText(), 'Notify: Muse');
@@ -54,12 +52,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'picker targeting can be reset, plain names stay plain, and Everyone remains explicit',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     await f.start();
     await choose(page, 'Hello @Mu');
     await page.locator('#main-attention-label').click();
@@ -84,12 +81,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'channel reply mentions survive reload and live arrivals without changing thread routing',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     const root = await f.send(f.grok.token.token, 'Discuss here', { thread_id: f.team.id });
     await f.start('thread=' + f.team.id + '&topic=' + root.id);
     await page.locator(`#topic-root .message[data-message="${root.id}"]`).waitFor();
@@ -117,18 +113,20 @@ test(
   },
 );
 
-test('mention text stays intact around an expanded GIF', { timeout: 45000 }, async (t) => {
-  const f = await fixture(t),
-    { page } = f;
-  const content = '@Muse https://media.giphy.com/media/JIX9t2j0ZTN9S/giphy.gif @Muse';
-  const message = await f.send(f.grok.token.token, content, {
-    thread_id: f.team.id,
-    mentions: [f.muse.principal.id],
-  });
-  await page.route('https://media.giphy.com/**', (route) => route.abort());
-  await f.start();
-  const row = page.locator(`#messages .message[data-message="${message.id}"]`);
-  await row.waitFor();
-  assert.equal(await row.locator('.message-media').count(), 1);
-  assert.equal(await row.locator('.message-text').innerText(), '@Muse @Muse');
-});
+browserTest(
+  'mention text stays intact around an expanded GIF',
+  { timeout: 45000 },
+  async ({ page, send, grok, team, muse, start }) => {
+    const content = '@Muse https://media.giphy.com/media/JIX9t2j0ZTN9S/giphy.gif @Muse';
+    const message = await send(grok.token.token, content, {
+      thread_id: team.id,
+      mentions: [muse.principal.id],
+    });
+    await page.route('https://media.giphy.com/**', (route) => route.abort());
+    await start();
+    const row = page.locator(`#messages .message[data-message="${message.id}"]`);
+    await row.waitFor();
+    assert.equal(await row.locator('.message-media').count(), 1);
+    assert.equal(await row.locator('.message-text').innerText(), '@Muse @Muse');
+  },
+);

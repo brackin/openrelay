@@ -3,15 +3,17 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { proofDirectory } from '../../helpers/browser.mjs';
-import { nativeBrowserFixture as fixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  nativeBrowserFixture as fixture,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 
-test(
+browserTest(
   'signed-out saved wake links keep their agent through login; saved native webhook survives reload',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse } = f;
-    await page.goto(f.base + '/manage.html#wake-agent=' + muse.principal.id);
+  async ({ page, owner, muse, base }) => {
+    await page.goto(base + '/manage.html#wake-agent=' + muse.principal.id);
     await page.locator('#onboarding[data-mode="login"]').waitFor();
     await page.locator('#auth-key').fill(owner.access_key);
     await page.locator('#auth-submit').click();
@@ -27,7 +29,7 @@ test(
     );
     assert.equal(await page.locator('#wake-token').inputValue(), '');
     assert.equal(await page.locator('#wake-url').inputValue(), '');
-    await page.goto(f.base + '/agents.html#wake-agent=' + muse.principal.id);
+    await page.goto(base + '/agents.html#wake-agent=' + muse.principal.id);
     await page.locator('#wake-dialog').waitFor({ state: 'visible' });
     await page.waitForFunction(
       () => document.querySelector('#wake-state').textContent === 'Connected',
@@ -39,17 +41,15 @@ test(
   },
 );
 
-test(
+browserTest(
   'advanced settings preserve access controls and use the main chat without loading legacy history',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse } = f;
+  async ({ page, owner, muse, base }) => {
     const fetched = [];
     page.on('request', (request) => {
       if (request.url().includes('/api/v1/')) fetched.push(new URL(request.url()).pathname);
     });
-    await page.goto(f.base + '/manage.html#access_key=' + owner.access_key);
+    await page.goto(base + '/manage.html#access_key=' + owner.access_key);
     await page.locator('#access').waitFor();
     await waitForAppIdle(page);
     assert.equal(
@@ -90,51 +90,46 @@ test(
     await mkdir(proof, { recursive: true });
     await page.screenshot({ path: join(proof, 'access-mobile.png') });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    await page.goto(f.base + '/manage.html#agent=' + muse.principal.id);
+    await page.goto(base + '/manage.html#agent=' + muse.principal.id);
     await page.locator('#agent-dialog').waitFor();
     assert.equal(new URL(page.url()).pathname, '/agents.html');
   },
 );
 
-test(
+browserTest(
   'diagnostics show native wake connections, keep observation read-only, and open legacy DM reply context inline',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, grok } = f;
+  async ({ page, owner, muse, grok, base, send, api }) => {
     // Configure an empty inbox: no real callback or agent model is used.
-    const configured = await fetch(
-      f.base + '/api/v1/agents/' + muse.principal.id + '/native-wake',
-      {
-        method: 'PUT',
-        headers: {
-          Authorization: 'Bearer ' + owner.access_key,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          provider: 'grokbot',
-          url: 'https://api2.cursor.sh/automations/webhook/diagnostics-fixture',
-          token: 'fixture-only',
-        }),
+    const configured = await fetch(base + '/api/v1/agents/' + muse.principal.id + '/native-wake', {
+      method: 'PUT',
+      headers: {
+        Authorization: 'Bearer ' + owner.access_key,
+        'Content-Type': 'application/json',
       },
-    );
+      body: JSON.stringify({
+        provider: 'grokbot',
+        url: 'https://api2.cursor.sh/automations/webhook/diagnostics-fixture',
+        token: 'fixture-only',
+      }),
+    });
     assert.equal(configured.status, 200);
-    const root = await f.send(owner.access_key, 'Question with a private reply', {
+    const root = await send(owner.access_key, 'Question with a private reply', {
       to: [grok.principal.id],
     });
-    const reply = await f.send(owner.access_key, 'Pending reply hidden under its root', {
+    const reply = await send(owner.access_key, 'Pending reply hidden under its root', {
       thread_id: root.thread_id,
       reply_to: root.id,
     });
-    await f.api('/messages/' + root.id + '/ack', grok.token.token, {});
-    const info = await f.api('/agents/receiving', owner.access_key);
+    await api('/messages/' + root.id + '/ack', grok.token.token, {});
+    const info = await api('/agents/receiving', owner.access_key);
     assert.equal(
       info.items.find((item) => item.id === grok.principal.id).oldest_pending.topic_root_id,
       root.id,
     );
-    const mailbox = await f.api('/agents/' + grok.principal.id + '/mailbox', owner.access_key);
+    const mailbox = await api('/agents/' + grok.principal.id + '/mailbox', owner.access_key);
     assert.equal(mailbox.items[0].topic_root_id, root.id);
-    await page.goto(f.base + '/manage.html#access_key=' + owner.access_key);
+    await page.goto(base + '/manage.html#access_key=' + owner.access_key);
     await page.locator('#access').waitFor();
     await waitForAppIdle(page);
     const writes = [];
@@ -199,13 +194,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'diagnostics controls keep keyboard focus across a background refresh',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse } = f;
-    await page.goto(f.base + '/manage.html#access_key=' + owner.access_key);
+  async ({ page, owner, muse, base }) => {
+    await page.goto(base + '/manage.html#access_key=' + owner.access_key);
     await page.locator('#access').waitFor();
     await waitForAppIdle(page);
     await page.locator('#agents-tab').click();

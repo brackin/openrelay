@@ -1,10 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  nativeBrowserFixture,
-  trackRequests,
-  waitForAppIdle,
-} from '../../helpers/native-browser.mjs';
+import { browserTest, trackRequests, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 /** @param {import('playwright').Locator} locator */
 const top = (locator) => locator.evaluate((element) => element.getBoundingClientRect().top);
@@ -14,11 +9,10 @@ const focused = (page) =>
     id: document.activeElement?.getAttribute('data-id'),
   }));
 
-test(
+browserTest(
   'the owner edits their own message in place, and other pages show the change live',
   { timeout: 90000 },
-  async (t) => {
-    const f = await nativeBrowserFixture(t);
+  async (f) => {
     const { page } = f;
     const mine = await f.send(f.owner.access_key, 'Fares: $$ $(oops)', { thread_id: f.team.id });
     const theirs = await f.send(f.muse.token.token, 'Muse’s note', { thread_id: f.team.id });

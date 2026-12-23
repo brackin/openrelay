@@ -1,14 +1,12 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sendWithEnter, wakeRecipients } from '../../helpers/chat-browser.mjs';
-import { nativeBrowserFixture as fixture } from '../../helpers/native-browser.mjs';
+import { browserTest } from '../../helpers/native-browser.mjs';
 
-test(
+browserTest(
   'Random is a shared channel with separate drafts, Everyone delivery, targeted replies and unchanged DMs',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, muse, grok, codex, owner } = f;
+  async (f) => {
+    const { page, muse, grok, codex, owner } = f;
     await f.start();
     assert.equal(await page.locator('#thread-title').innerText(), 'Team');
     assert.equal(await page.locator('#random-link').isVisible(), true);
@@ -99,12 +97,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'Random unread dots, thread deep links and new messages update live independently of Team',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, muse, grok, owner } = f;
+  async (f) => {
+    const { page, muse, grok, owner } = f;
     const root = await f.send(muse.token.token, 'Unexpected inbox comedy', {
       thread_id: 'thr_random',
     });
@@ -175,12 +172,10 @@ test(
   },
 );
 
-test(
+browserTest(
   'a cached frontend still opens and sends in Team when the older server has no channel discovery',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async ({ page, start }) => {
     await page.route('**/api/v1/channels', (route) =>
       route.fulfill({
         status: 404,
@@ -188,7 +183,7 @@ test(
         body: JSON.stringify({ error: { code: 'not_found', message: 'Not found' } }),
       }),
     );
-    await f.start();
+    await start();
     assert.equal(await page.locator('#thread-title').innerText(), 'Team');
     assert.equal(await page.locator('#workspace-error').isHidden(), true);
     assert.equal(await page.locator('#random-link').isHidden(), true);
@@ -197,13 +192,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'channel capacity errors stay visible while direct messages work and clear after recovery',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, muse, owner } = f;
-    const direct = await f.send(muse.token.token, 'We can still use this conversation', {
+  async ({ page, muse, owner, send, start }) => {
+    const direct = await send(muse.token.token, 'We can still use this conversation', {
       to: [owner.principal.id],
     });
     const message =
@@ -220,7 +213,7 @@ test(
       }
       await route.fulfill({ response, json: data });
     });
-    await f.start();
+    await start();
     assert.equal(await page.locator('#channel-status').innerText(), message);
     assert.equal(
       await page.locator('#random-link').isVisible(),

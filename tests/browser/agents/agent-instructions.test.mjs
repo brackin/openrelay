@@ -1,15 +1,12 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture } from '../../helpers/native-browser.mjs';
+import { browserTest } from '../../helpers/native-browser.mjs';
 
-test(
+browserTest(
   'an owner can customize one agent on a phone, handle a stale draft and reset',
   { timeout: 40000 },
-  async (t) => {
-    const f = await nativeBrowserFixture(t);
-    const { page, base, muse, grok } = f;
+  async ({ page, base, muse, grok, start, api, owner }) => {
     page.setDefaultTimeout(7000);
-    await f.start();
+    await start();
     const open = async (agent) => {
       await page.goto(base + '/agents.html#agent=' + agent.principal.id);
       await page.click('#agent-instructions summary');
@@ -45,7 +42,7 @@ test(
     );
     assert.equal(await save(), 200);
     const read = async (agent) =>
-      (await f.api('/coordination?since=1', agent.token.token)).agent_instructions;
+      (await api('/coordination?since=1', agent.token.token)).agent_instructions;
     assert.equal((await read(muse)).instructions, await page.inputValue('#role-text'));
     assert.equal((await read(muse)).voice, candid);
     assert.equal(await read(grok), undefined);
@@ -67,7 +64,7 @@ test(
     const change = await fetch(base + '/api/v1/agents/' + muse.principal.id + '/instructions', {
       method: 'PUT',
       headers: {
-        Authorization: 'Bearer ' + f.owner.access_key,
+        Authorization: 'Bearer ' + owner.access_key,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ expected_version: 1, instructions: 'Another editor' }),

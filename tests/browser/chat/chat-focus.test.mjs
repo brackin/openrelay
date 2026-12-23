@@ -1,11 +1,6 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
-import {
-  nativeBrowserFixture as fixture,
-  holdRequest,
-  waitForAppIdle,
-} from '../../helpers/native-browser.mjs';
+import { browserTest, holdRequest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 async function sent(page, prefix) {
   await page.waitForFunction(
@@ -14,16 +9,14 @@ async function sent(page, prefix) {
   );
 }
 
-test(
+browserTest(
   'cached conversation headings match the selected conversation while fresh metadata is loading',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
-    const direct = await f.send(f.muse.token.token, 'A private conversation', {
-      to: [f.owner.principal.id],
+  async ({ page, send, muse, owner, start }) => {
+    const direct = await send(muse.token.token, 'A private conversation', {
+      to: [owner.principal.id],
     });
-    await f.start();
+    await start();
     const directRow = page.locator(`[data-action="thread"][data-id="${direct.thread_id}"]`);
     assert.equal(
       await directRow.getAttribute('title'),
@@ -64,14 +57,12 @@ test(
   },
 );
 
-test(
+browserTest(
   'confirmed click-send returns focus to the matching channel or thread composer',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
-    const root = await f.send(f.muse.token.token, 'Discuss this here', { thread_id: f.team.id });
-    await f.start();
+  async ({ page, send, muse, team, start }) => {
+    const root = await send(muse.token.token, 'Discuss this here', { thread_id: team.id });
+    await start();
     for (const prefix of ['main', 'topic']) {
       if (prefix === 'topic') {
         await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
@@ -96,13 +87,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'a slow send does not steal focus from another control or a conversation visited afterward',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
-    await f.start();
+  async ({ page, start }) => {
+    await start();
     let request = await holdRequest(page, '**/api/v1/messages');
     await page.locator('#main-message').fill('Send while I use another control');
     await page.locator('#main-send').click();
@@ -153,15 +142,13 @@ test(
   },
 );
 
-test(
+browserTest(
   'keyboard opening a mobile thread moves focus into it; pointer, hash and live updates do not autofocus',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
-    const root = await f.send(f.muse.token.token, 'A focused discussion', { thread_id: f.team.id });
+  async ({ page, send, muse, team, start, grok }) => {
+    const root = await send(muse.token.token, 'A focused discussion', { thread_id: team.id });
     await page.setViewportSize({ width: 390, height: 844 });
-    await f.start();
+    await start();
     await page.locator('#main-message').fill('Preserve the channel draft');
     const trigger = page.locator(`[data-action="open-topic"][data-id="${root.id}"]`);
     await trigger.focus();
@@ -199,8 +186,8 @@ test(
     );
 
     await page.locator('#topic-message').fill('Keep typing while the conversation updates');
-    const reply = await f.send(f.grok.token.token, 'A new reply arrived', {
-      thread_id: f.team.id,
+    const reply = await send(grok.token.token, 'A new reply arrived', {
+      thread_id: team.id,
       reply_to: root.id,
     });
     await page.locator(`#topic-messages .message[data-message="${reply.id}"]`).waitFor();
@@ -212,22 +199,20 @@ test(
   },
 );
 
-test(
+browserTest(
   'mobile navigation keeps Settings and Help accessible without the desktop header',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async ({ page, api, owner, send, start }) => {
     for (let index = 0; index < 10; index++) {
-      const agent = await f.api('/agents', f.owner.access_key, {
+      const agent = await api('/agents', owner.access_key, {
         name: `Fixture teammate ${index + 1}`,
       });
-      await f.send(agent.token.token, 'A short conversation preview', {
-        to: [f.owner.principal.id],
+      await send(agent.token.token, 'A short conversation preview', {
+        to: [owner.principal.id],
       });
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    await f.start();
+    await start();
     assert.equal(await page.locator('.topbar').isHidden(), true);
     await page.locator('#open-nav').click();
     const footer = page.locator('.sidebar-footer');
@@ -300,17 +285,15 @@ const workspaceEntryPoints = [
 ];
 
 for (const reducedMotion of ['no-preference', 'reduce'])
-  test(
+  browserTest(
     `workspace opening stays calm and hides incomplete content (${reducedMotion})`,
     { timeout: 45000 },
-    async (t) => {
-      const f = await fixture(t),
-        { page, base } = f;
+    async ({ page, base, signIn }, t) => {
       const compact = reducedMotion === 'reduce';
       const viewport = compact ? { width: 320, height: 640 } : { width: 1280, height: 900 };
       await page.setViewportSize(viewport);
       await page.emulateMedia({ reducedMotion });
-      await f.signIn();
+      await signIn();
       await mkdir('test-results/browser', { recursive: true });
       for (const entry of workspaceEntryPoints) {
         const request = await holdRequest(page, '**/api/v1/me');
@@ -394,11 +377,10 @@ for (const reducedMotion of ['no-preference', 'reduce'])
     },
   );
 
-test(
+browserTest(
   'opening restores navigation when authentication or the service needs attention',
   { timeout: 45000 },
-  async (t) => {
-    const { page, base } = await fixture(t);
+  async ({ page, base }) => {
     for (const entry of workspaceEntryPoints) {
       for (const status of [401, 503]) {
         await page.route(

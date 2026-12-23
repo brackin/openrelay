@@ -1,6 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture as fixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 const WORKING = '**/api/v1/browser/working?*';
 const line = (page) => page.locator('#main-working > .working-line');
@@ -47,12 +46,11 @@ function workingRequests(page) {
   return seen;
 }
 
-test(
+browserTest(
   'a request picked up shows who is working under the last message, as one status line',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, grok, team } = f;
+  async (f) => {
+    const { page, owner, muse, grok, team } = f;
     const requests = workingRequests(page);
     const ask = await f.send(owner.access_key, 'Please share a short summary when you are done.', {
       thread_id: team.id,
@@ -204,12 +202,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'four agents show one row: two names, a count of the others, and +3 on the avatar',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, grok, codex, team } = f;
+  async (f) => {
+    const { page, owner, muse, grok, codex, team } = f;
     const hermes = await f.api('/agents', owner.access_key, { name: 'Hermes' });
     const ask = await f.send(owner.access_key, 'Who can take the release notes?', {
       thread_id: team.id,
@@ -228,12 +225,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'a reply ends its agent’s line as it renders, and a reply in a thread ends it in the channel',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, grok, team } = f;
+  async (f) => {
+    const { page, owner, muse, grok, team } = f;
     // Answers who is working from the server until frozen, then repeats the last answer, as a
     // read that raced the reply would.
     let frozen = null,
@@ -278,12 +274,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'an entry ends at expires_at on the page’s own clock, without another read',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, team } = f;
+  async (f) => {
+    const { page, owner, muse, team } = f;
     const requests = workingRequests(page);
     // The server's clock runs an hour ahead of the page's; Muse picked up 42s ago and her entry
     // ends 2.5s after the answer, whenever it is read.
@@ -318,12 +313,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'a DM shows “Working…” on its sidebar row and in its heading, on desktop and phone',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse } = f;
+  async (f) => {
+    const { page, owner, muse } = f;
     const ask = await f.send(owner.access_key, 'Could you draft the release summary?', {
       to: [muse.principal.id],
     });
@@ -392,9 +386,8 @@ test(
   },
 );
 
-test('reduced motion shows still text', { timeout: 60000 }, async (t) => {
-  const f = await fixture(t),
-    { page, owner, muse } = f;
+browserTest('reduced motion shows still text', { timeout: 60000 }, async (f) => {
+  const { page, owner, muse } = f;
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const ask = await f.send(owner.access_key, 'One more thing.', { to: [muse.principal.id] });
   await pickUp(f, muse, ask);
@@ -420,12 +413,11 @@ test('reduced motion shows still text', { timeout: 60000 }, async (t) => {
   assert.equal(still.color, 'rgb(87, 83, 78)');
 });
 
-test(
+browserTest(
   'the line never moves a reader holding their place, and keeps a pinned reader pinned',
   { timeout: 90000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, grok, codex, team } = f;
+  async (f) => {
+    const { page, owner, muse, grok, codex, team } = f;
     const root = await f.send(muse.token.token, 'Thread for the API notes.', {
       thread_id: team.id,
     });
@@ -508,9 +500,8 @@ test(
   },
 );
 
-test('an agent’s session never asks who is working', { timeout: 60000 }, async (t) => {
-  const f = await fixture(t),
-    { page, base, owner, muse, team } = f;
+browserTest('an agent’s session never asks who is working', { timeout: 60000 }, async (f) => {
+  const { page, base, owner, muse, team } = f;
   const requests = workingRequests(page);
   const ask = await f.send(owner.access_key, 'For the record.', {
     thread_id: team.id,
@@ -534,12 +525,11 @@ test('an agent’s session never asks who is working', { timeout: 60000 }, async
   assert.equal(await line(page).count(), 0);
 });
 
-test(
+browserTest(
   'work picked up in a reply thread shows in that thread, and on its reply link while it is closed',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, team } = f;
+  async (f) => {
+    const { page, owner, muse, team } = f;
     const root = await f.send(owner.access_key, 'Plan for the Friday release.', {
       thread_id: team.id,
     });
@@ -604,12 +594,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'work in a thread whose first message is not loaded shows under the transcript, marked as in a thread',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, team } = f;
+  async (f) => {
+    const { page, owner, muse, team } = f;
     await page.route(WORKING, async (route) => {
       const response = await route.fetch(),
         body = await response.json();
@@ -630,12 +619,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'an agent’s own status replaces “Working” live and clears back',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, team } = f;
+  async (f) => {
+    const { page, owner, muse, team } = f;
     const ask = await f.send(owner.access_key, 'Find me three flight options.', {
       thread_id: team.id,
       mentions: [muse.principal.id],

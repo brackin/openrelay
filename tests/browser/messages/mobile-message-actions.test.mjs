@@ -1,6 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 async function bounds(locator) {
   return locator.evaluate((element) => element.getBoundingClientRect().toJSON());
@@ -15,31 +14,29 @@ function separate(a, b, label) {
   );
 }
 
-test(
+browserTest(
   'phone message actions share one floating bar that takes no space and crowds nothing',
   { timeout: 60000 },
-  async (t) => {
-    const f = await nativeBrowserFixture(t),
-      { page, owner, team } = f;
-    const first = await f.send(owner.access_key, 'The launch checklist is ready.', {
+  async ({ page, owner, team, send, muse, start, api }) => {
+    const first = await send(owner.access_key, 'The launch checklist is ready.', {
       thread_id: team.id,
     });
-    const second = await f.send(owner.access_key, 'Please check the final copy.', {
+    const second = await send(owner.access_key, 'Please check the final copy.', {
       thread_id: team.id,
     });
-    const discussion = await f.send(f.muse.token.token, 'A separate discussion.', {
+    const discussion = await send(muse.token.token, 'A separate discussion.', {
       thread_id: team.id,
     });
-    const reply = await f.send(owner.access_key, 'First reply.', {
+    const reply = await send(owner.access_key, 'First reply.', {
       thread_id: team.id,
       reply_to: discussion.id,
     });
-    const continuation = await f.send(owner.access_key, 'One more detail.', {
+    const continuation = await send(owner.access_key, 'One more detail.', {
       thread_id: team.id,
       reply_to: discussion.id,
     });
     await page.setViewportSize({ width: 390, height: 844 });
-    await f.start();
+    await start();
 
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 844 });
@@ -113,21 +110,19 @@ test(
     await page.getByRole('dialog', { name: 'New task', exact: true }).waitFor();
     await page.keyboard.press('Escape');
     assert.equal(
-      (await f.api('/tasks', owner.access_key)).items.length,
+      (await api('/tasks', owner.access_key)).items.length,
       0,
       'opening task creation never creates a task',
     );
   },
 );
 
-test(
+browserTest(
   'phone navigation expanded state follows the drawer across workspace views',
   { timeout: 45000 },
-  async (t) => {
-    const f = await nativeBrowserFixture(t),
-      { page } = f;
+  async ({ page, start }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await f.start();
+    await start();
     let menu = '#open-nav';
     for (const [link, nextMenu] of [
       ['#tasks-link', '#tasks-open-nav'],

@@ -1,6 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture as fixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 const rowFor = (page, message, scope = '#messages') =>
   page.locator(`${scope} .message[data-message="${message.id}"]`);
@@ -43,12 +42,11 @@ async function geometry(row) {
 
 // These journeys exercise the actual renderers and CSS, not just the grouping
 // helper: compact rows still expose their exact time and independent receipts.
-test(
+browserTest(
   'same-minute DM and thread messages reveal timestamps without shifting text or losing live receipts',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, team } = f;
+  async (f) => {
+    const { page, owner, muse, team } = f;
     const root = await f.send(owner.access_key, 'Thread for a compact conversation', {
       thread_id: team.id,
     });
@@ -194,12 +192,11 @@ async function verifyUnreadRun(page, records, scope) {
   return rows.map(({ id, boundary }) => ({ id, boundary }));
 }
 
-test(
+browserTest(
   'DM and thread unread runs connect through row spacing and survive receipt refresh',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, team } = f;
+  async (f) => {
+    const { page, owner, muse, team } = f;
     const root = await f.send(owner.access_key, 'Thread with a new message run', {
       thread_id: team.id,
     });
@@ -249,12 +246,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'a live first reply keeps focus, joins the count line, and clears when switching threads',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, team } = f;
+  async (f) => {
+    const { page, owner, muse, team } = f;
     const root = await f.send(owner.access_key, 'Waiting for feedback', { thread_id: team.id });
     const empty = await f.send(owner.access_key, 'A second discussion', { thread_id: team.id });
     await timestamp(f, root, 1);
@@ -303,12 +299,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'a long same-minute message wraps under its receipt at the full text width',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, team } = f;
+  async (f) => {
+    const { page, owner, team } = f;
     const root = await f.send(owner.access_key, 'Thread for a long grouped reply', {
       thread_id: team.id,
     });

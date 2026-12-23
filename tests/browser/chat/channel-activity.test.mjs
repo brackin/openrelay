@@ -1,17 +1,15 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { unread, waitForUnread } from '../../helpers/chat-browser.mjs';
-import { nativeBrowserFixture as fixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 const dot = (page) => page.locator('#random-link .conversation-unread');
 const randomChannel = (items) => items.find((item) => item.thread_id === 'thr_random');
 
-test(
+browserTest(
   'opening a channel marks its shown messages seen; a hidden reply keeps it unread until its thread opens',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     const root = await f.send(f.muse.token.token, 'A topic with unread replies', {
       thread_id: 'thr_random',
     });
@@ -66,50 +64,53 @@ test(
   },
 );
 
-test('failed and superseded channel loads mark nothing seen', { timeout: 45000 }, async (t) => {
-  const f = await fixture(t),
-    { page } = f;
-  const root = await f.send(f.muse.token.token, 'A new root in Random', {
-    thread_id: 'thr_random',
-  });
-  await f.start();
-  await dot(page).waitFor();
-  const path = '**/api/v1/threads/thr_random/topics?*';
-  await page.route(path, (route) =>
-    route.fulfill({ status: 503, json: { error: { message: 'Try again later' } } }),
-  );
-  await page.locator('#random-link').click();
-  await page.getByText('Messages couldn’t be loaded. Use Retry to try again.').waitFor();
-  assert.equal(await dot(page).count(), 1, 'a failed load marks nothing seen');
-  await page.unroute(path);
-  await page.locator('#team-link').click();
-  await waitForAppIdle(page);
-  const { promise: started, resolve: requested } = Promise.withResolvers();
-  const { promise: held, resolve: release } = Promise.withResolvers();
-  await page.route(
-    path,
-    async (route) => {
-      const response = await route.fetch();
-      requested();
-      await held;
-      await route.fulfill({ response });
-    },
-    { times: 1 },
-  );
-  try {
-    await page.locator('#random-link').click();
-    await started;
-    await page.locator('#team-link').click();
-    await page.waitForFunction(
-      () => document.querySelector('#thread-title').textContent === 'Team',
+browserTest(
+  'failed and superseded channel loads mark nothing seen',
+  { timeout: 45000 },
+  async (f) => {
+    const { page } = f;
+    const root = await f.send(f.muse.token.token, 'A new root in Random', {
+      thread_id: 'thr_random',
+    });
+    await f.start();
+    await dot(page).waitFor();
+    const path = '**/api/v1/threads/thr_random/topics?*';
+    await page.route(path, (route) =>
+      route.fulfill({ status: 503, json: { error: { message: 'Try again later' } } }),
     );
-    release();
+    await page.locator('#random-link').click();
+    await page.getByText('Messages couldn’t be loaded. Use Retry to try again.').waitFor();
+    assert.equal(await dot(page).count(), 1, 'a failed load marks nothing seen');
+    await page.unroute(path);
+    await page.locator('#team-link').click();
     await waitForAppIdle(page);
-    assert.equal(await dot(page).count(), 1, 'a superseded load marks nothing seen');
-    assert.equal(randomChannel(await unread(f)).first_unread_message_id, root.id);
-  } finally {
-    release();
-  }
-  await page.locator('#random-link').click();
-  await dot(page).waitFor({ state: 'hidden' });
-});
+    const { promise: started, resolve: requested } = Promise.withResolvers();
+    const { promise: held, resolve: release } = Promise.withResolvers();
+    await page.route(
+      path,
+      async (route) => {
+        const response = await route.fetch();
+        requested();
+        await held;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    try {
+      await page.locator('#random-link').click();
+      await started;
+      await page.locator('#team-link').click();
+      await page.waitForFunction(
+        () => document.querySelector('#thread-title').textContent === 'Team',
+      );
+      release();
+      await waitForAppIdle(page);
+      assert.equal(await dot(page).count(), 1, 'a superseded load marks nothing seen');
+      assert.equal(randomChannel(await unread(f)).first_unread_message_id, root.id);
+    } finally {
+      release();
+    }
+    await page.locator('#random-link').click();
+    await dot(page).waitFor({ state: 'hidden' });
+  },
+);

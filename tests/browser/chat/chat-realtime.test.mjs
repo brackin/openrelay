@@ -1,13 +1,11 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
-test(
+browserTest(
   'a healthy native stream delivers messages, receipts and reactions without periodic refresh',
   { timeout: 30000 },
-  async (t) => {
-    const f = await nativeBrowserFixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     await page.addInitScript(() => {
       const Source = window.EventSource;
       window.liveFrames = [];
@@ -67,18 +65,16 @@ test(
   },
 );
 
-test(
+browserTest(
   'chat falls back to bounded refresh when the event endpoint is unavailable',
   { timeout: 30000 },
-  async (t) => {
-    const f = await nativeBrowserFixture(t),
-      { page } = f;
+  async ({ page, start, send, muse, team }) => {
     await page.route('**/api/v1/browser/events?*', (route) =>
       route.fulfill({ status: 503, json: { error: { message: 'Stream unavailable' } } }),
     );
-    await f.start();
-    const message = await f.send(f.muse.token.token, 'A message delivered by the fallback', {
-      thread_id: f.team.id,
+    await start();
+    const message = await send(muse.token.token, 'A message delivered by the fallback', {
+      thread_id: team.id,
     });
     await page
       .locator(`#messages .message[data-message="${message.id}"]`)

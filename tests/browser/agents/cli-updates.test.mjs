@@ -1,13 +1,11 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import pkg from '../../../package.json' with { type: 'json' };
-import { nativeBrowserFixture } from '../../helpers/native-browser.mjs';
+import { browserTest } from '../../helpers/native-browser.mjs';
 
-test(
+browserTest(
   'the owner turns agent CLI self-updates off and on in Settings, and a failed save is undone',
   { timeout: 40000 },
-  async (t) => {
-    const f = await nativeBrowserFixture(t);
+  async (f) => {
     await f.start();
     const { page } = f;
     await page.goto(f.base + '/agents.html');

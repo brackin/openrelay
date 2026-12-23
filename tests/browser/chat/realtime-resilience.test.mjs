@@ -1,14 +1,12 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture as fixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 for (const prefix of ['main', 'topic'])
-  test(
+  browserTest(
     `${prefix} sends retain their original retry after a committed HTTP 408`,
     { timeout: 45000 },
-    async (t) => {
-      const f = await fixture(t),
-        { page, owner, muse, grok, team } = f;
+    async (f) => {
+      const { page, owner, muse, grok, team } = f;
       const root = await f.send(muse.token.token, 'The original discussion', {
         thread_id: team.id,
       });
@@ -104,13 +102,11 @@ for (const prefix of ['main', 'topic'])
     },
   );
 
-test(
+browserTest(
   'slow presence never blocks chat and an old identity response cannot expire a new session',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, team } = f;
-    const root = await f.send(muse.token.token, 'Ready before activity metadata', {
+  async ({ page, owner, muse, team, send, base }, t) => {
+    const root = await send(muse.token.token, 'Ready before activity metadata', {
       thread_id: team.id,
     });
     let release,
@@ -132,7 +128,7 @@ test(
         body: JSON.stringify({ error: { message: 'An old session expired' } }),
       });
     });
-    await page.goto(f.base + '/#access_key=' + owner.access_key);
+    await page.goto(base + '/#access_key=' + owner.access_key);
     await page.locator(`#messages .message[data-message="${root.id}"]`).waitFor({ timeout: 5000 });
     assert.equal(requests, 1, 'messages load while the activity lookup is still pending');
     await page.locator('#main-message').fill('A useful draft');
@@ -174,18 +170,16 @@ test(
   },
 );
 
-test(
+browserTest(
   'existing DM previews and ordering update live through summaries without opening hidden histories',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, codex } = f;
-    const direct = await f.send(muse.token.token, 'Old preview', { to: [owner.principal.id] });
-    await f.send(codex.token.token, 'Initially newest conversation', { to: [owner.principal.id] });
-    await f.start();
+  async ({ page, owner, muse, codex, send, start }) => {
+    const direct = await send(muse.token.token, 'Old preview', { to: [owner.principal.id] });
+    await send(codex.token.token, 'Initially newest conversation', { to: [owner.principal.id] });
+    await start();
     const paths = [];
     page.on('request', (request) => paths.push(new URL(request.url()).pathname));
-    await f.send(muse.token.token, 'A fresh preview, arriving now', { to: [owner.principal.id] });
+    await send(muse.token.token, 'A fresh preview, arriving now', { to: [owner.principal.id] });
     await page.waitForFunction(
       (id) =>
         document
@@ -217,20 +211,18 @@ test(
 );
 
 for (const scope of ['#messages', '#topic-messages'])
-  test(
+  browserTest(
     `arrivals preserve selected text and the open emoji picker in ${scope}`,
     { timeout: 45000 },
-    async (t) => {
-      const f = await fixture(t),
-        { page, muse, grok, team } = f;
-      const root = await f.send(muse.token.token, 'Keep the channel context', {
+    async ({ page, muse, grok, team, send, start }) => {
+      const root = await send(muse.token.token, 'Keep the channel context', {
         thread_id: team.id,
       });
-      const reply = await f.send(grok.token.token, 'Keep the reply context', {
+      const reply = await send(grok.token.token, 'Keep the reply context', {
         thread_id: team.id,
         reply_to: root.id,
       });
-      await f.start('topic=' + root.id);
+      await start('topic=' + root.id);
       await page.locator('#main-message').fill('Channel draft');
       await page.locator('#topic-message').fill('Thread draft');
       const message = scope === '#messages' ? root : reply,
@@ -248,7 +240,7 @@ for (const scope of ['#messages', '#topic-messages'])
         selection.removeAllRanges();
         selection.addRange(range);
       }, selector);
-      const arrival = await f.send(
+      const arrival = await send(
         muse.token.token,
         'A new message alongside the selection',
         destination,
@@ -260,7 +252,7 @@ for (const scope of ['#messages', '#topic-messages'])
       await page.locator(selector).hover();
       await page.locator(`${selector} .reaction-tools [data-reaction-add]`).click();
       await page.getByRole('searchbox', { name: 'Search emoji' }).fill('party');
-      const second = await f.send(
+      const second = await send(
         grok.token.token,
         'Another message while choosing a reaction',
         destination,

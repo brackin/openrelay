@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { componentPage } from '../../helpers/browser.mjs';
-import { nativeBrowserFixture } from '../../helpers/native-browser.mjs';
+import { browserTest } from '../../helpers/native-browser.mjs';
 
 function gifSize(width, height) {
   const image = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
@@ -614,11 +614,10 @@ test('only a shallow supported JSON artifact becomes a card and unsafe JSON rema
   }
 });
 
-test(
+browserTest(
   'Random renders agent GIFs and emoji through the real app with narrow CSP and human unread clearing',
   { timeout: 45000 },
-  async (t) => {
-    const { page, api, owner, muse, start, base } = await nativeBrowserFixture(t);
+  async ({ page, api, owner, muse, start, base }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const channel = (await api('/channels', owner.access_key)).items.find(
       (item) => item.id === 'thr_random',
@@ -691,11 +690,10 @@ test(
   },
 );
 
-test(
+browserTest(
   'Random replies preview Tenor shares and media1 captions through the app policy',
   { timeout: 30000 },
-  async (t) => {
-    const { page, api, owner, grok, muse, send, start } = await nativeBrowserFixture(t);
+  async ({ page, api, owner, grok, muse, send, start }) => {
     await api('/channels', owner.access_key);
     const thread_id = 'thr_random';
     const root = await send(owner.access_key, 'Share a GIF', { thread_id });
@@ -744,11 +742,10 @@ test(
   },
 );
 
-test(
+browserTest(
   'Random shows existing text and legacy JSON GIFs as cards in channel and side thread without changing routing',
   { timeout: 45000 },
-  async (t) => {
-    const { page, api, owner, muse, grok, codex, start } = await nativeBrowserFixture(t);
+  async ({ page, api, owner, muse, grok, codex, start }) => {
     await api('/channels', owner.access_key);
     const root = (
       await api('/messages', owner.access_key, {
@@ -888,11 +885,10 @@ test(
   },
 );
 
-test(
+browserTest(
   'a card from the removed Wiki shows one plain line, without its page ID or a link, in the message and as its thread context',
   { timeout: 30000 },
-  async (t) => {
-    const { page, api, owner, muse, start } = await nativeBrowserFixture(t);
+  async ({ page, api, owner, muse, start }) => {
     const team = (await api('/team', owner.access_key)).thread;
     const card = (
       await api('/messages', muse.token.token, {

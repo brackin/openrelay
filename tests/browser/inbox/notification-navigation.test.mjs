@@ -1,19 +1,15 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture as fixture } from '../../helpers/native-browser.mjs';
+import { browserTest } from '../../helpers/native-browser.mjs';
 
-test(
+browserTest(
   'a late notification-link failure cannot replace the current conversation or sign-in state',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
-    const message = await f.send(
-      f.muse.token.token,
-      'A message linked from a browser notification',
-      { thread_id: f.team.id, notify: 'all' },
-    );
-    await f.start();
+  async ({ page, send, muse, team, start }) => {
+    const message = await send(muse.token.token, 'A message linked from a browser notification', {
+      thread_id: team.id,
+      notify: 'all',
+    });
+    await start();
     const { promise: held, resolve: release } = Promise.withResolvers();
     const { promise: waiting, resolve: arrived } = Promise.withResolvers();
     await page.route(`**/api/v1/messages/${message.id}`, async (route) => {
@@ -52,17 +48,15 @@ test(
   },
 );
 
-test(
+browserTest(
   'a current notification-link failure is shown in the app without an unhandled rejection',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
-    const message = await f.send(f.muse.token.token, 'An addressed update', {
-      thread_id: f.team.id,
+  async ({ page, send, muse, team, start }) => {
+    const message = await send(muse.token.token, 'An addressed update', {
+      thread_id: team.id,
       notify: 'all',
     });
-    await f.start();
+    await start();
     await page.route(`**/api/v1/messages/${message.id}`, (route) =>
       route.fulfill({
         status: 503,

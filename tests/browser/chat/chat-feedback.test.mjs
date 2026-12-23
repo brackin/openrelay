@@ -1,9 +1,8 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 
 import { join } from 'node:path';
-import { nativeBrowserFixture as fixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 import { proofDirectory } from '../../helpers/browser.mjs';
 
 const messageRow = (page, message, scope = '#messages') =>
@@ -18,12 +17,11 @@ async function openTopic(f, root) {
   await f.page.waitForFunction(() => !document.querySelector('#topic-message').readOnly);
 }
 
-test(
+browserTest(
   'Team, direct messages and reply threads group consecutive authors but retain every timestamp',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     const root = await f.send(f.codex.token.token, 'A discussion with compact replies', {
       thread_id: f.team.id,
     });
@@ -79,12 +77,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'pending channel and thread messages are local previews until the held request actually commits',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     const root = await f.send(f.muse.token.token, 'Reply here too', { thread_id: f.team.id });
     await f.start();
     const metadata = [];
@@ -166,12 +163,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'failed provisional sends retry the same idempotent request and become one confirmed message',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     await f.start();
     const requests = [];
     await page.route('**/api/v1/messages', async (route) => {
@@ -208,12 +204,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'a live server confirmation replaces the preview before a delayed POST response without duplicates',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     await f.start();
     assert.ok(f.app.browsers.clients.size > 0, 'the browser has a native live subscription');
     const held = Promise.withResolvers(),
@@ -263,12 +258,11 @@ test(
 );
 
 for (const prefix of ['main', 'topic'])
-  test(
+  browserTest(
     `${prefix} arrival count preserves the reading anchor and selected text until jumping to latest`,
     { timeout: 45000 },
-    async (t) => {
-      const f = await fixture(t),
-        { page } = f;
+    async (f) => {
+      const { page } = f;
       await page.setViewportSize({ width: prefix === 'main' ? 320 : 390, height: 720 });
       const root = await f.send(f.muse.token.token, 'The discussion root', {
         thread_id: f.team.id,
@@ -394,21 +388,19 @@ for (const prefix of ['main', 'topic'])
     },
   );
 
-test(
+browserTest(
   'a notification highlights its exact reply while reduced motion disables animated feedback',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
-    const root = await f.send(f.muse.token.token, 'A discussion to revisit', {
-      thread_id: f.team.id,
+  async ({ page, send, muse, team, grok, start }) => {
+    const root = await send(muse.token.token, 'A discussion to revisit', {
+      thread_id: team.id,
     });
-    const reply = await f.send(f.grok.token.token, 'This is the exact reply to reveal', {
-      thread_id: f.team.id,
+    const reply = await send(grok.token.token, 'This is the exact reply to reveal', {
+      thread_id: team.id,
       reply_to: root.id,
     });
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await f.start();
+    await start();
     await page.locator('#inbox-link').click();
     const notification = page.locator(`.inbox-item[data-inbox-message="${reply.id}"]`);
     await notification.waitFor();
@@ -442,12 +434,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'mobile continuation footers and reaction targets stay compact, separate and usable',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     const root = await f.send(f.grok.token.token, 'Discuss the launch here', {
       thread_id: f.team.id,
     });
@@ -550,16 +541,14 @@ test(
   },
 );
 
-test(
+browserTest(
   'narrow composer keeps locked recipients and visibility clear while sending and retrying',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async ({ page, start, muse }) => {
     await page.setViewportSize({ width: 320, height: 720 });
-    await f.start();
+    await start();
     await page.locator('#main-attention-label').click();
-    await page.locator(`#main-targets input[value="${f.muse.principal.id}"]`).check();
+    await page.locator(`#main-targets input[value="${muse.principal.id}"]`).check();
     await page.locator('#main-attention-label').click();
     const held = Promise.withResolvers(),
       requested = Promise.withResolvers();

@@ -1,7 +1,11 @@
 import { messagePosted, savedDrafts } from '../../helpers/chat-browser.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture as fixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  nativeBrowserFixture as fixture,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 
 // What the chat keeps while people move around it: drafts and recipients per reply thread, the
 // reading place when earlier history loads, the conversation list cursor, a rejected send's text,
@@ -31,20 +35,18 @@ function firstInView(page, scroll, rows) {
   );
 }
 
-test(
+browserTest(
   'reply drafts and their recipients are kept per thread across threads, conversations and a reload',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, base, owner, muse, team } = f;
-    const first = await f.send(muse.token.token, 'The first discussion.', { thread_id: team.id });
-    const second = await f.send(muse.token.token, 'The second discussion.', {
+  async ({ page, base, owner, muse, team, send, start }) => {
+    const first = await send(muse.token.token, 'The first discussion.', { thread_id: team.id });
+    const second = await send(muse.token.token, 'The second discussion.', {
       thread_id: team.id,
     });
-    const direct = await f.send(muse.token.token, 'A direct question.', {
+    const direct = await send(muse.token.token, 'A direct question.', {
       to: [owner.principal.id],
     });
-    await f.start();
+    await start();
     await openTopic(page, first);
     await page.locator('#topic-message').fill('Draft for the first discussion.');
     await page.locator('#topic-attention-label').click();
@@ -100,12 +102,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'a rejected send drops its attempt and keeps its text and focus; an oversized message is refused locally',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, team } = f;
+  async (f) => {
+    const { page, owner, team } = f;
     await f.start();
     const keys = [];
     page.on('request', (request) => {
@@ -169,26 +170,24 @@ test(
   },
 );
 
-test(
+browserTest(
   'loading earlier messages and replies keeps the first message in view in place',
   { timeout: 90000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, muse, grok, team } = f;
+  async ({ page, muse, grok, team, send, start }) => {
     const roots = [];
     for (let index = 0; index < 40; index++)
       roots.push(
-        await f.send(index % 2 ? grok.token.token : muse.token.token, `Earlier root ${index}.`, {
+        await send(index % 2 ? grok.token.token : muse.token.token, `Earlier root ${index}.`, {
           thread_id: team.id,
         }),
       );
     const thread = roots.at(-1);
     for (let index = 0; index < 40; index++)
-      await f.send(index % 2 ? grok.token.token : muse.token.token, `Earlier reply ${index}.`, {
+      await send(index % 2 ? grok.token.token : muse.token.token, `Earlier reply ${index}.`, {
         thread_id: team.id,
         reply_to: thread.id,
       });
-    await f.start();
+    await start();
     const panes = [
       {
         scroll: '#message-scroll',
@@ -231,15 +230,13 @@ test(
   },
 );
 
-test(
+browserTest(
   'an agent page marks a reply thread read through its latest loaded reply; a person page posts no marker',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, base, muse, grok, team } = f;
-    const root = await f.send(muse.token.token, 'A discussion to read.', { thread_id: team.id });
-    await f.send(grok.token.token, 'The first reply.', { thread_id: team.id, reply_to: root.id });
-    const latest = await f.send(muse.token.token, 'The second reply.', {
+  async ({ page, base, muse, grok, team, send, start }) => {
+    const root = await send(muse.token.token, 'A discussion to read.', { thread_id: team.id });
+    await send(grok.token.token, 'The first reply.', { thread_id: team.id, reply_to: root.id });
+    const latest = await send(muse.token.token, 'The second reply.', {
       thread_id: team.id,
       reply_to: root.id,
     });
@@ -251,7 +248,7 @@ test(
     });
     const reply = (message) =>
       page.locator(`#topic-messages .message[data-message="${message.id}"]`);
-    await f.start('topic=' + root.id);
+    await start('topic=' + root.id);
     await reply(latest).waitFor();
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await waitForAppIdle(page);
@@ -278,7 +275,7 @@ test(
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await waitForAppIdle(page);
     assert.equal(markers.length, 1);
-    const newer = await f.send(grok.token.token, 'A newer reply.', {
+    const newer = await send(grok.token.token, 'A newer reply.', {
       thread_id: team.id,
       reply_to: root.id,
     });
@@ -329,26 +326,34 @@ test('Load more conversations follows the conversation list cursor', async (t) =
   assert.ok(cursor, 'the second page follows the first page’s cursor');
 });
 
-test('a failed sync shows its error until Retry syncs again', { timeout: 45000 }, async (t) => {
-  const f = await fixture(t),
-    { page } = f;
-  await f.start();
-  let failures = 0,
-    failing = true;
-  await page.route('**/api/v1/browser/changes', (route) => {
-    if (!failing) return route.fallback();
-    failures++;
-    return route.fulfill({ status: 503, json: { error: { message: 'Changes are unavailable.' } } });
-  });
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
-  await page.locator('#workspace-error').waitFor({ state: 'visible' });
-  assert.equal(await page.locator('#workspace-error-text').innerText(), 'Changes are unavailable.');
-  // The automatic retry backs off: 4 seconds after the first failure, then 8.
-  const deadline = Date.now() + 10000;
-  while (failures < 2 && Date.now() < deadline) await new Promise((done) => setTimeout(done, 50));
-  assert.equal(failures, 2);
-  failing = false;
-  await page.locator('#retry-refresh').click();
-  await page.locator('#workspace-error').waitFor({ state: 'hidden', timeout: 4000 });
-  assert.equal(await page.locator('#workspace-error-text').textContent(), '');
-});
+browserTest(
+  'a failed sync shows its error until Retry syncs again',
+  { timeout: 45000 },
+  async ({ page, start }) => {
+    await start();
+    let failures = 0,
+      failing = true;
+    await page.route('**/api/v1/browser/changes', (route) => {
+      if (!failing) return route.fallback();
+      failures++;
+      return route.fulfill({
+        status: 503,
+        json: { error: { message: 'Changes are unavailable.' } },
+      });
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.locator('#workspace-error').waitFor({ state: 'visible' });
+    assert.equal(
+      await page.locator('#workspace-error-text').innerText(),
+      'Changes are unavailable.',
+    );
+    // The automatic retry backs off: 4 seconds after the first failure, then 8.
+    const deadline = Date.now() + 10000;
+    while (failures < 2 && Date.now() < deadline) await new Promise((done) => setTimeout(done, 50));
+    assert.equal(failures, 2);
+    failing = false;
+    await page.locator('#retry-refresh').click();
+    await page.locator('#workspace-error').waitFor({ state: 'hidden', timeout: 4000 });
+    assert.equal(await page.locator('#workspace-error-text').textContent(), '');
+  },
+);

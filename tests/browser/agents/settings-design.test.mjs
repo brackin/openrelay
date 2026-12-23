@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  nativeBrowserFixture,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 
 test('Settings follows the chat typography and navigation layout', async (t) => {
   const f = await nativeBrowserFixture(t);
@@ -50,14 +54,12 @@ test('Settings follows the chat typography and navigation layout', async (t) => 
   await page.locator('#main-message').waitFor();
 });
 
-test(
+browserTest(
   'agent details keep identity, profile and connection in one place',
   { timeout: 30000 },
-  async (t) => {
-    const f = await nativeBrowserFixture(t),
-      { page, muse } = f;
-    await f.start();
-    await page.goto(f.base + '/agents.html');
+  async ({ page, muse, start, base, api, owner }) => {
+    await start();
+    await page.goto(base + '/agents.html');
     await page.locator('.agent-card').first().waitFor();
     assert.equal(await page.locator('#instructions').isHidden(), true);
     assert.equal(await page.locator('#connect-dialog').isHidden(), true);
@@ -79,12 +81,12 @@ test(
     await page.waitForFunction(
       () => document.querySelector('#agent-profile-result').textContent === 'Changes saved.',
     );
-    const people = await f.api('/principals', f.owner.access_key),
+    const people = await api('/principals', owner.access_key),
       changed = people.items.find((item) => item.id === muse.principal.id);
     assert.equal(changed.name, 'Muse personal');
     assert.equal(changed.avatar, 'preset:dots');
     assert.equal(
-      (await f.api('/me', muse.token.token)).principal.id,
+      (await api('/me', muse.token.token)).principal.id,
       muse.principal.id,
       'editing a profile preserves existing agent authentication',
     );
@@ -95,7 +97,7 @@ test(
       /Messages wait for the next check/,
     );
     assert.equal(
-      (await f.api('/agents/' + muse.principal.id + '/native-wake', f.owner.access_key)).configured,
+      (await api('/agents/' + muse.principal.id + '/native-wake', owner.access_key)).configured,
       false,
       'viewing setup does not turn on notifications',
     );
@@ -113,14 +115,12 @@ test(
   },
 );
 
-test(
+browserTest(
   'shared instructions preview is safe and deliberate edits can be cancelled or saved',
   { timeout: 30000 },
-  async (t) => {
-    const f = await nativeBrowserFixture(t),
-      { page } = f;
-    await f.start();
-    await page.goto(f.base + '/agents.html#instructions');
+  async ({ page, start, base, api, owner }) => {
+    await start();
+    await page.goto(base + '/agents.html#instructions');
     await page.locator('#skill-preview').waitFor();
     assert.equal(await page.locator('#skill-editing').isHidden(), true);
     const original = await page.locator('#skill-instructions').inputValue();
@@ -142,19 +142,17 @@ test(
     assert.match(await page.locator('#skill-preview').innerText(), /<img src=x/);
     assert.equal(await page.locator('#skill-preview img').count(), 0);
     assert.equal(await page.evaluate(() => window.injected), undefined);
-    assert.equal((await f.api('/coordination', f.owner.access_key)).instructions, text);
+    assert.equal((await api('/coordination', owner.access_key)).instructions, text);
   },
 );
 
 // The one owner path for adding an agent: Settings creates an invitation, the agent redeems it, and it shows access separately from pickup.
-test(
+browserTest(
   'approving a Settings invitation grants access without implying an inbox check',
   { timeout: 30000 },
-  async (t) => {
-    const f = await nativeBrowserFixture(t),
-      { page } = f;
-    await f.start();
-    await page.goto(f.base + '/agents.html');
+  async ({ page, start, base, api, owner }) => {
+    await start();
+    await page.goto(base + '/agents.html');
     await page.locator('.agent-card').first().waitFor();
     await page.locator('#add-agent').click();
     await page.locator('#connect-dialog').waitFor();
@@ -166,9 +164,9 @@ test(
     await page.locator('#invitation').waitFor();
     const packet = await page.locator('#invitation-packet').inputValue();
     const code = packet.match(/#agent-invite=(agp_[\w-]+)/)[1];
-    assert.ok(packet.includes(`join --invite '${f.base}/#agent-invite=${code}' --manual`));
+    assert.ok(packet.includes(`join --invite '${base}/#agent-invite=${code}' --manual`));
     assert.equal(await page.isVisible('#setup-address'), false);
-    const hermes = (await f.api('/principals', f.owner.access_key)).items.find(
+    const hermes = (await api('/principals', owner.access_key)).items.find(
       (item) => item.name === 'Hermes',
     );
     await page.waitForFunction(
@@ -184,7 +182,7 @@ test(
       await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)),
     ).toString('hex');
     assert.equal(
-      (await f.api('/pairings/request', null, { code, token_hash: tokenHash })).pairing.status,
+      (await api('/pairings/request', null, { code, token_hash: tokenHash })).pairing.status,
       'approved',
     );
     await page.locator('#setup-refresh').click();
@@ -195,17 +193,16 @@ test(
     );
     assert.equal(await page.locator('#setup-notifications').isVisible(), true);
     assert.equal((await page.locator(`[data-agent-id="${hermes.id}"]`).count()) > 0, true);
-    assert.equal((await f.api('/me', token)).principal.id, hermes.id);
+    assert.equal((await api('/me', token)).principal.id, hermes.id);
     assert.equal(await page.isVisible('#advanced-connections'), false);
   },
 );
 
-test(
+browserTest(
   'Chat and Settings share default, saved and fallback avatars',
   { timeout: 45000 },
-  async (t) => {
-    const f = await nativeBrowserFixture(t),
-      { page, muse, grok, codex } = f;
+  async (f) => {
+    const { page, muse, grok, codex } = f;
     await f.start();
     const headerIcon = (person) =>
       page.locator(`#thread-avatars [data-person-id="${person.id}"] .avatar`);
@@ -327,11 +324,10 @@ test(
   },
 );
 
-test(
+browserTest(
   'Settings, Access and Help keep touch targets and forms usable on tablets and narrow windows',
   { timeout: 45000 },
-  async (t) => {
-    const f = await nativeBrowserFixture(t);
+  async (f) => {
     await f.start();
     const cookies = await f.page.context().cookies();
     for (const options of [

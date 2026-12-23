@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { nativeBrowserFixture as fixture } from '../../helpers/native-browser.mjs';
+import { browserTest, nativeBrowserFixture as fixture } from '../../helpers/native-browser.mjs';
 import { proofDirectory } from '../../helpers/browser.mjs';
 
 const dates = {
@@ -40,32 +40,30 @@ async function assertTime(page, scope, message, date) {
   );
 }
 
-test(
+browserTest(
   'Team, Random and DM roots and replies show time of day for both historical and same-day messages',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, muse, owner, app } = f;
+  async ({ page, muse, owner, app, api, send, start }) => {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'America/Los_Angeles' });
     await cdp.send('Emulation.setLocaleOverride', { locale: 'en-US' });
     await page.clock.setFixedTime(new Date('2026-11-19T20:00:00.000Z'));
-    await f.api('/channels', owner.access_key);
+    await api('/channels', owner.access_key);
     const conversations = [];
     for (const [name, destination] of [
       ['Team', { thread_id: 'thr_team' }],
       ['Random', { thread_id: 'thr_random' }],
       ['Muse', { to: [owner.principal.id] }],
     ]) {
-      const historical = await f.send(muse.token.token, name + ' historical root.', destination);
-      const recent = await f.send(muse.token.token, name + ' current root.', {
+      const historical = await send(muse.token.token, name + ' historical root.', destination);
+      const recent = await send(muse.token.token, name + ' current root.', {
         thread_id: historical.thread_id,
       });
-      const oldReply = await f.send(muse.token.token, name + ' historical reply.', {
+      const oldReply = await send(muse.token.token, name + ' historical reply.', {
         thread_id: historical.thread_id,
         reply_to: historical.id,
       });
-      const newReply = await f.send(muse.token.token, name + ' current reply.', {
+      const newReply = await send(muse.token.token, name + ' current reply.', {
         thread_id: historical.thread_id,
         reply_to: historical.id,
       });
@@ -81,7 +79,7 @@ test(
       }
       conversations.push({ name, historical, recent, oldReply, newReply });
     }
-    await f.start();
+    await start();
     for (const { name, historical, recent, oldReply, newReply } of conversations) {
       await page.evaluate((id) => {
         location.hash = 'thread=' + id;
@@ -186,19 +184,17 @@ test('sign-in, app connections, Help and Settings render the same bundled type a
   }
 });
 
-test(
+browserTest(
   'the self-hosted Inter font is served as WOFF2 and actually renders message glyphs',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, muse } = f;
-    await f.send(muse.token.token, 'Reliable context, thoughtfully shared.', {
+  async ({ page, muse, send, start, base }) => {
+    await send(muse.token.token, 'Reliable context, thoughtfully shared.', {
       thread_id: 'thr_team',
     });
     const downloaded = page.waitForResponse(
       (response) => new URL(response.url()).pathname === '/InterVariable.woff2',
     );
-    await f.start();
+    await start();
     const font = await downloaded;
     assert.equal(font.status(), 200);
     assert.match(font.headers()['content-type'], /font\/woff2/);
@@ -206,7 +202,7 @@ test(
     assert.equal(bytes.subarray(0, 4).toString('ascii'), 'wOF2');
     assert.ok(bytes.length > 10000);
     await assertInter(page, '#messages .message-text');
-    const license = await page.request.get(f.base + '/Inter-LICENSE.txt');
+    const license = await page.request.get(base + '/Inter-LICENSE.txt');
     assert.equal(license.status(), 200);
     assert.match(license.headers()['content-type'], /^text\/plain/);
     assert.match(await license.text(), /SIL OPEN FONT LICENSE/i);
@@ -233,17 +229,15 @@ async function composerBounds(page, prefix) {
   }, prefix);
 }
 
-test(
+browserTest(
   'mobile channel and thread composers start compact, grow for multiline drafts and stay inside the viewport',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, muse } = f;
-    const root = await f.send(muse.token.token, 'A little room to talk.', {
+  async ({ page, muse, send, start }) => {
+    const root = await send(muse.token.token, 'A little room to talk.', {
       thread_id: 'thr_team',
     });
     await page.setViewportSize({ width: 390, height: 844 });
-    await f.start();
+    await start();
     for (const viewport of [
       { width: 390, height: 844 },
       { width: 320, height: 560 },

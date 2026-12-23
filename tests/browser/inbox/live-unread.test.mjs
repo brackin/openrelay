@@ -1,9 +1,8 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { proofDirectory } from '../../helpers/browser.mjs';
-import { nativeBrowserFixture as fixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 async function summary(f) {
   const response = await f.page.request.get(f.base + '/api/v1/browser/unread');
@@ -21,25 +20,23 @@ async function waitUntil(run, predicate, message) {
   assert.fail(message + ': ' + JSON.stringify(value));
 }
 
-test(
+browserTest(
   'recent chronological roots and paged replies receive their latest messages automatically',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, team } = f;
+  async ({ page, owner, muse, team, send, start }) => {
     const roots = [];
     for (let i = 0; i < 42; i++)
-      roots.push(await f.send(owner.access_key, 'Root ' + i, { thread_id: team.id }));
+      roots.push(await send(owner.access_key, 'Root ' + i, { thread_id: team.id }));
     const replies = [];
     for (let i = 0; i < 34; i++)
       replies.push(
-        await f.send(owner.access_key, 'Reply ' + i, {
+        await send(owner.access_key, 'Reply ' + i, {
           thread_id: team.id,
           reply_to: roots[0].id,
           mentions: [muse.principal.id],
         }),
       );
-    await f.start();
+    await start();
     assert.equal(await page.locator('#messages .message').count(), 30);
     assert.equal(
       await page.locator('#messages .message').first().getAttribute('data-message'),
@@ -52,7 +49,7 @@ test(
     assert.equal(await page.locator('#more-messages').isVisible(), true);
     assert.equal(await page.locator('#team-intro,[data-action="follow"],#topic-follow').count(), 0);
     await page.locator('#main-message').fill('Draft stays here');
-    const latest = await f.send(muse.token.token, 'Live latest root', { thread_id: team.id });
+    const latest = await send(muse.token.token, 'Live latest root', { thread_id: team.id });
     await page
       .locator(`#messages .message[data-message="${latest.id}"]`)
       .waitFor({ timeout: 10000 });
@@ -67,7 +64,7 @@ test(
       await page.locator('#topic-messages .message').first().getAttribute('data-message'),
       replies[4].id,
     );
-    const reply = await f.send(muse.token.token, 'New branch reply', {
+    const reply = await send(muse.token.token, 'New branch reply', {
       thread_id: team.id,
       reply_to: roots[0].id,
     });
@@ -84,12 +81,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'visible DM replies clear unread inline; new-on-arrival markers persist only for that visit',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse } = f;
+  async (f) => {
+    const { page, owner, muse } = f;
     const root = await f.send(muse.token.token, 'Direct root for the owner', {
       to: [owner.principal.id],
     });
@@ -178,12 +174,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'a reply arriving in the thread you are reading never flashes unread in the sidebar',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, team } = f;
+  async (f) => {
+    const { page, owner, muse, team } = f;
     const root = await f.send(owner.access_key, 'Plan the offsite', { thread_id: team.id });
     await f.send(muse.token.token, 'First idea', { thread_id: team.id, reply_to: root.id });
     await f.start();
@@ -242,12 +237,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'missed messages can open an old conversation missing from the first sidebar page',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse } = f;
+  async (f) => {
+    const { page, owner, muse } = f;
     const root = await f.send(muse.token.token, 'Old direct message waiting for you', {
       to: [owner.principal.id],
     });
@@ -278,12 +272,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'owner observer deep links show DM replies with no composer; Jump to unread loads and marks older messages',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, muse, grok } = f;
+  async (f) => {
+    const { page, muse, grok } = f;
     const root = await f.send(muse.token.token, 'Agent-only root', { to: [grok.principal.id] });
     const replies = [];
     for (let i = 0; i < 36; i++)
@@ -321,15 +314,13 @@ test(
   },
 );
 
-test(
+browserTest(
   'slow loads use bounded change checks and transient unread failures recover promptly',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, muse, team } = f;
-    const root = await f.send(muse.token.token, 'Slow reply branch', { thread_id: team.id });
-    await f.send(muse.token.token, 'Inside slow branch', { thread_id: team.id, reply_to: root.id });
-    await f.start();
+  async ({ page, muse, team, send, start }) => {
+    const root = await send(muse.token.token, 'Slow reply branch', { thread_id: team.id });
+    await send(muse.token.token, 'Inside slow branch', { thread_id: team.id, reply_to: root.id });
+    await start();
     const { promise: held, resolve: release } = Promise.withResolvers();
     const { promise: requested, resolve: arrived } = Promise.withResolvers();
     let first = true,
@@ -359,7 +350,7 @@ test(
       failedAt = Date.now();
       await route.fulfill({ status: 503, json: { error: { message: 'Temporary test outage' } } });
     });
-    const newReply = await f.send(muse.token.token, 'Unread status retries promptly', {
+    const newReply = await send(muse.token.token, 'Unread status retries promptly', {
       thread_id: team.id,
       reply_to: root.id,
     });
@@ -376,9 +367,8 @@ test(
   },
 );
 
-test('a hidden tab marks nothing seen until it is shown', { timeout: 60000 }, async (t) => {
-  const f = await fixture(t),
-    { page, owner, muse } = f;
+browserTest('a hidden tab marks nothing seen until it is shown', { timeout: 60000 }, async (f) => {
+  const { page, owner, muse } = f;
   const target = await f.send(muse.token.token, 'Opened while the tab is in the background', {
     to: [owner.principal.id],
   });

@@ -1,6 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture as fixture } from '../../helpers/native-browser.mjs';
+import { browserTest } from '../../helpers/native-browser.mjs';
 
 async function expireSession(page) {
   await page.context().clearCookies();
@@ -8,14 +7,12 @@ async function expireSession(page) {
   await page.locator('#auth-form').waitFor();
 }
 
-test(
+browserTest(
   'drafts restore after session expiry and explicit sign-out clears private drafts',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner } = f;
-    await f.send(f.muse.token.token, 'A conversation', { thread_id: f.team.id });
-    await f.start();
+  async ({ page, owner, send, muse, team, start }) => {
+    await send(muse.token.token, 'A conversation', { thread_id: team.id });
+    await start();
     await page.locator('#main-message').fill('Keep this unsent message.');
     await expireSession(page);
     assert.equal(
@@ -57,12 +54,11 @@ async function delayedFailure(page, path, message) {
   };
 }
 
-test(
+browserTest(
   'late failures from previous conversations cannot overwrite the current view',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async (f) => {
+    const { page } = f;
     const direct = (agent) => f.send(f.owner.access_key, 'Direct', { to: [agent.principal.id] });
     const muse = await direct(f.muse),
       grok = await direct(f.grok);
@@ -105,13 +101,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'a successful send stays successful when refreshing messages fails',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, app } = f;
-    await f.start();
+  async ({ page, app, start }) => {
+    await start();
     await page.locator('#main-message').fill('This send succeeds.');
     await page.route('**/api/v1/team?*', (route) =>
       route.fulfill({
@@ -134,15 +128,13 @@ test(
   },
 );
 
-test(
+browserTest(
   'shared-instruction drafts survive reload and expiry, respect conflicts, and clear after save',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, base, owner, api } = f;
+  async ({ page, base, owner, api, signIn }) => {
     const draft = 'openrelay-skill-draft:' + owner.principal.id;
     const policy = () => api('/coordination', owner.access_key);
-    await f.signIn();
+    await signIn();
     await page.goto(base + '/agents.html');
     await page.locator('#instructions-tab').click();
     await page.locator('#edit-skill').click();
@@ -164,7 +156,7 @@ test(
       data: { expected_version: 1, instructions: 'A newer shared version.' },
     });
     assert.ok(update.ok());
-    await f.signIn();
+    await signIn();
     await page.goto(base + '/agents.html');
     await page.waitForFunction(() => !document.querySelector('#skill-instructions').readOnly);
     assert.equal(

@@ -1,6 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture as fixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 const displayed = (page) =>
   page
@@ -19,12 +18,11 @@ async function enter(page) {
 }
 
 for (const group of [false, true])
-  test(
+  browserTest(
     `${group ? 'Legacy multi-member DM' : 'DM'} displays all replies inline and receives new messages without a side thread`,
     { timeout: 45000 },
-    async (t) => {
-      const f = await fixture(t),
-        { page, owner, muse, grok } = f;
+    async (f) => {
+      const { page, owner, muse, grok } = f;
       const root = await f.send(muse.token.token, 'The original conversation', {
         to: [owner.principal.id, ...(group ? [grok.principal.id] : [])],
       });
@@ -110,27 +108,25 @@ for (const group of [false, true])
   );
 
 for (const listed of [true, false])
-  test(
+  browserTest(
     `opening a ${listed ? 'listed' : 'paged-off'} DM link only requests missing details`,
     { timeout: 45000 },
-    async (t) => {
-      const f = await fixture(t),
-        { page, owner, muse } = f;
-      const root = await f.send(muse.token.token, 'Private conversation', {
+    async ({ page, owner, muse, send, api, base }) => {
+      const root = await send(muse.token.token, 'Private conversation', {
         to: [owner.principal.id],
       });
-      const linked = await f.send(owner.access_key, 'Linked reply', {
+      const linked = await send(owner.access_key, 'Linked reply', {
         thread_id: root.thread_id,
         reply_to: root.id,
       });
       if (!listed) {
         for (let i = 0; i < 31; i++) {
-          const { thread } = await f.api('/threads', owner.access_key, {
+          const { thread } = await api('/threads', owner.access_key, {
             kind: 'group',
             title: 'Other group ' + i,
             members: [muse.principal.id],
           });
-          await f.send(owner.access_key, 'Newer activity', { thread_id: thread.id });
+          await send(owner.access_key, 'Newer activity', { thread_id: thread.id });
         }
       }
       const history = [];
@@ -145,7 +141,7 @@ for (const listed of [true, false])
         if (url.pathname === '/api/v1/messages/' + linked.id) lookups++;
       });
       await page.goto(
-        f.base +
+        base +
           '/#' +
           new URLSearchParams({
             access_key: owner.access_key,
@@ -164,24 +160,22 @@ for (const listed of [true, false])
     },
   );
 
-test(
+browserTest(
   'DM history paginates without gaps and older notification links open the exact inline message on mobile',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse } = f;
-    const root = await f.send(muse.token.token, 'Beginning of a long DM', {
+  async ({ page, owner, muse, send, start }) => {
+    const root = await send(muse.token.token, 'Beginning of a long DM', {
         to: [owner.principal.id],
       }),
       messages = [root];
     for (let index = 1; index <= 65; index++)
       messages.push(
-        await f.send(muse.token.token, 'DM message ' + index, {
+        await send(muse.token.token, 'DM message ' + index, {
           thread_id: root.thread_id,
           ...(index % 3 ? { reply_to: messages[index - 1].id } : {}),
         }),
       );
-    await f.start('thread=' + root.thread_id);
+    await start('thread=' + root.thread_id);
     assert.deepEqual(
       await displayed(page),
       messages.slice(-30).map((message) => message.id),
@@ -228,31 +222,31 @@ test(
   },
 );
 
-test('private group conversations keep their reply threads', { timeout: 45000 }, async (t) => {
-  const f = await fixture(t),
-    { page, owner, muse, grok } = f;
-  const root = await f.send(muse.token.token, 'A shared group discussion', {
-    to: [owner.principal.id, grok.principal.id],
-  });
-  const reply = await f.send(grok.token.token, 'A group reply', {
-    thread_id: root.thread_id,
-    reply_to: root.id,
-  });
-  await f.start('thread=' + root.thread_id);
-  assert.deepEqual(await displayed(page), [root.id]);
-  await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
-  await page.locator(`#topic-messages .message[data-message="${reply.id}"]`).waitFor();
-  assert.equal(await page.locator('#topic-panel').isVisible(), true);
-});
+browserTest(
+  'private group conversations keep their reply threads',
+  { timeout: 45000 },
+  async ({ page, owner, muse, grok, send, start }) => {
+    const root = await send(muse.token.token, 'A shared group discussion', {
+      to: [owner.principal.id, grok.principal.id],
+    });
+    const reply = await send(grok.token.token, 'A group reply', {
+      thread_id: root.thread_id,
+      reply_to: root.id,
+    });
+    await start('thread=' + root.thread_id);
+    assert.deepEqual(await displayed(page), [root.id]);
+    await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+    await page.locator(`#topic-messages .message[data-message="${reply.id}"]`).waitFor();
+    assert.equal(await page.locator('#topic-panel').isVisible(), true);
+  },
+);
 
-test(
+browserTest(
   'legacy DM drafts are recoverable and uncertain replies keep their exact retry while new messages stay flat',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse } = f;
-    const root = await f.send(muse.token.token, 'First DM topic', { to: [owner.principal.id] });
-    const other = await f.send(muse.token.token, 'Another DM topic', { thread_id: root.thread_id });
+  async ({ page, owner, muse, send, base, start, app }) => {
+    const root = await send(muse.token.token, 'First DM topic', { to: [owner.principal.id] });
+    const other = await send(muse.token.token, 'Another DM topic', { thread_id: root.thread_id });
     const data = {
         thread_id: root.thread_id,
         type: 'text',
@@ -261,7 +255,7 @@ test(
         mentions: [muse.principal.id],
       },
       key = 'direct-draft-exact-retry';
-    const committed = await fetch(f.base + '/api/v1/messages', {
+    const committed = await fetch(base + '/api/v1/messages', {
       method: 'POST',
       headers: {
         Authorization: 'Bearer ' + owner.access_key,
@@ -271,7 +265,7 @@ test(
       body: JSON.stringify(data),
     });
     const saved = (await committed.json()).message;
-    await f.start('thread=' + root.thread_id);
+    await start('thread=' + root.thread_id);
     await page.evaluate(
       ({ identity, root, other, attempt }) => {
         sessionStorage.setItem(
@@ -317,7 +311,7 @@ test(
     assert.equal(await page.locator('.direct-drafts').isHidden(), true);
     await waitForAppIdle(page);
     assert.equal(
-      f.app.database.prepare('SELECT reply_to FROM messages WHERE id=?').get(saved.id).reply_to,
+      app.database.prepare('SELECT reply_to FROM messages WHERE id=?').get(saved.id).reply_to,
       other.id,
     );
   },

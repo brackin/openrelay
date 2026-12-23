@@ -1,6 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture as fixture } from '../../helpers/native-browser.mjs';
+import { browserTest } from '../../helpers/native-browser.mjs';
 
 const box = (locator) =>
   locator.evaluate((element) => {
@@ -13,16 +12,14 @@ const inside = (inner, outer) =>
   inner.top >= outer.top - 0.5 &&
   inner.bottom <= outer.bottom + 0.5;
 
-test(
+browserTest(
   'messages rest on the composer in a centred column that still scrolls with many messages',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, muse, team } = f;
-    const first = await f.send(muse.token.token, 'The first message of the day', {
+  async ({ page, muse, team, send, start }) => {
+    const first = await send(muse.token.token, 'The first message of the day', {
       thread_id: team.id,
     });
-    await f.start();
+    await start();
     const scroller = page.locator('#message-scroll'),
       column = page.locator('#message-scroll > .message-column'),
       card = page.locator('#main-composer .composer-surface');
@@ -45,7 +42,7 @@ test(
     );
     assert.ok(few.last.top > few.scroller.top + few.scroller.height / 2);
     for (let index = 0; index < 40; index++)
-      await f.send(muse.token.token, `Status line ${index + 1} of the long afternoon`, {
+      await send(muse.token.token, `Status line ${index + 1} of the long afternoon`, {
         thread_id: team.id,
       });
     await page
@@ -79,20 +76,18 @@ test(
   },
 );
 
-test(
+browserTest(
   'a direct message row is one line, its dot alone showing activity, with the full "Last active" text for assistive tech',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, team } = f;
-    const direct = await f.send(owner.access_key, 'Hello Muse', { to: [muse.principal.id] });
-    await f.send(muse.token.token, 'Observed activity', { thread_id: team.id });
+  async ({ page, owner, muse, team, send, start }, t) => {
+    const direct = await send(owner.access_key, 'Hello Muse', { to: [muse.principal.id] });
+    await send(muse.token.token, 'Observed activity', { thread_id: team.id });
     await page.addInitScript(() => {
       const current = Date.now.bind(Date);
       window.clockOffset = 0;
       Date.now = () => current() + window.clockOffset;
     });
-    await f.start();
+    await start();
     const row = page.locator(`[data-action="thread"][data-id="${direct.thread_id}"]`);
     const dot = row.locator('.presence-dot');
     await dot.and(page.locator('.is-active')).waitFor();
@@ -119,27 +114,24 @@ test(
       1,
       'the row is named by its name and full activity',
     );
-    const rowBox = await box(row);
-    assert.equal(rowBox.height, 34, 'the desktop DM fits one standard navigation row');
-    assert.equal(rowBox.height, (await box(page.locator('#team-link'))).height);
-    assert.equal(
-      await row
-        .locator('.thread-activity')
-        .evaluate((element) => element.getBoundingClientRect().width),
-      1,
-      'the full activity text is visually hidden, not removed',
-    );
+    // The focus refresh can replace the row. Measure all three boxes in one layout.
+    const [height, teamHeight, labelWidth] = await row.evaluateAll(([item]) => [
+      item.getBoundingClientRect().height,
+      document.querySelector('#team-link').getBoundingClientRect().height,
+      item.querySelector('.thread-activity').getBoundingClientRect().width,
+    ]);
+    assert.equal(height, 34, 'the desktop DM fits one standard navigation row');
+    assert.equal(height, teamHeight);
+    assert.equal(labelWidth, 1, 'the full activity text is visually hidden, not removed');
   },
 );
 
-test(
+browserTest(
   'the desktop floating action bar is reachable by keyboard, Reply included, and shows while focused',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, muse, team } = f;
-    const message = await f.send(muse.token.token, 'A message to act on', { thread_id: team.id });
-    await f.start();
+  async ({ page, muse, team, send, start }) => {
+    const message = await send(muse.token.token, 'A message to act on', { thread_id: team.id });
+    await start();
     const entry = page.locator(`#messages .topic-entry[data-message="${message.id}"]`),
       bar = entry.locator('.reaction-tools'),
       reply = entry.locator(`[data-action="open-topic"][data-id="${message.id}"]`);
@@ -206,14 +198,12 @@ test(
   },
 );
 
-test(
+browserTest(
   'the members control shows an avatar stack and count named "4 members", and a phone shows them as a subtitle',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, team } = f;
-    await f.send(f.muse.token.token, 'Hello', { thread_id: team.id });
-    await f.start();
+  async ({ page, team, send, muse, start }) => {
+    await send(muse.token.token, 'Hello', { thread_id: team.id });
+    await start();
     const people = page.locator('#thread-people');
     assert.equal(await people.isVisible(), true);
     assert.equal(await people.locator('#thread-avatars .person-avatar').count(), 4);

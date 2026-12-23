@@ -1,13 +1,11 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture as fixture } from '../../helpers/native-browser.mjs';
+import { browserTest } from '../../helpers/native-browser.mjs';
 
-test(
+browserTest(
   'reply participant pills update live without opening branches, with consistent people and agent identity',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, grok, codex, team } = f;
+  async (f) => {
+    const { page, owner, muse, grok, codex, team } = f;
     const root = await f.send(owner.access_key, 'A launch discussion', { thread_id: team.id });
     const first = await f.send(muse.token.token, 'I have the context', {
       thread_id: team.id,
@@ -127,12 +125,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'activity distinguishes agent actions from inbox checks, ages locally, and becomes unknown after a failed lookup',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, codex, team } = f;
+  async (f) => {
+    const { page, owner, muse, codex, team } = f;
     const museDM = await f.send(owner.access_key, 'Hello Muse', { to: [muse.principal.id] });
     const codexDM = await f.send(owner.access_key, 'Hello Codex', { to: [codex.principal.id] });
     await f.api('/inbox', codex.token.token);

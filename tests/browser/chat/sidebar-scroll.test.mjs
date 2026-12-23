@@ -1,6 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture as fixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 async function wheel(page, selector, deltaY, scrollTarget) {
   const box = await page.locator(selector).boundingBox();
@@ -46,37 +45,33 @@ async function assertAppFits(page, label) {
   );
 }
 
-test(
+browserTest(
   'sidebar wheel scrolling stays within chat on desktop, short windows and mobile',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, team } = f;
-    const root = await f.send(
-      muse.token.token,
-      'Long discussion\n' + 'Context line.\n'.repeat(100),
-      { thread_id: team.id },
-    );
-    await f.send(muse.token.token, 'A long reply\n' + 'Reply context.\n'.repeat(100), {
+  async ({ page, owner, muse, team, send, api, start }) => {
+    const root = await send(muse.token.token, 'Long discussion\n' + 'Context line.\n'.repeat(100), {
+      thread_id: team.id,
+    });
+    await send(muse.token.token, 'A long reply\n' + 'Reply context.\n'.repeat(100), {
       thread_id: team.id,
       reply_to: root.id,
     });
     // Long messages fold, so medium ones under the fold keep both transcripts taller than the window.
     for (let i = 0; i < 4; i++) {
-      await f.send(muse.token.token, 'Channel notes\n' + 'More context.\n'.repeat(11), {
+      await send(muse.token.token, 'Channel notes\n' + 'More context.\n'.repeat(11), {
         thread_id: team.id,
       });
-      await f.send(muse.token.token, 'Reply notes\n' + 'More context.\n'.repeat(11), {
+      await send(muse.token.token, 'Reply notes\n' + 'More context.\n'.repeat(11), {
         thread_id: team.id,
         reply_to: root.id,
       });
     }
     for (let i = 0; i < 18; i++) {
-      const agent = await f.api('/agents', owner.access_key, { name: 'Scroll fixture ' + i });
-      await f.send(agent.token.token, 'Sidebar message ' + i, { to: [owner.principal.id] });
+      const agent = await api('/agents', owner.access_key, { name: 'Scroll fixture ' + i });
+      await send(agent.token.token, 'Sidebar message ' + i, { to: [owner.principal.id] });
     }
     await page.setViewportSize({ width: 1280, height: 600 });
-    await f.start();
+    await start();
     for (const viewport of [
       { width: 1280, height: 600 },
       { width: 1280, height: 400 },
@@ -142,16 +137,19 @@ test(
   },
 );
 
-test('sign-in remains scrollable in short windows', { timeout: 30000 }, async (t) => {
-  const { page, base } = await fixture(t);
-  await page.setViewportSize({ width: 390, height: 400 });
-  await page.goto(base + '/');
-  await page.locator('#auth-form').waitFor();
-  await wheel(page, '#auth-title', 800, 'page');
-  assert.ok(await page.evaluate(() => scrollY > 0), 'sign-in content must remain reachable');
-  await page.locator('#auth-submit').scrollIntoViewIfNeeded();
-  const bottom = await page
-    .locator('#auth-submit')
-    .evaluate((element) => element.getBoundingClientRect().bottom);
-  assert.ok(bottom <= 400);
-});
+browserTest(
+  'sign-in remains scrollable in short windows',
+  { timeout: 30000 },
+  async ({ page, base }) => {
+    await page.setViewportSize({ width: 390, height: 400 });
+    await page.goto(base + '/');
+    await page.locator('#auth-form').waitFor();
+    await wheel(page, '#auth-title', 800, 'page');
+    assert.ok(await page.evaluate(() => scrollY > 0), 'sign-in content must remain reachable');
+    await page.locator('#auth-submit').scrollIntoViewIfNeeded();
+    const bottom = await page
+      .locator('#auth-submit')
+      .evaluate((element) => element.getBoundingClientRect().bottom);
+    assert.ok(bottom <= 400);
+  },
+);

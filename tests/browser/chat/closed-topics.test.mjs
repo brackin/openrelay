@@ -1,6 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 // A reply from an agent, answered by status: 201 sent, 409 refused.
 async function agentReply(f, root, content) {
@@ -16,11 +15,10 @@ async function agentReply(f, root, content) {
   return { status: response.status, body: await response.json() };
 }
 
-test(
+browserTest(
   'the owner closes a finished thread from its panel and can reopen it',
   { timeout: 70000 },
-  async (t) => {
-    const f = await nativeBrowserFixture(t);
+  async (f) => {
     const { page } = f;
     const root = await f.send(f.owner.access_key, 'Can someone check the fares?', {
       thread_id: f.team.id,

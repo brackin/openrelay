@@ -2,7 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { nativeBrowserFixture as fixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  nativeBrowserFixture as fixture,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 
 const settle = (page) =>
   page.evaluate(
@@ -175,14 +179,12 @@ test(
   },
 );
 
-test(
+browserTest(
   'signed-out chat opens the one sign-in page with the normal header and an accessible form',
   { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
+  async ({ page, base }) => {
     await page.setViewportSize({ width: 390, height: 500 });
-    await page.goto(f.base);
+    await page.goto(base);
     await page.locator('#auth-form').waitFor();
     assert.equal(
       new URL(page.url()).pathname + new URL(page.url()).hash,
@@ -195,24 +197,22 @@ test(
   },
 );
 
-test(
+browserTest(
   'sidebar lists direct and group chats under their own headings, with group chats always shown',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
-    const direct = await f.send(f.muse.token.token, 'A direct preview', {
-      to: [f.owner.principal.id],
+  async ({ page, send, muse, owner, api, grok, start }) => {
+    const direct = await send(muse.token.token, 'A direct preview', {
+      to: [owner.principal.id],
     });
     const group = (
-      await f.api('/threads', f.owner.access_key, {
+      await api('/threads', owner.access_key, {
         kind: 'group',
         title: 'Shared working notes',
-        members: [f.muse.principal.id, f.grok.principal.id],
+        members: [muse.principal.id, grok.principal.id],
       })
     ).thread;
-    await f.send(f.grok.token.token, 'A group update', { thread_id: group.id });
-    await f.start();
+    await send(grok.token.token, 'A group update', { thread_id: group.id });
+    await start();
     assert.equal(await page.locator(`#dm-list [data-id="${direct.thread_id}"]`).count(), 1);
     // Group chats show under their own heading, with no toggle to open first.
     const groupRow = page.locator(`#group-list [data-id="${group.id}"]`);
@@ -236,13 +236,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'switching between Chat, Inbox, Tasks and Waiting on you retains the header baseline on desktop and short phones',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
-    await f.start();
+  async ({ page, start, base }) => {
+    await start();
     for (const viewport of [
       { width: 1440, height: 900 },
       { width: 390, height: 844 },
@@ -256,7 +254,7 @@ test(
         ['view=waiting', '.waiting-heading'],
         ['view=tasks', '.tasks-heading'],
       ]) {
-        await page.goto(f.base + '/#' + hash);
+        await page.goto(base + '/#' + hash);
         await page.locator(selector).waitFor({ state: 'visible' });
         await waitForAppIdle(page);
         headers.push(await page.locator(selector).boundingBox());
@@ -289,16 +287,14 @@ test(
   },
 );
 
-test(
+browserTest(
   'conversations between agents fold under Between agents, which remembers being opened',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
-    const between = await f.send(f.muse.token.token, 'Agents comparing notes', {
-      to: [f.grok.principal.id],
+  async ({ page, send, muse, grok, start, refresh }) => {
+    const between = await send(muse.token.token, 'Agents comparing notes', {
+      to: [grok.principal.id],
     });
-    await f.start();
+    await start();
     const toggle = page.locator('#agent-chats-toggle'),
       row = page.locator(`#agent-list [data-id="${between.thread_id}"]`);
     await page.locator('#agent-chats').waitFor();
@@ -328,13 +324,13 @@ test(
     await toggle.click();
     await row.waitFor({ state: 'hidden' });
     // Opening a conversation between agents unfolds the section for it; folding it then sticks.
-    await f.start('thread=' + between.thread_id);
+    await start('thread=' + between.thread_id);
     await row.waitFor();
     assert.equal(await row.getAttribute('aria-pressed'), 'true');
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
     await toggle.click();
     await row.waitFor({ state: 'hidden' });
-    await f.refresh();
+    await refresh();
     assert.equal(await row.isVisible(), false);
   },
 );

@@ -1,7 +1,6 @@
 import { messagePosted, savedDrafts } from '../../helpers/chat-browser.mjs';
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture as fixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 // Late responses and overlapping work in the chat: a response that arrives after the user moved
 // on must not touch the new view, and a send must not wait for, or be lost by, a running sync.
@@ -32,19 +31,17 @@ async function holdFirst(page, matches) {
   };
 }
 
-test(
+browserTest(
   'a late conversation response after switching conversations is dropped',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, grok } = f;
-    const fromMuse = await f.send(muse.token.token, 'Only in the Muse conversation.', {
+  async ({ page, owner, muse, grok, send, start }) => {
+    const fromMuse = await send(muse.token.token, 'Only in the Muse conversation.', {
       to: [owner.principal.id],
     });
-    const fromGrok = await f.send(grok.token.token, 'Only in the Grok conversation.', {
+    const fromGrok = await send(grok.token.token, 'Only in the Grok conversation.', {
       to: [owner.principal.id],
     });
-    await f.start();
+    await start();
     const museDm = `[data-action="thread"][data-id="${fromMuse.thread_id}"]`,
       grokDm = `[data-action="thread"][data-id="${fromGrok.thread_id}"]`;
     const transcriptOf = (thread) => (url) =>
@@ -103,25 +100,23 @@ test(
   },
 );
 
-test(
+browserTest(
   'a late reply-thread page after switching reply threads is dropped',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, muse, grok, team } = f;
-    const first = await f.send(muse.token.token, 'The first discussion.', { thread_id: team.id });
-    const firstReply = await f.send(grok.token.token, 'A reply in the first discussion.', {
+  async ({ page, muse, grok, team, send, start }) => {
+    const first = await send(muse.token.token, 'The first discussion.', { thread_id: team.id });
+    const firstReply = await send(grok.token.token, 'A reply in the first discussion.', {
       thread_id: team.id,
       reply_to: first.id,
     });
-    const second = await f.send(muse.token.token, 'The second discussion.', {
+    const second = await send(muse.token.token, 'The second discussion.', {
       thread_id: team.id,
     });
-    const secondReply = await f.send(grok.token.token, 'A reply in the second discussion.', {
+    const secondReply = await send(grok.token.token, 'A reply in the second discussion.', {
       thread_id: team.id,
       reply_to: second.id,
     });
-    await f.start();
+    await start();
     const seen = [];
     page.on('request', (request) => {
       if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/browser/read')
@@ -163,18 +158,16 @@ test(
   },
 );
 
-test(
+browserTest(
   'a send confirmed while a sync is loading the transcript shows once, and the sync follows up',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, muse, team } = f;
-    await f.send(muse.token.token, 'Earlier context.', { thread_id: team.id });
-    await f.start();
+  async ({ page, muse, team, send, start }) => {
+    await send(muse.token.token, 'Earlier context.', { thread_id: team.id });
+    await start();
     const newer = (url) =>
       url.pathname === '/api/v1/team' && url.searchParams.get('order') === 'asc';
     const held = await holdFirst(page, newer);
-    const arrival = await f.send(muse.token.token, 'Arrives while I am typing.', {
+    const arrival = await send(muse.token.token, 'Arrives while I am typing.', {
       thread_id: team.id,
     });
     const sync = await held.reached;
@@ -209,17 +202,15 @@ test(
   },
 );
 
-test(
+browserTest(
   'a reply send confirmed after switching reply threads clears only its own draft',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, team } = f;
-    const first = await f.send(muse.token.token, 'The first discussion.', { thread_id: team.id });
-    const second = await f.send(muse.token.token, 'The second discussion.', {
+  async ({ page, owner, muse, team, send, start }) => {
+    const first = await send(muse.token.token, 'The first discussion.', { thread_id: team.id });
+    const second = await send(muse.token.token, 'The second discussion.', {
       thread_id: team.id,
     });
-    await f.start();
+    await start();
     // While the send is held the page is never idle, so wait for the thread's composer instead.
     const open = async (root) => {
       await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();

@@ -1,6 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture as fixture } from '../../helpers/native-browser.mjs';
+import { browserTest } from '../../helpers/native-browser.mjs';
 
 async function waitForUnread(f, predicate) {
   const until = Date.now() + 8000;
@@ -14,14 +13,12 @@ async function waitForUnread(f, predicate) {
   assert.fail('Expected browser unread state was not reached');
 }
 
-test(
+browserTest(
   'skip navigation focuses the workspace without a full-pane outline and preserves control focus rings',
   { timeout: 45000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
-    await f.send(f.muse.token.token, 'Keep keyboard navigation clear.', { thread_id: f.team.id });
-    await f.start();
+  async ({ page, send, muse, team, start }) => {
+    await send(muse.token.token, 'Keep keyboard navigation clear.', { thread_id: team.id });
+    await start();
     await page.keyboard.press('Tab');
     await page.locator('.skip-link').focus();
     assert.equal(
@@ -52,28 +49,26 @@ test(
   },
 );
 
-test(
+browserTest(
   'mobile chat distinguishes notification targets from visibility and keeps reply context available',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, owner, muse, grok, team } = f;
-    const root = await f.send(muse.token.token, 'Coordinate the launch briefing', {
+  async ({ page, owner, muse, grok, team, send, start }) => {
+    const root = await send(muse.token.token, 'Coordinate the launch briefing', {
       thread_id: team.id,
     });
-    const reply = await f.send(grok.token.token, 'The outline is ready', {
+    const reply = await send(grok.token.token, 'The outline is ready', {
       thread_id: team.id,
       reply_to: root.id,
     });
-    const nested = await f.send(muse.token.token, 'Please add the timing', {
+    const nested = await send(muse.token.token, 'Please add the timing', {
       thread_id: team.id,
       reply_to: reply.id,
     });
-    const direct = await f.send(muse.token.token, 'A private scheduling question', {
+    const direct = await send(muse.token.token, 'A private scheduling question', {
       to: [owner.principal.id],
     });
     await page.setViewportSize({ width: 390, height: 844 });
-    await f.start();
+    await start();
     assert.deepEqual(await page.locator('.topbar nav a').allTextContents(), [
       'Chat',
       'Settings',
@@ -146,12 +141,11 @@ test(
   },
 );
 
-test(
+browserTest(
   'opening a reply thread marks its original and replies seen, and the pinned preview keeps its place',
   { timeout: 60000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page, muse, team } = f;
+  async (f) => {
+    const { page, muse, team } = f;
     const root = await f.send(
       muse.token.token,
       'Original context that should be opened.\n' + 'Details. '.repeat(120),
