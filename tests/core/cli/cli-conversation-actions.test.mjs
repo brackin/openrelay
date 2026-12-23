@@ -223,6 +223,11 @@ test('topic limits preserve paging and invalid commands fail briefly without req
     /^Unknown command: not-a-openrelay-command\. Run openrelay help to list commands\.$/m,
   );
   assert.doesNotMatch(unknown.stderr, /Commands:|join --invite|OpenRelay CLI|Relay CLI/);
+  for (const name of ['constructor', '__proto__']) {
+    const invalid = await f.run(1, [name]);
+    assert.equal(invalid.code, 1);
+    assert.ok(invalid.stderr.startsWith('Unknown command: ' + name + '.'));
+  }
   const typo = await f.run(1, ['inbxo']);
   assert.match(typo.stderr, /Unknown command: inbxo\. Did you mean inbox\?/);
   const version = await f.run(1, ['--version']);

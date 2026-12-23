@@ -172,9 +172,9 @@ async function sendFile(session, type) {
     content: await fileContent(type, args[1]),
   });
 }
-/** @param {Session} session @param {boolean} remove */
-function react(session, remove) {
-  const { args, request } = session;
+/** @param {Session} session */
+function react({ command, args, request }) {
+  const remove = command === 'unreact' || command === 'remove_reaction';
   if (args.length !== 2 || !recordId(args[0]) || !args[1] || args[1].length > 64)
     throw new Error(
       `Use ${remove ? 'unreact' : 'react'} MESSAGE_ID EMOJI. Quote the emoji as one argument.`,
@@ -183,10 +183,11 @@ function react(session, remove) {
     body: { emoji: args[1] },
   });
 }
-const reactions = async ({ args, request }) => {
+/** @param {Session} session */
+function reactions({ args, request }) {
   if (args.length !== 1 || !recordId(args[0])) throw new Error('Use reactions MESSAGE_ID.');
   return request(route('get_message_reactions', args[0]));
-};
+}
 /**
  * The text of send, direct or json, after the destination. These take no options but
  * --idempotency-key, so a word shaped like one is a mistake rather than text to post.
@@ -241,64 +242,52 @@ async function acknowledge(session) {
   return receipt;
 }
 
-/** @param {Session} session @returns {Record<string,import('./cli-session.mjs').Command>} */
-export function messageCommands(session) {
-  const { args, request } = session;
+/** @type {Record<string, import('./cli-session.mjs').Command>} */
+export const messageCommands = {
+  group: changeGroup,
+  add: changeGroup,
+  working: workingStatus,
+  set_working_status: workingStatus,
+  'ask-owner': askOwner,
+  ask_owner: askOwner,
+  clear_owner_question: clearOwnerQuestion,
+  follow: (session) => follow(session, true),
+  unfollow: (session) => follow(session, false),
+  'topic-read'({ args, request }) {
+    if (args.length !== 2 || !safeCount(args[1]))
+      throw new Error('Use topic-read TOPIC_ID LAST_READ_SEQUENCE.');
+    return request(route('mark_topic_read', args[0]), {
+      body: { through_seq: Number(args[1]) },
+    });
+  },
 
-  const groupMembers = () => changeGroup(session);
-  const send = () => threadSend(session);
-  const text = () => sendText(session);
-  const edit = () => editMessage(session);
-  const working = () => workingStatus(session);
-  const ask = () => askOwner(session);
-  const addReaction = () => react(session, false);
-  const removeReaction = () => react(session, true);
-  const listReactions = () => reactions(session);
+  'team-send': sendText,
+  reply: sendText,
+  'topic-reply': sendText,
+  edit: editMessage,
+  edit_message: editMessage,
+  'send-file': (session) => sendFile(session, 'text'),
+  'json-file': (session) => sendFile(session, 'json'),
+  send: threadSend,
+  json: threadSend,
+  async direct(session) {
+    const content = plainWords(session, 'ID|@NAME TEXT');
+    return sendMessage(session, {
+      to: await recipients(session, [session.args[0]]),
+      type: 'text',
+      content,
+    });
+  },
+  receipts({ args, request }) {
+    if (args.length !== 1 || !recordId(args[0])) throw new Error('Use receipts MESSAGE_ID.');
+    return request(route('get_message_receipts', args[0]));
+  },
 
-  return {
-    group: groupMembers,
-    add: groupMembers,
-    working,
-    set_working_status: working,
-    'ask-owner': ask,
-    ask_owner: ask,
-    clear_owner_question: () => clearOwnerQuestion(session),
-    follow: () => follow(session, true),
-    unfollow: () => follow(session, false),
-    'topic-read'() {
-      if (args.length !== 2 || !safeCount(args[1]))
-        throw new Error('Use topic-read TOPIC_ID LAST_READ_SEQUENCE.');
-      return request(route('mark_topic_read', args[0]), {
-        body: { through_seq: Number(args[1]) },
-      });
-    },
-    'team-send': text,
-    reply: text,
-    'topic-reply': text,
-    edit,
-    edit_message: edit,
-    'send-file': () => sendFile(session, 'text'),
-    'json-file': () => sendFile(session, 'json'),
-    send,
-    json: send,
-    async direct() {
-      const content = plainWords(session, 'ID|@NAME TEXT');
-      return sendMessage(session, {
-        to: await recipients(session, [args[0]]),
-        type: 'text',
-        content,
-      });
-    },
-    receipts() {
-      if (args.length !== 1 || !recordId(args[0])) throw new Error('Use receipts MESSAGE_ID.');
-      return request(route('get_message_receipts', args[0]));
-    },
-    react: addReaction,
-    add_reaction: addReaction,
-    unreact: removeReaction,
-    remove_reaction: removeReaction,
-    reactions: listReactions,
-    get_message_reactions: listReactions,
-    ack: () => acknowledge(session),
-  };
-}
+  react,
+  add_reaction: react,
+  unreact: react,
+  remove_reaction: react,
+  reactions,
+  get_message_reactions: reactions,
+  ack: acknowledge,
+};

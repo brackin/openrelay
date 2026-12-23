@@ -77,20 +77,17 @@ function diagnosis(metadata) {
 
 /** @type {(value: string) => string} */
 const withoutSlash = (value) => value.replace(/\/$/, '');
-/**
- * Sends doctor's four reads together: none needs another's answer, so they cost one round trip
- * instead of four. The checks still read the answers one by one in their usual order, so the
- * report is the same. An answer doctor no longer needs (the identity was not confirmed) is
- * discarded, and its failure is handled rather than left unhandled.
- * @param {Request} request
- */
+// Start the four independent reads together. Handle failures even if a bad identity
+// causes an early return before the remaining answers are needed.
+/** @param {Request} request */
 function sendReads(request) {
   /** @param {import('./client-routes.mjs').RouteName} name */
-  const read = (name) => {
-    // A request that throws at once still becomes a rejected, handled answer.
-    const pending = (async () => request(route(name)))();
-    pending.catch(() => {});
-    return pending;
+  const read = async (name) => {
+    try {
+      return await request(route(name));
+    } catch {
+      return null;
+    }
   };
   return {
     me: read('read_me'),
@@ -98,27 +95,6 @@ function sendReads(request) {
     probe: read('probe'),
     wake: read('read_wake_status'),
   };
-}
-/** @typedef {ReturnType<typeof sendReads>} Reads */
-/**
- * The Agent the instance confirms for the selected key, if it is the profile's.
- * @param {Promise<any>} me The read_me answer.
- * @param {{ principal_id?: string }} config
- */
-async function confirmedAgent(me, config) {
-  try {
-    const principal = (await me).principal;
-    if (
-      !principal ||
-      typeof principal.id !== 'string' ||
-      principal.kind !== 'agent' ||
-      (config.principal_id && principal.id !== config.principal_id)
-    )
-      return undefined;
-    return principal;
-  } catch {
-    return undefined;
-  }
 }
 /**
  * Confirms the selected connection locally: a key, and no environment override that conflicts
@@ -145,20 +121,6 @@ function selectedConnection(report, { config, token, url }) {
     return false;
   }
   return true;
-}
-/**
- * The Agent the instance confirms for the selected key, or nothing after recording why not.
- * @param {Diagnosis} report
- * @param {Promise<any>} me The read_me answer.
- * @param {{ principal_id?: string }} config
- */
-async function connectedAgent(report, me, config) {
-  const principal = await confirmedAgent(me, config);
-  if (principal === undefined) {
-    report.check('identity', 'fail', 'The instance did not confirm the selected Agent identity.');
-    report.advise('Check the instance URL and access, then reconnect if access was revoked.');
-  }
-  return principal;
 }
 /**
  * What comparing the active CLI with the server says.
@@ -206,17 +168,15 @@ async function checkVersions({ result, check, advise }, status, clientVersion) {
  * @param {string} agentId
  */
 async function checkMailbox({ result, check, advise }, answer, agentId) {
-  try {
-    const probe = await answer;
-    if (probe.agent?.id !== agentId || typeof probe.pending !== 'boolean')
-      throw new Error('Invalid probe');
+  const probe = await answer;
+  if (probe?.agent?.id === agentId && typeof probe.pending === 'boolean') {
     result.pending = probe.pending;
     check(
       'mailbox',
       'pass',
       probe.pending ? 'Messages are waiting to be processed.' : 'No pending messages.',
     );
-  } catch {
+  } else {
     check('mailbox', 'warn', 'Mailbox availability could not be confirmed.');
     advise('Run summary --once to inspect the mailbox.');
   }
@@ -461,11 +421,18 @@ export async function doctor({
     { result } = report;
   if (!selectedConnection(report, { config, token, url })) return result;
   const reads = sendReads(request);
-  const principal = await connectedAgent(report, reads.me, config);
-  if (principal === undefined) return result;
+  const principal = (await reads.me)?.principal;
+  if (
+    principal?.kind !== 'agent' ||
+    typeof principal.id !== 'string' ||
+    (config.principal_id && principal.id !== config.principal_id)
+  ) {
+    report.check('identity', 'fail', 'The instance did not confirm the selected Agent identity.');
+    report.advise('Check the instance URL and access, then reconnect if access was revoked.');
+    return result;
+  }
   result.connected = true;
   result.agent = { id: principal.id, name: principal.name };
-  result.state = 'connected';
   report.check('identity', 'pass', 'The instance confirmed this Agent identity.');
   await checkVersions(report, reads.status, metadata.version);
   report.check(
@@ -489,6 +456,6 @@ export async function doctor({
   else if (wake.configured) checkWebhookReceiving(report, wake);
   else checkManualReceiving(report);
   result.state = overallState(result);
-  result.ok = !result.checks.some((c) => c.status === 'fail');
+  result.ok = result.state !== 'needs_attention';
   return result;
 }

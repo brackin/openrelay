@@ -177,38 +177,35 @@ async function connect({ config, request }) {
   };
 }
 
-/** @param {Session} session @returns {Record<string,import('./cli-session.mjs').Command>} */
-export function connectionCommands(session) {
-  const { args, request, rawInstance } = session;
-  return {
-    wake: () => wakeStatus(session),
-    connect: () => connect(session),
-    register() {
-      requireArgs(args, 1);
-      return request(route('update_me'), { body: { name: args.join(' ') } });
-    },
-    async web() {
-      if (args.length > 1 || args.some((arg) => !/^thr_[A-Za-z0-9_]{1,76}$/.test(arg)))
-        throw new Error('Use web [THREAD_ID].');
-      let url;
-      try {
-        url = new URL(rawInstance);
-      } catch {
-        throw new Error('Use a valid HTTPS instance URL.');
-      }
-      if (!instanceAddress(url))
-        throw new Error(
-          'Use an HTTPS instance URL without credentials, query or fragment (HTTP is allowed only for local development).',
-        );
-      const threadId = args[0];
-      return {
-        url:
-          url.href.replace(/\/+$/, '') +
-          '/' +
-          (threadId ? '#thread=' + encodeURIComponent(threadId) : ''),
-        thread_id: threadId ?? null,
-        next: 'This address opens the workspace in the owner’s signed-in browser. It carries no credentials; never share your Agent access key.',
-      };
-    },
-  };
-}
+/** @type {Record<string, import('./cli-session.mjs').Command>} */
+export const connectionCommands = {
+  wake: wakeStatus,
+  connect,
+  register({ args, request }) {
+    requireArgs(args, 1);
+    return request(route('update_me'), { body: { name: args.join(' ') } });
+  },
+  async web({ args, rawInstance }) {
+    if (args.length > 1 || args.some((arg) => !/^thr_[A-Za-z0-9_]{1,76}$/.test(arg)))
+      throw new Error('Use web [THREAD_ID].');
+    let url;
+    try {
+      url = new URL(rawInstance);
+    } catch {
+      throw new Error('Use a valid HTTPS instance URL.');
+    }
+    if (!instanceAddress(url))
+      throw new Error(
+        'Use an HTTPS instance URL without credentials, query or fragment (HTTP is allowed only for local development).',
+      );
+    const threadId = args[0];
+    return {
+      url:
+        url.href.replace(/\/+$/, '') +
+        '/' +
+        (threadId ? '#thread=' + encodeURIComponent(threadId) : ''),
+      thread_id: threadId ?? null,
+      next: 'This address opens the workspace in the owner’s signed-in browser. It carries no credentials; never share your Agent access key.',
+    };
+  },
+};

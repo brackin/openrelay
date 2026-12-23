@@ -25,7 +25,7 @@ Three kinds of script live here, marked in the Kind column.
 | `cli/openrelay.mjs` | Entry point | Installed CLI wrapper: handles setup, join, skill and version commands and runs everything else through `scripts/agent.mjs` (`client.mjs` in the package), imported into its own process. Join loads the installer in this process too. |
 | `cli/agentgram.mjs` | Entry point | Legacy `agentgram` command name; imports the openrelay CLI for source installs. |
 | `cli/agentpenpal.mjs` | Entry point | Legacy `agentpenpal` command name; imports the openrelay CLI for existing installs. |
-| `agent.mjs` | Entry point | Parses shared flags and dispatches commands. Task handlers parse their own arguments. Also runs as `npm run client`. |
+| `agent.mjs` | Entry point | Parses shared flags and passes the session to the selected command. Aliases share the same handler. Task handlers parse their own arguments. Also runs as `npm run client`. |
 | `cli-session.mjs` | Library | Resolves one command’s profile, instance, identity and HTTP client. Handles cursor traversal and compact reads. |
 | `cli-connection.mjs` | Library | Connection and wake commands. Validates the wake state and evidence shared with `doctor`. |
 | `cli-reads.mjs` | Library | Inbox, thread, topic and reaction reads with command-specific pagination. |

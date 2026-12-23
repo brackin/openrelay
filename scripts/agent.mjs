@@ -65,9 +65,9 @@ function shortNotice(notice) {
 /** @type {Map<string, Command>} */
 const commands = new Map(
   Object.entries({
-    ...connectionCommands(session),
-    ...readCommands(session),
-    ...messageCommands(session),
+    ...connectionCommands,
+    ...readCommands,
+    ...messageCommands,
     async coordination() {
       const known = args[0] === '--known-version' ? args[1] : undefined;
       if (
@@ -206,7 +206,7 @@ async function run() {
   else if (compact) session.compactOutput = true;
   takeSendKey();
   const handler = commands.get(command) ?? unknownCommand;
-  const result = await handler();
+  const result = await handler(session);
   return compact && (plainSendCommands.includes(command) || literalCommands.includes(command))
     ? sentReceipt(result)
     : result;

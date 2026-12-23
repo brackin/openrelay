@@ -41,7 +41,7 @@ async function profileFor(command) {
   return profile;
 }
 
-/** @typedef {() => Promise<unknown>} Command */
+/** @typedef {(session: Session) => Promise<unknown>} Command */
 /** @typedef {Awaited<ReturnType<typeof openSession>>} Session */
 /** @param {string} command @param {string[]} args @param {string} entry */
 export async function openSession(command, args, entry) {
