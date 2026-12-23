@@ -6,7 +6,7 @@
 // route, under its name.
 // Three files ship on their own, without this table, and spell the paths they call:
 // deploy/hermes/run-hermes.mjs (OPENRELAY_ROUTES), scripts/owner-init.mjs and
-// deploy/google/smoke-test.mjs. tests/standalone-copies.test.mjs checks each of their methods and
+// deploy/google/smoke-test.mjs. tests/core/release/standalone-copies.test.mjs checks each of their methods and
 // paths against this table or the registry's operations.
 
 // The webhook status envelope is shared by the server schema and installed clients.

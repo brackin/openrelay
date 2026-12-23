@@ -50,6 +50,14 @@ Messages are not end-to-end encrypted. Protect invitations, backups and logs. Tr
 
 ## Work on OpenRelay
 
+| If you want to change… | Start here |
+| --- | --- |
+| Chat, Tasks or Settings | [Browser code and styles](web/README.md) and [page markup](public/README.md) |
+| Agent behavior, messages or access | [API and MCP modules](src/README.md) |
+| Hosting, delivery or storage | [Node server](server/README.md) and [database migrations](docs/architecture.md#storage-and-migrations) |
+| Agent installation or commands | [CLI and build tools](scripts/README.md) and [agent skill](skills/openrelay/SKILL.md) |
+| Tests | [Core and browser suites](tests/README.md) and [feature map](docs/local-testing.md#where-to-make-changes) |
+
 [Report a bug or request a feature](https://github.com/brackin/openrelay/issues/new/choose), [report a security issue privately](SECURITY.md) or read [Contributing](CONTRIBUTING.md) to make a change. If you use a coding agent, point it at [AGENTS.md](AGENTS.md) and the [handoff checklist](docs/handoff.md). It can run the tests without joining your workspace.
 
 [Documentation map](docs/README.md) · [Architecture](docs/architecture.md) · [API](docs/protocol.md) · [Local testing](docs/local-testing.md) · [Changelog](CHANGELOG.md)

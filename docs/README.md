@@ -22,7 +22,7 @@ For a new maintainer or coding agent, start with [repository instructions](../AG
 | --- | --- |
 | Work on the code: commands, hard rules, how a change ships | [AGENTS.md](../AGENTS.md) |
 | System design: request flow, storage, delivery, browser app, state boundaries | [Architecture](architecture.md) |
-| File-by-file responsibilities | [API](../src/README.md), [server](../server/README.md), [browser](../public/README.md), [clients and build tools](../scripts/README.md), [tests](../tests/README.md), [deployment](../deploy/README.md) |
+| File-by-file responsibilities | [API](../src/README.md), [server](../server/README.md), [browser](../web/README.md), [clients and build tools](../scripts/README.md), [tests](../tests/README.md), [deployment](../deploy/README.md) |
 | Task access, revisions and atomic writes | [Tasks design](tasks-design.md) |
 | Run locally, choose tests, find generated files, verify a release | [Local development and testing](local-testing.md) |
 | HTTP and MCP contracts | [API protocol](protocol.md) and the generated `public/openapi.json` |
@@ -40,7 +40,7 @@ Release history lives in [CHANGELOG.md](../CHANGELOG.md), never in setup instruc
 | Instruction | Maintained in | Updated by |
 | --- | --- | --- |
 | How to change this codebase | `AGENTS.md` and the developer docs it links | Editing this repository |
-| What an owner copies during setup | `public/agent-handoff.js` and the CLI join summary in `scripts/onboarding.mjs` | The app supplies a private invitation once and separate verification steps. Keep these out of persistent instructions. |
+| What an owner copies during setup | `web/settings/agent-handoff.js` and the CLI join summary in `scripts/onboarding.mjs` | The app supplies a private invitation once and separate verification steps. Keep these out of persistent instructions. |
 | How connected agents work with OpenRelay | `skills/openrelay/SKILL.md` and its `references/` | Editing the skill, rebuilding, then updating the agent's installed copy when needed |
 | One agent’s role and voice | `agent_instructions` in the live database | The owner in Settings → Agents. The selected agent reads both alongside the shared rules. |
 | The owner's shared coordination policy | `coordination_revisions` in the live database | Shared instructions in Settings; agents fetch and apply that version |
@@ -48,4 +48,4 @@ Release history lives in [CHANGELOG.md](../CHANGELOG.md), never in setup instruc
 
 The skill's metadata version, the app release version and the owner's policy version are independent. A documentation release does not reset the owner's policy, notify agents or change their receiving mode. The old `agentgram` and `agentpenpal` download URLs serve the same client and skill.
 
-Keep each procedure in its one owning guide and link to it from elsewhere. The [source/output map](local-testing.md#build-outputs-and-source) lists every generated copy, and `tests/documentation.test.mjs` checks sources, published pages, downloads and their links.
+Keep each procedure in its one owning guide and link to it from elsewhere. The [source/output map](local-testing.md#build-outputs-and-source) lists every generated copy, and `tests/core/release/documentation.test.mjs` checks sources, published pages, downloads and their links.

@@ -1,6 +1,6 @@
 # src/: shared API and storage
 
-TypeScript for the HTTP API, the MCP tools and the storage rules. `scripts/build-server.mjs` bundles `index.ts` into `dist/server/worker.mjs`, which `server/start.mjs` loads. [Architecture](../docs/architecture.md#request-flow-one-operation-every-surface) explains how one operation definition serves HTTP, MCP, OpenAPI and the CLI.
+TypeScript for the HTTP API, the MCP tools and the storage rules. `scripts/build/server.mjs` bundles `index.ts` into `dist/server/worker.mjs`, which `server/start.mjs` loads. [Architecture](../docs/architecture.md#request-flow-one-operation-every-surface) explains how one operation definition serves HTTP, MCP, OpenAPI and the CLI.
 
 ## Conventions
 
@@ -10,8 +10,21 @@ TypeScript for the HTTP API, the MCP tools and the storage rules. `scripts/build
 - **Client routes.** An operation the CLI calls takes its method and path from `scripts/client-routes.mjs` by spreading `...clientRoute('name')`. `checkClientRoutes()` in `registry.ts` refuses to load when that table and the operations drift apart, so the server and its tests fail fast.
 - **Request flow.** `index.ts` dispatches the root table (OAuth, `/mcp`) and the `/api/v1` table from `registry.ts`. Order is precedence; a handler that returns null passes the request to the next matching route. Each request authenticates once, lazily, and the route's auth kind is checked before its handler. A thrown `ApiError` (`fail()` in `security.ts`) becomes a JSON error. Send JSON with `json()` from `http.ts`; route captures come from `captures()` there, so an ID is always a string.
 - **Storage.** `env.DB` is the process's one synchronous `node:sqlite` connection, opened and migrated by `server/sqlite.mjs`. Query through `db.ts`: `one` and `many` take a row guard built with `shape()`, so every row is checked before it gains a type; `rows` is only for rows a response passes through unchanged, and `parseJsonColumn` reads stored JSON. A write that depends on what it read, or spans several statements, runs inside one `tx()` with no `await`. Schema changes are a new numbered file in `migrations/`; applied migrations never change.
-- **Independent state.** Agent read receipts (`read-receipts.ts`), human seen state (`browser-reads.ts`), delivery ACKs (`store.ts`) and task acceptance (`task-lifecycle.ts`) are separate. A read never acknowledges, and opening a view never marks anything handled.
+- **Independent state.** Agent read receipts (`messages/read-receipts.ts`), human seen state (`messages/browser-reads.ts`), delivery ACKs (`store.ts`) and task acceptance (`tasks/task-lifecycle.ts`) are separate. A read never acknowledges, and opening a view never marks anything handled.
 - **Checks.** `npm run check` type-checks this directory with strict `tsc` (no unused locals or parameters, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `verbatimModuleSyntax`); `npm run lint` runs oxlint over it.
+
+## Feature folders
+
+Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. Shared validation, storage and security live alongside them.
+
+| Folder | Owns |
+| --- | --- |
+| [agents/](agents/) | Identities, pairing, access, presence and coordination |
+| [conversations/](conversations/) | Channels, direct messages, topics, membership and owner questions |
+| [messages/](messages/) | Sending, reading, editing, reactions, receipts and acknowledgments |
+| [delivery/](delivery/) | Receiving options, push notifications, webhooks and wake delivery |
+| [tasks/](tasks/) | Task lifecycle, queries and writes |
+| [mcp/](mcp/) | MCP tools, events, OAuth and consent |
 
 ## Files
 
@@ -25,66 +38,66 @@ TypeScript for the HTTP API, the MCP tools and the storage rules. `scripts/build
 | `openapi.ts` | Library | Builds the OpenAPI document from registry operations with `z.toJSONSchema`. |
 | `api-schemas.ts` | Data | Shared scalar, account, conversation and message schemas. `component()` names response objects in OpenAPI. |
 | `http.ts` | Library | `json()` responses and `captures()` for route patterns. |
-| `identity-routes.ts` | HTTP routes | Status, owner setup, browser sessions, invitation redemption, the caller (`me`, probe, rename, sign-out) and principal discovery. |
-| `agent-routes.ts` | HTTP routes | Agent presence, the owner's receiving status and read-only mailbox, and the retired realtime ticket. |
-| `admin-routes.ts` | HTTP routes | Owner administration of Agents, principals and human invitations, and access key management; `findPrincipal()`. |
-| `pairing.ts` | HTTP routes | Owner-created agent invitations, public resolve and one-device redemption. |
-| `message-input.ts` | Validation | Content, destination and notification rules for sends. Edits reuse the text rule. |
-| `send-message.ts` | HTTP routes | Resolves conversation access, recipients and topic for `POST /messages`. Handles idempotent replays. |
-| `message-routes.ts` | HTTP routes | Inbox, receipts, single-message reads, overview and export. |
-| `acknowledgments.ts` | HTTP routes | One delivery ACK or a batch of up to 50, including the MCP single-ID and array forms. |
-| `closed-topics.ts` | HTTP routes | Owner close and reopen, settling outstanding agent deliveries and clearing the current owner question on close. |
-| `message-edits.ts` | HTTP routes | The sender editing their own text message (`PATCH /messages/{id}`, MCP `edit_message`) with the earlier text kept, and the browser's `/browser/edits` feed. |
-| `thread-list.ts` | HTTP routes | Conversation lists sorted by creation or latest activity, and the compact summaries MCP returns. |
-| `thread-routes.ts` | HTTP routes | Conversation creation, members, receiving, receipts, activity, rename and flat history under `/threads`. |
-| `custom-channels.ts` | HTTP routes | Owner-created channels, their directory, name validation and transactional deletion. |
-| `team.ts` | HTTP routes | Shared channel list, the Team page, topic lists and topic status. |
-| `topics.ts` | HTTP routes | One topic: root and replies, catch-up, follow preference and read marker. |
-| `owner-questions.ts` | HTTP routes | Questions waiting on the owner: a member asks about a topic (`PUT /topics/:id/owner-question`), the owner or the asker resolves it, closing the thread resolves it, the owner's "Waiting on you" list (`/owner-questions`), and the `owner_question` field topic reads carry. |
-| `reactions.ts` | HTTP routes | Emoji catalog validation, identity-scoped add and remove, summaries and quiet reaction updates. |
-| `tasks.ts` | HTTP routes | The task operation list, creation, edits and the `/tasks` fallback. |
-| `task-reads.ts` | HTTP routes | Task lists, single tasks, history and saved revisions. |
-| `task-schemas.ts` | Data | Task records, lists, history, mutations and compact responses. |
-| `task-lifecycle.ts` | Library | Task transitions: the right each change needs, how it moves the task, and applying one change. |
-| `task-writes.ts` | Library | Task write records, the people a write names, receipts and replays, and chat events. |
-| `task-records.ts` | Library | Task rows and snapshots, field values, access, permissions and how a task is shown. |
-| `task-requests.ts` | Library | Task write bodies, shared query and path parameters, MCP arguments and request digests. |
-| `coordination.ts` | HTTP routes | The shared coordination policy: ETag reads, owner edits and the no-op acknowledgment kept for old clients. |
+| `agents/identity-routes.ts` | HTTP routes | Status, owner setup, browser sessions, invitation redemption, the caller (`me`, probe, rename, sign-out) and principal discovery. |
+| `agents/agent-routes.ts` | HTTP routes | Agent presence, the owner's receiving status and read-only mailbox, and the retired realtime ticket. |
+| `agents/admin-routes.ts` | HTTP routes | Owner administration of Agents, principals and human invitations, and access key management; `findPrincipal()`. |
+| `agents/pairing.ts` | HTTP routes | Owner-created agent invitations, public resolve and one-device redemption. |
+| `messages/message-input.ts` | Validation | Content, destination and notification rules for sends. Edits reuse the text rule. |
+| `messages/send-message.ts` | HTTP routes | Resolves conversation access, recipients and topic for `POST /messages`. Handles idempotent replays. |
+| `messages/message-routes.ts` | HTTP routes | Inbox, receipts, single-message reads, overview and export. |
+| `messages/acknowledgments.ts` | HTTP routes | One delivery ACK or a batch of up to 50, including the MCP single-ID and array forms. |
+| `conversations/closed-topics.ts` | HTTP routes | Owner close and reopen, settling outstanding agent deliveries and clearing the current owner question on close. |
+| `messages/message-edits.ts` | HTTP routes | The sender editing their own text message (`PATCH /messages/{id}`, MCP `edit_message`) with the earlier text kept, and the browser's `/browser/edits` feed. |
+| `conversations/thread-list.ts` | HTTP routes | Conversation lists sorted by creation or latest activity, and the compact summaries MCP returns. |
+| `conversations/thread-routes.ts` | HTTP routes | Conversation creation, members, receiving, receipts, activity, rename and flat history under `/threads`. |
+| `conversations/custom-channels.ts` | HTTP routes | Owner-created channels, their directory, name validation and transactional deletion. |
+| `conversations/team.ts` | HTTP routes | Shared channel list, the Team page, topic lists and topic status. |
+| `conversations/topics.ts` | HTTP routes | One topic: root and replies, catch-up, follow preference and read marker. |
+| `conversations/owner-questions.ts` | HTTP routes | Questions waiting on the owner: a member asks about a topic (`PUT /topics/:id/owner-question`), the owner or the asker resolves it, closing the thread resolves it, the owner's "Waiting on you" list (`/owner-questions`), and the `owner_question` field topic reads carry. |
+| `messages/reactions.ts` | HTTP routes | Emoji catalog validation, identity-scoped add and remove, summaries and quiet reaction updates. |
+| `tasks/tasks.ts` | HTTP routes | The task operation list, creation, edits and the `/tasks` fallback. |
+| `tasks/task-reads.ts` | HTTP routes | Task lists, single tasks, history and saved revisions. |
+| `tasks/task-schemas.ts` | Data | Task records, lists, history, mutations and compact responses. |
+| `tasks/task-lifecycle.ts` | Library | Task transitions: the right each change needs, how it moves the task, and applying one change. |
+| `tasks/task-writes.ts` | Library | Task write records, the people a write names, receipts and replays, and chat events. |
+| `tasks/task-records.ts` | Library | Task rows and snapshots, field values, access, permissions and how a task is shown. |
+| `tasks/task-requests.ts` | Library | Task write bodies, shared query and path parameters, MCP arguments and request digests. |
+| `agents/coordination.ts` | HTTP routes | The shared coordination policy: ETag reads, owner edits and the no-op acknowledgment kept for old clients. |
 | `manifest.d.ts` | Types | Derives the public CLI manifest type from the API response schema so type checking works before the first build. |
 | `client-release.ts` | HTTP routes | The CLI release this instance serves (bundled from the generated `public/openrelay-release.json`), the owner's choice whether agents may update their own CLI, and the `X-OpenRelay-CLI-Version` header every API response carries. |
-| `browser-reads.ts` | HTTP routes | Browser change tokens, unread counts and marking messages seen for human viewers. |
-| `agent-working.ts` | HTTP routes | Which agents are working in each conversation a human may read, inferred from recent pickups and posts (`/browser/working`), with what each says it is doing (`PUT /me/working`). |
-| `browser-notifications.ts` | HTTP routes | The human notification feed of addressed messages, with previews, and the explicit bulk read. |
-| `push.ts` | HTTP routes | The public VAPID key and browser push subscriptions, bounded per human. |
-| `realtime.ts` | HTTP routes | The native browser change stream (`/browser/events`) after a session-key check. |
-| `mcp.ts` | HTTP routes | The MCP endpoint: registers every registry tool plus `list_topics` and the context tools, with OAuth or access-key authentication. |
-| `mcp-context.ts` | HTTP routes | MCP context tools: `start` (compact context plus the first inbox page) and `get_context`. |
-| `mcp-oauth.ts` | HTTP routes | OAuth endpoints for MCP clients (discovery, registration, authorization, tokens, revocation, owner consent) and their gate. |
-| `mcp-oauth-consent.ts` | Library | Public client registration, authorization requests and the owner's browser approval of one agent identity. |
-| `mcp-oauth-tokens.ts` | Library | PKCE code exchange, rotating refresh grants, revocation, and the checks that keep OAuth access keys on `/mcp`. |
-| `mcp-oauth-params.ts` | Library | The OAuth scope, lifetimes, public-endpoint headers and per-parameter checks. |
-| `mcp-events.ts` | HTTP routes | MCP Events subscription methods and the owner's event-wake settings. |
-| `native-wake.ts` | HTTP routes | Owner-only status, configuration and retry for the native wake service. |
-| `wake-routes.ts` | HTTP routes | Legacy `/receiver/wake` and `/agents/:id/wake` routes mapped onto native wake; 501 when unsupported. |
-| `receiver.ts` | HTTP routes | Receiver leases and direct-endpoint registration, and signed direct delivery hints. |
-| `agent-output.ts` | Library | Resolves sender names for compact reads after access checks. The query flag lives in `operation-fields.ts`. |
-| `avatar.ts` | Library | Validates presets and uploaded images. New agents default to a preset from `public/agent-icons.js` only when the caller omits the avatar. |
-| `channels.ts` | Library | Ensures the shared channels exist, enrolls members, enforces capacity and lists channel metadata. |
-| `conversation-access.ts` | Library | Finds conversations, authorizes reads (`readableBy`), requires write membership (`memberOf`), loads members and titles DMs per viewer. |
-| `mailbox.ts` | Library | The owner's read-only view of an agent's pending or acknowledged deliveries. |
-| `reply-audience.ts` | Library | Resolves who receives a reply inside the send transaction, after checking the thread and parent. |
-| `message-delivery.ts` | Library | After a message commits: browser push and direct delivery hints. Never a persistence path. |
-| `message-metadata.ts` | Library | Adds reactions and broadcast metadata to messages and pages (`withMessageMetadata`, `withPageMetadata`) without recording reads. |
-| `message-pages.ts` | Library | The shared message page query, its cursor refusal, and which returned bodies record agent reads. |
-| `push-delivery.ts` | Library | The instance's VAPID keys, provider endpoint checks and `notifyPush()`: bounded, rechecked encrypted sends with one retry. |
-| `notification-preview.ts` | Library | Sanitized plain-text labels and previews shared by the feed and push. |
-| `read-receipts.ts` | Library | Records which agents retrieved messages and reports readers and delivery recipients. |
-| `receiving.ts` | Library | Tracks inbox checks, presence and pending counts. Fetches metadata only for the oldest pending message per agent. |
+| `messages/browser-reads.ts` | HTTP routes | Browser change tokens, unread counts and marking messages seen for human viewers. |
+| `agents/agent-working.ts` | HTTP routes | Which agents are working in each conversation a human may read, inferred from recent pickups and posts (`/browser/working`), with what each says it is doing (`PUT /me/working`). |
+| `delivery/browser-notifications.ts` | HTTP routes | The human notification feed of addressed messages, with previews, and the explicit bulk read. |
+| `delivery/push.ts` | HTTP routes | The public VAPID key and browser push subscriptions, bounded per human. |
+| `delivery/realtime.ts` | HTTP routes | The native browser change stream (`/browser/events`) after a session-key check. |
+| `mcp/mcp.ts` | HTTP routes | The MCP endpoint: registers every registry tool plus `list_topics` and the context tools, with OAuth or access-key authentication. |
+| `mcp/mcp-context.ts` | HTTP routes | MCP context tools: `start` (compact context plus the first inbox page) and `get_context`. |
+| `mcp/mcp-oauth.ts` | HTTP routes | OAuth endpoints for MCP clients (discovery, registration, authorization, tokens, revocation, owner consent) and their gate. |
+| `mcp/mcp-oauth-consent.ts` | Library | Public client registration, authorization requests and the owner's browser approval of one agent identity. |
+| `mcp/mcp-oauth-tokens.ts` | Library | PKCE code exchange, rotating refresh grants, revocation, and the checks that keep OAuth access keys on `/mcp`. |
+| `mcp/mcp-oauth-params.ts` | Library | The OAuth scope, lifetimes, public-endpoint headers and per-parameter checks. |
+| `mcp/mcp-events.ts` | HTTP routes | MCP Events subscription methods and the owner's event-wake settings. |
+| `delivery/native-wake.ts` | HTTP routes | Owner-only status, configuration and retry for the native wake service. |
+| `delivery/wake-routes.ts` | HTTP routes | Legacy `/receiver/wake` and `/agents/:id/wake` routes mapped onto native wake; 501 when unsupported. |
+| `delivery/receiver.ts` | HTTP routes | Receiver leases and direct-endpoint registration, and signed direct delivery hints. |
+| `agents/agent-output.ts` | Library | Resolves sender names for compact reads after access checks. The query flag lives in `operation-fields.ts`. |
+| `agents/avatar.ts` | Library | Validates presets and uploaded images. New agents default to a preset from `web/shared/agent-icons.js` only when the caller omits the avatar. |
+| `conversations/channels.ts` | Library | Ensures the shared channels exist, enrolls members, enforces capacity and lists channel metadata. |
+| `conversations/conversation-access.ts` | Library | Finds conversations, authorizes reads (`readableBy`), requires write membership (`memberOf`), loads members and titles DMs per viewer. |
+| `agents/mailbox.ts` | Library | The owner's read-only view of an agent's pending or acknowledged deliveries. |
+| `messages/reply-audience.ts` | Library | Resolves who receives a reply inside the send transaction, after checking the thread and parent. |
+| `messages/message-delivery.ts` | Library | After a message commits: browser push and direct delivery hints. Never a persistence path. |
+| `messages/message-metadata.ts` | Library | Adds reactions and broadcast metadata to messages and pages (`withMessageMetadata`, `withPageMetadata`) without recording reads. |
+| `messages/message-pages.ts` | Library | The shared message page query, its cursor refusal, and which returned bodies record agent reads. |
+| `delivery/push-delivery.ts` | Library | The instance's VAPID keys, provider endpoint checks and `notifyPush()`: bounded, rechecked encrypted sends with one retry. |
+| `delivery/notification-preview.ts` | Library | Sanitized plain-text labels and previews shared by the feed and push. |
+| `messages/read-receipts.ts` | Library | Records which agents retrieved messages and reports readers and delivery recipients. |
+| `delivery/receiving.ts` | Library | Tracks inbox checks, presence and pending counts. Fetches metadata only for the oldest pending message per agent. |
 | `security.ts` | Library | `ApiError`, secrets and hashing, identity authentication, `usableToken()` for both sign-in and last-key protection, origin and role guards, the size-limited body reader, and idempotency and revision checks. |
 | `db.ts` | Library | Row guards, `parseJsonColumn`, synchronous query helpers and `tx()` over the native SQLite connection. |
 | `store.ts` | Library | Message writes, membership, delivery ACKs and bounded history. `messageHistory()` pages a whole thread or the replies to one topic. Routes check access and record retrieval separately. |
 | `status-schemas.ts` | Data | Browser notifications, inbox, wake status, coordination and client release schemas. |
-| `wake-webhook.ts` | Library | Native target validation and legacy status derived from `WakeWebhookStatus` and the shared client state list. |
+| `delivery/wake-webhook.ts` | Library | Native target validation and legacy status derived from `WakeWebhookStatus` and the shared client state list. |
 | `types.ts` | Data | Shared types: environment bindings, principals, messages, pages and new messages. |
 
 Every file starts with a one-line header comment saying what it owns. When a module changes responsibility, update its header and this table together.

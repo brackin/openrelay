@@ -10,9 +10,9 @@ import {
   requireBrowserSession,
 } from './security';
 import { cliVersion, cliVersionHeader } from './client-release';
-import { handleMcp, mcpEndpoint } from './mcp';
-import { oauthGate, oauthOperations, oauthPaths, oauthRefusals } from './mcp-oauth';
-import { rejectMcpOAuthApiAccess } from './mcp-oauth-tokens';
+import { handleMcp, mcpEndpoint } from './mcp/mcp';
+import { oauthGate, oauthOperations, oauthPaths, oauthRefusals } from './mcp/mcp-oauth';
+import { rejectMcpOAuthApiAccess } from './mcp/mcp-oauth-tokens';
 import { signedIn, type Auth, type Context, type Operation, type SignedIn } from './operations';
 import { routes, type Route, type Table } from './registry';
 import { captures, json } from './http';

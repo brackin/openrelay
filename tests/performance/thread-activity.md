@@ -2,9 +2,9 @@
 
 The sidebar requests the 30 most recently active conversations. SQLite sorts by latest message sequence and thread row ID, including conversations without a message. The previous query could compute each candidate’s participant JSON, sender counts and last message before a later conversation displaced it from the page. This was particularly expensive when creation order and activity order were similar.
 
-[Activity paging](../../src/thread-list.ts) now applies the cursor, membership filter, ordering and limit to thread row IDs inside one SQL statement. It expands only that page and the single extra row used for `has_more`. The outer sort restores the requested order because SQL `IN` does not preserve it. The inner query still scans and sorts candidate IDs. Creation-order requests follow their existing rowid path. No migration or additional writes are required.
+[Activity paging](../../src/conversations/thread-list.ts) now applies the cursor, membership filter, ordering and limit to thread row IDs inside one SQL statement. It expands only that page and the single extra row used for `has_more`. The outer sort restores the requested order because SQL `IN` does not preserve it. The inner query still scans and sorts candidate IDs. Creation-order requests follow their existing rowid path. No migration or additional writes are required.
 
-[Regression tests](../thread-activity.test.mjs) compare every returned field against the visible creation-order summaries for owners and agents, in both directions through exhaustion. They also check the SQLite query plan for row ID lookups, inaccessible conversations, empty ties, large cursors and unchanged read state.
+[Regression tests](../core/chat/thread-activity.test.mjs) compare every returned field against the visible creation-order summaries for owners and agents, in both directions through exhaustion. They also check the SQLite query plan for row ID lookups, inaccessible conversations, empty ties, large cursors and unchanged read state.
 
 ## Reproduce
 
@@ -12,7 +12,7 @@ Run these commands from each checkout with dependencies installed and Node 24. F
 
 ```sh
 node tests/performance/thread-activity.mjs
-node --test tests/thread-activity.test.mjs
+node --test tests/core/chat/thread-activity.test.mjs
 ```
 
 The benchmark uses the in-process API and in-memory SQLite. It creates groups alongside the two shared channels, with five identities and the agent excluded from half the groups. Every seventh group stays empty. The others receive one message each in creation order or a deterministic shuffle. Each case verifies the first page’s membership, ordering, totals and per-sender counts. Three warmups precede seven timed calls per case.

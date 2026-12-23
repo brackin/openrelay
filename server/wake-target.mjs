@@ -1,5 +1,5 @@
 // @ts-check
-// The one native wake target check. The API (src/wake-webhook.ts, bundled into the server) uses it
+// The one native wake target check. The API (src/delivery/wake-webhook.ts, bundled into the server) uses it
 // to accept a target, and the native wake dispatcher (wake-dispatcher.mjs) to re-check a saved one
 // before each send, so the two can never disagree.
 // A saved URL causes server-side requests: accept only each provider's exact endpoint, never

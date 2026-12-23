@@ -3,7 +3,7 @@
 import { cp, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { buildFrontend } from '../../scripts/build-frontend.mjs';
+import { buildFrontend } from '../../scripts/build/frontend.mjs';
 
 // Rebuild edited browser sources privately; never replace a concurrent test's assets.
 export async function buildTestAssets(t, { prepare } = {}) {
@@ -11,7 +11,8 @@ export async function buildTestAssets(t, { prepare } = {}) {
   t.after(() => rm(directory, { recursive: true, force: true }));
   const publicPath = join(directory, 'public');
   await cp(resolve('public'), publicPath, { recursive: true });
-  if (prepare) await prepare(publicPath);
+  await cp(resolve('web'), join(directory, 'web'), { recursive: true });
+  if (prepare) await prepare(directory);
   await buildFrontend(directory);
   return publicPath;
 }

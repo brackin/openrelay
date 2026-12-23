@@ -13,7 +13,7 @@
     "dist/**",
     "public/assets/**",
     "public/*.mjs",
-    "public/emoji-data.js",
+    "web/messages/emoji-data.js",
     "tests/fixtures/**",
     "test-results/**"
   ],
@@ -167,7 +167,8 @@
     },
     {
       "files": [
-        "public/**/*.js"
+        "web/**/*.js",
+        "public/sw.js"
       ],
       "env": {
         "browser": true
@@ -175,7 +176,7 @@
     },
     {
       "files": [
-        "public/shared-instructions.js"
+        "web/settings/shared-instructions.js"
       ],
       "globals": {
         "__OPENRELAY_WORKSPACE_DEFAULTS__": "readonly"

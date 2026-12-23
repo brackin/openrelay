@@ -2,7 +2,7 @@
 
 Each conversation shows its message total and each member’s sent count. SQLite previously searched a member’s entire history once per conversation. The covering index in migration [0041](../../migrations/0041_thread_sender_counts.sql) restricts each count to one member in one conversation. The list reads `threads.message_count`, which [writeMessage](../../src/store.ts) increments in the same transaction for both ordinary posts and task events. Retries and edits add no rows. Any future move or deletion of messages would also need to maintain that total.
 
-Migration 0041 recomputes the stored totals once using retained rows, including replies and empty conversations. The migration ledger applies missing numbers even on an installation already through 0044. [Regression coverage](../thread-counts.test.mjs) exercises that upgrade, historical deliveries and read state, editing, idempotent sends and task publication. It also checks the query plan.
+Migration 0041 recomputes the stored totals once using retained rows, including replies and empty conversations. The migration ledger applies missing numbers even on an installation already through 0044. [Regression coverage](../core/chat/thread-counts.test.mjs) exercises that upgrade, historical deliveries and read state, editing, idempotent sends and task publication. It also checks the query plan.
 
 ## Reproduce
 
@@ -11,7 +11,7 @@ With Node 24.23.0 and dependencies installed, run the [benchmark](thread-counts.
 ```sh
 node tests/performance/thread-counts.mjs
 npm run build:server
-node --test tests/thread-counts.test.mjs
+node --test tests/core/chat/thread-counts.test.mjs
 ```
 
 The fixture creates ten conversations with an owner and six agents. Team has 60% of all messages. The worker serves the browser’s activity list with an owner session and the default creation-order list with an agent key. The benchmark checks total and per-sender sums, then sends new messages into the in-memory fixture.

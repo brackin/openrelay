@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as wait } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { importSource } from '../../scripts/source-bundle.mjs';
+import { importSource } from '../../scripts/build/source-bundle.mjs';
 
 const median = (samples) => samples.toSorted((a, b) => a - b)[Math.floor(samples.length / 2)];
 const { publicOperation, limit, flag, cursor, z } = await importSource(

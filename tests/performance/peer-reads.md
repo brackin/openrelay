@@ -2,7 +2,7 @@
 
 When an agent opens a short topic in a busy conversation, the server previously walked that conversation’s entire message history to find the root and its replies. The query now looks up the root by ID and the replies by `topic_root_id`, checking the conversation in both branches. Both topic and flat history reads group retrievals before looking up names, so each principal is joined once per group.
 
-The highest sequence retrieved and the latest retrieval time are independent maxima across the requested scope. They may describe different messages. The viewer is excluded, inactive principals are filtered before the 20-reader limit, and tied sequences stay in principal ID order. [Regression tests](../peer-read-plans.test.mjs) check these boundaries, private access and SQLite’s query plan.
+The highest sequence retrieved and the latest retrieval time are independent maxima across the requested scope. They may describe different messages. The viewer is excluded, inactive principals are filtered before the 20-reader limit, and tied sequences stay in principal ID order. [Regression tests](../core/chat/peer-read-plans.test.mjs) check these boundaries, private access and SQLite’s query plan.
 
 ## Reproduce
 
@@ -11,7 +11,7 @@ Install dependencies with Node 24.23.0 and run the [benchmark](peer-reads.mjs) f
 ```sh
 node tests/performance/peer-reads.mjs
 npm run build:server
-node --test tests/peer-read-plans.test.mjs tests/read-receipts.test.mjs
+node --test tests/core/chat/peer-read-plans.test.mjs tests/core/chat/read-receipts.test.mjs
 ```
 
 The fixture uses one owner and six agents, with five peers retrieving most messages. An agent requests the newest ten items with compact output. The short topic has a root and three replies. In a separate deep-topic fixture every message after the root is a reply to it. Flat history uses the short-topic fixture. All calls use the in-memory worker and include authentication, storage, serialization and parsing. No network or model execution is timed.

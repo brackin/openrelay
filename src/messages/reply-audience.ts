@@ -1,0 +1,130 @@
+// Resolve delivery inside the send transaction after the parent and thread pass access checks.
+import { isSharedChannel } from '../conversations/channels';
+import { threadMembers } from '../conversations/conversation-access';
+import { isCustomChannel } from '../conversations/custom-channels';
+import { exists, maybe, num, one, shape, text } from '../db';
+import { broadcastSequences } from './message-metadata';
+import { fail } from '../security';
+import { mentionTargets } from '../store';
+import type { Env, NewMessage, Principal } from '../types';
+
+type Conversation = { id: string; kind: string };
+type Sender = { env: Env; p: Principal };
+type Attention = {
+  mentions: string[];
+  notify: 'reply' | 'topic' | 'all' | undefined;
+  expected: string[] | undefined;
+  replyTo: string | undefined;
+  root: string | undefined;
+};
+type Selection = Pick<NewMessage, 'audience' | 'recipients'>;
+
+const samePeople = (a: string[], b: string[]) =>
+  a.length === b.length && a.every((id) => b.includes(id));
+function audienceChanged(): never {
+  fail(
+    409,
+    'audience_changed',
+    'The recipients changed. Review who to notify before sending again.',
+  );
+}
+
+function activePeers({ env, p }: Sender, thread: Conversation) {
+  const members = threadMembers(env, thread.id),
+    joined = members.some((member) => member.id === p.id);
+  if (!joined && thread.kind === 'direct')
+    fail(403, 'direct_observer', 'You can observe this conversation; create a group to join it.');
+  if (!joined && members.length >= 32)
+    fail(409, 'member_limit', 'This thread already has 32 participants.');
+  return members
+    .filter((member) => member.id !== p.id && member.active !== 0)
+    .map((member) => member.id);
+}
+
+// Older messages have no saved audience. Only treat a quiet legacy post
+// as a broadcast when the original deliveries support that interpretation.
+function legacyAudience(env: Env, seq: number, mentions: string[]) {
+  if (mentions.length)
+    return broadcastSequences(env, [{ seq, mentions }]).has(seq) ? 'all' : 'selected';
+  return exists(env.DB, 'SELECT 1 FROM deliveries WHERE message_seq=? AND wake_requested=1', seq)
+    ? 'all'
+    : 'review';
+}
+
+// Called only after checking the parent and root in the authorized conversation.
+// A named group stays fixed even when it included every member at the time.
+function inherit({ env, p }: Sender, id: string, everyone: string[]): Selection {
+  const row = one(
+    env.DB,
+    shape({ seq: num, sender_id: text, mentions: maybe(text), audience: maybe(text) }),
+    'SELECT seq,sender_id,mentions,audience FROM messages WHERE id=?',
+    id,
+  );
+  if (!row) fail(404, 'not_found', 'Message not found.');
+  const mentions = mentionTargets(row.mentions);
+  const audience = row.audience ?? legacyAudience(env, row.seq, mentions);
+  if (audience === 'review')
+    fail(
+      409,
+      'choose_recipients',
+      'Choose recipients for this reply. Use --mention or --all in the CLI, or mentions or notify:all in the API.',
+    );
+  if (!mentions.length || audience === 'all') return { audience: 'all', recipients: everyone };
+  const recipients = [...new Set([row.sender_id, ...mentions])]
+    .filter((person) => person !== p.id)
+    .sort();
+  if (!recipients.length || recipients.some((person) => !everyone.includes(person)))
+    audienceChanged();
+  return { audience: 'inherited', recipients };
+}
+
+function sameAudience(a: Selection, b: Selection) {
+  return a.audience === b.audience && samePeople(a.recipients, b.recipients);
+}
+
+function inheritsAudience(notify: Attention['notify']) {
+  return notify === 'reply' || notify === 'topic';
+}
+
+function selectAudience(sender: Sender, everyone: string[], request: Attention): Selection {
+  const { mentions, notify, replyTo, root } = request;
+  if (mentions.some((target) => !everyone.includes(target)))
+    fail(
+      400,
+      'invalid_mentions',
+      'Mention active members of this conversation other than yourself.',
+    );
+  if (mentions.length && notify !== 'all') return { audience: 'selected', recipients: mentions };
+  if (replyTo === undefined || !inheritsAudience(notify))
+    return { audience: 'all', recipients: everyone };
+  const answer = inherit(sender, replyTo, everyone);
+  if (notify === 'topic' && root !== undefined && root !== replyTo) {
+    const discussion = inherit(sender, root, everyone);
+    if (!sameAudience(answer, discussion))
+      fail(
+        409,
+        'choose_reply_target',
+        `This message and the discussion have different recipients. Use reply ${replyTo} for this message or topic-reply ${root} for the original discussion.`,
+      );
+  }
+  return answer;
+}
+
+export function recipientsIn(sender: Sender, thread: Conversation, request: Attention) {
+  const { env } = sender;
+  const { expected, replyTo } = request;
+  const everyone = activePeers(sender, thread);
+  // A DM always keeps the same peer, including on a legacy nested reply.
+  const selection = selectAudience(
+    sender,
+    everyone,
+    thread.kind === 'direct' ? { ...request, replyTo: undefined } : request,
+  );
+  if (expected && !samePeople(selection.recipients, expected)) audienceChanged();
+  if (
+    !selection.recipients.length &&
+    (replyTo !== undefined || (!isSharedChannel(thread.id) && !isCustomChannel(env.DB, thread.id)))
+  )
+    fail(400, 'no_recipients', 'The thread has no other active participants.');
+  return selection;
+}

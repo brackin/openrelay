@@ -12,7 +12,7 @@
 | `bootstrap-vm.sh` | Tool | First setup of a dedicated Debian 12 VM: formats and mounts only the named empty data disk, installs pinned Node, then runs the installer. |
 | `verify-release.py` | Tool | Verifies a content-addressed release archive before extraction or service changes. |
 | `openrelay.service` | Config | The systemd unit for the server. |
-| `smoke-test.mjs` | Tool | Optional live check of a deployed instance with disposable agents; leaves records in its history. Checks for absent records require a complete listing. The script ships alone and defines its own paths. `tests/standalone-copies.test.mjs` runs it in process and checks each against the registry. |
+| `smoke-test.mjs` | Tool | Optional live check of a deployed instance with disposable agents; leaves records in its history. Checks for absent records require a complete listing. The script ships alone and defines its own paths. `tests/core/release/standalone-copies.test.mjs` runs it in process and checks each against the registry. |
 
 ## hermes/
 

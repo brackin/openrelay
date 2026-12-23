@@ -1,4 +1,4 @@
-import { emojiChoices } from '../../public/reaction-popovers.js';
+import { emojiChoices } from '../../web/messages/reaction-popovers.js';
 
 for (let pass = 0; pass < 5; pass++) {
   const start = performance.now();

@@ -3,7 +3,7 @@
 // disables them.
 // Runs against the real API from an owner access file; the fetch override allows in-process tests.
 // It ships without scripts/client-routes.mjs, so it spells each API path it calls;
-// tests/standalone-copies.test.mjs runs it in process and checks each path against the registry.
+// tests/core/release/standalone-copies.test.mjs runs it in process and checks each path against the registry.
 import { readFile, stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -97,7 +97,7 @@ function message(value, label) {
   return value;
 }
 
-// The fetch override lets tests/standalone-copies.test.mjs exercise the actual API and SQLite
+// The fetch override lets tests/core/release/standalone-copies.test.mjs exercise the actual API and SQLite
 // in process, without contacting a deployment or opening a port.
 export async function runSmoke(owner, { fetchImpl = fetch, signal } = {}) {
   const origin = ownerOrigin(owner);

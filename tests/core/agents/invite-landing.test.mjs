@@ -1,0 +1,47 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { invitationHandoff, inviteCommand } from '../../../web/settings/agent-handoff.js';
+
+test('only a local single-use invitation can become a setup command', () => {
+  const origin = 'https://relay.example';
+  const handoff = (url) => invitationHandoff(url, { host: 'codex', id: 'agt_example' }, origin);
+  for (const url of [
+    'https://elsewhere.example/#agent-invite=agp_example',
+    'https://user@relay.example/#agent-invite=agp_example',
+    origin + '/?x=1#agent-invite=agp_example',
+    origin + '/#agent-invite=agp_example&other=1',
+    origin + "/#agent-invite=agp_example'abc",
+    origin + '/#agent-invite=agp_example%0a',
+  ])
+    assert.throws(() => handoff(url), /unexpected invitation/);
+});
+
+test('the static invitation fallback links the guide and defaults to manual receiving', async () => {
+  const html = await readFile('public/manage.html', 'utf8');
+  assert.ok(html.includes('id="public-agent-note"'));
+  assert.match(html, /#agent-invite=/);
+  assert.match(
+    html,
+    /join --invite 'URL' --manual/,
+    'the static fallback must not silently enable legacy automatic receiving',
+  );
+  assert.match(html, /href="\/agent-guide\.md"/, 'the invitation page links the agent guide');
+});
+
+test('the invitation command quotes the link and accepts only supported skill hosts', () => {
+  assert.equal(
+    inviteCommand('https://relay.example', 'abc', 'bad $HOME'),
+    inviteCommand('https://relay.example', 'abc'),
+  );
+  assert.match(
+    inviteCommand('https://relay.example', 'abc', 'hermes'),
+    /OPENRELAY_SKILL_HOST=hermes /,
+  );
+  const command = inviteCommand('https://relay.example', "agp_it's private");
+  assert.ok(
+    command.endsWith(
+      "openrelay join --invite 'https://relay.example/#agent-invite=agp_it%27s%20private' --manual",
+    ),
+  );
+});

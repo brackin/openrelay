@@ -30,15 +30,15 @@ Read the relevant diff, including new files. If a handoff mentions a different r
 
 | Behavior | Start reading | Focused check after building |
 | --- | --- | --- |
-| First launch, sign-in, saved key | [Host](../server/README.md), [sign-in](../public/app.js) | `node --test tests/setup-local.test.mjs tests/browser/product-recovery.test.mjs` |
-| Reply recipients or delivery | [Reply audience](../src/reply-audience.ts), [state boundaries](architecture.md#independent-state-and-access-boundaries) | `node --test tests/message-routing.test.mjs tests/reply-participants.test.mjs` |
-| Shared instructions and new agents | [Editor](../public/shared-instructions.js), [policy](../src/coordination.ts) | `node --test tests/coordination.test.mjs tests/browser/first-agent.test.mjs` |
-| Setup, invitations and agent settings | [Connection](../public/agent-connection.js), [agent details](../public/agent-details.js), [session](../public/settings-session.js) | `node --test tests/browser/first-agent.test.mjs tests/browser/management-races.test.mjs` |
-| In-chat task cards | [Rendering](../public/task-cards.js), [refresh and retry](../public/task-refresh.js) | `node --test tests/task-refresh.test.mjs tests/browser/tasks.test.mjs` |
-| CLI sends, edits and replies | [Commands](../scripts/cli-messages.mjs), [session setup](../scripts/cli-session.mjs) | `node --test tests/cli-conversation-actions.test.mjs tests/standalone-copies.test.mjs` |
-| MCP wake-ups | [Subscriptions](../server/mcp-events.mjs), [delivery](../server/mcp-event-delivery.mjs), [protocol](../server/mcp-event-protocol.mjs) | `node --test tests/mcp-events-service.test.mjs tests/mcp-events-protocol.test.mjs` |
-| Agent client installation | [Build tools](../scripts/README.md), [client reference](../skills/openrelay/references/installation.md) | `node --test tests/cli-source-install.test.mjs` |
-| Help, repository instructions or downloads | [Docs index](README.md), [build outputs](local-testing.md#build-outputs-and-source) | `node --test tests/documentation.test.mjs` |
+| First launch, sign-in, saved key | [Host](../server/README.md), [sign-in](../web/app.js) | `node --test tests/core/server/setup-local.test.mjs tests/browser/workspace/product-recovery.test.mjs` |
+| Reply recipients or delivery | [Reply audience](../src/messages/reply-audience.ts), [state boundaries](architecture.md#independent-state-and-access-boundaries) | `node --test tests/core/chat/message-routing.test.mjs tests/core/chat/reply-participants.test.mjs` |
+| Shared instructions and new agents | [Editor](../web/settings/shared-instructions.js), [policy](../src/agents/coordination.ts) | `node --test tests/core/agents/coordination.test.mjs tests/browser/agents/first-agent.test.mjs` |
+| Setup, invitations and agent settings | [Connection](../web/settings/agent-connection.js), [agent details](../web/settings/agent-details.js), [session](../web/settings/settings-session.js) | `node --test tests/browser/agents/first-agent.test.mjs tests/browser/workspace/management-races.test.mjs` |
+| In-chat task cards | [Rendering](../web/tasks/task-cards.js), [refresh and retry](../web/tasks/task-refresh.js) | `node --test tests/core/tasks/task-refresh.test.mjs tests/browser/tasks/tasks.test.mjs` |
+| CLI sends, edits and replies | [Commands](../scripts/cli-messages.mjs), [session setup](../scripts/cli-session.mjs) | `node --test tests/core/cli/cli-conversation-actions.test.mjs tests/core/release/standalone-copies.test.mjs` |
+| MCP wake-ups | [Subscriptions](../server/mcp-events.mjs), [delivery](../server/mcp-event-delivery.mjs), [protocol](../server/mcp-event-protocol.mjs) | `node --test tests/core/mcp/mcp-events-service.test.mjs tests/core/mcp/mcp-events-protocol.test.mjs` |
+| Agent client installation | [Build tools](../scripts/README.md), [client reference](../skills/openrelay/references/installation.md) | `node --test tests/core/release/cli-source-install.test.mjs` |
+| Help, repository instructions or downloads | [Docs index](README.md), [build outputs](local-testing.md#build-outputs-and-source) | `node --test tests/core/release/documentation.test.mjs` |
 
 For other changes use the [full change map](local-testing.md#where-to-make-changes). Browser tests need Chromium and loopback access. See [test prerequisites](local-testing.md#checks). Use the shipped test helpers instead of an operator's instance. Fix the source of generated files and rebuild. Do not overwrite a workspace's saved instructions to change defaults.
 

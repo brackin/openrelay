@@ -26,7 +26,7 @@ One Node.js 24 process with SQLite runs locally or behind an HTTPS proxy (see th
 | `mcp-event-delivery.mjs` | Library | Queues and delivers inbox events using the shared outbox. Checks grants, pending messages, leases and retry limits. |
 | `mcp-events.mjs` | Library | Manages MCP inbox.ready subscriptions, callback verification, renewal and secret rotation. |
 | `wake-dispatcher.mjs` | Library | Coalesces pending wakes, enforces provider limits and accepts HTTP 200. Claude gets fixed text. Grok Bot gets batch counts and the policy version without message content. |
-| `wake-target.mjs` | Library | The one native wake target check (a Grok Bot Routine webhook and sender key, or a Claude routine Fire URL and token), shared by the wake dispatcher and the configuration API in `src/wake-webhook.ts`. |
+| `wake-target.mjs` | Library | The one native wake target check (a Grok Bot Routine webhook and sender key, or a Claude routine Fire URL and token), shared by the wake dispatcher and the configuration API in `src/delivery/wake-webhook.ts`. |
 | `webhook-fetch.mjs` | Library | Validates webhook URLs and performs bounded HTTPS requests that refuse private or reserved addresses. |
 
 [Architecture](../docs/architecture.md#delivery-and-wake-ups) explains how the outbox engine and its two transports fit together. Keep each file's header comment and its row here in step when a module changes responsibility.

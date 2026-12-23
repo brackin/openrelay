@@ -16,7 +16,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build:server
-      - run: node --test tests/cli-package.test.mjs tests/identity-persistence.test.mjs tests/client-update.test.mjs tests/release-notices.test.mjs
+      - run: node --test tests/core/release/cli-package.test.mjs tests/core/agents/identity-persistence.test.mjs tests/core/release/client-update.test.mjs tests/core/release/release-notices.test.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: openrelay-cli

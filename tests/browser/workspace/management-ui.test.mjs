@@ -1,0 +1,261 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { proofDirectory } from '../../helpers/browser.mjs';
+import { nativeBrowserFixture as fixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+
+test(
+  'signed-out saved wake links keep their agent through login; saved native webhook survives reload',
+  { timeout: 60000 },
+  async (t) => {
+    const f = await fixture(t),
+      { page, owner, muse } = f;
+    await page.goto(f.base + '/manage.html#wake-agent=' + muse.principal.id);
+    await page.locator('#onboarding[data-mode="login"]').waitFor();
+    await page.locator('#auth-key').fill(owner.access_key);
+    await page.locator('#auth-submit').click();
+    await page.locator('#wake-dialog').waitFor({ state: 'visible' });
+    assert.equal(new URL(page.url()).pathname, '/agents.html');
+    assert.equal(await page.locator('#wake-agent-name').innerText(), 'Muse');
+    await page.locator('#wake-method').selectOption('grok');
+    await page.locator('#wake-url').fill('https://api2.cursor.sh/automations/webhook/fixture');
+    await page.locator('#wake-token').fill('fixture-private-sender-key');
+    await page.locator('#wake-save').click();
+    await page.waitForFunction(
+      () => document.querySelector('#wake-state').textContent === 'Connected',
+    );
+    assert.equal(await page.locator('#wake-token').inputValue(), '');
+    assert.equal(await page.locator('#wake-url').inputValue(), '');
+    await page.goto(f.base + '/agents.html#wake-agent=' + muse.principal.id);
+    await page.locator('#wake-dialog').waitFor({ state: 'visible' });
+    await page.waitForFunction(
+      () => document.querySelector('#wake-state').textContent === 'Connected',
+    );
+    assert.equal(await page.locator('#wake-method').inputValue(), 'grok');
+    assert.equal(await page.locator('#wake-save').innerText(), 'Replace connection');
+    assert.equal(await page.locator('#wake-token').inputValue(), '');
+    assert.ok(!(await page.content()).includes('fixture-private-sender-key'));
+  },
+);
+
+test(
+  'advanced settings preserve access controls and use the main chat without loading legacy history',
+  { timeout: 60000 },
+  async (t) => {
+    const f = await fixture(t),
+      { page, owner, muse } = f;
+    const fetched = [];
+    page.on('request', (request) => {
+      if (request.url().includes('/api/v1/')) fetched.push(new URL(request.url()).pathname);
+    });
+    await page.goto(f.base + '/manage.html#access_key=' + owner.access_key);
+    await page.locator('#access').waitFor();
+    await waitForAppIdle(page);
+    assert.equal(
+      new URL(page.url()).pathname + new URL(page.url()).hash,
+      '/agents.html#access',
+      'signing in opens Settings → Workspace',
+    );
+    assert.equal(await page.locator('#access').getAttribute('aria-label'), 'Workspace');
+    assert.equal(await page.locator('#access-tab').getAttribute('aria-current'), 'page');
+    assert.equal(await page.locator('#compose-form,#message-list,#conversations').count(), 0);
+    assert.ok(
+      !fetched.some((path) => path === '/api/v1/threads' || path.startsWith('/api/v1/threads/')),
+    );
+    await page.locator('.access-keys summary').click();
+    await page.locator('#create-key').click();
+    await page.locator('#field-label').fill('Browser regression device');
+    await page.locator('#modal-submit').click();
+    await page.waitForFunction(
+      () => document.querySelector('#modal-title').textContent === 'Save your new key',
+    );
+    assert.match(await page.locator('#field-secret').inputValue(), /^agt_/);
+    await page.locator('#modal-submit').click();
+    await page.waitForFunction(() =>
+      document.querySelector('#token-list').textContent.includes('Browser regression device'),
+    );
+    assert.equal(
+      await page.locator('#principal-grid .principal-card').count(),
+      0,
+      'agent profiles have a single home in Agents',
+    );
+    assert.equal(await page.locator('#no-people').isVisible(), true);
+    assert.equal(
+      await page.getByRole('button', { name: 'Invite a person', exact: true }).isVisible(),
+      true,
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    const proof = proofDirectory('management');
+    await mkdir(proof, { recursive: true });
+    await page.screenshot({ path: join(proof, 'access-mobile.png') });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.goto(f.base + '/manage.html#agent=' + muse.principal.id);
+    await page.locator('#agent-dialog').waitFor();
+    assert.equal(new URL(page.url()).pathname, '/agents.html');
+  },
+);
+
+test(
+  'diagnostics show native wake connections, keep observation read-only, and open legacy DM reply context inline',
+  { timeout: 60000 },
+  async (t) => {
+    const f = await fixture(t),
+      { page, owner, muse, grok } = f;
+    // Configure an empty inbox: no real callback or agent model is used.
+    const configured = await fetch(
+      f.base + '/api/v1/agents/' + muse.principal.id + '/native-wake',
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: 'Bearer ' + owner.access_key,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          provider: 'grokbot',
+          url: 'https://api2.cursor.sh/automations/webhook/diagnostics-fixture',
+          token: 'fixture-only',
+        }),
+      },
+    );
+    assert.equal(configured.status, 200);
+    const root = await f.send(owner.access_key, 'Question with a private reply', {
+      to: [grok.principal.id],
+    });
+    const reply = await f.send(owner.access_key, 'Pending reply hidden under its root', {
+      thread_id: root.thread_id,
+      reply_to: root.id,
+    });
+    await f.api('/messages/' + root.id + '/ack', grok.token.token, {});
+    const info = await f.api('/agents/receiving', owner.access_key);
+    assert.equal(
+      info.items.find((item) => item.id === grok.principal.id).oldest_pending.topic_root_id,
+      root.id,
+    );
+    const mailbox = await f.api('/agents/' + grok.principal.id + '/mailbox', owner.access_key);
+    assert.equal(mailbox.items[0].topic_root_id, root.id);
+    await page.goto(f.base + '/manage.html#access_key=' + owner.access_key);
+    await page.locator('#access').waitFor();
+    await waitForAppIdle(page);
+    const writes = [];
+    page.on('request', (request) => {
+      if (request.method() !== 'GET' && request.url().includes('/api/v1/'))
+        writes.push(request.url());
+    });
+    await page.locator('#agents-tab').click();
+    await page.locator('#agents-section a[href="#receiving"]').click();
+    await page.locator('[data-receiving-agent="' + muse.principal.id + '"]').waitFor();
+    const museRow = page
+      .locator('tr')
+      .filter({ has: page.locator('[data-receiving-agent="' + muse.principal.id + '"]') });
+    assert.match(await museRow.innerText(), /Connected/);
+    assert.doesNotMatch(await museRow.innerText(), /Not supported/);
+    await page.locator('[data-receiving-agent="' + muse.principal.id + '"]').click();
+    assert.equal(await page.locator('[data-receiving-action="wake"]').count(), 0);
+    assert.doesNotMatch(await page.locator('.receiving-detail').innerText(), /Not reported/);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const proof = proofDirectory('management');
+    await mkdir(proof, { recursive: true });
+    await page.screenshot({ path: join(proof, 'diagnostics-mobile.png') });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.equal(
+      await page
+        .locator('.receiving-detail')
+        .evaluate((el) => getComputedStyle(el).backgroundColor),
+      'rgb(255, 255, 255)',
+    );
+    await page.locator('[data-receiving-agent="' + grok.principal.id + '"]').click();
+    await page
+      .locator('.receiving-detail')
+      .getByRole('button', { name: 'View mailbox', exact: true })
+      .click();
+    await page.locator('[data-mailbox-message="' + reply.id + '"]').click();
+    // Leaving diagnostics must close the reader, including when a search is pending.
+    const search = page.getByPlaceholder('Search messages, people or conversations');
+    await search.fill('no matching message');
+    await page.locator('#agents-tab').click();
+    await page.locator('#agents-section a[href="#receiving"]').click();
+    const mailboxLink = page.locator('[data-mailbox-agent="' + grok.principal.id + '"]');
+    await mailboxLink.waitFor();
+    assert.equal(await page.locator('.agent-mailbox').isHidden(), true);
+    await mailboxLink.click();
+    assert.equal(await search.inputValue(), '');
+    await page.locator('[data-mailbox-message="' + reply.id + '"]').click();
+    assert.deepEqual(
+      writes,
+      [],
+      'inspection never marks messages seen, acknowledges, or wakes an agent',
+    );
+    await page
+      .locator('.mailbox-reader-footer')
+      .getByRole('button', { name: 'Open conversation', exact: true })
+      .click();
+    await page.locator('#messages .message[data-message="' + reply.id + '"]').waitFor();
+    assert.equal(await page.locator('#topic-panel').isHidden(), true);
+    assert.equal(
+      new URLSearchParams(new URL(page.url()).hash.slice(1)).get('thread'),
+      root.thread_id,
+    );
+  },
+);
+
+test(
+  'diagnostics controls keep keyboard focus across a background refresh',
+  { timeout: 60000 },
+  async (t) => {
+    const f = await fixture(t),
+      { page, owner, muse } = f;
+    await page.goto(f.base + '/manage.html#access_key=' + owner.access_key);
+    await page.locator('#access').waitFor();
+    await waitForAppIdle(page);
+    await page.locator('#agents-tab').click();
+    await page.locator('#agents-section a[href="#receiving"]').click();
+    const name = page.locator('[data-receiving-agent="' + muse.principal.id + '"]'),
+      detail = page.locator('.receiving-detail');
+    await name.waitFor();
+    /** Focuses a control, refreshes the diagnostics in the background, and checks the focus stayed. */
+    async function keepsFocus(control, label) {
+      await control.focus();
+      const refreshed = page.waitForResponse(
+        (response) => new URL(response.url()).pathname === '/api/v1/agents/receiving',
+      );
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await refreshed;
+      await waitForAppIdle(page);
+      assert.ok(await control.evaluate((node) => node === document.activeElement), label);
+    }
+    await keepsFocus(name, 'the agent name');
+    await keepsFocus(
+      page.locator('[data-mailbox-agent="' + muse.principal.id + '"]'),
+      'the row’s View mailbox',
+    );
+    await name.click();
+    await detail.waitFor();
+    await keepsFocus(
+      detail.getByRole('button', { name: 'View mailbox', exact: true }),
+      'the details’ View mailbox',
+    );
+    await keepsFocus(
+      detail.getByRole('button', { name: 'Message notifications', exact: true }),
+      'the details’ Message notifications',
+    );
+  },
+);
+
+test('two clicks while creating a private invite issue only one link', async (t) => {
+  const { page, base, owner } = await fixture(t);
+  await page.goto(base + '/manage.html#access_key=' + owner.access_key);
+  await page.locator('#invite-human').waitFor();
+  await waitForAppIdle(page);
+  let invites = 0;
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/invites')) invites++;
+  });
+  await page.locator('#invite-human').evaluate((button) => {
+    button.click();
+    button.click();
+  });
+  await page.locator('#field-secret').waitFor();
+  await waitForAppIdle(page);
+  assert.equal(invites, 1);
+});

@@ -1,0 +1,1019 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
+import { copyFile, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { worker } from '../../helpers/worker.mjs';
+import { migrate, openDatabase, tx } from '../../../server/sqlite.mjs';
+import {
+  CLAUDE_FIRE_TEXT,
+  NativeWakeDispatcher,
+  validateNativeWakeTarget,
+} from '../../../server/wake-dispatcher.mjs';
+
+const target = {
+  provider: 'grokbot',
+  url: 'https://api2.cursor.sh/automations/webhook/fixture-routine',
+  token: 'fixture-secret-never-exported',
+};
+const claude = {
+  provider: 'claude',
+  url: 'https://api.anthropic.com/v1/claude_code/routines/trig_01FIXTURE/fire',
+  token: 'sk-ant-oat01-fixture-secret-never-exported',
+};
+
+async function fixture(t, { path = ':memory:', fetcher } = {}) {
+  const db = openDatabase(path);
+  migrate(db, 'migrations');
+  let stamp = Date.now() + 10000;
+  const calls = [];
+  const wake = new NativeWakeDispatcher(db, {
+    clock: () => stamp,
+    fetcher:
+      fetcher ??
+      (async (url, options) => {
+        calls.push({ url, options });
+        return new Response('', { status: 200 });
+      }),
+  });
+  t.after(async () => {
+    await wake.close();
+    db.close();
+  });
+  db.prepare(
+    "INSERT INTO principals(id,name,kind) VALUES('owner','Owner','owner'),('a','Grok Bot','agent'),('b','Muse','agent')",
+  ).run();
+  for (const id of ['owner', 'a', 'b'])
+    db.prepare(
+      "INSERT INTO tokens(id,principal_id,hash,label,kind) VALUES(?,?,?,'existing paired key','access')",
+    ).run(
+      'tok-' + id,
+      id,
+      createHash('sha256')
+        .update('key-' + id)
+        .digest('hex'),
+    );
+  db.prepare(
+    "INSERT INTO threads(id,title,created_by,kind) VALUES('discussion','Fixture','owner','group')",
+  ).run();
+  db.prepare(
+    "INSERT INTO thread_members(thread_id,principal_id) VALUES('discussion','owner'),('discussion','a'),('discussion','b')",
+  ).run();
+  const send = async ({
+    recipient = 'a',
+    wakeRequested = 1,
+    content = 'Private fixture context',
+    rollback = false,
+  } = {}) => {
+    const id = 'msg_' + randomUUID().replaceAll('-', '');
+    tx(db, () => {
+      db.prepare(
+        "INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash) VALUES(?,'discussion','owner','text',?,?,?)",
+      ).run(id, JSON.stringify(content), id, id);
+      db.prepare(
+        'INSERT INTO deliveries(recipient_id,message_seq,wake_requested) SELECT ?,seq,? FROM messages WHERE id=?',
+      ).run(recipient, wakeRequested, id);
+      if (rollback)
+        db.prepare(
+          "INSERT INTO principals(id,name,kind) VALUES('owner','Collision','owner')",
+        ).run();
+    });
+    return db.prepare('SELECT seq FROM messages WHERE id=?').get(id).seq;
+  };
+  const row = () =>
+    db.prepare("SELECT * FROM native_wake_queue WHERE principal_id='a'").get() ?? null;
+  const advance = (ms) => {
+    stamp += ms;
+  };
+  const due = async () => {
+    const q = await row();
+    if (q?.next_attempt_at) stamp = Math.max(stamp, q.next_attempt_at + 1);
+  };
+  const env = {
+    DB: db,
+    SETUP_SECRET: 'fixture-setup-secret-32characters',
+    NATIVE_WAKE: wake,
+    ASSETS: { fetch: () => new Response('', { status: 404 }) },
+  };
+  const api = async (path, { key = 'key-owner', cookie, method = 'GET', body, origin } = {}) => {
+    const response = await worker.fetch(
+      new Request('https://fixture.example/api/v1' + path, {
+        method,
+        headers: {
+          ...(key ? { Authorization: 'Bearer ' + key } : {}),
+          ...(cookie ? { Cookie: cookie } : {}),
+          ...(origin ? { Origin: origin } : {}),
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      }),
+      env,
+    );
+    return { status: response.status, data: await response.json() };
+  };
+  return { db, wake, calls, send, row, advance, due, api, env, clock: () => stamp };
+}
+
+test('wake intents commit atomically; quiet Team updates and unconfigured agents never cause outbound calls', async (t) => {
+  const f = await fixture(t);
+  await f.send({ wakeRequested: 0 });
+  assert.equal(await f.row(), null);
+  await assert.rejects(f.send({ rollback: true }));
+  assert.equal(await f.row(), null);
+  const first = await f.send();
+  const second = await f.send();
+  assert.equal((await f.row()).target_seq, second);
+  assert.equal((await f.row()).state, 'waiting_for_connection');
+  assert.ok(second > first);
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 0);
+  const status = await f.wake.status('a');
+  assert.equal(status.configured, false);
+  assert.equal(status.automatic_wake, false);
+  assert.equal(status.pending_wake_count, 2);
+  assert.deepEqual(status.available_providers, ['grokbot', 'claude']);
+});
+
+test('coalesced accepted wake leaves messages pending and respects cooldown for a new batch', async (t) => {
+  const f = await fixture(t);
+  await f.wake.configure('a', target);
+  await f.send();
+  const seq = await f.send();
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 1);
+  assert.equal((await f.row()).accepted_seq, seq);
+  assert.equal((await f.row()).state, 'accepted');
+  const request = f.calls[0].options;
+  assert.equal(request.redirect, 'manual');
+  assert.equal(request.headers.Authorization, 'Bearer ' + target.token);
+  const payload = JSON.parse(request.body);
+  assert.deepEqual(Object.keys(payload).sort(), [
+    'coordination_version',
+    'event_id',
+    'latest_seq',
+    'pending_count',
+    'principal_id',
+    'type',
+  ]);
+  // What the receiver can decide on without a call: two messages wait, the newest is seq.
+  assert.equal(payload.pending_count, 2);
+  assert.equal(payload.latest_seq, seq);
+  assert.ok(Number.isSafeInteger(payload.coordination_version));
+  assert.equal(payload.event_id, request.headers['Idempotency-Key']);
+  assert.ok(!request.body.includes('Private fixture context'));
+  assert.equal(
+    (await f.wake.status('a')).pending_wake_count,
+    2,
+    'provider acceptance cannot ACK deliveries',
+  );
+  await f.send();
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 1);
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 1, 'acceptance is not completion');
+  f.db
+    .prepare("UPDATE deliveries SET acked_at='handled' WHERE recipient_id='a' AND message_seq<=?")
+    .run(seq);
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 2);
+  assert.equal(JSON.parse(f.calls[1].options.body).pending_count, 1);
+  assert.notEqual(JSON.parse(f.calls[1].options.body).event_id, payload.event_id);
+  const visible = JSON.stringify(await f.wake.status('a'));
+  assert.ok(!visible.includes(target.token));
+  assert.ok(!visible.includes(target.url));
+});
+
+test('retries preserve event identity and backoff while newer messages wait for a subsequent batch', async (t) => {
+  const requests = [];
+  const f = await fixture(t, {
+    fetcher: async (_url, options) => {
+      requests.push(options);
+      return new Response('', { status: requests.length === 1 ? 503 : 200 });
+    },
+  });
+  await f.wake.configure('a', target);
+  const first = await f.send();
+  await f.due();
+  await f.wake.runOnce();
+  const waiting = await f.row();
+  assert.equal(waiting.state, 'retrying');
+  const second = await f.send();
+  assert.equal((await f.row()).next_attempt_at, waiting.next_attempt_at);
+  assert.equal((await f.row()).batch_seq, first);
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(requests[0].headers['Idempotency-Key'], requests[1].headers['Idempotency-Key']);
+  assert.equal((await f.row()).accepted_seq, first);
+  assert.equal((await f.row()).target_seq, second);
+  assert.equal((await f.row()).state, 'queued');
+  f.db.prepare("UPDATE deliveries SET acked_at='handled' WHERE message_seq=?").run(first);
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(requests.length, 3);
+  assert.equal((await f.row()).accepted_seq, second);
+});
+
+test('first rate-limit rejection allows a narrower wake after a partial ACK', async (t) => {
+  const requests = [];
+  const f = await fixture(t, {
+    fetcher: async (_url, options) => {
+      requests.push(JSON.parse(options.body));
+      return new Response(null, { status: 429 });
+    },
+  });
+  await f.wake.configure('a', target);
+  const first = await f.send(),
+    handled = await f.send();
+  await f.due();
+  await f.wake.runOnce();
+  f.db.prepare("UPDATE deliveries SET acked_at='handled' WHERE message_seq=?").run(handled);
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(requests[1].pending_count, 1);
+  assert.equal(requests[1].latest_seq, first);
+  assert.notEqual(requests[0].event_id, requests[1].event_id);
+  assert.equal((await f.row()).attempts, 2);
+  assert.equal((await f.row()).window_attempts, 2);
+});
+
+test('redirects are terminal, repeated provider failures are bounded, and hourly limits persist', async (t) => {
+  let mode = 503,
+    requests = 0;
+  const f = await fixture(t, {
+    fetcher: async () => {
+      requests++;
+      return new Response('', { status: mode, headers: { Location: 'https://evil.example' } });
+    },
+  });
+  await f.wake.configure('a', target);
+  await f.send();
+  for (let i = 0; i < 5; i++) {
+    await f.due();
+    await f.wake.runOnce();
+  }
+  assert.equal(requests, 5);
+  assert.equal((await f.row()).state, 'failed');
+  f.advance(10000000);
+  await f.wake.runOnce();
+  assert.equal(requests, 5);
+  mode = 302;
+  await f.send();
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(requests, 6);
+  assert.equal((await f.row()).state, 'failed');
+  mode = 200;
+  await f.send();
+  f.db
+    .prepare(
+      "UPDATE native_wake_queue SET window_start=?,window_attempts=120 WHERE principal_id='a'",
+    )
+    .run(f.clock());
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(requests, 6);
+  assert.equal((await f.row()).state, 'rate_limited');
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(requests, 7);
+  assert.equal((await f.row()).state, 'accepted');
+});
+
+test('acknowledged pending mail is skipped and disabling permanently disconnects native wake', async (t) => {
+  const f = await fixture(t);
+  await f.wake.configure('a', target);
+  await f.send();
+  f.db.prepare("UPDATE deliveries SET acked_at='handled' WHERE recipient_id='a'").run();
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 0);
+  assert.equal((await f.row()).state, 'idle');
+  await f.send();
+  f.db.prepare("UPDATE principals SET active=0 WHERE id='a'").run();
+  assert.equal((await f.wake.status('a')).state, 'disabled');
+  assert.equal(
+    f.db.prepare("SELECT 1 FROM native_wake_targets WHERE principal_id='a'").get() ?? null,
+    null,
+  );
+  f.db.prepare("UPDATE principals SET active=1 WHERE id='a'").run();
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 0);
+  assert.equal((await f.wake.status('a')).state, 'waiting_for_connection');
+});
+
+test('a slow callback holds one slot and shutdown drains every started wake', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const pending = new Map(),
+    started = [];
+  const f = await fixture(t, {
+    fetcher: async (_url, { body, signal }) => {
+      const { principal_id: id } = JSON.parse(body);
+      started.push(id);
+      return new Promise((resolve) => {
+        pending.set(id, {
+          signal,
+          finish: () => {
+            pending.delete(id);
+            resolve(new Response(null, { status: 200 }));
+          },
+        });
+      });
+    },
+  });
+  async function poll() {
+    f.advance(2000);
+    t.mock.timers.tick(2000);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  try {
+    for (const id of ['a', 'b', 'c', 'd', 'e']) {
+      if (id > 'b')
+        f.db.prepare("INSERT INTO principals(id,name,kind) VALUES(?,?,'agent')").run(id, id);
+      await f.wake.configure(id, target);
+    }
+    await f.send();
+    f.wake.start();
+    await poll();
+    assert.deepEqual(started, ['a']);
+    for (const recipient of ['b', 'c', 'd', 'e']) await f.send({ recipient });
+    await poll();
+    assert.deepEqual(started, ['a', 'b', 'c', 'd'], 'three slots are available for other agents');
+    assert.equal(pending.size, 4);
+    pending.get('b').finish();
+    await new Promise((resolve) => setImmediate(resolve));
+    await poll();
+    assert.deepEqual(started, ['a', 'b', 'c', 'd', 'e']);
+    assert.equal(pending.size, 4);
+
+    let closed = false;
+    const closing = f.wake.close().then(() => {
+      closed = true;
+    });
+    for (const { signal } of pending.values()) assert.equal(signal.aborted, true);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(closed, false);
+    for (const { finish } of pending.values()) finish();
+    await closing;
+    assert.equal(closed, true);
+  } finally {
+    for (const { finish } of pending.values()) finish();
+  }
+});
+
+test('lease claims prevent concurrent dispatch and a configuration removal cannot be overwritten by an in-flight result', async (t) => {
+  let release, entered;
+  const started = new Promise((r) => {
+    entered = r;
+  });
+  const f = await fixture(t, {
+    fetcher: async () => {
+      entered();
+      return new Promise((r) => {
+        release = r;
+      });
+    },
+  });
+  const second = new NativeWakeDispatcher(f.db, {
+    clock: f.clock,
+    fetcher: async () => {
+      throw Error('duplicate dispatch');
+    },
+  });
+  t.after(() => second.close());
+  await f.wake.configure('a', target);
+  await f.send();
+  await f.due();
+  const active = f.wake.runOnce();
+  await started;
+  await second.runOnce();
+  assert.equal((await f.row()).attempts, 1);
+  await f.wake.configure('a', null);
+  release(new Response('', { status: 200 }));
+  await active;
+  assert.equal((await f.row()).state, 'waiting_for_connection');
+  assert.equal((await f.row()).last_accepted_at, null);
+});
+
+test('persisted queue and expired in-flight lease recover after restart with the same event key', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'apc-native-wake-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const f = await fixture(t, { path: join(directory, 'queue.sqlite') });
+  await f.wake.configure('a', target);
+  const seq = await f.send();
+  f.db
+    .prepare(
+      "UPDATE native_wake_queue SET state='sending',batch_seq=?,event_id='stable-restart-event',attempts=1,lease_id='dead-process',lease_until=?,next_attempt_at=? WHERE principal_id='a'",
+    )
+    .run(seq, f.clock() + 30000, f.clock() + 30000);
+  const reopened = openDatabase(join(directory, 'queue.sqlite'));
+  const calls = [];
+  const restarted = new NativeWakeDispatcher(reopened, {
+    clock: f.clock,
+    fetcher: async (_url, options) => {
+      calls.push(options);
+      return new Response('', { status: 200 });
+    },
+  });
+  t.after(async () => {
+    await restarted.close();
+    reopened.close();
+  });
+  await restarted.runOnce();
+  assert.equal(calls.length, 0);
+  f.advance(31000);
+  await restarted.runOnce();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].headers['Idempotency-Key'], 'stable-restart-event');
+  assert.equal((await f.row()).state, 'accepted');
+});
+
+test('owner-only native settings reject unsafe targets, redact credentials, and preserve old agent keys', async (t) => {
+  const f = await fixture(t);
+  for (const url of [
+    'http://api2.cursor.sh/automations/webhook/x',
+    'https://evil.example/automations/webhook/x',
+    'https://127.0.0.1/automations/webhook/x',
+    'https://api2.cursor.sh/automations/webhook/x?secret=yes',
+    'https://api2.cursor.sh:444/automations/webhook/x',
+    'https://api2.cursor.sh/automations/webhook/x#fragment',
+  ]) {
+    assert.throws(() => validateNativeWakeTarget({ ...target, url }));
+    await expectStatus(
+      400,
+      f.api('/agents/a/native-wake', { method: 'PUT', body: { ...target, url } }),
+    );
+  }
+  await expectStatus(403, f.api('/agents/a/native-wake', { key: 'key-a' }));
+  await expectStatus(
+    403,
+    f.api('/agents/a/native-wake', { key: 'key-a', method: 'PUT', body: target }),
+  );
+  await expectStatus(401, f.api('/agents/a/native-wake', { key: null }));
+  const sessionHash = createHash('sha256').update('fixture-session').digest('hex');
+  f.db
+    .prepare(
+      "INSERT INTO tokens(id,principal_id,hash,label,kind,parent_id) VALUES('session','owner',?,'Browser','session','tok-owner')",
+    )
+    .run(sessionHash);
+  await expectStatus(
+    403,
+    f.api('/agents/a/native-wake', {
+      key: null,
+      cookie: 'ag_session=fixture-session',
+      method: 'PUT',
+      body: target,
+      origin: 'https://evil.example',
+    }),
+  );
+  const configured = await f.api('/agents/a/native-wake', {
+    key: null,
+    cookie: 'ag_session=fixture-session',
+    method: 'PUT',
+    body: target,
+    origin: 'https://fixture.example',
+  });
+  assert.equal(configured.status, 200);
+  assert.equal(configured.data.configured, true);
+  assert.ok(!JSON.stringify(configured.data).includes(target.token));
+  assert.ok(!JSON.stringify(configured.data).includes(target.url));
+  const old = await f.api('/me', { key: 'key-a' });
+  assert.equal(old.status, 200);
+  assert.equal(old.data.principal.id, 'a');
+  const receiving = await f.api('/agents/receiving');
+  assert.equal(receiving.status, 200);
+  assert.equal(receiving.data.items.find((x) => x.id === 'a').native_wake.configured, true);
+  assert.equal(receiving.data.items.find((x) => x.id === 'b').native_wake.configured, false);
+  assert.equal(receiving.data.items.find((x) => x.id === 'b').native_wake.provider, null);
+  assert.equal((await f.api('/agents/a/native-wake', { method: 'DELETE' })).data.configured, false);
+});
+
+test('legacy webhook settings delegate to the native queue without losing connections or sending duplicate wakes', async (t) => {
+  const f = await fixture(t),
+    path = '/agents/a/wake';
+  const initial = await f.api(path + '/config');
+  assert.equal(initial.status, 200);
+  assert.deepEqual(initial.data, {
+    supported: true,
+    configured: false,
+    source: null,
+    wake_webhook: null,
+    verification: null,
+  });
+  await expectStatus(409, f.api(path, { method: 'POST' }));
+  const sibling = {
+    ...target,
+    url: 'https://api2.cursor.sh/automations/webhook/other-agent',
+    token: 'other-fixture-secret',
+  };
+  await f.wake.configure('b', sibling);
+  const siblingBefore =
+    f.db.prepare("SELECT * FROM native_wake_targets WHERE principal_id='b'").get() ?? null;
+  const events = {
+    supported: true,
+    configured: true,
+    active_subscriptions: 1,
+    subscriptions: [{ id: 'existing_callback' }],
+    automatic_wake: true,
+    pending_count: 1,
+  };
+  f.env.MCP_EVENTS = { status: async () => structuredClone(events) };
+  const seq = await f.send();
+  const saved = await f.api(path + '/config', { method: 'PUT', body: target });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.supported, true);
+  assert.equal(saved.data.configured, true);
+  assert.equal(saved.data.source, 'private');
+  assert.equal(saved.data.wake_webhook.state, 'queued');
+  assert.equal(saved.data.verification, null);
+  assert.equal(f.calls.length, 0, 'saving delegates to the queue and does not dispatch inline');
+  assert.equal((await f.api('/agents/a/native-wake')).data.configured, true);
+  const own = await f.api('/receiver/wake', { key: 'key-a' });
+  assert.equal(own.data.configured, true);
+  assert.equal(own.data.setup_url, 'https://fixture.example/#wake-agent=a');
+  await expectStatus(403, f.api('/receiver/wake', { key: 'key-owner' }));
+  await expectStatus(405, f.api('/receiver/wake', { key: 'key-a', method: 'PUT', body: target }));
+  const status = await f.api('/agents/receiving');
+  assert.equal(status.data.items.find((item) => item.id === 'a').wake_webhook.state, 'queued');
+  assert.deepEqual(status.data.items.find((item) => item.id === 'a').event_wake, events);
+  const count = f.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n;
+  const unsupportedTest = await f.api(path + '/test', { method: 'POST' });
+  assert.equal(unsupportedTest.status, 501);
+  assert.equal(unsupportedTest.data.error.code, 'wake_test_unavailable');
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n, count);
+  const firstRetry = await f.api(path, { method: 'POST' }),
+    batch = await f.row();
+  assert.equal(firstRetry.status, 202);
+  assert.equal(firstRetry.data.queued, true);
+  assert.equal((await f.api(path, { method: 'POST' })).data.queued, true);
+  assert.equal((await f.row()).event_id, batch.event_id);
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 1);
+  const accepted = await f.api(path + '/config');
+  assert.equal(accepted.data.wake_webhook.state, 'accepted');
+  assert.equal(accepted.data.wake_webhook.last_http_status, 200);
+  for (const result of [saved, own, status, accepted]) {
+    assert.ok(!JSON.stringify(result.data).includes(target.url));
+    assert.ok(!JSON.stringify(result.data).includes(target.token));
+  }
+  const removed = await f.api(path + '/config', { method: 'DELETE' });
+  assert.equal(removed.data.configured, false);
+  assert.equal(removed.data.wake_webhook, null);
+  assert.equal((await f.api('/agents/a/native-wake')).data.configured, false);
+  assert.deepEqual(
+    f.db.prepare("SELECT * FROM native_wake_targets WHERE principal_id='b'").get() ?? null,
+    siblingBefore,
+  );
+  assert.deepEqual(
+    (await f.api('/agents/receiving')).data.items.find((item) => item.id === 'a').event_wake,
+    events,
+  );
+  assert.equal(
+    f.db
+      .prepare("SELECT acked_at FROM deliveries WHERE message_seq=? AND recipient_id='a'")
+      .get(seq).acked_at,
+    null,
+  );
+  await expectStatus(200, f.api('/me', { key: 'key-a' }));
+  f.advance(60000);
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 1);
+});
+
+test('legacy native webhook writes retain owner, origin and target validation and failed observations stay unknown', async (t) => {
+  const f = await fixture(t),
+    path = '/agents/a/wake/config';
+  await f.wake.configure('a', target);
+  const before =
+    f.db.prepare("SELECT * FROM native_wake_targets WHERE principal_id='a'").get() ?? null;
+  for (const method of ['GET', 'PUT', 'DELETE']) {
+    assert.equal(
+      (await f.api(path, { key: 'key-a', method, ...(method === 'PUT' ? { body: target } : {}) }))
+        .status,
+      403,
+    );
+    assert.equal(
+      (await f.api(path, { key: null, method, ...(method === 'PUT' ? { body: target } : {}) }))
+        .status,
+      401,
+    );
+  }
+  for (const body of [
+    { ...target, url: 'https://evil.example/private-target' },
+    { ...target, token: '' },
+    { ...target, provider: 'muse' },
+  ])
+    await expectStatus(400, f.api(path, { method: 'PUT', body }));
+  assert.deepEqual(
+    f.db.prepare("SELECT * FROM native_wake_targets WHERE principal_id='a'").get() ?? null,
+    before,
+  );
+  f.db
+    .prepare(
+      "INSERT INTO tokens(id,principal_id,hash,label,kind,parent_id) VALUES('legacy-session','owner',?,'Browser','session','tok-owner')",
+    )
+    .run(createHash('sha256').update('legacy-fixture-session').digest('hex'));
+  const cookie = 'ag_session=legacy-fixture-session';
+  assert.equal(
+    (await f.api(path, { key: null, cookie, method: 'DELETE', origin: 'https://evil.example' }))
+      .status,
+    403,
+  );
+  assert.equal(
+    (
+      await f.api(path, {
+        key: null,
+        cookie,
+        method: 'PUT',
+        body: target,
+        origin: 'https://fixture.example',
+      })
+    ).data.configured,
+    true,
+  );
+  const saved =
+    f.db.prepare("SELECT * FROM native_wake_targets WHERE principal_id='a'").get() ?? null;
+  const failure = async () => {
+    throw new Error('private-provider-error-must-not-leak');
+  };
+  f.env.NATIVE_WAKE = { status: failure };
+  f.env.MCP_EVENTS = { status: failure };
+  const receiving = await f.api('/agents/receiving');
+  assert.equal(receiving.status, 200);
+  for (const item of receiving.data.items) {
+    assert.deepEqual(item.native_wake, { supported: true, load_error: true, state: 'unavailable' });
+    assert.deepEqual(item.event_wake, { supported: true, load_error: true, state: 'unavailable' });
+    assert.equal(item.wake_webhook.state, 'unknown');
+  }
+  assert.ok(!JSON.stringify(receiving.data).includes('private-provider-error'));
+  assert.equal(
+    (await f.api(path)).status,
+    503,
+    'direct status failures must not look like missing configuration',
+  );
+  assert.deepEqual(
+    f.db.prepare("SELECT * FROM native_wake_targets WHERE principal_id='a'").get() ?? null,
+    saved,
+  );
+});
+
+test('replacing a destination retries its pending mail without inheriting acceptance from the previous destination', async (t) => {
+  const f = await fixture(t);
+  await f.wake.configure('a', target);
+  const seq = await f.send();
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal((await f.row()).accepted_seq, seq);
+  assert.equal(f.calls.length, 1);
+  const replacement = {
+    ...target,
+    url: 'https://api2.cursor.sh/automations/webhook/replacement-routine',
+    token: 'replacement-secret',
+  };
+  await f.wake.configure('a', replacement);
+  assert.equal((await f.row()).accepted_seq, 0);
+  assert.equal((await f.row()).last_accepted_at, null);
+  f.advance(31000);
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls[1].url, replacement.url);
+  assert.equal(f.calls[1].options.headers.Authorization, 'Bearer ' + replacement.token);
+  assert.equal((await f.row()).accepted_seq, seq);
+  assert.equal((await f.wake.status('a')).pending_wake_count, 1);
+});
+
+test('accepted work becomes stalled without repeated model wakes, and explicit retry preserves quotas', async (t) => {
+  const f = await fixture(t);
+  await f.wake.configure('a', target);
+  await f.send();
+  await f.due();
+  await f.wake.runOnce();
+  const firstId = JSON.parse(f.calls[0].options.body).event_id;
+  let status = await f.wake.status('a');
+  assert.equal(status.stalled, false);
+  assert.equal(status.manual_retry_available, true);
+  assert.equal(status.cooldown_seconds, 2);
+  assert.equal(status.max_attempts_per_hour, 120);
+  f.advance(5 * 60000);
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 1, 'accepted requests are not automatically resubmitted');
+  status = await f.wake.status('a');
+  assert.equal(status.stalled, true);
+  assert.equal(status.state, 'accepted');
+  const before = await f.row();
+  await f.wake.retry('a');
+  const queued = await f.row();
+  assert.equal(queued.window_attempts, before.window_attempts);
+  assert.equal(queued.window_start, before.window_start);
+  assert.equal(queued.cooldown_until, before.cooldown_until);
+  assert.equal(queued.state, 'queued');
+  assert.equal(queued.accepted_seq, 0);
+  assert.notEqual(queued.event_id, firstId);
+  await f.wake.retry('a');
+  assert.equal(
+    (await f.row()).event_id,
+    queued.event_id,
+    'repeated retry clicks cannot replace an active batch',
+  );
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 2);
+  assert.equal(JSON.parse(f.calls[1].options.body).event_id, queued.event_id);
+  assert.equal((await f.wake.status('a')).pending_wake_count, 1);
+  f.db.prepare("UPDATE deliveries SET acked_at='handled' WHERE recipient_id='a'").run();
+  status = await f.wake.status('a');
+  assert.equal(status.state, 'idle');
+  assert.equal(status.stalled, false);
+  assert.equal(status.manual_retry_available, false);
+  await f.wake.retry('a');
+  f.advance(60000);
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 2, 'empty inbox does not trigger a manual check');
+});
+
+test('explicit retry skips ACKed mail before dispatch and cannot reset an exhausted hourly budget', async (t) => {
+  const f = await fixture(t);
+  await f.wake.configure('a', target);
+  await f.send();
+  await f.due();
+  await f.wake.runOnce();
+  await f.wake.retry('a');
+  f.db.prepare("UPDATE deliveries SET acked_at='handled' WHERE recipient_id='a'").run();
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 1);
+  assert.equal((await f.wake.status('a')).state, 'idle');
+  await f.send();
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 2);
+  f.db
+    .prepare(
+      "UPDATE native_wake_queue SET window_start=?,window_attempts=120 WHERE principal_id='a'",
+    )
+    .run(f.clock());
+  await f.wake.retry('a');
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 2);
+  assert.equal((await f.row()).state, 'rate_limited');
+  const limited = await f.row();
+  await f.wake.retry('a');
+  assert.equal((await f.row()).next_attempt_at, limited.next_attempt_at);
+  assert.equal((await f.row()).window_attempts, 120);
+  await f.wake.configure('a', null);
+  await f.wake.retry('a');
+  f.advance(10000000);
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 2);
+});
+
+test('manual retry does not invalidate an active lease or change its uncertain retry identity', async (t) => {
+  let release, entered;
+  const started = new Promise((resolve) => {
+    entered = resolve;
+  });
+  const attempts = [];
+  const f = await fixture(t, {
+    fetcher: async (_url, options) => {
+      attempts.push(options);
+      if (attempts.length === 1) {
+        entered();
+        return new Promise((resolve) => {
+          release = resolve;
+        });
+      }
+      return new Response('', { status: 200 });
+    },
+  });
+  await f.wake.configure('a', target);
+  await f.send();
+  await f.due();
+  const pending = f.wake.runOnce();
+  await started;
+  const active = await f.row();
+  await f.wake.retry('a');
+  assert.equal((await f.row()).lease_id, active.lease_id);
+  assert.equal((await f.row()).event_id, active.event_id);
+  release(new Response('', { status: 503 }));
+  await pending;
+  await f.wake.retry('a');
+  assert.equal((await f.row()).event_id, active.event_id);
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(attempts[0].headers['Idempotency-Key'], attempts[1].headers['Idempotency-Key']);
+});
+
+test('Grok accepts only HTTP 200 and honors Retry-After on transient failure', async (t) => {
+  let status = 429;
+  const f = await fixture(t, {
+    fetcher: async () => new Response('', { status, headers: { 'Retry-After': '120' } }),
+  });
+  await f.wake.configure('a', target);
+  await f.send();
+  await f.due();
+  const first = f.clock();
+  await f.wake.runOnce();
+  assert.equal((await f.row()).state, 'retrying');
+  assert.ok((await f.row()).next_attempt_at >= first + 120000);
+  status = 202;
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal((await f.row()).state, 'failed');
+  assert.equal((await f.wake.status('a')).automatic_wake, false);
+  assert.equal((await f.wake.status('a')).pending_wake_count, 1);
+});
+
+test('an ACKed uncertain batch is retired before newer mail receives its own wake', async (t) => {
+  const requests = [];
+  const f = await fixture(t, {
+    fetcher: async (_url, options) => {
+      requests.push(options);
+      return new Response('', { status: requests.length === 1 ? 503 : 200 });
+    },
+  });
+  await f.wake.configure('a', target);
+  const oldSeq = await f.send();
+  await f.due();
+  await f.wake.runOnce();
+  const oldId = requests[0].headers['Idempotency-Key'];
+  const newSeq = await f.send();
+  f.db
+    .prepare("UPDATE deliveries SET acked_at='handled' WHERE recipient_id='a' AND message_seq=?")
+    .run(oldSeq);
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(requests.length, 1, 'No retry may wake an agent for a batch it already handled');
+  assert.equal((await f.row()).state, 'queued');
+  assert.equal((await f.row()).event_id, null);
+  assert.equal(
+    (await f.row()).window_attempts,
+    1,
+    'Skipping handled mail preserves the transport quota',
+  );
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(requests.length, 2);
+  assert.notEqual(requests[1].headers['Idempotency-Key'], oldId);
+  assert.equal((await f.row()).accepted_seq, newSeq);
+  assert.equal((await f.wake.status('a')).pending_wake_count, 1);
+});
+
+test('shutdown does not start queued callbacks after its abort pass has completed', async (t) => {
+  const f = await fixture(t);
+  await f.wake.configure('a', target);
+  await f.send();
+  await f.due();
+  const running = f.wake.runOnce();
+  await f.wake.close();
+  await running;
+  assert.equal(f.calls.length, 0);
+  assert.equal(
+    (await f.row()).state,
+    'queued',
+    'Unstarted work stays available for the next process',
+  );
+  assert.equal((await f.row()).attempts, 0);
+});
+
+test('a Claude routine fire carries fixed text, waits three minutes between attempts and stops at 20 an hour', async (t) => {
+  let status = 200;
+  const calls = [];
+  const f = await fixture(t, {
+    fetcher: async (url, options) => {
+      calls.push({ url, options });
+      return new Response('', { status, headers: { 'Retry-After': '1' } });
+    },
+  });
+  await f.wake.configure('a', claude);
+  const configured = await f.wake.status('a');
+  assert.equal(configured.provider, 'claude');
+  assert.equal(configured.cooldown_seconds, 180);
+  assert.equal(configured.max_attempts_per_hour, 20);
+  await f.send();
+  await f.send();
+  await f.due();
+  const first = f.clock();
+  await f.wake.runOnce();
+  assert.equal(calls.length, 1, 'a burst becomes one fire');
+  assert.equal(calls[0].url, claude.url);
+  const request = calls[0].options;
+  assert.equal(request.redirect, 'manual');
+  assert.equal(request.headers.Authorization, 'Bearer ' + claude.token);
+  assert.equal(request.headers['anthropic-version'], '2023-06-01');
+  assert.equal(request.headers['Idempotency-Key'], undefined);
+  assert.deepEqual(JSON.parse(request.body), { text: CLAUDE_FIRE_TEXT });
+  assert.ok(!request.body.includes('Private fixture context'));
+  assert.equal((await f.row()).state, 'accepted');
+  assert.equal((await f.wake.status('a')).pending_wake_count, 2, 'a fire never ACKs mail');
+
+  await f.send();
+  f.advance(60000);
+  await f.wake.runOnce();
+  assert.equal(calls.length, 1, 'new mail during a run waits for the gap');
+  assert.ok((await f.row()).next_attempt_at >= first + 180000);
+  await f.due();
+  const second = f.clock();
+  status = 503;
+  await f.wake.runOnce();
+  assert.equal(calls.length, 2);
+  assert.ok(second - first >= 180000);
+  assert.equal((await f.row()).state, 'retrying');
+  assert.ok(
+    (await f.row()).next_attempt_at >= second + 180000,
+    'a retry may start a second run, so it waits as long',
+  );
+
+  status = 200;
+  f.db
+    .prepare(
+      "UPDATE native_wake_queue SET window_start=?,window_attempts=20 WHERE principal_id='a'",
+    )
+    .run(f.clock());
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(calls.length, 2);
+  assert.equal((await f.row()).state, 'rate_limited');
+
+  const visible = JSON.stringify(await f.wake.status('a'));
+  assert.ok(!visible.includes(claude.token));
+  assert.ok(!visible.includes(claude.url));
+});
+
+test('owners save Claude routine targets only with their exact Fire URL and token', async (t) => {
+  const f = await fixture(t);
+  for (const body of [
+    { ...claude, provider: 'grokbot' },
+    { ...target, provider: 'claude' },
+    { ...claude, url: claude.url.replace('https:', 'http:') },
+    { ...claude, url: claude.url + '?x=1' },
+    { ...claude, url: claude.url.replace('/fire', '/other') },
+    { ...claude, url: claude.url.replace('api.anthropic.com', 'api.anthropic.com.evil.test') },
+    { ...claude, token: 'not-a-claude-token' },
+  ]) {
+    assert.throws(() => validateNativeWakeTarget(body));
+    await expectStatus(400, f.api('/agents/a/native-wake', { method: 'PUT', body }));
+  }
+  const saved = await f.api('/agents/a/native-wake', { method: 'PUT', body: claude });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.provider, 'claude');
+  assert.ok(!JSON.stringify(saved.data).includes(claude.token));
+  const receiving = await f.api('/agents/receiving');
+  assert.equal(receiving.data.items.find((x) => x.id === 'a').native_wake.provider, 'claude');
+  const replaced = await f.api('/agents/a/native-wake', { method: 'PUT', body: target });
+  assert.equal(replaced.data.provider, 'grokbot');
+});
+
+test('migration 0039 keeps saved Grok Bot connections and their wake triggers', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'openrelay-wake-schema-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const file of await readdir('migrations'))
+    if (file.endsWith('.sql') && file < '0039')
+      await copyFile(join('migrations', file), join(directory, file));
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  migrate(db, directory);
+  db.prepare(
+    "INSERT INTO principals(id,name,kind) VALUES('owner','Owner','owner'),('a','Grok Bot','agent')",
+  ).run();
+  db.prepare(
+    "INSERT INTO native_wake_targets VALUES('a','grokbot',?,?,'revision-1','2026-12-01T00:00:00.000Z')",
+  ).run(target.url, target.token);
+  const before = db.prepare('SELECT * FROM native_wake_targets').all();
+  migrate(db, 'migrations');
+  assert.deepEqual(db.prepare('SELECT * FROM native_wake_targets').all(), before);
+  assert.equal(db.prepare('PRAGMA foreign_key_check').all().length, 0);
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'native_wake_%' ORDER BY name",
+      )
+      .all()
+      .map((row) => row.name),
+    ['native_wake_agent_disabled', 'native_wake_delivery_insert'],
+  );
+  db.prepare(
+    "INSERT INTO threads(id,title,created_by,kind) VALUES('discussion','Fixture','owner','group')",
+  ).run();
+  db.prepare(
+    "INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash) VALUES('m1','discussion','owner','text','\"hi\"','m1','m1')",
+  ).run();
+  db.prepare(
+    "INSERT INTO deliveries(recipient_id,message_seq,wake_requested) SELECT 'a',seq,1 FROM messages WHERE id='m1'",
+  ).run();
+  assert.equal(
+    db.prepare("SELECT state FROM native_wake_queue WHERE principal_id='a'").get().state,
+    'queued',
+  );
+  assert.throws(() =>
+    db.prepare("UPDATE native_wake_targets SET provider='other' WHERE principal_id='a'").run(),
+  );
+  db.prepare("UPDATE native_wake_targets SET provider='claude' WHERE principal_id='a'").run();
+  db.prepare("UPDATE principals SET active=0 WHERE id='a'").run();
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM native_wake_targets').get().n, 0);
+});

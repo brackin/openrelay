@@ -1,6 +1,6 @@
 // Shared TypeScript types: Env bindings, Principal, Message, Page and new messages.
-import type { NativeWakeService } from './native-wake';
-import type { McpEventsService } from './mcp-events';
+import type { NativeWakeService } from './delivery/native-wake';
+import type { McpEventsService } from './mcp/mcp-events';
 import { literal, maybe, num, shape, text, type Db, type Decoded } from './db';
 // The request context server/app.mjs passes: background work it drains before closing storage.
 export interface RequestContext {

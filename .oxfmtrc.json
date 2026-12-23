@@ -9,8 +9,8 @@
     "**/*.yaml",
     "**/*.webmanifest",
     "public/*.mjs",
-    "public/emoji-data.js",
-    "public/emoji-data.d.ts",
+    "web/messages/emoji-data.js",
+    "web/messages/emoji-data.d.ts",
     "public/references/**",
     "tests/fixtures/**"
   ]

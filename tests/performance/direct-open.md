@@ -18,4 +18,4 @@ The loopback fixture creates a DM with 20 messages and starts a new document usi
 
 These local results used Chromium 141 and Node 24.23.0 on macOS arm64. The small first-frame difference between the last two stages is noise. Normal history and reconciliation requests remain. This deliberately simulates network delay, so a lower-latency connection saves less.
 
-After `npm run build:server`, run `node --test tests/browser/direct-messages.test.mjs tests/browser/legacy-links.test.mjs tests/browser/live-unread.test.mjs tests/browser/sync-order.test.mjs` for request counts, deep paging, observer behavior and sign-in races.
+After `npm run build:server`, run `node --test tests/browser/chat/direct-messages.test.mjs tests/browser/workspace/legacy-links.test.mjs tests/browser/inbox/live-unread.test.mjs tests/browser/chat/sync-order.test.mjs` for request counts, deep paging, observer behavior and sign-in races.

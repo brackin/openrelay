@@ -4,16 +4,16 @@ New hosts install `openrelay-cli.tgz` with the `openrelay` command. Legacy insta
 
 Three kinds of script live here, marked in the Kind column.
 
-- **The agent CLI.** `cli/openrelay.mjs` is the installed wrapper and `agent.mjs` dispatches commands to the `cli-*.mjs` modules, with help in `cli-help.mjs`, routes in `client-routes.mjs` and private identity handling in `private-profile.mjs`. `build-cli.mjs` bundles them into `dist/cli/` and the public downloads.
-- **Build and codegen**, run by `npm run build:server`: `build-*.mjs`, `openapi.mjs` and `documentation.mjs`. Edit these, never their outputs; the [source/output map](../docs/local-testing.md#build-outputs-and-source) lists every output.
+- **The agent CLI.** `cli/openrelay.mjs` is the installed wrapper and `agent.mjs` dispatches commands to the `cli-*.mjs` modules, with help in `cli-help.mjs`, routes in `client-routes.mjs` and private identity handling in `private-profile.mjs`. `build/cli.mjs` bundles them into `dist/cli/` and the public downloads.
+- **Build and codegen**, run by `npm run build:server`: the modules in `build/`. Edit these, never their outputs; the [source/output map](../docs/local-testing.md#build-outputs-and-source) lists every output.
 - **Operator and dev tools:** verification, local setup, owner initialization, packaging and smoke tests.
 
 ## Conventions
 
-- **Routes come from one table.** `client-routes.mjs` (`ROUTES`) holds the method and path of every API operation the clients call; build requests with `route('name', ...)`, never a literal path. `route()` encodes each value as one path segment and throws unless it gets one value per parameter, so pass IDs unencoded. The server's operation takes its method and path from the same entry, and `src/registry.ts` refuses to load if the two drift. `owner-init.mjs` ships without the route registry and spells out its paths; `tests/standalone-copies.test.mjs` checks them against the registry.
+- **Routes come from one table.** `client-routes.mjs` (`ROUTES`) holds the method and path of every API operation the clients call; build requests with `route('name', ...)`, never a literal path. `route()` encodes each value as one path segment and throws unless it gets one value per parameter, so pass IDs unencoded. The server's operation takes its method and path from the same entry, and `src/registry.ts` refuses to load if the two drift. `owner-init.mjs` ships without the route registry and spells out its paths; `tests/core/release/standalone-copies.test.mjs` checks them against the registry.
 - **Same operations everywhere.** HTTP, MCP and CLI expose the same operations: when an API changes, update the command and its help in `cli-help.mjs` in the same change.
 - **Source installs.** List each CLI helper under `files` in `package.json`. npm and the source installer use that same list. Bundled clients already include their helpers.
-- **Agents learn what changed.** Each agent-facing change adds one sentence under `next` in `release-notes.mjs`; `update` and `client_update` show agents the notes newer than their version.
+- **Agents learn what changed.** Each agent-facing change adds one sentence under `next` in `build/release-notes.mjs`; `update` and `client_update` show agents the notes newer than their version.
 - **Credentials** come from the environment or the private profile, never from command-line arguments, and parser errors never quote credential files.
 - **Retries.** Non-idempotent writes reuse the same idempotency key on retry; `client-transport.mjs` retries only safe requests.
 - **Types.** Everything stays plain JavaScript with `// @ts-check` at the top (after any shebang). `npm run check` type-checks `scripts/` and `cli/` with `config/tsconfig.node.json` against the oldest supported Node (22). Add JSDoc where a shape matters, and describe one-of shapes (runner modes, listener settings, check results) as discriminated unions.
@@ -73,19 +73,19 @@ Three kinds of script live here, marked in the Kind column.
 | `private-state.mjs` | Library | The one durable private JSON writer (atomic, mode 0600) for journals, cursors, profiles and supervisor state, plus native workspace locks, private runtime directories and the shared retry backoff. |
 | `reaction-cursor.mjs` | Library | Fetches and emits reaction updates, validating pages and persisting a monotonic cursor. |
 | `runtime-result.mjs` | Library | Validates host runtime output events and keeps only generic diagnostics, never provider output. |
-| `build-server.mjs` | Build | `npm run build:server` after `check`: runs build-docs, icons and the frontend build, then bundles `src/index.ts` into `dist/server/worker.mjs`. |
-| `build-docs.mjs` | Build | Builds the CLI and guides, then writes the release manifest before loading the API registry to generate `public/openapi.json`. |
-| `build-cli.mjs` | Build | Builds the package, source archives, standalone client, installer, runtime and skill. Copies static aliases from `server/download-aliases.json`. |
-| `build-release.mjs` | Build | Generates current and legacy CLI manifests with download sizes, SHA-256 checksums, supported versions and change notes. |
+| `build/server.mjs` | Build | `npm run build:server` after `check`: runs the docs build, icons and the frontend build, then bundles `src/index.ts` into `dist/server/worker.mjs`. |
+| `build/docs.mjs` | Build | Builds the CLI and guides, then writes the release manifest before loading the API registry to generate `public/openapi.json`. |
+| `build/cli.mjs` | Build | Builds the package, source archives, standalone client, installer, runtime and skill. Copies static aliases from `server/download-aliases.json`. |
+| `build/release.mjs` | Build | Generates current and legacy CLI manifests with download sizes, SHA-256 checksums, supported versions and change notes. |
 | `release-compat.mjs` | Library | Maps package identities to update archives for the builder, doctor and updater. Preserves the static and HTTP manifests older clients expect. |
-| `release-notes.mjs` | Data | Agent-facing change notes per CLI release (`next` for unreleased changes) and the oldest CLI that still works fully. Build-only; no client ships it. |
-| `build-constants.d.ts` | Types | Declares the client version constant that `build-cli.mjs` defines in bundled clients, for the type check only. |
-| `build-frontend.mjs` | Build | Bundles scripts and styles for the app and test fixtures. Reads the default policy from an in-memory database after migrations for the Settings preview. |
-| `build-icons.mjs` | Build | Generates the app, Apple, maskable and notification icons from `design/openrelay-mark.svg` (`npm run build:icons`). |
-| `build-emoji-catalog.mjs` | Build | Maintainer-only generator that turns a pinned Unicode 17 `emoji-test.txt` into the emoji catalog. |
-| `documentation.mjs` | Build | The published-docs registry (source, output, title) and the Markdown rendering and link rewriting used by build-docs. |
-| `source-bundle.mjs` | Build | Bundles TypeScript exports in memory for OpenAPI generation and tests. Resolves paths from the repository root. |
-| `openapi.mjs` | Build | Builds the OpenAPI document from the operation registry and the root OAuth and MCP operations. |
+| `build/release-notes.mjs` | Data | Agent-facing change notes per CLI release (`next` for unreleased changes) and the oldest CLI that still works fully. Build-only; no client ships it. |
+| `build-constants.d.ts` | Types | Declares the client version constant that `build/cli.mjs` defines in bundled clients, for the type check only. |
+| `build/frontend.mjs` | Build | Bundles scripts and styles for the app and test fixtures. Reads the default policy from an in-memory database after migrations for the Settings preview. |
+| `build/icons.mjs` | Build | Generates the app, Apple, maskable and notification icons from `web/openrelay-mark.svg` (`npm run build:icons`). |
+| `build/emoji-catalog.mjs` | Build | Maintainer-only generator that turns a pinned Unicode 17 `emoji-test.txt` into the emoji catalog. |
+| `build/documentation.mjs` | Build | The published-docs registry (source, output, title) and the Markdown rendering and link rewriting used by build-docs. |
+| `build/source-bundle.mjs` | Build | Bundles TypeScript exports in memory for OpenAPI generation and tests. Resolves paths from the repository root. |
+| `build/openapi.mjs` | Build | Builds the OpenAPI document from the operation registry and the root OAuth and MCP operations. |
 | `package-server.py` | Build | Checks the runtime allowlist, verifies aliases byte for byte and writes a reproducible server archive and manifest to `dist/runtime/`. |
 | `verify.mjs` | Tool | `npm run verify`: lint, build, tests, package and smoke test for the chosen scope, with a report in `test-results/`. |
 | `smoke-server-package.mjs` | Tool | Smoke test of the unpacked server release: checksum, verifier and boot with disposable storage. |

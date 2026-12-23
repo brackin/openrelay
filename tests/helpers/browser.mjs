@@ -37,9 +37,11 @@ export async function componentPage(t, html, options) {
     const { pathname } = new URL(route.request().url());
     if (pathname === '/')
       return route.fulfill({ contentType: 'text/html; charset=utf-8', body: html });
-    if (!/^\/[a-zA-Z0-9-]+\.(?:js|css|woff2)$/.test(pathname))
+    if (pathname === '/InterVariable.woff2')
+      return route.fulfill({ path: resolve('public' + pathname) });
+    if (!/^\/(?:[a-z-]+\/)?[a-z0-9-]+\.(?:js|css)$/.test(pathname))
       return route.fulfill({ status: 404 });
-    return route.fulfill({ path: resolve('public' + pathname) });
+    return route.fulfill({ path: resolve('web' + pathname) });
   });
   await page.goto('http://fixture.test/');
   return page;

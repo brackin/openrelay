@@ -16,7 +16,7 @@ import {
   ReactionUpdates,
   component,
 } from './api-schemas';
-import { TaskUpdates } from './task-schemas';
+import { TaskUpdates } from './tasks/task-schemas';
 
 export const BrowserUnreadConversation = component('BrowserUnreadConversation', {
   thread_id: id,

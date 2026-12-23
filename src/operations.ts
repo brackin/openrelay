@@ -4,7 +4,7 @@ import { z } from 'zod/v4';
 import type { McpServer } from '@modelcontextprotocol/server';
 import type { Env, Principal, RequestContext } from './types';
 import { body as jsonBody, checkOrigin, fail, type Identity } from './security';
-import { ensureSharedChannels } from './channels';
+import { ensureSharedChannels } from './conversations/channels';
 import { json } from './http';
 import { exists, record } from './db';
 import { ROUTES, type RouteName } from '../scripts/client-routes.mjs';

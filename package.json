@@ -12,23 +12,23 @@
     "node": ">=22.15.0"
   },
   "scripts": {
-    "test": "node --test --test-concurrency=3 tests/*.test.mjs",
+    "test": "node --test --test-concurrency=3 \"tests/core/**/*.test.mjs\"",
     "check": "tsc && tsc -p config/tsconfig.node.json && tsc -p config/tsconfig.browser.json && tsc -p config/tsconfig.sw.json",
     "lint": "oxlint --type-aware --report-unused-disable-directives && oxfmt --check",
     "format": "oxfmt",
     "start": "node server/start.mjs --local",
     "setup:local": "node scripts/setup-local.mjs",
     "client": "node scripts/agent.mjs",
-    "test:browser": "node --test --test-concurrency=3 tests/browser/*.test.mjs",
-    "build:server": "npm run check && node scripts/build-server.mjs",
+    "test:browser": "node --test --test-concurrency=3 \"tests/browser/**/*.test.mjs\"",
+    "build:server": "npm run check && node scripts/build/server.mjs",
     "start:server": "node server/start.mjs",
     "test:browser:server": "npm run test:browser",
-    "build:cli": "node scripts/build-cli.mjs",
+    "build:cli": "node scripts/build/cli.mjs",
     "pretest": "npm run build:server",
     "test:mobile": "npm run test:browser",
     "pretest:browser": "npm run build:server",
     "build:release": "npm run build:server && python3 scripts/package-server.py",
-    "build:icons": "node scripts/build-icons.mjs",
+    "build:icons": "node scripts/build/icons.mjs",
     "verify": "node scripts/verify.mjs"
   },
   "devDependencies": {

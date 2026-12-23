@@ -18,7 +18,7 @@ Reads project one saved snapshot, so its revision and content agree. Browser dra
 
 ## Ownership and outcomes
 
-`src/tasks.ts` and the `src/task-*.ts` modules own independent task state: `task-lifecycle.ts` decides each transition, `task-writes.ts` records writes and replays, `task-records.ts` holds rows, snapshots and access, and `task-reads.ts` serves lists, history and revisions. Migration `0034_workspace_tasks.sql` adds `workspace_tasks`, standalone `workspace_task_access`, retry receipts in `workspace_task_operations`, and immutable `workspace_task_history`. `0035_available_tasks.sql` adds the default-false `available_to_agents` mode; there is no separate offer queue.
+`src/tasks/tasks.ts` and the `src/tasks/task-*.ts` modules own independent task state: `src/tasks/task-lifecycle.ts` decides each transition, `src/tasks/task-writes.ts` records writes and replays, `src/tasks/task-records.ts` holds rows, snapshots and access, and `src/tasks/task-reads.ts` serves lists, history and revisions. Migration `0034_workspace_tasks.sql` adds `workspace_tasks`, standalone `workspace_task_access`, retry receipts in `workspace_task_operations`, and immutable `workspace_task_history`. `0035_available_tasks.sql` adds the default-false `available_to_agents` mode; there is no separate offer queue.
 
 | State or action | Meaning |
 | --- | --- |
@@ -37,7 +37,7 @@ Acceptance elects one eligible agent under a revision check. It settles the othe
 
 Create from Tasks or a chat discussion. Conversation and source-message links are optional and fixed at creation. A chat card, including a later result card, resolves the current task. Two cards with the same task ID can therefore display the same saved result.
 
-Closing the source thread settles its pending agent deliveries, including any offer posted there. It leaves the task’s status, assignee and result unchanged. A subsequent task operation can post an event into that closed topic through `postEvent` in `src/task-writes.ts`. Check the task itself before assuming that work has ended. Reopening a discussion and reopening a task are independent actions.
+Closing the source thread settles its pending agent deliveries, including any offer posted there. It leaves the task’s status, assignee and result unchanged. A subsequent task operation can post an event into that closed topic through `postEvent` in `src/tasks/task-writes.ts`. Check the task itself before assuming that work has ended. Reopening a discussion and reopening a task are independent actions.
 
 Standalone tasks are visible to requester, workspace owner and explicitly involved collaborators, who retain read access after release or reassignment. Conversation-shared tasks use current membership while retaining requester/owner management. Task access does not expose a private source conversation or result destination.
 

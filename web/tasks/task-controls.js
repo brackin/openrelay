@@ -1,0 +1,20 @@
+// @ts-check
+// Shared controls keep the same visible and accessible names across task surfaces.
+import { el, button as domButton } from '../shared/dom.js';
+import { taskIcon as icon } from './task-cards.js';
+/** @typedef {Parameters<typeof icon>[0]} IconName */
+/** @typedef {(event: MouseEvent) => void} Click */
+
+/** @param {string} text @param {Click} action @param {string | {className:string, symbol:IconName}} [style] */
+export function button(text, action, style = 'task-button') {
+  const node = domButton('', typeof style === 'string' ? style : style.className, action);
+  if (typeof style !== 'string') node.append(icon(style.symbol));
+  node.append(el('span', '', text));
+  return node;
+}
+/** @param {string} label @param {Click} action @param {{symbol:IconName, className?:string}} options */
+export function iconButton(label, action, { symbol, className = 'task-icon-button' }) {
+  const node = domButton('', className, action, { 'aria-label': label });
+  node.append(icon(symbol), el('span', 'sr-only', label));
+  return node;
+}
