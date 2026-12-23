@@ -3,9 +3,9 @@
 import { PollingScheduler } from '../shared/polling-scheduler.js';
 import { AgentMailbox } from './agent-mailbox.js';
 import { agentWake } from './wake-status.js';
-import { $, el, button } from '../shared/dom.js';
+import { $, $$, el, button } from '../shared/dom.js';
 import { signedOut } from '../shared/api-client.js';
-import { keepFocus, tree } from './settings-content.js';
+import { keepFocus, tree, say } from './settings-content.js';
 
 /**
  * One agent's observations from GET /agents/receiving.
@@ -73,11 +73,11 @@ function notificationsCell(p) {
       .map((value) => el('small', '', `${value.label}: ${value.text}`)),
   );
 }
-/** @type {Record<string, [string, (agent: ReceivingAgent) => boolean]>} */
+/** @type {Record<string, (agent: ReceivingAgent) => boolean>} */
 const filters = {
-  all: ['All Agents', () => true],
-  attention: ['Needs attention', (p) => Boolean(p.active && p.pending_count > 0)],
-  disabled: ['Disabled', (p) => !p.active],
+  all: () => true,
+  attention: (p) => Boolean(p.active && p.pending_count > 0),
+  disabled: (p) => !p.active,
 };
 /** @param {any} value @param {object} patch */
 const mark = (value, patch) => (value ? { ...value, ...patch } : null);
@@ -93,6 +93,7 @@ export class ReceivingPage {
   /** @type {{ observed_at: string, items: ReceivingAgent[] } | null} */ data = null;
   /** @type {string | null} */ selected = null;
 
+  tabs = $$('button[data-receiving-filter]');
   filter = 'all';
   uncertain = false;
   tbody = $('.receiving-list tbody');
@@ -103,10 +104,16 @@ export class ReceivingPage {
   /**
    * The owner's connection diagnostics: a filtered table of agents, a detail pane and each agent's mailbox.
    * @param {{ api: import('../shared/api-client.js').Api, avatar: (person: ReceivingAgent) => HTMLElement,
-   *   openConversation: (agent: ReceivingAgent) => Promise<void>, openWake: (agent: ReceivingAgent) => void }} options
+   *   openConversation: (message: ReceivingAgent['oldest_pending']) => Promise<void>, openWake: (agent: ReceivingAgent) => void }} options
    */
   constructor(options) {
     this.options = options;
+    for (const tab of this.tabs) {
+      tab.addEventListener('click', () => {
+        this.filter = tab.dataset.receivingFilter ?? 'all';
+        this.render();
+      });
+    }
     this.mailbox = new AgentMailbox({
       ...options,
       onBack: () => {
@@ -237,8 +244,7 @@ export class ReceivingPage {
   renderRows(current) {
     const { filter, tbody, data } = this;
     const empty = $('.receiving-empty');
-    const [, match] = filters[filter],
-      visible = current.filter(match);
+    const visible = current.filter(filters[filter]);
     // A row's two buttons carry different attributes; at most one of them has focus.
     keepFocus(tbody, 'data-mailbox-agent', () =>
       keepFocus(tbody, 'data-receiving-agent', () =>
@@ -261,94 +267,49 @@ export class ReceivingPage {
       `${p.pending_count} pending` + (oldest ? ` · oldest ${this.ago(oldest.created_at)}` : '')
     );
   }
-  /** The backlog, the inbox check and acknowledgment times, and how to read them. @param {ReceivingAgent} p */
-  detailFacts(p) {
-    /** @type {[string, string | null | undefined][]} */
-    const timeline = [
-      ['Last inbox check', p.last_checked_at],
-      ['Last acknowledgment', p.last_ack_at],
-    ];
-    return [
-      el('span', p.active && p.pending_count ? 'receiving-pending' : 'fine', this.backlog(p)),
-      tree(
-        el('dl', 'receiving-timeline'),
-        ...timeline.map(([label, value]) =>
-          tree(el('div'), el('dt', '', label), tree(el('dd'), this.stamp(value))),
-        ),
-      ),
-      el(
-        'p',
-        'fine',
-        'Latest observations; times may lag by up to 30 seconds. ACK confirms handling, not task correctness.',
-      ),
-    ];
-  }
-  /** Open the pending conversation, view the mailbox, or set up message notifications. @param {ReceivingAgent} p */
-  detailActions(p) {
-    const actions = [];
-    if (p.oldest_pending)
-      actions.push(
-        button(
-          'Open pending conversation',
-          'primary',
-          () =>
-            void this.options.openConversation(p).catch((e) => {
-              this.error.textContent = e.message;
-              this.error.hidden = false;
-            }),
-          { 'data-receiving-action': 'open' },
-        ),
-      );
-    actions.push(
-      button('View mailbox', 'secondary', () => this.openMailbox(p), {
-        'data-receiving-action': 'mailbox',
-      }),
-    );
-    if (p.active)
-      actions.push(
-        button('Message notifications', 'secondary', () => this.options.openWake(p), {
-          'data-receiving-action': 'setup',
-        }),
-      );
-    return actions;
-  }
-
   /** @param {ReceivingAgent[]} current */
   renderDetail(current) {
-    const { detail, layout, selected } = this;
-    keepFocus(detail, 'data-receiving-action', () => {
-      const p = current.find((item) => item.id === selected);
-      detail.hidden = !p;
-      layout.classList.toggle('has-detail', !!p);
+    const { detail, selected, layout, options } = this;
+    const p = current.find((item) => item.id === selected);
+    detail.hidden = !p;
+    layout.classList.toggle('has-detail', !!p);
+    if (!p) {
       detail.replaceChildren();
-      if (!p) return;
-      const close = button(
-        '×',
-        'icon-button',
-        () => {
-          const id = selected;
-          this.choose(null);
-          this.focusRow(id);
-        },
-        { 'data-receiving-action': 'close', 'aria-label': 'Close details' },
-      );
-      detail.append(
-        tree(
-          el('header'),
-          this.options.avatar(p),
-          el('h2', '', p.name, { 'data-user-content': '' }),
-          close,
-        ),
-        ...this.detailFacts(p),
-        ...this.detailActions(p),
-      );
-    });
+      return;
+    }
+    if (!detail.firstElementChild) {
+      detail.append(document.importNode($('template#receiving-details').content, true));
+      $('[data-receiving-action="close"]', detail).addEventListener('click', () => {
+        const id = this.selected;
+        this.choose(null);
+        this.focusRow(id);
+      });
+    }
+    $('header .avatar', detail)?.remove();
+    $('header', detail).prepend(options.avatar(p));
+    $('h2', detail).textContent = p.name;
+    const count = $(':scope > span', detail);
+    count.className = p.active && p.pending_count ? 'receiving-pending' : 'fine';
+    count.textContent = this.backlog(p);
+    $('[data-last-check]', detail).replaceChildren(this.stamp(p.last_checked_at));
+    $('[data-last-ack]', detail).replaceChildren(this.stamp(p.last_ack_at));
+    const open = $('button[data-receiving-action="open"]', detail);
+    open.hidden = !p.oldest_pending;
+    open.onclick = p.oldest_pending
+      ? () =>
+          void options
+            .openConversation(p.oldest_pending)
+            .catch((error) => say(this.error, error.message))
+      : null;
+    $('button[data-receiving-action="mailbox"]', detail).onclick = () => this.openMailbox(p);
+    const setup = $('button[data-receiving-action="setup"]', detail);
+    setup.hidden = !p.active;
+    setup.onclick = p.active ? () => options.openWake(p) : null;
   }
 
   render() {
     const { data, uncertain, error } = this;
     const freshness = $('.receiving-actions .fine');
-    const filterBar = $('.receiving-filters');
     freshness.textContent = data
       ? `Observed at ${new Date(data.observed_at).toLocaleTimeString()}`
       : 'Loading receiving status…';
@@ -358,21 +319,11 @@ export class ReceivingPage {
 
     const items = data?.items ?? [];
     const current = uncertain ? items.map((p) => (p.active ? unknownNow(p) : p)) : items;
-    keepFocus(filterBar, 'data-receiving-filter', () =>
-      filterBar.replaceChildren(
-        ...Object.entries(filters).map(([key, [label, match]]) =>
-          button(
-            `${label} ${current.filter(match).length}`,
-            'secondary',
-            () => {
-              this.filter = key;
-              this.render();
-            },
-            { 'data-receiving-filter': key, 'aria-pressed': String(this.filter === key) },
-          ),
-        ),
-      ),
-    );
+    for (const tab of this.tabs) {
+      const key = tab.dataset.receivingFilter ?? 'all';
+      tab.textContent = `${tab.dataset.label} ${current.filter(filters[key]).length}`;
+      tab.setAttribute('aria-pressed', String(this.filter === key));
+    }
     this.renderRows(current);
     this.renderDetail(current);
   }

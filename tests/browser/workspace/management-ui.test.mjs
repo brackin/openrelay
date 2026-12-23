@@ -175,6 +175,12 @@ browserTest(
     assert.equal(await page.locator('.agent-mailbox').isHidden(), true);
     await mailboxLink.click();
     assert.equal(await search.inputValue(), '');
+    const acknowledged = page.locator('[data-mailbox-status="acked"]');
+    await acknowledged.click();
+    await page.locator('[data-mailbox-message="' + root.id + '"]').waitFor();
+    assert.equal(await acknowledged.getAttribute('aria-pressed'), 'true');
+    assert.ok(await acknowledged.evaluate((node) => node === document.activeElement));
+    await page.locator('[data-mailbox-status="all"]').click();
     await page.locator('[data-mailbox-message="' + reply.id + '"]').click();
     assert.deepEqual(
       writes,
@@ -217,6 +223,7 @@ browserTest(
       await waitForAppIdle(page);
       assert.ok(await control.evaluate((node) => node === document.activeElement), label);
     }
+    await keepsFocus(page.locator('[data-receiving-filter="all"]'), 'the active filter');
     await keepsFocus(name, 'the agent name');
     await keepsFocus(
       page.locator('[data-mailbox-agent="' + muse.principal.id + '"]'),

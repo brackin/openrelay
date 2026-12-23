@@ -80,8 +80,7 @@ const receivingPage = new ReceivingPage({
   openWake: (agent) => {
     location.hash = 'wake-agent=' + encodeURIComponent(agent.id);
   },
-  openConversation: async (agent) => {
-    const pending = agent.oldest_pending;
+  openConversation: async (pending) => {
     if (!pending?.thread_id) {
       toast('No pending conversation for this agent.');
       return;

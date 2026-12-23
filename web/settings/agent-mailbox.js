@@ -1,7 +1,7 @@
 // @ts-check
 // Settings agent mailbox view: paged list of an agent's messages with detail pane and back
 // navigation.
-import { $, el, button } from '../shared/dom.js';
+import { $, $$, el, button } from '../shared/dom.js';
 import { appendPage } from '../chat/paged-feed.js';
 import { unauthorized } from '../shared/api-client.js';
 import { keepFocus, tree, say } from './settings-content.js';
@@ -26,12 +26,6 @@ const badge = (m) =>
     m.acked_at ? 'Acknowledged' : 'Pending',
   );
 const conversation = (m) => (m.thread_kind === 'direct' ? 'Direct conversation' : m.thread_title);
-/** Delivery status tabs: [status, label, totals field]. @type {[string, string, string][]} */
-const statusTabs = [
-  ['pending', 'Pending', 'pending'],
-  ['acked', 'Acknowledged', 'acked'],
-  ['all', 'All messages', 'total'],
-];
 const emptyStates = {
   failed: ['Messages unavailable', 'Try refreshing the mailbox.'],
   search: ['No matching messages', 'Try another name or a few words from the message.'],
@@ -41,34 +35,11 @@ const emptyStates = {
   ],
   other: ['No messages yet', 'Delivered messages will appear here.'],
 };
-const readerPlaceholder = () =>
-  tree(
-    el('div', 'mailbox-reader-placeholder'),
-    el('div', 'mailbox-empty-icon', '↙', { 'aria-hidden': 'true' }),
-    el('h3', '', 'Every delivery, in one place'),
-    el('p', '', 'Choose a message to read its content and delivery details.'),
-  );
 /** @param {any} m */
 const preview = (m) => {
   const text = mailboxContent(m);
   return text.length > 240 ? text.slice(0, 240) + '…' : text;
 };
-/** Who received a message, when, and whether it was acknowledged. @param {any} m @param {string} recipient */
-function deliveryDetails(m, recipient) {
-  const rows = [
-    ['Delivered to', recipient],
-    ['Received', new Date(m.created_at).toLocaleString()],
-    [
-      'Acknowledgment',
-      m.acked_at ? new Date(m.acked_at).toLocaleString() : 'Awaiting Agent processing',
-    ],
-  ];
-  return tree(
-    el('dl', 'mailbox-metadata'),
-    ...rows.map(([label, value]) => tree(el('div'), el('dt', '', label), user('dd', '', value))),
-  );
-}
-
 export class AgentMailbox {
   /** @type {any} */ agent = null;
   /** @type {any[]} */ items = [];
@@ -86,13 +57,23 @@ export class AgentMailbox {
   reader = $('.mailbox-reader');
   list = $('.mailbox-messages');
   notice = $('.mailbox-notice');
+  tabs = $$('button[data-mailbox-status]');
 
   /**
    * @param {{ api: import('../shared/api-client.js').Api, avatar: (person: any) => HTMLElement,
-   *   openConversation: (agent: any) => Promise<void>, onBack: () => void }} options
+   *   openConversation: (message: any) => Promise<void>, onBack: () => void }} options
    */
   constructor(options) {
     this.options = options;
+    for (const tab of this.tabs) {
+      tab.addEventListener('click', () => {
+        const status = tab.dataset.mailboxStatus;
+        if (!status || this.status === status) return;
+        this.clearResults();
+        this.status = status;
+        void this.load();
+      });
+    }
     $('.mailbox-back').addEventListener('click', () => {
       this.reset();
       options.onBack();
@@ -138,75 +119,38 @@ export class AgentMailbox {
     const { reader, list, agent, notice } = this;
     const { avatar, openConversation } = this.options;
     const m = this.items.find((item) => item.id === this.selected);
-    if (!m) {
-      reader.replaceChildren(readerPlaceholder());
-      return;
-    }
-    const back = button('Back to messages', 'text-button mailbox-reader-back', () => {
+    const template = $(m ? 'template#mailbox-message' : 'template#mailbox-placeholder');
+    reader.replaceChildren(document.importNode(template.content, true));
+    if (!m) return;
+    $('.mailbox-reader-top', reader).append(badge(m));
+    $('.mailbox-author', reader).prepend(
+      avatar({ id: m.sender_id, name: m.sender_name, avatar: m.sender_avatar }),
+    );
+    $('h3', reader).textContent = m.sender_name;
+    $('.mailbox-context span', reader).textContent = conversation(m);
+    $('time', reader).textContent = date(m.created_at);
+    const body = $('.mailbox-body', reader);
+    body.textContent = mailboxContent(m);
+    body.classList.toggle('is-json', m.type === 'json' || typeof m.content !== 'string');
+    $('[data-recipient]', reader).textContent = agent.name;
+    $('[data-received]', reader).textContent = new Date(m.created_at).toLocaleString();
+    $('[data-acknowledged]', reader).textContent = m.acked_at
+      ? new Date(m.acked_at).toLocaleString()
+      : 'Awaiting Agent processing';
+    $('.mailbox-reader-back', reader).addEventListener('click', () => {
       this.selected = null;
       this.render();
-      /** @type {HTMLElement | null} */ (
-        list.querySelector(`[data-mailbox-message="${m.id}"]`)
-      )?.focus();
+      $(`button[data-mailbox-message="${CSS.escape(m.id)}"]`, list)?.focus();
     });
-    const open = button(
-      'Open conversation',
-      'primary',
+    $('.mailbox-reader-footer button', reader).addEventListener(
+      'click',
       () =>
-        void openConversation({
-          ...agent,
-          oldest_pending: { id: m.id, thread_id: m.thread_id, topic_root_id: m.topic_root_id },
-        }).catch(() => say(notice, 'Could not open this conversation. Try again.')),
-    );
-    reader.replaceChildren(
-      tree(el('div', 'mailbox-reader-top'), back, badge(m)),
-      tree(
-        el('div', 'mailbox-author'),
-        avatar({ id: m.sender_id, name: m.sender_name, avatar: m.sender_avatar }),
-        user('h3', '', m.sender_name),
-      ),
-      tree(
-        el('div', 'mailbox-context'),
-        user('span', '', conversation(m)),
-        el('time', '', date(m.created_at)),
-      ),
-      user(
-        'div',
-        'mailbox-body' + (m.type === 'json' || typeof m.content !== 'string' ? ' is-json' : ''),
-        mailboxContent(m),
-      ),
-      deliveryDetails(m, agent.name),
-      tree(el('footer', 'mailbox-reader-footer'), open),
+        void openConversation(m).catch(() =>
+          say(notice, 'Could not open this conversation. Try again.'),
+        ),
     );
   }
 
-  renderTabs() {
-    const tabs = $('.mailbox-tabs');
-    keepFocus(tabs, 'data-mailbox-status', () =>
-      tabs.replaceChildren(
-        ...statusTabs.map(([key, label, field]) =>
-          tree(
-            button(
-              '',
-              'mailbox-tab',
-              () => {
-                if (this.status === key) return;
-                this.clearResults();
-                this.status = key;
-                void this.load();
-              },
-              {
-                'data-mailbox-status': key,
-                'aria-pressed': String(this.status === key),
-              },
-            ),
-            el('span', '', label),
-            el('span', 'mailbox-tab-count', String(this.totals[field] ?? '—')),
-          ),
-        ),
-      ),
-    );
-  }
   /** @param {any} m */
   messageButton(m) {
     return tree(
@@ -242,13 +186,18 @@ export class AgentMailbox {
     $('.mailbox-identity h2').textContent = agent.name;
     identity.querySelector('.avatar')?.remove();
     identity.prepend(this.options.avatar(agent));
-    this.renderTabs();
+    for (const tab of this.tabs) {
+      const key = tab.dataset.mailboxStatus ?? '';
+      tab.setAttribute('aria-pressed', String(this.status === key));
+      const count = key === 'all' ? this.totals.total : this.totals[key];
+      $('.mailbox-tab-count', tab).textContent = String(count ?? '—');
+    }
     keepFocus(list, 'data-mailbox-message', () =>
       list.replaceChildren(...items.map((item) => this.messageButton(item))),
     );
     $('.mailbox-list-pane').setAttribute('aria-busy', String(loading));
     $('#mailbox-count').textContent = items.length ? `${items.length} loaded` : '';
-    const loadMore = /** @type {HTMLButtonElement} */ ($('.mailbox-more'));
+    const loadMore = $('button.mailbox-more');
     loadMore.hidden = !this.cursor;
     $('button#mailbox-refresh').disabled = loadMore.disabled = loading;
     loadMore.textContent = loading ? 'Loading messages…' : 'Load older messages';

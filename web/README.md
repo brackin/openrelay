@@ -47,7 +47,7 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `settings/agent-setup.js` | Library | Chooses a connection path from the agent host and the workspace address and formats local MCP configurations for a saved CLI profile. |
 | `settings/agent-instructions.js` | Library | Owner editor for one agent’s guidance and role starters. |
 | `settings/agent-test.js` | Library | Owner-confirmed test DMs. Each test keeps one retry key and polls its own delivery and reply status. |
-| `settings/agent-mailbox.js` | Library | The paged per-agent mailbox in Settings, with message detail, loading and failure states. |
+| `settings/agent-mailbox.js` | Library | The paged mailbox in Settings. Tabs stay mounted during reads. Message templates live in `public/agents.html`. |
 | `shared/api-client.js` | Library | Shared fetch wrapper returning parsed JSON or readable errors, with an optional idempotency key and the signed-out signal. |
 | `inbox/browser-push.js` | Library | Per-account opt-in, permission prompts, server binding and stale-request checks. |
 | `inbox/push-device.js` | Library | Service worker and browser subscription, cross-tab lock, timeouts and storage fallback. |
@@ -99,7 +99,7 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `shared/polling-scheduler.js` | Library | Connection diagnostics polling. Concurrent refreshes share a cycle with one catch-up when the page is visible. |
 | `shared/pwa.js` | Library | Install button, offline banner and viewport sizing shared by app pages. |
 | `messages/read-receipts.js` | Library | Fetches and shows who has read a message in a hover or pinned popover. |
-| `settings/receiving-status.js` | Library | Agent receiving labels and summaries, and the connection diagnostics page with its mailbox. |
+| `settings/receiving-status.js` | Library | Connection diagnostics and wake status. Keep filters and detail actions mounted across refreshes so keyboard focus stays put. |
 | `settings/shared-instructions.js` | Library | Settings policy editor, unsaved drafts, version conflicts and explicit review of new defaults for recognized older seeds. |
 | `shared/submit-shortcut.js` | Library | Platform shortcut labels and keyboard submission for forms and editable fields. |
 | `messages/emoji-data.d.ts` | Types | Shape of the generated emoji catalog consumed by the reaction picker. |
