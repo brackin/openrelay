@@ -1,33 +1,37 @@
 import { test } from 'node:test';
+import { StatementSync } from 'node:sqlite';
 import { testMessage } from '../../../web/settings/agent-handoff.js';
 import assert from 'node:assert/strict';
 import { conversationFixture, worker, origin } from '../../helpers/conversation-api.mjs';
 
 test('MCP context reads enroll once per tool and leave channel rosters to the HTTP API', async (t) => {
   const f = await conversationFixture(t);
+  // Cached SELECTs are prepared once. Count executions, including cache hits.
+  const get = t.mock.method(StatementSync.prototype, 'get');
+  const all = t.mock.method(StatementSync.prototype, 'all');
+  const statements = () =>
+    [...get.mock.calls, ...all.mock.calls].map((call) => call.this.sourceSQL);
+  const readsRoster = (sql) => sql.includes('FROM thread_members tm JOIN principals p');
   const channels = await f.call('/channels');
   assert.equal(channels.status, 200);
   const expected = channels.data.items.map(({ id, title, kind, members }) => {
     assert.ok(members.some((member) => member.id === f.a.id));
     return { id, title, kind };
   });
-  const prepare = t.mock.method(f.db, 'prepare');
+  assert.ok(statements().some(readsRoster));
   for (const name of ['start', 'get_context']) {
-    prepare.mock.resetCalls();
+    get.mock.resetCalls();
+    all.mock.resetCalls();
     const context = await tool(f, name);
     assert.deepEqual(context.channels, expected);
     assert.ok(context.release.mcp_version);
     assert.equal(context.release.mcp_version, context.release.latest_cli_version);
-    const statements = prepare.mock.calls.map((call) => call.arguments[0]);
+    const queries = statements();
     assert.equal(
-      statements.filter((sql) => sql.includes("SELECT id FROM principals WHERE kind='owner'"))
-        .length,
+      queries.filter((sql) => sql.includes("SELECT id FROM principals WHERE kind='owner'")).length,
       1,
     );
-    assert.equal(
-      statements.filter((sql) => sql.includes('FROM thread_members tm JOIN principals p')).length,
-      0,
-    );
+    assert.equal(queries.some(readsRoster), false);
   }
 });
 
