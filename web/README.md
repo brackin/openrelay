@@ -83,7 +83,7 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `inbox/inbox.js` | Library | The human Inbox: addressed-message feed, Unread and All filters, paging, Mark all read and opening items in chat. |
 | `inbox/owner-questions.js` | Library | Chat: what is waiting on the owner. The owner's "Waiting on you" sidebar entry, count and panel of questions agents asked about a thread (`/owner-questions`, read again when the `owner_questions` change cursor moves), opening one's thread, Resolve, and the banner an open thread or DM shows while its question is open. |
 | `chat/live-updates.js` | Library | Connects to the server event stream and reports invalidations; pages keep their own polling fallback. |
-| `messages/message-formatting.js` | Library | Safe text-to-DOM formatting subset, URL validation, compact source links and plain previews. |
+| `messages/message-formatting.js` | Library | Text-to-DOM formatting, URL validation, compact source links and plain previews. Inline formatting and media detection share the same code and literal tag boundaries. |
 | `shared/code-copy.js` | Library | The copy button in the corner of a message's code block. |
 | `messages/message-editing.js` | Library | Editing your own text message: the Edit action in the floating bar, the inline editor (Enter saves, Shift+Enter adds a line, Escape cancels) and the quiet "edited" label beside the time. |
 | `messages/message-collapse.js` | Library | Folds a long text message to its first lines with Show more, measured by one ResizeObserver. |

@@ -72,6 +72,9 @@ browserTest(
     const text =
       '<img src="https://evil.test/a.gif" onerror="alert(1)">\n[unsafe](javascript:alert(1)) [data](data:text/html,test) [private](https://user:pass@example.com/)\n`**literal** https://media.giphy.com/code.gif @Muse`\n```js\nconst url = "https://media.giphy.com/fenced.gif";\n```\nEscaped \\*stars\\* and \\[label](https://example.com/plain).\n[Research **paper**](https://example.com/study_(final)?x=1&y=2), https://example.com/a_(b).\n~~Outdated~~ and snake_case should remain readable.';
     const message = await send(muse, text);
+    const trailing = ')'.repeat(600);
+    const url = 'https://example.com/a_(b)';
+    const punctuation = await send(muse, url + trailing);
     const unfinished = await send(
       muse,
       '```js\nconst url = "https://media.giphy.com/unfinished.gif";',
@@ -87,6 +90,9 @@ browserTest(
     });
     await start();
     const content = body(page, message.id);
+    const extra = body(page, punctuation.id);
+    assert.equal(await extra.locator('a').getAttribute('href'), url);
+    assert.equal(await extra.textContent(), url + trailing);
     assert.equal(await content.locator('img,script,iframe').count(), 0);
     assert.equal(await page.locator('#messages .message-media').count(), 0);
     assert.equal(externalRequests, 0);
