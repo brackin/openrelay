@@ -2,7 +2,7 @@
 import * as z from 'zod/v4';
 import { fail } from '../security';
 import { storedNotificationPreview } from './notification-preview';
-import { many, maybe, num, one, run, shape, text, type Db, type Decoded } from '../db';
+import { lastSummary, many, maybe, num, one, run, shape, text, type Db, type Decoded } from '../db';
 import {
   expectedPrincipal,
   limit,
@@ -27,7 +27,7 @@ const cursor = (field: string, once?: Refusal) =>
   );
 
 /** The latest addressed message and the unread count, across every addressed message. */
-function addressedSummary(db: Db, principal: string) {
+const addressedSummary = lastSummary((db: Db, principal: string) => {
   // Find the cutoff first so the count skips newer quiet and self deliveries.
   // CROSS JOIN checks seen rows before looking up message senders for unread candidates.
   return one(
@@ -50,7 +50,7 @@ function addressedSummary(db: Db, principal: string) {
     principal,
     principal,
   );
-}
+});
 const isNotificationRow = shape({
   id: text,
   seq: text,
@@ -67,9 +67,16 @@ const isNotificationRow = shape({
   read_at: maybe(text),
 });
 /** A page of the feed, within the snapshot that ends at `latest`. */
-type FeedPage = { latest: string; before: string | null; limit: number; unreadOnly: boolean };
+type FeedPage = {
+  latest: string;
+  before: string | null;
+  limit: number;
+  unreadOnly: boolean;
+  unreadCount: number;
+};
 /** The page's notifications, newest first, with one extra row to tell whether more remain. */
 function addressedPage(db: Db, principal: string, page: FeedPage) {
+  if (page.latest === '0' || (page.unreadOnly && page.unreadCount === 0)) return [];
   return many(
     db,
     isNotificationRow,
@@ -78,18 +85,19 @@ function addressedPage(db: Db, principal: string, page: FeedPage) {
       CASE WHEN t.kind='direct' THEN COALESCE((SELECT peer.name FROM thread_members tm JOIN principals peer ON peer.id=tm.principal_id
         WHERE tm.thread_id=t.id AND tm.principal_id<>? ORDER BY peer.created_at,peer.id LIMIT 1),t.title) ELSE t.title END AS conversation_title,
       r.seen_at AS read_at
-      FROM deliveries d JOIN messages m ON m.seq=d.message_seq JOIN principals p ON p.id=m.sender_id JOIN threads t ON t.id=m.thread_id
-      LEFT JOIN browser_message_reads r ON r.message_seq=m.seq AND r.principal_id=d.recipient_id
-      WHERE ${addressed} AND d.message_seq<=CAST(? AS INTEGER) AND (? IS NULL OR d.message_seq<CAST(? AS INTEGER))
-        AND (? = 0 OR r.message_seq IS NULL)
+      FROM deliveries d
+      LEFT JOIN browser_message_reads r ON r.message_seq=d.message_seq AND r.principal_id=d.recipient_id
+      CROSS JOIN messages m ON m.seq=d.message_seq
+      JOIN principals p ON p.id=m.sender_id JOIN threads t ON t.id=m.thread_id
+      WHERE ${addressed} AND d.message_seq<=CAST(? AS INTEGER)
+        ${page.before === null ? '' : 'AND d.message_seq<CAST(? AS INTEGER)'}
+        ${page.unreadOnly ? 'AND r.message_seq IS NULL' : ''}
       ORDER BY d.message_seq DESC LIMIT ?`,
     principal,
     principal,
     principal,
     page.latest,
-    page.before,
-    page.before,
-    Number(page.unreadOnly),
+    ...(page.before === null ? [] : [page.before]),
     page.limit + 1,
   );
 }
@@ -154,13 +162,15 @@ const feed = operation({
   run({ env, p }, { query: { before = null, limit, unread_only: unreadOnly } }) {
     // Read snapshot counters first so a concurrent arrival is never accidentally
     // included in a later "mark all read" action using this response's cutoff.
-    const summary = addressedSummary(env.DB, p.id);
-    const latest = summary?.latest_seq ?? '0';
-    const results = addressedPage(env.DB, p.id, { latest, before, limit, unreadOnly });
+    const { latest_seq: latest, unread_count: unreadCount } = addressedSummary(env.DB, p.id) ?? {
+      latest_seq: '0',
+      unread_count: 0,
+    };
+    const results = addressedPage(env.DB, p.id, { latest, before, limit, unreadOnly, unreadCount });
     const items = results.slice(0, limit).map(notification);
     return reply({
       items,
-      unread_count: summary?.unread_count ?? 0,
+      unread_count: unreadCount,
       latest_seq: latest,
       next_cursor: items.at(-1)?.seq ?? before ?? '0',
       has_more: results.length > limit,

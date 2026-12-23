@@ -401,6 +401,7 @@ test('notification pages use ordered recipient cursors without sorting the full 
   await f.browser('/browser/notifications?limit=1');
   await f.browser('/browser/notifications?limit=1&before=' + root.seq);
   assert.equal(queries.length, 2);
+  assert.match(queries[1], /AND d\.message_seq<CAST\(\? AS INTEGER\)/);
   for (const [index, query] of queries.entries()) {
     const plan = prepare('EXPLAIN QUERY PLAN ' + query).all(
       f.owner.id,

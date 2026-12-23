@@ -87,6 +87,10 @@ function follows(env: Env, rootId: string, principalId: string) {
 /** Topic lists accept repeated order fields for compatibility. */
 export const topicPaging = { ...messagePaging, order: order('order must be asc or desc.', false) };
 
+// The root was fetched and authorized already. A separate MAX on the replies
+// lets SQLite seek to the end of messages_topic instead of scanning every reply.
+const latestSequence = 'MAX(?, COALESCE((SELECT MAX(seq) FROM messages WHERE topic_root_id=?),0))';
+
 function catchUpContext(env: Env, root: ReturnType<typeof rootAccess>, viewer: string) {
   return (
     one(
@@ -99,11 +103,11 @@ function catchUpContext(env: Env, root: ReturnType<typeof rootAccess>, viewer: s
       }),
       `SELECT sender.name AS sender_name,
       (SELECT closed_at FROM closed_topics WHERE topic_root_id=?) AS closed_at,
-      (SELECT MAX(seq) FROM messages WHERE id=? OR topic_root_id=?) AS snapshot_seq,
+      ${latestSequence} AS snapshot_seq,
       (SELECT MAX(seq) FROM messages WHERE topic_root_id=? AND sender_id=?) AS my_last_reply_seq
       FROM principals sender WHERE sender.id=?`,
       root.id,
-      root.id,
+      root.seq,
       root.id,
       root.id,
       viewer,
@@ -163,10 +167,17 @@ const catchUp = operation({
     const rows = many(
       env.DB,
       both(isMessageRow, shape({ sender_name: text })),
-      `SELECT m.*, sender.name AS sender_name FROM messages m
-      JOIN principals sender ON sender.id=m.sender_id WHERE (m.id=? OR m.topic_root_id=?) AND m.seq>? AND m.seq<=?
-      ORDER BY m.seq ASC LIMIT ?`,
-      root.id,
+      // Merge the single root with an ordered index range. An OR here makes
+      // SQLite sort every remaining reply even when the caller wants ten.
+      `SELECT m.*, ? AS sender_name FROM messages m WHERE m.seq=? AND m.seq>?
+      UNION ALL
+      SELECT m.*, sender.name AS sender_name FROM messages m
+      JOIN principals sender ON sender.id=m.sender_id
+      WHERE m.topic_root_id=? AND m.seq>? AND m.seq<=?
+      ORDER BY seq LIMIT ?`,
+      context.sender_name,
+      root.seq,
+      start,
       root.id,
       start,
       context.snapshot_seq,
@@ -239,9 +250,8 @@ const readTopic = operation({
     const latest = one(
       env.DB,
       shape({ seq: num, closed_at: maybe(text) }),
-      `SELECT MAX(seq) AS seq, (SELECT closed_at FROM closed_topics WHERE topic_root_id=?) AS closed_at
-      FROM messages WHERE id=? OR topic_root_id=?`,
-      root.id,
+      `SELECT ${latestSequence} AS seq, (SELECT closed_at FROM closed_topics WHERE topic_root_id=?) AS closed_at`,
+      root.seq,
       root.id,
       root.id,
     );
@@ -253,7 +263,7 @@ const readTopic = operation({
       following: follows(env, root.id, p.id),
       last_seq: latest?.seq ?? root.seq,
       read_seq: readState(env, root.id, p.id),
-      peer_reads: peerReads(env, p.id, { thread: root.thread_id, topicRoot: root.id }),
+      peer_reads: peerReads(env.DB, p.id, root.thread_id, root.id),
       ...(latest?.closed_at == null ? {} : { closed_at: latest.closed_at }),
       ...ownerQuestionField(env, root.id),
     };

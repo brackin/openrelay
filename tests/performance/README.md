@@ -8,6 +8,7 @@ To measure a change, build the last known good version and the candidate in sepa
 
 | Question | Benchmark or focused check |
 | --- | --- |
+| How much does a typical authenticated request cost? | `node tests/performance/request-cost.mjs` measures 11 routes and SQLite prepares per call. See [measurements](responsiveness.md). |
 | When does a stored wake become deliverable? | [Deadlines](wake-deadlines.md) and [callback concurrency](wake-slots.md) |
 | Can the receiver pick up mail that arrived during the last turn? | `node --test tests/core/integrations/hermes-receiver.test.mjs` |
 | How much time does the listener add around a simulated turn? | [Listener checks](listener.md) and [first inbox page](wake-start.md) |

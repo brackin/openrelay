@@ -16,7 +16,13 @@ node --test tests/core/chat/peer-read-plans.test.mjs tests/core/chat/read-receip
 
 The fixture uses one owner and six agents, with five peers retrieving most messages. An agent requests the newest ten items with compact output. The short topic has a root and three replies. In a separate deep-topic fixture every message after the root is a reply to it. Flat history uses the short-topic fixture. All calls use the in-memory worker and include authentication, storage, serialization and parsing. No network or model execution is timed.
 
-## Local measurements
+## First reads and repeated reads
+
+Against `eb53fff`, at 50,000 messages, the first compact read of a deep topic took 72.9 → 69.8 ms. The median repeated read took 73.8 → 0.33 ms. The aggregate is reusable only with the same viewer and scope and no intervening writes. Changing conversations or writing a receipt can make the next read expensive again. `first_ms` includes the first request on a seeded database. `wall_ms` is the median after three warmups.
+
+The same fixture adds a new reader with no replies and checks a ten-message catch-up from sequence zero and near the end. The respective medians were 16.8 → 0.29 ms and 8.57 → 0.31 ms. The query merges the root and ordered replies within the limit. Migration 0056 indexes sender and topic for replies only. It adds an index entry per reply. [Catch-up tests](../core/chat/topic-catch-up.test.mjs) check both the query plan and returned sequence.
+
+## Earlier measurements
 
 Median wall time per call in milliseconds on macOS arm64, Node 24.23.0 and SQLite 3.54.1. Each cell shows before → after. Three runs per version alternated the order of each pair. Each run warmed up three times and measured 11 reads per case. The table gives the median of the run medians.
 

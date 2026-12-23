@@ -54,6 +54,19 @@ test('the latest eligible notification stays exact through later self, quiet and
     has_more: false,
   });
   assert.equal(changes(), before);
+  db.exec("INSERT INTO browser_message_reads(principal_id,message_seq) VALUES ('owner',1)");
+  assert.deepEqual(await own('unread_only=true&before=101'), {
+    items: [],
+    unread_count: 0,
+    latest_seq: page.latest_seq,
+    next_cursor: '101',
+    has_more: false,
+  });
+  assert.equal(
+    (await own()).items[0].id,
+    'latest',
+    'history stays visible after the last unread item is marked',
+  );
 });
 
 test('the badge bounds the recipient scan and checks seen rows before fetching message senders', async (t) => {

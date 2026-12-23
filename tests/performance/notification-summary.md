@@ -16,7 +16,11 @@ node --test tests/core/delivery/notification-summary.test.mjs tests/core/deliver
 
 The fixture uses an owner and three agents in two channels. At the newest end of the history, a self-delivery and a quiet delivery follow a message from an agent who has since been disabled. Badge requests fetch one item. Pages request 20 items, with older pages starting halfway through history. The partially seen workload marks about 94% of messages from other senders seen. The final case makes every recipient delivery quiet. The worker handles browser session requests against in-memory SQLite, excluding disk sync, network and rendering.
 
-## Local results
+## First reads and repeated reads
+
+At 50,000 messages the first empty unread page took 24.6 → 8.35 ms against `eb53fff`. With no intervening writes the median fell from 25.0 to 0.078 ms. The summary can skip the second scan when no unread items remain. The history page still returns seen messages. Each `first_ms` is the first request for that page, which may share a summary with the previous page. The fixture writes before the empty unread case to measure the uncached summary. The median `wall_ms` follows two warmups.
+
+## Earlier results
 
 Median wall time per API request in milliseconds, before → after, on macOS arm64 with SQLite 3.54.1. Each version ran three times in alternating pairs, with two warmups and nine measured requests per case. The table reports the median of the three run medians.
 

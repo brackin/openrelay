@@ -27,12 +27,13 @@ async function seed(messages) {
 async function measure({ messages, read }, label, params = 'limit=1') {
   const wall = [],
     cpu = [];
-  let reference;
+  let reference, first;
   for (let i = -2; i < 9; i++) {
     const start = process.threadCpuUsage(),
       at = performance.now();
     const { status, data } = await read(params);
     const elapsed = performance.now() - at;
+    first ??= elapsed;
     const { user, system } = process.threadCpuUsage(start);
     assert.equal(status, 200);
     assert.equal(data.latest_seq, label === 'all quiet' ? '0' : String(messages - 2));
@@ -44,7 +45,15 @@ async function measure({ messages, read }, label, params = 'limit=1') {
     }
   }
   const median = (values) => +values.sort((a, b) => a - b)[4].toFixed(3);
-  console.log(JSON.stringify({ messages, label, wall_ms: median(wall), cpu_ms: median(cpu) }));
+  console.log(
+    JSON.stringify({
+      messages,
+      label,
+      first_ms: +first.toFixed(3),
+      wall_ms: median(wall),
+      cpu_ms: median(cpu),
+    }),
+  );
 }
 
 console.log({ node: process.version, sqlite: process.versions.sqlite, warmup: 2, samples: 9 });
@@ -61,6 +70,10 @@ for (const messages of [1000, 10000, 50000]) {
     f.db.exec(`INSERT OR IGNORE INTO browser_message_reads(message_seq,principal_id)
       SELECT seq,'owner' FROM messages WHERE sender_id<>'owner'`);
     await measure(f, 'all seen');
+    // Make the first empty-page lookup pay the summary cost even on a cached build.
+    f.db.exec(
+      "UPDATE deliveries SET wake_requested=wake_requested WHERE recipient_id='owner' AND message_seq=1",
+    );
     await measure(f, 'empty unread page', 'limit=20&unread_only=true');
     f.db.exec("UPDATE deliveries SET wake_requested=0 WHERE recipient_id='owner'");
     await measure(f, 'all quiet');

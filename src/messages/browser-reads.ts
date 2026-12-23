@@ -3,7 +3,7 @@ import * as z from 'zod/v4';
 import type { Env } from '../types';
 import { fail } from '../security';
 import { taskChangeToken } from '../tasks/task-records';
-import { many, maybe, num, one, rows, run, shape, text } from '../db';
+import { type Db, lastSummary, many, maybe, num, one, rows, run, shape, text } from '../db';
 import {
   documented,
   operation,
@@ -127,9 +127,23 @@ const changes = operation({
       p.id,
     );
     if (!changed) fail(503, 'unavailable', 'Conversation changes are temporarily unavailable.');
-    return reply({ ...changed, tasks: taskChangeToken(env, p) });
+    return reply({ ...changed, tasks: taskChangeToken(env.DB, p.id) });
   },
 });
+const unreadConversations = lastSummary((db: Db, viewer: string) =>
+  rows(
+    db,
+    `WITH unread AS (
+      SELECT m.thread_id, COUNT(*) AS unread_count, MIN(m.seq) AS first_seq, MAX(m.seq) AS latest_seq FROM messages m
+      WHERE m.sender_id<>? AND NOT EXISTS(SELECT 1 FROM browser_message_reads r WHERE r.message_seq=m.seq AND r.principal_id=?)
+      GROUP BY m.thread_id)
+      SELECT u.thread_id,u.unread_count,m.id AS first_unread_message_id,
+        COALESCE(m.topic_root_id,m.id) AS first_unread_topic_id,m.seq AS first_unread_seq,u.latest_seq AS latest_unread_seq
+      FROM unread u JOIN messages m ON m.seq=u.first_seq ORDER BY u.first_seq,u.thread_id`,
+    viewer,
+    viewer,
+  ),
+);
 const unread = operation({
   method: 'GET',
   path: '/browser/unread',
@@ -156,18 +170,7 @@ const unread = operation({
   }),
   run({ env, p }, { query: { message_ids: ids } }) {
     if (ids) requireMessages(env, ids);
-    const conversations = rows(
-      env.DB,
-      `WITH unread AS (
-      SELECT m.thread_id, COUNT(*) AS unread_count, MIN(m.seq) AS first_seq, MAX(m.seq) AS latest_seq FROM messages m
-      WHERE m.sender_id<>? AND NOT EXISTS(SELECT 1 FROM browser_message_reads r WHERE r.message_seq=m.seq AND r.principal_id=?)
-      GROUP BY m.thread_id)
-      SELECT u.thread_id,u.unread_count,m.id AS first_unread_message_id,
-        COALESCE(m.topic_root_id,m.id) AS first_unread_topic_id,m.seq AS first_unread_seq,u.latest_seq AS latest_unread_seq
-      FROM unread u JOIN messages m ON m.seq=u.first_seq ORDER BY u.first_seq,u.thread_id`,
-      p.id,
-      p.id,
-    );
+    const conversations = unreadConversations(env.DB, p.id);
     if (!ids) return reply({ conversations });
     const results = many(
       env.DB,

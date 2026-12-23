@@ -17,7 +17,26 @@ test('catch-up returns bounded new context with authors, exact pagination and no
     );
   const tables = ['deliveries', 'topic_read_state', 'browser_message_reads'];
   const before = await Promise.all(tables.map((table) => rows(f, table)));
+  const prepare = f.db.prepare.bind(f.db);
+  let plan, pagePlan;
+  f.db.prepare = (sql) => {
+    if (sql.includes(' AS my_last_reply_seq'))
+      plan = prepare('EXPLAIN QUERY PLAN ' + sql)
+        .all()
+        .map((row) => row.detail)
+        .join('\n');
+    if (sql.includes('UNION ALL') && sql.includes(' AS sender_name'))
+      pagePlan = prepare('EXPLAIN QUERY PLAN ' + sql)
+        .all()
+        .map((row) => row.detail)
+        .join('\n');
+    return prepare(sql);
+  };
   const first = (await f.call('/topics/' + root.id + '/catch-up?limit=2', { key: f.b.key })).data;
+  assert.match(plan, /messages_sender_topic \(sender_id=\? AND topic_root_id=\?\)/);
+  assert.match(plan, /messages_topic \(topic_root_id=\?\)/);
+  assert.doesNotMatch(pagePlan, /TEMP B-TREE FOR ORDER BY/);
+  assert.match(pagePlan, /messages_topic .*seq>\?/);
   assert.equal(first.topic.id, root.id);
   assert.equal(first.topic.sender_name, 'muse');
   assert.equal(first.topic.preview, 'Choose a jacket Source');

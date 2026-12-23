@@ -40,8 +40,22 @@ test('topic peers use indexed root and reply reads with independent time and seq
     plans[0],
     /USING (?:COVERING )?INDEX messages_thread(?:_sender)? \(thread_id=\?\)/,
   );
+  const again = await call('/topics/' + root.id + '?compact=1&limit=1');
+  assert.deepEqual(again.data.peer_reads, topic.data.peer_reads);
+  db.prepare('UPDATE principals SET name=? WHERE id=?').run('Renamed', b.id);
+  const changed = await call('/topics/' + root.id + '?compact=1&limit=1');
+  assert.deepEqual(changed.data.peer_reads, [
+    { ...peer, name: 'Renamed', last_read_seq: reply.seq },
+  ]);
+  const other = await call('/topics/' + root.id + '?compact=1&limit=1', { key: b.key });
+  assert.deepEqual(
+    other.data.peer_reads.map((row) => row.principal_id),
+    [a.id],
+  );
   const thread = await call('/threads/thr_team?limit=1');
-  assert.deepEqual(thread.data.peer_reads, [{ ...peer, last_read_seq: later.seq }]);
+  assert.deepEqual(thread.data.peer_reads, [
+    { ...peer, name: 'Renamed', last_read_seq: later.seq },
+  ]);
   assert.equal((await call('/topics/' + privateMessage.id)).status, 404);
 });
 

@@ -1,6 +1,6 @@
 // Synchronous typed access to the process's native SQLite connection (opened by server/sqlite.mjs).
 // Rows gain their types only by passing a guard built from these checks.
-import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 export { tx } from '../server/sqlite.mjs';
 
 export type Db = DatabaseSync;
@@ -47,26 +47,47 @@ export function decode<T>(guard: Guard<T>, row: Row): T {
   return { ...row };
 }
 
+// Keep a bounded set of compiled reads on the connection that prepared them.
+// Every execution binds its own parameters. Writes can hold whole message bodies,
+// so their statements stay short-lived.
+const reads = new WeakMap<Db, Map<string, StatementSync>>();
+function statement(db: Db, sql: string) {
+  // Some writes use one() with RETURNING.
+  if (!/^\s*SELECT\b/i.test(sql)) return db.prepare(sql);
+  let cache = reads.get(db);
+  if (!cache) {
+    cache = new Map();
+    reads.set(db, cache);
+  }
+  const found = cache.get(sql);
+  if (found) return found;
+  const result = db.prepare(sql);
+  if (cache.size >= 128) {
+    const oldest = cache.keys().next();
+    if (oldest.value !== undefined) cache.delete(oldest.value);
+  }
+  cache.set(sql, result);
+  return result;
+}
+
 /** The first row, or null when there is none. */
 export function one<T>(db: Db, guard: Guard<T>, sql: string, ...params: Param[]): T | null {
-  const row = db.prepare(sql).get(...params);
+  const row = statement(db, sql).get(...params);
   return row === undefined ? null : decode(guard, row);
 }
 export function many<T>(db: Db, guard: Guard<T>, sql: string, ...params: Param[]): T[] {
-  return db
-    .prepare(sql)
+  return statement(db, sql)
     .all(...params)
     .map((row) => decode(guard, row));
 }
 /** Rows that go straight into a response unchanged, as plain objects. */
 export function rows(db: Db, sql: string, ...params: Param[]): Row[] {
-  return db
-    .prepare(sql)
+  return statement(db, sql)
     .all(...params)
     .map((row) => ({ ...row }));
 }
 export function exists(db: Db, sql: string, ...params: Param[]): boolean {
-  return db.prepare(sql).get(...params) !== undefined;
+  return statement(db, sql).get(...params) !== undefined;
 }
 /** The number a `SELECT COUNT(*) AS n` query selects. */
 export function count(db: Db, sql: string, ...params: Param[]): number {
@@ -75,4 +96,30 @@ export function count(db: Db, sql: string, ...params: Param[]): number {
 /** Runs one write and returns the number of rows it changed. */
 export function run(db: Db, sql: string, ...params: Param[]): number {
   return Number(db.prepare(sql).run(...params).changes);
+}
+
+// Reuse only the last read of a costly aggregate, per connection. Callers must
+// authorize first and include the viewer and all scope IDs in the arguments.
+// total_changes covers local writes (including triggers), data_version other
+// connections. Never publish a result from a transaction that can roll back.
+export function lastSummary<A extends (string | undefined)[], T>(read: (db: Db, ...args: A) => T) {
+  const previous = new WeakMap<Db, { version: string; args: A; value: T }>();
+  return (db: Db, ...args: A): T => {
+    if (db.isTransaction) return read(db, ...args);
+    const version = statement(
+      db,
+      "SELECT total_changes() || '/' || data_version AS version FROM pragma_data_version",
+    ).get()?.version;
+    if (typeof version !== 'string') return read(db, ...args);
+    const cached = previous.get(db);
+    if (
+      cached?.version === version &&
+      args.length === cached.args.length &&
+      args.every((arg, i) => arg === cached.args[i])
+    )
+      return cached.value;
+    const value = read(db, ...args);
+    previous.set(db, { version, args, value });
+    return value;
+  };
 }

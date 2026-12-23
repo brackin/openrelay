@@ -29,10 +29,32 @@ async function seed(messages, deep) {
   return f;
 }
 
+// Look for a viewer with no replies. Without a sender/topic lookup this scans the entire topic.
+async function catchUp(f, messages, viewer, after) {
+  const path = '/topics/m1/catch-up?after=' + after + '&limit=10&compact=1';
+  const times = [];
+  for (let i = 0; i < 14; i++) {
+    const at = performance.now();
+    const { status, data } = await f.call(path, { key: viewer.key });
+    times.push(performance.now() - at);
+    assert.equal(status, 200);
+    assert.equal(data.my_last_reply_seq, null);
+    assert.equal(data.snapshot_seq, messages);
+    assert.equal(data.items.length, 10);
+    assert.equal(data.items[0].seq, after + 1);
+  }
+  return {
+    first_ms: +times[0].toFixed(3),
+    wall_ms: +times
+      .slice(3)
+      .sort((a, b) => a - b)[5]
+      .toFixed(3),
+  };
+}
 async function measure(f, path) {
   const wall = [],
     cpu = [];
-  let expected;
+  let expected, first;
   for (let i = -3; i < 11; i++) {
     const cpuBefore = process.threadCpuUsage();
     const before = performance.now();
@@ -40,6 +62,7 @@ async function measure(f, path) {
       key: f.c.key,
     });
     const elapsed = performance.now() - before;
+    first ??= elapsed;
     const { user, system } = process.threadCpuUsage(cpuBefore);
     assert.equal(status, 200);
     assert.equal(data.peer_reads.length, 5);
@@ -51,7 +74,7 @@ async function measure(f, path) {
     }
   }
   const median = (values) => +values.sort((a, b) => a - b)[5].toFixed(3);
-  return { wall_ms: median(wall), cpu_ms: median(cpu) };
+  return { first_ms: +first.toFixed(3), wall_ms: median(wall), cpu_ms: median(cpu) };
 }
 
 console.log({ node: process.version, sqlite: process.versions.sqlite, warmup: 3, samples: 11 });
@@ -61,7 +84,14 @@ for (const messages of [1000, 10000, 50000]) {
     try {
       const topic = await measure(f, '/topics/m1');
       const thread = deep ? undefined : await measure(f, '/threads/thr_team');
-      console.log(JSON.stringify({ messages, deep, topic, thread }));
+      const viewer = deep ? await f.identity('late_reader') : null;
+      const catch_up = viewer
+        ? {
+            beginning: await catchUp(f, messages, viewer, 0),
+            recent: await catchUp(f, messages, viewer, messages - 20),
+          }
+        : undefined;
+      console.log(JSON.stringify({ messages, deep, topic, thread, catch_up }));
     } finally {
       f.db.close();
     }

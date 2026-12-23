@@ -2,7 +2,18 @@
 import * as z from 'zod/v4';
 import { principalKind, type Env, type Message, type Principal } from '../types';
 import { flag, refuse, type Refusal } from '../operations';
-import { both, many, maybe, num, run, shape, text, type Decoded } from '../db';
+import {
+  both,
+  lastSummary,
+  many,
+  maybe,
+  num,
+  run,
+  shape,
+  text,
+  type Db,
+  type Decoded,
+} from '../db';
 import { memberOf } from '../conversations/conversation-access';
 
 type MessageReference = Pick<Message, 'id' | 'seq'>;
@@ -82,22 +93,19 @@ const isPeerRead = shape({
  * Each peer's furthest sequence and most recent retrieval time can come from different messages.
  * Keep both maxima across the whole conversation or topic even when the page shows only one item.
  */
-export function peerReads(
-  env: Env,
-  viewer: string,
-  { thread, topicRoot }: { thread: string; topicRoot?: string },
-) {
-  // Separate root and reply lookups let SQLite use both indexes without walking the conversation.
-  const messages =
-    topicRoot === undefined
-      ? 'SELECT seq FROM messages WHERE thread_id=?'
-      : `SELECT seq FROM messages WHERE thread_id=? AND id=?
+export const peerReads = lastSummary(
+  (db: Db, viewer: string, ...[thread, topicRoot]: [string, string?]) => {
+    // Separate root and reply lookups let SQLite use both indexes without walking the conversation.
+    const messages =
+      topicRoot === undefined
+        ? 'SELECT seq FROM messages WHERE thread_id=?'
+        : `SELECT seq FROM messages WHERE thread_id=? AND id=?
        UNION ALL SELECT seq FROM messages WHERE thread_id=? AND topic_root_id=?`;
-  // Resolve names once per reader. Filter inactive identities before limiting the result.
-  return many(
-    env.DB,
-    isPeerRead,
-    `WITH peers AS (
+    // Resolve names once per reader. Filter inactive identities before limiting the result.
+    return many(
+      db,
+      isPeerRead,
+      `WITH peers AS (
       SELECT r.principal_id, MAX(m.seq) AS last_read_seq, MAX(r.read_at) AS last_read_at
       FROM message_reads r JOIN (${messages}) m ON m.seq=r.message_seq
       WHERE r.principal_id<>? GROUP BY r.principal_id
@@ -105,11 +113,12 @@ export function peerReads(
     SELECT peers.principal_id,p.name,peers.last_read_seq,peers.last_read_at
     FROM peers JOIN principals p ON p.id=peers.principal_id AND p.active=1
     ORDER BY peers.last_read_seq DESC, peers.principal_id LIMIT 20`,
-    thread,
-    ...(topicRoot === undefined ? [] : [topicRoot, thread, topicRoot]),
-    viewer,
-  );
-}
+      thread,
+      ...(topicRoot === undefined ? [] : [topicRoot, thread, topicRoot]),
+      viewer,
+    );
+  },
+);
 
 /** Rows grouped by message sequence, in row order, without the sequence. */
 export function bySequence<T extends { message_seq: number }>(rows: T[]) {

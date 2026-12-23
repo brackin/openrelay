@@ -206,7 +206,7 @@ function threadHistory(
   const page = withPageMetadata(env, p, messageHistory(env.DB, { thread }, query));
   const output = agentRead(
     env,
-    { ...page, peer_reads: peerReads(env, p.id, { thread }) },
+    { ...page, peer_reads: peerReads(env.DB, p.id, thread) },
     query.compact,
   );
   recordMessageReads(env, p, page.items);

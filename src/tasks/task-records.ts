@@ -5,6 +5,8 @@ import { findThread, memberOf, isMember } from '../conversations/conversation-ac
 import type { SignedIn } from '../operations';
 import {
   decode,
+  lastSummary,
+  type Db,
   literal,
   many,
   maybe,
@@ -242,16 +244,16 @@ export function present(
       : {}),
   };
 }
-export function taskChangeToken(env: Env, principal: Principal) {
+export const taskChangeToken = lastSummary((db: Db, principal: string) => {
   const row = one(
-    env.DB,
+    db,
     shape({ state: text }),
     `SELECT json_group_array(json_array(id,revision)) AS state FROM
     (SELECT t.id,t.revision FROM workspace_tasks t WHERE ${access('t')} ORDER BY t.id)`,
-    principal.id,
+    principal,
   );
   return hash(row?.state ?? '[]');
-}
+});
 export function taskUpdates(env: Env, principal: Principal) {
   const rows = many(
     env.DB,

@@ -1,9 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { migrate, openDatabase, tx } from '../../../server/sqlite.mjs';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
+import { importSource } from '../../../scripts/build/source-bundle.mjs';
+
+const { rows, lastSummary } = await importSource("export {rows, lastSummary} from './src/db.ts';");
 
 function database(t) {
   const db = openDatabase(':memory:');
@@ -68,8 +71,7 @@ test('64-bit rowids never break later reads', (t) => {
 
 test('failed migrations roll back both schema and ledger, then retry without replaying applied migrations', async (t) => {
   const db = database(t),
-    directory = await mkdtemp(join(tmpdir(), 'openrelay-migration-contract-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+    directory = await tempDirectory(t, 'openrelay-migration-contract-');
   await writeFile(
     join(directory, '0001_initial.sql'),
     "CREATE TABLE items(id INTEGER PRIMARY KEY,title TEXT); INSERT INTO items VALUES(1,'Preserved');",
@@ -93,4 +95,61 @@ test('failed migrations roll back both schema and ledger, then retry without rep
     { id: 1, title: 'Preserved', revision: 1 },
   ]);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM agentgram_migrations').get().n, 2);
+});
+
+test('compiled reads are bounded, rebind every value and belong to one connection', (t) => {
+  const a = database(t),
+    b = database(t);
+  const prepare = a.prepare.bind(a);
+  let count = 0;
+  const sql = 'SELECT ? AS viewer, ? AS topic';
+  a.prepare = (query) => {
+    if (query === sql) count++;
+    return prepare(query);
+  };
+  assert.deepEqual(rows(a, sql, 'one', 'private'), [{ viewer: 'one', topic: 'private' }]);
+  assert.deepEqual(rows(a, sql, 'two'), [{ viewer: 'two', topic: null }]);
+  assert.equal(count, 1);
+  assert.deepEqual(rows(b, sql, 'other'), [{ viewer: 'other', topic: null }]);
+  for (let n = 0; n < 128; n++) rows(a, 'SELECT ' + n);
+  rows(a, sql);
+  assert.equal(count, 2);
+});
+
+test('summary reuse stops at scope changes, transactions, local and external writes', async (t) => {
+  const dir = await tempDirectory(t, 'openrelay-summary-');
+  const file = join(dir, 'shared.sqlite');
+  const db = openDatabase(file),
+    other = openDatabase(file);
+  t.after(() => {
+    other.close();
+    db.close();
+  });
+  db.exec('CREATE TABLE counts(n); INSERT INTO counts VALUES(1)');
+  let reads = 0;
+  const read = lastSummary((conn, viewer, topic) => {
+    reads++;
+    return [viewer, topic, rows(conn, 'SELECT n FROM counts')[0].n];
+  });
+  assert.deepEqual(read(db, 'a'), ['a', undefined, 1]);
+  read(db, 'a');
+  assert.equal(reads, 1);
+  assert.deepEqual(read(db, 'b', 'topic'), ['b', 'topic', 1]);
+  assert.deepEqual(read(db, 'b'), ['b', undefined, 1]);
+  read(other, 'b');
+  assert.equal(reads, 4);
+  db.exec('UPDATE counts SET n=2');
+  assert.equal(read(db, 'b')[2], 2);
+  assert.throws(
+    () =>
+      tx(db, () => {
+        db.exec('UPDATE counts SET n=3');
+        assert.equal(read(db, 'b')[2], 3);
+        throw new Error('roll back');
+      }),
+    /roll back/,
+  );
+  assert.equal(read(db, 'b')[2], 2);
+  other.exec('UPDATE counts SET n=4');
+  assert.equal(read(db, 'b')[2], 4);
 });
