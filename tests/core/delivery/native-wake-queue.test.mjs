@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { expectStatus } from '../../helpers/http.mjs';
-import { copyFile, mkdtemp, readdir, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { copyFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { worker } from '../../helpers/worker.mjs';
@@ -400,8 +400,7 @@ test('lease claims prevent concurrent dispatch and a configuration removal canno
 });
 
 test('persisted queue and expired in-flight lease recover after restart with the same event key', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'apc-native-wake-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await tempDirectory(t, 'apc-native-wake-');
   const f = await fixture(t, { path: join(directory, 'queue.sqlite') });
   await f.wake.configure('a', target);
   const seq = await f.send();
@@ -592,15 +591,13 @@ test('legacy native webhook writes retain owner, origin and target validation an
   const before =
     f.db.prepare("SELECT * FROM native_wake_targets WHERE principal_id='a'").get() ?? null;
   for (const method of ['GET', 'PUT', 'DELETE']) {
-    assert.equal(
-      (await f.api(path, { key: 'key-a', method, ...(method === 'PUT' ? { body: target } : {}) }))
-        .status,
+    await expectStatus(
       403,
+      f.api(path, { key: 'key-a', method, ...(method === 'PUT' ? { body: target } : {}) }),
     );
-    assert.equal(
-      (await f.api(path, { key: null, method, ...(method === 'PUT' ? { body: target } : {}) }))
-        .status,
+    await expectStatus(
       401,
+      f.api(path, { key: null, method, ...(method === 'PUT' ? { body: target } : {}) }),
     );
   }
   for (const body of [
@@ -970,8 +967,7 @@ test('owners save Claude routine targets only with their exact Fire URL and toke
 });
 
 test('migration 0039 keeps saved Grok Bot connections and their wake triggers', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'openrelay-wake-schema-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await tempDirectory(t, 'openrelay-wake-schema-');
   for (const file of await readdir('migrations'))
     if (file.endsWith('.sql') && file < '0039')
       await copyFile(join('migrations', file), join(directory, file));

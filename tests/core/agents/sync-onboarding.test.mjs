@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { delimiter, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { runtimeRecipe } from '../../../scripts/listener-recipes.mjs';
 import {
   onboard,
@@ -42,8 +43,7 @@ test('the selected skill directory respects explicit, host and runtime paths in 
 });
 
 test('a new interval replaces a profile default and survives the next automatic setup', async (t) => {
-  const home = await mkdtemp(join(tmpdir(), 'openrelay-preference-'));
-  t.after(() => rm(home, { recursive: true, force: true }));
+  const home = await tempDirectory(t, 'openrelay-preference-');
   const profile = join(home, 'config.json');
   const identity = {
     url: 'https://example.test',
@@ -69,8 +69,7 @@ test('a new interval replaces a profile default and survives the next automatic 
 });
 
 test('a host without a wake API installs the skill but never claims a listener; manual choice survives retries', async (t) => {
-  const home = await mkdtemp(join(tmpdir(), 'apc-auto-'));
-  t.after(() => rm(home, { recursive: true, force: true }));
+  const home = await tempDirectory(t, 'apc-auto-');
   const profile = join(home, 'config.json');
   await writeFile(
     profile,
@@ -120,8 +119,7 @@ test('setup and native listeners agree on PATH order and explicit overrides', as
 });
 
 test('runtime detection respects actual host capability and does not guess between unrelated runtimes', async (t) => {
-  const home = await mkdtemp(join(tmpdir(), 'apc-runtime-'));
-  t.after(() => rm(home, { recursive: true, force: true }));
+  const home = await tempDirectory(t, 'apc-runtime-');
   for (const runtime of ['codex', 'claude'])
     await writeFile(join(home, runtime), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
   assert.equal(await detectRuntime({ PATH: home }), null);

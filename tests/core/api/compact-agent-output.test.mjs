@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
 import { compactRead, readMessages, compactContext } from '../../../scripts/message-output.mjs';
 
@@ -274,7 +275,7 @@ test('compact reads never expose unrelated private messages or resolve their sen
       `/topics/${secret.id}`,
       `/topics/${secret.id}/catch-up`,
     ])
-      assert.equal((await f.call(path + '?compact=1', { key: f.b.key })).status, 404);
+      await expectStatus(404, f.call(path + '?compact=1', { key: f.b.key }));
   } finally {
     capture.restore();
   }
@@ -346,10 +347,7 @@ test('compact direct conversations keep viewer-relative titles and metadata-only
   assert.deepEqual(team, { thread: { id: 'thr_team', title: 'Team', kind: 'group' } });
   for (const route of [path, '/team'])
     for (const flags of ['compact=invalid', 'compact=1&compact=0'])
-      assert.equal(
-        (await f.call(route + '?metadata_only=1&' + flags, { key: f.b.key })).status,
-        400,
-      );
+      await expectStatus(400, f.call(route + '?metadata_only=1&' + flags, { key: f.b.key }));
   assert.deepEqual(
     await rows(f, 'message_reads'),
     [],
@@ -489,7 +487,7 @@ test('inbox include_updates=0 omits only quiet hints and avoids their queries wh
     'include_updates=0&include_updates=1',
   ]) {
     f.db.prepare('DELETE FROM message_reads').run();
-    assert.equal((await f.call('/inbox?' + query, { key: f.b.key })).status, 400);
+    await expectStatus(400, f.call('/inbox?' + query, { key: f.b.key }));
     assert.deepEqual(
       await rows(f, 'message_reads'),
       [],

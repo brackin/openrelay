@@ -1,7 +1,8 @@
 // Conversation counts on existing databases and through live write paths.
 import assert from 'node:assert/strict';
-import { copyFile, mkdtemp, readdir, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
+import { expectStatus } from '../../helpers/http.mjs';
+import { copyFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { migrate } from '../../../server/sqlite.mjs';
@@ -9,8 +10,7 @@ import { conversationFixture } from '../../helpers/conversation-api.mjs';
 
 test('sender index backfills retained message counts after later migrations already ran', async (t) => {
   const { db } = await conversationFixture(t, { beforeMigration: '0041' });
-  const directory = await mkdtemp(join(tmpdir(), 'thread-counts-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await tempDirectory(t, 'thread-counts-');
   for (const name of await readdir('migrations'))
     if (/^004[234]_/.test(name)) await copyFile(join('migrations', name), join(directory, name));
   migrate(db, directory);
@@ -52,20 +52,20 @@ test('conversation totals and indexed sender counts include replies and task car
   const { db, call, send, b } = await conversationFixture(t);
   const root = () => send({ thread_id: 'thr_team' }, { idempotencyKey: 'first' });
   const first = (await root()).data.message;
-  assert.equal((await root()).status, 200);
-  assert.equal((await send({ reply_to: first.id }, { key: b.key })).status, 201);
-  assert.equal(
-    (await call('/messages/' + first.id, { method: 'PATCH', body: { content: 'Changed' } })).status,
+  await expectStatus(200, root());
+  await expectStatus(201, send({ reply_to: first.id }, { key: b.key }));
+  await expectStatus(
     200,
+    call('/messages/' + first.id, { method: 'PATCH', body: { content: 'Changed' } }),
   );
-  assert.equal((await send({ to: [b.id] })).status, 201);
+  await expectStatus(201, send({ to: [b.id] }));
   const task = {
     title: 'Count this card once',
     thread_id: 'thr_team',
     post_to_chat: {},
     idempotency_key: 'one-card',
   };
-  assert.equal((await call('/tasks', { body: task })).status, 201);
+  await expectStatus(201, call('/tasks', { body: task }));
   assert.equal((await call('/tasks', { body: task })).data.replayed, true);
   const prepare = db.prepare.bind(db);
   const plans = [];

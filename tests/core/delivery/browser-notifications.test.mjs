@@ -259,10 +259,9 @@ test('unread filtering validates one explicit boolean and preserves the identity
     assert.equal(result.status, 400, query);
     assert.equal(result.data.error.code, 'invalid_field');
   }
-  assert.equal(
-    (await f.browser('/browser/notifications?unread_only=true&expected_principal_id=another-human'))
-      .status,
+  await expectStatus(
     409,
+    f.browser('/browser/notifications?unread_only=true&expected_principal_id=another-human'),
   );
   assert.deepEqual((await f.browser('/browser/notifications?unread_only=true')).data, {
     items: [],
@@ -298,10 +297,9 @@ test('mark notifications read uses a snapshot cutoff and never changes other mes
       body: { through_seq: String(arrival.seq + 1) },
     }),
   );
-  assert.equal(
-    (await f.browser('/browser/notifications/read', { body: { through_seq: Number(cutoff) } }))
-      .status,
+  await expectStatus(
     400,
+    f.browser('/browser/notifications/read', { body: { through_seq: Number(cutoff) } }),
   );
   const marked = await f.browser('/browser/notifications/read', { body: { through_seq: cutoff } });
   assert.deepEqual(marked.data, { ok: true, marked_read: 1 });

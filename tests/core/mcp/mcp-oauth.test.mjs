@@ -444,7 +444,7 @@ test('registration and pending authorization quotas are enforced inside writes',
   for (let i = 1; i < 50; i++)
     await expectStatus(201, register({ client_name: 'Bounded app ' + i }));
   await expectStatus(429, register());
-  for (let i = 0; i < 10; i++) assert.equal((await begin()).status, 302);
+  for (let i = 0; i < 10; i++) await expectStatus(302, begin());
   await expectStatus(429, begin());
 });
 

@@ -1,17 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, writeFile, cp, rm } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, cp, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { tmpdir } from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { build } from 'esbuild';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 
 const execute = promisify(execFile);
 test('source, copied-source, detached and packaged doctor report the active client without mutating anything', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'openrelay-doctor-cli-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await tempDirectory(t, 'openrelay-doctor-cli-');
   const pkg = JSON.parse(await readFile('package.json', 'utf8'));
   const preload = join(directory, 'fetch.mjs'),
     log = join(directory, 'requests.jsonl');

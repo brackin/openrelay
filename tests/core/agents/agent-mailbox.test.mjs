@@ -1,5 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
 import { setup, setupApi } from '../../helpers/setup-api.mjs';
 
 let request, db, owner, a, b, human, thread, first;
@@ -42,12 +43,12 @@ const mailbox = (query = '', id = a.principal.id, key = owner) =>
   call(`/agents/${id}/mailbox${query}`, key);
 
 test('only the owner can inspect an Agent mailbox, including disabled Agents', async () => {
-  assert.equal((await mailbox('', a.principal.id, null)).status, 401);
+  await expectStatus(401, mailbox('', a.principal.id, null));
   for (const key of [a.token.token, b.token.token, human])
-    assert.equal((await mailbox('', a.principal.id, key)).status, 403);
-  assert.equal((await mailbox('', 'missing')).status, 404);
+    await expectStatus(403, mailbox('', a.principal.id, key));
+  await expectStatus(404, mailbox('', 'missing'));
   const ownerId = (await call('/me')).data.principal.id;
-  assert.equal((await mailbox('', ownerId)).status, 404);
+  await expectStatus(404, mailbox('', ownerId));
   await call('/principals/' + b.principal.id, owner, 'PATCH', { active: false });
   assert.equal((await mailbox('', b.principal.id)).data.items[0].content, 'Private to other Agent');
 });

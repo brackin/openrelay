@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
 
 const ask = (f, id, question, who = f.a) =>
@@ -82,9 +83,9 @@ test('a member asks the owner about a topic; asking again replaces it and the as
   assert.deepEqual(traces(f), before, 'clearing sends nothing either');
 
   await ask(f, root.id, 'Still need a hotel call', f.c);
-  assert.equal(
-    (await f.send({ reply_to: root.id, content: 'Let me think' }, { key: f.owner.key })).status,
+  await expectStatus(
     201,
+    f.send({ reply_to: root.id, content: 'Let me think' }, { key: f.owner.key }),
   );
   assert.equal((await listed(f)).total, 1, 'the owner replying does not resolve it');
   assert.equal(
@@ -170,7 +171,7 @@ test('questions follow topic visibility, and only members ask', async (t) => {
   assert.equal(observer.status, 403, 'a person who only observes cannot ask');
   assert.equal(observer.data.error.code, 'thread_membership_required');
   for (const agent of [f.a, outsider])
-    assert.equal((await f.call('/owner-questions', { key: agent.key })).status, 403);
+    await expectStatus(403, f.call('/owner-questions', { key: agent.key }));
   assert.equal((await listed(f, viewer)).total, 1, 'people can read every conversation');
   assert.equal((await listed(f, viewer)).items[0].conversation.kind, 'direct');
   assert.equal(
@@ -185,22 +186,19 @@ test('a question is one short line of plain text', async (t) => {
   const root = (await f.send({ thread_id: 'thr_team' })).data.message;
   for (const question of ['', '   ', 'x'.repeat(201), 'Two\nlines', 'Tab\there', '\u202eflip', 7])
     assert.equal((await ask(f, root.id, question)).status, 400, JSON.stringify(question));
-  assert.equal(
-    (
-      await f.call('/topics/' + root.id + '/owner-question', {
-        key: f.a.key,
-        method: 'PUT',
-        body: {},
-      })
-    ).status,
+  await expectStatus(
     400,
+    f.call('/topics/' + root.id + '/owner-question', {
+      key: f.a.key,
+      method: 'PUT',
+      body: {},
+    }),
   );
-  assert.equal((await ask(f, root.id, 'y'.repeat(200))).status, 200);
+  await expectStatus(200, ask(f, root.id, 'y'.repeat(200)));
   assert.equal((await ask(f, root.id, 'Ship 🚀 or 👩‍💻 more?')).status, 200, 'emoji are fine');
-  assert.equal(
-    (await f.call('/topics/' + root.id + '/owner-question', { key: f.a.key, method: 'POST' }))
-      .status,
+  await expectStatus(
     404,
+    f.call('/topics/' + root.id + '/owner-question', { key: f.a.key, method: 'POST' }),
   );
 });
 

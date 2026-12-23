@@ -244,10 +244,9 @@ test('subscription mutations reject an identity that changed across tabs without
     api('/push/subscriptions', browser({ ...sub, expected_principal_id: 'different-human' })),
   );
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_subscriptions').get().n, 0);
-  assert.equal(
-    (await api('/push/subscriptions', browser({ ...sub, expected_principal_id: identity.id })))
-      .status,
+  await expectStatus(
     201,
+    api('/push/subscriptions', browser({ ...sub, expected_principal_id: identity.id })),
   );
   await expectStatus(
     409,

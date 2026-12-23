@@ -4,9 +4,9 @@
 // must still match its source.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { importSource } from '../../../scripts/build/source-bundle.mjs';
 import { migrate, openDatabase } from '../../../server/sqlite.mjs';
 import { ROUTES } from '../../../scripts/client-routes.mjs';
@@ -51,8 +51,7 @@ test('owner initialization and the deployment smoke test call only routes the re
     requests.push([request.method, new URL(request.url).pathname]);
     return worker.fetch(request, env);
   };
-  const directory = await mkdtemp(join(tmpdir(), 'openrelay-standalone-copies-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await tempDirectory(t, 'openrelay-standalone-copies-');
   const owner = { url: 'https://openrelay.example.test', setupSecret: env.SETUP_SECRET, directory };
   const realFetch = globalThis.fetch;
   globalThis.fetch = fetchImpl;

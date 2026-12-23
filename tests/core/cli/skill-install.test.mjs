@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, access, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { cliEnv, runCli } from '../../helpers/cli.mjs';
 
 async function install(home, profile, target, path = '') {
@@ -89,8 +90,7 @@ test('skill --install DIRECTORY reports the actual install path as skill_directo
 });
 
 test('skill-only updates preserve existing receiving state and private identity byte for byte', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'openrelay-skill-preserve-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDirectory(t, 'openrelay-skill-preserve-');
   const profile = join(root, 'identity.json'),
     target = join(root, 'skill'),
     listener = profile + '.automation/listener.json';

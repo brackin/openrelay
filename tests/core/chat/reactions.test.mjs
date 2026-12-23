@@ -122,10 +122,9 @@ test('reaction access preserves private history and rejects observers, inactive 
       headers: { Cookie: cookie, Origin: 'https://hostile.test' },
     }),
   );
-  assert.equal(
-    (await react(f, shared, '👍', { key: null, headers: { Cookie: cookie, Origin: origin } }))
-      .status,
+  await expectStatus(
     200,
+    react(f, shared, '👍', { key: null, headers: { Cookie: cookie, Origin: origin } }),
   );
   f.db.prepare('UPDATE principals SET active=0 WHERE id=?').run(f.b.id);
   await expectStatus(401, react(f, shared, '👍'));
@@ -137,7 +136,7 @@ test('reaction mutations recheck membership and active identity at the write bou
       await t.test(`${method}: revoked ${revoke}`, async (t) => {
         const f = await conversationFixture(t),
           message = (await f.send({ to: [f.b.id] })).data.message;
-        if (method === 'DELETE') assert.equal((await react(f, message, '👍')).status, 200);
+        if (method === 'DELETE') await expectStatus(200, react(f, message, '👍'));
         const before = {
           reactions: await rows(f, 'message_reactions'),
           events: await rows(f, 'reaction_events'),
@@ -204,7 +203,7 @@ test('atomic reaction limits permit retries and existing shared emoji without un
   const f = await conversationFixture(t),
     message = (await f.send({ thread_id: 'thr_team' })).data.message;
   const emojis = EMOJI_GROUPS.flatMap((group) => group.emoji).slice(0, 51);
-  for (let n = 0; n < 20; n++) assert.equal((await react(f, message, emojis[n])).status, 200);
+  for (let n = 0; n < 20; n++) await expectStatus(200, react(f, message, emojis[n]));
   await expectStatus(409, react(f, message, emojis[20]));
   await expectStatus(200, react(f, message, emojis[0]));
   for (let n = 20; n < 40; n++)
@@ -391,7 +390,7 @@ test('enriched body pages obey byte bounds before recording exactly the returned
   const original = (await f.call('/threads/thr_team?limit=100', { key: f.owner.key })).data;
   const emojis = EMOJI_GROUPS[0].emoji.slice(0, 20);
   for (const message of messages)
-    for (const emoji of emojis) assert.equal((await react(f, message, emoji)).status, 200);
+    for (const emoji of emojis) await expectStatus(200, react(f, message, emoji));
   const page = (await f.call('/threads/thr_team?limit=100', { key: f.c.key })).data;
   assert.equal(page.has_more, true);
   assert.ok(

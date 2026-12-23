@@ -2,10 +2,10 @@
 // identities.
 // Provides call, send and session helpers.
 import assert from 'node:assert/strict';
+import { tempDirectory } from './temp-directory.mjs';
 import { jsonRequest } from './http.mjs';
 import { worker, hash } from './worker.mjs';
-import { mkdtemp, readdir, copyFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readdir, copyFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { migrate, openDatabase } from '../../server/sqlite.mjs';
 
@@ -16,8 +16,7 @@ export async function conversationFixture(t, { beforeMigration, onlyOwner = fals
   const db = openDatabase(':memory:');
   t.after(() => db.close());
   if (beforeMigration) {
-    const directory = await mkdtemp(join(tmpdir(), 'openrelay-conversation-schema-'));
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const directory = await tempDirectory(t, 'openrelay-conversation-schema-');
     for (const file of await readdir('migrations'))
       if (file.endsWith('.sql') && file < beforeMigration)
         await copyFile(join('migrations', file), join(directory, file));

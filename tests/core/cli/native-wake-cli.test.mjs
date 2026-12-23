@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { conversationFixture, worker } from '../../helpers/conversation-api.mjs';
 import { NativeWakeDispatcher } from '../../../server/wake-dispatcher.mjs';
 import { createHash } from 'node:crypto';
@@ -85,8 +85,7 @@ for (const client of clients)
       await new Promise((resolve) => server.close(resolve));
     });
     base = 'http://127.0.0.1:' + server.address().port;
-    const directory = await mkdtemp(join(tmpdir(), 'openrelay-native-wake-cli-'));
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const directory = await tempDirectory(t, 'openrelay-native-wake-cli-');
     const profile = join(directory, 'identity.json');
     const original = JSON.stringify({
       url: base,

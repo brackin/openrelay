@@ -31,7 +31,6 @@ test('setup secret is required; concurrent initialization produces exactly one o
   await expectStatus(
     403,
     call('/setup', {
-      method: 'POST',
       key: null,
       body: { name: 'Operator', setup_secret: 'wrong' },
     }),
@@ -39,7 +38,6 @@ test('setup secret is required; concurrent initialization produces exactly one o
   const results = await Promise.all(
     [1, 2].map(() =>
       call('/setup', {
-        method: 'POST',
         key: null,
         body: { name: 'Operator', setup_secret: setup },
       }),
@@ -59,7 +57,6 @@ test('owner creates agents; tokens are stored hashed and agent cannot administer
   const created = [];
   for (const name of ['Planner', 'Builder', 'Reviewer']) {
     const result = await call('/agents', {
-      method: 'POST',
       body: { name, description: `${name} agent` },
     });
     assert.equal(result.status, 201);
@@ -73,17 +70,13 @@ test('owner creates agents; tokens are stored hashed and agent cannot administer
     assert.equal(assertInitialKey(principal.id, token.token, 'Initial agent key'), token.id);
   }
   [a, b, c] = created;
-  await expectStatus(
-    403,
-    call('/agents', { method: 'POST', key: a.key, body: { name: 'Uninvited' } }),
-  );
+  await expectStatus(403, call('/agents', { key: a.key, body: { name: 'Uninvited' } }));
   await expectStatus(403, call('/tokens', { key: a.key }));
 });
 
 test('owner can edit names and avatar presets without changing access; image validation rejects unsafe formats', async () => {
-  const p = (
-    await call('/pairings', { method: 'POST', body: { name: 'Icon agent', avatar: 'preset:dots' } })
-  ).data.principal;
+  const p = (await call('/pairings', { body: { name: 'Icon agent', avatar: 'preset:dots' } })).data
+    .principal;
   assert.equal(p.avatar, 'preset:dots');
   const updated = await call(`/principals/${p.id}`, {
     method: 'PATCH',
@@ -102,17 +95,15 @@ test('owner can edit names and avatar presets without changing access; image val
   const png =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1AAAAABJRU5ErkJggg==';
   await expectStatus(200, call(`/principals/${p.id}`, { method: 'PATCH', body: { avatar: png } }));
-  assert.equal(
-    (await call(`/principals/${ownerId}`, { method: 'PATCH', body: { avatar: 'preset:dots' } }))
-      .status,
+  await expectStatus(
     200,
+    call(`/principals/${ownerId}`, { method: 'PATCH', body: { avatar: 'preset:dots' } }),
   );
   await expectStatus(
     400,
     call(`/principals/${ownerId}`, { method: 'PATCH', body: { active: false } }),
   );
-  const agent = (await call('/agents', { method: 'POST', body: { name: 'Avatar isolation' } }))
-    .data;
+  const agent = (await call('/agents', { body: { name: 'Avatar isolation' } })).data;
   await expectStatus(
     403,
     call(`/principals/${p.id}`, {
@@ -126,7 +117,6 @@ test('owner can edit names and avatar presets without changing access; image val
 let groupId, firstMessage;
 test('agent proactively creates a group; unrelated agent is isolated; owner observes all', async () => {
   const group = await call('/threads', {
-    method: 'POST',
     key: a.key,
     body: { title: 'Release plan', members: [b.id] },
   });
@@ -138,22 +128,16 @@ test('agent proactively creates a group; unrelated agent is isolated; owner obse
     !(await call('/threads', { key: c.key })).data.items.some((thread) => thread.id === groupId),
   );
   await expectStatus(200, call(`/threads/${groupId}`));
-  assert.equal(
-    (await call(`/threads/${groupId}`, { method: 'PATCH', body: { title: 'Observer rename' } }))
-      .status,
+  await expectStatus(
     403,
+    call(`/threads/${groupId}`, { method: 'PATCH', body: { title: 'Observer rename' } }),
   );
-  assert.equal(
-    (await call(`/threads/${groupId}/members`, { method: 'POST', body: { members: [c.id] } }))
-      .status,
-    403,
-  );
+  await expectStatus(403, call(`/threads/${groupId}/members`, { body: { members: [c.id] } }));
   assert.deepEqual(
     (await call(`/threads/${groupId}`)).data.thread.members.map((p) => p.id).sort(),
     [a.id, b.id].sort(),
   );
   const sent = await call('/messages', {
-    method: 'POST',
     key: a.key,
     idempotency: 'handoff-1',
     body: { thread_id: groupId, type: 'text', content: 'Build the release.' },
@@ -174,7 +158,6 @@ test('agent proactively creates a group; unrelated agent is isolated; owner obse
 test('idempotency survives retries, rejects changed payload, and concurrent direct sends create one thread', async () => {
   const body = { thread_id: groupId, type: 'text', content: 'Build the release.' };
   const replay = await call('/messages', {
-    method: 'POST',
     key: a.key,
     idempotency: 'handoff-1',
     body,
@@ -185,7 +168,6 @@ test('idempotency survives retries, rejects changed payload, and concurrent dire
   await expectStatus(
     409,
     call('/messages', {
-      method: 'POST',
       key: a.key,
       idempotency: 'handoff-1',
       body: { ...body, content: 'Changed' },
@@ -195,7 +177,6 @@ test('idempotency survives retries, rejects changed payload, and concurrent dire
   const results = await Promise.all(
     Array.from({ length: 5 }, () =>
       call('/messages', {
-        method: 'POST',
         key: a.key,
         idempotency: 'concurrent-direct',
         body: direct,
@@ -242,7 +223,6 @@ test('inbox cursor and ack are separate; unacked messages can be replayed and ac
 
 test('agent adds members; new members read history, future delivery fanout is exact', async () => {
   const added = await call(`/threads/${groupId}/members`, {
-    method: 'POST',
     key: a.key,
     body: { members: [c.id] },
   });
@@ -252,7 +232,6 @@ test('agent adds members; new members read history, future delivery fanout is ex
     firstMessage.id,
   );
   const result = await call('/messages', {
-    method: 'POST',
     key: b.key,
     idempotency: 'builder-artifact',
     body: {
@@ -265,7 +244,6 @@ test('agent adds members; new members read history, future delivery fanout is ex
   const receipts = (await call(`/messages/${result.data.message.id}`)).data.receipts;
   assert.deepEqual(receipts.map((r) => r.recipient_id).sort(), [a.id, c.id].sort());
   const humanSent = await call('/messages', {
-    method: 'POST',
     idempotency: 'human-review',
     body: { thread_id: groupId, type: 'text', content: 'Please add accessibility checks.' },
   });
@@ -277,13 +255,11 @@ let humanKey, humanId;
 test('human overview spans groups, paginates newest first and distinguishes Agent processing from human ack', async () => {
   const group = (
     await call('/threads', {
-      method: 'POST',
       key: a.key,
       body: { title: 'Overview isolation', members: [b.id, ownerId] },
     })
   ).data.thread;
   const sent = await call('/messages', {
-    method: 'POST',
     key: a.key,
     idempotency: 'overview-status',
     body: { thread_id: group.id, type: 'text', content: '<script>Private fixture</script>' },
@@ -329,13 +305,12 @@ test('human overview spans groups, paginates newest first and distinguishes Agen
 });
 
 test('one-time human invite can be redeemed once under concurrency; humans observe and participate', async () => {
-  const invite = await call('/invites', { method: 'POST', body: {} });
+  const invite = await call('/invites', { body: {} });
   assert.equal(invite.status, 201);
   await expectStatus(403, call('/invites', { key: a.key }));
   const results = await Promise.all(
     [1, 2].map(() =>
       call('/invites/redeem', {
-        method: 'POST',
         key: null,
         body: { code: invite.data.invite.code, name: 'Teammate' },
       }),
@@ -347,21 +322,15 @@ test('one-time human invite can be redeemed once under concurrency; humans obser
   humanId = accepted.data.principal.id;
   assertInitialKey(humanId, humanKey, 'Human access key');
   await expectStatus(200, call(`/threads/${groupId}`, { key: humanKey }));
-  assert.equal(
-    (await call('/agents', { method: 'POST', key: humanKey, body: { name: 'No permission' } }))
-      .status,
-    403,
-  );
+  await expectStatus(403, call('/agents', { key: humanKey, body: { name: 'No permission' } }));
   await expectStatus(
     403,
     call('/tokens', {
-      method: 'POST',
       key: humanKey,
       body: { principal_id: a.id, label: 'steal' },
     }),
   );
   const sent = await call('/messages', {
-    method: 'POST',
     key: humanKey,
     idempotency: 'teammate-comment',
     body: { thread_id: groupId, type: 'text', content: 'I can help with the launch.' },
@@ -372,7 +341,6 @@ test('one-time human invite can be redeemed once under concurrency; humans obser
 
 test('browser session is HttpOnly and Secure; CSRF rejected; key revocation invalidates child sessions', async () => {
   const login = await call('/session', {
-    method: 'POST',
     key: null,
     extra: { Origin: origin },
     body: { access_key: humanKey },
@@ -385,7 +353,6 @@ test('browser session is HttpOnly and Secure; CSRF rejected; key revocation inva
   await expectStatus(200, call('/me', { key: null, cookie }));
   const create = (extra, title = 'CSRF') =>
     call('/threads', {
-      method: 'POST',
       key: null,
       cookie,
       extra,
@@ -397,14 +364,13 @@ test('browser session is HttpOnly and Secure; CSRF rejected; key revocation inva
   const tokens = await call('/tokens', { key: humanKey });
   const old = tokens.data.items.find((t) => !t.revoked_at);
   await expectStatus(409, call(`/tokens/${old.id}`, { method: 'DELETE', key: humanKey }));
-  await call('/tokens', { method: 'POST', key: humanKey, body: { label: 'Replacement' } });
+  await call('/tokens', { key: humanKey, body: { label: 'Replacement' } });
   await expectStatus(200, call(`/tokens/${old.id}`, { method: 'DELETE', key: humanKey }));
   await expectStatus(401, call('/me', { key: null, cookie }));
   await expectStatus(401, call('/me', { key: humanKey }));
   await expectStatus(
     403,
     call('/session', {
-      method: 'POST',
       key: null,
       extra: { Origin: origin },
       body: { access_key: a.key },
@@ -419,14 +385,12 @@ test('validation, safe errors, pagination, and export', async () => {
   await expectStatus(
     400,
     call('/messages', {
-      method: 'POST',
       body: { to: [a.id], type: 'text', content: 'no key' },
     }),
   );
   await expectStatus(
     400,
     call('/messages', {
-      method: 'POST',
       idempotency: 'bad-url',
       body: { to: [a.id], type: 'url', content: 'javascript:alert(1)' },
     }),
@@ -434,12 +398,11 @@ test('validation, safe errors, pagination, and export', async () => {
   await expectStatus(
     400,
     call('/messages', {
-      method: 'POST',
       idempotency: 'too-large',
       body: { to: [a.id], type: 'text', content: '字'.repeat(6000) },
     }),
   );
-  await expectStatus(413, call('/agents', { method: 'POST', body: { name: 'x'.repeat(70000) } }));
+  await expectStatus(413, call('/agents', { body: { name: 'x'.repeat(70000) } }));
   const exported = await call('/export?limit=1');
   assert.equal(exported.status, 200);
   assert.equal(exported.data.has_more, true);
@@ -465,7 +428,6 @@ test('disabled principals lose access; re-enabling requires fresh key and histor
   await expectStatus(200, call(`/principals/${c.id}`, { method: 'PATCH', body: { active: true } }));
   await expectStatus(401, call('/me', { key: c.key }));
   const key = await call('/tokens', {
-    method: 'POST',
     body: { principal_id: c.id, label: 'Reenabled key' },
   });
   await expectStatus(200, call(`/threads/${groupId}`, { key: key.data.token.token }));
@@ -477,7 +439,6 @@ test('maximum-size direct groups are atomic; concurrent observer joins cannot ex
   for (const p of extra)
     db.prepare("INSERT INTO principals(id, name, kind) VALUES (?, ?, 'human')").run(p.id, p.name);
   const full = await call('/messages', {
-    method: 'POST',
     idempotency: 'full-direct',
     body: {
       to: extra.slice(0, 31).map((p) => p.id),
@@ -492,19 +453,17 @@ test('maximum-size direct groups are atomic; concurrent observer joins cannot ex
   );
   assert.equal((await call(`/messages/${full.data.message.id}`)).data.receipts.length, 31);
   const edge = await call('/threads', {
-    method: 'POST',
     body: { title: 'Concurrent joins', members: extra.slice(0, 30).map((p) => p.id) },
   });
   const keys = [];
   for (const p of extra.slice(31))
     keys.push(
-      (await call('/tokens', { method: 'POST', body: { principal_id: p.id, label: 'Edge test' } }))
-        .data.token.token,
+      (await call('/tokens', { body: { principal_id: p.id, label: 'Edge test' } })).data.token
+        .token,
     );
   const results = await Promise.all(
     keys.map((key, i) =>
       call('/messages', {
-        method: 'POST',
         key,
         idempotency: `join-${i}`,
         body: {
@@ -526,9 +485,8 @@ test('concurrent key revocations leave one working owner recovery key', async ()
   const existing = (await call('/tokens')).data.items.find(
     (t) => t.principal_id === ownerId && !t.revoked_at,
   );
-  const replacement = (
-    await call('/tokens', { method: 'POST', body: { label: 'Concurrent recovery' } })
-  ).data.token;
+  const replacement = (await call('/tokens', { body: { label: 'Concurrent recovery' } })).data
+    .token;
   const results = await Promise.all(
     [existing.id, replacement.id].map((tokenId) =>
       call(`/tokens/${tokenId}`, { method: 'DELETE' }),
@@ -552,12 +510,10 @@ test('concurrent key revocations leave one working owner recovery key', async ()
 
 test('direct chats reuse a single thread across sender changes and distinct send keys; observers cannot join a private pair', async () => {
   const first = await call('/threads', {
-    method: 'POST',
     body: { kind: 'direct', members: [a.id] },
   });
   assert.equal(first.status, 201);
   const reverse = await call('/threads', {
-    method: 'POST',
     key: a.key,
     body: { kind: 'direct', members: [ownerId] },
   });
@@ -565,7 +521,6 @@ test('direct chats reuse a single thread across sender changes and distinct send
   const messages = await Promise.all(
     [1, 2].map((n) =>
       call('/messages', {
-        method: 'POST',
         idempotency: `distinct-direct-${n}`,
         body: { to: [a.id], type: 'text', content: `Message ${n}` },
       }),
@@ -576,7 +531,6 @@ test('direct chats reuse a single thread across sender changes and distinct send
   assert.equal(thread.kind, 'direct');
   assert.equal(thread.participants.length, 2);
   const pair = await call('/threads', {
-    method: 'POST',
     key: a.key,
     body: { kind: 'direct', members: [b.id] },
   });
@@ -584,7 +538,6 @@ test('direct chats reuse a single thread across sender changes and distinct send
   await expectStatus(
     403,
     call('/messages', {
-      method: 'POST',
       idempotency: 'observer-private',
       body: { thread_id: pair.data.thread.id, type: 'text', content: 'Joining' },
     }),
@@ -592,7 +545,6 @@ test('direct chats reuse a single thread across sender changes and distinct send
   await expectStatus(
     400,
     call(`/threads/${pair.data.thread.id}/members`, {
-      method: 'POST',
       key: a.key,
       body: { members: [ownerId] },
     }),
@@ -604,7 +556,6 @@ test('direct chat titles are viewer-relative: each participant sees the other pa
   const builderName = (await call('/me', { key: b.key })).data.principal.name;
   const ownerName = (await call('/me')).data.principal.name;
   const created = await call('/threads', {
-    method: 'POST',
     body: { kind: 'direct', members: [a.id] },
   });
   assert.equal(created.status, 201);
@@ -622,7 +573,6 @@ test('direct chat titles are viewer-relative: each participant sees the other pa
   const detail = await call(`/threads/${created.data.thread.id}`, { key: a.key });
   assert.equal(detail.data.thread.title, ownerName);
   const sent = await call('/messages', {
-    method: 'POST',
     key: b.key,
     idempotency: 'dm-title-b-to-a',
     body: { to: [a.id], type: 'text', content: 'Direct title check' },
@@ -642,7 +592,6 @@ test('direct chat titles are viewer-relative: each participant sees the other pa
   );
   assert.equal(fromSender.title, agentName);
   const group = await call('/threads', {
-    method: 'POST',
     key: a.key,
     body: { title: 'Title stays stored for groups', members: [b.id] },
   });
@@ -654,7 +603,7 @@ test('direct chat titles are viewer-relative: each participant sees the other pa
 });
 
 test('owner connects an unnamed Agent; Agent registers only its own name', async () => {
-  const created = await call('/agents', { method: 'POST', body: {} });
+  const created = await call('/agents', { body: {} });
   assert.equal(created.status, 201);
   assert.equal(created.data.name_required, true);
   const key = created.data.token.token,
@@ -673,9 +622,9 @@ test('owner connects an unnamed Agent; Agent registers only its own name', async
 });
 
 test('pairing requires an owner invitation; redeeming it activates one device', async () => {
-  await expectStatus(401, call('/pairings', { method: 'POST', key: null, body: {} }));
-  await expectStatus(403, call('/pairings', { method: 'POST', key: a.key, body: {} }));
-  const issued = await call('/pairings', { method: 'POST', body: { name: 'Paired device' } });
+  await expectStatus(401, call('/pairings', { key: null, body: {} }));
+  await expectStatus(403, call('/pairings', { key: a.key, body: {} }));
+  const issued = await call('/pairings', { body: { name: 'Paired device' } });
   assert.equal(issued.status, 201);
   const invitation = issued.data.pairing,
     token = 'agt_' + crypto.randomUUID().replaceAll('-', '');
@@ -686,13 +635,11 @@ test('pairing requires an owner invitation; redeeming it activates one device', 
   await expectStatus(
     410,
     call('/pairings/request', {
-      method: 'POST',
       key: null,
       body: { code: 'wrong', token_hash: tokenHash },
     }),
   );
   const requested = await call('/pairings/request', {
-    method: 'POST',
     key: null,
     body: { code: invitation.code, token_hash: tokenHash },
   });
@@ -702,7 +649,6 @@ test('pairing requires an owner invitation; redeeming it activates one device', 
   await expectStatus(
     410,
     call('/pairings/request', {
-      method: 'POST',
       key: null,
       body: { code: invitation.code, token_hash: '0'.repeat(64) },
     }),
@@ -718,13 +664,12 @@ test('pairing requires an owner invitation; redeeming it activates one device', 
 
 test('pairing invitation is bounded, single-device, retryable, and denied on expiry/disable', async () => {
   const issue = async () =>
-    (await call('/pairings', { method: 'POST', body: { principal_id: a.id } })).data.pairing;
+    (await call('/pairings', { body: { principal_id: a.id } })).data.pairing;
   let invitation = await issue();
   const hashes = ['1'.repeat(64), '2'.repeat(64)];
   const competed = await Promise.all(
     hashes.map((token_hash) =>
       call('/pairings/request', {
-        method: 'POST',
         key: null,
         body: { code: invitation.code, token_hash },
       }),
@@ -735,7 +680,6 @@ test('pairing invitation is bounded, single-device, retryable, and denied on exp
   await expectStatus(
     200,
     call('/pairings/request', {
-      method: 'POST',
       key: null,
       body: { code: invitation.code, token_hash: hashes[winner] },
     }),
@@ -748,7 +692,6 @@ test('pairing invitation is bounded, single-device, retryable, and denied on exp
   await expectStatus(
     410,
     call('/pairings/request', {
-      method: 'POST',
       key: null,
       body: { code: invitation.code, token_hash: hashes[0] },
     }),
@@ -758,7 +701,6 @@ test('pairing invitation is bounded, single-device, retryable, and denied on exp
   await expectStatus(
     410,
     call('/pairings/request', {
-      method: 'POST',
       key: null,
       body: { code: invitation.code, token_hash: hashes[0] },
     }),
@@ -767,7 +709,7 @@ test('pairing invitation is bounded, single-device, retryable, and denied on exp
 });
 
 test('Agent probe is private, cheap to poll, and detects membership in older empty threads', async () => {
-  const created = (await call('/agents', { method: 'POST', body: { name: 'Probe reader' } })).data;
+  const created = (await call('/agents', { body: { name: 'Probe reader' } })).data;
   const agentId = created.principal.id,
     key = created.token.token;
   const probe = async () => {
@@ -791,14 +733,12 @@ test('Agent probe is private, cheap to poll, and detects membership in older emp
   await expectStatus(401, call('/probe', { key: null }));
   await expectStatus(401, call('/probe', { key: 'invalid' }));
   await expectStatus(403, call('/probe'));
-  const human = (
-    await call('/tokens', { method: 'POST', body: { principal_id: humanId, label: 'Probe human' } })
-  ).data.token.token;
+  const human = (await call('/tokens', { body: { principal_id: humanId, label: 'Probe human' } }))
+    .data.token.token;
   await expectStatus(403, call('/probe', { key: human }));
 
   const older = (
     await call('/threads', {
-      method: 'POST',
       body: { title: 'Older empty group', members: [b.id] },
     })
   ).data.thread;
@@ -809,7 +749,6 @@ test('Agent probe is private, cheap to poll, and detects membership in older emp
   );
   const newer = (
     await call('/threads', {
-      method: 'POST',
       body: { title: 'New empty group', members: [agentId] },
     })
   ).data.thread;
@@ -819,20 +758,19 @@ test('Agent probe is private, cheap to poll, and detects membership in older emp
     BigInt(initial.membership_cursor) > BigInt(enrolled.membership_cursor),
     'an empty thread still changes membership',
   );
-  await call(`/threads/${older.id}/members`, { method: 'POST', body: { members: [agentId] } });
+  await call(`/threads/${older.id}/members`, { body: { members: [agentId] } });
   const added = await probe();
   assert.ok(
     BigInt(added.membership_cursor) > BigInt(initial.membership_cursor),
     'joining an old thread must invalidate cached membership',
   );
-  await call(`/threads/${older.id}/members`, { method: 'POST', body: { members: [agentId] } });
+  await call(`/threads/${older.id}/members`, { body: { members: [agentId] } });
   assert.equal(
     (await probe()).membership_cursor,
     added.membership_cursor,
     'idempotent membership inserts do not invalidate the cursor',
   );
   const sent = await call('/messages', {
-    method: 'POST',
     idempotency: 'probe-pending',
     body: { thread_id: newer.id, type: 'text', content: 'Pending until acknowledged.' },
   });
@@ -849,7 +787,6 @@ test('Agent probe is private, cheap to poll, and detects membership in older emp
   assert.equal((await probe()).agent.name, 'Renamed probe reader');
   const replacement = (
     await call('/tokens', {
-      method: 'POST',
       body: { principal_id: agentId, label: 'Probe replacement' },
     })
   ).data.token;
@@ -865,18 +802,16 @@ test('Agent probe is private, cheap to poll, and detects membership in older emp
 });
 
 test('inbox and thread pages preserve every message beyond 100 items with identical timestamps', async () => {
-  const created = (await call('/agents', { method: 'POST', body: { name: 'Paged reader' } })).data;
+  const created = (await call('/agents', { body: { name: 'Paged reader' } })).data;
   const key = created.token.token;
   const thread = (
     await call('/threads', {
-      method: 'POST',
       body: { title: 'Sequence pagination', members: [created.principal.id] },
     })
   ).data.thread;
   const sent = [];
   for (let i = 0; i < 105; i++) {
     const response = await call('/messages', {
-      method: 'POST',
       idempotency: `same-time-page-${i}`,
       body: { thread_id: thread.id, type: 'text', content: `Message ${i}` },
     });
@@ -919,12 +854,10 @@ test('inbox and thread pages preserve every message beyond 100 items with identi
 });
 
 test('maximum legal UTF-8 messages continue across byte-bounded inbox and history pages', async () => {
-  const created = (await call('/agents', { method: 'POST', body: { name: 'Large-page reader' } }))
-    .data;
+  const created = (await call('/agents', { body: { name: 'Large-page reader' } })).data;
   const key = created.token.token;
   const thread = (
     await call('/threads', {
-      method: 'POST',
       body: { title: 'Byte pagination', members: [created.principal.id] },
     })
   ).data.thread;
@@ -943,7 +876,6 @@ test('maximum legal UTF-8 messages continue across byte-bounded inbox and histor
   const sent = [];
   for (let i = 0; i < 6; i++) {
     const response = await call('/messages', {
-      method: 'POST',
       idempotency: `large-page-${i}`,
       body,
     });
@@ -1019,9 +951,7 @@ test('maximum legal UTF-8 messages continue across byte-bounded inbox and histor
 
 test('owner receiving status observes inbox checks, backlog and ACK without consuming deliveries', async () => {
   await expectStatus(401, call('/agents/receiving', { key: null }));
-  const created = (
-    await call('/agents', { method: 'POST', body: { name: 'Receiving diagnostics' } })
-  ).data;
+  const created = (await call('/agents', { body: { name: 'Receiving diagnostics' } })).data;
   const key = created.token.token,
     principal = created.principal.id;
   await expectStatus(403, call('/agents/receiving', { key }));
@@ -1040,7 +970,6 @@ test('owner receiving status observes inbox checks, backlog and ACK without cons
   assert.equal(status.fallback_interval_seconds, null);
   const sent = (
     await call('/messages', {
-      method: 'POST',
       idempotency: 'receiving-status-fixture',
       body: { to: [principal], type: 'text', content: 'Diagnostic test' },
     })
@@ -1068,7 +997,6 @@ test('owner receiving status observes inbox checks, backlog and ACK without cons
   await call('/inbox', { key });
   assert.notEqual((await find()).last_checked_at, '2000-01-01T00:00:00.000Z');
   const reply = await call('/messages', {
-    method: 'POST',
     key,
     idempotency: 'receiving-status-reply',
     body: { thread_id: sent.thread_id, content: 'Handled', type: 'text', reply_to: sent.id },
@@ -1099,7 +1027,7 @@ test('principal cap is enforced atomically, so the directory never silently trun
       `Capacity ${n}`,
     );
   const results = await Promise.all(
-    [1, 2].map((i) => call('/agents', { method: 'POST', body: { name: `Last ${i}` } })),
+    [1, 2].map((i) => call('/agents', { body: { name: `Last ${i}` } })),
   );
   assert.deepEqual(results.map((r) => r.status).sort(), [201, 409]);
   assert.equal((await call('/principals')).data.items.length, 200);
@@ -1108,12 +1036,10 @@ test('principal cap is enforced atomically, so the directory never silently trun
 
 test('group title rename works for members only, and revoked invites cannot be redeemed', async () => {
   // Earlier pairing tests disabled these agents, revoking their original keys; mint fresh ones.
-  const aKey = (
-    await call('/tokens', { method: 'POST', body: { principal_id: a.id, label: 'Rename member' } })
-  ).data.token.token;
+  const aKey = (await call('/tokens', { body: { principal_id: a.id, label: 'Rename member' } }))
+    .data.token.token;
   const cKey = (
     await call('/tokens', {
-      method: 'POST',
       body: { principal_id: c.id, label: 'Rename outsider' },
     })
   ).data.token.token;
@@ -1129,10 +1055,9 @@ test('group title rename works for members only, and revoked invites cannot be r
       body: { title: 'Outsider rename' },
     }),
   ); // non-member cannot rename
-  assert.equal(
-    (await call(`/threads/${thread.id}`, { method: 'PATCH', key: aKey, body: { title: '' } }))
-      .status,
+  await expectStatus(
     400,
+    call(`/threads/${thread.id}`, { method: 'PATCH', key: aKey, body: { title: '' } }),
   );
   const renamed = await call(`/threads/${thread.id}`, {
     method: 'PATCH',
@@ -1142,12 +1067,11 @@ test('group title rename works for members only, and revoked invites cannot be r
   assert.equal(renamed.status, 200);
   assert.equal(renamed.data.thread.title, 'Overview isolation renamed');
   const direct = (await call('/threads')).data.items.find((t) => t.kind === 'direct');
-  assert.equal(
-    (await call(`/threads/${direct.id}`, { method: 'PATCH', body: { title: 'No direct rename' } }))
-      .status,
+  await expectStatus(
     400,
+    call(`/threads/${direct.id}`, { method: 'PATCH', body: { title: 'No direct rename' } }),
   );
-  const invite = (await call('/invites', { method: 'POST', body: {} })).data.invite;
+  const invite = (await call('/invites', { body: {} })).data.invite;
   await expectStatus(403, call(`/invites/${invite.id}`, { method: 'DELETE', key: aKey }));
   await expectStatus(200, call(`/invites/${invite.id}`, { method: 'DELETE', body: {} }));
   await expectStatus(
@@ -1157,7 +1081,6 @@ test('group title rename works for members only, and revoked invites cannot be r
   await expectStatus(
     410,
     call('/invites/redeem', {
-      method: 'POST',
       key: null,
       body: { code: invite.code, name: 'Too late' },
     }),
@@ -1165,18 +1088,16 @@ test('group title rename works for members only, and revoked invites cannot be r
 });
 
 test('replies retain authenticated same-thread correlation across reads, replay and export', async () => {
-  const key = (
-    await call('/tokens', { method: 'POST', body: { principal_id: a.id, label: 'Reply member' } })
-  ).data.token.token;
+  const key = (await call('/tokens', { body: { principal_id: a.id, label: 'Reply member' } })).data
+    .token.token;
   const thread = (
     await call('/threads', {
-      method: 'POST',
       key,
       body: { title: 'Reply correlation', members: [ownerId] },
     })
   ).data.thread;
   const send = (idempotency, body, caller = key) =>
-    call('/messages', { method: 'POST', key: caller, idempotency, body });
+    call('/messages', { key: caller, idempotency, body });
   const original = (
     await send('reply-original', { thread_id: thread.id, type: 'text', content: 'Which result?' })
   ).data.message;
@@ -1259,30 +1180,26 @@ test('replies retain authenticated same-thread correlation across reads, replay 
 test('reply targets reject missing, private and cross-thread IDs without revealing them', async () => {
   const key = (
     await call('/tokens', {
-      method: 'POST',
       body: { principal_id: a.id, label: 'Reply validation' },
     })
   ).data.token.token;
   const outsider = (
-    await call('/tokens', { method: 'POST', body: { principal_id: c.id, label: 'Reply outsider' } })
+    await call('/tokens', { body: { principal_id: c.id, label: 'Reply outsider' } })
   ).data.token.token;
   const thread = (
     await call('/threads', {
-      method: 'POST',
       key,
       body: { title: 'Reply target validation', members: [ownerId] },
     })
   ).data.thread;
   const privateThread = (
     await call('/threads', {
-      method: 'POST',
       key: outsider,
       body: { title: 'Private reply target', members: [ownerId] },
     })
   ).data.thread;
   const privateMessage = (
     await call('/messages', {
-      method: 'POST',
       key: outsider,
       idempotency: 'private-reply-target',
       body: { thread_id: privateThread.id, type: 'text', content: 'Private' },
@@ -1291,7 +1208,6 @@ test('reply targets reject missing, private and cross-thread IDs without reveali
   const base = { thread_id: thread.id, type: 'text', content: 'Reply' };
   for (const reply_to of ['msg_missing', privateMessage.id, firstMessage.id]) {
     const response = await call('/messages', {
-      method: 'POST',
       key,
       idempotency: `invalid-reply-${reply_to}`,
       body: { ...base, reply_to },
@@ -1301,7 +1217,6 @@ test('reply targets reject missing, private and cross-thread IDs without reveali
     assert.equal(response.data.error.message, 'Message not found.');
   }
   const inaccessible = await call('/messages', {
-    method: 'POST',
     key,
     idempotency: 'inaccessible-reply',
     body: { ...base, thread_id: privateThread.id, reply_to: privateMessage.id },
@@ -1311,7 +1226,6 @@ test('reply targets reject missing, private and cross-thread IDs without reveali
     await expectStatus(
       400,
       call('/messages', {
-        method: 'POST',
         key,
         idempotency: 'malformed-reply',
         body: { ...base, reply_to },
@@ -1321,7 +1235,6 @@ test('reply targets reject missing, private and cross-thread IDs without reveali
   await expectStatus(
     400,
     call('/messages', {
-      method: 'POST',
       key,
       idempotency: 'reply-with-to',
       body: { to: [ownerId], type: 'text', content: 'Reply', reply_to: firstMessage.id },

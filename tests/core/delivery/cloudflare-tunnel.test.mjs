@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, createHmac } from 'node:crypto';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { cloudflaredBinary, startQuickTunnel } from '../../../scripts/cloudflare-tunnel.mjs';
 import { startDirect, deliverDirect } from '../../../scripts/direct-delivery.mjs';
 
@@ -17,8 +17,7 @@ async function until(check, timeout = 5000) {
   }
 }
 async function fixture(t) {
-  const root = await mkdtemp(join(tmpdir(), 'apc-tunnel-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDirectory(t, 'apc-tunnel-');
   return root;
 }
 async function executable(root) {

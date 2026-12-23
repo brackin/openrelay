@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
 
 const setClosed = (f, root, closed, who = f.owner) =>
@@ -70,10 +71,7 @@ test('only the owner closes a thread; it then refuses replies and lets its agent
   const reopened = await setClosed(f, root, false);
   assert.deepEqual(reopened.data, { topic_root_id: root.id, closed: false, closed_at: null });
   assert.equal('closed_at' in (await f.call('/topics/' + root.id, { key: f.c.key })).data, false);
-  assert.equal(
-    (await f.send({ reply_to: root.id, content: 'Back again' }, { key: f.c.key })).status,
-    201,
-  );
+  await expectStatus(201, f.send({ reply_to: root.id, content: 'Back again' }, { key: f.c.key }));
   assert.equal(
     pending(f, f.b),
     2,
@@ -87,20 +85,18 @@ test('closing takes a thread root and a boolean', async (t) => {
   const reply = (await f.send({ reply_to: root.id, content: 'Reply' }, { key: f.b.key })).data
     .message;
   assert.equal((await setClosed(f, reply, true)).status, 404, 'a reply is not a thread');
-  assert.equal((await setClosed(f, { id: 'msg_missing' }, true)).status, 404);
+  await expectStatus(404, setClosed(f, { id: 'msg_missing' }, true));
   for (const body of [{}, { closed: 'yes' }, { closed: 1 }])
-    assert.equal(
-      (
-        await f.call('/topics/' + root.id + '/closed', {
-          key: f.owner.key,
-          method: 'PUT',
-          body,
-        })
-      ).status,
+    await expectStatus(
       400,
+      f.call('/topics/' + root.id + '/closed', {
+        key: f.owner.key,
+        method: 'PUT',
+        body,
+      }),
     );
-  assert.equal(
-    (await f.call('/topics/' + root.id + '/closed', { key: f.owner.key, method: 'DELETE' })).status,
+  await expectStatus(
     404,
+    f.call('/topics/' + root.id + '/closed', { key: f.owner.key, method: 'DELETE' }),
   );
 });

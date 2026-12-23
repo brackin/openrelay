@@ -14,12 +14,9 @@ export function setupApi(ownerKey = () => null) {
     SETUP_SECRET: setup,
     ASSETS: { fetch: async () => new Response('static assets') },
   };
-  function call(
-    path,
-    { method = 'GET', key = ownerKey(), body, idempotency, cookie, extra = {} } = {},
-  ) {
+  function call(path, { key = ownerKey(), body, method, idempotency, cookie, extra = {} } = {}) {
     return jsonRequest(worker, env, origin + '/api/v1' + path, {
-      method,
+      method: method ?? (body === undefined ? 'GET' : 'POST'),
       key,
       body,
       headers: {

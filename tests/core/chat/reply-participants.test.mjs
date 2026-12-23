@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
 
 async function reply(f, root, who, replyTo = root.id) {
@@ -50,20 +51,14 @@ test('private participant metadata respects conversation access and status polli
   await reply(f, root, f.a, nested.id);
   const shared = (await f.send({ thread_id: 'thr_team' })).data.message;
   const path = '/threads/' + root.thread_id + '/topics/status?message_ids=' + root.id;
-  assert.equal((await f.call(path, { key: null })).status, 401);
+  await expectStatus(401, f.call(path, { key: null }));
   for (const suffix of ['/topics', '/topics/status?message_ids=' + root.id])
-    assert.equal(
-      (await f.call('/threads/' + root.thread_id + suffix, { key: f.c.key })).status,
-      404,
-    );
-  assert.equal(
-    (
-      await f.call(
-        '/threads/thr_team/topics/status?message_ids=' + [shared.id, root.id].join(','),
-        { key: f.c.key },
-      )
-    ).status,
+    await expectStatus(404, f.call('/threads/' + root.thread_id + suffix, { key: f.c.key }));
+  await expectStatus(
     404,
+    f.call('/threads/thr_team/topics/status?message_ids=' + [shared.id, root.id].join(','), {
+      key: f.c.key,
+    }),
   );
   const before = f.db.prepare('SELECT * FROM message_reads').all();
   const deliveries = f.db

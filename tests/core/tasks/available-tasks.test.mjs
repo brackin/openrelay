@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
 import { migrate } from '../../../server/sqlite.mjs';
 
@@ -38,7 +39,7 @@ test('available work is an explicit sharing choice with one durable alert per ot
   f.db.prepare('UPDATE principals SET active=0 WHERE id=?').run(inactive.id);
   const privateTask = okay(await create(f));
   assert.equal(privateTask.available_to_agents, false);
-  assert.equal((await f.call('/tasks/' + privateTask.id, { key: f.b.key })).status, 404);
+  await expectStatus(404, f.call('/tasks/' + privateTask.id, { key: f.b.key }));
   const input = { available_to_agents: true, idempotency_key: 'available-once' };
   const responses = await Promise.all([create(f, input), create(f, input)]);
   assert.deepEqual(
@@ -54,12 +55,12 @@ test('available work is an explicit sharing choice with one durable alert per ot
   assert.equal(task.accepted_by, null);
   assert.equal(task.thread_id, null, 'private notifications do not invent a source scope');
   assert.equal(task.permissions.accept, true);
-  assert.equal((await f.call('/tasks/' + task.id, { key: human.key })).status, 404);
+  await expectStatus(404, f.call('/tasks/' + task.id, { key: human.key }));
   assert.equal(
     (await f.call('/tasks/' + task.id, { key: f.owner.key })).data.task.permissions.accept,
     false,
   );
-  assert.equal((await change(f, task, 'accept', {}, f.owner)).status, 403);
+  await expectStatus(403, change(f, task, 'accept', {}, f.owner));
   const alerts = await messages(f, task),
     delivered = await deliveries(f, task);
   assert.equal(alerts.length, 2);
@@ -125,15 +126,15 @@ test('conversation availability includes only current active agent members and n
     (await f.call('/tasks/' + task.id, { key: human.key })).data.task.permissions.accept,
     false,
   );
-  assert.equal((await change(f, task, 'accept', {}, human)).status, 403);
-  assert.equal((await f.call('/tasks/' + task.id, { key: f.c.key })).status, 404);
+  await expectStatus(403, change(f, task, 'accept', {}, human));
+  await expectStatus(404, f.call('/tasks/' + task.id, { key: f.c.key }));
   assert.deepEqual(await listed(f, '?available=1', f.c), []);
   assert.equal((await f.call('/me', { key: f.c.key })).data.task_updates.items.length, 0);
   f.db
     .prepare('DELETE FROM thread_members WHERE thread_id=? AND principal_id=?')
     .run(source.thread_id, f.b.id);
   for (const suffix of ['', '/history/1'])
-    assert.equal((await f.call('/tasks/' + task.id + suffix, { key: f.b.key })).status, 404);
+    await expectStatus(404, f.call('/tasks/' + task.id + suffix, { key: f.b.key }));
   assert.deepEqual(await listed(f), []);
   assert.equal((await f.call('/me', { key: f.b.key })).data.task_updates.items.length, 0);
   f.db
@@ -145,22 +146,22 @@ test('conversation availability includes only current active agent members and n
     'requester access does not restore lost conversation membership',
   );
   assert.equal((await f.call('/me')).data.task_updates.items.length, 0);
-  assert.equal((await change(f, task, 'accept')).status, 400);
+  await expectStatus(400, change(f, task, 'accept'));
 });
 
 test('availability rejects conflicting modes, stays quiet on edits and exposes one atomic claim winner', async (t) => {
   const f = await conversationFixture(t);
   for (const value of [null, 0, 1, 'true', 'false', {}])
-    assert.equal((await create(f, { available_to_agents: value })).status, 400);
-  assert.equal((await create(f, { available_to_agents: true, requested_to: f.b.id })).status, 400);
-  assert.equal((await f.call('/tasks?available=maybe')).status, 400);
+    await expectStatus(400, create(f, { available_to_agents: value }));
+  await expectStatus(400, create(f, { available_to_agents: true, requested_to: f.b.id }));
+  await expectStatus(400, f.call('/tasks?available=maybe'));
   assert.deepEqual(
     (await f.call('/tasks?available=true')).data,
     (await f.call('/tasks?available=1')).data,
   );
-  assert.equal((await f.call('/tasks?available=1&available=0')).status, 400);
+  await expectStatus(400, f.call('/tasks?available=1&available=0'));
   let task = okay(await create(f, { requested_to: f.b.id }));
-  assert.equal((await change(f, task, '', { available_to_agents: true })).status, 400);
+  await expectStatus(400, change(f, task, '', { available_to_agents: true }));
   task = okay(await change(f, task, '', { available_to_agents: true, requested_to: null }));
   const count = (await messages(f, task)).length;
   const noOp = await change(f, task, '', { available_to_agents: true });
@@ -173,7 +174,7 @@ test('availability rejects conflicting modes, stays quiet on edits and exposes o
     count,
     'routine edits do not announce availability again',
   );
-  assert.equal((await change(f, task, '', { requested_to: f.c.id })).status, 400);
+  await expectStatus(400, change(f, task, '', { requested_to: f.c.id }));
   const claims = await Promise.all([
     change(f, task, 'accept', {}, f.b),
     change(f, task, 'accept', {}, f.c),
@@ -193,8 +194,8 @@ test('availability rejects conflicting modes, stays quiet on edits and exposes o
   assert.deepEqual(await listed(f), []);
   assert.equal((await f.call('/me', { key: other.key })).data.task_updates.items.length, 0);
   assert.equal((await f.call('/me', { key: winner.key })).data.task_updates.items[0].id, task.id);
-  assert.equal((await change(f, task, '', { available_to_agents: false })).status, 409);
-  assert.equal((await change(f, task, 'complete', { result: 'Not my work' }, other)).status, 403);
+  await expectStatus(409, change(f, task, '', { available_to_agents: false }));
+  await expectStatus(403, change(f, task, 'complete', { result: 'Not my work' }, other));
   assert.equal((await messages(f, task)).length, count);
   assert.equal(
     f.db
@@ -283,12 +284,12 @@ test('removing availability restores private scope while retaining prior collabo
     'prior owner retains standalone access',
   );
   for (const suffix of ['', '/history/1'])
-    assert.equal((await f.call('/tasks/' + task.id + suffix, { key: f.c.key })).status, 404);
+    await expectStatus(404, f.call('/tasks/' + task.id + suffix, { key: f.c.key }));
   assert.deepEqual(await listed(f), []);
   task = okay(await change(f, task, '', { requested_to: f.c.id }));
   assert.equal(task.requested_to, f.c.id);
   assert.equal(task.available_to_agents, false);
-  assert.equal((await f.call('/tasks/' + task.id, { key: f.c.key })).status, 200);
+  await expectStatus(200, f.call('/tasks/' + task.id, { key: f.c.key }));
 });
 
 test('availability fanout rolls back with the task when a later write fails', async (t) => {
@@ -374,7 +375,7 @@ test('availability migration keeps legacy unassigned tasks private and normalize
     },
     { ...task, available_to_agents: 0 },
   );
-  assert.equal((await f.call('/tasks/' + task.id, { key: f.b.key })).status, 404);
+  await expectStatus(404, f.call('/tasks/' + task.id, { key: f.b.key }));
   assert.deepEqual(await listed(f), []);
   assert.equal(
     (await f.call('/tasks/' + task.id + '/history/1')).data.task.available_to_agents,

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
 
 async function group(f, title, actor = f.a, member = f.b) {
@@ -21,10 +22,7 @@ test('activity discovery brings an older DM with a new message into the bounded 
   const first = (await f.send({ to: [f.b.id], content: 'Old conversation' })).data.message;
   for (let n = 0; n < 32; n++) {
     const created = await group(f, 'Newer ' + n);
-    assert.equal(
-      (await f.send({ thread_id: created.id, content: 'Newer conversation ' + n })).status,
-      201,
-    );
+    await expectStatus(201, f.send({ thread_id: created.id, content: 'Newer conversation ' + n }));
   }
   assert.equal(
     (await list(f, '&limit=30')).items.some((item) => item.id === first.thread_id),
@@ -165,12 +163,11 @@ test('every activity page matches the visible summaries, including empty ties an
   for (let i = 0; i < 11; i++) {
     const thread =
       i % 3 ? await group(f, 'Group ' + i) : await group(f, 'Hidden ' + i, f.owner, f.c);
-    if (i % 2)
-      assert.equal((await f.send({ thread_id: thread.id }, i % 3 ? f.a : f.c)).status, 201);
+    if (i % 2) await expectStatus(201, f.send({ thread_id: thread.id }, i % 3 ? f.a : f.c));
   }
-  assert.equal((await f.send({ to: [f.b.id] })).status, 201);
-  assert.equal((await f.send({ thread_id: 'thr_team' })).status, 201);
-  assert.equal((await f.send({ thread_id: 'thr_team' }, f.b)).status, 201);
+  await expectStatus(201, f.send({ to: [f.b.id] }));
+  await expectStatus(201, f.send({ thread_id: 'thr_team' }));
+  await expectStatus(201, f.send({ thread_id: 'thr_team' }, f.b));
   for (const who of [f.a, f.owner]) {
     const created = await f.call('/threads?sort=created&limit=100', who);
     assert.equal(created.status, 200);

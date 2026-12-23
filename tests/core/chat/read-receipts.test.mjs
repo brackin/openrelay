@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture, seedLegacyDirect } from '../../helpers/conversation-api.mjs';
 import { migrate } from '../../../server/sqlite.mjs';
 
@@ -113,8 +114,8 @@ test('human observations, metadata, probes, status, markers and ACKs do not crea
       assert.equal((await f.call(path, { key })).status, 200, path);
     }
   }
-  assert.equal((await f.call('/agents/' + f.b.id + '/mailbox', { key: f.owner.key })).status, 200);
-  assert.equal((await f.call('/export', { key: f.owner.key })).status, 200);
+  await expectStatus(200, f.call('/agents/' + f.b.id + '/mailbox', { key: f.owner.key }));
+  await expectStatus(200, f.call('/export', { key: f.owner.key }));
   for (const path of [
     '/probe',
     '/threads',
@@ -129,14 +130,12 @@ test('human observations, metadata, probes, status, markers and ACKs do not crea
     assert.equal(result.status, 200);
     assert.deepEqual(Object.keys(result.data), ['thread']);
   }
-  assert.equal(
-    (
-      await f.call('/topics/' + topic.id + '/read', {
-        key: f.b.key,
-        body: { through_seq: topic.seq },
-      })
-    ).status,
+  await expectStatus(
     200,
+    f.call('/topics/' + topic.id + '/read', {
+      key: f.b.key,
+      body: { through_seq: topic.seq },
+    }),
   );
   const ack = await f.call('/messages/' + topic.id + '/ack', { key: f.b.key, body: {} });
   assert.equal(ack.status, 200);
@@ -187,7 +186,7 @@ test('private, unknown and invalid requests cannot expose receipts or mark messa
   ]) {
     assert.equal((await f.call(path, { key: f.a.key })).status, 404, path);
   }
-  assert.equal((await f.call('/messages/' + other.id + '/receipts', { key: null })).status, 401);
+  await expectStatus(401, f.call('/messages/' + other.id + '/receipts', { key: null }));
   for (const suffix of [
     '',
     '?message_ids=',

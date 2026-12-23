@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
 
 const rows = async (f, table) => f.db.prepare('SELECT * FROM ' + table).all();
@@ -127,8 +128,8 @@ test('catch-up validates bounds and preserves private topic access', async (t) =
   const f = await conversationFixture(t);
   const root = (await f.send({ to: [f.b.id], content: 'Private' })).data.message;
   const path = '/topics/' + root.id + '/catch-up';
-  assert.equal((await f.call(path, { key: f.c.key })).status, 404);
-  assert.equal((await f.call(path, { key: f.owner.key })).status, 200);
+  await expectStatus(404, f.call(path, { key: f.c.key }));
+  await expectStatus(200, f.call(path, { key: f.owner.key }));
   const before = await rows(f, 'message_reads');
   for (const query of [
     'after=-1',
@@ -147,5 +148,5 @@ test('catch-up validates bounds and preserves private topic access', async (t) =
   f.db
     .prepare('DELETE FROM thread_members WHERE thread_id=? AND principal_id=?')
     .run(root.thread_id, f.b.id);
-  assert.equal((await f.call(path, { key: f.b.key })).status, 404);
+  await expectStatus(404, f.call(path, { key: f.b.key }));
 });

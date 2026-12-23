@@ -43,10 +43,9 @@ test('Team enrollment excludes unused invitations and adds newly active agents w
   team = await f.call('/team', { key: f.unused.key });
   assert.ok(team.data.thread.members.some((member) => member.id === f.unused.id));
   await expectStatus(404, f.call('/threads/' + privateGroup.data.thread.id, { key: f.unused.key }));
-  assert.equal(
-    (await f.call('/threads/' + privateGroup.data.thread.id + '/topics', { key: f.unused.key }))
-      .status,
+  await expectStatus(
     404,
+    f.call('/threads/' + privateGroup.data.thread.id + '/topics', { key: f.unused.key }),
   );
   await expectStatus(
     400,
@@ -399,10 +398,9 @@ test('topic reads are explicit, monotonic and independent of delivery ACK; pages
       body: { through_seq: second.seq },
     }),
   );
-  assert.equal(
-    (await f.call('/topics/' + first.id + '/read', { key: f.b.key, body: { through_seq: 999999 } }))
-      .status,
+  await expectStatus(
     400,
+    f.call('/topics/' + first.id + '/read', { key: f.b.key, body: { through_seq: 999999 } }),
   );
   const read = await f.call('/topics/' + first.id + '/read', {
     key: f.b.key,

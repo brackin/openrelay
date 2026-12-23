@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, readFile, writeFile, stat, readdir, symlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, readFile, writeFile, stat, readdir, symlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { installCli, cliEnv, runExecutable as run } from '../../helpers/cli.mjs';
 import { worker } from '../../helpers/worker.mjs';
 import { createApplication } from '../../../server/app.mjs';
@@ -27,8 +27,7 @@ test(
   'packaged CLI restores the same identity after deleting the entire original runtime HOME',
   { timeout: 60000 },
   async (t) => {
-    const directory = await mkdtemp(join(tmpdir(), 'openrelay-identity-'));
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const directory = await tempDirectory(t, 'openrelay-identity-');
     const profile = join(directory, 'private-disk', 'identity.json'),
       homeA = join(directory, 'runtime-a'),
       homeB = join(directory, 'runtime-b');
@@ -179,8 +178,7 @@ test(
 );
 
 test('private profile saves are atomic, reject collisions, and preserve unreadable configurations', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'openrelay-private-profile-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await tempDirectory(t, 'openrelay-private-profile-');
   const path = join(directory, 'private', 'identity.json');
   const first = {
       url: 'https://first.example',

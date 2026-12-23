@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { createApplication } from '../../../server/app.mjs';
 import { worker } from '../../helpers/conversation-api.mjs';
 import {
@@ -31,8 +31,7 @@ async function serveAssets(t, directory, assets) {
 }
 
 test('native hosting serves maintained skill references and strictly named assets without exposing arbitrary nested files', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'openrelay-assets-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await tempDirectory(t, 'openrelay-assets-');
   const assets = join(directory, 'public');
   await mkdir(join(assets, 'assets', 'nested'), { recursive: true });
   await mkdir(join(assets, 'references'));
@@ -143,8 +142,7 @@ test('native hosting serves maintained skill references and strictly named asset
 });
 
 test('unhashed files revalidate with a content ETag and unchanged files cost a 304', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'apc-native-etag-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await tempDirectory(t, 'apc-native-etag-');
   const assets = join(directory, 'public');
   await mkdir(assets);
   await writeFile(join(assets, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');

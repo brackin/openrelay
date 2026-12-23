@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
+import { expectStatus } from '../../helpers/http.mjs';
 import { createHmac } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
   createReceiver,
@@ -38,8 +39,7 @@ const event = (id) => ({
   cursor: null,
 });
 async function fixture(t, options = {}) {
-  const dir = await mkdtemp(join(tmpdir(), 'openrelay-hermes-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDirectory(t, 'openrelay-hermes-');
   const profile = join(dir, 'profile.json');
   await writeFile(
     profile,
@@ -135,8 +135,8 @@ test('callback verifies challenge without running a model; rejects unauthenticat
   const response = await f.post(challenge);
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { challenge: challenge.challenge });
-  assert.equal((await f.post(event('bad'), { 'webhook-signature': 'v1,invalid' })).status, 403);
-  assert.equal((await fetch(f.url, { method: 'POST', body: 'x'.repeat(65537) })).status, 413);
+  await expectStatus(403, f.post(event('bad'), { 'webhook-signature': 'v1,invalid' }));
+  await expectStatus(413, fetch(f.url, { method: 'POST', body: 'x'.repeat(65537) }));
   assert.equal(calls, 0);
   assert.equal(f.receiver.queue.pending(), null);
 });
@@ -155,22 +155,22 @@ test('accepted events are durable before execution, coalesce while running, and 
       },
     })
   ).start();
-  assert.equal((await f.post(event('one'))).status, 202);
+  await expectStatus(202, f.post(event('one')));
   const stored = new WakeQueue(f.config.state_path);
   assert.notEqual(stored.pending(), null);
   stored.close();
   // Explicit drain joins the single flight rather than creating another model.
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(calls, 1);
-  assert.equal((await f.post(event('two'))).status, 202);
-  assert.equal((await f.post(event('two'))).status, 202);
+  await expectStatus(202, f.post(event('two')));
+  await expectStatus(202, f.post(event('two')));
   assert.equal(calls, 1);
   release();
   for (let i = 0; i < 30 && f.receiver.queue.pending() !== null; i++)
     await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(calls, 2);
   assert.equal(f.receiver.queue.pending(), null);
-  assert.equal((await f.post(event('one'))).status, 202);
+  await expectStatus(202, f.post(event('one')));
   await new Promise((resolve) => setTimeout(resolve, 15));
   assert.equal(calls, 2);
 });

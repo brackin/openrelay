@@ -1,14 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 
 async function setup(t) {
-  const cwd = await mkdtemp(join(tmpdir(), 'openrelay-setup-'));
-  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const cwd = await tempDirectory(t, 'openrelay-setup-');
   return {
     cwd,
     file: join(cwd, '.dev.vars'),

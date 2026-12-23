@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
 
 test('ambiguous destinations cannot silently post to the channel or wake everyone', async (t) => {
@@ -26,7 +27,7 @@ test('ambiguous destinations cannot silently post to the channel or wake everyon
     assert.equal(result.status, 400, JSON.stringify(extra));
     assert.match(result.data.error.message, /reply_to|mentions/);
   }
-  assert.equal((await send({ reply_to: 'msg_missing' })).status, 404);
+  await expectStatus(404, send({ reply_to: 'msg_missing' }));
   assert.deepEqual(snapshot(), before);
   const parent = (await send({ reply_to: root.id, text_mentions: [], mentions: [f.b.id] })).data
     .message;
@@ -140,7 +141,7 @@ test('replies respect frozen names, open broadcasts, changed previews and exact 
     { reply_to: named.id, notify: 'reply', mentions: [] },
     { reply_to: named.id, notify: 'topic', mentions: [f.b.id] },
   ]) {
-    assert.equal((await f.send({ thread_id: 'thr_random', ...invalid })).status, 400);
+    await expectStatus(400, f.send({ thread_id: 'thr_random', ...invalid }));
   }
   f.db.prepare('UPDATE principals SET active=0 WHERE id=?').run(f.b.id);
   const count = () => f.db.prepare('SELECT count(*) n FROM messages').get().n;
@@ -149,10 +150,7 @@ test('replies respect frozen names, open broadcasts, changed previews and exact 
   const replay = await f.send(reply, { idempotencyKey: 'stable' });
   assert.equal(replay.status, 200);
   assert.equal(replay.data.message.id, saved.data.message.id);
-  assert.equal(
-    (await f.send({ ...reply, notify: 'all' }, { idempotencyKey: 'stable' })).status,
-    409,
-  );
+  await expectStatus(409, f.send({ ...reply, notify: 'all' }, { idempotencyKey: 'stable' }));
   assert.equal(count(), before);
 });
 

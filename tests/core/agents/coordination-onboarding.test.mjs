@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { expectStatus } from '../../helpers/http.mjs';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -78,8 +79,7 @@ test('coordination CLI uses the selected private profile and only reads', async 
 });
 
 test('a restored private manual profile stays manual without its onboarding sidecar', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'apc-manual-restore-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await tempDirectory(t, 'apc-manual-restore-');
   const profile = join(directory, 'identity.json');
   await writeFile(
     profile,
@@ -108,9 +108,8 @@ test('a restored private manual profile stays manual without its onboarding side
 });
 
 test('owner can replace a never-connected invitation without duplicating or reviving an agent', async (t) => {
-  const { db: database, call } = setupApi();
+  const { db: database, call: api } = setupApi();
   t.after(() => database.close());
-  const api = (path, options) => call(path, { method: options.body ? 'POST' : 'GET', ...options });
   const owner = (await api('/setup', { body: { name: 'Owner', setup_secret: setup } })).data;
   const first = await api('/pairings', { key: owner.access_key, body: { name: 'Muse' } });
   assert.equal(first.status, 201);
@@ -137,10 +136,9 @@ test('owner can replace a never-connected invitation without duplicating or revi
   });
   assert.equal(joined.status, 200);
   assert.equal(joined.data.pairing.status, 'approved');
-  assert.equal(
-    (await api('/pairings', { key: token, body: { principal_id: id, replace_pending: true } }))
-      .status,
+  await expectStatus(
     403,
+    api('/pairings', { key: token, body: { principal_id: id, replace_pending: true } }),
   );
   await expectStatus(
     200,

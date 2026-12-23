@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,7 +48,7 @@ test('unsupported task methods check compact, path and task access in order', as
   for (const suffix of ['/unknown', '/update', '/accept/1', '/history/0', '/history/01'])
     assert.equal(await wrongMethod(suffix), 404, suffix);
   assert.equal(await wrongMethod('/unknown?compact=bad'), 400);
-  assert.equal((await f.call('/tasks', { method: 'DELETE' })).status, 404);
+  await expectStatus(404, f.call('/tasks', { method: 'DELETE' }));
 });
 
 test('task creation is private by default, explicit assignments remain unaccepted and use one durable directed inbox delivery', async (t) => {
@@ -59,8 +60,8 @@ test('task creation is private by default, explicit assignments remain unaccepte
   assert.equal(task.requester_id, f.a.id);
   assert.equal(task.accepted_by, null);
   assert.equal(task.thread_id, null);
-  assert.equal((await f.call('/tasks/' + task.id, { key: f.b.key })).status, 404);
-  assert.equal((await f.call('/tasks/' + task.id, { key: f.owner.key })).status, 200);
+  await expectStatus(404, f.call('/tasks/' + task.id, { key: f.b.key }));
+  await expectStatus(200, f.call('/tasks/' + task.id, { key: f.owner.key }));
   assert.deepEqual((await f.call('/tasks', { key: f.b.key })).data.items, []);
   assert.equal(
     (await rows(f, 'messages')).length,
@@ -117,10 +118,10 @@ test('deadline requires a valid explicit instant, normalizes offsets, preserves 
     'not a date',
   ])
     assert.equal((await create(f, { due_at })).status, 400, due_at);
-  assert.equal((await create(f, { due_timezone: 'America/Los_Angeles' })).status, 400);
-  assert.equal(
-    (await create(f, { due_at: '2026-12-01T09:00:00Z', due_timezone: 'Wrong/Zone' })).status,
+  await expectStatus(400, create(f, { due_timezone: 'America/Los_Angeles' }));
+  await expectStatus(
     400,
+    create(f, { due_at: '2026-12-01T09:00:00Z', due_timezone: 'Wrong/Zone' }),
   );
   let task = okay(
     await create(f, { due_at: '2026-12-01T09:30:00-08:00', due_timezone: 'America/Los_Angeles' }),
@@ -157,13 +158,13 @@ test('explicit acceptance has one revision winner; progress is owner-controlled,
   task = okay(claims.find((result) => result.status === 200));
   const ownerKey = task.accepted_by === f.b.id ? f.b.key : f.c.key;
   const otherKey = task.accepted_by === f.b.id ? f.c.key : f.b.key;
-  assert.equal((await change(f, task, 'complete', { result: 'Not mine' }, otherKey)).status, 403);
+  await expectStatus(403, change(f, task, 'complete', { result: 'Not mine' }, otherKey));
   assert.equal(
     (await change(f, task, 'complete', { result: 'Not my accepted task' }, f.a.key)).status,
     403,
     'agent requester cannot impersonate accepted owner',
   );
-  assert.equal((await change(f, task, 'complete', { result: '  ' }, ownerKey)).status, 400);
+  await expectStatus(400, change(f, task, 'complete', { result: '  ' }, ownerKey));
   const blocked = await change(
     f,
     task,
@@ -252,24 +253,18 @@ test('task scope cannot grant source conversation access', async (t) => {
     404,
     'chat observer is not task member',
   );
-  assert.equal((await f.call('/tasks/' + task.id, { key: f.c.key })).status, 404);
+  await expectStatus(404, f.call('/tasks/' + task.id, { key: f.c.key }));
   assert.equal(
     (await f.call('/tasks/' + task.id, { key: f.b.key })).data.task.conversation.id,
     source.thread_id,
   );
-  assert.equal(
-    (await create(f, { thread_id: source.thread_id, requested_to: f.c.id })).status,
-    400,
-  );
-  assert.equal(
-    (await create(f, { thread_id: 'thr_random', source_message_id: source.id })).status,
-    400,
-  );
+  await expectStatus(400, create(f, { thread_id: source.thread_id, requested_to: f.c.id }));
+  await expectStatus(400, create(f, { thread_id: 'thr_random', source_message_id: source.id }));
   f.db
     .prepare('DELETE FROM thread_members WHERE thread_id=? AND principal_id=?')
     .run(source.thread_id, f.b.id);
   for (const suffix of ['', '/history', '/history/1'])
-    assert.equal((await f.call('/tasks/' + task.id + suffix, { key: f.b.key })).status, 404);
+    await expectStatus(404, f.call('/tasks/' + task.id + suffix, { key: f.b.key }));
 });
 
 test('standalone responsibility can be released without losing response access; inactive owners remain recoverable by human manager', async (t) => {
@@ -280,7 +275,7 @@ test('standalone responsibility can be released without losing response access; 
   assert.equal(task.status, 'open');
   assert.equal(task.requested_to, null);
   assert.equal(task.accepted_by, null);
-  assert.equal((await f.call('/tasks/' + task.id, { key: f.b.key })).status, 200);
+  await expectStatus(200, f.call('/tasks/' + task.id, { key: f.b.key }));
   task = okay(await change(f, task, '', { requested_to: f.c.id }));
   task = okay(await change(f, task, 'accept', {}, f.c.key));
   f.db.prepare('UPDATE principals SET active=0 WHERE id=?').run(f.c.id);
@@ -348,13 +343,11 @@ test('membership/recipient changes while the body is read and failure rollback l
   f.db
     .prepare('INSERT INTO thread_members(thread_id,principal_id) VALUES(?,?)')
     .run(dm.thread_id, f.b.id);
-  assert.equal(
-    (
-      await createDuringBody(async () =>
-        f.db.prepare('UPDATE principals SET active=0 WHERE id=?').run(f.b.id),
-      )
-    ).status,
+  await expectStatus(
     400,
+    createDuringBody(async () =>
+      f.db.prepare('UPDATE principals SET active=0 WHERE id=?').run(f.b.id),
+    ),
   );
   assert.deepEqual((await storage(f)).slice(0, 6), before.slice(0, 6));
   assert.equal(
@@ -366,7 +359,7 @@ test('membership/recipient changes while the body is read and failure rollback l
   const task = okay(await create(f, input));
   const stored = await storage(f);
   failStatement(f, 'UPDATE workspace_tasks SET');
-  assert.equal((await change(f, task, 'accept', {}, f.b.key)).status, 503);
+  await expectStatus(503, change(f, task, 'accept', {}, f.b.key));
   assert.deepEqual(await storage(f), stored);
   const removed = await f.callDuringBody(
     '/tasks/' + task.id + '/accept',
@@ -433,7 +426,7 @@ test('additive migration preserves existing identities and message deliveries', 
     Object.assign(Object.create(null), row),
   );
   assert.deepEqual(after, before);
-  assert.equal((await create(f)).status, 201);
+  await expectStatus(201, create(f));
 });
 
 test('task listings and hints stay compact while details and historical results remain complete', async (t) => {
@@ -582,7 +575,7 @@ test('two-destination task publication rolls back together and receipt replay hi
   };
   const before = await storage(f);
   failStatement(f, 'INSERT INTO messages(', 2);
-  assert.equal((await create(f, input)).status, 503);
+  await expectStatus(503, create(f, input));
   assert.deepEqual(await storage(f), before);
   const created = await create(f, input);
   assert.equal(created.status, 201, JSON.stringify(created.data));

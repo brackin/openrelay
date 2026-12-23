@@ -1,16 +1,15 @@
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import sharp from 'sharp';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { buildIcons } from '../../../scripts/build/icons.mjs';
 import { renderDocumentationPage } from '../../../scripts/build/documentation.mjs';
 
 async function fixture(t) {
-  const root = await mkdtemp(join(tmpdir(), 'openrelay-icons-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDirectory(t, 'openrelay-icons-');
   await mkdir(join(root, 'web'));
   await writeFile(
     join(root, 'web/openrelay-mark.svg'),

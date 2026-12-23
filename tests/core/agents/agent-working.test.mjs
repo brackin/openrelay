@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
 import { importSource } from '../../../scripts/build/source-bundle.mjs';
 import {
   seedLegacyDirect,
@@ -130,7 +131,7 @@ test('only a post in the same conversation ends working; a later pickup starts i
     'a post elsewhere is not a reply',
   );
   // Acknowledging is handling bookkeeping, not a reply, and never restarts the line.
-  assert.equal((await f.call(`/messages/${first.id}/ack`, { key: f.b.key, body: {} })).status, 200);
+  await expectStatus(200, f.call(`/messages/${first.id}/ack`, { key: f.b.key, body: {} }));
   assert.deepEqual(await f.who(), { [first.thread_id]: [f.b.id] });
   await f.post({ thread_id: first.thread_id, content: 'Answer', reply_to: first.id }, f.b);
   assert.deepEqual(await f.who(), {}, 'the reply ends it');
@@ -200,15 +201,15 @@ test('a status is a heartbeat: it keeps long work showing, and a post after it s
   assert.deepEqual(await shown(), []);
   // A heartbeat reaches back at most HEARTBEAT_MS.
   backdate(asked, HEARTBEAT_MS + 60_000);
-  assert.equal((await say({ text: 'Still reading' })).status, 200);
+  await expectStatus(200, say({ text: 'Still reading' }));
   assert.deepEqual(await shown(), [], 'too old to keep alive');
   // An interim post ends the entry; a status naming the conversation after it brings it back,
   // and a post after that ends it for good.
   backdate(asked, 60_000);
   await f.post({ thread_id: 'thr_team', content: 'On it.' }, f.b);
-  assert.equal((await say({ text: 'Still reading' })).status, 200);
+  await expectStatus(200, say({ text: 'Still reading' }));
   assert.deepEqual(await shown(), [], 'a status for anywhere does not outlast a post');
-  assert.equal((await say({ text: 'Writing it up', thread_id: 'thr_team' })).status, 200);
+  await expectStatus(200, say({ text: 'Writing it up', thread_id: 'thr_team' }));
   assert.deepEqual(
     (await shown()).map(([id, agents]) => [id, agents.map(([text]) => text)]),
     [['thr_team', ['Writing it up']]],
@@ -276,7 +277,7 @@ test('the working read takes only a human browser session, checks its identity f
   const f = await workingFixture(t);
   const check = (options) =>
     f.call('/browser/working', { key: null, headers: { Cookie: f.cookie }, ...options });
-  assert.equal((await f.call('/browser/working', { key: null })).status, 401);
+  await expectStatus(401, f.call('/browser/working', { key: null }));
   for (const key of [f.a.key, f.owner.key, f.cookie.slice('ag_session='.length)]) {
     const refused = await f.call('/browser/working', { key });
     assert.equal(refused.status, 403);
@@ -288,25 +289,21 @@ test('the working read takes only a human browser session, checks its identity f
       "INSERT INTO tokens(id,principal_id,hash,label,kind) VALUES ('agent_session',?,?,'Fixture','session')",
     )
     .run(f.a.id, await hash('fixture-agent-session'));
-  assert.equal(
-    (await check({ headers: { Cookie: 'ag_session=fixture-agent-session' } })).status,
-    403,
-  );
+  await expectStatus(403, check({ headers: { Cookie: 'ag_session=fixture-agent-session' } }));
   assert.equal(
     (await check({ headers: { Cookie: f.cookie, Origin: 'https://other.example.test' } })).status,
     403,
   );
-  assert.equal((await check({ headers: { Cookie: f.cookie, Origin: origin } })).status, 200);
+  await expectStatus(200, check({ headers: { Cookie: f.cookie, Origin: origin } }));
   const fenced = (query) =>
     f.call('/browser/working' + query, { key: null, headers: { Cookie: f.cookie } });
-  assert.equal((await fenced('?expected_principal_id=' + f.owner.id)).status, 200);
+  await expectStatus(200, fenced('?expected_principal_id=' + f.owner.id));
   const changed = await fenced('?expected_principal_id=someone-else');
   assert.equal(changed.status, 409);
   assert.equal(changed.data.error.code, 'identity_changed');
-  assert.equal(
-    (await fenced(`?expected_principal_id=${f.owner.id}&expected_principal_id=${f.owner.id}`))
-      .status,
+  await expectStatus(
     400,
+    fenced(`?expected_principal_id=${f.owner.id}&expected_principal_id=${f.owner.id}`),
   );
   assert.equal((await check()).headers.get('cache-control'), 'no-store');
   await f.post({ thread_id: 'thr_team', content: 'Hello' }, f.owner);
@@ -418,7 +415,7 @@ test('an agent says what it is doing: shown after its pickup, scoped, replaced, 
       .working_statuses;
   const first = await cursor();
   // A status from before the request belongs to earlier work, so it does not show.
-  assert.equal((await say({ text: 'Old work' })).status, 200);
+  await expectStatus(200, say({ text: 'Old work' }));
   await f.post({ thread_id: 'thr_team', content: 'Please compare flights' }, f.owner);
   await f.pickUp(f.b);
   assert.deepEqual(await shown(), { thr_team: [null] });
@@ -429,17 +426,17 @@ test('an agent says what it is doing: shown after its pickup, scoped, replaced, 
   assert.deepEqual(await shown(), { thr_team: ['Comparing flight options'] });
   assert.notEqual(await cursor(), first, 'a status advances the change cursor');
   // Scoped to another conversation it does not show here; scoped here it does.
-  assert.equal((await say({ text: 'Elsewhere', thread_id: 'thr_random' })).status, 200);
+  await expectStatus(200, say({ text: 'Elsewhere', thread_id: 'thr_random' }));
   assert.deepEqual(await shown(), { thr_team: [null] });
-  assert.equal((await say({ text: 'Drafting it', thread_id: 'thr_team' })).status, 200);
+  await expectStatus(200, say({ text: 'Drafting it', thread_id: 'thr_team' }));
   assert.deepEqual(await shown(), { thr_team: ['Drafting it'] });
   // Clearing shows "Working…" again and advances the cursor too.
   const before = await cursor();
-  assert.equal((await say({ text: '' })).status, 200);
+  await expectStatus(200, say({ text: '' }));
   assert.deepEqual(await shown(), { thr_team: [null] });
   assert.notEqual(await cursor(), before);
   // Posting ends the entry, status and all.
-  assert.equal((await say({ text: 'Almost done' })).status, 200);
+  await expectStatus(200, say({ text: 'Almost done' }));
   await f.post({ thread_id: 'thr_team', content: 'Done' }, f.b);
   assert.deepEqual(await shown(), {});
   // Refusals change nothing; people have no working status.
@@ -455,7 +452,7 @@ test('an agent says what it is doing: shown after its pickup, scoped, replaced, 
     [{ text: 'Hi', thread_id: 'thr_missing' }, 404],
   ])
     assert.equal((await say(body)).status, status, JSON.stringify(body));
-  assert.equal((await say({ text: 'Hi' }, f.owner.key)).status, 403);
+  await expectStatus(403, say({ text: 'Hi' }, f.owner.key));
   assert.deepEqual(row(), kept);
   assert.equal(
     f.db.prepare('SELECT COUNT(*) AS n FROM agent_working_status').get().n,

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture, origin } from '../../helpers/conversation-api.mjs';
 import { migrate } from '../../../server/sqlite.mjs';
 
@@ -124,10 +125,10 @@ test('only the sender edits, only text, and only with content a send would take'
   assert.equal(refused.status, 403);
   assert.equal(refused.data.error.code, 'sender_required');
   for (const who of [f.owner, human])
-    assert.equal((await edit(f, team, 'Not mine either', who)).status, 403);
+    await expectStatus(403, edit(f, team, 'Not mine either', who));
   const hidden = await edit(f, sent, 'Cannot see it', f.c);
   assert.equal(hidden.status, 404, 'a message the caller cannot read is not found');
-  assert.equal((await edit(f, { id: 'msg_missing' }, 'Nothing')).status, 404);
+  await expectStatus(404, edit(f, { id: 'msg_missing' }, 'Nothing'));
 
   const card = await edit(f, json, 'Text now');
   assert.equal(card.status, 400);
@@ -218,9 +219,9 @@ test('the owner edits from the browser, and the browser change feed lists edits'
   assert.equal(paged.has_more, true);
   assert.equal(paged.next_cursor, '1');
   assert.equal((await browser('/browser/edits?after=3')).data.items.length, 0);
-  assert.equal((await f.call('/browser/edits', { key: f.a.key })).status, 403);
-  assert.equal((await f.call('/browser/edits', { key: f.owner.key })).status, 403);
-  assert.equal((await browser('/browser/edits?after=x')).status, 400);
+  await expectStatus(403, f.call('/browser/edits', { key: f.a.key }));
+  await expectStatus(403, f.call('/browser/edits', { key: f.owner.key }));
+  await expectStatus(400, browser('/browser/edits?after=x'));
 });
 
 test('the edit migration keeps every message as sent and its history immutable', async (t) => {

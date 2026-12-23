@@ -1,9 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { migrate, openDatabase, tx } from '../../../server/sqlite.mjs';
 import { McpEventsService, McpEventError } from '../../../server/mcp-events.mjs';
 
@@ -561,8 +560,7 @@ test('leases prevent duplicate dispatch and disconnect invalidates an in-flight 
 });
 
 test('a restart recovers an expired lease with the same durable event bytes and recipient', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'apc-events-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await tempDirectory(t, 'apc-events-');
   const path = join(directory, 'store.sqlite'),
     f = await fixture(t, { path });
   const sub = await f.events.subscribe(f.context(), input());
@@ -602,8 +600,7 @@ test('a restart recovers an expired lease with the same durable event bytes and 
 });
 
 test('recovery retires a handled fifth attempt without stranding new mail or resetting cooldown and quota', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'apc-events-handled-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await tempDirectory(t, 'apc-events-handled-');
   const path = join(directory, 'store.sqlite'),
     f = await fixture(t, { path });
   const sub = await f.events.subscribe(f.context(), input()),

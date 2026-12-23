@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
 
 const create = (
@@ -35,20 +36,20 @@ test('owner channels reuse group conversations, scope agent access and retry a l
   const f = await conversationFixture(t),
     human = await f.identity('human', 'human');
   for (const actor of [human, f.a])
-    assert.equal((await create(f, 'No', [f.b.id], 'bad', actor)).status, 403);
+    await expectStatus(403, create(f, 'No', [f.b.id], 'bad', actor));
   for (const name of ['', '   ', '#', 'A\nB', '\u200b', 'x'.repeat(65)])
-    assert.equal((await create(f, name)).status, 400);
-  for (const name of [' team ', 'RANDOM']) assert.equal((await create(f, name)).status, 409);
+    await expectStatus(400, create(f, name));
+  for (const name of [' team ', 'RANDOM']) await expectStatus(409, create(f, name));
   const key = crypto.randomUUID(),
     created = ok(await create(f, ' Research ', [f.a.id], key));
   const { thread } = created;
   assert.equal(thread.title, 'Research');
   assert.equal(thread.kind, 'group');
   assert.equal(ok(await create(f, 'Research', [f.a.id], key)).thread.id, thread.id);
-  assert.equal((await create(f, 'Research', [f.b.id], key)).status, 409);
-  assert.equal((await create(f, 'research')).status, 409);
-  assert.equal((await create(f, 'Other', ['invalid'])).status, 400);
-  assert.equal((await f.call('/threads/' + thread.id, { key: f.b.key })).status, 404);
+  await expectStatus(409, create(f, 'Research', [f.b.id], key));
+  await expectStatus(409, create(f, 'research'));
+  await expectStatus(400, create(f, 'Other', ['invalid']));
+  await expectStatus(404, f.call('/threads/' + thread.id, { key: f.b.key }));
   const list = async (actor) => ok(await f.call('/channels', { key: actor.key }));
   assert.deepEqual(
     (await list(f.a)).items.map((i) => i.id),
@@ -61,11 +62,11 @@ test('owner channels reuse group conversations, scope agent access and retry a l
   assert.equal((await list(f.b)).custom, undefined);
   assert.equal((await list(human)).custom[0].title, 'Research');
   const message = ok(await f.send({ thread_id: thread.id }, { key: f.owner.key })).message;
-  assert.equal((await add(f, thread.id, [f.b.id], f.a)).status, 403);
-  assert.equal((await rename(f, thread.id, 'Stolen', f.a)).status, 403);
-  assert.equal((await remove(f, thread, f.a)).status, 403);
-  assert.equal((await remove(f, thread, human)).status, 403);
-  assert.equal((await rename(f, thread.id, 'Team')).status, 409);
+  await expectStatus(403, add(f, thread.id, [f.b.id], f.a));
+  await expectStatus(403, rename(f, thread.id, 'Stolen', f.a));
+  await expectStatus(403, remove(f, thread, f.a));
+  await expectStatus(403, remove(f, thread, human));
+  await expectStatus(409, rename(f, thread.id, 'Team'));
   ok(await rename(f, thread.id, 'Design'));
   ok(await add(f, thread.id, [f.b.id]));
   assert.equal((await list(f.b)).custom[0].title, 'Design');
@@ -73,9 +74,9 @@ test('owner channels reuse group conversations, scope agent access and retry a l
   assert.equal(ok(await f.call('/inbox', { key: f.b.key })).items.length, 0);
   const solo = ok(await create(f, 'Research', [])).thread;
   ok(await f.send({ thread_id: solo.id }, { key: f.owner.key }));
-  assert.equal((await remove(f, thread)).status, 409);
+  await expectStatus(409, remove(f, thread));
   ok(await remove(f, await meta(f, thread.id)));
-  assert.equal((await create(f, 'Research', [f.a.id], key)).status, 410);
+  await expectStatus(410, create(f, 'Research', [f.a.id], key));
   assert.equal((await list(f.b)).custom, undefined);
   assert.notEqual(ok(await create(f, 'Design')).thread.id, thread.id);
 });
@@ -118,14 +119,14 @@ test('deleting a channel is atomic, removes history, deliveries and open questio
   const prior = await meta(f, thread.id);
   const last = ok(await f.send({ thread_id: thread.id }, { key: f.owner.key })).message;
   const other = ok(await f.send({ thread_id: 'thr_team' })).message;
-  assert.equal((await remove(f, prior)).status, 409);
+  await expectStatus(409, remove(f, prior));
   const current = await meta(f, thread.id);
   assert.throws(() => f.db.exec('DELETE FROM reaction_events'), /immutable/);
   assert.throws(() => f.db.exec('DELETE FROM message_edits'), /immutable/);
   f.db.exec(
     "CREATE TRIGGER refuse_delete BEFORE DELETE ON threads BEGIN SELECT RAISE(ABORT,'stop'); END;",
   );
-  assert.equal((await remove(f, current)).status, 503);
+  await expectStatus(503, remove(f, current));
   assert.equal((await meta(f, thread.id)).last_message_seq, last.seq);
   assert.equal(ok(await f.call('/tasks/' + task.id)).task.thread_id, thread.id);
   f.db.exec('DROP TRIGGER refuse_delete');
@@ -138,10 +139,10 @@ test('deleting a channel is atomic, removes history, deliveries and open questio
     'closed_topics',
   ])
     assert.equal(f.db.prepare('SELECT COUNT(*) n FROM ' + table).get().n, 0, table);
-  assert.equal((await f.call('/threads/' + thread.id, { key: f.owner.key })).status, 404);
-  assert.equal((await f.call('/messages/' + root.id, { key: f.owner.key })).status, 404);
-  assert.equal((await f.send({ thread_id: thread.id })).status, 404);
-  assert.equal((await f.call('/messages/' + other.id)).status, 200);
+  await expectStatus(404, f.call('/threads/' + thread.id, { key: f.owner.key }));
+  await expectStatus(404, f.call('/messages/' + root.id, { key: f.owner.key }));
+  await expectStatus(404, f.send({ thread_id: thread.id }));
+  await expectStatus(200, f.call('/messages/' + other.id));
   assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(), []);
   assert.equal(
     f.db.prepare('SELECT 1 FROM deliveries WHERE message_seq=?').get(last.seq),
@@ -152,7 +153,7 @@ test('deleting a channel is atomic, removes history, deliveries and open questio
   assert.equal(saved.source_message_id, null);
   assert.equal(saved.revision, task.revision + 1);
   assert.equal(saved.available_to_agents, false);
-  assert.equal((await f.call('/tasks/' + task.id, { key: f.b.key })).status, 404);
+  await expectStatus(404, f.call('/tasks/' + task.id, { key: f.b.key }));
 });
 
 test('deletion protects built-ins, ordinary groups and DMs and invalidates even an older inactive channel', async (t) => {
@@ -165,17 +166,17 @@ test('deletion protects built-ins, ordinary groups and DMs and invalidates even 
     const { thread } = ok(
       await f.call('/threads', { body: { kind, title: 'Research', members: [f.b.id] } }),
     );
-    assert.equal((await remove(f, thread)).status, 404);
+    await expectStatus(404, remove(f, thread));
   }
   for (const channel of ok(await f.call('/channels')).items)
-    assert.equal((await remove(f, channel)).status, 404);
+    await expectStatus(404, remove(f, channel));
   const before = await cursor();
   ok(await rename(f, first.id, 'Other'));
   const changed = await cursor();
   assert.notEqual(changed, before);
-  assert.equal((await remove(f, first)).status, 409);
+  await expectStatus(409, remove(f, first));
   const current = await meta(f, first.id);
   ok(await remove(f, current));
   assert.notEqual(await cursor(), changed);
-  assert.equal((await remove(f, current)).status, 404);
+  await expectStatus(404, remove(f, current));
 });

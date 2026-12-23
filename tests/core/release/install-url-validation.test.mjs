@@ -1,17 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 
 const repository = resolve(import.meta.dirname, '../../..');
 const token = 'agt_installer_test_private_key';
 
 async function install(t, url) {
-  const directory = await mkdtemp(join(tmpdir(), 'openrelay-install-url-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await tempDirectory(t, 'openrelay-install-url-');
   const profile = join(directory, 'identity.json'),
     log = join(directory, 'requests.jsonl'),
     preload = join(directory, 'fetch-fixture.mjs');

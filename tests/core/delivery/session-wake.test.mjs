@@ -5,13 +5,13 @@ import { createServer as httpServer } from 'node:http';
 import { mkdtemp, writeFile, readFile, rm, mkdir, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { sessionRecipe, wakeSession, wakePrompt } from '../../../scripts/session-wake.mjs';
 import { automation } from '../../../scripts/automation.mjs';
 import { verifyWake, wakeTarget } from '../../../scripts/listener-drains.mjs';
 const thread = '11111111-1111-4111-8111-111111111111';
 test('Codex wake binds an exact session UUID and calls queue without creating or acknowledging work', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'openrelay-queue-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDirectory(t, 'openrelay-queue-');
   const exe = join(root, 'codex');
   await writeFile(
     exe,
@@ -51,8 +51,7 @@ test('Codex wake binds an exact session UUID and calls queue without creating or
   assert.ok(!prompt.includes('private-fixture-token'));
 });
 test('wake receipt checks are bounded, retain input order and commit only after every read succeeds', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'apc-wake-receipts-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDirectory(t, 'apc-wake-receipts-');
   const at = (file) => join(root, file);
   const runner = { mode: 'session' };
   const identity = { principal_id: 'agt_fixture', url: 'https://fixture.invalid' };

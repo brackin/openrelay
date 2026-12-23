@@ -1,5 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
 import { setup, setupApi } from '../../helpers/setup-api.mjs';
 
 let request, db, owner, a, b, outsider, thread;
@@ -57,16 +58,14 @@ test('mentions validate membership, active state, type and idempotency without c
     [outsider.principal.id],
     [(await call('/me')).data.principal.id],
   ])
-    assert.equal(
-      (
-        await call('/messages', owner, {
-          thread_id: thread.id,
-          type: 'text',
-          content: 'invalid',
-          mentions,
-        })
-      ).status,
+    await expectStatus(
       400,
+      call('/messages', owner, {
+        thread_id: thread.id,
+        type: 'text',
+        content: 'invalid',
+        mentions,
+      }),
     );
   assert.equal((await call('/threads/' + thread.id)).data.items.length, baseline);
   const payload = {
@@ -81,10 +80,9 @@ test('mentions validate membership, active state, type and idempotency without c
     (await call('/messages', owner, payload, { headers })).data.message.id,
     first.data.message.id,
   );
-  assert.equal(
-    (await call('/messages', owner, { ...payload, mentions: [a.principal.id] }, { headers }))
-      .status,
+  await expectStatus(
     409,
+    call('/messages', owner, { ...payload, mentions: [a.principal.id] }, { headers }),
   );
   const broadcast = (
     await call('/messages', owner, {
@@ -105,5 +103,5 @@ test('mentions validate membership, active state, type and idempotency without c
     200,
     'an identical committed retry survives recipient retirement',
   );
-  assert.equal((await call('/messages', owner, payload)).status, 400);
+  await expectStatus(400, call('/messages', owner, payload));
 });

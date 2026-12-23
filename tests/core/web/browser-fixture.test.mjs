@@ -1,17 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 
 test(
   'browser fixture closes its server when browser setup fails',
   { timeout: 15000 },
   async (t) => {
-    const directory = await mkdtemp(join(tmpdir(), 'openrelay-fixture-cleanup-'));
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const directory = await tempDirectory(t, 'openrelay-fixture-cleanup-');
     const child = join(directory, 'failed-browser.test.mjs');
     const fixture = new URL('../../helpers/native-browser.mjs', import.meta.url).href;
     await writeFile(

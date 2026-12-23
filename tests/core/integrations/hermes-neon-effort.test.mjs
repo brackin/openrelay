@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import {
   MODELS,
   RoutingLedger,
@@ -296,8 +296,7 @@ test('completed Neon work is deduplicated and narrow confirmations still skip', 
 });
 
 async function fakeHermes(t) {
-  const root = await mkdtemp(join(tmpdir(), 'atlas-neon-args-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDirectory(t, 'atlas-neon-args-');
   const executable = join(root, 'fake-hermes');
   await writeFile(
     executable,

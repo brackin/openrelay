@@ -144,7 +144,7 @@ test('authenticated reads are compact and conditional', async (t) => {
     }),
   );
   await expectStatus(404, call('/coordination/status'));
-  await expectStatus(404, call('/coordination/notify', { method: 'POST', body: { version: 1 } }));
+  await expectStatus(404, call('/coordination/notify', { body: { version: 1 } }));
 });
 
 test('the retired acknowledgment is a compatible no-op for agents', async (t) => {
@@ -156,7 +156,6 @@ test('the retired acknowledgment is a compatible no-op for agents', async (t) =>
   const before = await call('/coordination', { key: a.key });
   for (const reported of [1, 2, 99]) {
     const ack = await call('/coordination/ack', {
-      method: 'POST',
       key: a.key,
       body: { version: reported },
     });
@@ -174,11 +173,8 @@ test('the retired acknowledgment is a compatible no-op for agents', async (t) =>
     304,
     'reporting a version changes nothing',
   );
-  await expectStatus(
-    400,
-    call('/coordination/ack', { method: 'POST', key: a.key, body: { version: 0 } }),
-  );
-  await expectStatus(403, call('/coordination/ack', { method: 'POST', body: { version: 1 } }));
+  await expectStatus(400, call('/coordination/ack', { key: a.key, body: { version: 0 } }));
+  await expectStatus(403, call('/coordination/ack', { body: { version: 1 } }));
 });
 
 test('publishing creates an immutable revision without sending messages', async (t) => {
@@ -237,10 +233,9 @@ test('concurrent saves publish only one revision', async (t) => {
 test('validation bounds instructions by UTF-8 size and cookie writes require same origin', async (t) => {
   const { call, db, owner } = await fixture(t);
   for (const instructions of ['', ' ', '字'.repeat(4001)])
-    assert.equal(
-      (await call('/coordination', { method: 'PUT', body: { instructions, expected_version: 1 } }))
-        .status,
+    await expectStatus(
       400,
+      call('/coordination', { method: 'PUT', body: { instructions, expected_version: 1 } }),
     );
   await expectStatus(
     400,

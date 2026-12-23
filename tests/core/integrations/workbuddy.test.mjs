@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, rm, access } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile, readFile, access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { onboard, detectRuntime, installSkill } from '../../../scripts/onboarding.mjs';
 import { runtimeRecipe } from '../../../scripts/listener-recipes.mjs';
 import { validateRuntimeResult } from '../../../scripts/runtime-result.mjs';
@@ -25,8 +25,7 @@ test('WorkBuddy host selects native tasks even when unrelated model CLIs exist',
 });
 
 test('WorkBuddy setup preserves identity and interval, emits a stable credential-free task plan and honors manual', async (t) => {
-  const home = await mkdtemp(join(tmpdir(), 'apc-workbuddy-'));
-  t.after(() => rm(home, { recursive: true, force: true }));
+  const home = await tempDirectory(t, 'apc-workbuddy-');
   const profile = join(home, "agent's profile.json"),
     identity = {
       url: 'https://example.test',

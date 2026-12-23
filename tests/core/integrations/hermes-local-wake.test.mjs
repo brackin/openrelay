@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { runConfiguredHermes, runHermes } from '../../../deploy/hermes/run-hermes.mjs';
 import { MODELS } from '../../../deploy/hermes/routing.mjs';
 
@@ -11,8 +11,7 @@ const KEY = 'k'.repeat(43);
 
 /** A temporary Atlas home with an API key file and a one-shot client that records any use. */
 async function home(t) {
-  const dir = await mkdtemp(join(tmpdir(), 'openrelay-local-wake-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDirectory(t, 'openrelay-local-wake-');
   const keyFile = join(dir, 'hermes-api.key'),
     executable = join(dir, 'fixture-hermes'),
     oneshot = join(dir, 'oneshot-used');

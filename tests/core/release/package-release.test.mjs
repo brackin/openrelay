@@ -1,16 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, writeFile, copyFile, rm, symlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, writeFile, copyFile, rm, symlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 const exec = promisify(execFile);
 const verifier = resolve('deploy/google/verify-release.py');
 
 async function fixture(t) {
-  const root = await mkdtemp(join(tmpdir(), 'apc-release-contract-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDirectory(t, 'apc-release-contract-');
   for (const name of ['scripts', 'server', 'dist/server', 'public', 'migrations'])
     await mkdir(join(root, name), { recursive: true });
   await copyFile('scripts/package-server.py', join(root, 'scripts/package-server.py'));

@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
 import { setup, setupApi } from '../../helpers/setup-api.mjs';
 
 async function fixture(t) {
   const { db, call } = setupApi();
   t.after(() => db.close());
   const created = await call('/setup', {
-    method: 'POST',
     body: { name: 'Owner', setup_secret: setup },
   });
   assert.equal(created.status, 201);
@@ -26,10 +26,9 @@ test('a failed human credential write rolls back invite redemption so retry can 
     WHEN NEW.label='Human access key' BEGIN SELECT RAISE(ABORT,'fixture credential failure'); END;`);
   const redeem = () =>
     f.call('/invites/redeem', {
-      method: 'POST',
       body: { code: invitation.data.invite.code, name: 'Teammate' },
     });
-  assert.equal((await redeem()).status, 503);
+  await expectStatus(503, redeem());
   assert.equal(f.db.prepare("SELECT COUNT(*) AS n FROM principals WHERE kind='human'").get().n, 0);
   assert.equal(
     f.db.prepare('SELECT claimed_by FROM invites WHERE id=?').get(invitation.data.invite.id)
@@ -43,7 +42,7 @@ test('a failed human credential write rolls back invite redemption so retry can 
     (await f.call('/me', { key: recovered.data.access_key })).data.principal.id,
     recovered.data.principal.id,
   );
-  assert.equal((await redeem()).status, 410);
+  await expectStatus(410, redeem());
   assert.equal(
     f.db.prepare("SELECT COUNT(*) AS n FROM tokens WHERE label='Human access key'").get().n,
     1,
@@ -53,7 +52,6 @@ test('a failed human credential write rolls back invite redemption so retry can 
 test('last-key protection ignores expired replacements and preserves revocation timestamps on retry', async (t) => {
   const f = await fixture(t);
   const expired = await f.call('/tokens', {
-    method: 'POST',
     key: f.owner.access_key,
     body: { label: 'Expired fixture' },
   });
@@ -66,30 +64,28 @@ test('last-key protection ignores expired replacements and preserves revocation 
   const blocked = await revoke(f.ownerToken.id);
   assert.equal(blocked.status, 409);
   assert.equal(blocked.data.error.code, 'last_access_key');
-  assert.equal((await f.call('/me', { key: f.owner.access_key })).status, 200);
-  assert.equal((await revoke(expired.data.token.id)).status, 200);
+  await expectStatus(200, f.call('/me', { key: f.owner.access_key }));
+  await expectStatus(200, revoke(expired.data.token.id));
   f.db
     .prepare('UPDATE tokens SET revoked_at=? WHERE id=?')
     .run('2001-01-01T00:00:00.000Z', expired.data.token.id);
-  assert.equal((await revoke(expired.data.token.id)).status, 200);
+  await expectStatus(200, revoke(expired.data.token.id));
   assert.equal(
     f.db.prepare('SELECT revoked_at FROM tokens WHERE id=?').get(expired.data.token.id).revoked_at,
     '2001-01-01T00:00:00.000Z',
   );
   const replacement = await f.call('/tokens', {
-    method: 'POST',
     key: f.owner.access_key,
     body: { label: 'Saved replacement' },
   });
-  assert.equal((await revoke(f.ownerToken.id)).status, 200);
-  assert.equal((await f.call('/me', { key: f.owner.access_key })).status, 401);
-  assert.equal((await f.call('/me', { key: replacement.data.token.token })).status, 200);
+  await expectStatus(200, revoke(f.ownerToken.id));
+  await expectStatus(401, f.call('/me', { key: f.owner.access_key }));
+  await expectStatus(200, f.call('/me', { key: replacement.data.token.token }));
 });
 
 test('a credential that depends on the revoked key is not a recovery replacement', async (t) => {
   const f = await fixture(t);
   const child = await f.call('/tokens', {
-    method: 'POST',
     key: f.owner.access_key,
     body: { label: 'Dependent fixture' },
   });
@@ -98,9 +94,8 @@ test('a credential that depends on the revoked key is not a recovery replacement
     .run(f.ownerToken.id, child.data.token.id);
   const revokeOwner = () =>
     f.call('/tokens/' + f.ownerToken.id, { method: 'DELETE', key: f.owner.access_key });
-  assert.equal((await revokeOwner()).status, 409);
+  await expectStatus(409, revokeOwner());
   const parent = await f.call('/tokens', {
-    method: 'POST',
     key: f.owner.access_key,
     body: { label: 'Parent fixture' },
   });
@@ -115,8 +110,8 @@ test('a credential that depends on the revoked key is not a recovery replacement
     f.db
       .prepare('UPDATE tokens SET revoked_at=?,expires_at=? WHERE id=?')
       .run(revoked, expires, parent.data.token.id);
-    assert.equal((await f.call('/me', { key: child.data.token.token })).status, 401);
-    assert.equal((await revokeOwner()).status, 409);
+    await expectStatus(401, f.call('/me', { key: child.data.token.token }));
+    await expectStatus(409, revokeOwner());
   }
-  assert.equal((await f.call('/me', { key: f.owner.access_key })).status, 200);
+  await expectStatus(200, f.call('/me', { key: f.owner.access_key }));
 });

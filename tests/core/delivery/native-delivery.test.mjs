@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { tmpdir } from 'node:os';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { deliveryFixture } from '../../helpers/native-server.mjs';
 import { drainNative } from '../../../scripts/native-mailbox.mjs';
 import { automation } from '../../../scripts/automation.mjs';
@@ -476,8 +476,7 @@ test('stale connector shutdown cannot delete a newer endpoint or receiver incarn
   assert.equal(row.signing_key, newKey);
 });
 test('native protocol preserves exact sessions, serializes work, and does not treat acceptance as completion', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'apc-native-protocol-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDirectory(t, 'apc-native-protocol-');
   let active = 0,
     max = 0,
     starts = 0,
@@ -603,8 +602,7 @@ test('setup keeps custom runner recipes and rejects duplicate options', () => {
   assert.throws(() => setupOptions(['--workspace', '/a', '--workspace', '/b']), /Duplicate/);
 });
 test('Claude streaming reuses a process, resumes the exact session, and retains failures without ACK', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'apc-claude-contract-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDirectory(t, 'apc-claude-contract-');
   let launches = 0,
     mode = 'success';
   const args = [];
@@ -678,8 +676,7 @@ test('Claude streaming reuses a process, resumes the exact session, and retains 
 });
 
 test('native preflight overlaps both reads and recovers a finished turn even when skill lookup fails', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'openrelay-native-preflight-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDirectory(t, 'openrelay-native-preflight-');
   const calls = [];
   const peer = {
     child: { pid: 13 },

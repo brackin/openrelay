@@ -1,13 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { cliEnv, runCli } from '../../helpers/cli.mjs';
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 
 async function fixture(t) {
-  const directory = await mkdtemp(join(tmpdir(), 'openrelay-cli-startup-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await tempDirectory(t, 'openrelay-cli-startup-');
   const profile = join(directory, 'identity.json');
   const env = { ...cliEnv(directory), OPENRELAY_CONFIG: profile, PATH: '' };
   const run = (entry, args, input) => runCli(args, entry, env, input);

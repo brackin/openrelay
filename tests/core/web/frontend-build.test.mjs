@@ -1,14 +1,13 @@
 import { test } from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 
 test('browser entry hashes include dependencies, keep rebuilds stable and remove obsolete generated files', async (t) => {
   const { buildFrontend } = await import('../../../scripts/build/frontend.mjs');
-  const directory = await mkdtemp(join(tmpdir(), 'apc-frontend-build-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await tempDirectory(t, 'apc-frontend-build-');
   await mkdir(join(directory, 'public'), { recursive: true });
   await mkdir(join(directory, 'web', 'styles'), { recursive: true });
   for (const name of ['index', 'manage', 'agents', 'mcp-connect', 'guide'])

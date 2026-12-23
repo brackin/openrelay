@@ -1,18 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, realpath, rename, readFile, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, realpath, rename, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { installCli, cliEnv, runExecutable as run } from '../../helpers/cli.mjs';
 
 test(
   'installable CLI pairs with one identity, selects its private profile and distributes a working skill',
   { timeout: 30000 },
   async (t) => {
-    const directory = await mkdtemp(join(tmpdir(), 'openrelay-package-'));
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    const directory = await tempDirectory(t, 'openrelay-package-');
     const home = join(directory, 'home'),
       prefix = join(directory, 'tools');
     await mkdir(home, { recursive: true });

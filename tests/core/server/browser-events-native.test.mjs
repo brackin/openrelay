@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { expectStatus } from '../../helpers/http.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -135,17 +136,15 @@ test('native SSE accepts only a matching human cookie and same-origin request', 
     assert.ok([401, 403].includes(response.status));
     await response.body.cancel();
   }
-  assert.equal(
-    (await f.request('/browser/events?expected_principal_id=other', { cookie: f.cookie })).status,
+  await expectStatus(
     409,
+    f.request('/browser/events?expected_principal_id=other', { cookie: f.cookie }),
   );
-  assert.equal(
-    (
-      await f.request('/browser/events?expected_principal_id=a&expected_principal_id=b', {
-        cookie: f.cookie,
-      })
-    ).status,
+  await expectStatus(
     400,
+    f.request('/browser/events?expected_principal_id=a&expected_principal_id=b', {
+      cookie: f.cookie,
+    }),
   );
   const stream = await f.stream();
   assert.equal(f.app.browsers.clients.size, 1);
@@ -328,7 +327,7 @@ test('browser event service coalesces bursts, shares session validation and boun
   };
   const first = await service.connect('owner', 'session', authorize),
     second = await service.connect('owner', 'session', authorize);
-  assert.equal((await service.connect('owner', 'session', authorize)).status, 429);
+  await expectStatus(429, service.connect('owner', 'session', authorize));
   const a = first.body.getReader(),
     b = second.body.getReader();
   await a.read();

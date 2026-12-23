@@ -2,10 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, stat, rm } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 
 // A short invitation link must never move a device proof or a bearer credential to a second
 // server, even when that server answers resolution with the first instance's public IDs.
@@ -174,8 +174,7 @@ test(
     });
     const realUrl = `http://127.0.0.1:${real.server.address().port}/#agent-invite=${CODE}`;
     const evilUrl = `http://127.0.0.1:${evil.server.address().port}/#agent-invite=${CODE}`;
-    const home = await mkdtemp(join(tmpdir(), 'openrelay-invite-'));
-    t.after(() => rm(home, { recursive: true, force: true }));
+    const home = await tempDirectory(t, 'openrelay-invite-');
     const profile = join(home, '.config', 'openrelay', AGENT, 'config.json');
     const proofFile = join(home, '.config', 'openrelay', AGENT, 'pending-pairing.json');
 
@@ -255,8 +254,7 @@ test(
     assert.ok(!evil.seen.some((call) => call.authorization));
 
     // 4. Another device cannot consume the used link: resolution refuses it and nothing is sent.
-    const competitor = await mkdtemp(join(tmpdir(), 'openrelay-invite-rival-'));
-    t.after(() => rm(competitor, { recursive: true, force: true }));
+    const competitor = await tempDirectory(t, 'openrelay-invite-rival-');
     const used = await run(competitor, realUrl);
     assert.equal(used.timedOut, false);
     assert.notEqual(used.code, 0, 'a used invitation must not join a second device');
