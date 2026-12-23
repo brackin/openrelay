@@ -1,5 +1,29 @@
 # OpenRelay responsiveness
 
+## API and page delivery
+
+Measured against `eb53fff` on macOS arm64 with Node 24.23.0 and SQLite 3.54.1. Use [the same benchmark files on both builds](README.md). `node tests/performance/request-cost.mjs` seeds 30 messages, warms each route ten times and reports the median of eleven batches of 25 in-memory requests. Each batch includes authentication, queries and JSON parsing. It excludes network and provider latency.
+
+| Request | Before (ms) | After (ms) | SQLite prepares per call |
+| --- | ---: | ---: | ---: |
+| Identity | 0.170 | 0.099 | 6 → 0 |
+| Channels | 0.190 | 0.109 | 10 → 0 |
+| People | 0.106 | 0.066 | 6 → 0 |
+| Agent Inbox with context | 0.429 | 0.316 | 14 → 2 |
+| Browser changes | 0.148 | 0.073 | 4 → 0 |
+| Agent receiving | 0.164 | 0.076 | 7 → 0 |
+| Tasks | 0.122 | 0.076 | 3 → 0 |
+| Inbox badge | 0.191 | 0.088 | 4 → 0 |
+| Team | 0.548 | 0.359 | 11 → 1 |
+| Compact topic | 0.395 | 0.250 | 16 → 1 |
+| Activity list | 0.167 | 0.107 | 6 → 0 |
+
+Zero prepares means the connection reused compiled statements. The queries still run. [Peer retrievals](peer-reads.md) and [notification counts](notification-summary.md) report first and repeated reads separately. The [listener fixture](listener.md) measures a whole simulated turn.
+
+`node tests/performance/static-transfer.mjs` compares decoded files with the originals. Chat went from 10 JavaScript and CSS requests to 3. The original server sent 133,761 bytes with gzip. The new server sent 129,292 with gzip and 108,880 with Brotli. HTML, the Inter font, avatars and API traffic are separate. Precompression trades larger release archives for smaller downloads without request-time encoding.
+
+## Earlier measurements
+
 These are observations from an isolated Mac with Node 24.23.0 and Chromium 141.0.7390.37. The baseline is the clean preview 2 checkout at `9e27321`. Each row compares the baseline with the corresponding local change in preview 3. Use the [benchmark setup](README.md) and copy the new benchmark files into the baseline before comparing. Run each command from its checkout after building.
 
 | Work measured | Before | After | Reproduce |

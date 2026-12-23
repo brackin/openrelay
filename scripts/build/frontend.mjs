@@ -1,8 +1,8 @@
 // @ts-check
 // Frontend build: esbuild bundles for index, manage, agents and mcp-connect pages and the help pages.
 // Emits self-contained entries with content-hashed stylesheets so stale browser caches never mix.
-import { build, transform } from 'esbuild';
-import { gzipSync } from 'node:zlib';
+import { build } from 'esbuild';
+import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -29,36 +29,35 @@ const versionIconLinks = (html, versions) =>
   );
 
 async function compileAsset(root, source) {
-  if (source.endsWith('.js')) {
-    const result = await build({
-      absWorkingDir: resolve(root),
-      entryPoints: ['web' + source],
-      nodePaths: [nodeModules],
-      bundle: true,
-      write: false,
-      format: 'esm',
-      platform: 'browser',
-      target: 'es2022',
-      charset: 'utf8',
-      legalComments: 'none',
-      // Short local identifiers, with function and class names retained for diagnostics.
-      minify: true,
-      keepNames: true,
-      banner: {
-        js: "if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).catch(() => {});",
-      },
-    });
-    return result.outputFiles[0].contents;
-  }
-  const css = await readFile(join(root, 'web', 'styles', source.slice(1)), 'utf8');
-  // Leave selectors, rules and browser fallbacks intact.
-  const result = await transform(css, {
-    loader: 'css',
+  const script = source.endsWith('.js');
+  // Stylesheet entries use ordinary @imports. Preserve the cascade, CSS fallbacks
+  // and absolute URLs for public assets. Only scripts shorten local identifiers.
+  const result = await build({
+    absWorkingDir: resolve(root),
+    entryPoints: [(script ? 'web' : 'web/styles') + source],
+    nodePaths: [nodeModules],
+    bundle: true,
+    write: false,
     charset: 'utf8',
-    minifyWhitespace: true,
-    legalComments: 'inline',
+    ...(script
+      ? {
+          format: 'esm',
+          platform: 'browser',
+          target: 'es2022',
+          legalComments: 'none',
+          minify: true,
+          keepNames: true,
+          banner: {
+            js: "if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).catch(() => {});",
+          },
+        }
+      : {
+          external: ['/*.svg', '/*.woff2', '/*.png'],
+          minifyWhitespace: true,
+          legalComments: 'inline',
+        }),
   });
-  return Buffer.from(result.code);
+  return result.outputFiles[0].contents;
 }
 
 async function writeAssets(generated, outputs) {
@@ -66,8 +65,8 @@ async function writeAssets(generated, outputs) {
   const expected = new Set(outputs.map((output) => output.filename));
   for (const file of await readdir(generated)) {
     if (
-      /^[a-z0-9-]+\.[a-f0-9]{12}\.(?:js|css)(?:\.gz)?$/.test(file) &&
-      !expected.has(file.replace(/\.gz$/, ''))
+      /^[a-z0-9-]+\.[a-f0-9]{12}\.(?:js|css)(?:\.(?:br|gz))?$/.test(file) &&
+      !expected.has(file.replace(/\.(?:br|gz)$/, ''))
     )
       await rm(join(generated, file));
   }
@@ -77,6 +76,7 @@ async function writeAssets(generated, outputs) {
     await writeFile(path, contents);
     // Compress once at build time. Smaller deflate blocks help the mixed JS and emoji catalog.
     await writeFile(path + '.gz', gzipSync(contents, { level: 9, memLevel: 6 }));
+    await writeFile(path + '.br', brotliCompressSync(contents));
   }
 }
 

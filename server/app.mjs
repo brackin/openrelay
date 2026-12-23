@@ -95,30 +95,40 @@ const SERVED_ASSETS = [
 // Existing installation links still resolve to the matching package identity.
 const previousDownloads = new Map(Object.entries(downloadAliases));
 const notFound = () => new Response('Not found.', { status: 404 });
-// Prefer gzip on a tie. An explicit refusal always overrides a wildcard.
+// Prefer Brotli on a tie. Explicit refusals override a wildcard, and an older
+// build can fall back to its next available encoding without compressing on demand.
+const variants = [
+  { encoding: 'br', suffix: '.br' },
+  { encoding: 'gzip', suffix: '.gz' },
+];
 /** @param {string | null} header */
-function acceptsGzip(header) {
-  if (!header) return false;
+function acceptedVariants(header) {
+  if (!header) return [];
   const weights = new Map();
   for (const part of header.split(',')) {
     const match =
-      /^\s*(gzip|identity|\*)\s*(?:;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?\s*$/i.exec(part);
+      /^\s*(br|gzip|identity|\*)\s*(?:;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?\s*$/i.exec(
+        part,
+      );
     if (match) weights.set(match[1].toLowerCase(), Number(match[2] ?? 1));
   }
-  const gzip = weights.get('gzip') ?? weights.get('*') ?? 0;
-  return gzip > 0 && gzip >= (weights.get('identity') ?? 0);
+  const score = (encoding) => weights.get(encoding) ?? weights.get('*') ?? 0;
+  return variants
+    .filter(
+      ({ encoding }) => score(encoding) > 0 && score(encoding) >= (weights.get('identity') ?? 0),
+    )
+    .sort((a, b) => score(b.encoding) - score(a.encoding));
 }
-// The original URL has already passed the allowlist. Older builds may lack gzip copies.
-/** @param {string} path @param {boolean} compressed */
-async function readAsset(path, compressed) {
-  if (compressed) {
+/** @param {string} path @param {string | null} header */
+async function readAsset(path, header) {
+  for (const { encoding, suffix } of acceptedVariants(header)) {
     try {
-      return { bytes: await readFile(path + '.gz'), gzip: true };
+      return { bytes: await readFile(path + suffix), encoding };
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
   }
-  return { bytes: await readFile(path), gzip: false };
+  return { bytes: await readFile(path), encoding: undefined };
 }
 /** @param {Request} request @param {string} assetsDirectory */
 async function serveAsset(request, assetsDirectory) {
@@ -134,9 +144,11 @@ async function serveAsset(request, assetsDirectory) {
     const path = join(assetsDirectory, previousDownloads.get(filename) ?? filename);
     const immutable = GENERATED_ASSET.test(name);
     const kind = { type: types[extension], immutable };
-    const compressed = immutable && acceptsGzip(request.headers.get('Accept-Encoding'));
-    const { bytes, gzip } = await readAsset(path, compressed);
-    return assetResponse(request, bytes, { ...kind, gzip });
+    const { bytes, encoding } = await readAsset(
+      path,
+      immutable ? request.headers.get('Accept-Encoding') : null,
+    );
+    return assetResponse(request, bytes, { ...kind, encoding });
   } catch (error) {
     if (['ENOENT', 'EISDIR'].includes(error.code)) return notFound();
     throw error;
@@ -146,14 +158,14 @@ async function serveAsset(request, assetsDirectory) {
 // else revalidates with a content ETag: an unchanged file costs a 304, not a download.
 /**
  * @param {Request} request @param {Buffer} bytes
- * @param {{ type: string, immutable: boolean, gzip?: boolean }} kind
+ * @param {{ type: string, immutable: boolean, encoding?: string }} kind
  */
-function assetResponse(request, bytes, { type, immutable, gzip }) {
+function assetResponse(request, bytes, { type, immutable, encoding }) {
   const etag = '"' + createHash('sha256').update(bytes).digest('base64url').slice(0, 27) + '"';
   const headers = {
     'Content-Type': type,
     ...(immutable ? { Vary: 'Accept-Encoding' } : {}),
-    ...(gzip ? { 'Content-Encoding': 'gzip' } : {}),
+    ...(encoding ? { 'Content-Encoding': encoding } : {}),
     'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
     ETag: etag,
   };

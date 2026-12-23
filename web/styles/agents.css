@@ -1,4 +1,10 @@
 /* Match Chat's rail and reading width while the document scrolls normally. */
+/* A fragment focuses its entire section. Use the same keyboard cue as the tabs. */
+.settings-page section[tabindex='-1']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: var(--space-1);
+  border-radius: var(--radius-control);
+}
 .settings-page h1 {
   flex: 1;
   margin: 0;

@@ -121,6 +121,8 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 
 ## Styles
 
+`styles/chat.css` and `styles/settings.css` list the page-specific imports in cascade order. Add a new feature stylesheet there. The build bundles these imports so a browser loads only the shared design system, the page stylesheet and the script on each of these pages. Public font and icon URLs stay absolute.
+
 | File | Owns |
 | --- | --- |
 | `styles/design-system.css` | Shared color, type, spacing and motion tokens (`--ease-out-quint`, `--motion-fast`, `--motion-base`, `--motion-enter`, `--motion-shimmer`, `--motion-breathe`), reset, focus treatment, activity tiles, shared buttons and filters, app header and shared metadata surfaces |

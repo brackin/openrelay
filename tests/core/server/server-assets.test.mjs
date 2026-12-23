@@ -1,5 +1,5 @@
 import { test } from 'node:test';
-import { gzipSync } from 'node:zlib';
+import { brotliCompressSync, gzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -90,6 +90,25 @@ test('native hosting serves maintained skill references and strictly named asset
     assert.equal(await plain.text(), original);
   }
   assert.equal((await fetch(url + '.gz')).status, 404);
+  await writeFile(join(assets, 'assets', asset + '.br'), brotliCompressSync(original));
+  const br = await download('gzip, BR', 'GET', { 'If-None-Match': tag });
+  assert.equal(br.status, 200);
+  assert.equal(br.headers.get('content-encoding'), 'br');
+  assert.equal(await br.text(), original);
+  const brTag = br.headers.get('etag');
+  assert.notEqual(brTag, tag);
+  assert.equal((await download('br', 'HEAD', { 'If-None-Match': brTag })).status, 304);
+  for (const [header, encoding] of [
+    ['br;q=0, *;q=1', 'gzip'],
+    ['br;q=0.3, gzip;q=0.8', 'gzip'],
+    ['br;q=0.8, identity', ''],
+    ['gzip;q=0, *;q=1', 'br'],
+  ]) {
+    const answer = await download(header, 'HEAD');
+    assert.equal(answer.headers.get('content-encoding') ?? '', encoding);
+    assert.equal(answer.headers.get('vary'), 'Accept-Encoding');
+  }
+  assert.equal((await fetch(url + '.br')).status, 404);
   for (const [path, body] of references) {
     const response = await fetch(base + '/' + path);
     assert.equal(response.status, 200, path);

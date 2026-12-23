@@ -86,8 +86,13 @@ try {
   async function asset(path, file = path === '/' ? 'index.html' : path.slice(1)) {
     if (visited.has(path)) return;
     visited.add(path);
-    const response = await fetch(base + path);
+    const immutable = path.startsWith('/assets/');
+    const response = await fetch(
+      base + path,
+      immutable ? { headers: { 'Accept-Encoding': 'br, gzip' } } : {},
+    );
     assert.equal(response.status, 200, path);
+    if (immutable) assert.equal(response.headers.get('content-encoding'), 'br', path);
     const bytes = Buffer.from(await response.arrayBuffer());
     assert.deepEqual(bytes, await readFile(join(directory, 'public', file)), path);
     if (path === '/' || path.endsWith('.html')) {

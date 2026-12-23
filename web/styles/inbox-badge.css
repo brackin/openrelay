@@ -65,17 +65,6 @@
     display: inline-flex;
     margin-left: auto;
   }
-  /* In the chat heading the count sits on the bell's top right corner, as on the menu button. */
-  .mobile-inbox-badge .inbox-badge-count {
-    position: absolute;
-    top: 5px;
-    right: 5px;
-    min-width: 12px;
-    height: 16px;
-    padding: 0 var(--space-0-5);
-    border: 2px solid var(--surface);
-    box-sizing: content-box;
-  }
   .conversation-heading .conversation-people {
     display: none;
   }

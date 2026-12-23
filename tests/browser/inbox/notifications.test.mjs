@@ -190,7 +190,11 @@ browserTest(
       const box = await badge.evaluate((element) => ({
         width: element.offsetWidth,
         height: element.offsetHeight,
+        gap:
+          element.querySelector('[data-inbox-count]').getBoundingClientRect().left -
+          element.querySelector('svg').getBoundingClientRect().right,
       }));
+      assert.ok(box.gap > 0, 'the unread count must leave the bell visible');
       assert.ok(
         box.height >= 44 && box.width >= 44,
         'the badge has a 44px touch target: ' + JSON.stringify(box),

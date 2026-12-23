@@ -1,5 +1,5 @@
 import { test } from 'node:test';
-import { gunzipSync } from 'node:zlib';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -22,9 +22,26 @@ test('browser entry hashes include dependencies, keep rebuilds stable and remove
     "import {value} from './dependency.js';import {Lexer} from 'marked';document.title=Lexer.lex(value)[0].text;",
   );
   await writeFile(join(directory, 'web', 'dependency.js'), "export const value='first';");
-  await writeFile(join(directory, 'web', 'styles', 'design-system.css'), 'body{color:blue}');
+  await writeFile(
+    join(directory, 'web', 'styles', 'design-system.css'),
+    "@import './first.css';body{color:blue}",
+  );
+  await writeFile(
+    join(directory, 'web', 'styles', 'first.css'),
+    'body{color:green;background:url(/icon.svg)}',
+  );
   const first = await buildFrontend(directory),
     html = await readFile(join(directory, 'public', 'index.html'), 'utf8');
+  const css = await readFile(
+    join(
+      directory,
+      'public',
+      first.find((file) => file.endsWith('.css')),
+    ),
+    'utf8',
+  );
+  assert.match(css, /green.*icon\.svg.*blue/s);
+  assert.doesNotMatch(css, /@import/);
   assert.match(html, /src="\/assets\/app\.[a-f0-9]{12}\.js"/);
   assert.match(html, /data-source="\/app.js"/);
   assert.match(
@@ -41,13 +58,16 @@ test('browser entry hashes include dependencies, keep rebuilds stable and remove
   assert.match(bundle, /serviceWorker\.register/);
   for (const file of first) {
     const path = join(directory, 'public', file);
-    assert.deepEqual(gunzipSync(await readFile(path + '.gz')), await readFile(path));
+    const source = await readFile(path);
+    assert.deepEqual(gunzipSync(await readFile(path + '.gz')), source);
+    assert.deepEqual(brotliDecompressSync(await readFile(path + '.br')), source);
   }
   assert.deepEqual(await buildFrontend(directory), first);
   await writeFile(join(directory, 'web', 'dependency.js'), "export const value='second';");
   const second = await buildFrontend(directory);
   assert.notDeepEqual(second, first);
-  await assert.rejects(readFile(join(directory, 'public', entry + '.gz')), { code: 'ENOENT' });
+  for (const suffix of ['.gz', '.br'])
+    await assert.rejects(readFile(join(directory, 'public', entry + suffix)), { code: 'ENOENT' });
   await assert.rejects(readFile(join(directory, 'public', entry)), { code: 'ENOENT' });
   assert.equal(
     (await readFile(join(directory, 'web', 'app.js'), 'utf8')).includes('dependency.js'),

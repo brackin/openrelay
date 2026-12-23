@@ -78,7 +78,7 @@ The wake compatibility tests run both the current built client and the previous 
 | Source (edit this) | Generated output (never edit) | Written by |
 | --- | --- | --- |
 | `src/` (with `server/` and `migrations/` shipped beside it) | `dist/server/worker.mjs` (ignored) | `scripts/build/server.mjs` |
-| Browser modules `web/**/*.js` and styles `web/styles/*.css` | Content-hashed scripts, styles and their gzip copies in `public/assets/` (ignored) | `scripts/build/frontend.mjs` |
+| Browser modules `web/**/*.js` and styles `web/styles/*.css` | Content-hashed scripts, styles and their Brotli and gzip copies in `public/assets/` (ignored) | `scripts/build/frontend.mjs` |
 | App HTML `public/index.html`, `agents.html`, `manage.html`, `mcp-connect.html` | The same files: the build rewrites their script and style URLs. Edit them, and keep each `data-source` attribute | `scripts/build/frontend.mjs` |
 | `docs/getting-started.en.md`, `product.en.md`, `protocol.md`, `architecture.md`, `tasks-design.md`, `local-testing.md`, `cloud-and-local-agents.md`, and `deploy/google/README.md` | `public/guide.html`, `product.html`, `protocol.html`, `architecture.html`, `tasks-design.html`, `local-testing.html`, `delivery.html`, `google-deployment.html` | `scripts/build/docs.mjs`, from the registry in `scripts/build/documentation.mjs` |
 | `docs/agent-guide.md` | `public/agent-guide.md`, with links rewritten to instance paths | `scripts/build/docs.mjs` |

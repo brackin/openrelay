@@ -1,6 +1,7 @@
 // Visual regression helper, not part of `npm test`. Seeds a disposable workspace with fixed
 // timestamps and screenshots every main surface at desktop and phone sizes.
 //   node tests/visual-snapshots.mjs <output-directory>
+//   node tests/visual-snapshots.mjs --preview <output-directory>  (keep real avatars)
 //   node tests/visual-snapshots.mjs --compare <before-directory> <after-directory>
 import { mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -222,7 +223,7 @@ async function capture(output) {
           path: join(output, `${name}-${size}.png`),
           animations: 'disabled',
           fullPage,
-          mask: [page.locator('.avatar')],
+          mask: process.argv.includes('--preview') ? [] : [page.locator('.avatar:visible')],
         });
       };
       const open = async (url, ready) => {
@@ -314,4 +315,7 @@ async function capture(output) {
 }
 
 if (process.argv[2] === '--compare') await compare(process.argv[3], process.argv[4]);
-else await capture(process.argv[2] ?? 'test-results/visual');
+else
+  await capture(
+    (process.argv[2] === '--preview' ? process.argv[3] : process.argv[2]) ?? 'test-results/visual',
+  );

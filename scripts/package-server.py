@@ -24,7 +24,7 @@ runtime_paths = (
     r'public/(?:manifest\.webmanifest|openapi\.json|(?:openrelay|agentpeerchat)-release\.json)',
     r'public/(?:openrelay|install)\.mjs',
     r'public/openrelay-(?:(?:legacy|previous)-)?(?:source|cli)\.tgz',
-    r'public/assets/[a-z0-9-]+\.[a-f0-9]{12}\.(?:css|js)(?:\.gz)?',
+    r'public/assets/[a-z0-9-]+\.[a-f0-9]{12}\.(?:css|js)(?:\.(?:br|gz))?',
     r'public/avatars/[a-z0-9-]+\.svg',
     r'public/references/[a-z0-9-]+\.md',
 )
