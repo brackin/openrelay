@@ -176,11 +176,6 @@ export const ThreadPage = component('ThreadPage', {
   thread: z.union([Thread, CompactThread]),
   peer_reads: peerReads,
 });
-export const OverviewMessage = component('OverviewMessage', {
-  ...Message.shape,
-  thread_title: z.string().min(1).max(120),
-  recipients: z.array(z.object({ recipient_id: id, kind: principalKind, acked_at: nullableDate })),
-});
 export const OwnerQuestion = z
   .object({
     question: z.string().min(1).max(200).describe('What the owner is asked to decide or answer.'),

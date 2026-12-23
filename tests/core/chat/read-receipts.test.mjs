@@ -109,7 +109,6 @@ test('human observations, metadata, probes, status, markers and ACKs do not crea
       '/threads/thr_team',
       '/topics/' + topic.id,
       '/messages/' + topic.id,
-      '/overview',
     ]) {
       assert.equal((await f.call(path, { key })).status, 200, path);
     }
@@ -119,8 +118,7 @@ test('human observations, metadata, probes, status, markers and ACKs do not crea
   for (const path of [
     '/probe',
     '/threads',
-    '/threads/thr_team/activity',
-    '/threads/thr_team/receiving',
+    '/threads/thr_team/receipts?message_ids=' + topic.id,
     '/messages/' + topic.id + '/receipts',
   ]) {
     assert.equal((await f.call(path, { key: f.b.key })).status, 200, path);

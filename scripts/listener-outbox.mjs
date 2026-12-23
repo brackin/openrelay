@@ -1,8 +1,6 @@
 // @ts-check
-// The scheduled outbox (outbox.json): schedule send, list, cancel and flush. Every schedule
-// command, each listen run check and the watch loop's once-a-second flush hold
-// outbox-lock.json, so one occurrence is sent by one process. A flush validates the whole
-// queue before sending anything and saves it after each job.
+// Readers see a complete snapshot because outbox.json is replaced atomically. Writers
+// reload it under outbox-lock.json and validate all jobs before sending an occurrence.
 import { randomUUID } from 'node:crypto';
 import { writeState as privateWrite } from './private-state.mjs';
 import { route } from './client-routes.mjs';
@@ -105,18 +103,18 @@ function advance(job) {
     ).toISOString();
   } else job.completed_at = job.last_sent_at;
 }
+const due = (job) => waiting(job) && Date.parse(job.next_at) <= Date.now();
 /**
- * Sends every due occurrence; a failed one keeps its error and is retried by the next flush.
+ * Sends due occurrences while holding the outbox lock. Failed jobs stay queued for retry.
  * @param {ListenerContext} ctx
- * @returns {Promise<{ id: string, message_id: string }[]>}
+ * @param {any[]} items
  */
-export async function flush(ctx) {
-  const items = await queue(ctx);
+async function flush(ctx, items) {
   const delivered = [];
   validateOutbox(items, ctx.identity);
-  const due = items.filter((job) => waiting(job) && Date.parse(job.next_at) <= Date.now());
-  if (due.length) await verifyIdentity(ctx);
-  for (const job of due) {
+  const ready = items.filter(due);
+  if (ready.length) await verifyIdentity(ctx);
+  for (const job of ready) {
     // Fixed per occurrence, including a retry after the remote commit but before the local save.
     const key = 'scheduled-' + job.id + '-' + job.next_at;
     try {
@@ -134,6 +132,24 @@ export async function flush(ctx) {
     await privateWrite(ctx.paths.queue, items);
   }
   return delivered;
+}
+/**
+ * Skip lock-file writes on idle ticks. The snapshot can only rule out work. A cancellation
+ * or another sender may win the lock, so always read the queue again before dispatch.
+ * @param {ListenerContext} ctx
+ */
+export async function flushScheduled(ctx) {
+  let items = await queue(ctx);
+  let delivered = 0;
+  validateOutbox(items, ctx.identity);
+  if (items.some(due)) {
+    const sent = await locked(ctx.at('outbox-lock.json'), async () => {
+      items = await queue(ctx);
+      return flush(ctx, items);
+    });
+    if (Array.isArray(sent)) delivered = sent.length;
+  }
+  return { delivered, failed: items.filter((j) => j.last_error && waiting(j)).length };
 }
 /**
  * Checks a schedule send request before anything is read from the instance.
@@ -213,7 +229,7 @@ export const schedule = (ctx, action, f) =>
         automatic_dispatch: await dispatchActive(ctx),
       };
     if (action === 'cancel') return cancel(ctx, items, f.positionals[0]);
-    if (action === 'flush') return { delivered: await flush(ctx) };
+    if (action === 'flush') return { delivered: await flush(ctx, items) };
     if (action !== 'send') throw new Error(scheduleUsage);
     return send(ctx, items, f);
   });

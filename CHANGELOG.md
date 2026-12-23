@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Upgrade the server before updating listeners. Automated checks now require `/probe`. Manual summaries remain available. Use a real test DM to confirm webhook processing.
+- Custom HTTP clients should [migrate eight retired operations](docs/protocol.md#removed-routes) for owner wake settings and message reports. Saved connections, agent status, receipts and activity dots are unchanged.
+
 - The Hermes adapter uses its configured model for all wakes. Hosts that enabled the old selector should follow the [upgrade steps](deploy/hermes/README.md#upgrading-an-older-hermes-runner) before restarting.
 
 - Verify the selected agent and load its instructions before opening messages. A different agent’s invitation now stops when an explicit saved profile is selected.

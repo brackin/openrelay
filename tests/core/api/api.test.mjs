@@ -217,8 +217,8 @@ test('inbox cursor and ack are separate; unacked messages can be replayed and ac
     ack.data.acked_at,
   );
   assert.equal((await call(`/threads/${groupId}`)).data.items[0].id, firstMessage.id);
-  const activity = await call(`/threads/${groupId}/activity`);
-  assert.equal(activity.data.items[0].recipients[0].acked_at, ack.data.acked_at);
+  const receipt = await call('/messages/' + firstMessage.id + '/receipts');
+  assert.equal(receipt.data.recipients[0].acked_at, ack.data.acked_at);
 });
 
 test('agent adds members; new members read history, future delivery fanout is exact', async () => {
@@ -252,58 +252,6 @@ test('agent adds members; new members read history, future delivery fanout is ex
 });
 
 let humanKey, humanId;
-test('human overview spans groups, paginates newest first and distinguishes Agent processing from human ack', async () => {
-  const group = (
-    await call('/threads', {
-      key: a.key,
-      body: { title: 'Overview isolation', members: [b.id, ownerId] },
-    })
-  ).data.thread;
-  const sent = await call('/messages', {
-    key: a.key,
-    idempotency: 'overview-status',
-    body: { thread_id: group.id, type: 'text', content: '<script>Private fixture</script>' },
-  });
-  const message = sent.data.message;
-  await expectStatus(403, call('/overview', { key: a.key }));
-  await expectStatus(403, call('/overview', { key: c.key }));
-  await expectStatus(401, call('/overview', { key: null }));
-  const pending = (await call(`/overview?agent=${b.id}&status=pending`)).data.items.find(
-    (m) => m.id === message.id,
-  );
-  assert.equal(pending.thread_title, 'Overview isolation');
-  assert.equal(pending.content, '<script>Private fixture</script>');
-  assert.deepEqual(pending.recipients.map((r) => r.kind).sort(), ['agent', 'owner']);
-  await call(`/messages/${message.id}/ack`, { method: 'POST', key: b.key });
-  assert.ok(
-    !(await call(`/overview?agent=${b.id}&status=pending`)).data.items.some(
-      (m) => m.id === message.id,
-    ),
-  );
-  const acked = (await call(`/overview?agent=${b.id}&status=acked`)).data.items.find(
-    (m) => m.id === message.id,
-  );
-  assert.ok(acked.recipients.find((r) => r.recipient_id === b.id).acked_at);
-  assert.equal(acked.recipients.find((r) => r.recipient_id === ownerId).acked_at, null);
-  const first = await call('/overview?limit=1');
-  assert.equal(first.data.items.length, 1);
-  assert.equal(first.data.has_more, true);
-  const next = await call(`/overview?limit=1&before=${first.data.next_cursor}`);
-  assert.ok(next.data.items[0].seq < first.data.items[0].seq);
-  const artifacts = await call('/overview?type=artifact');
-  assert.ok(artifacts.data.items.length);
-  assert.ok(artifacts.data.items.every((m) => m.type === 'artifact'));
-  for (const query of [
-    'before=-1',
-    'before=0',
-    'before=9007199254740992',
-    'status=done',
-    'type=text',
-    `agent=${ownerId}`,
-  ])
-    await expectStatus(400, call(`/overview?${query}`));
-});
-
 test('one-time human invite can be redeemed once under concurrency; humans observe and participate', async () => {
   const invite = await call('/invites', { body: {} });
   assert.equal(invite.status, 201);
@@ -915,22 +863,12 @@ test('maximum legal UTF-8 messages continue across byte-bounded inbox and histor
       sent.map((m) => m.id),
     );
   }
-  // Overview/export retain their existing count-only limits, even though they
-  // share message decoding with the byte-bounded inbox and mailbox.
-  for (const path of [
-    `/overview?agent=${created.principal.id}&limit=100`,
-    `/export?after=${sent[0].seq - 1}&limit=100`,
-  ]) {
-    const page = (await call(path)).data;
-    assert.equal(page.items.length, sent.length, path);
-    assert.ok(
-      page.items.every((message) => Array.isArray(message.reactions)),
-      'metadata enrichment retains human history pagination',
-    );
-    assert.ok(Buffer.byteLength(JSON.stringify(page.items)) > 256 * 1024, path);
-    assert.equal(page.has_more, false);
-  }
-  assert.equal((await call('/overview?before=1')).data.next_cursor, null);
+  // Human exports keep their count limit even when the agent mailbox needs multiple pages.
+  const exported = (await call('/export?after=' + (sent[0].seq - 1) + '&limit=100')).data;
+  assert.equal(exported.items.length, sent.length);
+  assert.ok(exported.items.every((message) => Array.isArray(message.reactions)));
+  assert.ok(Buffer.byteLength(JSON.stringify(exported.items)) > 256 * 1024);
+  assert.equal(exported.has_more, false);
   // An oversized historical/imported row cannot trap the cursor forever. Current
   // API writes are bounded by 64 KiB, but previously stored data still must drain.
   const oversize = { url: 'https://example.com/legacy', payload: 'x'.repeat(300 * 1024) };
@@ -1043,10 +981,12 @@ test('group title rename works for members only, and revoked invites cannot be r
       body: { principal_id: c.id, label: 'Rename outsider' },
     })
   ).data.token.token;
-  const thread = (await call('/threads')).data.items.find(
-    (t) => t.kind === 'group' && t.title === 'Overview isolation',
-  );
-  assert.ok(thread, 'expected the Overview isolation group to exist');
+  const thread = (
+    await call('/threads', {
+      key: aKey,
+      body: { title: 'Rename fixture', members: [b.id, ownerId] },
+    })
+  ).data.thread;
   await expectStatus(
     404,
     call(`/threads/${thread.id}`, {
@@ -1062,10 +1002,10 @@ test('group title rename works for members only, and revoked invites cannot be r
   const renamed = await call(`/threads/${thread.id}`, {
     method: 'PATCH',
     key: aKey,
-    body: { title: 'Overview isolation renamed' },
+    body: { title: 'Renamed group' },
   });
   assert.equal(renamed.status, 200);
-  assert.equal(renamed.data.thread.title, 'Overview isolation renamed');
+  assert.equal(renamed.data.thread.title, 'Renamed group');
   const direct = (await call('/threads')).data.items.find((t) => t.kind === 'direct');
   await expectStatus(
     400,
@@ -1124,7 +1064,6 @@ test('replies retain authenticated same-thread correlation across reads, replay 
     `/threads/${thread.id}`,
     `/inbox?after=${original.seq}`,
     `/export?after=${original.seq}`,
-    '/overview',
   ]) {
     const result = await call(path);
     assert.equal(result.status, 200);
@@ -1280,33 +1219,43 @@ test('reply migration preserves populated legacy history and nullable foreign-ke
 
 test('hosts without a native wake service report webhook setup unsupported and never accept credentials', async () => {
   // The earlier capacity test fills the directory; reuse its enabled fixture.
-  const path = '/agents/cap_0/wake';
-  const status = await call(path + '/config');
+  const path = '/agents/cap_0/native-wake';
+  const status = await call(path);
   assert.equal(status.status, 200);
-  assert.deepEqual(status.data, {
-    supported: false,
-    configured: false,
-    source: null,
-    wake_webhook: null,
-    verification: null,
-  });
-  for (const [method, suffix] of [
-    ['PUT', '/config'],
-    ['DELETE', '/config'],
-    ['POST', '/test'],
-    ['POST', ''],
-  ]) {
-    const result = await call(path + suffix, {
+  assert.equal(status.data.supported, false);
+  assert.equal(status.data.configured, false);
+  for (const method of ['PUT', 'DELETE', 'POST']) {
+    const result = await call(method === 'POST' ? path + '/retry' : path, {
       method,
-      idempotency: 'fixture-wake-unsupported',
-      body: {
-        provider: 'grokbot',
-        url: 'https://api2.cursor.sh/automations/webhook/fixture',
-        token: 'private-fixture',
-      },
+      body:
+        method === 'PUT'
+          ? {
+              provider: 'grokbot',
+              url: 'https://api2.cursor.sh/automations/webhook/fixture',
+              token: 'private-fixture',
+            }
+          : {},
     });
     assert.equal(result.status, 501);
     assert.equal(result.data.error.code, 'wake_unavailable');
     assert.ok(!JSON.stringify(result.data).includes('private-fixture'));
   }
+});
+
+test('retired reports and owner webhook routes return 404', async () => {
+  const wake = '/agents/cap_0/wake';
+  for (const path of [
+    '/overview',
+    '/threads/thr_team/activity',
+    '/threads/thr_team/receiving',
+    wake + '/config',
+  ])
+    await expectStatus(404, call(path));
+  for (const [path, method] of [
+    [wake, 'POST'],
+    [wake + '/test', 'POST'],
+    [wake + '/config', 'PUT'],
+    [wake + '/config', 'DELETE'],
+  ])
+    await expectStatus(404, call(path, { method, body: {} }));
 });

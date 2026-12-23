@@ -1,4 +1,4 @@
-// Thread operations: create, members, receiving, receipts, activity, rename and history; lists are in thread-list.ts.
+// Thread operations: create, members, receipts, rename and history; lists are in thread-list.ts.
 import { z } from 'zod/v4';
 import { directThreadId, insertMembers, messageHistory, openThread } from '../store';
 import { isCustomChannel, renameChannel } from './custom-channels';
@@ -45,14 +45,11 @@ import {
   historyPage,
   type Operation,
 } from '../operations';
-import { many, parseJsonColumn, run, tx, shape, text as column } from '../db';
+import { run, tx } from '../db';
 import {
-  date,
-  id as idSchema,
   CompactThread,
   MessageReceipts,
   Principal as PrincipalSchema,
-  Receipt,
   Thread,
   ThreadPage,
 } from '../api-schemas';
@@ -157,31 +154,6 @@ const addMembers = operation({
   },
 });
 
-const readReceiving = operation({
-  method: 'GET',
-  path: '/threads/{id}/receiving',
-  auth: 'signed-in',
-  params: pathId,
-  summary: 'Read notification receiver connectivity for conversation Agents',
-  description:
-    'Same access rules as thread history. ' +
-    'There is no agent push stream, so connected is null for enabled Agents and false for disabled ones; Agents receive through periodic checks and wake services.',
-  responses: z.object({
-    items: z.array(z.object({ principal_id: idSchema, connected: z.boolean().nullable() })),
-  }),
-  run({ env, p }, { params }) {
-    threadAccess(env, params.id, p);
-    const members = threadMembers(env, params.id).filter((principal) => principal.kind === 'agent');
-    // No agent push stream exists, so an enabled Agent's connection is unknown (null).
-    return reply({
-      items: members.map((principal) => ({
-        principal_id: principal.id,
-        connected: principal.active ? null : false,
-      })),
-    });
-  },
-});
-
 const readThreadReceipts = operation({
   method: 'GET',
   path: '/threads/{id}/receipts',
@@ -199,42 +171,6 @@ const readThreadReceipts = operation({
     threadAccess(env, params.id, p);
     const messages = threadMessageReferences(env, params.id, ids);
     return reply({ items: messageReceipts(env, messages) });
-  },
-});
-
-const readActivity = operation({
-  method: 'GET',
-  path: '/threads/{id}/activity',
-  auth: 'signed-in',
-  params: pathId,
-  summary: 'Read the latest 20 message handoffs and receipts',
-  responses: z.object({
-    items: z.array(
-      z.object({
-        message_id: idSchema,
-        seq: z.int(),
-        sender_id: idSchema,
-        type: z.enum(['text', 'json', 'url', 'artifact']),
-        created_at: date,
-        recipients: z.array(Receipt),
-      }),
-    ),
-  }),
-  run({ env, p }, { params }) {
-    threadAccess(env, params.id, p);
-    const results = many(
-      env.DB,
-      shape({ recipients: column }),
-      `WITH recent AS (SELECT * FROM messages WHERE thread_id = ? ORDER BY seq DESC LIMIT 20)
-      SELECT m.id AS message_id, m.seq, m.sender_id, m.type, m.created_at,
-      COALESCE((SELECT json_group_array(json_object('recipient_id', d.recipient_id, 'acked_at', d.acked_at))
-        FROM deliveries d WHERE d.message_seq = m.seq), '[]') AS recipients
-      FROM recent m ORDER BY m.seq DESC`,
-      params.id,
-    );
-    return reply({
-      items: results.map((row) => ({ ...row, recipients: parseJsonColumn(row.recipients) })),
-    });
   },
 });
 
@@ -335,9 +271,7 @@ export const threadOperations: Operation[] = [
   createThread,
   listThreads,
   addMembers,
-  readReceiving,
   readThreadReceipts,
-  readActivity,
   renameThread,
   readThread,
 ];

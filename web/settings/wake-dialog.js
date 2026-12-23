@@ -1,5 +1,5 @@
 // @ts-check
-// Wake setup dialog: native, events and legacy webhook configuration with write-only credentials.
+// Wake setup dialog: native and MCP Events wake-ups with write-only credentials.
 import { pendingWake, wakeSummary, subscriptionActive, agentWakeSummary } from './wake-status.js';
 import { $, el, button } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
@@ -72,15 +72,6 @@ function subscriptionDetails(subscription, index, formatDate) {
     );
   return details;
 }
-/**
- * The API path for one change: native and MCP Events wake-ups, or the legacy webhook.
- * @param {'events' | 'grok'} kind @param {boolean} retry @param {boolean} legacy
- */
-function changePath(kind, retry, legacy) {
-  if (legacy) return retry ? 'wake' : 'wake/config';
-  return (kind === 'events' ? 'event-wake' : 'native-wake') + (retry ? '/retry' : '');
-}
-
 /** The Routine's status, with its pending count and any stall. @param {any} native */
 function nativeStatus(native) {
   const pending = pendingWake(native);
@@ -92,14 +83,6 @@ function nativeStatus(native) {
       : '')
   );
 }
-/** What a change did. @param {boolean} retry @param {boolean} legacy @param {any} response */
-function changeResult(retry, legacy, response) {
-  if (!retry) return 'Wake-up connection disconnected. The agent’s inbox and access are unchanged.';
-  return legacy && response.queued === false
-    ? 'No pending addressed messages need an inbox check.'
-    : 'Inbox check requested. The app may start an agent run; messages stay pending until handled.';
-}
-
 function promptsFor(agent) {
   const common =
     `This setup is for ${JSON.stringify(agent.name)} with principal ID ${JSON.stringify(agent.id)}. ` +
@@ -136,7 +119,7 @@ function subscriptionCard(subscription, index, { busy, change, formatDate }) {
 }
 
 /** One session per opening, even if the same agent is selected twice.
- * @typedef {{ agent: any, base: string, native: any, events: any, legacy: boolean, busy: boolean, prompts: Record<string, string> }} WakeSession
+ * @typedef {{ agent: any, base: string, native: any, events: any, busy: boolean, prompts: Record<string, string> }} WakeSession
  */
 export class WakeDialog {
   /** @type {WakeSession | null} */
@@ -215,7 +198,6 @@ export class WakeDialog {
       prompts,
       native: null,
       events: null,
-      legacy: false,
       busy: false,
     };
     $('form#wake-form').reset();
@@ -316,26 +298,6 @@ export class WakeDialog {
     }
   }
 
-  legacyWake(value, agent) {
-    const pending = Number(this.options.getReceiving(agent.id)?.pending_count || 0);
-    return {
-      ...value,
-      ...value.wake_webhook,
-      state: value.wake_webhook?.state || (value.configured ? 'idle' : 'waiting_for_connection'),
-      pending_wake_count: pending,
-      manual_retry_available: Boolean(value.configured && pending),
-    };
-  }
-
-  /** @param {WakeSession} state */
-  async loadLegacy(state, opening = false) {
-    const config = await this.options.api(state.base + 'wake/config');
-    if (state !== this.session) return;
-    state.native = this.legacyWake(config, state.agent);
-    state.legacy = config.supported !== false;
-    if (opening && state.legacy && state.events?.supported === false) this.method.value = 'grok';
-  }
-
   load(opening = false) {
     return this.run(async (state) => {
       const results = await Promise.allSettled(
@@ -347,13 +309,9 @@ export class WakeDialog {
       [state.native, state.events] = results.map((item) =>
         item.status === 'fulfilled' ? item.value : { load_error: true },
       );
-      state.legacy = false;
 
       const failed = results.some((item) => item.status === 'rejected');
-      if (state.native?.supported === false) {
-        state.native = { load_error: true };
-        await this.loadLegacy(state, true);
-      } else if (opening && !failed) {
+      if (opening && !failed) {
         // The list can predate a save. Refreshes must preserve the user's choice.
         this.method.value = openingMethod(state.native, state.events);
       }
@@ -368,16 +326,17 @@ export class WakeDialog {
     this.clearCredentials();
     this.clearMessages();
     return this.run(async (state) => {
-      const legacy = kind === 'grok' && state.legacy;
+      const path = kind === 'events' ? 'event-wake' : 'native-wake';
       const retry = action === 'retry';
-      const response = await this.options.api(state.base + changePath(kind, retry, legacy), {
+      const response = await this.options.api(state.base + path + (retry ? '/retry' : ''), {
         method: retry ? 'POST' : 'DELETE',
         data: subscriptionId ? { subscription_id: subscriptionId } : {},
       });
       if (state !== this.session) return;
-      if (legacy) await this.loadLegacy(state);
-      else state[kind === 'events' ? 'events' : 'native'] = response;
-      return changeResult(retry, legacy, response);
+      state[kind === 'events' ? 'events' : 'native'] = response;
+      return retry
+        ? 'Inbox check requested. The app may start an agent run. Messages stay pending until handled.'
+        : 'Wake-up connection disconnected. The agent’s inbox and access are unchanged.';
     });
   }
 
@@ -390,14 +349,14 @@ export class WakeDialog {
     this.clearCredentials();
     this.clearMessages();
     return this.run(async (state) => {
-      const { agent, base, legacy } = state;
-      const response = await this.options.api(base + (legacy ? 'wake/config' : 'native-wake'), {
+      const { agent, base } = state;
+      const response = await this.options.api(base + 'native-wake', {
         method: 'PUT',
         data,
       });
       if (state !== this.session) return;
-      state.native = legacy ? this.legacyWake(response, agent) : response;
-      return `Connection saved for ${agent.name}. ${state.legacy ? 'New addressed messages can request a wake-up. Use Ask agent to check now for messages already waiting.' : 'Pending addressed messages are eligible for a wake-up.'}`;
+      state.native = response;
+      return `Connection saved for ${agent.name}. Pending addressed messages are eligible for a wake-up.`;
     });
   }
   async update() {
@@ -405,7 +364,7 @@ export class WakeDialog {
     if (!state || state.busy) return;
     const current = this.options.getReceiving(state.agent.id);
     if (!current) return;
-    if (!current.native_wake || current.native_wake.supported === false) {
+    if (!current.native_wake) {
       await this.load();
       return;
     }

@@ -44,12 +44,12 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `agents/pairing.ts` | HTTP routes | Owner-created agent invitations, public resolve and one-device redemption. |
 | `messages/message-input.ts` | Validation | Content, destination and notification rules for sends. Edits reuse the text rule. |
 | `messages/send-message.ts` | HTTP routes | Resolves conversation access, recipients and topic for `POST /messages`. Handles idempotent replays. |
-| `messages/message-routes.ts` | HTTP routes | Inbox, receipts, single-message reads, overview and export. |
+| `messages/message-routes.ts` | HTTP routes | Inbox, receipts, single-message reads and export. |
 | `messages/acknowledgments.ts` | HTTP routes | One delivery ACK or a batch of up to 50, including the MCP single-ID and array forms. |
 | `conversations/closed-topics.ts` | HTTP routes | Owner close and reopen, settling outstanding agent deliveries and clearing the current owner question on close. |
 | `messages/message-edits.ts` | HTTP routes | The sender editing their own text message (`PATCH /messages/{id}`, MCP `edit_message`) with the earlier text kept, and the browser's `/browser/edits` feed. |
 | `conversations/thread-list.ts` | HTTP routes | Conversation lists sorted by creation or latest activity, and the compact summaries MCP returns. |
-| `conversations/thread-routes.ts` | HTTP routes | Conversation creation, members, receiving, receipts, activity, rename and flat history under `/threads`. |
+| `conversations/thread-routes.ts` | HTTP routes | Conversation creation, members, receipts, rename and flat history under `/threads`. |
 | `conversations/custom-channels.ts` | HTTP routes | Owner-created channels, their directory, name validation and transactional deletion. |
 | `conversations/team.ts` | HTTP routes | Shared channel list, the Team page, topic lists and topic status. |
 | `conversations/topics.ts` | HTTP routes | One topic: root and replies, catch-up, follow preference and read marker. |
@@ -77,8 +77,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `mcp/mcp-oauth-tokens.ts` | Library | PKCE code exchange, rotating refresh grants, revocation, and the checks that keep OAuth access keys on `/mcp`. |
 | `mcp/mcp-oauth-params.ts` | Library | The OAuth scope, lifetimes, public-endpoint headers and per-parameter checks. |
 | `mcp/mcp-events.ts` | HTTP routes | MCP Events subscription methods and the owner's event-wake settings. |
-| `delivery/native-wake.ts` | HTTP routes | Owner-only status, configuration and retry for the native wake service. |
-| `delivery/wake-routes.ts` | HTTP routes | Legacy `/receiver/wake` and `/agents/:id/wake` routes mapped onto native wake; 501 when unsupported. |
+| `delivery/native-wake.ts` | HTTP routes | Owner wake settings and retries, plus each agent’s own read-only `/receiver/wake` status. |
 | `delivery/receiver.ts` | HTTP routes | Receiver leases and direct-endpoint registration, and signed direct delivery hints. |
 | `agents/agent-output.ts` | Library | Resolves sender names for compact reads after access checks. The query flag lives in `operation-fields.ts`. |
 | `agents/avatar.ts` | Library | Validates presets and uploaded images. New agents default to a preset from `web/shared/agent-icons.js` only when the caller omits the avatar. |

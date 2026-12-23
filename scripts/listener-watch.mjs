@@ -11,7 +11,7 @@ import { startDirect } from './direct-delivery.mjs';
 import { requestJSON } from './client-transport.mjs';
 import { backoff, pause } from './private-state.mjs';
 import { readJSON, locked, connectionEnv } from './listener-context.mjs';
-import { flush } from './listener-outbox.mjs';
+import { flushScheduled } from './listener-outbox.mjs';
 
 /** @typedef {import('./listener-context.mjs').ListenerContext} ListenerContext */
 /** @typedef {import('./listener-check.mjs').CheckResult} CheckResult */
@@ -156,10 +156,7 @@ export async function watch(ctx, runCheck) {
     const stopHost = engine ? await serveChecks(ctx.root, requests.request) : null;
     const direct = await optionalDirect(ctx, controller.signal, requests.request);
     // Local outbox checks do not poll the cloud or invoke models.
-    const scheduled = setInterval(
-      () => void locked(ctx.at('outbox-lock.json'), () => flush(ctx)).catch(() => {}),
-      1000,
-    );
+    const scheduled = setInterval(() => void flushScheduled(ctx).catch(() => {}), 1000);
     try {
       await deliver(controller.signal, requests, () => runCheck(engine));
       return { stopped: true };

@@ -4,7 +4,6 @@
 // one model turn over the pending page. A drain that starts a model turn first saves
 // status.json with model_started, so a crash mid-turn is visible. Session wakes are recorded in
 // wake.json and verified against message receipts on the next check (last-wake.json).
-import { rename } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { wakePrompt, wakeSession } from './session-wake.mjs';
 import { validateRuntimeResult } from './runtime-result.mjs';
@@ -15,7 +14,6 @@ import {
   readJSON,
   processRun,
   connectionEnv,
-  call,
   pendingPage,
   probeMailbox,
   acknowledged,
@@ -24,9 +22,7 @@ import {
 /** @typedef {import('./listener-context.mjs').ListenerContext} ListenerContext */
 /** @typedef {import('./listener-check.mjs').Mailbox} Mailbox */
 /**
- * One drain: the installed recipe, what the check observed, the state it reports and its
- * summary files.
- * @typedef {{ runner: any, mailbox: Mailbox, state: import('./listener-check.mjs').CompletedCheck, files: import('./listener-check.mjs').SummaryFiles }} Drain
+ * @typedef {{ runner: any, mailbox: Mailbox, state: import('./listener-check.mjs').CompletedCheck }} Drain
  */
 /**
  * The openrelay-wake-v1 input an independent recipe receives on stdin.
@@ -79,17 +75,14 @@ async function receipts(ctx, ids) {
   return { count: ids.length - unacknowledged.length, unacknowledged };
 }
 /**
- * Records the earlier session wake's acknowledged messages in last-wake.json and keeps the
- * rest in wake.json.
+ * Record ACKs only for the current session, keeping unacknowledged IDs for the next check.
  * @param {ListenerContext} ctx
+ * @param {any} previous
+ * @param {string} target
  */
-export async function verifyWake(ctx) {
-  const { identity, settings, at } = ctx;
-  const previous = await readJSON(at('wake.json'), null),
-    runner = settings ? await readJSON(settings.runner_file, null) : null;
-  if (!previous?.ids?.length || runner?.mode !== 'session') return { verified: false };
-  const target = wakeTarget(identity, runner);
-  if (previous.target !== target) return { verified: false };
+async function verifyWake(ctx, previous, target) {
+  if (!previous?.ids?.length || previous.target !== target) return;
+  const { identity, at } = ctx;
   const { count, unacknowledged } = await receipts(ctx, previous.ids);
   if (count) {
     await privateWrite(at('last-wake.json'), {
@@ -104,7 +97,6 @@ export async function verifyWake(ctx) {
     previous.ids = unacknowledged;
     await privateWrite(at('wake.json'), previous);
   }
-  return { verified: count > 0, pending: unacknowledged.length > 0 };
 }
 /**
  * The native runtime answers each pending message; the watch's resident runtime when this check
@@ -144,14 +136,7 @@ function pendingIds(page) {
  */
 const wakeFingerprint = (ids, mailbox) =>
   createHash('sha256')
-    .update(
-      JSON.stringify({
-        ids,
-        membership: mailbox.kind === 'probe' ? mailbox.next.membership_cursor : undefined,
-        changed:
-          mailbox.kind === 'summary' ? mailbox.summary.new_chats.map((c) => c.id) : undefined,
-      }),
-    )
+    .update(JSON.stringify({ ids, membership: mailbox.next.membership_cursor }))
     .digest('hex');
 /**
  * Whether the same work was submitted to the same session in the last 90 seconds.
@@ -190,8 +175,7 @@ async function submitWake(ctx, { runner, mailbox, state }, { target, fingerprint
   state.wake_transport = accepted.transport;
 }
 /**
- * A bound session is woken to work through its inbox. The previous wake and its target are read
- * before verifyWake updates wake.json.
+ * Check receipts for the previous wake even if the inbox is now empty.
  * @param {ListenerContext} ctx
  * @param {Drain} drain
  */
@@ -199,7 +183,7 @@ async function session(ctx, drain) {
   const { runner, mailbox, state } = drain;
   const previous = await readJSON(ctx.at('wake.json'), null),
     target = wakeTarget(ctx.identity, runner);
-  await verifyWake(ctx);
+  await verifyWake(ctx, previous, target);
   if (!mailbox.pending) return;
   const ids = pendingIds(await pendingPage(ctx));
   if (!ids.length) {
@@ -269,24 +253,12 @@ function preloadedInput(ctx, inputs, changed) {
   return Buffer.byteLength(input, 'utf8') <= 48 * 1024 ? input : null;
 }
 /**
- * Whether attention mail remains after the model turn: a count from the summary inbox, or the
- * probe's answer.
- * @param {ListenerContext} ctx
- * @param {boolean} summarized
- */
-async function pendingAfter(ctx, summarized) {
-  if (summarized) return (await call(ctx, ['inbox', '--attention-only'])).length;
-  const after = await probeMailbox(ctx);
-  if (after.agent?.id !== ctx.identity.principal_id || typeof after.pending !== 'boolean')
-    throw new Error('Invalid mailbox probe response after model turn.');
-  return after.pending;
-}
-/**
  * Runs the independent recipe over the pending page, then counts the acknowledged messages.
  * @param {ListenerContext} ctx
  * @param {Drain} drain
  */
-async function modelTurn(ctx, { runner, mailbox, state }) {
+async function independent(ctx, { runner, mailbox, state }) {
+  if (!mailbox.pending) return;
   const envelope = runner.input_protocol;
   const preload = !envelope && runner.mode === undefined && runner.preload_start === true;
   const inputs = await pendingPage(ctx, preload);
@@ -311,19 +283,7 @@ async function modelTurn(ctx, { runner, mailbox, state }) {
   );
   state.model_finished_at = new Date().toISOString();
   state.acknowledged = (await receipts(ctx, processingIds)).count;
-  state.pending_after = await pendingAfter(ctx, mailbox.kind === 'summary');
-}
-/**
- * An independent recipe runs one model turn when mail is pending. A summary fallback's cache is
- * replaced only when the summary persisted its state.
- * @param {ListenerContext} ctx
- * @param {Drain} drain
- */
-async function independent(ctx, drain) {
-  const { mailbox, files } = drain;
-  if (mailbox.pending) await modelTurn(ctx, drain);
-  if (mailbox.kind === 'summary' && mailbox.summary.summary_state?.persisted)
-    await rename(files.candidate, files.cache);
+  state.pending_after = (await probeMailbox(ctx)).pending;
 }
 /** @type {Record<'native' | 'session' | 'independent', (ctx: ListenerContext, drain: Drain) => Promise<void>>} */
 export const drains = { native, session, independent };

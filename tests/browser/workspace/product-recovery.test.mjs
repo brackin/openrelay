@@ -114,79 +114,6 @@ test(
 );
 
 test(
-  'Webhook-only wake settings reuse the existing private configuration and one form',
-  { timeout: 20000 },
-  async (t) => {
-    const { page, base, requests, muse } = await fixture(t);
-    const agent = '/agents/' + muse.principal.id;
-    // Simulate an older host. Keep all wake requests in this browser.
-    await page.route('**/api/v1/agents/receiving', async (route) => {
-      const data = await (await route.fetch()).json();
-      const person = data.items.find((item) => item.id === muse.principal.id);
-      await route.fulfill({
-        json: {
-          items: [
-            {
-              ...person,
-              pending_count: 1,
-              native_wake: null,
-              event_wake: null,
-              wake_webhook: { state: 'idle' },
-            },
-          ],
-        },
-      });
-    });
-    await page.route('**/api/v1' + agent + '/**', (route) => {
-      const path = new URL(route.request().url()).pathname;
-      if (path.endsWith('/wake/config'))
-        return route.fulfill({
-          json: {
-            supported: true,
-            configured: true,
-            source: 'owner',
-            wake_webhook: { state: 'idle' },
-          },
-        });
-      if (path.endsWith('/wake')) return route.fulfill({ status: 202, json: { queued: true } });
-      return route.fulfill({ json: { supported: false, configured: false, subscriptions: [] } });
-    });
-    await page.goto(base + '/agents.html#wake-agent=' + muse.principal.id);
-    await page.locator('#wake-dialog').waitFor();
-    await page.locator('#wake-method').selectOption('grok');
-    await page.waitForFunction(
-      () => document.querySelector('#wake-state').textContent.startsWith('Connected'),
-      undefined,
-      { timeout: 5000 },
-    );
-    assert.equal(await page.locator('.agent-delivery').textContent(), 'Automatic');
-    await page.locator('#wake-url').fill('https://api2.cursor.sh/automations/webhook/fixture');
-    await page.locator('#wake-token').fill('fixture');
-    await page.locator('#wake-save').click();
-    await page.waitForFunction(() =>
-      document.querySelector('#wake-result').textContent.includes('saved'),
-    );
-    assert.equal(
-      requests.filter((item) => item.path === agent + '/wake/config' && item.method === 'PUT')
-        .length,
-      1,
-    );
-    assert.equal(
-      requests.filter((item) => item.path.endsWith('/native-wake') && item.method === 'PUT').length,
-      0,
-    );
-    await page.locator('#wake-retry').click();
-    await page.waitForFunction(() =>
-      document.querySelector('#wake-result').textContent.includes('requested'),
-    );
-    assert.equal(
-      requests.filter((item) => item.path === agent + '/wake' && item.method === 'POST').length,
-      1,
-    );
-  },
-);
-
-test(
   'a fresh native instance opens owner setup from the home page and enters Team',
   { timeout: 30000 },
   async (t) => {
@@ -253,25 +180,30 @@ test(
   },
 );
 
-test(
-  'a native status outage remains unavailable and never switches storage backends',
-  { timeout: 20000 },
-  async (t) => {
-    const { page, base, requests, muse } = await fixture(t);
-    await page.route('**/api/v1/agents/' + muse.principal.id + '/native-wake', (route) =>
-      route.fulfill({ status: 503, json: { error: { message: 'Temporary status outage' } } }),
-    );
-    await page.goto(base + '/agents.html#wake-agent=' + muse.principal.id);
-    await page.locator('#wake-dialog').waitFor();
-    await page.waitForFunction(
-      () => document.querySelector('#wake-state').textContent === 'Status unavailable',
-      undefined,
-      { timeout: 5000 },
-    );
-    assert.equal(await page.locator('#wake-save').isDisabled(), true);
-    assert.equal(requests.filter((item) => item.path.endsWith('/wake/config')).length, 0);
-  },
-);
+for (const [status, json] of [
+  [200, { supported: false, configured: false }],
+  [503, { error: { message: 'Temporary status outage' } }],
+]) {
+  test(
+    'unavailable native wake settings disable credential changes (' + status + ')',
+    { timeout: 20000 },
+    async (t) => {
+      const { page, base, requests, muse } = await fixture(t);
+      await page.route('**/api/v1/agents/' + muse.principal.id + '/native-wake', (route) =>
+        route.fulfill({ status, json }),
+      );
+      await page.goto(base + '/agents.html#wake-agent=' + muse.principal.id);
+      await page.locator('#wake-dialog').waitFor();
+      await page.waitForFunction(
+        (label) => document.querySelector('#wake-state').textContent === label,
+        status === 200 ? 'Unavailable on this server' : 'Status unavailable',
+        { timeout: 5000 },
+      );
+      assert.equal(await page.locator('#wake-save').isDisabled(), true);
+      assert.equal(requests.filter((item) => item.path.endsWith('/wake/config')).length, 0);
+    },
+  );
+}
 
 test('a failed sign-in after owner creation retries with the saved access key', async (t) => {
   const { page, base, setupSecret } = await nativeBrowserFixture(t, { initialize: false });

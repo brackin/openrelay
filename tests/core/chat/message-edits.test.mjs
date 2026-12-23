@@ -91,9 +91,6 @@ test('the sender edits their own text; the message keeps its place, recipients a
     topics: (
       await f.call('/threads/' + sent.thread_id + '/topics', { key: f.c.key })
     ).data.items.find((m) => m.id === sent.id),
-    overview: (await f.call('/overview', { key: f.owner.key })).data.items.find(
-      (m) => m.id === sent.id,
-    ),
     export: (await f.call('/export', { key: f.owner.key })).data.items.find(
       (m) => m.id === sent.id,
     ),

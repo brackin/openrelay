@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 import { mkdtemp, writeFile, readFile, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:http';
+import { flushScheduled } from '../../../scripts/listener-outbox.mjs';
 import { automation } from '../../../scripts/automation.mjs';
 
 async function fixture(t) {
@@ -73,6 +75,27 @@ const legacyJob = (patch = {}) => ({
   content: 'Scheduled fixture',
   next_at: past,
   ...patch,
+});
+
+test('idle outbox skips the lock and due work is rechecked under it', async (t) => {
+  const f = await fixture(t);
+  const lock = f.queuePath + '.lock';
+  const ctx = { identity: f.config, paths: { queue: f.queuePath }, at: () => lock };
+  const idle = { delivered: 0, failed: 0 };
+  await writeFile(lock, '{}');
+  assert.deepEqual(await flushScheduled(ctx), idle);
+  await f.writeQueue([legacyJob({ next_at: '2099-01-01T00:00:00.000Z', last_error: 'retry' })]);
+  assert.deepEqual(await flushScheduled(ctx), { delivered: 0, failed: 1 });
+  await f.writeQueue([legacyJob()]);
+  await assert.rejects(flushScheduled(ctx), /Invalid automation lock/);
+  await rm(lock);
+  // Simulate a cancellation between the first snapshot and acquiring the lock.
+  ctx.at = () => {
+    writeFileSync(f.queuePath, JSON.stringify([legacyJob({ cancelled: true })]));
+    return lock;
+  };
+  assert.deepEqual(await flushScheduled(ctx), idle);
+  assert.equal(f.requests.length, 0);
 });
 
 test('scheduled text uses the API UTF-8 byte limit and preserves exact boundary content', async (t) => {

@@ -12,43 +12,6 @@ export const timestamp = (value) =>
   typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value))
     ? value
     : null;
-/** @type {(proof: any) => boolean} */
-const namesTestMessage = (proof) =>
-  typeof proof?.message_id === 'string' &&
-  /^msg_[A-Za-z0-9_]{1,76}$/.test(proof.message_id) &&
-  typeof proof.thread_id === 'string' &&
-  /^thr_[A-Za-z0-9_]{1,76}$/.test(proof.thread_id);
-/**
- * A test message's processing state: a reply and an ACK verify it.
- * @param {string | null} reply_at
- * @param {string | null} acked_at
- */
-function processingState(reply_at, acked_at) {
-  if (reply_at && acked_at) return 'verified';
-  if (reply_at) return 'replied';
-  return acked_at ? 'acked' : 'waiting';
-}
-/**
- * A wake test message's processing evidence, when its state matches its timestamps.
- * @param {any} proof
- */
-export function wakeVerification(proof) {
-  if (!namesTestMessage(proof)) return null;
-  const created_at = timestamp(proof.created_at),
-    reply_at = timestamp(proof.reply_at),
-    acked_at = timestamp(proof.acked_at);
-  const state = processingState(reply_at, acked_at);
-  if (!created_at || proof.state !== state) return null;
-  return {
-    state,
-    message_id: proof.message_id,
-    thread_id: proof.thread_id,
-    created_at,
-    reply_at,
-    acked_at,
-  };
-}
-
 /** The instance origin wake status reports; a URL override must not name another instance. */
 function wakeOrigin({ instance, config }) {
   const url = new URL(instance);
@@ -134,7 +97,7 @@ async function wakeStatus(session) {
     source: ['private', 'operator'].includes(data.source) ? data.source : null,
     // Never echo an arbitrary server configuration object into a host transcript.
     wake_webhook: safeWake(data.wake_webhook),
-    verification: wakeVerification(data.verification),
+    verification: null,
     next: data.supported
       ? 'This configuration address requires the owner’s existing sign-in; it grants no access by itself. Never send credentials in chat. Trigger acceptance does not verify message processing.'
       : 'Webhook setup is unavailable through this connection. Open Settings → this agent’s Wake-up settings to check the supported Grok Routine or MCP event options. Keep the existing receiving preference; a connection alone does not authorize a schedule.',

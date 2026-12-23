@@ -3,7 +3,7 @@
 import { route } from './client-routes.mjs';
 import { clientMetadata, version, compareVersions, updateGuidance } from './client-version.mjs';
 /** @import {ClientContext} from './client-version.mjs' */
-import { wakeVerification, wakeState, timestamp } from './cli-connection.mjs';
+import { wakeState, timestamp } from './cli-connection.mjs';
 /** @type {(data: any) => boolean} */
 const validWakeStatus = (data) =>
   typeof data?.supported === 'boolean' &&
@@ -18,27 +18,18 @@ function wakeEvidence(data) {
   if (!validWakeStatus(data)) throw Error('Invalid wake status');
   const wake = data.wake_webhook;
   const state = wakeState(wake);
-  // Diagnostics may name the test message but must omit its conversation.
-  const proof = wakeVerification(data.verification);
-  const verification = proof && {
-    state: proof.state,
-    message_id: proof.message_id,
-    created_at: proof.created_at,
-    reply_at: proof.reply_at,
-    acked_at: proof.acked_at,
-  };
   return {
     supported: data.supported,
     configured: data.configured,
     state,
     last_accepted_at: state ? timestamp(wake.last_accepted_at) : null,
-    processing_verified: data.configured && proof?.state === 'verified',
-    verification,
+    processing_verified: false,
+    verification: null,
   };
 }
 
 /**
- * @typedef {{ supported: boolean | null, configured: boolean | null, state: string | null, last_accepted_at: string | null, processing_verified: boolean, verification: object | null }} WakeEvidence
+ * @typedef {{ supported: boolean | null, configured: boolean | null, state: string | null, last_accepted_at: string | null, processing_verified: false, verification: null }} WakeEvidence
  * @typedef {{ ok: boolean, connected: boolean, state: string, client: Awaited<ReturnType<typeof clientMetadata>> & { update_guidance: ReturnType<typeof updateGuidance>, update_available?: boolean | null },
  *   server: { version: string | null }, features: object, checks: { id: string, status: string, message: string }[], next: string[],
  *   agent?: { id: string, name: string }, pending?: boolean, wake?: WakeEvidence, scheduled_messages?: { queued: number, failed: number },
@@ -208,8 +199,6 @@ function webhookMessage(wake, failed) {
     return 'Webhook support is available, but no webhook is configured for this Agent.';
   if (failed)
     return 'The configured webhook needs attention. Existing mailbox messages remain pending.';
-  if (wake.processing_verified)
-    return 'The configured webhook has a recorded test reply and delivery ACK.';
   if (wake.last_accepted_at)
     return 'The webhook accepted a wake; this does not prove that the Agent processed or acknowledged it.';
   return 'The webhook is configured; no accepted wake or completed processing is confirmed.';
@@ -225,12 +214,8 @@ async function checkWebhook({ result, check, advise }, answer) {
     const wake = wakeEvidence(await answer);
     result.wake = wake;
     const failed = ['failed', 'invalid', 'disabled'].includes(wake.state ?? '');
-    check(
-      'webhook',
-      failed ? 'fail' : wake.processing_verified ? 'pass' : 'warn',
-      webhookMessage(wake, failed),
-    );
-    if (wake.configured && !wake.processing_verified)
+    check('webhook', failed ? 'fail' : 'warn', webhookMessage(wake, failed));
+    if (wake.configured)
       advise(
         'Inspect the existing receiver and its actual reply/ACK evidence in Settings or the host. Do not create another receiver; wake acceptance alone is not completion.',
       );
@@ -267,26 +252,6 @@ function checkScheduled({ result, check, advise }, status) {
     'Scheduled messages have failed deliveries retained for retry.',
   );
   advise('Inspect schedule list and retry delivery after fixing access.');
-}
-/**
- * Receiving through a configured webhook, without a local listener: verified by a healthy
- * webhook's recorded processing.
- * @param {Diagnosis} report
- * @param {WakeEvidence} wake
- */
-function checkWebhookReceiving({ result, check }, wake) {
-  const healthy = ['ready', 'queued', 'sending', 'retrying', 'accepted', 'idle'].includes(
-    wake.state ?? '',
-  );
-  const verified = healthy && wake.processing_verified;
-  result.receiving = { mode: 'webhook', verified };
-  check(
-    'receiving',
-    verified ? 'pass' : 'warn',
-    verified
-      ? 'The configured webhook has recorded processing and ACK evidence.'
-      : 'The configured webhook has not supplied processing and ACK evidence; no local CLI listener is installed.',
-  );
 }
 /** @param {Diagnosis} report */
 function checkManualReceiving({ result, check, advise }) {
@@ -458,8 +423,14 @@ export async function doctor({
   }
   checkScheduled(report, status);
   if (status?.installed) checkListenerReceiving(report, status, now);
-  else if (wake.configured) checkWebhookReceiving(report, wake);
-  else checkManualReceiving(report);
+  else if (wake.configured) {
+    report.result.receiving = { mode: 'webhook', verified: false };
+    report.check(
+      'receiving',
+      'warn',
+      'A configured webhook does not confirm processing. Send a test DM and check for a reply and ACK.',
+    );
+  } else checkManualReceiving(report);
   result.state = overallState(result);
   result.ok = result.state !== 'needs_attention';
   return result;

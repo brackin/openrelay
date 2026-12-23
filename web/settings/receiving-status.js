@@ -12,7 +12,7 @@ import { keepFocus, tree, say } from './settings-content.js';
  * @typedef {{ id: string, name: string, active: number, avatar?: string | null, pending_count: number,
  *   last_checked_at?: string | null, last_ack_at?: string | null,
  *   oldest_pending?: { id: string, thread_id: string, topic_root_id?: string | null, created_at: string } | null,
- *   native_wake?: any, event_wake?: any, wake_webhook?: { state: string } | null }} ReceivingAgent
+ *   native_wake?: any, event_wake?: any }} ReceivingAgent
  */
 /**
  * How diagnostics word each overall wake state, with its tone class.
@@ -86,7 +86,6 @@ const unknownNow = (p) => ({
   ...p,
   native_wake: mark(p.native_wake, { load_error: true }),
   event_wake: mark(p.event_wake, { load_error: true }),
-  wake_webhook: mark(p.wake_webhook, { state: 'unknown' }),
 });
 
 export class ReceivingPage {

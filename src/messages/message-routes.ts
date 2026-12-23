@@ -1,7 +1,7 @@
-// Message operations: inbox, delivery ACK, receipts, reading, overview and export; sending is in send-message.ts.
+// Message operations: inbox, delivery ACK, receipts, reading and export; sending is in send-message.ts.
 import { z } from 'zod/v4';
 import { taskUpdates } from '../tasks/task-records';
-import { principalKind, type Env, type Principal } from '../types';
+import type { Env, Principal } from '../types';
 import { decodeMessage, isHistoryRow, isMessageRow, listInbox } from '../store';
 import { fail } from '../security';
 import { memberOf } from '../conversations/conversation-access';
@@ -12,17 +12,15 @@ import { reactionCursor, reactionUpdates, updates } from './reactions';
 import { heldVersion, wakePolicy } from '../agents/coordination';
 import { agentRead } from '../agents/agent-output';
 import { sendMessage } from './send-message';
-import { agentReads, cursorMessage, messagePaging } from './message-pages';
+import { agentReads, messagePaging } from './message-pages';
 import {
   compact,
-  cursor,
   flag,
   flagValue,
   identifier,
   limit,
   operation,
   pageQuery,
-  refuse,
   reply,
   pathId,
   toolCompact,
@@ -31,8 +29,8 @@ import {
   wideCursor,
   type Operation,
 } from '../operations';
-import { both, many, maybe, one, parseJsonColumn, shape, text as column } from '../db';
-import { Message, MessagePage, MessageReceipts, OverviewMessage, Receipt } from '../api-schemas';
+import { many, maybe, one, shape, text as column } from '../db';
+import { Message, MessagePage, MessageReceipts, Receipt } from '../api-schemas';
 import { InboxPage } from '../status-schemas';
 
 /** Agents that keep no reaction cursor would see the same recent reactions on every read, so
@@ -193,110 +191,6 @@ const readMessage = operation({
   },
 });
 
-/** The overview's agent filter must name an Agent. */
-function requireAgent(env: Env, agent: string) {
-  const target = one(
-    env.DB,
-    shape({ kind: principalKind }),
-    'SELECT kind FROM principals WHERE id=?',
-    agent,
-  );
-  if (!target) fail(404, 'not_found', 'Principal not found.');
-  if (target.kind !== 'agent') fail(400, 'invalid_field', 'agent must identify an Agent.');
-}
-const agentDelivery =
-  "SELECT 1 FROM deliveries d JOIN principals r ON r.id = d.recipient_id WHERE d.message_seq = m.seq AND r.kind = 'agent'";
-/** Pending has an unacknowledged Agent delivery; acked has Agent deliveries, all acknowledged. */
-const statusConditions = {
-  all: [],
-  pending: [`EXISTS (${agentDelivery} AND d.acked_at IS NULL)`],
-  acked: [`EXISTS (${agentDelivery}) AND NOT EXISTS (${agentDelivery} AND d.acked_at IS NULL)`],
-};
-type OverviewQuery = {
-  before?: string | undefined;
-  agent?: string | undefined;
-  type?: 'artifact' | undefined;
-  status: keyof typeof statusConditions;
-};
-/** The overview's WHERE clause and its values: older than before, sent or delivered to agent, of type, in status. */
-function overviewFilters({ before, agent, type, status }: OverviewQuery) {
-  const where: string[] = [],
-    args: (string | number)[] = [];
-  if (before !== undefined) {
-    where.push('m.seq < ?');
-    args.push(Number(before));
-  }
-  if (agent !== undefined) {
-    where.push(
-      '(m.sender_id = ? OR EXISTS (SELECT 1 FROM deliveries d WHERE d.message_seq = m.seq AND d.recipient_id = ?))',
-    );
-    args.push(agent, agent);
-  }
-  if (type !== undefined) {
-    where.push('m.type = ?');
-    args.push(type);
-  }
-  where.push(...statusConditions[status]);
-  return { where: where.length ? 'WHERE ' + where.join(' AND ') : '', args };
-}
-const positive = 'before must be a positive safe integer.';
-const readOverview = operation({
-  method: 'GET',
-  path: '/overview',
-  auth: 'human',
-  query: z.object({
-    // Validated like every message page, though the overview pages with before.
-    after: cursor(cursorMessage).optional().meta({ undocumented: true }),
-    limit: messagePaging.limit,
-    before: cursor(positive)
-      .refine((value) => Number(value) >= 1)
-      .meta({ minimum: 1 })
-      .optional(),
-    status: refuse(z.enum(['all', 'pending', 'acked']), {
-      code: 'invalid_field',
-      message: 'status must be all, pending, or acked.',
-    }).default('all'),
-    type: refuse(z.enum(['artifact']), {
-      code: 'invalid_field',
-      message: 'type must be artifact.',
-    }).optional(),
-    agent: z.string().meta({ minLength: 1, maxLength: 80 }).optional(),
-  }),
-  summary: 'Human view of messages across all groups, newest first',
-  description:
-    'Human only. Agent filter matches sender or recipient. Pending and acked consider Agent recipients only; acked requires at least one Agent recipient and all have acknowledged. ' +
-    'New members have no retrospective delivery record. Processing acknowledgment is not task completion. No global counts or unbounded history queries.',
-  responses: z.object({
-    items: z.array(OverviewMessage),
-    next_cursor: z.string().nullable(),
-    has_more: z.boolean(),
-  }),
-  run({ env, p }, { query }) {
-    if (query.agent !== undefined) requireAgent(env, query.agent);
-    const filters = overviewFilters(query);
-    const results = many(
-      env.DB,
-      both(isHistoryRow, shape({ thread_title: column, recipients: column })),
-      `SELECT m.seq, m.id, m.thread_id, m.sender_id, m.type, m.content, m.created_at, m.reply_to, m.mentions, m.audience, m.edited_at, t.title AS thread_title,
-      (SELECT json_group_array(json_object('recipient_id', d.recipient_id, 'kind', r.kind, 'acked_at', d.acked_at))
-        FROM deliveries d JOIN principals r ON r.id = d.recipient_id WHERE d.message_seq = m.seq) AS recipients
-      FROM messages m JOIN threads t ON t.id = m.thread_id ${filters.where}
-      ORDER BY m.seq DESC LIMIT ?`,
-      ...filters.args,
-      query.limit + 1,
-    );
-    const items = results
-      .slice(0, query.limit)
-      .map((row) => ({ ...decodeMessage(row), recipients: parseJsonColumn(row.recipients) }));
-    const last = items.at(-1);
-    return reply({
-      items: withMessageMetadata(env, p, items),
-      next_cursor: last === undefined ? null : String(last.seq),
-      has_more: results.length > query.limit,
-    });
-  },
-});
-
 const exportMessages = operation({
   method: 'GET',
   path: '/export',
@@ -331,6 +225,5 @@ export const messageOperations: Operation[] = [
   readInbox,
   readMessageReceipts,
   readMessage,
-  readOverview,
   exportMessages,
 ];

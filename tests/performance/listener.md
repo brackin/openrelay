@@ -24,6 +24,13 @@ Measured in milliseconds with Node 24.23.0 on macOS arm64. Each cell compares th
 
 The first probe runs before the model. In this independent runner, receipt verification starts after the model finishes and affects when the listener is available for another turn. Real provider latency and the time a model spends using tools are outside this measurement.
 
-Each successful run still makes three gateway requests and 4 or 23 OpenRelay requests for 1 or 20 pending items. In-process mailbox probes save two CLI launches per independent run. The cold path starts two child processes instead of four, and the warm path starts one instead of three. The CLI still falls back to a summary for an instance without the probe route.
+Each successful run still makes three gateway requests and 4 or 23 OpenRelay requests for 1 or 20 pending items. In-process mailbox probes save two CLI launches per independent run. The cold path starts two child processes instead of four, and the warm path starts one instead of three. Current listeners require the probe route and leave manual summaries to `openrelay summary --once`.
 
 Session and independent listeners now verify at most four receipts concurrently. Twenty checks take five batches. A failed batch waits for all in-flight reads, reports the first error in input order and leaves receipt progress uncommitted. Up to three other reads can already be in flight when one fails. Receipt checks never acknowledge messages.
+
+
+## Idle checks
+
+An idle check makes one attention probe, updates status and keeps the saved cursor if membership is unchanged. The scheduled outbox reads an atomic snapshot and acquires its own lock only when work is due. Before sending, it rereads and validates the queue under that lock.
+
+On Node 24.23.0 on macOS arm64, 100 alternating local checks per build against an empty loopback inbox after 10 warmups took 25.3 ms median at `c58a95d` and 13.6 ms with these changes. The 95th percentile fell from 28.8 to 16.8 ms. Both made one request per check. The active harness above showed smaller changes, 6–12 ms across its four simulated cases. These timings exclude real inference and network latency.

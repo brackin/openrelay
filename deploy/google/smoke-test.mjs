@@ -136,8 +136,8 @@ async function verifyDeployment(smoke) {
   await checkInstance(smoke);
   const [a, b] = await createAgents(smoke);
   await api('Agent administration rejected', '/tokens', { key: a.key, status: 403 });
-  await api('Agent owner overview rejected', '/overview', { key: b.key, status: 403 });
-  report.checks.push('Agents cannot read access-token administration or owner overview');
+  await api('Agent history export rejected', '/export', { key: b.key, status: 403 });
+  report.checks.push('Agents cannot read access-token administration or export message history');
 
   const first = await checkDelivery(smoke, { sender: a, recipient: b });
   const reply = await checkDelivery(smoke, { sender: b, recipient: a }, first);

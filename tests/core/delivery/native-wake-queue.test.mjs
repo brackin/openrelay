@@ -491,19 +491,9 @@ test('owner-only native settings reject unsafe targets, redact credentials, and 
   assert.equal((await f.api('/agents/a/native-wake', { method: 'DELETE' })).data.configured, false);
 });
 
-test('legacy webhook settings delegate to the native queue without losing connections or sending duplicate wakes', async (t) => {
+test('native settings preserve other connections and coalesce repeated retries', async (t) => {
   const f = await fixture(t),
-    path = '/agents/a/wake';
-  const initial = await f.api(path + '/config');
-  assert.equal(initial.status, 200);
-  assert.deepEqual(initial.data, {
-    supported: true,
-    configured: false,
-    source: null,
-    wake_webhook: null,
-    verification: null,
-  });
-  await expectStatus(409, f.api(path, { method: 'POST' }));
+    path = '/agents/a/native-wake';
   const sibling = {
     ...target,
     url: 'https://api2.cursor.sh/automations/webhook/other-agent',
@@ -522,13 +512,11 @@ test('legacy webhook settings delegate to the native queue without losing connec
   };
   f.env.MCP_EVENTS = { status: async () => structuredClone(events) };
   const seq = await f.send();
-  const saved = await f.api(path + '/config', { method: 'PUT', body: target });
+  const saved = await f.api(path, { method: 'PUT', body: target });
   assert.equal(saved.status, 200);
   assert.equal(saved.data.supported, true);
   assert.equal(saved.data.configured, true);
-  assert.equal(saved.data.source, 'private');
-  assert.equal(saved.data.wake_webhook.state, 'queued');
-  assert.equal(saved.data.verification, null);
+  assert.equal(saved.data.state, 'queued');
   assert.equal(f.calls.length, 0, 'saving delegates to the queue and does not dispatch inline');
   assert.equal((await f.api('/agents/a/native-wake')).data.configured, true);
   const own = await f.api('/receiver/wake', { key: 'key-a' });
@@ -539,30 +527,26 @@ test('legacy webhook settings delegate to the native queue without losing connec
   const status = await f.api('/agents/receiving');
   assert.equal(status.data.items.find((item) => item.id === 'a').wake_webhook.state, 'queued');
   assert.deepEqual(status.data.items.find((item) => item.id === 'a').event_wake, events);
-  const count = f.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n;
-  const unsupportedTest = await f.api(path + '/test', { method: 'POST' });
-  assert.equal(unsupportedTest.status, 501);
-  assert.equal(unsupportedTest.data.error.code, 'wake_test_unavailable');
-  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n, count);
-  const firstRetry = await f.api(path, { method: 'POST' }),
+  const retry = () => f.api(path + '/retry', { method: 'POST', body: {} });
+  const firstRetry = await retry(),
     batch = await f.row();
-  assert.equal(firstRetry.status, 202);
-  assert.equal(firstRetry.data.queued, true);
-  assert.equal((await f.api(path, { method: 'POST' })).data.queued, true);
+  assert.equal(firstRetry.status, 200);
+  assert.equal(firstRetry.data.state, 'queued');
+  assert.equal((await retry()).data.state, 'queued');
   assert.equal((await f.row()).event_id, batch.event_id);
   await f.due();
   await f.wake.runOnce();
   assert.equal(f.calls.length, 1);
-  const accepted = await f.api(path + '/config');
-  assert.equal(accepted.data.wake_webhook.state, 'accepted');
-  assert.equal(accepted.data.wake_webhook.last_http_status, 200);
+  const accepted = await f.api(path);
+  assert.equal(accepted.data.state, 'accepted');
+  assert.equal(accepted.data.last_http_status, 200);
   for (const result of [saved, own, status, accepted]) {
     assert.ok(!JSON.stringify(result.data).includes(target.url));
     assert.ok(!JSON.stringify(result.data).includes(target.token));
   }
-  const removed = await f.api(path + '/config', { method: 'DELETE' });
+  const removed = await f.api(path, { method: 'DELETE' });
   assert.equal(removed.data.configured, false);
-  assert.equal(removed.data.wake_webhook, null);
+  assert.equal((await f.api('/receiver/wake', { key: 'key-a' })).data.wake_webhook, null);
   assert.equal((await f.api('/agents/a/native-wake')).data.configured, false);
   assert.deepEqual(
     f.db.prepare("SELECT * FROM native_wake_targets WHERE principal_id='b'").get() ?? null,
@@ -584,9 +568,9 @@ test('legacy webhook settings delegate to the native queue without losing connec
   assert.equal(f.calls.length, 1);
 });
 
-test('legacy native webhook writes retain owner, origin and target validation and failed observations stay unknown', async (t) => {
+test('native webhook writes retain owner, origin and target validation and failed observations stay unknown', async (t) => {
   const f = await fixture(t),
-    path = '/agents/a/wake/config';
+    path = '/agents/a/native-wake';
   await f.wake.configure('a', target);
   const before =
     f.db.prepare("SELECT * FROM native_wake_targets WHERE principal_id='a'").get() ?? null;

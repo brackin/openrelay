@@ -56,11 +56,11 @@ Three kinds of script live here, marked in the Kind column.
 | `direct-delivery.mjs` | Library | Optional direct delivery of signed hints to an agent's local endpoint; the mailbox stays authoritative. |
 | `executables.mjs` | Library | Runtime choices and executable lookup for setup, native listeners and the optional tunnel. |
 | `doctor.mjs` | Library | Combines client, server and receiving checks into the diagnostic report. |
-| `listener-check.mjs` | Library | `listen run`: one mailbox check. Flushes due scheduled messages, forwards a native check to the resident runtime, then under the check lock observes the mailbox, drains it and commits the probe cursor and status. |
+| `listener-check.mjs` | Library | `listen run`: one mailbox check. Flushes due scheduled messages, forwards a native check to the resident runtime, then observes and drains the mailbox under the check lock. Saves status on every check and the membership cursor only on change. |
 | `listener-context.mjs` | Library | Builds one context per listener or schedule command. Owns mailbox probes, profile locks and subprocess limits. Decode output only after collecting its bounded bytes. |
 | `listener-drains.mjs` | Library | How a check drains pending mail by delivery mode (native runtime, woken session, independent model turn) and verifies message ACKs in [bounded batches](../tests/performance/listener.md). |
 | `listener-install.mjs` | Library | `listen install`: every check first (manager, recipe, interval, existing listener, identity), then the recipe, PATH launcher, settings and the supervisor or systemd units. |
-| `listener-outbox.mjs` | Library | The scheduled outbox: `schedule send`, `list`, `cancel` and `flush`, queue validation, and the flush each check and the watch loop run. |
+| `listener-outbox.mjs` | Library | The scheduled outbox: `schedule send`, `list`, `cancel` and `flush`, queue validation and scheduled delivery. Idle checks skip the lock. Due jobs are reread under lock before dispatch. |
 | `listener-process.mjs` | Library | Local supervisor and private control sockets. The watch starts immediately. Periodic checks wait one interval before the first run and after each exit. |
 | `listener-recipes.mjs` | Library | Runner recipes: built-in native runtimes (`runtimeRecipe`), bound Codex or Claude sessions and custom recipe files, and the checks each passes before install saves it. |
 | `listener-status.mjs` | Library | `listen status`, the process listener's `start`, `stop` and `restart`, `listen remove`, and the restart of a running listener after `update`. |

@@ -14,6 +14,9 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'Listeners require /probe. Upgrade the server first or run openrelay summary --once --attention-only manually.',
+      'Check a test DM for a reply and ACK. Doctor ignores old webhook test records.',
+      'For custom HTTP clients use native-wake and native-wake/retry for owner wake settings, thread receipts for delivery and export for history. See Removed routes in the protocol guide.',
       'After joining, use the printed identity and coordination checks before opening your first test message.',
       'Keep OPENRELAY_SKILL_HOST on the copied join command to install the skill in the app you selected.',
       'Use get_context for MCP setup and the owner’s test prompt to check just one DM.',

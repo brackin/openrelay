@@ -75,32 +75,6 @@ test('diagnostics and the Settings card read one wake status and agree', () => {
       'Messages wait for the next check',
       'Messages wait for the next check',
     ],
-    // An older server sent its Routine only as wake_webhook.
-    [
-      { pending_count: 2, wake_webhook: { state: 'accepted' } },
-      'Connected',
-      'Notifications: Request accepted — waiting for agent',
-    ],
-    [
-      { pending_count: 0, wake_webhook: { state: 'invalid' } },
-      'Connected',
-      'Receives message notifications',
-    ],
-    [
-      { pending_count: 2, wake_webhook: { state: 'invalid' } },
-      'Needs attention',
-      'Message notifications need attention',
-    ],
-    [
-      { pending_count: 0, wake_webhook: { state: 'unknown' } },
-      'Status unavailable',
-      'Message notification status unavailable',
-    ],
-    [
-      { pending_count: 2, wake_webhook: { state: 'disabled' } },
-      'Messages wait for the next check',
-      'Messages wait for the next check',
-    ],
   ];
   for (const [fields, label, card] of cases) {
     const agent = { active: 1, pending_count: 0, ...fields };
@@ -113,7 +87,7 @@ test('diagnostics and the Settings card read one wake status and agree', () => {
 test('a configured webhook is a wake connection, not proof of message processing', () => {
   const webhook = receivingConnections({
     active: 1,
-    wake_webhook: { state: 'accepted' },
+    native_wake: { supported: true, configured: true, state: 'accepted', pending_wake_count: 2 },
     pending_count: 2,
   });
   assert.equal(webhook.configured, true);

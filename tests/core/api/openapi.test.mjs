@@ -424,7 +424,7 @@ test('receiving observation errors preserve unknown configuration rather than re
     }
 });
 
-test('legacy webhook contracts share the native connection and preserve write-only credentials', async (t) => {
+test('agent status reflects native wake changes without exposing credentials', async (t) => {
   const { call, env, db, base, owner, agent, key } = await contractFixture(t);
   let externalCalls = 0;
   env.NATIVE_WAKE = new NativeWakeDispatcher(db, {
@@ -433,86 +433,27 @@ test('legacy webhook contracts share the native connection and preserve write-on
       throw new Error('No external calls in this fixture');
     },
   });
-  const legacy = '/agents/{id}/wake',
-    native = '/agents/{id}/native-wake';
-  const { data: empty } = await call(legacy + '/config', {
-    id: agent.principal.id,
-    key: owner.access_key,
-  });
-  assert.deepEqual(empty, {
-    supported: true,
-    configured: false,
-    source: null,
-    wake_webhook: null,
-    verification: null,
-  });
-  await call(legacy, {
-    id: agent.principal.id,
-    key: owner.access_key,
-    method: 'POST',
-    status: 409,
-  });
+  const native = '/agents/{id}/native-wake';
+  const options = { id: agent.principal.id, key: owner.access_key };
+  assert.equal((await call('/receiver/wake', { key })).data.configured, false);
   const credentials = {
     provider: 'grokbot',
     url: 'https://api2.cursor.sh/automations/webhook/contract-fixture',
     token: 'fixture-only-private-token',
   };
-  const { data: saved } = await call(legacy + '/config', {
-    id: agent.principal.id,
-    key: owner.access_key,
-    method: 'PUT',
-    body: credentials,
-  });
+  const { data: saved } = await call(native, { ...options, method: 'PUT', body: credentials });
   assert.equal(saved.configured, true);
-  assert.equal(saved.source, 'private');
-  assert.equal(saved.verification, null);
-  assert.equal(
-    (await call(native, { id: agent.principal.id, key: owner.access_key })).data.configured,
-    true,
-  );
   const { data: self } = await call('/receiver/wake', { key });
   assert.equal(self.setup_url, base + '/#wake-agent=' + agent.principal.id);
   assert.equal(self.configured, true);
+  assert.equal(self.source, 'private');
+  assert.equal(self.verification, null);
   for (const response of [saved, self]) {
     assert.equal(JSON.stringify(response).includes(credentials.url), false);
     assert.equal(JSON.stringify(response).includes(credentials.token), false);
   }
-  const queueWake = async () => {
-    const { data } = await call(legacy, {
-      id: agent.principal.id,
-      key: owner.access_key,
-      method: 'POST',
-      status: 202,
-    });
-    return data.queued;
-  };
-  assert.equal(await queueWake(), false);
-  const { data: sent } = await call('/messages', {
-    key: owner.access_key,
-    body: { to: [agent.principal.id], type: 'text', content: 'Fixture pending attention' },
-    status: 201,
-  });
-  assert.equal(await queueWake(), true);
-  assert.equal(
-    (await call('/messages/{id}/receipts', { id: sent.message.id, key: owner.access_key })).data
-      .recipients[0].acked_at,
-    null,
-  );
-  const before = db.prepare('SELECT COUNT(*) AS n FROM messages').get() ?? null;
-  const { data: unsupported } = await call(legacy + '/test', {
-    id: agent.principal.id,
-    key: owner.access_key,
-    method: 'POST',
-    status: 501,
-  });
-  assert.equal(unsupported.error.code, 'wake_test_unavailable');
-  assert.deepEqual(db.prepare('SELECT COUNT(*) AS n FROM messages').get() ?? null, before);
-  await call(native, { id: agent.principal.id, key: owner.access_key, method: 'DELETE' });
-  assert.equal(
-    (await call(legacy + '/config', { id: agent.principal.id, key: owner.access_key })).data
-      .configured,
-    false,
-  );
+  await call(native, { ...options, method: 'DELETE' });
+  assert.equal((await call('/receiver/wake', { key })).data.configured, false);
   assert.equal(externalCalls, 0);
 });
 

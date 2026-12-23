@@ -6,7 +6,6 @@ import { browserEvents } from './delivery/realtime';
 import { ownerPairingOperations, pairingOperations } from './agents/pairing';
 import { fail } from './security';
 import { receiverFallback, receiverOperations } from './delivery/receiver';
-import { legacyWakeOperations, otherAgentWakeMethods } from './delivery/wake-routes';
 import { coordinationOperations } from './agents/coordination';
 import { clientReleaseOperations } from './client-release';
 import { identityOperations, publicOperations } from './agents/identity-routes';
@@ -23,7 +22,12 @@ import { browserReadOperations } from './messages/browser-reads';
 import { workingOperations, workingStatusOperations } from './agents/agent-working';
 import { notificationOperations, otherNotificationMethods } from './delivery/browser-notifications';
 import { reactionOperations } from './messages/reactions';
-import { nativeWakeOperations, otherNativeWakeMethods } from './delivery/native-wake';
+import {
+  agentWakeStatus,
+  otherAgentWakeMethods,
+  nativeWakeOperations,
+  otherNativeWakeMethods,
+} from './delivery/native-wake';
 import { eventWakeOperations, otherEventWakeMethods } from './mcp/mcp-events';
 import { messageOperations } from './messages/message-routes';
 import { browserEditOperations, messageEditOperations } from './messages/message-edits';
@@ -121,15 +125,8 @@ export const routes: Table = [
   ...ownerPairingOperations,
   ...receiverOperations,
   { method: '*', path: /^\/receiver\/(?:lease|direct)$/, auth: 'signed-in', run: receiverFallback },
-  ...legacyWakeOperations,
+  agentWakeStatus,
   { method: '*', path: '/receiver/wake', auth: 'signed-in', run: otherAgentWakeMethods },
-  // Legacy owner wake refuses any other method before looking up the Agent.
-  {
-    method: '*',
-    path: /^\/agents\/[^/]+\/wake(?:\/config|\/test)?$/,
-    auth: 'owner',
-    run: () => fail(405, 'method_not_allowed', 'Unsupported webhook operation.'),
-  },
   ...agentOperations,
   ...identityOperations,
   ...adminOperations,

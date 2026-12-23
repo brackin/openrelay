@@ -41,10 +41,6 @@ test('mentions notify named members while every member retains the group history
   );
   const history = (await call('/threads/' + thread.id, a.token.token)).data.items;
   assert.deepEqual(history.find((m) => m.id === result.data.message.id).mentions, [b.principal.id]);
-  const overview = (await call('/overview')).data.items.find(
-    (m) => m.id === result.data.message.id,
-  );
-  assert.deepEqual(overview.mentions, [b.principal.id]);
   assert.deepEqual(
     (await call('/export')).data.items.find((m) => m.id === result.data.message.id).mentions,
     [b.principal.id],

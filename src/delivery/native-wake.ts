@@ -1,11 +1,12 @@
-// Owner settings operations for native wake configuration; agents never see wake credentials.
+// Owners manage wake connections. Agents can only read their own status.
 import { z } from 'zod/v4';
 import type { Env } from '../types';
 import { body as jsonBody, fail, secureOrLocal } from '../security';
-import { privateWebhookTarget } from './wake-webhook';
+import { agentOnly } from './receiver';
+import { nativeWebhookStatus, privateWebhookTarget } from './wake-webhook';
 import { one, shape, text, num } from '../db';
 import { operation, refuse, reply, segment, type Operation, type SignedIn } from '../operations';
-import { NativeWakeStatus } from '../status-schemas';
+import { NativeWakeStatus, WakeConfiguration } from '../status-schemas';
 
 export interface NativeWakeService {
   onMessage?(): void;
@@ -27,18 +28,19 @@ export function wakeAgent(env: Env, agentId: string) {
   if (!agent) fail(404, 'not_found', 'Agent not found.');
   return agent;
 }
-/** The native wake service, which changes need. */
-export function wakeService(
-  env: Env,
-  unavailable = 'Native wake delivery is unavailable on this server.',
-): NativeWakeService {
-  if (!env.NATIVE_WAKE) fail(501, 'wake_unavailable', unavailable);
-  return env.NATIVE_WAKE;
-}
-/** Private wake credentials change only over HTTPS. */
-export function privateChange(url: URL) {
+// Disabled agents may be disconnected. Saving or retrying requires an enabled agent.
+function wakeChange({ env, url }: SignedIn, { id }: { id: string }) {
+  const agent = wakeAgent(env, id);
+  if (!env.NATIVE_WAKE)
+    fail(501, 'wake_unavailable', 'Native wake delivery is unavailable on this server.');
   if (!secureOrLocal(url))
     fail(400, 'https_required', 'Use HTTPS to save private wake credentials.');
+  return { agent, service: env.NATIVE_WAKE };
+}
+function enabledAgent(ctx: SignedIn, params: { id: string }) {
+  const change = wakeChange(ctx, params);
+  if (!change.agent.active) fail(400, 'invalid_agent', 'Choose an enabled agent.');
+  return change;
 }
 const invalidWebhook = {
   code: 'invalid_webhook',
@@ -46,7 +48,7 @@ const invalidWebhook = {
     'Use a Grok Bot Routine webhook URL and sender key, or a Claude routine Fire URL and token.',
 };
 /** Private webhook credentials as privateWebhookTarget accepts them; readWebhook refuses an unreadable body alike. */
-export const webhook = refuse(
+const webhook = refuse(
   z
     .object({
       provider: z.unknown().meta({ enum: ['grokbot', 'claude'] }),
@@ -65,26 +67,8 @@ export const webhook = refuse(
     }),
   invalidWebhook,
 );
-export const readWebhook = (request: Request) =>
+const readWebhook = (request: Request) =>
   jsonBody(request).catch(() => fail(400, invalidWebhook.code, invalidWebhook.message));
-/** The body of a manual retry: none, or an empty object. */
-export const noParameters = refuse(z.strictObject({}), {
-  code: 'invalid_retry',
-  message: 'No additional parameters are needed.',
-}).optional();
-export async function retryWake(service: NativeWakeService, agentId: string) {
-  if (!service.retry)
-    fail(501, 'wake_unavailable', 'Manual wake requests are unavailable on this server.');
-  return service.retry(agentId);
-}
-/** Changes to an enabled Agent's connection. */
-function enabledAgent({ env, url }: SignedIn, { id }: { id: string }) {
-  const agent = wakeAgent(env, id),
-    service = wakeService(env);
-  privateChange(url);
-  if (!agent.active) fail(400, 'invalid_agent', 'Choose an enabled agent.');
-  return { agent, service };
-}
 const unsupported = {
   supported: false,
   configured: false,
@@ -127,24 +111,26 @@ const disconnect = operation({
   summary: 'Disconnect a native wake connection',
   description:
     'Removes private destination credentials and cancels future attempts. An already sent request cannot be recalled. Identity, keys, messages and ACKs remain unchanged.',
-  admit({ env, url }, { id }) {
-    const agent = wakeAgent(env, id),
-      service = wakeService(env);
-    privateChange(url);
-    return { agent, service };
-  },
+  admit: wakeChange,
   run: async (_c, _input, { agent, service }) => reply(await service.configure(agent.id, null)),
 });
 const retry = operation({
   method: 'POST',
   ...connection,
   path: connection.path + '/retry',
-  body: noParameters,
+  body: refuse(z.strictObject({}), {
+    code: 'invalid_retry',
+    message: 'No additional parameters are needed.',
+  }).optional(),
   summary: 'Request another inbox check through the saved Routine',
   description:
     'Explicit owner action that can start an agent run. Requires an enabled agent and configured connection. No empty inbox wake, no ACK, no quota reset, and no reset of an already queued or uncertain delivery. Browser writes require same-origin.',
   admit: enabledAgent,
-  run: async (_c, _input, { agent, service }) => reply(await retryWake(service, agent.id)),
+  async run(_c, _input, { agent, service }) {
+    if (!service.retry)
+      fail(501, 'wake_unavailable', 'Manual wake requests are unavailable on this server.');
+    return reply(await service.retry(agent.id));
+  },
 });
 export const nativeWakeOperations: Operation[] = [
   readConnection,
@@ -160,4 +146,33 @@ export function otherNativeWakeMethods({ env, path: requested }: SignedIn, agent
     'method_not_allowed',
     requested.endsWith('/retry') ? 'Use POST.' : 'Use GET, PUT, or DELETE.',
   );
+}
+
+export const agentWakeStatus = operation({
+  client: 'read_wake_status',
+  auth: 'signed-in',
+  roles: ['agent'],
+  summary: 'Read this Agent’s webhook setup status and private owner page address',
+  description:
+    'Scoped to the authenticated Agent. Returns no credentials and grants no owner privileges. setup_url preserves the instance-root /#wake-agent=ID fragment for installed clients and routes the owner to current Settings after sign-in. ' +
+    'Uses the installed native queue; supported=false when it is absent.',
+  responses: WakeConfiguration.extend({ setup_url: z.string().meta({ format: 'uri' }) }),
+  admit: agentOnly,
+  async run({ env, p, url }) {
+    const status = env.NATIVE_WAKE ? await env.NATIVE_WAKE.status(p.id) : null;
+    const configured = status?.configured === true;
+    return reply({
+      supported: !!status,
+      configured,
+      source: configured ? 'private' : null,
+      wake_webhook: status ? nativeWebhookStatus(status) : null,
+      verification: null,
+      setup_url: new URL('/#wake-agent=' + encodeURIComponent(p.id), url).href,
+    });
+  },
+});
+/** Any other method on /receiver/wake, once the caller is known to be an Agent. */
+export function otherAgentWakeMethods(c: SignedIn): never {
+  agentOnly(c);
+  fail(405, 'method_not_allowed', 'Agent webhook status is read-only.');
 }

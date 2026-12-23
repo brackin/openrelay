@@ -30,23 +30,6 @@ export function wakeSummary(value) {
 }
 
 /**
- * An agent's Routine. The current server sends it as native_wake. An older one sent only
- * wake_webhook, read here as a Routine whose 'unknown' state failed to load and whose
- * 'unsupported' or 'disabled' state is not set up.
- * @param {any} receiving
- */
-function routine(receiving) {
-  const { native_wake: native, wake_webhook: webhook } = receiving;
-  if ((native && native.supported !== false) || !webhook) return native;
-  return {
-    ...webhook,
-    supported: true,
-    configured: !['unknown', 'unsupported', 'disabled'].includes(webhook.state),
-    load_error: webhook.state === 'unknown',
-    pending_count: receiving.pending_count,
-  };
-}
-/**
  * @typedef {{ label: string, text: string, configured: boolean, uncertain: boolean,
  *   attention: boolean }} WakeConnection
  * @typedef {'unknown' | 'attention' | 'connected' | 'waiting'} WakeState
@@ -63,7 +46,7 @@ function routine(receiving) {
 export function agentWake(receiving) {
   /** @type {[string, any][]} */
   const wakes = [
-    ['Routine', routine(receiving)],
+    ['Routine', receiving.native_wake],
     ['MCP Events', receiving.event_wake],
   ];
   const connections = wakes

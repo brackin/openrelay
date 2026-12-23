@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, mkdir, rm, stat } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, mkdir, rm, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:http';
@@ -156,9 +156,16 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
       'Request-count fixture: previous idle summary = 3 HTTP requests; optimized listener = 1 HTTP request (no context fetch).',
     );
     // Fresh process/status reads after suspension do not rely on in-memory discovery state.
+    const cursor = join(state, 'probe.json');
+    await utimes(cursor, 1234567890, 1234567890);
     const againStart = calls.length;
     await run('listen', ['run']);
     assert.deepEqual(calls.slice(againStart), ['/api/v1/probe?attention_only=1']);
+    assert.equal(
+      (await stat(cursor)).mtimeMs,
+      1234567890000,
+      'unchanged membership needs no durable write',
+    );
     const conflictStart = calls.length;
     for (const overrides of [
       { OPENRELAY_URL: url + '/elsewhere' },
@@ -181,9 +188,9 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
     );
     probeStatus = 200;
     probeSupported = false;
-    const fallbackStart = calls.length;
-    assert.equal((await run('listen', ['run'])).success, true);
-    assert.equal(calls.length - fallbackStart, 4);
+    const beforeMissingProbe = calls.length;
+    await assert.rejects(run('listen', ['run']), /requires .*probe.*summary --once/);
+    assert.equal(calls.length - beforeMissingProbe, 1);
     probeSupported = true;
     identityId = 'agt_other';
     await assert.rejects(run('listen', ['run']), /saved profile identity/);
@@ -194,6 +201,7 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
       false,
       'membership-only changes must not start a model',
     );
+    assert.equal(JSON.parse(await readFile(cursor, 'utf8')).membership_cursor, '1');
     threads.push({ id: 'thr_another', title: 'Another group', kind: 'group', participants: [] });
     pending = [{ id: 'msg_pending', content: 'Need analysis' }];
     await writeFile(join(root, 'mode'), 'fail');
@@ -260,11 +268,15 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
       false,
       'acknowledged work stays quiet after restart',
     );
-    await writeFile(join(state, 'probe.json'), '{corrupt');
+    await writeFile(cursor, '{corrupt');
     assert.equal(
       (await run('listen', ['run'])).model_started,
       false,
       'corrupt discovery cache recovers without waking a model for empty attention',
+    );
+    assert.equal(
+      JSON.parse(await readFile(cursor, 'utf8')).membership_cursor,
+      String(threads.length),
     );
     const at = new Date(Date.now() - 1000).toISOString();
     const one = await run('schedule', ['send', 'thr_pair', 'Send once', '--at', at]);

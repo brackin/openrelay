@@ -28,7 +28,6 @@ test('message decoding preserves selected metadata and ACKs without leaking the 
     thread_title: 'Team',
     reply_count: 2,
     following: 0,
-    recipients: '[{"recipient_id":"recipient","acked_at":null}]',
   });
   const snapshot = structuredClone(stored);
   const decoded = decodeMessage(stored);
@@ -39,11 +38,6 @@ test('message decoding preserves selected metadata and ACKs without leaking the 
     mentions: ['recipient'],
   });
   assert.equal(Object.hasOwn(decoded, 'request_hash'), false);
-  assert.equal(
-    decoded.recipients,
-    stored.recipients,
-    'receipt JSON is decoded only by the overview caller',
-  );
   assert.deepEqual(stored, snapshot, 'decoding does not mutate a row used for idempotency checks');
 });
 

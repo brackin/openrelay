@@ -292,34 +292,23 @@ test('webhook support, configuration and acceptance never substitute for process
   assert.equal(report.receiving.mode, 'webhook');
   assert.equal(report.receiving.verified, false);
   assert.ok(!JSON.stringify(report).includes('hidden-secret'));
-  const proof = {
-    message_id: 'msg_fixture',
-    thread_id: 'thr_fixture',
-    created_at: new Date(time - 3000).toISOString(),
-    reply_at: null,
-    acked_at: new Date(time - 1000).toISOString(),
-    state: 'acked',
-  };
-  report = await run({ ...wake, verification: proof });
-  assert.equal(report.wake.verification.state, 'acked');
-  assert.equal(report.receiving.verified, false);
-  proof.reply_at = new Date(time - 2000).toISOString();
-  proof.state = 'verified';
-  report = await run({ ...wake, verification: proof });
-  assert.equal(report.wake.processing_verified, true);
-  assert.equal(report.receiving.verified, true);
-  assert.equal(report.state, 'receiving_verified');
+  // Historical proof cannot verify a current receiver, even if every field is present.
   report = await run({
     ...wake,
-    wake_webhook: { ...wake.wake_webhook, state: 'failed' },
-    verification: proof,
+    verification: {
+      message_id: 'msg_fixture',
+      thread_id: 'thr_fixture',
+      state: 'verified',
+      created_at: new Date(time - 3000).toISOString(),
+      reply_at: new Date(time - 2000).toISOString(),
+      acked_at: new Date(time - 1000).toISOString(),
+    },
   });
-  assert.equal(report.wake.processing_verified, true);
-  assert.equal(report.receiving.verified, false);
-  assert.equal(report.state, 'needs_attention');
-  report = await run({ ...wake, verification: { ...proof, acked_at: null } });
   assert.equal(report.wake.verification, null);
+  assert.equal(report.wake.processing_verified, false);
   assert.equal(report.receiving.verified, false);
+  report = await run({ ...wake, wake_webhook: { ...wake.wake_webhook, state: 'failed' } });
+  assert.equal(report.state, 'needs_attention');
 });
 test('partial remote failures preserve identity and independent local receiving evidence', async () => {
   const settings = options();

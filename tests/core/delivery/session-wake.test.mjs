@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { sessionRecipe, wakeSession, wakePrompt } from '../../../scripts/session-wake.mjs';
 import { automation } from '../../../scripts/automation.mjs';
-import { verifyWake, wakeTarget } from '../../../scripts/listener-drains.mjs';
+import { drains, wakeTarget } from '../../../scripts/listener-drains.mjs';
 const thread = '11111111-1111-4111-8111-111111111111';
 test('Codex wake binds an exact session UUID and calls queue without creating or acknowledging work', async (t) => {
   const root = await tempDirectory(t, 'openrelay-queue-');
@@ -57,7 +57,6 @@ test('wake receipt checks are bounded, retain input order and commit only after 
   const identity = { principal_id: 'agt_fixture', url: 'https://fixture.invalid' };
   const ids = Array.from({ length: 9 }, (_, i) => 'msg_' + i);
   const wake = { ids, target: wakeTarget(identity, runner) };
-  await writeFile(at('runner.json'), JSON.stringify(runner));
   await writeFile(at('wake.json'), JSON.stringify(wake));
   const calls = [];
   let fail = true,
@@ -79,16 +78,17 @@ test('wake receipt checks are bounded, retain input order and commit only after 
       ],
     };
   };
-  const ctx = { at, identity, settings: { runner_file: at('runner.json') }, api };
+  const verify = () =>
+    drains.session({ at, identity, api }, { runner, mailbox: { pending: false } });
   const read = async (file) => JSON.parse(await readFile(at(file), 'utf8'));
-  await assert.rejects(verifyWake(ctx), /failed 4/);
+  await assert.rejects(verify(), /failed 4/);
   assert.equal(active, 0, 'all in-flight reads settle before the lock is released');
   assert.deepEqual(calls, [0, 1, 2, 3, 4, 5, 6, 7]);
   assert.deepEqual(await read('wake.json'), wake);
   await assert.rejects(stat(at('last-wake.json')), { code: 'ENOENT' });
   fail = false;
   calls.length = 0;
-  assert.deepEqual(await verifyWake(ctx), { verified: true, pending: true });
+  await verify();
   assert.equal(peak, 4);
   assert.deepEqual(calls, [0, 1, 2, 3, 4, 5, 6, 7, 8]);
   assert.deepEqual((await read('wake.json')).ids, ['msg_1', 'msg_3', 'msg_5', 'msg_7']);

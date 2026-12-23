@@ -320,6 +320,14 @@ export const pendingPage = (ctx, preload = false) =>
       ? '?after=0&limit=10&attention_only=1&compact=1&include_context=1&reaction_limit=5'
       : '?after=0&limit=100&attention_only=1',
   });
+/** Validate both mailbox probes against the saved identity. */
+function checkedProbe(answer, principalId) {
+  if (answer?.agent?.id !== principalId)
+    throw new Error('Connection key does not match the saved profile identity.');
+  if (typeof answer.pending !== 'boolean' || typeof answer.membership_cursor !== 'string')
+    throw new Error('Invalid mailbox probe response.');
+  return answer;
+}
 /**
  * Reuse the listener's connection for both attention probes. Preserve the non-native CLI's
  * profile check and keep server diagnostics out of its status file.
@@ -328,14 +336,19 @@ export const pendingPage = (ctx, preload = false) =>
  */
 export async function probeMailbox(ctx, native = false) {
   if (!native) checkOverrides(ctx);
+  let answer;
   try {
     if (!native && !(await readProfile(ctx.profile))) throw new Error('Missing profile.');
-    return await ctx.api(route('probe'), { query: '?attention_only=1' });
+    answer = await ctx.api(route('probe'), { query: '?attention_only=1' });
   } catch (error) {
-    if (error.status === 404) return { supported: false };
+    if (error.status === 404)
+      throw new Error(
+        'This listener requires /probe. Upgrade the OpenRelay server or use summary --once to check manually.',
+      );
     if (native) throw error;
     throw new Error('Runtime failed (1).');
   }
+  return checkedProbe(answer, ctx.identity.principal_id);
 }
 /**
  * Whether the profile has acknowledged a message.
