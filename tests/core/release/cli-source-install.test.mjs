@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, globSync } from 'node:fs';
 import { resolve, join } from 'node:path';
-import { spawnSync } from 'node:child_process';
 
 const repository = resolve(import.meta.dirname, '../../..');
 const pkg = JSON.parse(readFileSync(join(repository, 'package.json'), 'utf8'));
@@ -28,20 +27,7 @@ test('the Git source package ships a runnable CLI without npm preparation script
   );
   assert.ok(bin.startsWith(repository), 'the bin entry must stay inside the package');
   for (const file of pkg.files)
-    assert.ok(existsSync(resolve(repository, file)), `published file ${file} must exist`);
-});
-
-test('the committed CLI resolves its own sources without a release bundle', () => {
-  const cli = join(repository, 'cli/openrelay.mjs');
-  const version = spawnSync(process.execPath, [cli, '--version'], { encoding: 'utf8' });
-  assert.equal(version.status, 0, version.stderr);
-  assert.equal(version.stdout.trim(), pkg.version);
-  const skill = spawnSync(process.execPath, [cli, 'skill'], { encoding: 'utf8' });
-  assert.equal(skill.status, 0, skill.stderr);
-  assert.equal(
-    skill.stdout.trim(),
-    readFileSync(join(repository, 'skills/openrelay/SKILL.md'), 'utf8').trim(),
-  );
+    assert.ok(globSync(file, { cwd: repository }).length, `published file ${file} must exist`);
 });
 
 test('setup and agent instructions only advertise the current CLI', () => {

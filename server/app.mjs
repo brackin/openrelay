@@ -93,13 +93,7 @@ const SERVED_ASSETS = [
   /^references\/(?:automation|identity-persistence|installation|messaging|command-line|http|tasks)\.md$/,
 ];
 // Existing installation links still resolve to the matching package identity.
-const previousDownloads = new Map([
-  ...Object.entries(downloadAliases),
-  ['agentpeerchat-cli.tgz', 'openrelay-legacy-cli.tgz'],
-  ['agentpeerchat-source.tgz', 'openrelay-legacy-source.tgz'],
-  ['relay-chat-cli.tgz', 'openrelay-previous-cli.tgz'],
-  ['relay-chat-source.tgz', 'openrelay-previous-source.tgz'],
-]);
+const previousDownloads = new Map(Object.entries(downloadAliases));
 const notFound = () => new Response('Not found.', { status: 404 });
 // Prefer gzip on a tie. An explicit refusal always overrides a wildcard.
 /** @param {string | null} header */

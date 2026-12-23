@@ -4,7 +4,7 @@
 // webhook-fetch.mjs.
 import { randomUUID } from 'node:crypto';
 import { tx } from './sqlite.mjs';
-import { WAKE_PROVIDERS, wakeTarget } from './wake-target.mjs';
+import { WAKE_PROVIDERS, validateNativeWakeTarget } from './wake-target.mjs';
 import { COALESCE_MS, LEASE_MS, MAX_ATTEMPTS, Outbox, WINDOW_MS, activeStates } from './outbox.mjs';
 
 /**
@@ -26,25 +26,6 @@ const LIMITS = {
 const limits = (provider) => LIMITS[provider === 'claude' ? 'claude' : 'grokbot'];
 /** @param {number | string} value */
 const iso = (value) => new Date(value).toISOString();
-
-/**
- * A saved or submitted target, checked by the same rule the API uses (wake-target.mjs).
- * @param {unknown} value
- */
-export function validateNativeWakeTarget(value) {
-  /** @type {import('./wake-target.mjs').WakeTarget | null} */
-  let target = null;
-  try {
-    target = wakeTarget(value);
-  } catch {
-    // An unreadable value is refused below.
-  }
-  if (!target)
-    throw new Error(
-      'Use a Grok Bot Routine webhook URL and sender key, or a Claude routine Fire URL and token.',
-    );
-  return target;
-}
 
 // Both providers take Bearer authentication and accept a wake only with HTTP 200.
 /** @type {import('./outbox.mjs').Transport} */

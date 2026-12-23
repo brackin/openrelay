@@ -3,7 +3,8 @@ import * as z from 'zod/v4';
 import type { Env } from '../types';
 import { body as jsonBody, fail, secureOrLocal } from '../security';
 import { agentOnly } from './receiver';
-import { nativeWebhookStatus, privateWebhookTarget } from './wake-webhook';
+import { nativeWebhookStatus } from './receiving';
+import { validateNativeWakeTarget, INVALID_WAKE_TARGET } from '../../server/wake-target.mjs';
 import { one, shape, text, num } from '../db';
 import { operation, refuse, reply, segment, type Operation, type SignedIn } from '../operations';
 import { NativeWakeStatus, WakeConfiguration } from '../status-schemas';
@@ -44,10 +45,8 @@ function enabledAgent(ctx: SignedIn, params: { id: string }) {
 }
 const invalidWebhook = {
   code: 'invalid_webhook',
-  message:
-    'Use a Grok Bot Routine webhook URL and sender key, or a Claude routine Fire URL and token.',
+  message: INVALID_WAKE_TARGET,
 };
-/** Private webhook credentials as privateWebhookTarget accepts them; readWebhook refuses an unreadable body alike. */
 const webhook = refuse(
   z
     .object({
@@ -59,7 +58,7 @@ const webhook = refuse(
     })
     .transform((value, ctx) => {
       try {
-        return privateWebhookTarget(value);
+        return validateNativeWakeTarget(value);
       } catch {
         ctx.addIssue({ code: 'custom', message: 'Unsupported webhook.' });
         return z.NEVER;

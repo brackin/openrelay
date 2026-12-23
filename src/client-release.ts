@@ -2,7 +2,7 @@
 // with each download's sha256 and the agent-facing change notes) and the owner's choice whether
 // agents may update their own CLI. API responses name the release in X-OpenRelay-CLI-Version.
 import * as z from 'zod/v4';
-import { legacyRelease } from '../scripts/release-compat.mjs';
+import { legacyRelease } from '../scripts/update/release-compat.mjs';
 import release from '../public/openrelay-release.json';
 import type { Env } from './types';
 import { maybe, num, one, run, shape, text } from './db';

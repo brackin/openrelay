@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { createServer } from 'node:net';
-import { TEAM_THREAD_ID } from '../../scripts/shared-channels.mjs';
+import { TEAM_THREAD_ID } from '../../src/conversations/shared-channels.mjs';
 import { fixtureApi } from './http.mjs';
 import { nativeServer } from './native-server.mjs';
 import { launchBrowser } from './browser.mjs';
@@ -54,11 +54,14 @@ export function trackRequests(page) {
 }
 // A healthy event stream is intentionally never network-idle. Wait for ordinary
 // page requests to settle while preserving all the existing async UI checks.
-export async function waitForAppIdle(page) {
+export async function waitForAppIdle(page, ignored) {
   const state = requests.get(page),
     deadline = Date.now() + 15000;
   assert.ok(state, 'Use the native browser fixture to track app requests.');
-  while (state.active.size || Date.now() - state.changed < 500) {
+  while (
+    [...state.active].some((request) => request !== ignored) ||
+    Date.now() - state.changed < 500
+  ) {
     if (Date.now() >= deadline) {
       // A stalled renderer must not also block the timeout diagnostic.
       assert.fail(
@@ -83,7 +86,7 @@ export async function holdRequest(page, matcher, { afterFetch = false } = {}) {
     matcher,
     async (route) => {
       const response = afterFetch && (await route.fetch());
-      arrived();
+      arrived(response || route.request());
       await held;
       if (response) await route.fulfill({ response });
       else await route.continue();

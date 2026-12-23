@@ -5,13 +5,18 @@ import { readFile, readdir, access } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readProfile, profileHomes, profileDirectory } from '../scripts/private-profile.mjs';
-import { adoptLegacyEnvironment, relaunchWithProxy } from '../scripts/client-transport.mjs';
-import { onboard, installSkill, detectRuntime, setupOptions } from '../scripts/onboarding.mjs';
-import { automation, parseAutomationFlags } from '../scripts/automation.mjs';
-import { cliHelp, cliOptionTokens } from '../scripts/cli-help.mjs';
-import { serveStdio } from '../scripts/mcp-stdio.mjs';
-import { readState, writeState } from '../scripts/private-state.mjs';
+import { readProfile, profileHomes, profileDirectory } from '../scripts/shared/private-profile.mjs';
+import { adoptLegacyEnvironment, relaunchWithProxy } from '../scripts/shared/transport.mjs';
+import {
+  onboard,
+  installSkill,
+  detectRuntime,
+  setupOptions,
+} from '../scripts/commands/onboarding.mjs';
+import { automation, parseAutomationFlags } from '../scripts/listener/automation.mjs';
+import { cliHelp, cliOptionTokens } from '../scripts/commands/help.mjs';
+import { serveStdio } from './mcp-stdio.mjs';
+import { readState, writeState } from '../scripts/shared/private-state.mjs';
 
 // Accept legacy connection variables without exposing their values.
 adoptLegacyEnvironment();

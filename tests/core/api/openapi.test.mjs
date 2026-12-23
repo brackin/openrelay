@@ -5,7 +5,7 @@ import { importSource } from '../../../scripts/build/source-bundle.mjs';
 import { migrate, openDatabase } from '../../../server/sqlite.mjs';
 import { NativeWakeDispatcher } from '../../../server/wake-dispatcher.mjs';
 import { McpEventsService } from '../../../server/mcp-events.mjs';
-import { ROUTES } from '../../../scripts/client-routes.mjs';
+import { ROUTES } from '../../../scripts/shared/routes.mjs';
 
 const spec = JSON.parse(
   await readFile(new URL('../../../public/openapi.json', import.meta.url), 'utf8'),

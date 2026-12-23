@@ -1,11 +1,13 @@
 // @ts-check
 // In-page links work without a session or script. Mark the section as the reader moves.
 import { createApiClient } from './shared/api-client.js';
-import { createInboxBadge, watchInboxBadge } from './inbox/inbox-badge.js';
+import { watchPage } from './shared/pwa.js';
+import { createInboxBadge } from './inbox/inbox-badge.js';
 
 const api = createApiClient({ includeErrorCode: true });
 const badge = createInboxBadge({ api });
-watchInboxBadge(badge);
+watchPage(badge.refresh);
+window.addEventListener('focus', badge.refresh);
 api('/me')
   .then(({ principal }) => {
     badge.setIdentity(principal);

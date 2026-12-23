@@ -1,35 +1,9 @@
-import { messagePosted, savedDrafts } from '../../helpers/chat-browser.mjs';
+import { holdFirst, messagePosted, savedDrafts } from '../../helpers/chat-browser.mjs';
 import assert from 'node:assert/strict';
 import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 // Late responses and overlapping work in the chat: a response that arrives after the user moved
 // on must not touch the new view, and a send must not wait for, or be lost by, a running sync.
-
-// Holds the first API request that matches until released, then sends it on unchanged.
-async function holdFirst(page, matches) {
-  const { promise: reached, resolve: arrived } = Promise.withResolvers();
-  const { promise: released, resolve: release } = Promise.withResolvers();
-  let held = null;
-  const handler = async (route) => {
-    const request = route.request();
-    if (held || !matches(new URL(request.url()), request)) return route.fallback();
-    held = request;
-    arrived(request);
-    await released;
-    await route.continue();
-  };
-  await page.route('**/api/v1/**', handler);
-  return {
-    reached,
-    // Resolves once the held request has finished. The handler stays: it passes everything else
-    // on, and removing a route while requests arrive can leave one of them unanswered.
-    async release() {
-      const finished = page.waitForEvent('requestfinished', (request) => request === held);
-      release();
-      await finished;
-    },
-  };
-}
 
 browserTest(
   'a late conversation response after switching conversations is dropped',
@@ -44,8 +18,12 @@ browserTest(
     await start();
     const museDm = `[data-action="thread"][data-id="${fromMuse.thread_id}"]`,
       grokDm = `[data-action="thread"][data-id="${fromGrok.thread_id}"]`;
-    const transcriptOf = (thread) => (url) =>
-      url.pathname === '/api/v1/threads/' + thread && url.searchParams.has('order');
+    const transcriptOf =
+      (thread, key = 'order') =>
+      (request) => {
+        const url = new URL(request.url());
+        return url.pathname === '/api/v1/threads/' + thread && url.searchParams.has(key);
+      };
     // The conversation's metadata, then its first transcript page.
     for (const stage of ['metadata_only', 'order']) {
       await page.locator('#team-link').click();
@@ -53,11 +31,7 @@ browserTest(
         () => document.querySelector('#history-status').textContent === '',
       );
       await waitForAppIdle(page);
-      const late = await holdFirst(
-        page,
-        (url) =>
-          url.pathname === '/api/v1/threads/' + fromMuse.thread_id && url.searchParams.has(stage),
-      );
+      const late = await holdFirst(page, transcriptOf(fromMuse.thread_id, stage));
       // A late page lands while the newer conversation's own page is still loading.
       const newer =
         stage === 'order' ? await holdFirst(page, transcriptOf(fromGrok.thread_id)) : null;
@@ -118,7 +92,10 @@ browserTest(
       if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/browser/read')
         seen.push(request.postDataJSON());
     });
-    const held = await holdFirst(page, (url) => url.pathname === '/api/v1/topics/' + first.id);
+    const held = await holdFirst(
+      page,
+      (request) => new URL(request.url()).pathname === '/api/v1/topics/' + first.id,
+    );
     await page.locator(`[data-action="open-topic"][data-id="${first.id}"]`).click();
     await held.reached;
     await page.locator(`[data-action="open-topic"][data-id="${second.id}"]`).click();
@@ -160,8 +137,10 @@ browserTest(
   async ({ page, muse, send, start }) => {
     await send(muse, 'Earlier context.');
     await start();
-    const newer = (url) =>
-      url.pathname === '/api/v1/team' && url.searchParams.get('order') === 'asc';
+    const newer = (request) => {
+      const url = new URL(request.url());
+      return url.pathname === '/api/v1/team' && url.searchParams.get('order') === 'asc';
+    };
     const held = await holdFirst(page, newer);
     const arrival = await send(muse, 'Arrives while I am typing.');
     const sync = await held.reached;
@@ -181,10 +160,9 @@ browserTest(
       'the held sync has not delivered the arrival yet',
     );
     // A follow-up sync starts soon after the held one ends, not after the 30-second healthy wait.
-    const followUp = page.waitForRequest(
-      (request) => request !== sync && newer(new URL(request.url())),
-      { timeout: 10000 },
-    );
+    const followUp = page.waitForRequest((request) => request !== sync && newer(request), {
+      timeout: 10000,
+    });
     await held.release();
     await page.locator(`#messages .message[data-message="${arrival.id}"]`).waitFor();
     await followUp;
@@ -214,7 +192,8 @@ browserTest(
     await page.locator('#topic-message').fill('Reply to the first discussion.');
     const held = await holdFirst(
       page,
-      (url, request) => url.pathname === '/api/v1/messages' && request.method() === 'POST',
+      (request) =>
+        new URL(request.url()).pathname === '/api/v1/messages' && request.method() === 'POST',
     );
     await page.locator('#topic-message').press('Enter');
     await held.reached;

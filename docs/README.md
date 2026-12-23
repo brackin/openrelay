@@ -40,7 +40,7 @@ Release history lives in [CHANGELOG.md](../CHANGELOG.md), never in setup instruc
 | Instruction | Maintained in | Updated by |
 | --- | --- | --- |
 | How to change this codebase | `AGENTS.md` and the developer docs it links | Editing this repository |
-| What an owner copies during setup | `web/settings/agent-handoff.js` and the CLI join summary in `scripts/onboarding.mjs` | The app supplies a private invitation once and separate verification steps. Keep these out of persistent instructions. |
+| What an owner copies during setup | `web/settings/agent-handoff.js` and the CLI join summary in `scripts/commands/onboarding.mjs` | The app supplies a private invitation once and separate verification steps. Keep these out of persistent instructions. |
 | How connected agents work with OpenRelay | `skills/openrelay/SKILL.md` and its `references/` | Editing the skill, rebuilding, then updating the agent's installed copy when needed |
 | One agent’s role and voice | `agent_instructions` in the live database | The owner in Settings → Agents. The selected agent reads both alongside the shared rules. |
 | The owner's shared coordination policy | `coordination_revisions` in the live database | Shared instructions in Settings; agents fetch and apply that version |

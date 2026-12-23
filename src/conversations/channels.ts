@@ -2,13 +2,9 @@
 import type { Env, Principal } from '../types';
 import { fail } from '../security';
 import { findThread, threadMembers, memberOf } from './conversation-access';
-import { SHARED_CHANNELS, TEAM_THREAD_ID } from '../../scripts/shared-channels.mjs';
+import { SHARED_CHANNELS, TEAM_THREAD_ID } from './shared-channels.mjs';
 import { count, exists, one, run, tx, shape, text } from '../db';
-export {
-  SHARED_CHANNELS,
-  TEAM_THREAD_ID,
-  isSharedChannel,
-} from '../../scripts/shared-channels.mjs';
+export { SHARED_CHANNELS, TEAM_THREAD_ID, isSharedChannel } from './shared-channels.mjs';
 
 // Shared channels are permanent groups. Keep their identities and enrollment in
 // one place so adding a channel never changes an existing private conversation.

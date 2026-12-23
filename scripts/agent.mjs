@@ -2,28 +2,28 @@
 // @ts-check
 // No runtime dependencies. Bearer keys come from environment variables, never command-line arguments.
 import { fileURLToPath } from 'node:url';
-import { shellQuote } from './executables.mjs';
-import { adoptLegacyEnvironment, relaunchWithProxy } from './client-transport.mjs';
-import { doctor } from './doctor.mjs';
-import { clientMetadata } from './client-version.mjs';
-import { clientUpdateNotice, updateCommand } from './client-update.mjs';
-import { jsonObject, nearestCommand, sendKey } from './cli-input.mjs';
-import { openSession } from './cli-session.mjs';
-import { connectionCommands } from './cli-connection.mjs';
-import { readCommands, mailboxOptions } from './cli-reads.mjs';
-import { messageCommands } from './cli-messages.mjs';
-import { summary } from './cli-summary.mjs';
-import { start, compactPrincipal, withClient } from './cli-start.mjs';
-import { automation } from './automation.mjs';
+import { shellQuote } from './shared/executables.mjs';
+import { adoptLegacyEnvironment, relaunchWithProxy } from './shared/transport.mjs';
+import { doctor } from './commands/doctor.mjs';
+import { clientMetadata } from './update/version.mjs';
+import { clientUpdateNotice, updateCommand } from './update/update.mjs';
+import { jsonObject, nearestCommand, sendKey } from './commands/input.mjs';
+import { openSession } from './commands/session.mjs';
+import { connectionCommands } from './commands/connection.mjs';
+import { readCommands, mailboxOptions } from './commands/reads.mjs';
+import { messageCommands } from './commands/messages.mjs';
+import { summary } from './commands/summary.mjs';
+import { start, compactPrincipal, withClient } from './commands/start.mjs';
+import { automation } from './listener/automation.mjs';
 import {
   cliHelp,
   cliOptionTokens,
   pagedReads,
   plainSendCommands,
   literalCommands,
-} from './cli-help.mjs';
-import { runTask, taskCommands } from './cli-tasks.mjs';
-import { route } from './client-routes.mjs';
+} from './commands/help.mjs';
+import { runTask, taskCommands } from './commands/tasks.mjs';
+import { route } from './shared/routes.mjs';
 
 adoptLegacyEnvironment();
 // Re-exec before reading private stdin so copied connection commands work unchanged.
@@ -61,7 +61,7 @@ function shortNotice(notice) {
   const { changes, ...short } = notice;
   return changes.length ? { ...short, notes: 'openrelay update --check' } : short;
 }
-/** @typedef {import('./cli-session.mjs').Command} Command */
+/** @typedef {import('./commands/session.mjs').Command} Command */
 /** @type {Map<string, Command>} */
 const commands = new Map(
   Object.entries({

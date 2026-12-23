@@ -6,9 +6,9 @@ import { join, resolve } from 'node:path';
 import { cliEnv, serveCli } from '../../helpers/cli.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { automation } from '../../../scripts/automation.mjs';
-import { interval, processRun } from '../../../scripts/listener-context.mjs';
-import { runtimeRecipe } from '../../../scripts/listener-recipes.mjs';
+import { automation } from '../../../scripts/listener/automation.mjs';
+import { interval, processRun } from '../../../scripts/listener/context.mjs';
+import { runtimeRecipe } from '../../../scripts/listener/recipes.mjs';
 
 async function listenerFixture(t) {
   const root = await tempDirectory(t, 'openrelay-listener-');

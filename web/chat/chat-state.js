@@ -9,7 +9,6 @@ import { emptyHistory } from './paged-feed.js';
 
 export const PAGE_SIZE = 30;
 export const CHANGE_INTERVAL = 2000;
-export const FALLBACK_INTERVAL = 12000;
 export const METADATA_INTERVAL = 30000;
 export const LIVE_RECONCILE_INTERVAL = 30000;
 export const SHARED_CHANNELS = [
@@ -26,7 +25,7 @@ export const SHARED_CHANNELS = [
  * The open conversation's transcript, and an open reply thread with its root message.
  * @typedef {PagedHistory & { threadId: string | null, newCount?: number }} Feed
  * @typedef {Partial<Message> & { id: string, seq: number }} TopicRoot A reply thread's first message, or a placeholder with its ID until it loads.
- * @typedef {PagedHistory & { root: TopicRoot, thread_id: string | null, channelPosition: FeedPosition | undefined, readSeq: number,
+ * @typedef {PagedHistory & { root: TopicRoot, thread_id: string | null, channelPosition: FeedPosition | undefined,
  *   lastSeq?: number, replyCount?: number, newCount?: number }} Branch A reply thread; its root's `closed_at` says whether the owner closed it.
  */
 /**
@@ -39,18 +38,17 @@ export const SHARED_CHANNELS = [
  */
 /**
  * The agents working on a request, by conversation, as last read from /browser/working, on this
- * page's clock; whether that read has succeeded yet and whether the server offers it; and the one
+ * page's clock; whether that read has succeeded yet and the one
  * timer that ticks while any of them shows.
  * @typedef {{ threads: Map<string, import('./working-agents.js').WorkingAgent[]>, loaded: boolean,
- *   supported: boolean, timer: number | null, requests?: number, changes?: Changes | null }} Working
+ *   timer: number | null, requests?: number, changes?: Changes | null }} Working
  */
 /**
  * A question someone asked the owner about a discussion, as /owner-questions lists it.
  * @typedef {{ topic_root_id: string, thread_id: string, conversation: { title: string, kind: string }, excerpt: string,
  *   question: string, asked_by: string, asked_by_name: string, asked_at: string }} OwnerQuestion
- * The open questions as last read for a person (none for an agent), how many there are, whether the
- * server offers them, a read's error, and the ones being resolved.
- * @typedef {{ items: OwnerQuestion[], total: number, loaded: boolean, supported: boolean, requests: number, error: string,
+ * The open questions as last read for the signed-in person, the total, errors and pending resolutions.
+ * @typedef {{ items: OwnerQuestion[], total: number, loaded: boolean, requests: number, error: string,
  *   resolving: Set<string> }} Questions
  * Where this page is in the edit history: the last edit applied (null until the first change
  * snapshot), the newest a snapshot reported, and whether a read of the edits is running.
@@ -67,8 +65,8 @@ export const SHARED_CHANNELS = [
  *   channelErrors: Map<string, { thread_id: string, message: string }>, threadPages: { next: string, hasMore: boolean }[],
  *   threadBusy: boolean, threadRefreshQueued: boolean, threadListDirty: boolean, feed: Feed, transcripts: Map<string, Element[]>, branch: Branch | null, pollPage: number,
  *   drafts: Map<string, Draft>, sending: Set<string | null>, syncing: boolean, forceSync: boolean, changes: Changes | null,
- *   changesSupported: boolean, detailsRunning: boolean, detailsChanges: Changes | null,
- *   detailsPending: { snapshot: Changes | null, force: boolean, metadataFresh: boolean } | null, metadataAt: number, retryDelay: number,
+ *   detailsRunning: boolean, detailsChanges: Changes | null,
+ *   detailsPending: { snapshot: Changes, force: boolean, metadataFresh: boolean } | null, metadataAt: number, retryDelay: number,
  *   working: Working, questions: Questions, edits: EditsLane }} IdentityState
  * The page's own state, which outlives identities.
  * @typedef {{ epoch: number, selection: number, branchSelection: number, pending: Pending | null, changeQueued: boolean,
@@ -192,18 +190,16 @@ export function identityState(me, selected) {
     syncing: false,
     forceSync: false,
     changes: null,
-    changesSupported: true,
     detailsRunning: false,
     detailsPending: null,
     detailsChanges: null,
     metadataAt: 0,
     retryDelay: CHANGE_INTERVAL,
-    working: { threads: new Map(), loaded: false, supported: true, timer: null },
+    working: { threads: new Map(), loaded: false, timer: null },
     questions: {
       items: [],
       total: 0,
       loaded: false,
-      supported: true,
       requests: 0,
       error: '',
       resolving: new Set(),

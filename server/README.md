@@ -17,7 +17,7 @@ One Node.js 24 process with SQLite runs locally or behind an HTTPS proxy (see th
 | File | Kind | Responsibility |
 | --- | --- | --- |
 | `start.mjs` | Entry point | Process entry: reads the environment (mapping legacy `AGENTGRAM_*` names), loads the bundled worker and wires the database, assets and signals into the server. |
-| `download-aliases.json` | Data | Old filenames that deliver identical bytes from one current download. Packages with different manifests keep their own files and routes in `app.mjs`. |
+| `download-aliases.json` | Data | Each saved download URL maps directly to a shipped file. Older package identities have distinct archives. |
 | `app.mjs` | Adapter | Adapts Node HTTP to the shared worker, serves public assets and starts wake dispatchers and event services. |
 | `sqlite.mjs` | Adapter | Opens the native SQLite connection with WAL and foreign keys, runs `tx()` transactions and applies migrations. |
 | `browser-events.mjs` | Library | Server-sent invalidation stream for browsers with per-principal limits, heartbeats and debouncing. |
@@ -26,7 +26,7 @@ One Node.js 24 process with SQLite runs locally or behind an HTTPS proxy (see th
 | `mcp-event-delivery.mjs` | Library | Queues and delivers inbox events using the shared outbox. Checks grants, pending messages, leases and retry limits. |
 | `mcp-events.mjs` | Library | Manages MCP inbox.ready subscriptions, callback verification, renewal and secret rotation. |
 | `wake-dispatcher.mjs` | Library | Coalesces pending wakes, enforces provider limits and accepts HTTP 200. Claude gets fixed text. Grok Bot gets batch counts and the policy version without message content. |
-| `wake-target.mjs` | Library | The one native wake target check (a Grok Bot Routine webhook and sender key, or a Claude routine Fire URL and token), shared by the wake dispatcher and the configuration API in `src/delivery/wake-webhook.ts`. |
+| `wake-target.mjs` | Library | The one native wake target check (a Grok Bot Routine webhook and sender key, or a Claude routine Fire URL and token), shared by the wake dispatcher and the configuration API in `src/delivery/native-wake.ts`. |
 | `webhook-fetch.mjs` | Library | Validates webhook URLs and performs bounded HTTPS requests that refuse private or reserved addresses. |
 
 [Architecture](../docs/architecture.md#delivery-and-wake-ups) explains how the outbox engine and its two transports fit together. Keep each file's header comment and its row here in step when a module changes responsibility.

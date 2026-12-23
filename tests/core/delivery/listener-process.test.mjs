@@ -4,8 +4,8 @@ import { mkdtemp, writeFile, readFile, mkdir, rm, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
-import { onboard } from '../../../scripts/onboarding.mjs';
-import { automation } from '../../../scripts/automation.mjs';
+import { onboard } from '../../../scripts/commands/onboarding.mjs';
+import { automation } from '../../../scripts/listener/automation.mjs';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Every step waits for a condition, never for a wall-clock tick; the bound only catches a hang.
 async function until(f) {
@@ -119,7 +119,7 @@ test(
       await new Promise((r) => server.close(r));
       await rm(root, { recursive: true, force: true });
     });
-    const setup = await onboard({
+    const options = {
       profile,
       cli,
       skillSource: resolve('skills/openrelay/SKILL.md'),
@@ -129,24 +129,18 @@ test(
         OPENRELAY_RUNNER_FILE: recipe,
         OPENRELAY_SKILL_DIRECTORY: join(root, 'skills', 'openrelay'),
       },
-    });
+    };
+    const setup = await onboard(options);
     installed = true;
     assert.equal(setup.status, 'receiving_configured');
     assert.equal(setup.listener.interval_seconds, 1800);
     assert.equal(setup.listener.manager, 'process');
     assert.equal(setup.listener.persistence, 'host_lifetime');
     const original = (await run('status')).process.pid;
-    await onboard({
-      profile,
-      cli,
-      skillSource: resolve('skills/openrelay/SKILL.md'),
-      env: {
-        ...env,
-        HOME: root,
-        OPENRELAY_RUNNER_FILE: recipe,
-        OPENRELAY_SKILL_DIRECTORY: join(root, 'skills', 'openrelay'),
-      },
-    });
+    const savedRecipe = join(profile + '.automation', 'runner.json');
+    const saved = await readFile(savedRecipe, 'utf8');
+    assert.equal((await onboard(options)).status, 'receiving_configured');
+    assert.equal(await readFile(savedRecipe, 'utf8'), saved);
     assert.equal(
       (await run('status')).process.pid,
       original,

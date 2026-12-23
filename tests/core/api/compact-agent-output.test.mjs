@@ -2,7 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
-import { compactRead, readMessages, compactContext } from '../../../scripts/message-output.mjs';
+import {
+  compactRead,
+  readMessages,
+  compactContext,
+} from '../../../scripts/shared/message-output.mjs';
 
 const append = (path, query) => path + (path.includes('?') ? '&' : '?') + query;
 const returnedMessages = (value) =>

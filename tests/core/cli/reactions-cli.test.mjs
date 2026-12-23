@@ -9,9 +9,9 @@ import { Writable } from 'node:stream';
 import { promisify } from 'node:util';
 import { worker } from '../../helpers/worker.mjs';
 import { fixtureApi } from '../../helpers/http.mjs';
-import { cliEnv } from '../../helpers/cli.mjs';
+import { cliEnv, runCli } from '../../helpers/cli.mjs';
 import { nativeServer } from '../../helpers/native-server.mjs';
-import { emitReactionUpdates } from '../../../scripts/reaction-cursor.mjs';
+import { emitReactionUpdates } from '../../../scripts/commands/reaction-cursor.mjs';
 
 const exec = promisify(execFile);
 let directory, cli;
@@ -87,19 +87,7 @@ async function fixture(t) {
   }
   async function run(index, args, { fails = false, help = false, entry = cli, ...options } = {}) {
     const env = environment(index, options);
-    let result;
-    try {
-      result = {
-        ...(await exec(process.execPath, [entry, ...args], {
-          env,
-          timeout: 15000,
-          maxBuffer: 1024 * 1024,
-        })),
-        code: 0,
-      };
-    } catch (error) {
-      result = error;
-    }
+    const result = await runCli(args, entry, env);
     for (const agent of agents)
       assert.ok(
         !(result.stdout + result.stderr).includes(agent.token.token),

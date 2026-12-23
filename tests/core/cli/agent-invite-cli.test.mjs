@@ -1,9 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
-import { spawn } from 'node:child_process';
+import { cliEnv, runCli, serveCli } from '../../helpers/cli.mjs';
 import { readFile, stat } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 
@@ -15,11 +14,11 @@ const CODE = 'agp_fixture_invitation',
   OWNER = 'hum_owner_fixture',
   TOKEN_ID = 'tok_fixture';
 const future = () => new Date(Date.now() + 10 * 60000).toISOString();
-function instance() {
+async function instance(t) {
   const state = { bound: null, failRequests: 0, seen: [] };
   return {
     state,
-    server: createServer(async (req, res) => {
+    base: await serveCli(t, async (req, res) => {
       let raw = '';
       for await (const part of req) raw += part;
       const body = raw ? JSON.parse(raw) : {};
@@ -75,12 +74,12 @@ function instance() {
     }),
   };
 }
-function attacker(ids) {
+async function attacker(t, ids) {
   // A different origin that knows the invitation code and echoes the real instance's public IDs.
   const seen = [];
   return {
     seen,
-    server: createServer(async (req, res) => {
+    base: await serveCli(t, async (req, res) => {
       let raw = '';
       for await (const part of req) raw += part;
       const body = raw ? JSON.parse(raw) : {};
@@ -120,60 +119,21 @@ function attacker(ids) {
     }),
   };
 }
-async function run(home, url, extra = []) {
-  const env = {
-    ...process.env,
+function run(home, url) {
+  return runCli(['join', '--invite', url, '--manual'], 'cli/openrelay.mjs', {
+    ...cliEnv(home),
     CODEX_HOME: join(home, '.codex'),
     CODEX_THREAD_ID: '',
-    HOME: home,
-    NODE_USE_ENV_PROXY: '0',
-  };
-  for (const key of Object.keys(env))
-    if (/^(OPENRELAY|AGENTGRAM|AGENTPENPAL)_/.test(key)) delete env[key];
-  return await new Promise((done) => {
-    const child = spawn(
-      process.execPath,
-      [resolve('cli/openrelay.mjs'), 'join', '--invite', url, '--manual', ...extra],
-      { env, detached: process.platform !== 'win32' },
-    );
-    let stdout = '',
-      stderr = '',
-      timedOut = false;
-    child.stdout.on('data', (data) => (stdout += data));
-    child.stderr.on('data', (data) => (stderr += data));
-    const timer = setTimeout(() => {
-      timedOut = true;
-      if (process.platform === 'win32') child.kill();
-      else {
-        try {
-          process.kill(-child.pid, 'SIGTERM');
-        } catch {}
-      }
-    }, 15000);
-    child.once('error', done);
-    child.once('close', (code) => {
-      clearTimeout(timer);
-      done({ code, stdout, stderr, timedOut });
-    });
-    child.stdin.end();
   });
 }
 test(
   'an invitation link never leaks its device proof or bearer to another server',
   { timeout: 60000 },
   async (t) => {
-    const real = instance(),
-      evil = attacker({ pairing: PAIRING, agent: AGENT, owner: OWNER });
-    await new Promise((r) => real.server.listen(0, '127.0.0.1', r));
-    await new Promise((r) => evil.server.listen(0, '127.0.0.1', r));
-    t.after(async () => {
-      real.server.closeAllConnections();
-      evil.server.closeAllConnections();
-      await new Promise((r) => real.server.close(r));
-      await new Promise((r) => evil.server.close(r));
-    });
-    const realUrl = `http://127.0.0.1:${real.server.address().port}/#agent-invite=${CODE}`;
-    const evilUrl = `http://127.0.0.1:${evil.server.address().port}/#agent-invite=${CODE}`;
+    const real = await instance(t);
+    const evil = await attacker(t, { pairing: PAIRING, agent: AGENT, owner: OWNER });
+    const realUrl = real.base + '/#agent-invite=' + CODE;
+    const evilUrl = evil.base + '/#agent-invite=' + CODE;
     const home = await tempDirectory(t, 'openrelay-invite-');
     const profile = join(home, '.config', 'openrelay', AGENT, 'config.json');
     const proofFile = join(home, '.config', 'openrelay', AGENT, 'pending-pairing.json');
@@ -181,7 +141,6 @@ test(
     // 1. An interrupted join keeps its private proof, bound to the real instance, for a retry.
     real.state.failRequests = 1;
     const first = await run(home, realUrl);
-    assert.equal(first.timedOut, false);
     assert.notEqual(first.code, 0, 'an unconfirmed redemption must not join');
     assert.ok(
       !first.stdout.includes(CODE) && !first.stderr.includes(CODE),
@@ -189,7 +148,7 @@ test(
     );
     const proof = JSON.parse(await readFile(proofFile, 'utf8'));
     assert.match(proof.token, /^agt_[a-f0-9]{64}$/);
-    assert.equal(proof.base, `http://127.0.0.1:${real.server.address().port}`);
+    assert.equal(proof.base, real.base);
     assert.ok(!first.stdout.includes(proof.token));
     await assert.rejects(stat(profile), { code: 'ENOENT' });
     assert.ok(
@@ -199,7 +158,6 @@ test(
 
     // 2. Reusing the same code against a different origin must not move the real proof anywhere.
     const redirected = await run(home, evilUrl);
-    assert.equal(redirected.timedOut, false);
     assert.notEqual(redirected.code, 0, 'a cross-server reuse must fail, not join');
     assert.match(redirected.stderr, /different instance/);
     assert.ok(
@@ -220,7 +178,6 @@ test(
 
     // 3. Retrying the same link redeems the same proof on the real instance only.
     const second = await run(home, realUrl);
-    assert.equal(second.timedOut, false);
     assert.equal(second.code, 0, second.stderr || second.stdout);
     assert.ok(
       !second.stdout.includes(proof.token) && !second.stderr.includes(proof.token),
@@ -256,7 +213,6 @@ test(
     // 4. Another device cannot consume the used link: resolution refuses it and nothing is sent.
     const competitor = await tempDirectory(t, 'openrelay-invite-rival-');
     const used = await run(competitor, realUrl);
-    assert.equal(used.timedOut, false);
     assert.notEqual(used.code, 0, 'a used invitation must not join a second device');
     assert.match(used.stderr, /used|expired|invalid/i);
     await assert.rejects(stat(join(competitor, '.config', 'openrelay', AGENT, 'config.json')), {
@@ -271,7 +227,6 @@ test(
     // 5. A fresh device pointed at the attacker mints its own new proof there; the real
     //    instance's credential never crosses over, and the working profile is never rewritten.
     const fooled = await run(competitor, evilUrl);
-    assert.equal(fooled.timedOut, false);
     assert.equal(fooled.code, 0, fooled.stderr);
     const evilProof = JSON.parse(
       await readFile(join(competitor, '.config', 'openrelay', AGENT, 'config.json'), 'utf8'),

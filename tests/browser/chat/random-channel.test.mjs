@@ -171,22 +171,6 @@ browserTest(
 );
 
 browserTest(
-  'a cached frontend still opens and sends in Team when the older server has no channel discovery',
-  { timeout: 30000 },
-  async ({ page, start }) => {
-    await page.route('**/api/v1/channels', (route) =>
-      route.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'Not found' } } }),
-    );
-    await start();
-    assert.equal(await page.locator('#thread-title').innerText(), 'Team');
-    assert.equal(await page.locator('#workspace-error').isHidden(), true);
-    assert.equal(await page.locator('#random-link').isHidden(), true);
-    await page.locator('#main-message').fill('A compatible Team message');
-    assert.equal((await sendWithEnter(page, '#main-message')).thread_id, 'thr_team');
-  },
-);
-
-browserTest(
   'channel capacity errors stay visible while direct messages work and clear after recovery',
   { timeout: 30000 },
   async ({ page, muse, owner, send, start }) => {

@@ -1,8 +1,34 @@
 // Receiving observability: inbox-check activity, receiving status and agent presence.
 import type { Env } from '../types';
-import { nativeWebhookStatus } from './wake-webhook';
+import type { z } from 'zod/v4';
+import type { WakeWebhookStatus } from '../status-schemas';
+import { WEBHOOK_STATES } from '../../scripts/shared/routes.mjs';
 import { literal, many, run, shape, text, num, maybe } from '../db';
 import { usableToken } from '../security';
+
+const timestamp = (value: unknown) => (typeof value === 'string' ? value : null);
+const knownState = literal(...WEBHOOK_STATES);
+
+// Installed clients read this webhook envelope. Translate native observations
+// only; the native queue remains the sole store and dispatcher.
+export function nativeWebhookStatus(
+  value: Record<string, unknown>,
+): z.infer<typeof WakeWebhookStatus> | null {
+  // The native wake service reports both flags as booleans.
+  // A failed configuration read has no trustworthy state or delivery evidence.
+  if (value.load_error === true) value = {};
+  else if (value.configured !== true) return null;
+  const state = value.state === 'rate_limited' ? 'retrying' : value.state;
+  return {
+    provider: value.provider === 'claude' ? 'claude' : 'grokbot',
+    state: knownState(state) ? state : 'unknown',
+    attempts: typeof value.attempts === 'number' ? value.attempts : 0,
+    last_attempt_at: timestamp(value.last_attempt_at),
+    last_accepted_at: timestamp(value.last_accepted_at),
+    next_attempt_at: timestamp(value.next_attempt_at),
+    last_http_status: typeof value.last_http_status === 'number' ? value.last_http_status : null,
+  };
+}
 
 // Observability must never prevent an Agent from receiving durable messages.
 // Coalesce writes; timestamps can lag a successful check by 30s.

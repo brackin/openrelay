@@ -33,12 +33,12 @@ const cursor = (value) => (typeof value === 'string' && /^\d+$/.test(value) ? Bi
 /**
  * After a sync has loaded the transcripts: the first snapshot only sets where edits start, as
  * what loaded is already current; a later one that moved reads the edits since.
- * @param {Chat} chat @param {Changes | null} snapshot
+ * @param {Chat} chat @param {Changes} snapshot
  */
 export function refreshEdits(chat, snapshot) {
   const { state } = chat,
     lane = state.edits,
-    target = cursor(snapshot?.edits);
+    target = cursor(snapshot.edits);
   if (target === null) return;
   if (lane.cursor === null) {
     lane.cursor = target;

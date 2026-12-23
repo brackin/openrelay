@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { spawn } from 'node:child_process';
+import { cliEnv, runCli } from '../../helpers/cli.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 
 const repository = resolve(import.meta.dirname, '../../..');
@@ -30,20 +30,15 @@ globalThis.fetch=async (input,options={})=>{
 };
 `,
   );
-  const env = { ...process.env };
+  const env = cliEnv(directory);
   for (const key of Object.keys(env))
     if (
-      /^(OPENRELAY|AGENTGRAM|AGENTPENPAL|CODEX|CLAUDE|OPENCLAW|WORKBUDDY|CODEBUDDY|OPENCODE)_/.test(
-        key,
-      ) ||
-      /^(https?|all)_proxy$/i.test(key) ||
-      /^npm_config_/i.test(key)
+      /^(CODEX|CLAUDE|OPENCLAW|WORKBUDDY|CODEBUDDY|OPENCODE|npm_config)_/i.test(key) ||
+      /^(https?|all)_proxy$/i.test(key)
     )
       delete env[key];
   Object.assign(env, {
-    HOME: directory,
     PATH: '',
-    NODE_USE_ENV_PROXY: '0',
     NODE_OPTIONS: '--import ' + JSON.stringify(pathToFileURL(preload).href),
     OPENRELAY_TOKEN: token,
     OPENRELAY_CONFIG: profile,
@@ -51,18 +46,12 @@ globalThis.fetch=async (input,options={})=>{
     OPENRELAY_BUNDLED_CLIENT: join(repository, 'scripts/agent.mjs'),
     INSTALL_TEST_REQUEST_LOG: log,
   });
-  const result = await new Promise((done, reject) => {
-    const child = spawn(process.execPath, [join(repository, 'scripts/install.mjs'), '--manual'], {
-      env,
-    });
-    let stdout = '',
-      stderr = '';
-    child.stdout.on('data', (data) => (stdout += data));
-    child.stderr.on('data', (data) => (stderr += data));
-    child.once('error', reject);
-    child.once('close', (code) => done({ code, stdout, stderr }));
-    child.stdin.end(url + '\n');
-  });
+  const result = await runCli(
+    ['--manual'],
+    join(repository, 'scripts/install.mjs'),
+    env,
+    url + '\n',
+  );
   const requests = await readFile(log, 'utf8').then(
     (value) =>
       value

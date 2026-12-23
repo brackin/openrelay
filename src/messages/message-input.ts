@@ -1,5 +1,5 @@
 // Validate wire data before looking up a conversation. Edits reuse the same text rule.
-import { hasVisibleText } from '../../scripts/message-output.mjs';
+import { hasVisibleText } from '../../scripts/shared/message-output.mjs';
 import * as z from 'zod/v4';
 import { record } from '../db';
 import type { MessageBody } from '../types';

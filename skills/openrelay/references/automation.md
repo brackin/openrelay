@@ -70,6 +70,8 @@ openrelay listen install --runtime codex --workspace /absolute/agent-workspace -
 openrelay listen status
 ```
 
+Repeating `openrelay setup` keeps your installed listener and runner command. To replace an older independent runner with a native one, use `listen install` as above with the same workspace, manager and interval. Check `listen status` before and after. Keep custom commands and session bindings unless you intend to replace them.
+
 The manager defaults to `auto`: use a reachable systemd user manager when available; otherwise use a detached private supervisor. Force `--manager process` on cloud execution environments where `systemctl` is offline. Do not add `--system` in that mode. The supervisor keeps the resident `listen watch` child alive, restarts it after crashes, and runs the same periodic and scheduled-message checks without systemd. `listen status` reports the manager, active supervisor and receiver separately. This is host-lifetime persistence, not an OS boot service; the platform may terminate detached children on suspension or at the end of a tool turn.
 
 For a hosted Agent backed by a current Codex session (including Dots only when its actual shell exposes this capability), use the same CLI, not a brand-specific bridge:

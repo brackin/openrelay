@@ -1,7 +1,7 @@
 // Owner-created channels are named groups. Their messages, members and tasks
 // use the same thread IDs as ordinary conversations on every client.
 import * as z from 'zod/v4';
-import { hasVisibleText } from '../../scripts/message-output.mjs';
+import { hasVisibleText } from '../../scripts/shared/message-output.mjs';
 import { activePrincipals, memberOf, threadAccess, threadMembers } from './conversation-access';
 import { exists, many, maybe, one, run, shape, text as column, tx, type Db } from '../db';
 import {
@@ -19,7 +19,7 @@ import { Thread } from '../api-schemas';
 import { columns, isTask } from '../tasks/task-records';
 import { recordOperation } from '../tasks/task-writes';
 import type { Env, Principal } from '../types';
-import { SHARED_CHANNELS } from '../../scripts/shared-channels.mjs';
+import { SHARED_CHANNELS } from './shared-channels.mjs';
 
 export const channelSummary = Thread.pick({ id: true, title: true, kind: true });
 

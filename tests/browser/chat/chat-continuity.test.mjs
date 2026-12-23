@@ -9,7 +9,7 @@ import {
 
 // What the chat keeps while people move around it: drafts and recipients per reply thread, the
 // reading place when earlier history loads, the conversation list cursor, a rejected send's text,
-// and when an agent page saves its reply-thread read marker.
+// and the distinction between browser reads and agent acknowledgments.
 const savedCount = (f, content) =>
   f.app.database
     .prepare('SELECT COUNT(*) AS n FROM messages WHERE content=?')
@@ -224,9 +224,9 @@ browserTest(
 );
 
 browserTest(
-  'an agent page marks a reply thread read through its latest loaded reply; a person page posts no marker',
+  'opening a thread in the browser never advances agent read markers',
   { timeout: 60000 },
-  async ({ page, base, muse, grok, send, start }) => {
+  async ({ page, muse, grok, send, start }) => {
     const root = await send(muse, 'A discussion to read.');
     await send(grok, 'The first reply.', { reply_to: root.id });
     const latest = await send(muse, 'The second reply.', {
@@ -245,38 +245,6 @@ browserTest(
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await waitForAppIdle(page);
     assert.deepEqual(markers, [], 'a person never saves an agent read marker');
-
-    // The same page, told it is an agent's.
-    await page.route('**/api/v1/me', async (route) => {
-      const response = await route.fetch(),
-        body = await response.json();
-      await route.fulfill({
-        response,
-        json: { ...body, principal: { ...body.principal, kind: 'agent' } },
-      });
-    });
-    await page.goto('about:blank');
-    await page.goto(base + '/#topic=' + root.id);
-    await reply(latest).waitFor();
-    await waitForAppIdle(page);
-    assert.deepEqual(
-      markers.map((marker) => Number(marker.through_seq)),
-      [Number(latest.seq)],
-    );
-    // A sync with nothing new saves no marker again.
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
-    await waitForAppIdle(page);
-    assert.equal(markers.length, 1);
-    const newer = await send(grok, 'A newer reply.', {
-      reply_to: root.id,
-    });
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
-    await reply(newer).waitFor();
-    await waitForAppIdle(page);
-    assert.deepEqual(
-      markers.map((marker) => Number(marker.through_seq)),
-      [Number(latest.seq), Number(newer.seq)],
-    );
   },
 );
 

@@ -2,10 +2,10 @@
 // Run from the checkout being measured with node tests/performance/hot-paths.mjs.
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as wait } from 'node:timers/promises';
-import { pathToFileURL } from 'node:url';
+import { NativeRuntime } from '../../scripts/listener/native-runtime.mjs';
 import { importSource } from '../../scripts/build/source-bundle.mjs';
 
 const median = (samples) => samples.toSorted((a, b) => a - b)[Math.floor(samples.length / 2)];
@@ -42,7 +42,6 @@ for (let i = 0; i < 10; i++) {
 }
 console.log(JSON.stringify({ batch: 10000, ms: median(runs), transforms }));
 
-const { NativeRuntime } = await import(pathToFileURL(resolve('scripts/native-runtime.mjs')));
 const root = await mkdtemp(join(tmpdir(), 'openrelay-start-bench-'));
 const times = [];
 let active = 0,

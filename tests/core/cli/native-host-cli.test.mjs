@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { readdir, mkdtemp, writeFile, readFile, rm, stat, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { workspaceTurn } from '../../../scripts/private-state.mjs';
-import { NativeRuntime } from '../../../scripts/native-runtime.mjs';
-import { hostCliTurn } from '../../../scripts/native-host-cli.mjs';
+import { workspaceTurn } from '../../../scripts/shared/private-state.mjs';
+import { NativeRuntime } from '../../../scripts/listener/native-runtime.mjs';
+import { hostCliTurn } from '../../../scripts/listener/native-host-cli.mjs';
 
 test('native listeners serialize turns in a shared checkout and release it after failure', async (t) => {
   const { root } = await fixture(t, 'opencode');

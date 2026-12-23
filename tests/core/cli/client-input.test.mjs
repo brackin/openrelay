@@ -33,11 +33,7 @@ test('file and stdin messages preserve text and JSON values without shell parsin
   }
   await writeFile(path, '{\n "from": "file"\n}\n');
   assert.equal((await run('json-file', path)).code, 0);
-  for (const executable of [
-    'dist/cli/openrelay.mjs',
-    'public/openrelay.mjs',
-    'public/agentgram.mjs',
-  ]) {
+  for (const executable of ['dist/cli/openrelay.mjs', 'public/openrelay.mjs']) {
     const result = await run('json-file', '-', '{"standalone":true}', [], executable);
     assert.equal(result.code, 0, executable + ': ' + result.stderr);
     assert.deepEqual(JSON.parse(result.stdout).message.content, { standalone: true });

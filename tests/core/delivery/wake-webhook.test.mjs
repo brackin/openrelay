@@ -1,10 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { importSource } from '../../../scripts/build/source-bundle.mjs';
-
-const { privateWebhookTarget } = await importSource(
-  "export * from './src/delivery/wake-webhook.ts';",
-);
+import { validateNativeWakeTarget } from '../../../server/wake-target.mjs';
 
 const privateTarget = {
   provider: 'grokbot',
@@ -12,7 +8,7 @@ const privateTarget = {
   token: 'fixture-private-key',
 };
 test('private registration accepts only native provider paths and never echoes rejected secrets', () => {
-  assert.deepEqual(privateWebhookTarget(privateTarget), privateTarget);
+  assert.deepEqual(validateNativeWakeTarget(privateTarget), privateTarget);
   for (const url of [
     'https://attacker.example/automations/webhook/x',
     'https://api2.cursor.sh.attacker.test/automations/webhook/x',
@@ -32,13 +28,13 @@ test('private registration accepts only native provider paths and never echoes r
     'https://api2.cursor.sh./automations/webhook/x',
   ]) {
     assert.throws(
-      () => privateWebhookTarget({ ...privateTarget, url }),
+      () => validateNativeWakeTarget({ ...privateTarget, url }),
       (error) => !error.message.includes(url) && !error.message.includes(privateTarget.token),
     );
   }
   for (const token of ['', 'key key', 'key\r\nheader', 'a'.repeat(4097)])
-    assert.throws(() => privateWebhookTarget({ ...privateTarget, token }));
-  assert.throws(() => privateWebhookTarget({ ...privateTarget, provider: 'grok.com' }));
+    assert.throws(() => validateNativeWakeTarget({ ...privateTarget, token }));
+  assert.throws(() => validateNativeWakeTarget({ ...privateTarget, provider: 'grok.com' }));
 });
 
 test('a Claude routine target is only its exact Fire URL with a Claude token', () => {
@@ -47,7 +43,7 @@ test('a Claude routine target is only its exact Fire URL with a Claude token', (
     url: 'https://api.anthropic.com/v1/claude_code/routines/trig_01ABCDEFGHJKLMNOPQRSTUVW/fire',
     token: 'sk-ant-oat01-fixture-private-token',
   };
-  assert.deepEqual(privateWebhookTarget(claude), claude);
+  assert.deepEqual(validateNativeWakeTarget(claude), claude);
   for (const url of [
     'http://api.anthropic.com/v1/claude_code/routines/trig_01ABC/fire',
     'https://api.anthropic.com.attacker.test/v1/claude_code/routines/trig_01ABC/fire',
@@ -62,11 +58,11 @@ test('a Claude routine target is only its exact Fire URL with a Claude token', (
     'https://api2.cursor.sh/automations/webhook/x',
   ]) {
     assert.throws(
-      () => privateWebhookTarget({ ...claude, url }),
+      () => validateNativeWakeTarget({ ...claude, url }),
       (error) => !error.message.includes(url) && !error.message.includes(claude.token),
     );
   }
   for (const token of ['', 'fixture-private-key', 'sk-ant-', 'sk-ant-oat01 key', 'sk-ant-\r\nx'])
-    assert.throws(() => privateWebhookTarget({ ...claude, token }));
-  assert.throws(() => privateWebhookTarget({ ...privateTarget, provider: 'claude' }));
+    assert.throws(() => validateNativeWakeTarget({ ...claude, token }));
+  assert.throws(() => validateNativeWakeTarget({ ...privateTarget, provider: 'claude' }));
 });

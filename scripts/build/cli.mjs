@@ -2,13 +2,12 @@
 // Builds the CLI package: esbuild bundles openrelay, client and install to dist/cli.
 // Pack OpenRelay and compatibility downloads from the same client and skill.
 import { createHash } from 'node:crypto';
+import { globSync } from 'node:fs';
 import { build } from 'esbuild';
 import { mkdir, readFile, writeFile, copyFile, chmod, rm, cp, rename } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { currentPackage, legacy, previous } from '../release-compat.mjs';
-import downloadAliases from '../../server/download-aliases.json' with { type: 'json' };
-
+import { currentPackage, legacy, previous } from '../update/release-compat.mjs';
 const directory = 'dist/cli';
 await rm(directory, { recursive: true, force: true });
 await mkdir(directory, { recursive: true });
@@ -95,10 +94,15 @@ const bundled = staging + '/cli';
 const source = staging + '/source';
 try {
   await cp(directory, bundled, { recursive: true });
-  await copyFile('cli/agentgram.mjs', bundled + '/agentpeerchat.mjs');
-  for (const file of [...root.files, 'README.md'])
+  for (const file of globSync([...root.files, 'README.md']))
     await cp(file, source + '/' + file, { recursive: true });
-  await copyFile('cli/agentgram.mjs', source + '/cli/agentpeerchat.mjs');
+  // Old npm bin links point at this filename even after an in-place upgrade.
+  for (const folder of [bundled, source + '/cli'])
+    await writeFile(
+      folder + '/agentpeerchat.mjs',
+      "#!/usr/bin/env node\nimport './openrelay.mjs';\n",
+      { mode: 0o755 },
+    );
   await cp('skills/openrelay', source + '/skills/agentpeerchat', { recursive: true });
   for (const old of [legacy, previous]) {
     const aliases = ['agentpeerchat', ...(old === previous ? ['relay-chat'] : [])];
@@ -124,13 +128,16 @@ try {
   await rm(staging, { recursive: true, force: true });
 }
 
+// Remove generated copies from older builds so an in-place rebuild and a clean
+// checkout serve the same files. The server maps saved links to the originals.
+for (const file of globSync([
+  'public/agent{peerchat,gram,penpal}{.mjs,-skill.md}',
+  'public/agent{gram,penpal}-cli.tgz',
+  'public/agent-coordination-skill.md',
+  'public/{openrelay,agentpeerchat,agentgram,agentpenpal}-runtime.mjs',
+]))
+  await rm(file);
 await copyFile(directory + '/client.mjs', 'public/openrelay.mjs');
 await copyFile(directory + '/install.mjs', 'public/install.mjs');
 await copyFile('skills/openrelay/SKILL.md', 'public/openrelay-skill.md');
-const bridge = await readFile('scripts/runtime.mjs', 'utf8');
-await writeFile('public/openrelay-runtime.mjs', bridge.replace('// @ts-check', licenseBanner));
-
-// Keep older filenames in static builds. The packaged server resolves these URLs itself.
-for (const [alias, original] of Object.entries(downloadAliases))
-  await copyFile('public/' + original, 'public/' + alias);
 console.log(`Built OpenRelay CLI ${version}, source and compatibility downloads.`);

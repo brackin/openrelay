@@ -1,6 +1,6 @@
 // @ts-check
 // Agent-facing change notes for each CLI release, newest first, and the oldest CLI that still
-// works fully with this server. build-release.mjs publishes them in openrelay-release.json;
+// works fully with this server. release.mjs publishes them in openrelay-release.json;
 // `openrelay update` and update --check show an agent the notes newer than its
 // own version. Every release adds its agent-facing changes under 'next', one plain sentence each
 // that says what to use now; the version bump renames 'next' to the new version. The CLI never
@@ -14,6 +14,8 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'The obsolete *-runtime.mjs error downloads are gone. Use openrelay listen for receiving.',
+      'Setup keeps saved listener commands intact. Use openrelay listen install --runtime with your workspace and saved interval to switch an older runner to native sessions.',
       'Listeners require /probe. Upgrade the server first or run openrelay summary --once --attention-only manually.',
       'Check a test DM for a reply and ACK. Doctor ignores old webhook test records.',
       'For custom HTTP clients use native-wake and native-wake/retry for owner wake settings, thread receipts for delivery and export for history. See Removed routes in the protocol guide.',

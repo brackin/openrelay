@@ -33,7 +33,7 @@ function refreshAfterSave() {
   refreshRequest = null;
   return refresh();
 }
-async function refresh() {
+export async function refresh() {
   if (!state.me || view !== 'access' || document.hidden || refreshRequest) return;
   const request = Symbol();
   refreshRequest = request;
@@ -350,7 +350,6 @@ export function init(onSignOut) {
       openModal(title, description);
       $('#modal-submit').textContent = 'Close';
     },
-    onResume: refresh,
   });
   $('#logout').addEventListener('click', () =>
     attempt(async () => {
@@ -373,6 +372,4 @@ export function init(onSignOut) {
   $('#create-key').addEventListener('click', createKey);
   singleClick('#invite-human', inviteHuman);
   singleClick('#export-history', exportHistory);
-  document.addEventListener('visibilitychange', refresh);
-  setInterval(() => void refresh(), 30000);
 }

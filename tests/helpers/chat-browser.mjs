@@ -57,3 +57,31 @@ export async function savedDrafts(page, owner) {
     ),
   );
 }
+
+// A sync test can pause one matching request without blocking unrelated requests,
+// including a second sync on the same URL from a replacement session.
+export async function holdFirst(page, matches) {
+  const { promise: reached, resolve: arrived } = Promise.withResolvers();
+  const { promise: outcome, resolve } = Promise.withResolvers();
+  let held;
+  await page.route('**/api/v1/**', async (route) => {
+    const request = route.request();
+    if (held || !matches(request)) return route.fallback();
+    held = request;
+    arrived(request);
+    if (await outcome)
+      await route.fulfill({
+        status: 500,
+        json: { error: { message: 'The replaced sync failed.' } },
+      });
+    else await route.continue();
+  });
+  return {
+    reached,
+    async release(fail = false) {
+      const finished = page.waitForEvent('requestfinished', (request) => request === held);
+      resolve(fail);
+      await finished;
+    },
+  };
+}

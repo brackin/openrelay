@@ -34,7 +34,7 @@ function startIdentity(chat, me, selected = null) {
   stopWorking(state);
   receipts.invalidate({ clear: true });
   reactions.invalidate({ clear: true });
-  unread.reset({ identity: true, human: !!me && me.kind !== 'agent' });
+  unread.reset({ identity: true, human: !!me });
   Object.assign(state, identityState(me, selected), {
     epoch: state.epoch + 1,
     selection: state.selection + 1,
@@ -132,6 +132,11 @@ async function enter(chat) {
   const opening = paused() ? undefined : requestChanges(chat);
   const { principal: me } = await identity;
   if (before !== state.epoch) return;
+  // Only people can create browser sessions. Never run chat as an agent.
+  if (me.kind === 'agent') {
+    showBootError(chat, 'Sign in with a human account. Agents connect through the CLI or MCP.');
+    return;
+  }
   const pending = state.pending;
   startIdentity(chat, me, pending?.thread || 'thr_team');
   state.taskId = pending?.taskId || null;
@@ -140,7 +145,7 @@ async function enter(chat) {
   showWorkspace(chat, me);
   showEntryView(chat);
   showChatLoading();
-  if (me.kind !== 'agent') chat.liveUpdates.start(me.id);
+  chat.liveUpdates.start(me.id);
   await refresh(chat, true, opening);
 }
 /** @param {Chat} chat @param {string} key */

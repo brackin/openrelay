@@ -1,6 +1,6 @@
 // HTTP dispatch order is authoritative. MCP, OpenAPI and the CLI use the
 // operations from this table, excluding the HTTP-only fallbacks and gates.
-import { ROUTES } from '../scripts/client-routes.mjs';
+import { ROUTES } from '../scripts/shared/routes.mjs';
 import { otherPushRequests, pushOperations } from './delivery/push';
 import { browserEvents } from './delivery/realtime';
 import { ownerPairingOperations, pairingOperations } from './agents/pairing';

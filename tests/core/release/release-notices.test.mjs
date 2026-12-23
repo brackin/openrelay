@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { packageFiles } from '../../../scripts/client-files.mjs';
+import { packageFiles } from '../../../scripts/update/files.mjs';
 
 const read = (name) => readFile(name, 'utf8');
 
@@ -36,17 +36,7 @@ test('each CLI archive carries the upstream permission and an independent packag
 
 test('standalone clients include the full MIT license without a package', async () => {
   const license = (await read('LICENSE')).trim();
-  for (const name of [
-    'install',
-    'openrelay',
-    'openrelay-runtime',
-    'agentpeerchat',
-    'agentgram',
-    'agentpenpal',
-    'agentpeerchat-runtime',
-    'agentgram-runtime',
-    'agentpenpal-runtime',
-  ]) {
+  for (const name of ['install', 'openrelay']) {
     const body = await read('public/' + name + '.mjs');
     assert.ok(body.includes(license), name);
     assert.ok(body.startsWith('#!/usr/bin/env node'), name);

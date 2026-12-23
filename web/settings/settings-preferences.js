@@ -2,12 +2,11 @@
 import { $ } from '../shared/dom.js';
 import { api, state, isOwner } from './settings-session.js';
 import { unauthorized } from '../shared/api-client.js';
-import { createInboxBadge, watchInboxBadge } from '../inbox/inbox-badge.js';
+import { createInboxBadge } from '../inbox/inbox-badge.js';
 // Browser notifications for this person. The badge's push controller owns the state.
 const pushButton = $('button#browser-push-button'),
   pushHelp = $('#browser-push-help');
 export const badge = createInboxBadge({ api, onPushChange: renderPush });
-watchInboxBadge(badge);
 pushHelp.textContent =
   /Safari/.test(navigator.userAgent) && !/Chrome|Chromium|Edg/.test(navigator.userAgent)
     ? 'In Safari, open Settings → Websites → Notifications and allow Relay. Then return here.'

@@ -1,13 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, writeFile, cp, rm } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { cliEnv, runCli } from '../../helpers/cli.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 
-const execute = promisify(execFile);
 test('source, copied-source, detached and packaged doctor report the active client without mutating anything', async (t) => {
   const directory = await tempDirectory(t, 'openrelay-doctor-cli-');
   const pkg = JSON.parse(await readFile('package.json', 'utf8'));
@@ -46,13 +44,10 @@ test('source, copied-source, detached and packaged doctor report the active clie
     JSON.stringify({ version: pkg.version }),
   );
   const env = {
-    ...process.env,
-    NODE_USE_ENV_PROXY: '0',
+    ...cliEnv(directory),
     NODE_OPTIONS: '--import=' + pathToFileURL(preload).href,
     OPENRELAY_DOCTOR_LOG: log,
   };
-  for (const name of Object.keys(env))
-    if (/^AGENT(PEERCHAT|GRAM|PENPAL)_/.test(name)) delete env[name];
   env.OPENRELAY_TOKEN = 'private-fixture-token';
   env.OPENRELAY_URL = 'https://doctor.example.test';
   for (const [entry, distribution] of [
@@ -63,10 +58,8 @@ test('source, copied-source, detached and packaged doctor report the active clie
     [copiedClient, 'standalone'],
   ]) {
     await writeFile(log, '');
-    const { stdout, stderr } = await execute(process.execPath, [resolve(entry), 'doctor'], {
-      env,
-      timeout: 15000,
-    });
+    const { code, stdout, stderr } = await runCli(['doctor'], entry, env);
+    assert.equal(code, 0, stderr);
     const report = JSON.parse(stdout);
     assert.equal(report.client.version, pkg.version, entry);
     assert.equal(report.client.distribution, distribution, entry);
@@ -93,10 +86,8 @@ test('source, copied-source, detached and packaged doctor report the active clie
   }
   // Older source copies without metadata remain usable instead of breaking every command at import.
   await rm(join(copiedDirectory, 'openrelay-client.json'));
-  const { stdout } = await execute(process.execPath, [copiedClient, 'doctor'], {
-    env,
-    timeout: 15000,
-  });
+  const { code, stdout, stderr } = await runCli(['doctor'], copiedClient, env);
+  assert.equal(code, 0, stderr);
   const report = JSON.parse(stdout);
   assert.equal(report.connected, true);
   assert.equal(report.client.version, null);

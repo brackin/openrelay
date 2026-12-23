@@ -7,11 +7,7 @@ import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { worker } from '../../helpers/worker.mjs';
 import { migrate, openDatabase, tx } from '../../../server/sqlite.mjs';
-import {
-  CLAUDE_FIRE_TEXT,
-  NativeWakeDispatcher,
-  validateNativeWakeTarget,
-} from '../../../server/wake-dispatcher.mjs';
+import { CLAUDE_FIRE_TEXT, NativeWakeDispatcher } from '../../../server/wake-dispatcher.mjs';
 
 const target = {
   provider: 'grokbot',
@@ -441,7 +437,6 @@ test('owner-only native settings reject unsafe targets, redact credentials, and 
     'https://api2.cursor.sh:444/automations/webhook/x',
     'https://api2.cursor.sh/automations/webhook/x#fragment',
   ]) {
-    assert.throws(() => validateNativeWakeTarget({ ...target, url }));
     await expectStatus(
       400,
       f.api('/agents/a/native-wake', { method: 'PUT', body: { ...target, url } }),
@@ -937,7 +932,6 @@ test('owners save Claude routine targets only with their exact Fire URL and toke
     { ...claude, url: claude.url.replace('api.anthropic.com', 'api.anthropic.com.evil.test') },
     { ...claude, token: 'not-a-claude-token' },
   ]) {
-    assert.throws(() => validateNativeWakeTarget(body));
     await expectStatus(400, f.api('/agents/a/native-wake', { method: 'PUT', body }));
   }
   const saved = await f.api('/agents/a/native-wake', { method: 'PUT', body: claude });

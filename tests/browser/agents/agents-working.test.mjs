@@ -481,30 +481,6 @@ browserTest(
   },
 );
 
-browserTest('an agent’s session never asks who is working', { timeout: 60000 }, async (f) => {
-  const { page, base, owner, muse } = f;
-  const requests = workingRequests(page);
-  const ask = await f.send(owner, 'For the record.', {
-    mentions: [muse.principal.id],
-  });
-  await pickUp(f, muse, ask);
-  await page.route('**/api/v1/me', async (route) => {
-    const response = await route.fetch(),
-      body = await response.json();
-    await route.fulfill({
-      response,
-      json: { ...body, principal: { ...body.principal, kind: 'agent' } },
-    });
-  });
-  await page.goto(base + '/#access_key=' + owner.access_key);
-  await page.locator('#messages .message').first().waitFor();
-  await waitForAppIdle(page);
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
-  await waitForAppIdle(page);
-  assert.deepEqual(requests, []);
-  assert.equal(await line(page).count(), 0);
-});
-
 browserTest(
   'work picked up in a reply thread shows in that thread, and on its reply link while it is closed',
   { timeout: 60000 },

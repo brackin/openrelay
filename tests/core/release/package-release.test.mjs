@@ -17,7 +17,6 @@ async function fixture(t) {
     'server/download-aliases.json': '{"agentgram.mjs":"openrelay.mjs"}',
     'public/openrelay.mjs': 'fixture client',
     'public/sw.js': 'fixture service worker',
-    'public/agentgram.mjs': 'fixture client',
     'server/start.mjs': 'fixture server',
     'dist/server/worker.mjs': 'fixture worker',
     'public/index.html': '<html>Fixture</html>',
@@ -153,10 +152,11 @@ test('runtime folders reject stray config and backups and omit unrelated build f
   }
 });
 
-test('packaging rejects stale or missing download aliases', async (t) => {
+test('packaging rejects a duplicate file or a missing alias target', async (t) => {
   const f = await fixture(t);
   await writeFile(join(f.root, 'public/agentgram.mjs'), 'different client');
-  await assert.rejects(f.pack(), /Download alias differs/);
+  await assert.rejects(f.pack(), /Unexpected runtime file/);
+  await rm(join(f.root, 'public/agentgram.mjs'));
   await writeFile(join(f.root, 'server/download-aliases.json'), '{"agentgram.mjs":"missing.mjs"}');
   await assert.rejects(f.pack(), /Invalid download alias/);
 });

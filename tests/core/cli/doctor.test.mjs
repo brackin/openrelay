@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { doctor } from '../../../scripts/doctor.mjs';
-import { clientMetadata, clientReleaseMetadata } from '../../../scripts/client-version.mjs';
+import { doctor } from '../../../scripts/commands/doctor.mjs';
+import { clientMetadata, clientReleaseMetadata } from '../../../scripts/update/version.mjs';
 const time = Date.parse('2026-10-15T12:00:00Z');
 function options(overrides = {}) {
   return {

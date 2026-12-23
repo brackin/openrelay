@@ -39,7 +39,7 @@ const contextLabel = (item) =>
 export async function refreshQuestions(chat) {
   const { state, api } = chat,
     questions = state.questions;
-  if (!state.me || state.me.kind === 'agent' || !questions.supported) return true;
+  if (!state.me) return true;
   const request = ++questions.requests,
     stale = () => state.questions !== questions || request !== questions.requests;
   try {
@@ -48,10 +48,8 @@ export async function refreshQuestions(chat) {
     Object.assign(questions, { items: result.items, total: result.total, loaded: true, error: '' });
   } catch (error) {
     if (stale() || unauthorized(error)) return false;
-    // An older server has no list: the feature stays out of sight.
-    if (error.status === 403 || error.status === 404)
-      Object.assign(questions, { supported: false, items: [], total: 0 });
-    else questions.error = 'Couldn’t load what is waiting on you.';
+    if (error.status === 403) Object.assign(questions, { items: [], total: 0 });
+    questions.error = 'Couldn’t load what is waiting on you.';
   }
   renderQuestions(chat);
   return !questions.error;
@@ -60,7 +58,7 @@ export async function refreshQuestions(chat) {
 /** The sidebar entry: the owner's only, with the open count. @param {ChatState} state */
 function renderLink(state) {
   const total = state.questions.total;
-  $('#waiting-link').hidden = !isOwner(state) || !state.questions.supported;
+  $('#waiting-link').hidden = !isOwner(state);
   $('#waiting-count').hidden = !total;
   $('#waiting-count').textContent = total > 99 ? '99+' : String(total);
 }

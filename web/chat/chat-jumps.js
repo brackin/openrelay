@@ -193,10 +193,10 @@ async function testReply({ state, api }, target) {
   return page.items.find(matches);
 }
 // The DM history already authorized and returned visible messages, including
-// replies. Keep the explicit lookup for agents and older links.
+// replies. Look up older messages only when they are outside this page.
 /** @param {ChatState} state @param {Pending} target */
 function knownMessage(state, target) {
-  if (state.me?.kind === 'agent' || !target.thread || !target.message) return;
+  if (!target.thread || !target.message) return;
   if (state.feed.threadId !== target.thread || state.threads.get(target.thread)?.kind !== 'direct')
     return;
   return state.feed.items.get(target.message);

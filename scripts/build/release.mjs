@@ -1,9 +1,9 @@
 // @ts-check
 // Writes public/openrelay-release.json: the CLI release this build serves, the sha256 of each
 // download, the oldest CLI that still works fully and the agent-facing change notes from
-// release-notes.mjs. build-docs.mjs runs it after every download is in public/, so the checksums
+// release-notes.mjs. docs.mjs runs it after every download is in public/, so the checksums
 // always describe the files served beside it. The server bundles the same file.
-import { legacyRelease } from '../release-compat.mjs';
+import { legacyRelease } from '../update/release-compat.mjs';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { minimumVersion, releaseNotes } from './release-notes.mjs';

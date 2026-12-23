@@ -58,15 +58,3 @@ export function createInboxBadge({ api, onPush, onPushChange }) {
   }
   return { setIdentity, refresh, show, push };
 }
-
-// Pages without the chat change stream refresh the count on return and every 30 seconds.
-/** @param {{ refresh: () => Promise<unknown> }} badge */
-export function watchInboxBadge(badge) {
-  const refresh = () => {
-    void badge.refresh();
-  };
-  setInterval(refresh, 30000);
-  window.addEventListener('focus', refresh);
-  window.addEventListener('online', refresh);
-  document.addEventListener('visibilitychange', refresh);
-}

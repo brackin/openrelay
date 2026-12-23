@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { jsonInit } from '../../helpers/http.mjs';
 import { worker } from '../../helpers/worker.mjs';
 import { createApplication } from '../../../server/app.mjs';
-import { automation } from '../../../scripts/automation.mjs';
+import { automation } from '../../../scripts/listener/automation.mjs';
 import {
   documentationPages,
   documentationDownloads,
@@ -318,15 +318,26 @@ for (const installMode of [
   );
 
 async function checkPreviousDownloads(origin) {
-  for (const [original, current] of [
+  for (const name of ['agentgram', 'agentpenpal', 'agentpeerchat']) {
+    for (const extension of ['.mjs', '-skill.md'])
+      await download(name + extension, 'openrelay' + extension);
+  }
+  await download('agent-coordination-skill.md', 'openrelay-skill.md');
+  for (const [name, current] of [
+    ['agentgram', 'openrelay'],
+    ['agentpenpal', 'openrelay'],
     ['agentpeerchat', 'openrelay-legacy'],
     ['relay-chat', 'openrelay-previous'],
   ]) {
-    for (const suffix of ['-cli.tgz', '-source.tgz']) {
-      const response = await fetch(origin + '/' + original + suffix);
-      assert.equal(response.status, 200);
-      const expected = await readFile('public/' + current + suffix);
-      assert.ok(Buffer.from(await response.arrayBuffer()).equals(expected), original + suffix);
-    }
+    await download(name + '-cli.tgz', current + '-cli.tgz');
+    if (current !== 'openrelay') await download(name + '-source.tgz', current + '-source.tgz');
+  }
+  async function download(alias, file) {
+    const response = await fetch(origin + '/' + alias);
+    assert.equal(response.status, 200, alias);
+    assert.ok(
+      Buffer.from(await response.arrayBuffer()).equals(await readFile('public/' + file)),
+      alias,
+    );
   }
 }

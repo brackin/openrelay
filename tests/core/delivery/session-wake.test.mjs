@@ -6,9 +6,9 @@ import { mkdtemp, writeFile, readFile, rm, mkdir, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
-import { sessionRecipe, wakeSession, wakePrompt } from '../../../scripts/session-wake.mjs';
-import { automation } from '../../../scripts/automation.mjs';
-import { drains, wakeTarget } from '../../../scripts/listener-drains.mjs';
+import { sessionRecipe, wakeSession, wakePrompt } from '../../../scripts/listener/session-wake.mjs';
+import { automation } from '../../../scripts/listener/automation.mjs';
+import { drains, wakeTarget } from '../../../scripts/listener/drains.mjs';
 const thread = '11111111-1111-4111-8111-111111111111';
 test('Codex wake binds an exact session UUID and calls queue without creating or acknowledging work', async (t) => {
   const root = await tempDirectory(t, 'openrelay-queue-');

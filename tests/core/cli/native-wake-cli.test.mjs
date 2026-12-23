@@ -1,26 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cliEnv, cliFixture } from '../../helpers/cli.mjs';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import {
+  cliEnv,
+  cliFixture,
+  clients,
+  previousClient as fixture,
+  runCli,
+} from '../../helpers/cli.mjs';
 import { readFile, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { conversationFixture, worker } from '../../helpers/conversation-api.mjs';
 import { NativeWakeDispatcher } from '../../../server/wake-dispatcher.mjs';
 import { createHash } from 'node:crypto';
-
-// Only a hung CLI may be killed; a loaded host can make a healthy command slow.
-const hangGuard = 120000;
-const fixture = resolve('tests/fixtures/cli-0.1.29-conversations.2');
-const clients = [
-  { name: 'current bundled client', path: resolve('dist/cli/openrelay.mjs') },
-  { name: 'previous deployed 0.1.29-conversations.2 client', path: join(fixture, 'client.mjs') },
-];
-if (process.env.OPENRELAY_LEGACY_CLI)
-  clients.push({
-    name: 'previously deployed client',
-    path: resolve(process.env.OPENRELAY_LEGACY_CLI),
-  });
 
 test('previous installed client fixture retains its recorded release bytes', async () => {
   const provenance = JSON.parse(await readFile(join(fixture, 'provenance.json'), 'utf8'));
@@ -93,11 +84,8 @@ for (const client of clients)
       AGENTPEERCHAT_EXECUTABLE: '',
     };
     async function run(args) {
-      const { stdout } = await promisify(execFile)(
-        process.execPath,
-        [client.path, 'wake', ...args],
-        { env, timeout: hangGuard, maxBuffer: 1024 * 1024 },
-      );
+      const { code, stdout, stderr } = await runCli(['wake', ...args], client.path, env);
+      assert.equal(code, 0, stderr);
       for (const secret of [agent.key, target.url, target.token])
         assert.ok(!stdout.includes(secret));
       return JSON.parse(stdout);

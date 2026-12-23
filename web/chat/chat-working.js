@@ -315,16 +315,14 @@ export function renderWorking(chat, { quiet = false, render } = {}) {
   });
 }
 /**
- * Reads who is working, for a person only: an agent's session is refused, so it never asks.
- * Resolves to false when a short retry should follow. A server without the read, or one that
- * refuses this page, shows nobody working from then on.
+ * Refresh the working indicators. A failed lookup leaves the cursor open for retry.
  * @param {Chat} chat @returns {Promise<boolean>}
  */
 export async function refreshWorking(chat) {
   const { state, api } = chat,
     working = state.working,
     me = state.me;
-  if (!me || me.kind === 'agent' || !working.supported) return true;
+  if (!me) return true;
   // Only the latest of overlapping lookups is shown, and only for the identity that asked.
   const request = (working.requests = (working.requests || 0) + 1),
     stale = () => state.working !== working || request !== working.requests;
@@ -340,7 +338,6 @@ export async function refreshWorking(chat) {
     if (stale() || unauthorized(error)) return false;
     if (![403, 404, 409].includes(error.status)) return false;
     // 409 means another tab signed in as someone else; the Inbox ends this session.
-    working.supported = error.status === 409;
     working.threads.clear();
     renderWorking(chat);
     return true;

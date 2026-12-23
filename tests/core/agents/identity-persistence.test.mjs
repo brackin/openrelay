@@ -6,7 +6,7 @@ import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { installCli, cliEnv, runExecutable as run } from '../../helpers/cli.mjs';
 import { worker } from '../../helpers/worker.mjs';
 import { createApplication } from '../../../server/app.mjs';
-import { saveProfile, readProfile } from '../../../scripts/private-profile.mjs';
+import { saveProfile, readProfile } from '../../../scripts/shared/private-profile.mjs';
 
 function environment(home, profile) {
   const env = {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, holdRequest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 import { captureProof } from '../../helpers/browser.mjs';
 
 const messageRow = (page, message, scope = '#messages') =>
@@ -93,23 +93,13 @@ browserTest(
         await waitForAppIdle(page);
       }
       metadata.length = 0;
-      const held = Promise.withResolvers(),
-        requested = Promise.withResolvers();
-      await page.route(
-        '**/api/v1/messages',
-        async (route) => {
-          requested.resolve();
-          await held.promise;
-          await route.continue();
-        },
-        { times: 1 },
-      );
+      const held = await holdRequest(page, '**/api/v1/messages');
       const content = `A provisional ${prefix} message`,
         scope = prefix === 'main' ? '#messages' : '#topic-messages';
       try {
         await page.locator(`#${prefix}-message`).fill(content);
         await page.locator(`#${prefix}-message`).press('Enter');
-        await requested.promise;
+        await held.requested;
         const pending = page.locator(`${scope} .message.is-pending`);
         await pending.waitFor();
         const shownAt = Date.now();
@@ -130,7 +120,7 @@ browserTest(
             new URL(result.url()).pathname === '/api/v1/messages' &&
             result.request().method() === 'POST',
         );
-        held.resolve();
+        held.release();
         const confirmed = (await (await response).json()).message;
         await messageRow(page, confirmed, scope).waitFor();
         await pending.waitFor({ state: 'hidden' });
@@ -155,7 +145,7 @@ browserTest(
           'sending does not manufacture agent read receipts',
         );
       } finally {
-        held.resolve();
+        held.release();
       }
     }
   },
@@ -209,24 +199,12 @@ browserTest(
     const { page } = f;
     await f.start();
     assert.ok(f.app.browsers.clients.size > 0, 'the browser has a native live subscription');
-    const held = Promise.withResolvers(),
-      committed = Promise.withResolvers();
-    await page.route(
-      '**/api/v1/messages',
-      async (route) => {
-        const response = await route.fetch(),
-          data = await response.json();
-        committed.resolve(data.message);
-        await held.promise;
-        await route.fulfill({ response });
-      },
-      { times: 1 },
-    );
+    const held = await holdRequest(page, '**/api/v1/messages', { afterFetch: true });
     const content = 'Server confirmed before the send response';
     try {
       await page.locator('#main-message').fill(content);
       await page.locator('#main-message').press('Enter');
-      const saved = await committed.promise;
+      const { message: saved } = await (await held.requested).json();
       await messageRow(page, saved).waitFor({ timeout: 7000 });
       assert.equal(
         await page.locator('#main-send').innerText(),
@@ -242,7 +220,7 @@ browserTest(
         await page.locator('#messages .message-text').filter({ hasText: content }).count(),
         1,
       );
-      held.resolve();
+      held.release();
       await page.waitForFunction(() => document.querySelector('#main-message').value === '');
       assert.equal(await savedCount(f, content), 1);
       assert.equal(
@@ -250,7 +228,7 @@ browserTest(
         1,
       );
     } finally {
-      held.resolve();
+      held.release();
     }
   },
 );

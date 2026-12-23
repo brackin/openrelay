@@ -21,8 +21,8 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import pkg from '../../../package.json' with { type: 'json' };
-import { packageFiles } from '../../../scripts/client-files.mjs';
-import { automation } from '../../../scripts/automation.mjs';
+import { packageFiles } from '../../../scripts/update/files.mjs';
+import { automation } from '../../../scripts/listener/automation.mjs';
 
 const current = pkg.version,
   newer = '9.9.9-update.1',

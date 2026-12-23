@@ -8,6 +8,22 @@ import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
 
+// Use the same clients for message and wake interoperability checks.
+export const currentClient = resolve('dist/cli/openrelay.mjs');
+export const previousClient = resolve('tests/fixtures/cli-0.1.29-conversations.2');
+export const clients = [
+  { name: 'current bundled client', path: currentClient },
+  {
+    name: 'previous deployed 0.1.29-conversations.2 client',
+    path: resolve(previousClient, 'client.mjs'),
+  },
+];
+if (process.env.OPENRELAY_LEGACY_CLI)
+  clients.push({
+    name: 'previously deployed client',
+    path: resolve(process.env.OPENRELAY_LEGACY_CLI),
+  });
+
 export function cliEnv(root) {
   const env = { ...process.env, HOME: root, NODE_USE_ENV_PROXY: '0' };
   for (const name of Object.keys(env))

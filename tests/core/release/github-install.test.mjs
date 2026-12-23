@@ -1,61 +1,47 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
+import { cliEnv, runExecutable } from '../../helpers/cli.mjs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { spawnSync } from 'node:child_process';
 
 test(
   'a clean Git source install provides the CLI and scheduled receipt skill',
   { timeout: 180000 },
-  () => {
+  async (t) => {
     const repository = resolve(import.meta.dirname, '../../..');
-    const scratch = mkdtempSync(join(tmpdir(), 'openrelay-git-install-'));
-    try {
-      // Uses the current committed source, without GitHub credentials or network cloning.
-      const ref = spawnSync('git', ['rev-parse', 'HEAD'], {
-        cwd: repository,
-        encoding: 'utf8',
-      }).stdout.trim();
-      const committedPackage = spawnSync('git', ['show', ref + ':package.json'], {
-        cwd: repository,
-        encoding: 'utf8',
-      });
-      assert.equal(committedPackage.status, 0, committedPackage.stderr);
-      const source = 'git+' + pathToFileURL(repository).href + '#' + ref;
-      const installed = spawnSync(
-        'npm',
-        ['install', '--global', '--prefix', scratch, source, '--loglevel', 'error'],
-        { encoding: 'utf8', timeout: 150000 },
-      );
-      assert.equal(installed.status, 0, installed.stderr || installed.error?.message);
-      const cli = join(scratch, 'bin', 'openrelay');
-      const openrelay = spawnSync(join(scratch, 'bin', 'openrelay'), ['--help'], {
-        encoding: 'utf8',
-      });
-      assert.equal(openrelay.status, 0, openrelay.stderr);
-      assert.match(openrelay.stdout, /^OpenRelay —/);
-      const version = spawnSync(cli, ['--version'], { encoding: 'utf8' });
-      assert.equal(version.status, 0, version.stderr);
-      assert.equal(version.stdout.trim(), JSON.parse(committedPackage.stdout).version);
-      const skill = spawnSync(cli, ['skill'], { encoding: 'utf8' });
-      assert.equal(skill.status, 0, skill.stderr);
-      const committedSkill = spawnSync('git', ['show', ref + ':skills/openrelay/SKILL.md'], {
-        cwd: repository,
-        encoding: 'utf8',
-      });
-      assert.equal(committedSkill.status, 0, committedSkill.stderr);
-      assert.equal(
-        skill.stdout,
-        committedSkill.stdout + '\n',
-        'the Git package must include the complete skill from the exact installed revision',
-      );
-      const help = spawnSync(cli, ['--help'], { encoding: 'utf8' });
-      assert.equal(help.status, 0, help.stderr);
-      assert.match(help.stdout, /summary/);
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
+    const scratch = await tempDirectory(t, 'openrelay-git-install-');
+    const env = cliEnv(scratch);
+    async function run(file, ...args) {
+      const result = await runExecutable(file, args, env, '', repository);
+      assert.equal(result.code, 0, result.stderr);
+      return result.stdout;
     }
+    // Compare with the exact commit npm received, even when the working tree has edits.
+    const ref = (await run('git', 'rev-parse', 'HEAD')).trim();
+    const source = 'git+' + pathToFileURL(repository).href + '#' + ref;
+    await run(
+      'npm',
+      'install',
+      '--global',
+      '--prefix',
+      scratch,
+      source,
+      '--loglevel',
+      'error',
+      '--offline',
+      '--no-audit',
+      '--no-fund',
+    );
+    const cli = join(scratch, 'bin', 'openrelay');
+    const pkg = JSON.parse(await run('git', 'show', ref + ':package.json'));
+    assert.equal((await run(cli, '--version')).trim(), pkg.version);
+    assert.equal(
+      await run(cli, 'skill'),
+      (await run('git', 'show', ref + ':skills/openrelay/SKILL.md')) + '\n',
+    );
+    const help = await run(cli, '--help');
+    assert.match(help, /^OpenRelay —/);
+    assert.match(help, /summary/);
   },
 );

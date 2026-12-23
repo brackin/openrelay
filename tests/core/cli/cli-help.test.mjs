@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cliFixture } from '../../helpers/cli.mjs';
-import { cliHelp, cliOptionTokens } from '../../../scripts/cli-help.mjs';
+import { cliHelp, cliOptionTokens } from '../../../scripts/commands/help.mjs';
 
 test('both help pages describe delivery and their own setup options', () => {
   const wrapper = cliHelp(['--help'], { wrapper: true });

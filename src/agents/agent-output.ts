@@ -1,6 +1,6 @@
 // Agent-facing read shaping: resolve sender names for compact messages.
 import type { Env } from '../types';
-import { compactRead, readMessages } from '../../scripts/message-output.mjs';
+import { compactRead, readMessages } from '../../scripts/shared/message-output.mjs';
 import { many, shape, text } from '../db';
 
 // Call after access checks and normal body pagination. Resolve only authors of

@@ -10,7 +10,6 @@ import { METADATA_BATCH_SIZE } from '../messages/message-metadata.js';
 import { setArrivalPill } from './chat-feedback.js';
 import {
   CHANGE_INTERVAL,
-  FALLBACK_INTERVAL,
   LIVE_RECONCILE_INTERVAL,
   METADATA_INTERVAL,
   PANES,
@@ -51,16 +50,6 @@ export function scheduleLive(chat, delay) {
     void refresh(chat);
   }, delay);
 }
-/** @param {Chat} chat */
-async function loadChannels({ api }) {
-  try {
-    return await api('/channels');
-  } catch (error) {
-    // Cached frontend assets can outlive a rollback to a Team-only server.
-    if (error.status !== 404) throw error;
-    return { items: [(await api('/team?metadata_only=1')).thread] };
-  }
-}
 // Keeps the shared channels, their errors and the roster; with no conversation chosen yet, the
 // chat opens Team.
 /** @param {ChatState} state @param {{ discovery: any, people: any }} directory */
@@ -100,7 +89,7 @@ async function refreshMetadata(chat, { includeThreads = true } = {}) {
     version = state.channelVersion;
   const stale = () => epoch !== state.epoch || version !== state.channelVersion;
   const [discovery, people, listed] = await Promise.all([
-    loadChannels(chat),
+    api('/channels'),
     api('/principals'),
     includeThreads ? loadThreadPage(chat, 0) : true,
   ]);
@@ -123,11 +112,10 @@ async function refreshMetadata(chat, { includeThreads = true } = {}) {
   return listed !== false;
 }
 // Each refresh lane compares against its own last successful snapshot.
-/** @param {Changes | null | undefined} previous @param {Changes | null} snapshot @param {boolean} force */
+/** @param {Changes | null | undefined} previous @param {Changes} snapshot @param {boolean} force */
 function changesSince(previous, snapshot, force) {
   /** @param {...string} keys */
-  return (...keys) =>
-    force || !snapshot || !previous || keys.some((key) => snapshot[key] !== previous[key]);
+  return (...keys) => force || !previous || keys.some((key) => snapshot[key] !== previous[key]);
 }
 // Decide all lookups before starting any of them. A scrolled transcript also needs new reply counts.
 /** @param {ChatState} state @param {NonNullable<ChatState['detailsPending']>} request */
@@ -220,13 +208,7 @@ async function refreshDetails(chat, request) {
     if (epoch === state.epoch) state.detailsRunning = false;
   }
 }
-// People read a change snapshot; agents, and servers without one, poll instead.
-/** @param {ChatState} state */
-export function readsChanges(state) {
-  return state.me?.kind !== 'agent' && state.changesSupported;
-}
-// A signed-out, agent or superseded boot discards this request. Capture errors immediately
-// so only a sync that actually consumes the result can report one or enter fallback polling.
+// Capture failures immediately. Only the sign-in that consumes the snapshot can report them.
 /** @param {Chat} chat */
 export function requestChanges({ api }) {
   return api('/browser/changes').then(
@@ -235,21 +217,10 @@ export function requestChanges({ api }) {
   );
 }
 /** @typedef {ReturnType<typeof requestChanges>} ChangesRequest */
-// The change snapshot is read before any data it covers. A server without it is polled from then on.
-/** @param {Chat} chat @param {ChangesRequest} [request] */
-async function readChanges(chat, request = requestChanges(chat)) {
-  const { state } = chat,
-    epoch = state.epoch;
-  const result = await request;
-  if ('snapshot' in result) return result.snapshot;
-  if (result.error?.status !== 404) throw result.error;
-  if (epoch === state.epoch) state.changesSupported = false;
-  return null;
-}
 // What changed since the last snapshot kept: whether the open transcripts need loading (always
-// when forced, without a snapshot, or before the open chat first loads, so a chat whose first load
+// when forced or before the open chat first loads, so a chat whose first load
 // failed is retried even when nothing changed), and the thread list.
-/** @param {ChatState} state @param {Changes | null} snapshot @param {{ forced: boolean, listed: boolean }} sync */
+/** @param {ChatState} state @param {Changes} snapshot @param {{ forced: boolean, listed: boolean }} sync */
 function snapshotChanges(state, snapshot, { forced, listed }) {
   const changed = changesSince(state.changes, snapshot, forced);
   const content = (viewingChat(state) && !state.feed.loaded) || changed('messages', 'memberships');
@@ -279,7 +250,7 @@ function beginSync(state) {
 // Each path saves its own pre-request snapshot only after its work succeeds. An arrival during
 // either path is reconciled again, never swallowed. Then the details the snapshot covers refresh.
 /**
- * @param {Chat} chat @param {Changes | null} snapshot
+ * @param {Chat} chat @param {Changes} snapshot
  * @param {Sync & { complete: boolean, metadataFresh: boolean }} sync
  */
 function commitSync(chat, snapshot, { same, forced, complete, metadataFresh }) {
@@ -300,32 +271,34 @@ function commitSync(chat, snapshot, { same, forced, complete, metadataFresh }) {
 // starts once the transcript has loaded, so an agent's reply shows before its line goes. An
 // agent's pickup advances the reads counter, its post the messages counter and its status the
 // working_statuses counter.
-/** @param {Chat} chat @param {Changes | null} snapshot @param {boolean} forced */
+/** @param {Chat} chat @param {Changes} snapshot @param {boolean} forced */
 function refreshWorkingLane(chat, snapshot, forced) {
   const working = chat.state.working;
   const changed = changesSince(working.changes, snapshot, forced);
   if (!changed('messages', 'memberships', 'reads', 'working_statuses')) return;
   void refreshWorking(chat).then((done) => {
-    if (done && snapshot) working.changes = snapshot;
+    if (done) working.changes = snapshot;
   });
 }
 // A deleted channel no longer has a transcript. Reconcile its directory first.
-/** @param {ChatState} state @param {Changes|null} snapshot */
+/** @param {ChatState} state @param {Changes} snapshot */
 function needsDirectory(state, snapshot) {
   return (
     !state.metadataAt ||
-    (customChannel(state.selected) && (!snapshot || snapshot.threads !== state.changes?.threads))
+    (customChannel(state.selected) && snapshot.threads !== state.changes?.threads)
   );
 }
 // One sync's steps, each fenced by the identity it started with: read the change snapshot,
 // bootstrap the roster, reload the open transcripts if they changed, then open a pending link.
 // Resolves to whether everything loaded, or false once a newer sign-in has replaced it.
-/** @param {Chat} chat @param {Sync} sync @param {ChangesRequest} [opening] */
-async function syncSteps(chat, sync, opening) {
+/** @param {Chat} chat @param {Sync} sync @param {ChangesRequest} changes */
+async function syncSteps(chat, sync, changes) {
   const { state } = chat;
   const { epoch, forced } = sync;
-  const snapshot = readsChanges(state) ? await readChanges(chat, opening) : null;
+  const result = await changes;
   if (epoch !== state.epoch) return false;
+  if ('error' in result) throw result.error;
+  const { snapshot } = result;
   const metadataFresh = needsDirectory(state, snapshot);
   // Bootstrap already requests the first activity page after this snapshot. If a change
   // arrives during that request, the next snapshot still advances the list's counters.
@@ -356,9 +329,7 @@ function nextSyncDelay(chat, success) {
   if (!success) return state.retryDelay;
   if (state.changeQueued || state.forceSync) return 80;
   if (state.threadListDirty) return CHANGE_INTERVAL;
-  return state.me?.kind === 'agent' || !state.changesSupported
-    ? FALLBACK_INTERVAL
-    : liveInterval(chat);
+  return liveInterval(chat);
 }
 /** @param {Chat} chat @param {boolean} [force] @param {ChangesRequest} [opening] */
 export async function refresh(chat, force = false, opening) {
@@ -373,7 +344,7 @@ export async function refresh(chat, force = false, opening) {
   const sync = beginSync(state);
   let success = false;
   try {
-    success = await syncSteps(chat, sync, opening);
+    success = await syncSteps(chat, sync, opening ?? requestChanges(chat));
   } catch (error) {
     if (sync.epoch !== state.epoch) return;
     chat.actions.handleError(error);

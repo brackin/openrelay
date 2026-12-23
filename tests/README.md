@@ -6,6 +6,7 @@
 npm run build:server                      # once; tests use the built outputs
 node --test tests/core/tasks/tasks.test.mjs          # one file
 npm test                                  # every tests/core/**/*.test.mjs (builds first)
+npm run test:mobile                       # mobile viewport and message actions (builds first)
 npm run test:browser                      # every tests/browser/**/*.test.mjs (builds first)
 ```
 
@@ -64,7 +65,7 @@ For a first install, start with [local setup](core/server/setup-local.test.mjs),
 | `helpers/frontend.mjs` | Test helper | Rebuilds edited frontend sources in a temporary checkout of `web/` and `public/`. |
 | `helpers/mcp-client.mjs` | Test helper | Connects a real MCP client to an in-memory API fixture for the selected protocol version. |
 | `helpers/worker.mjs` | Test helper | Loads the built API worker for fixtures and CLI subprocesses. Computes expected hashes independently with Node crypto. |
-| `helpers/native-browser.mjs` | Test helper | Starts an isolated app and browser, tracks requests and detects page errors. Use `initialize: false` to seed custom identities and `holdRequest` to pause the next request. |
-| `helpers/native-server.mjs` | Test helper | Shared disposable app, loopback server and cleanup for browser, server, CLI and delivery tests. |
+| `helpers/native-browser.mjs` | Test helper | Starts an isolated app and browser, tracks requests and detects page errors. Use `initialize: false` to seed custom identities and `holdRequest` to pause the next request. `waitForAppIdle(page, ignored)` can skip one deliberately stalled request. |
+| `helpers/native-server.mjs` | Test helper | Shared disposable app, loopback server and cleanup for browser, server, CLI and delivery tests. `deliveryFixture` adds an owner and an API helper. |
 | `helpers/setup-api.mjs` | Test helper | In-memory API before owner creation, with a replaceable default access key. |
 | `visual-snapshots.mjs` | Tool | Not part of `npm test`: screenshots every main surface of a seeded workspace at desktop and phone sizes, and compares two runs. |

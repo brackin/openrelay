@@ -7,7 +7,7 @@ import { body as jsonBody, checkOrigin, fail, type Identity } from './security';
 import { ensureSharedChannels } from './conversations/channels';
 import { json } from './http';
 import { exists, record } from './db';
-import { ROUTES, type RouteName } from '../scripts/client-routes.mjs';
+import { ROUTES, type RouteName } from '../scripts/shared/routes.mjs';
 import { parse, queryReader } from './validation';
 import { text } from './operation-fields';
 export * from './operation-fields';

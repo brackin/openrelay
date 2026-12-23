@@ -5,8 +5,8 @@ import { mkdtemp, writeFile, readFile, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:http';
-import { flushScheduled } from '../../../scripts/listener-outbox.mjs';
-import { automation } from '../../../scripts/automation.mjs';
+import { flushScheduled } from '../../../scripts/listener/outbox.mjs';
+import { automation } from '../../../scripts/listener/automation.mjs';
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'openrelay-outbox-')),

@@ -1,28 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { cliFixture } from '../../helpers/native-server.mjs';
-// Only a hung CLI may be killed; a loaded host can make a healthy command slow.
-const hangGuard = 120000;
-const current = resolve('dist/cli/openrelay.mjs');
-const clients = [
-  { name: 'current bundled client', path: current },
-  {
-    name: 'previous deployed 0.1.29-conversations.2 client',
-    path: resolve('tests/fixtures/cli-0.1.29-conversations.2/client.mjs'),
-  },
-];
-if (process.env.OPENRELAY_LEGACY_CLI)
-  clients.push({
-    name: 'previously deployed client',
-    path: resolve(process.env.OPENRELAY_LEGACY_CLI),
-  });
+import { join } from 'node:path';
+import { deliveryFixture } from '../../helpers/native-server.mjs';
+import { cliEnv, clients, currentClient as current, runCli } from '../../helpers/cli.mjs';
+
 for (const client of clients)
   test(`${client.name}: saved keys, DMs, replies and Team remain interoperable`, async (t) => {
-    const { root: directory, app, url, api, owner } = await cliFixture(t);
+    const { root: directory, app, url, call: api, owner } = await deliveryFixture(t);
     const a = await api('/agents', owner.access_key, { name: 'Alpha' }),
       b = await api('/agents', owner.access_key, { name: 'Beta' });
     const profiles = [];
@@ -41,18 +26,12 @@ for (const client of clients)
       profiles.push(path);
     }
     async function run(index, args, { source = client.path, key } = {}) {
-      const { stdout } = await promisify(execFile)(process.execPath, [source, ...args], {
-        env: {
-          ...process.env,
-          AGENTPEERCHAT_CONFIG: profiles[index],
-          AGENTPEERCHAT_URL: '',
-          AGENTPEERCHAT_TOKEN: '',
-          AGENTPEERCHAT_IDEMPOTENCY_KEY: key || '',
-          NODE_USE_ENV_PROXY: '0',
-        },
-        timeout: hangGuard,
-        maxBuffer: 1024 * 1024,
+      const { code, stdout, stderr } = await runCli(args, source, {
+        ...cliEnv(directory),
+        AGENTPEERCHAT_CONFIG: profiles[index],
+        AGENTPEERCHAT_IDEMPOTENCY_KEY: key || '',
       });
+      assert.equal(code, 0, stderr);
       assert.ok(!stdout.includes(a.token.token) && !stdout.includes(b.token.token));
       return JSON.parse(stdout);
     }

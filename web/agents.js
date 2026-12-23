@@ -22,6 +22,7 @@ import { forgetIdentityDrafts } from './chat/draft-store.js';
 import { SharedInstructions } from './settings/shared-instructions.js';
 import { WakeDialog } from './settings/wake-dialog.js';
 import { $, el, button, icon } from './shared/dom.js';
+import { watchPage } from './shared/pwa.js';
 import { wireSubmitShortcut } from './shared/submit-shortcut.js';
 wireSubmitShortcut();
 onSignedOut(handleError);
@@ -379,11 +380,11 @@ function resumeSettings() {
   if (state.refreshRequest) resumePending = true;
   else void refresh();
 }
-document.addEventListener('visibilitychange', resumeSettings);
-window.addEventListener('online', resumeSettings);
-window.addEventListener('pageshow', (event) => {
-  if (event.persisted) resumeSettings();
-});
+watchPage(() => {
+  void badge.refresh();
+  void access.refresh();
+}, resumeSettings);
+window.addEventListener('focus', badge.refresh);
 window.addEventListener('offline', () => {
   resumeSettings();
   if (state.me) setError('You’re offline. Your draft is kept on this page.', 'refresh');

@@ -5,8 +5,11 @@ import { writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, createHmac } from 'node:crypto';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
-import { cloudflaredBinary, startQuickTunnel } from '../../../scripts/cloudflare-tunnel.mjs';
-import { startDirect, deliverDirect } from '../../../scripts/direct-delivery.mjs';
+import {
+  cloudflaredBinary,
+  startQuickTunnel,
+} from '../../../scripts/listener/cloudflare-tunnel.mjs';
+import { startDirect, deliverDirect } from '../../../scripts/listener/direct-delivery.mjs';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(check, timeout = 5000) {

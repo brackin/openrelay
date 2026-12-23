@@ -5,13 +5,13 @@ import { delimiter, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { serveCli } from '../../helpers/cli.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
-import { runtimeRecipe } from '../../../scripts/listener-recipes.mjs';
+import { runtimeRecipe } from '../../../scripts/listener/recipes.mjs';
 import {
   onboard,
   detectRuntime,
   setupOptions,
   skillDirectory,
-} from '../../../scripts/onboarding.mjs';
+} from '../../../scripts/commands/onboarding.mjs';
 
 test('setup validates interval boundaries and keeps workspace overrides local', () => {
   const env = { HOME: '/home/test' };
@@ -134,7 +134,7 @@ test(
   { timeout: 20000 },
   async (t) => {
     const { createServer: createSocket } = await import('node:net');
-    const { automation } = await import('../../../scripts/automation.mjs');
+    const { automation } = await import('../../../scripts/listener/automation.mjs');
     const home = await mkdtemp(join(tmpdir(), 'apc-ephemeral-')),
       profile = join(home, 'profile.json'),
       socket = join(home, 'setup.sock'),

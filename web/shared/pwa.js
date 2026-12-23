@@ -69,17 +69,38 @@ function wireInstall({ installButton, settingsButton, showHelp }) {
 }
 
 export function createAppExperience(options) {
-  const { banner, onResume } = options;
+  const { banner } = options;
   wireAppViewport();
   wireInstall(options);
   banner.textContent = 'You’re offline. Your draft is saved; reconnect to send.';
-  const connectivity = (event) => {
+  const connectivity = () => {
     banner.hidden = navigator.onLine !== false;
     document.body.classList.toggle('app-offline', !banner.hidden);
-    if (event && banner.hidden) void onResume();
   };
   window.addEventListener('online', connectivity);
   window.addEventListener('offline', connectivity);
   window.addEventListener('pageshow', connectivity);
-  connectivity(null);
+  connectivity();
+}
+
+// Help and Settings have no chat stream. Refresh visible data on return and
+// every 30 seconds, without a separate interval per panel.
+/**
+ * @param {() => void} refresh
+ * @param {() => void} [onVisibilityChange]
+ */
+export function watchPage(refresh, onVisibilityChange) {
+  const tick = () => {
+    if (!document.hidden && navigator.onLine) refresh();
+  };
+  const check = () => {
+    onVisibilityChange?.();
+    tick();
+  };
+  setInterval(tick, 30000);
+  document.addEventListener('visibilitychange', check);
+  window.addEventListener('online', check);
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) check();
+  });
 }

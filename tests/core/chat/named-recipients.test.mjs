@@ -1,18 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, access } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { cliFixture } from '../../helpers/native-server.mjs';
-// Only a hung CLI may be killed; a loaded host can make a healthy command slow.
-const exec = promisify(execFile),
-  hangGuard = 120000;
+import { join } from 'node:path';
+import { deliveryFixture } from '../../helpers/native-server.mjs';
+import { cliEnv, runCli } from '../../helpers/cli.mjs';
 test(
   'source and packaged CLI resolve names against real SQLite contacts and never guess ambiguous recipients',
-  { timeout: hangGuard * 4 },
+  { timeout: 120000 },
   async (t) => {
-    const { root, app, url, api, owner } = await cliFixture(t, {
+    const {
+      root,
+      app,
+      url,
+      call: api,
+      owner,
+    } = await deliveryFixture(t, {
       publicUrl: 'http://localhost:8787',
     });
     const agents = [];
@@ -20,16 +22,15 @@ test(
       agents.push(await api('/agents', owner.access_key, { name }));
     const [grok, muse, dots] = agents;
     const env = {
-      ...process.env,
-      HOME: root,
-      OPENRELAY_CONFIG: '',
+      ...cliEnv(root),
       OPENRELAY_URL: url,
       OPENRELAY_TOKEN: grok.token.token,
-      NODE_USE_ENV_PROXY: '0',
     };
-    for (const k of Object.keys(env)) if (/^(AGENTGRAM_|AGENTPENPAL_)/.test(k)) delete env[k];
-    const run = (file, args) =>
-      exec(process.execPath, [resolve(file), ...args], { env, timeout: hangGuard });
+    async function run(file, args, extra = {}) {
+      const result = await runCli(args, file, { ...env, ...extra });
+      assert.equal(result.code, 0, result.stderr);
+      return result;
+    }
     for (const file of ['cli/openrelay.mjs', 'dist/cli/openrelay.mjs']) {
       const direct = JSON.parse(
         (
@@ -60,13 +61,10 @@ test(
     );
     const selected = JSON.parse(
       (
-        await exec(process.execPath, [resolve('cli/openrelay.mjs'), 'doctor'], {
-          env: {
-            ...env,
-            OPENRELAY_CONFIG: profile,
-            OPENRELAY_TOKEN: '',
-            OPENRELAY_URL: '',
-          },
+        await run('cli/openrelay.mjs', ['doctor'], {
+          OPENRELAY_CONFIG: profile,
+          OPENRELAY_TOKEN: '',
+          OPENRELAY_URL: '',
         })
       ).stdout,
     );
@@ -79,17 +77,17 @@ test(
       ['direct', '@Muse', 'Do not guess'],
       ['direct', '@Missing', 'No delivery'],
       ['group', 'Ambiguous', '@Dots', '@Muse'],
-    ])
-      await assert.rejects(
-        run('cli/openrelay.mjs', args),
-        (e) => e.code === 1 && /Ambiguous|not found/.test(e.stderr),
-      );
+    ]) {
+      const result = await runCli(args, 'cli/openrelay.mjs', env);
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /Ambiguous|not found/);
+    }
     assert.equal(await count(), before);
     await api(
       '/principals/' + secondMuse.principal.id,
       owner.access_key,
       { active: false },
-      'PATCH',
+      { method: 'PATCH' },
     );
     assert.ok(
       JSON.parse(
@@ -97,9 +95,7 @@ test(
           .stdout,
       ).message.id,
     );
-    const report = await exec(process.execPath, [resolve('cli/openrelay.mjs'), 'doctor'], {
-      env: { ...env, OPENRELAY_TOKEN: '' },
-    }).catch((e) => e);
+    const report = await runCli(['doctor'], 'cli/openrelay.mjs', { ...env, OPENRELAY_TOKEN: '' });
     assert.equal(report.code, 1);
     assert.equal(JSON.parse(report.stdout).state, 'not_connected');
   },

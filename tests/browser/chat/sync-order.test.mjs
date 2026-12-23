@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { holdFirst } from '../../helpers/chat-browser.mjs';
 import assert from 'node:assert/strict';
 import {
   browserTest,
@@ -28,56 +29,11 @@ const transcript = (request) =>
   ['/api/v1/team', '/api/v1/team/topics'].includes(path(request)) &&
   new URL(request.url()).searchParams.get('order') === 'desc';
 
-// Holds the first request that matches until released, then sends it on or fails it.
-async function holdFirst(page, matches) {
-  const { promise: reached, resolve: arrived } = Promise.withResolvers();
-  const { promise: outcome, resolve: release } = Promise.withResolvers();
-  let held = null;
-  await page.route('**/api/v1/**', async (route) => {
-    if (held || !matches(route.request())) return route.fallback();
-    held = route.request();
-    arrived(held);
-    const decision = await outcome;
-    if (decision === 'fail' || decision === 'missing')
-      await route.fulfill({
-        status: decision === 'missing' ? 404 : 500,
-        contentType: 'application/json',
-        body: JSON.stringify({ error: { message: 'The replaced sync failed.' } }),
-      });
-    else await route.continue();
-  });
-  return { reached, release };
-}
-
-// Waits until no request other than ignored is open, and none has started for half a second.
-function trackOpenRequests(page) {
-  const open = new Set();
-  let changed = Date.now();
-  page.on('request', (request) => {
-    if (path(request) === '/api/v1/browser/events') return;
-    open.add(request);
-    changed = Date.now();
-  });
-  const finished = (request) => {
-    if (open.delete(request)) changed = Date.now();
-  };
-  page.on('requestfinished', finished);
-  page.on('requestfailed', finished);
-  return async (ignored = null) => {
-    const deadline = Date.now() + 12000;
-    while ([...open].some((request) => request !== ignored) || Date.now() - changed < 500) {
-      assert.ok(Date.now() < deadline, 'the page did not settle');
-      await new Promise((done) => setTimeout(done, 25));
-    }
-  };
-}
-
 // Opens the app, holds the first sync where matches says, then signs in again through a private
 // link while it waits. Resolves once the new sign-in has settled, with the held request.
 async function replaceHeldSync(f, matches, hash = '') {
   const { page, base, owner } = f;
-  const settled = trackOpenRequests(page),
-    hold = await holdFirst(page, matches);
+  const hold = await holdFirst(page, matches);
   await page.goto(`${base}/#access_key=${owner.access_key}${hash}`);
   const held = await hold.reached;
   await page.evaluate((key) => {
@@ -85,8 +41,11 @@ async function replaceHeldSync(f, matches, hash = '') {
   }, owner.access_key);
   await page.locator('#workspace').waitFor({ state: 'visible' });
   await page.locator('#messages .message').first().waitFor();
-  await settled(held);
-  return { held, settled, release: hold.release };
+  await waitForAppIdle(page, held);
+  return async (fail) => {
+    await hold.release(fail);
+    await waitForAppIdle(page);
+  };
 }
 
 const stages = [
@@ -99,12 +58,9 @@ for (const [stage, matches] of stages)
     const f = await fixture(t),
       { page } = f;
     await f.send(f.muse, 'Context before signing in again.');
-    const { held, settled, release } = await replaceHeldSync(f, matches);
+    const release = await replaceHeldSync(f, matches);
     const later = recordWork(page);
-    const answered = page.waitForEvent('requestfinished', (request) => request === held);
-    release('continue');
-    await answered;
-    await settled();
+    await release();
     assert.deepEqual(later, [], 'the replaced sync must not load or refresh anything');
     assert.equal(await page.locator('#workspace-error').isHidden(), true);
   });
@@ -113,10 +69,9 @@ test('a sync replaced while the new sign-in is being exchanged does no more work
   const f = await fixture(t),
     { page, base, owner } = f;
   await f.send(f.muse, 'Context before signing in again.');
-  const settled = trackOpenRequests(page),
-    changes = await holdFirst(page, (request) => path(request) === '/api/v1/browser/changes');
+  const changes = await holdFirst(page, (request) => path(request) === '/api/v1/browser/changes');
   await page.goto(`${base}/#access_key=${owner.access_key}`);
-  const held = await changes.reached;
+  await changes.reached;
   // Signing in again clears the roster at once, before the new session exists.
   const exchange = await holdFirst(
     page,
@@ -127,12 +82,10 @@ test('a sync replaced while the new sign-in is being exchanged does no more work
   }, owner.access_key);
   const signing = await exchange.reached;
   const later = recordWork(page);
-  const answered = page.waitForEvent('requestfinished', (request) => request === held);
-  changes.release('continue');
-  await answered;
-  await settled(signing);
+  await changes.release();
+  await waitForAppIdle(page, signing);
   assert.deepEqual(later, [], 'the replaced sync must not bootstrap the cleared roster');
-  exchange.release('continue');
+  await exchange.release();
   await page.locator('#messages .message').first().waitFor();
 });
 
@@ -143,7 +96,7 @@ test('a replaced DM bootstrap cannot reveal its linked row in the new session', 
     to: [f.owner.principal.id],
   });
   await f.send(f.muse, 'New session opens Team');
-  const { held, settled, release } = await replaceHeldSync(
+  const release = await replaceHeldSync(
     f,
     (request) =>
       path(request) === '/api/v1/threads/' + message.thread_id &&
@@ -151,10 +104,7 @@ test('a replaced DM bootstrap cannot reveal its linked row in the new session', 
     `&thread=${message.thread_id}&message=${message.id}`,
   );
   const later = recordWork(page);
-  const answered = page.waitForEvent('requestfinished', (request) => request === held);
-  release('continue');
-  await answered;
-  await settled();
+  await release();
   assert.deepEqual(later, []);
   assert.equal(await page.locator('#messages .is-targeted').count(), 0);
   assert.equal(await page.locator('#thread-title').innerText(), 'Team');
@@ -165,17 +115,14 @@ test('a sync replaced while opening a linked message does no more work', async (
   const f = await fixture(t),
     { page } = f;
   const message = await f.send(f.muse, 'The linked message.');
-  const { held, settled, release } = await replaceHeldSync(
+  const release = await replaceHeldSync(
     f,
     (request) => path(request) === '/api/v1/messages/' + message.id,
     `&thread=${f.team.id}&message=${message.id}`,
   );
   const hash = await page.evaluate(() => location.hash),
     later = recordWork(page);
-  const answered = page.waitForEvent('requestfinished', (request) => request === held);
-  release('continue');
-  await answered;
-  await settled();
+  await release();
   assert.deepEqual(later, [], 'the replaced sync must not refresh anything after the link');
   assert.equal(await page.evaluate(() => location.hash), hash);
 });
@@ -184,14 +131,11 @@ test('a failure of a sync replaced by a new sign-in is not shown', async (t) => 
   const f = await fixture(t),
     { page } = f;
   await f.send(f.muse, 'Context before signing in again.');
-  const { held, settled, release } = await replaceHeldSync(
+  const release = await replaceHeldSync(
     f,
     (request) => path(request) === '/api/v1/browser/changes',
   );
-  const answered = page.waitForEvent('requestfinished', (request) => request === held);
-  release('fail');
-  await answered;
-  await settled();
+  await release(true);
   assert.equal(await page.locator('#workspace-error').isHidden(), true);
   assert.equal(await page.locator('#workspace-error-text').textContent(), '');
 });
@@ -208,12 +152,11 @@ browserTest(
       await page.goto(base + '/#access_key=' + owner.access_key);
       await Promise.all([identity.reached, changes.reached]);
       assert.deepEqual(calls, ['/api/v1/session', '/api/v1/me']);
-      identity.release('continue');
+      await identity.release();
       await page.locator('#workspace').waitFor();
       assert.deepEqual(calls, ['/api/v1/session', '/api/v1/me']);
     } finally {
-      identity.release('continue');
-      changes.release('continue');
+      await changes.release();
     }
     await page.locator('#messages .message').waitFor();
     await waitForAppIdle(page);
@@ -227,23 +170,6 @@ browserTest(
     assert.ok(calls.filter((call) => call === '/api/v1/threads').length > 1);
   },
 );
-
-test('a missing snapshot on a superseded sign-in cannot disable the new session’s snapshots', async (t) => {
-  const f = await fixture(t),
-    { page } = f;
-  await f.send(f.owner, 'Current session');
-  const { held, settled, release } = await replaceHeldSync(
-    f,
-    (request) => path(request) === '/api/v1/browser/changes',
-  );
-  const answered = page.waitForEvent('requestfinished', (request) => request === held);
-  release('missing');
-  await answered;
-  await settled();
-  const next = page.waitForResponse('**/api/v1/browser/changes', { timeout: 5000 });
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  assert.equal((await next).status(), 200);
-});
 
 test('a failed first roster loads no transcript or human reads until Retry', async (t) => {
   const f = await fixture(t),
@@ -264,7 +190,7 @@ test('a failed first roster loads no transcript or human reads until Retry', asy
   assert.equal(calls.filter((call) => call === '/api/v1/browser/read').length, 1);
 });
 
-test('signed-out and agent pages ignore a failed early snapshot', async (t) => {
+test('a signed-out or agent identity cannot open browser chat even with a failed snapshot', async (t) => {
   const f = await fixture(t),
     { page } = f;
   await page.route('**/api/v1/browser/changes', (route) =>
@@ -277,14 +203,15 @@ test('signed-out and agent pages ignore a failed early snapshot', async (t) => {
   assert.ok(!calls.includes('/api/v1/principals'));
   assert.ok(!calls.includes('/api/v1/team'));
 
-  // Simulate an agent identity as in agents-working. It polls without a human snapshot.
+  // Reject unexpected identities at boot, before reading any messages.
   await page.route('**/api/v1/me', (route) =>
     route.fulfill({ status: 200, json: { principal: f.muse.principal } }),
   );
-  await f.send(f.owner, 'A row for the agent view');
-  await f.start();
-  await page.locator('#messages .message').waitFor();
-  assert.equal(await page.locator('#workspace-error').isHidden(), true);
+  await page.goto(f.base);
+  await page.locator('#boot-error').waitFor();
+  assert.match(await page.innerText('#boot-error-text'), /human account/);
+  assert.ok(!calls.includes('/api/v1/principals'));
+  assert.ok(!calls.includes('/api/v1/team'));
   assert.ok(!calls.includes('/api/v1/browser/working'));
   assert.ok(!calls.includes('/api/v1/browser/read'));
 });
@@ -318,21 +245,4 @@ test('the first sync reads the change snapshot before the data it covers, then o
   const next = order.indexOf('changes', first('changes') + 1);
   assert.ok(first('link') > first('transcript'), order.join(' '));
   assert.ok(next < 0 || first('link') < next, order.join(' '));
-});
-
-test('a server without the change snapshot still loads the chat and is not asked again', async (t) => {
-  const f = await fixture(t),
-    { page } = f;
-  const message = await f.send(f.muse, 'Loaded without a change snapshot.');
-  let asked = 0;
-  await page.route('**/api/v1/browser/changes', (route) => {
-    asked++;
-    return route.fulfill({ status: 404, json: { error: { message: 'Not found.' } } });
-  });
-  await f.start();
-  await page.locator(`#messages .message[data-message="${message.id}"]`).waitFor();
-  assert.equal(await page.locator('#workspace-error').isHidden(), true);
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await waitForAppIdle(page);
-  assert.equal(asked, 1);
 });

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { instanceApi, requestJSON } from '../../../scripts/client-transport.mjs';
-import { route } from '../../../scripts/client-routes.mjs';
+import { instanceApi, requestJSON } from '../../../scripts/shared/transport.mjs';
+import { route } from '../../../scripts/shared/routes.mjs';
 const json = (value, status = 200, headers = {}) =>
   new Response(JSON.stringify(value), { status, headers });
 const url = 'https://example.invalid/api/v1/messages';

@@ -2,7 +2,7 @@
 // Post-deploy smoke test for a Google VM install: creates two disposable agents, checks API flows,
 // disables them.
 // Runs against the real API from an owner access file; the fetch override allows in-process tests.
-// It ships without scripts/client-routes.mjs, so it spells each API path it calls;
+// It ships without scripts/shared/routes.mjs, so it spells each API path it calls;
 // tests/core/release/standalone-copies.test.mjs runs it in process and checks each path against the registry.
 import { readFile, stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';

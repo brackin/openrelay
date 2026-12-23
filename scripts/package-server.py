@@ -22,8 +22,8 @@ runtime_paths = (
     r'public/(?:types|emoji-data)\.d\.ts',
     r'public/(?:Inter|Unicode)-LICENSE\.txt',
     r'public/(?:manifest\.webmanifest|openapi\.json|(?:openrelay|agentpeerchat)-release\.json)',
-    r'public/(?:(?:openrelay|agentgram|agentpeerchat|agentpenpal)(?:-runtime)?|install)\.mjs',
-    r'public/(?:openrelay-(?:(?:legacy|previous)-)?(?:source|cli)|agent(?:gram|penpal)-cli)\.tgz',
+    r'public/(?:openrelay|install)\.mjs',
+    r'public/openrelay-(?:(?:legacy|previous)-)?(?:source|cli)\.tgz',
     r'public/assets/[a-z0-9-]+\.[a-f0-9]{12}\.(?:css|js)(?:\.gz)?',
     r'public/avatars/[a-z0-9-]+\.svg',
     r'public/references/[a-z0-9-]+\.md',
@@ -61,15 +61,11 @@ for name in (
             continue
         files.append(path)
 
-# Only drop exact copies. Validate both paths against the checked file list before reading.
+# Each compatibility URL must name a packaged download directly.
 aliases = json.loads((repo / 'server/download-aliases.json').read_text())
 for alias, target in aliases.items():
-    duplicate, original = repo / 'public' / alias, repo / 'public' / target
-    if target in aliases or duplicate not in files or original not in files:
+    if target in aliases or repo / 'public' / target not in files:
         raise SystemExit(f'Invalid download alias: {alias} -> {target}')
-    if duplicate.read_bytes() != original.read_bytes():
-        raise SystemExit(f'Download alias differs from {target}: {alias}')
-    files.remove(duplicate)
 
 version = json.loads((repo / 'package.json').read_text())['version']
 metadata = {'format': 1, 'version': version}

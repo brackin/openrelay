@@ -282,11 +282,7 @@ export function openNavigation(state) {
 /** @param {ChatState} state @param {string | null | undefined} view @returns {view is typeof PANELS[number]} */
 function canShow({ me }, view) {
   if (!me) return false;
-  return (
-    view === 'tasks' ||
-    (view === 'inbox' && me.kind !== 'agent') ||
-    (view === 'waiting' && me.kind === 'owner')
-  );
+  return view === 'tasks' || view === 'inbox' || (view === 'waiting' && me.kind === 'owner');
 }
 // A new session has no transcript to leave. Keep a pending chat link until its messages load.
 /** @param {Chat} chat */
@@ -341,7 +337,6 @@ function startBranch({ state, receipts, reactions }, id, position) {
     root: state.feed.items.get(id) || { id, content: '', sender_id: '', seq: 0 },
     thread_id: state.selected,
     ...emptyHistory(),
-    readSeq: 0,
   };
 }
 // The thread panel while its first page loads. Opening it slides it in from the right; another

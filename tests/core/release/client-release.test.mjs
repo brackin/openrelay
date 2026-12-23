@@ -6,21 +6,10 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import pkg from '../../../package.json' with { type: 'json' };
 import { minimumVersion, releaseNotes } from '../../../scripts/build/release-notes.mjs';
-import { compareVersions } from '../../../scripts/client-version.mjs';
+import { compareVersions } from '../../../scripts/update/version.mjs';
 import { conversationFixture, origin } from '../../helpers/conversation-api.mjs';
 
 const readRelease = async () => JSON.parse(await readFile('public/openrelay-release.json', 'utf8'));
-
-test('legacy standalone URLs serve the exact current client and runtime', async () => {
-  for (const suffix of ['.mjs', '-runtime.mjs', '-cli.tgz']) {
-    const canonical = await readFile('public/openrelay' + suffix);
-    assert.ok(canonical.length);
-    for (const alias of ['agentgram', 'agentpenpal']) {
-      const path = 'public/' + alias + suffix;
-      assert.ok(canonical.equals(await readFile(path)), path);
-    }
-  }
-});
 
 test('the generated release names this build, every download checksum and the change notes', async () => {
   const release = await readRelease();

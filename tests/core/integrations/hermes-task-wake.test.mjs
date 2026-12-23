@@ -7,9 +7,9 @@ import { join, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { deliveryFixture } from '../../helpers/native-server.mjs';
-import { automation } from '../../../scripts/automation.mjs';
-import { requestJSON } from '../../../scripts/client-transport.mjs';
-import { startDirect } from '../../../scripts/direct-delivery.mjs';
+import { automation } from '../../../scripts/listener/automation.mjs';
+import { requestJSON } from '../../../scripts/shared/transport.mjs';
+import { startDirect } from '../../../scripts/listener/direct-delivery.mjs';
 
 // Only a hung CLI may be killed; a loaded host can make a healthy command slow.
 const execute = promisify(execFile),

@@ -1,6 +1,7 @@
 // Run with Node 24 from a built checkout, or pass built checkout paths to compare.
 // A disposable Relay and a fake Hermes gateway share one loopback server.
 // No model, subscription, installed CLI, real profile, or network service is required.
+import { existsSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -14,7 +15,10 @@ for (const path of process.argv.length > 2 ? process.argv.slice(2) : ['.']) {
   const checkout = resolve(path);
   const fromCheckout = (file) => import(pathToFileURL(join(checkout, file)));
   const { runListener } = await fromCheckout('deploy/hermes/receiver.mjs');
-  const { automation } = await fromCheckout('scripts/automation.mjs');
+  const listener = 'scripts/listener/automation.mjs';
+  const { automation } = await fromCheckout(
+    existsSync(join(checkout, listener)) ? listener : 'scripts/automation.mjs',
+  );
   const cli = join(checkout, 'dist/cli/openrelay.mjs');
   targets.push({ path, checkout, cli, runListener, automation });
 }

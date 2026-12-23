@@ -12,7 +12,7 @@ import { selectedThread } from './chat-people.js';
 import { saveDrafts, draft, switchReplyDraft } from './chat-drafts.js';
 import { attentionChoice, part, renderComposer, sendable } from './chat-composer.js';
 import { renderBranch, renderFeed, renderPane } from './chat-transcript.js';
-import { readsChanges, refresh } from './chat-sync.js';
+import { refresh } from './chat-sync.js';
 
 // A top-level message belongs in the open channel's transcript; in a DM every message does.
 /** @param {ChatState} state @param {Message} message */
@@ -25,7 +25,7 @@ function inFeed(state, message) {
 }
 // Shows a message this page just posted in its transcript, then syncs. The change snapshot
 // already marks the new message, so the sync reloads what it touched without forcing everything
-// else (directory, task cards) to load again; a page without snapshots forces it.
+// else (directory, task cards) to load again.
 /** @param {Chat} chat @param {Message | null | undefined} message */
 export function receivePostedMessage(chat, message) {
   const { state } = chat;
@@ -37,7 +37,7 @@ export function receivePostedMessage(chat, message) {
     state.branch.items.set(message.id, message);
     renderBranch(chat, { added: true });
   }
-  void refresh(chat, !readsChanges(state));
+  void refresh(chat);
 }
 /**
  * @param {ChatState} state @param {PaneName} prefix

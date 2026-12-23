@@ -1,5 +1,5 @@
 // @ts-check
-// The one native wake target check. The API (src/delivery/wake-webhook.ts, bundled into the server) uses it
+// The one native wake target check. The API (src/delivery/native-wake.ts, bundled into the server) uses it
 // to accept a target, and the native wake dispatcher (wake-dispatcher.mjs) to re-check a saved one
 // before each send, so the two can never disagree.
 // A saved URL causes server-side requests: accept only each provider's exact endpoint, never
@@ -33,7 +33,7 @@ export const WAKE_PROVIDERS = ['grokbot', 'claude'];
  * @param {unknown} value
  * @returns {WakeTarget | null}
  */
-export function wakeTarget(value) {
+function wakeTarget(value) {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   const { provider, url, token } = /** @type {Record<string, unknown>} */ (value);
   if (provider !== 'grokbot' && provider !== 'claude') return null;
@@ -44,4 +44,18 @@ export function wakeTarget(value) {
     rule.token.test(token)
     ? { provider, url, token }
     : null;
+}
+
+export const INVALID_WAKE_TARGET =
+  'Use a Grok Bot Routine webhook URL and sender key, or a Claude routine Fire URL and token.';
+
+/** Check both new and stored credentials without echoing any rejected field. @param {unknown} value */
+export function validateNativeWakeTarget(value) {
+  try {
+    const target = wakeTarget(value);
+    if (target) return target;
+  } catch {
+    // Unreadable fields receive the same refusal as invalid credentials.
+  }
+  throw new Error(INVALID_WAKE_TARGET);
 }

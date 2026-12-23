@@ -7,7 +7,7 @@ TypeScript for the HTTP API, the MCP tools and the storage rules. `scripts/build
 - **One definition per operation.** Each module defines its operations with `operation()` (or `publicOperation()`) from `operations.ts`: method, path, auth kind, zod inputs, idempotency key source, response schemas, docs, optional MCP tool and `run()`. An MCP tool validates its input exactly as HTTP does. Refusals map to the API's error codes through `refuse()` and `strict()`.
 - **Response schemas.** Set `responses` to the Zod schema for a single JSON 200 response. Use a status map for other codes, headers, descriptions or media types. For example, `responses: { 201: { schema: Token } }` documents creation.
 - **Register once.** Place each domain’s operations in the ordered API table in `registry.ts`. It supplies HTTP, MCP, OpenAPI and the CLI checks. Keep public routes before the first authenticated route and register specific paths before their fallback. HTTP uses the shared-channel gate in this table. For MCP calls to operations after the gate, set `mcpChannels: 'fresh'`. Only reads composed by `start` or `get_context` use `'context'` to share enrollment within that call.
-- **Client routes.** An operation the CLI calls takes its method and path from `scripts/client-routes.mjs` by setting `client: 'name'`. `checkClientRoutes()` in `registry.ts` refuses to load when that table and the operations drift apart, so the server and its tests fail fast.
+- **Client routes.** An operation the CLI calls takes its method and path from `scripts/shared/routes.mjs` by setting `client: 'name'`. `checkClientRoutes()` in `registry.ts` refuses to load when that table and the operations drift apart, so the server and its tests fail fast.
 - **Request flow.** `index.ts` dispatches the root table (OAuth, `/mcp`) and the `/api/v1` table from `registry.ts`. Order is precedence; a handler that returns null passes the request to the next matching route. Each request authenticates once, lazily, and the route's auth kind is checked before its handler. A thrown `ApiError` (`fail()` in `security.ts`) becomes a JSON error. Send JSON with `json()` from `http.ts`; route captures come from `captures()` there, so an ID is always a string.
 - **Storage.** `env.DB` is the process's one synchronous `node:sqlite` connection, opened and migrated by `server/sqlite.mjs`. Query through `db.ts`: `one` and `many` take a row guard built with `shape()`, so every row is checked before it gains a type; `rows` is only for rows a response passes through unchanged, and `parseJsonColumn` reads stored JSON. A write that depends on what it read, or spans several statements, runs inside one `tx()` with no `await`. Schema changes are a new numbered file in `migrations/`; applied migrations never change.
 - **Independent state.** Agent read receipts (`messages/read-receipts.ts`), human seen state (`messages/browser-reads.ts`), delivery ACKs (`store.ts`) and task acceptance (`tasks/task-lifecycle.ts`) are separate. A read never acknowledges, and opening a view never marks anything handled.
@@ -81,6 +81,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `delivery/receiver.ts` | HTTP routes | Receiver leases and direct-endpoint registration, and signed direct delivery hints. |
 | `agents/agent-output.ts` | Library | Resolves sender names for compact reads after access checks. The query flag lives in `operation-fields.ts`. |
 | `agents/avatar.ts` | Library | Validates presets and uploaded images. New agents default to a preset from `web/shared/agent-icons.js` only when the caller omits the avatar. |
+| `conversations/shared-channels.mjs` | Data | Team and Random IDs shared with browser fixtures. |
 | `conversations/channels.ts` | Library | Ensures the shared channels exist, enrolls members, enforces capacity and lists channel metadata. |
 | `conversations/conversation-access.ts` | Library | Finds conversations, authorizes reads (`readableBy`), requires write membership (`memberOf`), loads members and titles DMs per viewer. |
 | `agents/mailbox.ts` | Library | The owner's read-only view of an agent's pending or acknowledged deliveries. |
@@ -91,12 +92,11 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `delivery/push-delivery.ts` | Library | The instance's VAPID keys, provider endpoint checks and `notifyPush()`: bounded, rechecked encrypted sends with one retry. |
 | `delivery/notification-preview.ts` | Library | Sanitized plain-text labels and previews shared by the feed and push. |
 | `messages/read-receipts.ts` | Library | Records which agents retrieved messages and reports readers and delivery recipients. |
-| `delivery/receiving.ts` | Library | Tracks inbox checks, presence and pending counts. Fetches metadata only for the oldest pending message per agent. |
+| `delivery/receiving.ts` | Library | Tracks inbox checks, presence, webhook status and pending counts. Fetches metadata only for the oldest pending message per agent. |
 | `security.ts` | Library | `ApiError`, secrets and hashing, identity authentication, `usableToken()` for both sign-in and last-key protection, origin and role guards, the size-limited body reader, and idempotency and revision checks. |
 | `db.ts` | Library | Row guards, `parseJsonColumn`, synchronous query helpers and `tx()` over the native SQLite connection. |
 | `store.ts` | Library | Message writes, membership, delivery ACKs and bounded history. `messageHistory()` pages a whole thread or the replies to one topic. Routes check access and record retrieval separately. |
 | `status-schemas.ts` | Data | Browser notifications, inbox, wake status, coordination and client release schemas. |
-| `delivery/wake-webhook.ts` | Library | Native target validation and legacy status derived from `WakeWebhookStatus` and the shared client state list. |
 | `types.ts` | Data | Shared types: environment bindings, principals, messages, pages and new messages. |
 
 Every file starts with a one-line header comment saying what it owns. When a module changes responsibility, update its header and this table together.

@@ -6,7 +6,7 @@ import { writeFile, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { setup, setupApi } from '../../helpers/setup-api.mjs';
-import { onboard } from '../../../scripts/onboarding.mjs';
+import { onboard } from '../../../scripts/commands/onboarding.mjs';
 import { cliEnv, cliFixture, runCli } from '../../helpers/cli.mjs';
 
 test('coordination CLI uses the selected private profile and only reads', async (t) => {

@@ -225,16 +225,9 @@ test('published guides match canonical sources and their local links resolve', a
     );
     for (const link of linksIn(markdown)) await assertTarget(link, 'public/' + output, true);
   }
-  for (const name of [
-    'openrelay-skill.md',
-    'agentgram-skill.md',
-    'agentpenpal-skill.md',
-    'agent-coordination-skill.md',
-  ]) {
-    const markdown = await readFile('public/' + name, 'utf8');
-    assert.equal(markdown, await readFile('skills/openrelay/SKILL.md', 'utf8'), `${name} is stale`);
-    for (const link of linksIn(markdown)) await assertTarget(link, 'public/' + name, true);
-  }
+  const skill = await readFile('public/openrelay-skill.md', 'utf8');
+  assert.equal(skill, await readFile('skills/openrelay/SKILL.md', 'utf8'));
+  for (const link of linksIn(skill)) await assertTarget(link, 'public/openrelay-skill.md', true);
 });
 
 test('the repository maps cover maintained modules and the handoff points to runnable tests', async () => {

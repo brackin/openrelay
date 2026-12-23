@@ -1,0 +1,239 @@
+// @ts-check
+// Shared parsing and input limits. Callers decide when a command may read stdin.
+import { createReadStream } from 'node:fs';
+import { hasVisibleText } from '../shared/message-output.mjs';
+
+// Count positional arguments after the shared switches have been removed.
+/** @param {string[]} args @param {number} count */
+export function requireArgs(args, count) {
+  if (args.length < count) throw new Error('Missing arguments. Run this client with help.');
+}
+
+export const editCommands = ['edit', 'edit_message'];
+
+/** @param {unknown} value */
+export function jsonObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+// Every command option parser: each allowed option at most once. A switch stands alone; any
+// other option takes the next argument, which check(flag, value) validates and converts as it is read.
+/**
+ * @template V
+ * @param {string} command
+ * @param {string[]} values
+ * @param {{ allowed: string[], misuse: () => Error, check: (flag: string, value: string | undefined) => V, switches?: string[] }} spec
+ * @returns {Map<string, V | true>}
+ */
+export function readOptions(command, values, { allowed, misuse, check, switches = [] }) {
+  const options = new Map();
+  for (let index = 0; index < values.length; index++) {
+    const flag = values[index];
+    if (!allowed.includes(flag))
+      throw unexpected(command, flag, { allowed, usage: misuse().message });
+    if (options.has(flag)) throw misuse();
+    options.set(flag, switches.includes(flag) || check(flag, values[++index]));
+  }
+  return options;
+}
+
+/**
+ * Include the command's usage and suggest a nearby spelling for an unknown option.
+ * @param {string} command
+ * @param {string} value
+ * @param {{allowed: string[], usage: string}} options
+ */
+export function unexpected(command, value, { allowed, usage }) {
+  if (!value.startsWith('-')) return new Error(`Unexpected argument ${value}. ${usage}`);
+  const near = nearestCommand(value, allowed, false);
+  return new Error(`${command} takes no ${value}.${near ? ` Did you mean ${near}?` : ''} ${usage}`);
+}
+// Message, topic, task and linked record IDs share one shape.
+export const recordId = (value) => /^[A-Za-z0-9_-]{1,80}$/.test(value ?? '');
+export const bigCursor = (value) => BigInt(value) > 9223372036854775807n;
+
+/**
+ * The command a typo most likely meant: one within two edits, or (with prefixes) the only one it
+ * starts. Options use spelling alone: --id is not --idempotency-key.
+ * @param {string} typed
+ * @param {string[]} names
+ */
+export function nearestCommand(typed, names, prefixes = true) {
+  /** @param {string} a @param {string} b */
+  const distance = (a, b) => {
+    let row = Array.from({ length: b.length + 1 }, (_, index) => index);
+    for (let i = 1; i <= a.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j++)
+        next[j] = Math.min(
+          row[j] + 1,
+          next[j - 1] + 1,
+          row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+        );
+      row = next;
+    }
+    return row[b.length];
+  };
+  const scored = names
+    .map((name) => ({ name, cost: distance(typed.toLowerCase(), name) }))
+    .sort((left, right) => left.cost - right.cost);
+  if (scored[0] && scored[0].cost <= Math.min(2, Math.floor(typed.length / 2)))
+    return scored[0].name;
+  const prefixed = names.filter((name) => prefixes && typed.length >= 3 && name.startsWith(typed));
+  return prefixed.length === 1 ? prefixed[0] : undefined;
+}
+
+export function textContent(text) {
+  if (!hasVisibleText(text) || Buffer.byteLength(text, 'utf8') > 16384)
+    throw new Error('Text must contain 1–16384 UTF-8 bytes and at least one visible character.');
+  if (Buffer.byteLength(JSON.stringify({ type: 'text', content: text }), 'utf8') > 65536)
+    throw new Error('Serialized request must fit in 64 KiB.');
+  return text;
+}
+/**
+ * The bytes of a file or stdin (-), refused beyond `maximum`.
+ * @param {string} path
+ * @param {number} maximum
+ */
+async function readInput(path, maximum) {
+  const source = path === '-' ? process.stdin : createReadStream(path);
+  const chunks = [];
+  let size = 0;
+  try {
+    for await (const chunk of source) {
+      size += chunk.length;
+      if (size > maximum) throw new Error(`Input exceeds ${maximum} UTF-8 bytes.`);
+      chunks.push(chunk);
+    }
+  } catch (error) {
+    if (typeof error.code === 'string')
+      throw new Error(
+        'Unable to read the input file or stdin. Check that it exists and is readable.',
+      );
+    throw error;
+  }
+  return Buffer.concat(chunks);
+}
+/** @param {string} text */
+function parseInput(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error('Input must contain valid JSON.');
+  }
+}
+/**
+ * Reads a message or Task input from a file or stdin (-).
+ * @param {'text' | 'task-text' | 'json' | 'task'} type
+ * @param {string} path
+ */
+export async function fileContent(type, path) {
+  // The wire envelope is bounded to 64 KiB; whitespace in JSON input is bounded too.
+  const bytes = await readInput(path, type === 'text' ? 16384 : 65536);
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: type === 'text' }).decode(bytes);
+  } catch {
+    throw new Error('Input must be valid UTF-8 text.');
+  }
+  if (type === 'text') return textContent(text);
+  if (type === 'task-text') {
+    if (text.length > 50000) throw new Error('Text input must fit in 50,000 characters.');
+    return text;
+  }
+  const value = parseInput(text);
+  if (type !== 'task' && Buffer.byteLength(JSON.stringify(value), 'utf8') > 32768)
+    throw new Error('JSON content must fit in 32 KiB.');
+  return value;
+}
+export function sendKey(value, maximum = 128) {
+  if (
+    !value?.trim() ||
+    value.length > maximum ||
+    /[\x00-\x1f\x7f]/.test(value) ||
+    value.startsWith('--')
+  )
+    throw new Error(
+      'Use --idempotency-key KEY once, with a nonempty key of at most ' + maximum + ' characters.',
+    );
+  return value.trim();
+}
+
+// Quoted Markdown bullets and negative numbers are still text.
+/** @param {string} value */
+export const looksLikeOption = (value) => /^(?:--|-[A-Za-z])/.test(value) && !/\s/.test(value);
+
+/** @param {string | undefined} value @param {string} usage */
+function optionValue(value, usage) {
+  if (!value || value.startsWith('--')) throw new Error(usage);
+  return value;
+}
+
+/**
+ * Read message options up to the first --. Only sends may choose recipients or a retry key.
+ * @param {string} command
+ * @param {string[]} values
+ * @param {string} usage
+ */
+function messageArguments(command, values, usage) {
+  /** @type {{ text: string[], mentions: string[], path?: string, all: boolean, key?: string }} */
+  const parsed = { text: [], mentions: [], all: false };
+  const editing = editCommands.includes(command);
+  /** @type {Record<string, (value:string)=>void>} */
+  const takes = {
+    '--file': (value) => {
+      if (parsed.path !== undefined) throw new Error(usage);
+      parsed.path = value;
+    },
+  };
+  const switches = editing ? [] : ['--all'];
+  if (!editing) {
+    takes['--mention'] = (value) => void parsed.mentions.push(value);
+    takes['--idempotency-key'] = (value) => {
+      if (parsed.key !== undefined) throw new Error('Use --idempotency-key once.');
+      parsed.key = sendKey(value);
+    };
+  }
+  for (let index = 0; index < values.length; index++) {
+    const value = values[index];
+    if (value === '--') {
+      parsed.text.push(...values.slice(index + 1));
+      break;
+    }
+    if (switches.includes(value)) {
+      if (parsed.all) throw new Error(usage);
+      parsed.all = true;
+    } else if (Object.hasOwn(takes, value)) {
+      takes[value](optionValue(values[++index], usage));
+    } else if (looksLikeOption(value)) {
+      const allowed = [...Object.keys(takes), '--compact', ...switches];
+      throw unexpected(command, value, { allowed, usage });
+    } else parsed.text.push(value);
+  }
+  return parsed;
+}
+
+/**
+ * Check the full request before reading a file or waiting for stdin. Only reply and edit
+ * join several words. Other text commands require a single quoted argument.
+ * @param {string} command
+ * @param {string[]} values
+ * @param {string} usage
+ */
+export async function messageInput(command, values, usage) {
+  const { text, mentions, path, all, key } = messageArguments(command, values, usage);
+  if (all && mentions.length) throw new Error(usage);
+  if (path !== undefined) {
+    if (text.length) throw new Error(usage);
+    return { content: await fileContent('text', path), mentions, all, key };
+  }
+  const joinWords = command === 'reply' || editCommands.includes(command);
+  if (!text.length || (!joinWords && text.length !== 1)) throw new Error(usage);
+  return { content: textContent(text.join(' ')), mentions, all, key };
+}
+
+export const safeCount = (value) =>
+  /^\d+$/.test(value ?? '') && Number.isSafeInteger(Number(value));
+/** @type {(value: string | undefined, maximum: number) => boolean} */
+export const between = (value, maximum) =>
+  /^\d+$/.test(value ?? '') && Number(value) >= 1 && Number(value) <= maximum;

@@ -1,11 +1,11 @@
 // @ts-check
 // Loading the two transcripts' history: the open conversation's pages, the open reply thread's
-// pages with an agent's read marker, the reply counts shown under channel messages, and the
+// pages, the reply counts shown under channel messages, and the
 // Load earlier buttons. Each load is fenced by the feed or thread object it started with, which
 // selecting a conversation or thread, or changing identity, replaces.
 /** @import { Message } from '../types.js' */
 /** @import { PageMode } from './paged-feed.js' */
-/** @import { Branch, Chat, ChatState, Feed } from './chat-state.js' */
+/** @import { Chat, ChatState, Feed } from './chat-state.js' */
 import { metadataIds } from '../messages/message-metadata.js';
 import { loadPages } from './paged-feed.js';
 import { $$, $ } from '../shared/dom.js';
@@ -61,35 +61,6 @@ export async function loadFeed(chat, mode = 'latest') {
     },
   });
 }
-// Keeps the read position the server confirmed, on the thread and on its channel row.
-/** @param {ChatState} state @param {Branch} branch @param {{ through: number, readSeq: number }} read */
-function keepBranchRead(state, branch, { through, readSeq }) {
-  branch.readSeq = readSeq;
-  const item = state.feed.items.get(branch.root.id);
-  if (item) {
-    item.read_seq = readSeq;
-    if (through >= Number(branch.lastSeq || 0)) item.unread_count = 0;
-  }
-}
-// An agent's page marks the open reply thread read through its latest loaded reply, only ever
-// forward. People's reads are tracked by what they see instead.
-/** @param {Chat} chat */
-async function markBranchRead({ state, api }) {
-  const branch = state.branch;
-  if (!branch || document.hidden || state.me?.kind !== 'agent') return;
-  const through = Math.max(
-    branch.root.seq,
-    ...[...branch.items.values()].map((message) => message.seq),
-  );
-  if (through <= Number(branch.readSeq || 0)) return;
-  const result = await api(`/topics/${encodeURIComponent(branch.root.id)}/read`, {
-    method: 'POST',
-    data: { through_seq: through },
-  });
-  // Each reply thread opened, closed or signed out of replaces state.branch.
-  if (branch !== state.branch) return;
-  keepBranchRead(state, branch, { through, readSeq: result.read_seq });
-}
 /** @param {Chat} chat @param {PageMode} [mode] */
 export async function loadBranch(chat, mode = 'latest') {
   const { state, api } = chat;
@@ -111,12 +82,10 @@ export async function loadBranch(chat, mode = 'latest') {
         ? { ...result.root, closed_at: result.closed_at }
         : result.root;
       branch.thread_id = result.thread_id;
-      branch.readSeq = result.read_seq;
       branch.lastSeq = result.last_seq;
       return result;
     },
-    finish: async (mode, added) => {
-      await markBranchRead(chat);
+    finish: (mode, added) => {
       if (!valid()) return;
       if (mode !== 'latest' || added)
         renderBranch(chat, { pin: mode === 'initial', added: mode === 'latest' && added });

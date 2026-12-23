@@ -2,34 +2,38 @@
 // @ts-check
 
 import { createInterface } from 'node:readline/promises';
-import { readFile, writeFile, mkdir, chmod, access, unlink } from 'node:fs/promises';
+import { readdir, readFile, writeFile, mkdir, chmod, access, unlink } from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { readProfile, assertProfileTarget, profileDirectory } from './private-profile.mjs';
-import { readState, writeState } from './private-state.mjs';
+import { readProfile, assertProfileTarget, profileDirectory } from './shared/private-profile.mjs';
+import { privateDirectory, readState, writeState } from './shared/private-state.mjs';
 import {
   instanceAddress,
   instanceProtocol,
   adoptLegacyEnvironment,
   relaunchWithProxy,
-} from './client-transport.mjs';
-import { setupRuntimes } from './executables.mjs';
-import { joinGuidance, onboard } from './onboarding.mjs';
-import { ROUTES } from './client-routes.mjs';
+} from './shared/transport.mjs';
+import { setupRuntimes } from './shared/executables.mjs';
+import { joinGuidance, onboard } from './commands/onboarding.mjs';
+import { ROUTES } from './shared/routes.mjs';
 // Accept legacy connection variables without exposing their values.
 adoptLegacyEnvironment();
 await relaunchWithProxy();
 /** Copy the same helper modules npm includes in a source package. */
 async function copySourceHelpers(directory) {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
-  for (const path of manifest.files) {
-    if (!/^scripts\/[a-z0-9-]+\.mjs$/.test(path)) continue;
-    const name = path.slice('scripts/'.length);
-    if (name === 'agent.mjs' || name === 'install.mjs') continue;
-    const contents = await readFile(new URL(name, import.meta.url));
-    await writeFile(join(directory, name), contents, { mode: 0o600 });
+  for (const pattern of manifest.files) {
+    const group = /^scripts\/([a-z-]+)\/\*\.mjs$/.exec(pattern)?.[1];
+    if (!group) continue;
+    const source = new URL(group + '/', import.meta.url);
+    const target = await privateDirectory(join(directory, group), 'CLI module');
+    for (const entry of await readdir(source, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.mjs')) continue;
+      const contents = await readFile(new URL(entry.name, source));
+      await writeFile(join(target, entry.name), contents, { mode: 0o600 });
+    }
   }
   return manifest.version;
 }

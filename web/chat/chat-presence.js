@@ -79,7 +79,7 @@ export function resetPresence(state) {
 // unless forced, and not while the page is paused.
 /** @param {ChatState} state @param {boolean} force */
 function presenceDue(state, force) {
-  if (!state.me || state.me.kind === 'agent' || state.presencePending || paused()) return false;
+  if (!state.me || state.presencePending || paused()) return false;
   return force || Date.now() - state.presenceRequestedAt >= METADATA_INTERVAL;
 }
 // Keeps a presence response: who is active, as of when the server observed it.

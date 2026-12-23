@@ -4,12 +4,13 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { deliveryFixture } from '../../helpers/native-server.mjs';
-import { drainNative } from '../../../scripts/native-mailbox.mjs';
-import { automation } from '../../../scripts/automation.mjs';
-import { requestJSON } from '../../../scripts/client-transport.mjs';
-import { startDirect, deliverDirect } from '../../../scripts/direct-delivery.mjs';
-import { NativeRuntime, readState, writeState } from '../../../scripts/native-runtime.mjs';
-import { setupOptions, legacyBuiltin } from '../../../scripts/onboarding.mjs';
+import { drainNative } from '../../../scripts/listener/native-mailbox.mjs';
+import { automation } from '../../../scripts/listener/automation.mjs';
+import { requestJSON } from '../../../scripts/shared/transport.mjs';
+import { startDirect, deliverDirect } from '../../../scripts/listener/direct-delivery.mjs';
+import { readState, writeState } from '../../../scripts/shared/private-state.mjs';
+import { NativeRuntime } from '../../../scripts/listener/native-runtime.mjs';
+import { setupOptions } from '../../../scripts/commands/onboarding.mjs';
 async function fixture(t) {
   const { root, app, url, call, owner } = await deliveryFixture(t);
   const a = await call('/agents', owner.access_key, { name: 'Grok Bot' }),
@@ -575,30 +576,7 @@ test('native protocol preserves exact sessions, serializes work, and does not tr
   ambiguous.checkpoint.phase = 'running';
   await assert.rejects(new NativeRuntime(opts).run(ambiguous), /acceptance was interrupted/);
 });
-test('setup keeps custom runner recipes and rejects duplicate options', () => {
-  assert.equal(
-    legacyBuiltin(
-      { result_protocol: 'codex', argv: ['/private/custom', 'exec', '--json', '-'] },
-      'codex',
-    ),
-    false,
-  );
-  assert.equal(
-    legacyBuiltin(
-      {
-        result_protocol: 'claude',
-        argv: [
-          '/private/custom',
-          '-p',
-          '--no-session-persistence',
-          '--output-format',
-          'stream-json',
-        ],
-      },
-      'claude',
-    ),
-    false,
-  );
+test('setup rejects duplicate workspace options', () => {
   assert.throws(() => setupOptions(['--workspace', '/a', '--workspace', '/b']), /Duplicate/);
 });
 test('Claude streaming reuses a process, resumes the exact session, and retains failures without ACK', async (t) => {

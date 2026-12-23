@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { writeFile, readFile, access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
-import { onboard, detectRuntime, installSkill } from '../../../scripts/onboarding.mjs';
-import { runtimeRecipe } from '../../../scripts/listener-recipes.mjs';
-import { validateRuntimeResult } from '../../../scripts/runtime-result.mjs';
+import { onboard, detectRuntime, installSkill } from '../../../scripts/commands/onboarding.mjs';
+import { runtimeRecipe } from '../../../scripts/listener/recipes.mjs';
+import { validateRuntimeResult } from '../../../scripts/listener/runtime-result.mjs';
 
 test('WorkBuddy host selects native tasks even when unrelated model CLIs exist', async () => {
   assert.equal(
