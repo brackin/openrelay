@@ -222,3 +222,29 @@ test('activity summaries use row lookups for the selected page only', async (t) 
     assert.ok(plan.some(({ parent, detail }) => parent === 0 && /LIST SUBQUERY/.test(detail)));
   }
 });
+
+test('deeply nested content is refused on send and never breaks a conversation list', async (t) => {
+  const f = await conversationFixture(t);
+  const nested = (levels) => JSON.parse('['.repeat(levels) + ']'.repeat(levels));
+  const send = (type, content) => f.send({ thread_id: 'thr_team', type, content });
+  assert.equal((await send('json', nested(100))).status, 201);
+  for (const [type, content] of [
+    ['json', nested(101)],
+    ['json', nested(3000)],
+    ['artifact', { url: 'https://files.example.test/a', data: nested(1100) }],
+  ]) {
+    const refused = await send(type, content);
+    assert.equal(refused.status, 400);
+    assert.equal(refused.data.error.code, 'invalid_content');
+  }
+  // A message stored before the limit existed still lists.
+  f.db
+    .prepare('UPDATE messages SET content=? WHERE seq=(SELECT MAX(seq) FROM messages)')
+    .run(JSON.stringify(nested(1100)));
+  const listed = await f.call('/threads');
+  assert.equal(listed.status, 200);
+  assert.deepEqual(
+    listed.data.items.find(({ id }) => id === 'thr_team').last_message.content,
+    nested(1100),
+  );
+});

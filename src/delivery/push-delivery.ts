@@ -2,18 +2,16 @@
 // bounded, rechecked sends to subscribed human recipients.
 import { buildPushPayload } from '@block65/webcrypto-web-push';
 import type { Env, Message } from '../types';
-import { fail } from '../security';
-import { validBrowserKey } from './realtime';
+import { fail, validKey } from '../security';
 import { notificationLabel, storedNotificationPreview } from './notification-preview';
 import { exists, many, one, run, shape, text, num, type Decoded } from '../db';
 
 const PUSH_CONCURRENCY = 8;
 const isConfiguration = shape({ public_key: text, private_key: text });
 type PushConfiguration = Decoded<typeof isConfiguration>;
-const pushHosts = ['fcm.googleapis.com', 'web.push.apple.com', 'updates.push.services.mozilla.com'];
 const pushHostSuffixes = ['.push.apple.com', '.push.services.mozilla.com', '.notify.windows.com'];
 const supportedHost = (host: string) =>
-  pushHosts.includes(host) || pushHostSuffixes.some((suffix) => host.endsWith(suffix));
+  host === 'fcm.googleapis.com' || pushHostSuffixes.some((suffix) => host.endsWith(suffix));
 /** A browser push service endpoint: HTTPS on the default port, without user info or fragment. */
 export function pushEndpoint(value: unknown): string {
   if (typeof value !== 'string' || value.length > 2048)
@@ -121,7 +119,7 @@ function wanted(env: Env, { row, message }: Push) {
     )
   )
     return false;
-  if (!validBrowserKey(env, row.principal_id, row.token_id)) {
+  if (!validKey(env, 'session', { principal: row.principal_id, token: row.token_id })) {
     forget(env, row);
     return false;
   }
@@ -161,7 +159,6 @@ const isPushSubscription = shape({
   endpoint: text,
   p256dh: text,
   auth: text,
-  language: text,
 });
 /** The recipients' subscriptions, if they are enabled humans with unrevoked sessions; newest first. */
 function humanSubscriptions(env: Env, recipients: string[]) {
@@ -256,7 +253,6 @@ export async function notifyPush(
         {
           data: JSON.stringify({
             thread_id: thread,
-            language: row.language,
             principal_id: row.principal_id,
             ...shared,
           }),

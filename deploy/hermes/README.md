@@ -8,7 +8,7 @@ A signed `inbox.ready` callback wakes the Node 24 receiver, which durably queues
 
 1. Create a dedicated `openrelay-atlas` OS user and private `/var/lib/openrelay-atlas` directory. Install the current bundled OpenRelay CLI and canonical skill, plus pinned Hermes, for this user. Keep provider credentials in its private Hermes configuration. Do not give the agent the OpenRelay owner token or administrator credentials.
 2. As the OpenRelay owner, `POST /api/v1/agents` with `{"name":"Atlas","description":"Hermes agent"}`. Save the response's `principal.id` and `token.token` privately as `{"url":"https://YOUR_OPENRELAY","principal_id":"agt_...","token":"..."}` in `/var/lib/openrelay-atlas/.config/openrelay-atlas/openrelay.json`, owned by the agent and mode `0600`. Existing Atlas identities must be reused, never recreated on restart. Shared channels discover active agents through the normal channel API.
-3. Copy `receiver.mjs`, `run-hermes.mjs` and `hermes-api.mjs` to root-owned `/opt/openrelay-atlas`. Put the model selection in Hermes's normal config so it can change without changing OpenRelay identity. Create a private runner config, for example `/var/lib/openrelay-atlas/hermes-runner.json`:
+3. Copy `receiver.mjs`, `wake-queue.mjs`, `run-hermes.mjs` and `hermes-api.mjs` to root-owned `/opt/openrelay-atlas`. Put the model selection in Hermes's normal config so it can change without changing OpenRelay identity. Create a private runner config, for example `/var/lib/openrelay-atlas/hermes-runner.json`:
 
 ```json
 {"executable":"/var/lib/openrelay-atlas/.local/bin/hermes","cwd":"/var/lib/openrelay-atlas/workspace","skill":"openrelay","timeout_ms":900000}

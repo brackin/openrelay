@@ -425,6 +425,8 @@ test('additive migration preserves existing identities and message deliveries', 
   after[2] = after[2].map(({ edited_at: _edited, audience: _audience, ...row }) =>
     Object.assign(Object.create(null), row),
   );
+  // Migration 0060 marks deliveries nobody handled; earlier ones are unmarked.
+  for (const delivery of before[3]) delivery.settled = 0;
   assert.deepEqual(after, before);
   await expectStatus(201, create(f));
 });

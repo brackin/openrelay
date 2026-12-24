@@ -81,8 +81,6 @@ async function fixture(t) {
           event_wake: events.get(p.id),
         })),
       });
-    if (/^\/api\/v1\/agents\/(muse|work)\/wake\/config$/.test(pathname))
-      return finish({ supported: false, configured: false, wake_webhook: null });
     const wake = /^\/api\/v1\/agents\/(muse|work)\/(native-wake|event-wake)(\/retry)?$/.exec(
       pathname,
     );
@@ -94,7 +92,7 @@ async function fixture(t) {
       if (method === 'PUT') {
         if (failSave) return finish({ error: { message: 'Fixture connection rejected.' } }, 400);
         assert.equal(kind, 'native-wake');
-        assert.ok(['grokbot', 'claude'].includes(data.provider));
+        assert.ok(['grokbot', 'claude', 'webhook'].includes(data.provider));
         current = {
           ...current,
           provider: data.provider,
@@ -514,5 +512,20 @@ test(
       'claude',
       'a saved Claude routine reopens on its own method',
     );
+    await page.locator('#wake-method').selectOption('webhook');
+    assert.equal(await page.locator('#wake-url-label').innerText(), 'Webhook HTTPS URL');
+    assert.equal(
+      await page.locator('#wake-token-label').innerText(),
+      'Signing secret (16+ characters)',
+    );
+    assert.match(await page.locator('#wake-routine-intro').innerText(), /X-OpenRelay-Signature/);
+    await page.locator('#wake-url').fill('https://bot.example.com/hooks/openrelay');
+    await page.locator('#wake-token').fill('whsec_fixture_signing_secret_1234');
+    await page.locator('#wake-save').click();
+    await page.waitForFunction(() =>
+      document.querySelector('#wake-result').textContent.startsWith('Connection saved'),
+    );
+    assert.equal(f.mutations.at(-1).data.provider, 'webhook');
+    assert.equal(await page.locator('#wake-token').inputValue(), '');
   },
 );

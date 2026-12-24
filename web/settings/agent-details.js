@@ -7,7 +7,7 @@ import { AgentInstructions } from './agent-instructions.js';
 import { AgentTest } from './agent-test.js';
 import { ago } from '../shared/time.js';
 import { $ } from '../shared/dom.js';
-import { state, api, isOwner, dateText, agentStatus } from './settings-session.js';
+import { state, api, isOwner, dateText, agentStatus, setError } from './settings-session.js';
 /** @typedef {import('./settings-session.js').Agent} Agent */
 /** A semantic version as /status reports it. @param {unknown} version @returns {version is string} */
 const isRelease = (version) =>
@@ -60,16 +60,19 @@ export class AgentDetails {
     ))
       control.disabled = value;
   }
-  /** Runs one detail request while the dialog is busy. Closing or reopening the dialog drops its result. @param {(current: () => boolean) => Promise<void>} work */
+  /** Runs one detail request while the dialog is busy. Closing or reopening the dialog drops its result, but the page still reports a failure. @param {(current: () => boolean) => Promise<void>} work */
   async detailTask(work) {
     const epoch = this.detailEpoch,
+      identity = state.epoch,
       current = () => epoch === this.detailEpoch;
     this.detailBusy(true);
     this.detailError();
     try {
       await work(current);
     } catch (error) {
-      if (current() && !unauthorized(error)) this.detailError(error.message);
+      if (unauthorized(error)) return;
+      if (current()) this.detailError(error.message);
+      else if (identity === state.epoch) setError(error.message);
     } finally {
       if (current()) this.detailBusy(false);
     }
@@ -148,6 +151,12 @@ export class AgentDetails {
       $('#test-title').focus();
     }
   }
+  /** Closes the dialog unless the owner keeps unsaved instructions. Returns whether it closed. */
+  close() {
+    if (!this.agentInstructions.mayClose()) return false;
+    $('dialog#agent-dialog').close();
+    return true;
+  }
   reset() {
     this.detailEpoch++;
     this.detailAgent = null;
@@ -217,7 +226,11 @@ export class AgentDetails {
       });
     });
     $('#agent-detail-disable').addEventListener('click', () => this.toggleAccess());
-    $('#agent-detail-close').addEventListener('click', () => $('dialog#agent-dialog').close());
+    $('#agent-detail-close').addEventListener('click', () => this.close());
+    $('#agent-dialog').addEventListener('cancel', (event) => {
+      event.preventDefault();
+      this.close();
+    });
     $('#agent-dialog').addEventListener('close', () => {
       // A newer link may already be in the URL while its hashchange is still queued.
       if ($('dialog#agent-dialog').open) return;
@@ -237,8 +250,7 @@ export class AgentDetails {
   /** @param {'stdio'|'invite'} [mode] */
   reconnect(mode) {
     const agent = this.detailAgent;
-    if (!agent || !isOwner()) return;
-    $('dialog#agent-dialog').close();
+    if (!agent || !isOwner() || !this.close()) return;
     this.actions.connect(agent, mode);
   }
   wireActions() {
@@ -247,22 +259,22 @@ export class AgentDetails {
     $('#agent-detail-invite').addEventListener('click', () => this.reconnect('invite'));
     $('#agent-keys').addEventListener('click', () => {
       const agent = this.detailAgent;
-      if (!agent || !isOwner()) return;
-      $('dialog#agent-dialog').close();
+      if (!agent || !isOwner() || !this.close()) return;
       this.actions.keys(agent);
       location.hash = 'access';
     });
     $('#agent-detail-wake').addEventListener('click', () => {
       if (this.detailAgent) this.actions.notify(this.detailAgent);
     });
-    $('#agent-detail-skill').addEventListener('click', () => $('dialog#agent-dialog').close());
+    $('#agent-detail-skill').addEventListener('click', (event) => {
+      if (!this.close()) event.preventDefault();
+    });
     $('#test-customize').addEventListener('click', () => {
       this.agentTest.close();
       $('details#agent-instructions').open = true;
     });
     $('#test-another').addEventListener('click', () => {
-      $('dialog#agent-dialog').close();
-      this.actions.connect();
+      if (this.close()) this.actions.connect();
     });
   }
   wireUpdate() {

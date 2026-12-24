@@ -7,7 +7,7 @@
 /** @import { Branch, Chat, ChatState, Feed, FeedPosition, PaneName } from './chat-state.js' */
 import { hasTranscriptInteraction } from './chat-motion.js';
 import { messageGrouping, pendingMessage, setArrivalPill } from './chat-feedback.js';
-import { $$, $, el, reconcileChildren } from '../shared/dom.js';
+import { $$, $, el, reconcileChildren, setPageTitle } from '../shared/dom.js';
 import { CHANGE_INTERVAL, PANES, customChannel, sharedChannel, viewingChat } from './chat-state.js';
 import {
   canCompose,
@@ -78,10 +78,7 @@ export function blankHeading() {
   $('#observer-note').hidden = true;
 }
 /** @param {ChatState} state */
-const unknownSelection = (state) =>
-  Boolean(state.selected) &&
-  !state.threads.has(state.selected) &&
-  state.selected !== state.team?.id;
+const unknownSelection = (state) => Boolean(state.selected) && !state.threads.has(state.selected);
 // The open conversation's heading and main composer. While it loads, the composer stays in place
 // and ready, so nothing jumps when its messages arrive; the observer note waits.
 /** @param {Chat} chat */
@@ -117,7 +114,7 @@ export function renderHeading(chat, { loading = false } = {}) {
   $('textarea#main-message').placeholder = channel ? 'Message #' + label : 'Write a message…';
   paintWorkingHeading(chat);
   renderQuestionBanners(chat);
-  if (viewingChat(state)) document.title = label + ' · Relay';
+  if (viewingChat(state)) setPageTitle(label + ' · Relay');
   renderComposer(chat, 'main');
 }
 // The pane's unconfirmed send, as the message it will become: sent by me now, in this
@@ -279,8 +276,7 @@ function settleTranscript(chat, prefix, { list, added, entered, settled }) {
 function renderTranscript(chat, pane, { pin, added = false, position, pendingOnly }) {
   const { prefix, view } = pane,
     list = $(PANES[prefix].list),
-    scroll = $(PANES[prefix].scroll),
-    jump = $(PANES[prefix].jump);
+    scroll = $(PANES[prefix].scroll);
   // Appending a local preview at the end reveals no saved rows. Pinning a reader who
   // scrolled away can bring other messages into view, so keep that metadata refresh.
   const previewAtEnd =
@@ -300,7 +296,7 @@ function renderTranscript(chat, pane, { pin, added = false, position, pendingOnl
   countArrivals(view, { pinned, added, fresh: fresh.length });
   if (added) chat.unread.arrived(fresh);
   chat.unread.rendered();
-  if (!position || scroll.getClientRects().length) finishScroll(scroll, anchor, { pinned, jump });
+  if (!position || scroll.getClientRects().length) finishScroll(scroll, anchor, pinned);
   settleTranscript(chat, prefix, {
     list,
     added,

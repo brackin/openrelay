@@ -50,7 +50,7 @@ const invalidWebhook = {
 const webhook = refuse(
   z
     .object({
-      provider: z.unknown().meta({ enum: ['grokbot', 'claude'] }),
+      provider: z.unknown().meta({ enum: ['grokbot', 'claude', 'webhook'] }),
       url: z
         .unknown()
         .meta({ type: 'string', minLength: 1, maxLength: 2048, format: 'uri', writeOnly: true }),
@@ -100,7 +100,7 @@ const saveConnection = operation({
   read: readWebhook,
   summary: 'Configure or replace a native Routine wake connection',
   description:
-    'Enabled agents only. provider grokbot takes a Grok Bot Routine at canonical HTTPS https://api2.cursor.sh/automations/webhook/<id> and its sender key; provider claude takes a Claude routine API trigger at https://api.anthropic.com/v1/claude_code/routines/trig_<id>/fire and its token. No query, fragment, user info or port. Credentials are private and write-only. A Claude fire starts a new routine session, so Claude wakes wait at least three minutes apart (20 an hour) and carry fixed text, never message content. Saving can queue outstanding attention-requesting deliveries. Software dispatch coalesces requests, applies retry/rate limits and never ACKs mail. Browser writes require same-origin; this API never configures a Muse adapter.',
+    'Enabled agents only. provider grokbot takes a Grok Bot Routine at canonical HTTPS https://api2.cursor.sh/automations/webhook/<id> and its sender key; provider claude takes a Claude routine API trigger at https://api.anthropic.com/v1/claude_code/routines/trig_<id>/fire and its token; provider webhook takes any canonical public HTTPS URL and a 16+ character HMAC-SHA256 signing secret (sent via X-OpenRelay-Timestamp and X-OpenRelay-Signature). No query, fragment, user info or port. Credentials are private and write-only. A Claude fire starts a new routine session, so Claude wakes wait at least three minutes apart (20 an hour) and carry fixed text, never message content. Saving can queue outstanding attention-requesting deliveries. Software dispatch coalesces requests, applies retry/rate limits and never ACKs mail. Browser writes require same-origin; this API never configures a Muse adapter.',
   admit: enabledAgent,
   run: async (_c, { body }, { agent, service }) => reply(await service.configure(agent.id, body)),
 });

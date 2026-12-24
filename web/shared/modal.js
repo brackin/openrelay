@@ -68,6 +68,7 @@ form.addEventListener('submit', async (event) => {
     await action(new FormData(form), current);
   } catch (error) {
     if (current()) $('#modal-error').textContent = error.message;
+    else if (error.status !== 401) toast(error.message);
   } finally {
     if (current()) submit.disabled = false;
   }

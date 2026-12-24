@@ -321,7 +321,8 @@ class Receiver {
         return reply(res, 403);
       this.accept(res, JSON.parse(raw), headers);
     } catch (error) {
-      if (!res.headersSent) res.writeHead(error.code === 'queue_full' ? 503 : 400);
+      // A storage failure must answer 503, so OpenRelay keeps the signal and retries it.
+      if (!res.headersSent) res.writeHead(error instanceof SyntaxError ? 400 : 503);
       res.end();
     }
   }
@@ -356,7 +357,7 @@ class Receiver {
     return this.renewal;
   }
   async renewSubscription() {
-    const { queue, clock } = this;
+    const { clock } = this;
     const { profile, origin } = await readProfile(this.config.openrelay_profile);
     const response = await this.fetchImpl(
       new URL('/mcp', origin),
@@ -364,14 +365,12 @@ class Receiver {
     );
     const subscription = await readSubscription(response, clock);
     if (this.closed) return;
-    const now = clock();
-    queue.subscribed(subscription.id, now + Math.floor((subscription.expires - now) * 0.8));
     this.log('atlas_subscription_ready');
     this.renewalTimer = setTimeout(
       () => {
         void this.subscribe();
       },
-      Math.max(1000, queue.state().refresh_at - clock()),
+      Math.max(1000, Math.floor((subscription.expires - clock()) * 0.8)),
     );
   }
   retrySubscription() {

@@ -69,11 +69,7 @@ body:has(.workspace-loader:not([hidden])) > .topbar {
 .workspace-loader.is-chat .workspace-loader-brand {
   gap: var(--space-2);
   padding: 0 var(--space-4);
-}
-.workspace-loader.is-chat .workspace-loader-brand {
   font-size: var(--text-lg);
-  font-weight: 600;
-  letter-spacing: var(--tracking-title);
 }
 .workspace-loader.is-chat .workspace-loader-mark {
   width: 22px;
@@ -177,8 +173,6 @@ body:has(.workspace-loader:not([hidden])) > .topbar {
   width: min(320px, 46%);
 }
 .skeleton-composer {
-  width: 100%;
-  max-width: var(--chat-column);
   margin: auto auto 0;
   height: 86px;
   border: 1px solid var(--line-hairline);
@@ -231,9 +225,6 @@ body:has(.workspace-loader:not([hidden])) > .topbar {
     min-height: 34px;
     padding: var(--space-1) var(--space-2);
   }
-  .workspace-loader.is-chat .workspace-loader-content {
-    height: 48px;
-  }
   .workspace-loader.is-chat .workspace-loader-brand {
     padding: 0 var(--space-3);
   }
@@ -252,8 +243,7 @@ body:has(.workspace-loader:not([hidden])) > .topbar {
   .new-dm-form select {
     height: var(--touch-target);
   }
-  .topbar nav > a,
-  .topbar .text-button {
+  .topbar nav > a {
     min-height: var(--touch-target);
   }
 }

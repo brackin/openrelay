@@ -2,7 +2,7 @@
 // the topic's closed state and any question waiting on the owner.
 import * as z from 'zod/v4';
 import { principalKind, type Env, type Principal } from '../types';
-import { conversationAccess, memberOf } from './conversation-access';
+import { conversationAccess, readableBy } from './conversation-access';
 import { fail } from '../security';
 import { decodeMessage, isMessageRow, messagePage, messageHistory } from '../store';
 import { peerReads, recordMessageReads } from '../messages/read-receipts';
@@ -39,13 +39,13 @@ function editedAt(row: Parameters<typeof decodeMessage>[0]) {
 }
 /** A top-level message the caller may read; missing, private and reply IDs are all 'Topic not found.' */
 export function rootAccess(env: Env, rootId: string, p: Principal) {
+  const [readable, params] = readableBy('messages.thread_id', p);
   const root = one(
     env.DB,
     isMessageRow,
-    `SELECT * FROM messages WHERE id=? AND topic_root_id IS NULL AND reply_to IS NULL
-    ${p.kind === 'agent' ? `AND ${memberOf('messages.thread_id')}` : ''}`,
+    `SELECT * FROM messages WHERE id=? AND topic_root_id IS NULL AND reply_to IS NULL AND ${readable}`,
     rootId,
-    ...(p.kind === 'agent' ? [p.id] : []),
+    ...params,
   );
   if (!root)
     fail(

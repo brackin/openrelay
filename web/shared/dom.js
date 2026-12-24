@@ -35,6 +35,15 @@ export function el(tag, className = '', text, attributes = {}) {
   return node;
 }
 
+/** Keeps the skip link's hash away from the page's router: it only moves focus. */
+export function wireSkipLink() {
+  const link = $('a.skip-link');
+  link.addEventListener('click', (event) => {
+    event.preventDefault();
+    $(link.hash).focus();
+  });
+}
+
 /** The nine tiles of the app icon, animated only while a surface is busy. */
 export function openrelayMark() {
   const mark = el('span', 'openrelay-logo openrelay-mark', undefined, { 'aria-hidden': 'true' });
@@ -98,4 +107,27 @@ export function reconcileChildren(container, desired) {
     if (child === next) next = next.nextElementSibling;
     else container.insertBefore(child, next);
   }
+}
+
+let basePageTitle = '';
+let unreadTitleCount = 0;
+
+function applyPageTitle() {
+  if (typeof document === 'undefined') return;
+  const title = basePageTitle || document.title.replace(/^\(\d+\+?\)\s+/, '');
+  basePageTitle = title;
+  const badge = unreadTitleCount > 99 ? '99+' : String(unreadTitleCount);
+  document.title = unreadTitleCount > 0 ? `(${badge}) ${title}` : title;
+}
+
+/** Updates the page title while preserving any active unread count badge. @param {string} title */
+export function setPageTitle(title) {
+  basePageTitle = title;
+  applyPageTitle();
+}
+
+/** Updates the unread count prefix shown in the browser tab title. @param {number} count */
+export function setUnreadTitleCount(count) {
+  unreadTitleCount = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+  applyPageTitle();
 }

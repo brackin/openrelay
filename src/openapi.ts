@@ -1,11 +1,10 @@
 // The published OpenAPI document, generated from the operation registry and the response schemas.
 import * as z from 'zod/v4';
+import { record } from './db';
 import type { KeySource, Operation, ResponseMap, Role } from './operations';
 
 type Json = { [key: string]: unknown };
 const MAX = Number.MAX_SAFE_INTEGER;
-const isJson = (value: unknown): value is Json =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** A zod schema and the JSON Schema it converts to, as zod's override hook receives them. */
 type Conversion = { zodSchema: z.core.$ZodTypes; jsonSchema: z.core.JSONSchema.BaseSchema };
@@ -41,8 +40,8 @@ function nullableScalar(result: Json): Json {
   const anyOf: unknown[] = Array.isArray(result.anyOf) ? result.anyOf : [];
   const [inner, nothing, ...rest] = anyOf;
   if (
-    !isJson(inner) ||
-    !isJson(nothing) ||
+    !record(inner) ||
+    !record(nothing) ||
     rest.length > 0 ||
     nothing.type !== 'null' ||
     Object.keys(nothing).length !== 1 ||
@@ -56,7 +55,7 @@ function nullableScalar(result: Json): Json {
 /** Nullable scalars as a type list, and references to the document's components. */
 function tidy(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(tidy);
-  if (!isJson(value)) return value;
+  if (!record(value)) return value;
   const result: Json = {};
   for (const [key, item] of Object.entries(value))
     if (item !== undefined)
@@ -77,7 +76,7 @@ const options = {
 function schema(value: z.ZodType): Json {
   const { $schema: _schema, $defs: _defs, ...rest } = z.toJSONSchema(value, options);
   const result = tidy(rest);
-  return isJson(result) ? result : {};
+  return record(result) ? result : {};
 }
 /** A documented parameter's schema, whether it is required and its description. */
 type Field = { schema: z.ZodType; required?: boolean; description?: string };

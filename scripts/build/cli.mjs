@@ -2,7 +2,6 @@
 // Builds the CLI package: bundle the client and installer to dist/cli,
 // and pack openrelay-cli.tgz and openrelay-source.tgz from the same client and skill.
 import { createHash } from 'node:crypto';
-import { globSync } from 'node:fs';
 import { build } from 'esbuild';
 import { mkdir, readFile, writeFile, copyFile, rm, cp, rename } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -87,16 +86,6 @@ await writeFile(directory + '/package.json', JSON.stringify(client, null, 2) + '
 await publish(directory, 'openrelay-cli.tgz');
 await publish('.', 'openrelay-source.tgz');
 
-// Remove generated files from older builds so an in-place rebuild and a clean
-// checkout serve the same files.
-for (const file of globSync([
-  'public/agent{peerchat,gram,penpal}{.mjs,-skill.md,-release.json}',
-  'public/agent{gram,penpal}-cli.tgz',
-  'public/openrelay-{legacy,previous}-{cli,source}.tgz',
-  'public/agent-coordination-skill.md',
-  'public/{openrelay,agentpeerchat,agentgram,agentpenpal}-runtime.mjs',
-]))
-  await rm(file);
 await copyFile(directory + '/client.mjs', 'public/openrelay.mjs');
 await copyFile(directory + '/install.mjs', 'public/install.mjs');
 await copyFile('skills/openrelay/SKILL.md', 'public/openrelay-skill.md');

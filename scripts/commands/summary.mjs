@@ -31,10 +31,7 @@ async function previousSummary(path) {
     return { previous: cached, reason: undefined };
   } catch (error) {
     // Membership discovery is disposable; cache failures must never hide pending messages.
-    return {
-      previous: empty,
-      reason: error.code === 'ENOENT' ? undefined : error.code || 'INVALID_CACHE',
-    };
+    return { previous: empty, reason: error.code || 'INVALID_CACHE' };
   }
 }
 /**

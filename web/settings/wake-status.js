@@ -61,6 +61,15 @@ export function agentWake(receiving) {
         attention: text === 'Needs attention',
       };
     });
+  if (receiving.event_stream?.connected) {
+    connections.push({
+      label: 'Live stream',
+      text: 'Connected',
+      configured: true,
+      uncertain: false,
+      attention: false,
+    });
+  }
   /** @param {'uncertain' | 'attention' | 'configured'} flag */
   const any = (flag) => connections.some((connection) => connection[flag]);
   /** @type {WakeState} */

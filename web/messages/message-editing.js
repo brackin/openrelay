@@ -14,7 +14,7 @@ import { el, icon } from '../shared/dom.js';
 const PENCIL = 'M4 20h4.5L19 9.5a2.1 2.1 0 0 0-3-3L5.5 17 4 20ZM14.5 8l3 3';
 /** The send limit, which an edit keeps. */
 const MAX_BYTES = 16384;
-/** The open editor's row, at most one per page. @type {HTMLElement | null} */
+/** The open editor, at most one per page. @type {Editor | null} */
 let editing = null;
 
 /** Whether the viewer may edit the message: an ordinary text message they sent. @param {Chat} chat @param {Message} message */
@@ -75,13 +75,13 @@ function openEditor(chat, message, opener) {
     row?.querySelector('textarea')?.focus();
     return;
   }
-  if (editing?.isConnected) {
-    const other = /** @type {HTMLTextAreaElement | null} */ (editing.querySelector('textarea'));
-    if (other && other.value !== other.defaultValue) {
+  if (editing?.row.isConnected) {
+    const other = editing.field;
+    if (other.value !== other.defaultValue) {
       other.focus();
       return;
     }
-    editing.dispatchEvent(new Event('edit-cancel'));
+    cancelEditor(editing);
   }
   const body = /** @type {HTMLElement} Every row has a body. */ (
     row.querySelector('.message-body')
@@ -106,10 +106,7 @@ function openEditor(chat, message, opener) {
   for (const node of content) node.hidden = true;
   body.insertBefore(editor.form, body.querySelector(':scope > .message-reactions'));
   row.classList.add('is-editing');
-  row.addEventListener('edit-cancel', () => {
-    if (!editor.busy) closeEditor(editor, null);
-  });
-  editing = row;
+  editing = editor;
   wireEditor(editor);
   const { field } = editor;
   field.focus({ preventScroll: true });
@@ -122,7 +119,7 @@ function syncSave({ save, field, busy }) {
 }
 /** Enter saves and Shift+Enter adds a line; Escape and Cancel cancel. @param {Editor} editor */
 function wireEditor(editor) {
-  const { form, field, error, row } = editor;
+  const { form, field, error } = editor;
   field.addEventListener('input', () => {
     error.hidden = true;
     syncSave(editor);
@@ -132,35 +129,42 @@ function wireEditor(editor) {
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      row.dispatchEvent(new Event('edit-cancel'));
+      cancelEditor(editor);
     } else if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       if (!event.repeat) form.requestSubmit();
     }
   });
-  editor.cancel.addEventListener('click', () => row.dispatchEvent(new Event('edit-cancel')));
+  editor.cancel.addEventListener('click', () => cancelEditor(editor));
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     void saveEdit(editor);
   });
   syncSave(editor);
 }
+/** Escape and Cancel wait while a save is running. @param {Editor} editor */
+function cancelEditor(editor) {
+  if (!editor.busy) closeEditor(editor, null);
+}
 /**
  * Closes the editor, shows the text again with any saved change (and whatever else changed
- * while it was open), and returns focus to the Edit action that opened it.
+ * while it was open), and returns focus to the Edit action that opened it
+ * if the message is still on the page.
  * @param {Editor} editor @param {{ content: unknown, edited_at: string } | null} saved
  */
-function closeEditor({ chat, message, row, content, form, action }, saved) {
+function closeEditor(editor, saved) {
+  const { chat, message, row, content, form, action } = editor,
+    shown = form.isConnected;
   form.remove();
   for (const node of content) node.hidden = false;
   row.classList.remove('is-editing');
-  if (editing === row) editing = null;
+  if (editing === editor) editing = null;
   chat.actions.applyEdits(saved ? [{ id: message.id, ...saved }] : []);
-  editAction(action, message.id)?.focus({ preventScroll: true });
+  if (shown) editAction(action, message.id)?.focus({ preventScroll: true });
 }
 /** Saves a changed text; unchanged text just closes. A refusal stays in the editor. @param {Editor} editor */
 async function saveEdit(editor) {
-  const { chat, message, field, save, error, form } = editor;
+  const { chat, message, field, save, error } = editor;
   const text = field.value;
   if (editor.busy || !hasVisibleText(text)) return;
   if (text === field.defaultValue) return closeEditor(editor, null);
@@ -179,8 +183,8 @@ async function saveEdit(editor) {
       data: { content: text },
     });
     editor.busy = false;
-    if (form.isConnected)
-      closeEditor(editor, { content: result.message.content, edited_at: result.message.edited_at });
+    // Even when its conversation was left, whose rows are kept for coming back.
+    closeEditor(editor, { content: result.message.content, edited_at: result.message.edited_at });
   } catch (failure) {
     editor.busy = field.readOnly = false;
     if (unauthorized(failure)) return;

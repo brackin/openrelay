@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { migrate, openDatabase, tx } from '../../../server/sqlite.mjs';
 import { McpEventsService, McpEventError } from '../../../server/mcp-events.mjs';
+import { createWebhookFetcher } from '../../../server/webhook-fetch.mjs';
 
 const secret = 'whsec_' + Buffer.alloc(32, 4).toString('base64');
 const replacement = 'whsec_' + Buffer.alloc(32, 7).toString('base64');
@@ -175,6 +176,19 @@ test('callback challenges fail closed and verification attempts are bounded', as
   await assert.rejects(f.events.subscribe(f.context(), input()), error(-32015, 'rate_limited'));
   assert.equal((await f.events.status('a')).configured, false);
   assert.equal(f.db.prepare('SELECT COUNT(*) n FROM mcp_event_queue').get().n, 0);
+});
+
+test('a callback that never answers verification reports a timeout', async (t) => {
+  const silent = createWebhookFetcher({ lookup: () => new Promise(() => {}) });
+  const f = await fixture(t, { fetcher: (url, options) => silent(url, options) });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const refused = assert.rejects(
+    f.events.subscribe(f.context(), input()),
+    error(-32015, 'timeout'),
+  );
+  await new Promise(setImmediate);
+  t.mock.timers.tick(10000);
+  await refused;
 });
 
 test('delivery intent is atomic, recipient-scoped and coalesced without leaking message content or acknowledging mail', async (t) => {
@@ -448,6 +462,27 @@ test('signing-key rotation verifies the replacement and signs pending events wit
       .previous_secret,
     null,
   );
+});
+
+test('a replacement signing key restarts deliveries that failed with the old one', async (t) => {
+  let status = 401;
+  const f = await fixture(t, {
+    fetcher: (url, options, standard) =>
+      JSON.parse(options.body).type === 'verification'
+        ? standard(url, options)
+        : new Response(null, { status }),
+  });
+  const sub = await f.events.subscribe(f.context(), input());
+  await f.send();
+  await f.due(sub.id);
+  await f.events.runOnce();
+  assert.equal(f.row(sub.id).state, 'failed');
+  status = 202;
+  f.advance(5000);
+  await f.events.subscribe(f.context(), input(callback, replacement));
+  await f.due(sub.id);
+  await f.events.runOnce();
+  assert.equal(f.row(sub.id).state, 'accepted');
 });
 
 test('OAuth subscriptions survive rotating access tokens and stop on grant or parent-key revocation', async (t) => {

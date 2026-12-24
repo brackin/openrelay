@@ -13,8 +13,9 @@ export class NativePeer {
     this.waiters = new Map();
     this.listeners = new Set();
     this.seq = 0;
-    this.closed = false;
     this.child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    // A missing executable has no process, before its error event arrives.
+    this.closed = this.child.pid === undefined;
     this.child.stderr.resume();
     this.child.stdin.on('error', () => {});
     this.lines = createInterface({ input: this.child.stdout });

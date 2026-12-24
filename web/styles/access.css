@@ -210,8 +210,7 @@
   line-height: var(--leading-normal);
   overflow-wrap: anywhere;
 }
-.principal-card > p:empty,
-.principal-card > .principal-kind {
+.principal-card > p:empty {
   display: none;
 }
 .principal-card > p:not(:empty) {
@@ -296,12 +295,8 @@
   margin-top: var(--space-3-5);
   margin-left: calc(18px + var(--space-2-5));
 }
-.account-actions #install-app {
-  display: none;
-}
 @media (max-width: 720px), (pointer: coarse) {
   .table-card > summary,
-  .account-actions .text-button,
   #key-filter .text-button,
   .show-disabled {
     min-height: var(--touch-target);

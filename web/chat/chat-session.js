@@ -6,7 +6,7 @@
 /** @import { Chat } from './chat-state.js' */
 import { forgetIdentityDrafts } from './draft-store.js';
 import { unauthorized } from '../shared/api-client.js';
-import { $ } from '../shared/dom.js';
+import { $, setPageTitle } from '../shared/dom.js';
 import { PANE_NAMES, identityState, paused } from './chat-state.js';
 import { absorbPeople, avatar } from './chat-people.js';
 import { resetPresence } from './chat-presence.js';
@@ -21,7 +21,8 @@ import { renderQuestions } from '../inbox/owner-questions.js';
 
 /** @param {Chat} chat @param {any} error */
 export function handleError(chat, error) {
-  if (error.status === 401) showSignIn(chat);
+  // While signing out, any request may find the session ended first; the drafts go either way.
+  if (error.status === 401) showSignIn(chat, { discardDrafts: $('button#logout').disabled });
   else setError(error.message);
 }
 // Switches the page to an identity, or to none. The new epochs fence every request still
@@ -50,6 +51,8 @@ function leave(chat, { discardDrafts = false } = {}) {
   const { state } = chat;
   for (const composer of chat.mentionComposers.values()) composer.close();
   $('dialog#channel-dialog').close();
+  $('dialog#search-dialog').close();
+  $('input#search-input').value = '';
   chat.motion.reset();
   chat.liveUpdates.stop();
   chat.inbox.setVisible(false);
@@ -60,6 +63,7 @@ function leave(chat, { discardDrafts = false } = {}) {
     '#messages',
     '#topic-root',
     '#topic-messages',
+    '#search-results',
     '#dm-list',
     '#custom-channels',
     '#group-list',
@@ -77,10 +81,10 @@ function leave(chat, { discardDrafts = false } = {}) {
   $('#boot-error').hidden = true;
   $('#boot').hidden = false;
   $('#logout').hidden = true;
-  document.title = 'Chat · Relay';
+  setPageTitle('Chat · Relay');
 }
 // The one sign-in page returns here afterwards.
-/** @param {Chat} chat @param {{ discardDrafts?: boolean }} [options] */
+/** @param {Chat} chat @param {{ discardDrafts: boolean }} options */
 function showSignIn(chat, options) {
   leave(chat, options);
   location.replace(
@@ -202,9 +206,6 @@ export function wireLogout(chat) {
     $('button#logout').disabled = true;
     const epoch = state.epoch,
       signingOut = state.me?.id;
-    // Stop live timers and SSE before revoking the session so a concurrent 401 cannot save drafts.
-    stopLive(state);
-    chat.liveUpdates.stop();
     try {
       await api('/session', { method: 'DELETE' });
       if (signingOut) forgetIdentityDrafts(signingOut);
@@ -213,10 +214,7 @@ export function wireLogout(chat) {
       history.replaceState(null, '', location.pathname + location.search);
       showSignIn(chat, { discardDrafts: true });
     } catch (error) {
-      if (epoch === state.epoch) {
-        if (state.me) chat.liveUpdates.start(state.me.id);
-        handleError(chat, error);
-      }
+      if (epoch === state.epoch) handleError(chat, error);
     } finally {
       $('button#logout').disabled = false;
     }

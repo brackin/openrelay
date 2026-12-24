@@ -42,7 +42,7 @@ browserTest(
     await request.requested;
     try {
       assert.equal(await page.locator('#thread-title').innerText(), 'Muse');
-      assert.equal(await page.title(), 'Muse · Relay');
+      assert.equal(await page.title(), '(1) Muse · Relay');
       assert.equal(
         await page.locator('#main-composer').isVisible(),
         true,
@@ -53,6 +53,7 @@ browserTest(
       request.release();
     }
     await page.locator(`#messages .message[data-message="${direct.id}"]`).waitFor();
+    await page.waitForFunction(() => document.title === 'Muse · Relay');
     assert.deepEqual(metadataReads, []);
   },
 );

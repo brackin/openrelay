@@ -1,7 +1,6 @@
 // @ts-check
 // Persist only drafts and exact uncertain writes. Server task records remain
 // authoritative, and a retry keeps its original revision and idempotency key.
-import { readDraft } from '../chat/draft-store.js';
 import { rejected } from '../shared/api-client.js';
 /** A write that may have reached the server: retrying sends it again unchanged. @typedef {{ path: string, method: string, data: Record<string, any>, draft_scope: string }} Attempt */
 /** @typedef {{ drafts: Record<string, any>, pending: Attempt | null }} State */
@@ -28,7 +27,7 @@ function savedDrafts(saved) {
  * @param {Pick<Storage, 'getItem'|'setItem'>} storage @param {string} key @returns {State | null}
  */
 function readSaved(storage, key) {
-  const saved = JSON.parse(readDraft(storage, key) || 'null');
+  const saved = JSON.parse(storage.getItem(key) || 'null');
   if (
     !saved ||
     typeof saved !== 'object' ||
@@ -121,8 +120,6 @@ export function createTasksStore({ api, identity, storage }) {
   }
   return {
     identity,
-    draft: (/** @type {string | null} */ scope = null) =>
-      scope ? state.drafts[scope] || null : Object.values(state.drafts)[0] || null,
     /** @param {{id:string} | null} task @param {Record<string, any>} [context] */
     editorDraft: (task, context) => editorDraft(state.drafts, task, context),
     pending: () => state.pending,

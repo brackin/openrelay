@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { nativeServer } from '../../helpers/native-server.mjs';
 import { initializeOwner } from '../../../scripts/owner-init.mjs';
@@ -16,6 +16,12 @@ test('agent-assisted deployment creates owner once and saves a private sign-in l
     }),
     /403/,
   );
+  // The key is returned once, so an unusable directory must fail before the owner exists.
+  await writeFile(join(root, 'file'), '');
+  const unusable = join(root, 'file', 'access');
+  await assert.rejects(initializeOwner({ url, setupSecret: secret, directory: unusable }), {
+    code: 'ENOTDIR',
+  });
   const result = await initializeOwner({
     url,
     name: 'Owner',

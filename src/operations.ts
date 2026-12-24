@@ -1,7 +1,6 @@
 // Operation registry: each API operation is defined once. Its zod schemas parse the HTTP path, query
 // and body and drive the MCP tools, OpenAPI and the CLI's request shapes; run() does the work.
 import * as z from 'zod/v4';
-import type { McpServer } from '@modelcontextprotocol/server';
 import type { Env, Principal, RequestContext } from './types';
 import { body as jsonBody, checkOrigin, fail, type Identity } from './security';
 import { ensureSharedChannels } from './conversations/channels';
@@ -10,13 +9,14 @@ import { exists, record } from './db';
 import { ROUTES, type RouteName } from '../scripts/shared/routes.mjs';
 import { parse, queryReader } from './validation';
 import { text } from './operation-fields';
+import { mcpTool, selfRequest, type RegisteredTool, type ToolSpec } from './operation-mcp';
 export * from './operation-fields';
+export { mcpTool, toolInput, type ToolCall } from './operation-mcp';
 export { issue, parse, refuse, strict, type Refusal } from './validation';
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-/** public: no identity. signed-in: any identity. browser: a signed-in browser session.
- * browser-stream: the same session for EventSource, without the origin check. owner, human: that principal kind. */
-export type Auth = 'public' | 'signed-in' | 'browser' | 'browser-stream' | 'owner' | 'human';
+/** public: no identity. signed-in: any identity. browser: a signed-in browser session. owner, human: that principal kind. */
+export type Auth = 'public' | 'signed-in' | 'browser' | 'owner' | 'human';
 export type Role = 'public' | 'owner' | 'human' | 'agent';
 export type Context = {
   request: Request;
@@ -106,20 +106,6 @@ export type Raw = {
   body?: unknown;
   key?: string;
 };
-/** An MCP tool for an operation: its arguments, the request they make and how its result is shown. The operation validates the request as it does over HTTP. */
-type ToolSpec<T, A extends z.ZodRawShape> = {
-  /** Defaults to the registered client route name. */
-  name?: string;
-  description: string;
-  readOnly: boolean;
-  /** Reads are idempotent. Writes must opt in. */
-  idempotent?: boolean;
-  /** Removes something rather than only adding to it. */
-  destructive?: boolean;
-  args: A;
-  request(args: z.output<z.ZodObject<A>>): Raw;
-  present?(result: T, args: z.output<z.ZodObject<A>>): unknown;
-};
 type Spec<
   C,
   P extends z.ZodObject,
@@ -149,13 +135,6 @@ type Spec<
     admit?: (c: C, params: z.output<P>) => V;
     run: (c: C, input: Input<P, Q, B, K>, admitted: Awaited<V>) => Reply<T> | Promise<Reply<T>>;
   };
-type ToolResult = {
-  content: { type: 'text'; text: string }[];
-  structuredContent: Record<string, unknown>;
-  isError?: true;
-};
-/** How the MCP server reports a tool call's result or refusal. */
-export type ToolCall = (run: () => Promise<unknown>) => Promise<ToolResult>;
 /** A registry entry with its types closed over. */
 export type Operation = Docs & {
   method: Method;
@@ -168,9 +147,7 @@ export type Operation = Docs & {
   key: KeySource | undefined;
   fence: boolean;
   origin: boolean;
-  tool:
-    | { name: string; register(server: McpServer, caller: SignedIn, call: ToolCall): void }
-    | undefined;
+  tool: RegisteredTool | undefined;
   /** The path params when `path` is this operation's, else null. */
   match(path: string): Record<string, string> | null;
 } & (
@@ -203,13 +180,15 @@ function keyReader({ max, field }: KeySource) {
     return parse(schema, header || value);
   };
 }
-/** The optional X-OpenRelay-Receiver header must name this identity's unexpired receiver lease. */
+/**
+ * The optional X-OpenRelay-Receiver header must name this identity's unexpired receiver lease.
+ * Installed 0.1.29 receivers send the same lease under the earlier header name.
+ */
 function checkReceiverFence(request: Request, env: Env, p: Principal) {
-  const current = request.headers.get('X-OpenRelay-Receiver');
-  const previous = request.headers.get('X-AgentPeerChat-Receiver');
-  if (current !== null && previous !== null && current !== previous)
-    fail(409, 'receiver_lease_lost', 'Conflicting receiver leases.');
-  const fence = current ?? previous ?? '';
+  const fence =
+    request.headers.get('X-OpenRelay-Receiver') ??
+    request.headers.get('X-AgentPeerChat-Receiver') ??
+    '';
   if (
     fence !== '' &&
     !exists(
@@ -303,88 +282,6 @@ function definition<
     },
     operationId: `${method.toLowerCase()}_${path.replace(/[^a-zA-Z0-9]/g, '_')}`,
     match: matcher(path, params),
-  };
-}
-/** The request a signed-in caller would send to run an operation with `raw` input, and its URL. */
-function selfRequest(op: { method: Method; path: string }, caller: SignedIn, raw: Raw) {
-  const params = raw.params ?? {};
-  const url = new URL(
-    '/api/v1' +
-      op.path.replace(/\{([^}]+)\}/g, (_, name: string) => encodeURIComponent(params[name] ?? '')),
-    caller.url,
-  );
-  for (const [name, value] of Object.entries(raw.query ?? {}))
-    if (value !== undefined) url.searchParams.set(name, value);
-  const headers = new Headers({
-    Authorization: caller.request.headers.get('Authorization') ?? '',
-  });
-  if (raw.key !== undefined) headers.set('Idempotency-Key', raw.key);
-  if (raw.body !== undefined) headers.set('Content-Type', 'application/json');
-  const request = new Request(url, {
-    method: op.method,
-    headers,
-    ...(raw.body === undefined ? {} : { body: JSON.stringify(raw.body) }),
-  });
-  return { url, request };
-}
-/** A tool's strict input schema, built once per process. MCP builds a server for every request, and
- * tools/list converts each input schema to JSON Schema; that conversion depends only on the schema and
- * the target, so it runs once per target and each call returns a fresh copy. Library options (which may
- * hold callbacks) skip the cache. Validation is the strict object's own. The converted schema leaves out
- * its $schema URL: the SDK asks for draft 2020-12, which MCP assumes for a schema that names none, and
- * repeating the URL in every tool only lengthens tools/list. */
-export function toolInput<A extends z.ZodRawShape>(args: A) {
-  const standard = z.strictObject(args)['~standard'];
-  type Options = Parameters<typeof standard.jsonSchema.input>[0];
-  const converted = new Map<string, string>();
-  const convert = (io: 'input' | 'output') => (options: Options) => {
-    if (options.libraryOptions !== undefined) return standard.jsonSchema[io](options);
-    const key = io + ' ' + options.target;
-    let json = converted.get(key);
-    if (json === undefined) {
-      const { $schema: _dialect, ...schema } = standard.jsonSchema[io](options);
-      json = JSON.stringify(schema);
-      converted.set(key, json);
-    }
-    // The conversion is always a JSON object, so its copy is one too.
-    const copy: unknown = JSON.parse(json);
-    return record(copy) ? copy : {};
-  };
-  return {
-    '~standard': {
-      ...standard,
-      jsonSchema: { input: convert('input'), output: convert('output') },
-    },
-  };
-}
-/** An MCP tool: its arguments, annotations, and what a call runs for the session's caller. */
-type ToolDefinition<A extends z.ZodRawShape> = Omit<ToolSpec<unknown, A>, 'request' | 'present'> & {
-  name: string;
-  run(caller: SignedIn, args: z.output<z.ZodObject<A>>): Promise<unknown>;
-};
-/** An MCP tool for one or more operations: each call runs the definition for the session's caller. */
-export function mcpTool<A extends z.ZodRawShape>(
-  tool: ToolDefinition<A>,
-): NonNullable<Operation['tool']> {
-  const inputSchema = toolInput(tool.args);
-  return {
-    name: tool.name,
-    register(server, caller, call) {
-      server.registerTool(
-        tool.name,
-        {
-          description: tool.description,
-          inputSchema,
-          annotations: {
-            readOnlyHint: tool.readOnly,
-            destructiveHint: tool.destructive === true,
-            idempotentHint: tool.idempotent ?? tool.readOnly,
-            openWorldHint: false,
-          },
-        },
-        async (args) => call(() => tool.run(caller, args)),
-      );
-    },
   };
 }
 /** A signed-in operation. HTTP enrollment is handled by the route table. */

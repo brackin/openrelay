@@ -19,7 +19,7 @@ import { Tasks } from './tasks/tasks.js';
 import { wireSubmitShortcut } from './shared/submit-shortcut.js';
 import { createTaskCards } from './tasks/task-cards.js';
 import { LiveUpdates } from './chat/live-updates.js';
-import { $ } from './shared/dom.js';
+import { $, wireSkipLink } from './shared/dom.js';
 import { wireAppViewport } from './shared/pwa.js';
 import { createChatState, stillOpen } from './chat/chat-state.js';
 import { avatar, personName } from './chat/chat-people.js';
@@ -31,6 +31,7 @@ import { renderBranch } from './chat/chat-transcript.js';
 import { applyEdits } from './chat/chat-edits.js';
 import { updateTopicActions, wireMessageReveal } from './chat/chat-messages.js';
 import { wireChannels } from './chat/chat-channels.js';
+import { wireSearch } from './chat/chat-search.js';
 import { wireThreadClosing } from './chat/thread-closing.js';
 import { wireOwnerQuestions } from './inbox/owner-questions.js';
 import { renderSidebar, wireMoreThreads, wireNewDirect } from './chat/chat-sidebar.js';
@@ -61,7 +62,7 @@ import { boot, handleError, wireLogout, wireRetryBoot } from './chat/chat-sessio
 
 // The components' callbacks run only after boot, by which time chat below exists.
 const state = createChatState();
-const api = createApiClient({ includeErrorCode: true });
+const api = createApiClient();
 onSignedOut((error) => handleError(chat, error));
 const receipts = createReadReceipts({ api, popover: $('#read-receipts-popover') });
 const unread = new HumanUnread({
@@ -93,7 +94,8 @@ const inbox = new Inbox({
   onCount: (count) => badge.show(count),
   onOpen: (item) =>
     openMessageTarget(chat, item)
-      .then(() => {
+      .then((shown) => {
+        if (!shown) return;
         const target = state.branch?.items.get(item.id);
         const editor = draft(state, 'topic');
         if (
@@ -186,6 +188,7 @@ const chat = {
 // composer before its own keys, so Enter and Tab choose a suggestion before Enter sends, and the
 // components above registered their document and window listeners before the ones here.
 wireAppViewport();
+wireSkipLink();
 wireComposerInputs(chat);
 wireLogout(chat);
 wireMissedMessages(chat);
@@ -196,6 +199,7 @@ wireMoreThreads(chat);
 wireOlderHistory(chat);
 wireNewDirect(chat);
 wireChannels(chat);
+wireSearch(chat);
 $('#retry-refresh').addEventListener('click', () => {
   void refresh(chat, true);
 });

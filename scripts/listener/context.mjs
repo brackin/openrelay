@@ -5,14 +5,14 @@
 // and its identity, the private state directory (<profile>.automation), the installed settings
 // (read once, at the start of the command), the systemd unit names and the environments the
 // listener's subprocesses run with. See scripts/README.md for the module map.
-import { mkdir, open, rm } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { dirname, join, resolve, delimiter } from 'node:path';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { instanceApi } from '../shared/transport.mjs';
 import { readProfile } from '../shared/private-profile.mjs';
-import { readState, writeState as privateWrite } from '../shared/private-state.mjs';
+import { readState, takeLock, writeState as privateWrite } from '../shared/private-state.mjs';
 import { route } from '../shared/routes.mjs';
 
 /**
@@ -81,31 +81,12 @@ export const readJSON = (path, fallback) =>
  * @returns {Promise<T | SkippedCheck>}
  */
 export async function locked(path, work) {
-  let file;
+  const release = await takeLock(path);
+  if (!release) return { skipped: true, reason: 'already_running' };
   try {
-    file = await open(path, 'wx', 0o600);
-  } catch (e) {
-    if (e.code !== 'EEXIST') throw e;
-    const old = await readJSON(path, null);
-    if (!Number.isInteger(old?.pid))
-      throw new Error('Invalid automation lock. Inspect it before removing it.');
-    let alive = true;
-    try {
-      process.kill(old.pid, 0);
-    } catch (e) {
-      if (e.code === 'ESRCH') alive = false;
-      else if (e.code !== 'EPERM') throw e;
-    }
-    if (alive) return { skipped: true, reason: 'already_running' };
-    await rm(path);
-    return locked(path, work);
-  }
-  try {
-    await file.writeFile(JSON.stringify({ pid: process.pid }));
     return await work();
   } finally {
-    await file.close();
-    await rm(path, { force: true });
+    await release();
   }
 }
 /**
@@ -247,7 +228,7 @@ function checkOverrides({ env, identity }) {
     );
 }
 /**
- * The environment for a CLI subprocess, pinned to the profile this command loaded even if the
+ * The environment for a model turn or CLI subprocess, pinned to the profile this command loaded even if the
  * file changes during a flush.
  * @param {ListenerContext} ctx
  */
@@ -259,8 +240,11 @@ export function connectionEnv(ctx) {
     OPENRELAY_CONFIG: profile,
     OPENRELAY_URL: identity.url,
     OPENRELAY_TOKEN: identity.token,
+    OPENRELAY_LISTENER_TURN: profile,
   };
 }
+/** Whether this command runs inside a turn of the listener it names. @param {ListenerContext} ctx */
+export const insideOwnTurn = ({ env, profile }) => env.OPENRELAY_LISTENER_TURN === profile;
 /**
  * Runs one CLI command as the profile and parses its JSON output. Each CLI request has its own
  * 30-second deadline; this outer bound only catches a hung subprocess, so a slow start on a

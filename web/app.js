@@ -4,26 +4,18 @@
 import { createApiClient } from './shared/api-client.js';
 import { inviteCommand } from './settings/agent-handoff.js';
 import { closeModal, showSecret } from './shared/modal.js';
-import { $, el } from './shared/dom.js';
+import { $, el, wireSkipLink } from './shared/dom.js';
 import { wireSubmitShortcut } from './shared/submit-shortcut.js';
-/**
- * @type {{ authMode: keyof typeof AUTH_MODES, inviteCode: string | null, inviteGeneration: number, destination: string | null,
- *   epoch: number, navigation: number }}
- */
+/** @type {{ authMode: keyof typeof AUTH_MODES, destination: string | null, epoch: number, navigation: number }} */
 const state = {
   authMode: 'login',
-  inviteCode: null,
-  inviteGeneration: 0,
   destination: null,
   epoch: 0,
   navigation: 0,
 };
-const api = createApiClient({ includeErrorCode: true });
+const api = createApiClient();
 wireSubmitShortcut();
-function invalidateInvitation() {
-  state.inviteGeneration++;
-  state.inviteCode = null;
-}
+wireSkipLink();
 // Each sign-in form mode: the key field's placeholder and the text of each element, by ID.
 // Setup and invitations also ask for a name.
 const AUTH_MODES = {
@@ -54,7 +46,6 @@ const AUTH_MODES = {
 };
 /** @param {keyof typeof AUTH_MODES} mode */
 function authMode(mode) {
-  invalidateInvitation();
   state.epoch++;
   closeModal();
   state.authMode = mode;
@@ -148,7 +139,6 @@ function bounced(target) {
   }
 }
 async function enter() {
-  invalidateInvitation();
   const epoch = state.epoch,
     navigation = state.navigation;
   await api('/me');
@@ -231,7 +221,6 @@ async function boot() {
   const navigation = ++state.navigation,
     epoch = state.epoch;
   const current = () => navigation === state.navigation && epoch === state.epoch;
-  invalidateInvitation();
   try {
     const params = new URLSearchParams(location.hash.slice(1));
     const { key, agentInvite, invite, credential } = linkCredentials(params);
@@ -243,7 +232,7 @@ async function boot() {
       return;
     }
     if (agentInvite) {
-      await showAgentInvitation(agentInvite, params.get('skill-host'));
+      await showAgentInvitation(agentInvite, params.get('skill-host'), current);
       return;
     }
     if (invite) {
@@ -286,12 +275,8 @@ function renderInviteStatic(code, host) {
   );
   $('#invite-docs-links').replaceChildren(docs);
 }
-async function showAgentInvitation(code, host) {
-  const generation = ++state.inviteGeneration,
-    epoch = state.epoch;
-  const current = () =>
-    generation === state.inviteGeneration && epoch === state.epoch && state.inviteCode === code;
-  state.inviteCode = code;
+/** @param {string} code @param {string | null} host @param {() => boolean} current */
+async function showAgentInvitation(code, host, current) {
   $('form#auth-form').reset();
   $('.skip-link').textContent = 'Skip to invitation';
   $('#onboarding').dataset.mode = 'agent-invite';
@@ -324,12 +309,7 @@ async function showAgentInvitation(code, host) {
         : error.message;
   }
 }
-$('#invite-back').addEventListener('click', () => {
-  $('#agent-invite').hidden = true;
-  $('#auth-form').hidden = false;
-  state.inviteCode = null;
-  authMode('login');
-});
+$('#invite-back').addEventListener('click', () => authMode('login'));
 $('#copy-invite-command').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText($('#invite-command').textContent);

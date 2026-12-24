@@ -96,7 +96,7 @@ const commands = new Map(
         throw new Error('Use summary --once [--attention-only].');
       return summary(session, query);
     },
-    listen: () => automation('listen', args, { cli: process.argv[1] }),
+    listen: () => automation(args, { cli: process.argv[1] }),
     async probe() {
       const { flags, query } = mailboxOptions(args);
       if (flags.length) throw new Error('Use probe [--attention-only].');
@@ -117,7 +117,7 @@ const commands = new Map(
         client,
         listenerStatus: () =>
           process.env.OPENRELAY_CONFIG
-            ? automation('listen', ['status'], {
+            ? automation(['status'], {
                 cli: process.env.OPENRELAY_EXECUTABLE ?? process.argv[1],
                 env: process.env,
               })

@@ -66,3 +66,32 @@ test('a Claude routine target is only its exact Fire URL with a Claude token', (
     assert.throws(() => validateNativeWakeTarget({ ...claude, token }));
   assert.throws(() => validateNativeWakeTarget({ ...privateTarget, provider: 'claude' }));
 });
+
+test('a generic webhook target accepts canonical public HTTPS URLs with a 16+ char secret', () => {
+  const generic = {
+    provider: 'webhook',
+    url: 'https://bot.example.com/openrelay/wake',
+    token: 'whsec_1234567890abcdef',
+  };
+  assert.deepEqual(validateNativeWakeTarget(generic), generic);
+  for (const url of [
+    'http://bot.example.com/openrelay/wake',
+    'https://localhost/openrelay/wake',
+    'https://127.0.0.1/openrelay/wake',
+    'https://10.0.0.1/openrelay/wake',
+    'https://169.254.169.254/latest/meta-data',
+    'https://bot.internal/wake',
+    'https://bot.example.com:8443/wake',
+    'https://user:pass@bot.example.com/wake',
+    'https://bot.example.com/wake?key=1',
+    'https://bot.example.com/wake#frag',
+    'https://bot.example.com/a/../b',
+  ]) {
+    assert.throws(
+      () => validateNativeWakeTarget({ ...generic, url }),
+      (error) => !error.message.includes(url) && !error.message.includes(generic.token),
+    );
+  }
+  for (const token of ['', 'too-short-15chr', 'has space 123456789', 'bad\r\nsecret123456'])
+    assert.throws(() => validateNativeWakeTarget({ ...generic, token }));
+});

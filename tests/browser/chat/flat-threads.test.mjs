@@ -92,10 +92,9 @@ browserTest(
       await page.locator('#topic-message').inputValue(),
       'Keep this draft and its recipients',
     );
-    const migrated = await savedDraft(page, owner.principal.id, draftKey);
-    assert.deepEqual(migrated.targets, targets);
-    for (const field of ['replyTo', 'replyName', 'replySenderId'])
-      assert.equal(field in migrated, false);
+    const restored = await savedDraft(page, owner.principal.id, draftKey);
+    assert.deepEqual(restored.targets, targets);
+    // The retired reply fields in this saved draft must not affect where it is sent.
     assert.equal(await page.locator('#topic-attention-label').innerText(), 'Notify: Grok Bot');
     const sent = (await sendEnter(page)).message;
     assert.equal(sent.reply_to, root.id);

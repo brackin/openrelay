@@ -330,8 +330,10 @@ function listAt(lines, start, first) {
   }
   return { node: list, end: index };
 }
-/** @param {string[]} lines @param {number} index */
-function blockAt(lines, index) {
+// Quotes nested deeper than this keep their > marks as text.
+const MAX_QUOTE_DEPTH = 8;
+/** @param {string[]} lines @param {number} index @param {number} depth */
+function blockAt(lines, index, depth) {
   const line = lines[index];
   const heading = HEADING.exec(line);
   if (heading) {
@@ -340,13 +342,13 @@ function blockAt(lines, index) {
     return { node, end: index + 1 };
   }
   if (RULE.test(line)) return { node: el('hr', 'message-rule'), end: index + 1 };
-  if (QUOTE.test(line)) {
+  if (depth < MAX_QUOTE_DEPTH && QUOTE.test(line)) {
     const node = el('blockquote', 'message-quote');
     const quoted = [];
     let end = index;
     while (end < lines.length && QUOTE.test(lines[end]))
       quoted.push(lines[end++].replace(QUOTE, ''));
-    appendMessageBlocks(node, quoted.join('\n'));
+    appendMessageBlocks(node, quoted.join('\n'), depth + 1);
     return { node, end };
   }
   const item = LIST_ITEM.exec(line);
@@ -380,9 +382,9 @@ function markEdges(parent) {
  * Message text with its blocks: lists and headings become elements, and everything else is
  * formatted as appendMessageText formats it, keeping its line breaks. Blank lines next to a
  * block or a block of code are dropped, since the block's margin spaces it.
- * @param {ParentNode} parent @param {string} text
+ * @param {ParentNode} parent @param {string} text @param {number} [depth] How many quotes hold it.
  */
-export function appendMessageBlocks(parent, text) {
+export function appendMessageBlocks(parent, text, depth = 0) {
   const lines = text.split('\n');
   /** @type {string[]} */
   const run = [];
@@ -397,7 +399,7 @@ export function appendMessageBlocks(parent, text) {
   for (let index = 0; index < lines.length;) {
     const line = lines[index];
     const fence = FENCE.exec(line)?.[0];
-    const block = !fence && blockAt(lines, index);
+    const block = !fence && blockAt(lines, index, depth);
     if (block) {
       flush();
       parent.append(block.node);

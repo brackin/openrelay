@@ -114,3 +114,19 @@ test('task alerts describe the directed event without leaking copied task conten
     assert.equal(stored('json', JSON.stringify(card)), expected);
   }
 });
+
+test('previews of adversarial text stay fast', () => {
+  for (const text of [
+    '\n'.repeat(16200) + 'b',
+    '['.repeat(16384),
+    '<a'.repeat(8192),
+    '*a '.repeat(5461),
+  ]) {
+    const started = performance.now();
+    preview('text', text);
+    assert.ok(
+      performance.now() - started < 100,
+      `slow preview for ${JSON.stringify(text.slice(0, 6))}`,
+    );
+  }
+});

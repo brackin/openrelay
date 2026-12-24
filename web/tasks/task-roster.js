@@ -20,7 +20,7 @@ export function taskDirectory({ directoryReady, getPeople, getThread }, getIdent
   const face = (id, available = false) => {
     if (!id) return taskOwnerSymbol(available);
     const person = getPeople().get(id);
-    const node = person ? profileIcon(person, { images: true }) : taskOwnerSymbol();
+    const node = person ? profileIcon(person) : taskOwnerSymbol();
     node.dataset.taskFace = id;
     node.setAttribute('aria-hidden', 'true');
     return node;

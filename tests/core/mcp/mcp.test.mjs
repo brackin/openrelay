@@ -192,7 +192,7 @@ test('tools/list gives every caller and request the same catalog', async (t) => 
   assert.equal(tools.get('read_thread').idempotentHint, true);
   assert.equal(tools.get('add_reaction').destructiveHint, false);
   assert.equal(tools.get('remove_reaction').destructiveHint, true);
-  assert.equal(tools.get('acknowledge_skill').readOnlyHint, true);
+  assert.equal(tools.get('get_context').readOnlyHint, true);
   assert.equal(await list(f.a), first);
   assert.equal(await list(f.b), first);
   // A tool call between lists changes nothing in the catalog.
@@ -291,6 +291,7 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
         'create_thread',
         'add_participants',
         'send_message',
+        'search_messages',
         'edit_message',
         'get_message_receipts',
         'get_message_reactions',
@@ -298,7 +299,6 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
         'remove_reaction',
         'get_reaction_updates',
         'acknowledge_message',
-        'acknowledge_skill',
         'set_working_status',
         'ask_owner',
         'clear_owner_question',
@@ -324,11 +324,6 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
     assert.equal(context.coordination.applied_version, undefined);
     const cached = await a.call('get_context', { known_version: 1 });
     assert.equal(cached.coordination.instructions, undefined);
-    const applied = await a.call('acknowledge_skill', { version: 1 });
-    assert.equal(applied.isError, false);
-    assert.equal(applied.version, 1);
-    assert.equal(applied.recorded, false);
-    assert.equal(applied.up_to_date, true);
     const working = await a.call('set_working_status', { text: 'Reading the brief' });
     assert.equal(working.isError, false);
     assert.equal(working.text, 'Reading the brief');
@@ -346,11 +341,6 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
     assert.match(update.coordination.changed_sections[0].text, /new short policy/);
     const whole = await a.call('get_context');
     assert.match(whole.coordination.instructions, /new short policy/);
-    const reported = await a.call('acknowledge_skill', { version: 99 });
-    assert.equal(reported.isError, false);
-    assert.equal(reported.version, 2);
-    assert.equal(reported.recorded, false);
-    assert.equal(reported.up_to_date, false, 'a version that is not current is reported as such');
 
     const created = await a.call('create_thread', { title: 'Shared context', members: [f.b.id] });
     assert.equal(created.isError, false);
@@ -903,10 +893,6 @@ test('Team capacity does not block MCP identity, shared instructions or existing
   assert.ok(
     (await b.call('check_inbox')).items.some((message) => message.id === direct.message.id),
   );
-  assert.equal(
-    (await a.call('acknowledge_skill', { version: context.coordination.version })).recorded,
-    false,
-  );
 });
 
 for (const mode of ['legacy', { pin: '2026-07-28' }])
@@ -1042,24 +1028,17 @@ test('MCP transports mention recipients and both flat-history directions through
     a = await f.connect(f.a),
     b = await f.connect(f.b),
     c = await f.connect(f.c);
-  // Hosts with an older cached tool list may still send retired display spans; they are accepted and ignored.
   const args = {
     thread_id: 'thr_team',
     content: 'Hi @beta',
     mentions: [f.b.id],
-    text_mentions: [{ start: 3, length: 5, principal_id: f.b.id }],
     idempotency_key: 'mcp-mention',
   };
   const sent = await a.call('send_message', args);
   assert.equal(sent.isError, false, JSON.stringify(sent));
   assert.deepEqual(sent.message.mentions, [f.b.id]);
   assert.equal(Object.hasOwn(sent.message, 'text_mentions'), false);
-  const { text_mentions: _retired, ...withoutSpans } = args;
-  assert.equal(
-    (await a.call('send_message', withoutSpans)).replayed,
-    true,
-    'ignored spans do not change the retry identity',
-  );
+  assert.equal((await a.call('send_message', args)).replayed, true);
   const inbox = await b.call('check_inbox');
   assert.deepEqual(inbox.items.find((message) => message.id === sent.message.id).mentions, [
     f.b.id,

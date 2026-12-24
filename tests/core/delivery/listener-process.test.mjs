@@ -112,7 +112,7 @@ test(
       { mode: 0o600 },
     );
     const run = (action, args = [], extra = {}) =>
-      automation('listen', [action, ...args], { cli, env: { ...env, ...extra } });
+      automation([action, ...args], { cli, env: { ...env, ...extra } });
     let installed = false;
     t.after(async () => {
       if (installed) await run('remove');

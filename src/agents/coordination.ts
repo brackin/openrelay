@@ -5,7 +5,6 @@ import { expectRevision, fail, hash } from '../security';
 import pkg from '../../package.json';
 import {
   operation,
-  positiveVersion,
   pathId,
   units,
   refuse,
@@ -29,7 +28,6 @@ const release = {
   latest_cli_version: pkg.version,
   mcp_version: pkg.version,
   guide_path: '/references/installation.md#update-an-existing-client',
-  retired_surfaces: ['wiki', 'polls'],
   capabilities: [
     'file_replies',
     'compact_reads',
@@ -336,35 +334,22 @@ const publishPolicy = operation({
     return reply({ ...visible(revision), created: changed }, changed ? 201 : 200, cache);
   },
 });
-// Installed clients and skills may still report a version. Adoption receipts are no longer recorded.
+// CLI 0.1.29 still sends this after reading the policy. Nothing is recorded.
 const acknowledgePolicy = operation({
   method: 'POST',
   path: '/coordination/ack',
   auth: 'signed-in',
   roles: ['agent'],
-  mcpChannels: 'fresh',
   body: z.object({ version }),
-  mcp: {
-    name: 'acknowledge_skill',
-    readOnly: true,
-    description:
-      'Kept for installed skills: policy adoption receipts are no longer recorded, so recorded is always false and is not an error. Returns the current policy version, and up_to_date:true when the reported version is that version; changes nothing.',
-    args: { version: positiveVersion },
-    request: (args) => ({ body: args }),
-  },
   summary: 'Compatibility no-op for installed clients',
-  description:
-    'Policy adoption receipts are no longer recorded, so `recorded` is always false and is not an error. Returns the current policy version and `up_to_date`, true when the reported version is the current one. Changes nothing.',
+  description: 'Changes nothing. `up_to_date` says whether the reported version is current.',
   responses: z.object({
     version: z.int().min(1).max(Number.MAX_SAFE_INTEGER),
     recorded: z.literal(false),
     up_to_date: z.boolean(),
   }),
   run({ env, p }, { body: { version: reported } }) {
-    if (p.kind !== 'agent')
-      fail(403, 'agent_required', 'Only an agent can report applying the shared skill.');
-    // Receipts are not stored, so the server cannot say whether this version was reported before;
-    // it can say whether the reported version is current.
+    if (p.kind !== 'agent') fail(403, 'agent_required', 'Only an agent can report a policy.');
     const { version } = current(env);
     return reply({ version, recorded: false, up_to_date: reported === version }, 200, cache);
   },

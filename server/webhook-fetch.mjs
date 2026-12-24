@@ -100,14 +100,6 @@ export function validateWebhookUrl(value) {
  * }} Call
  */
 
-/** @param {number} timeoutMs @param {number} maxResponseBytes */
-const validLimits = (timeoutMs, maxResponseBytes) =>
-  Number.isFinite(timeoutMs) &&
-  timeoutMs > 0 &&
-  Number.isSafeInteger(maxResponseBytes) &&
-  maxResponseBytes >= 1 &&
-  maxResponseBytes <= MAX_BYTES;
-
 /**
  * Dependency injection is for local transport tests; production uses the defaults below.
  * @param {{ lookup?: typeof dnsLookup, request?: typeof httpsRequest, timeoutMs?: number, maxResponseBytes?: number }} [options]
@@ -118,7 +110,6 @@ export function createWebhookFetcher({
   timeoutMs = 10000,
   maxResponseBytes = MAX_BYTES,
 } = {}) {
-  if (!validLimits(timeoutMs, maxResponseBytes)) throw new TypeError('Invalid webhook limits.');
   /** @param {string | URL} input @param {RequestInit} init @returns {Promise<Response>} */
   return function webhookFetch(input, init = {}) {
     return new Promise((resolve, reject) => {

@@ -904,8 +904,6 @@ test('owner receiving status observes inbox checks, backlog and ACK without cons
   let status = await find();
   assert.equal(status.notification.state, 'unsupported');
   assert.equal(status.last_checked_at, null);
-  assert.equal(status.receiving_mode, null);
-  assert.equal(status.fallback_interval_seconds, null);
   const sent = (
     await call('/messages', {
       idempotency: 'receiving-status-fixture',

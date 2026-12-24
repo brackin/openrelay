@@ -10,7 +10,7 @@ export function avatarIcon(person) {
 
 // Identity presentation is shared across Chat, Settings and Access. Surfaces
 // own the size; a saved icon or the same stable fallback follows the person.
-export function profileIcon(person, { images = true } = {}) {
+export function profileIcon(person) {
   const name = String(person.name || '?').trim();
   const tone =
     Array.from(String(person.id || name)).reduce(
@@ -18,7 +18,7 @@ export function profileIcon(person, { images = true } = {}) {
       0,
     ) % 5;
   const icon = el('span', `avatar tone-${tone}`, undefined, { 'aria-hidden': 'true' });
-  const src = images ? avatarIcon(person) : null;
+  const src = avatarIcon(person);
   if (src) {
     const image = el('img');
     image.src = src;

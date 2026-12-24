@@ -261,15 +261,28 @@ export class Tasks {
 
     this.renderList(before);
   }
+  /** Reads one page, then more until `atLeast` tasks are read. @param {string | null} after @param {number} atLeast */
+  async readTasks(after, atLeast) {
+    const query = new URLSearchParams({ limit: '50', ...FILTERS[this.filter].query });
+    if (after) query.set('after', after);
+    /** @type {Task[]} */ let items = [];
+    let page;
+    do {
+      page = await this.options.api('/tasks?' + query);
+      items = appendPage(items, page.items);
+      query.set('after', page.next_cursor);
+    } while (page.has_more && items.length < atLeast);
+    return { ...page, items };
+  }
   async loadList(more = false) {
     if (this.options.panel.hidden || !this.store) return true;
     const ticket = ++this.request;
-    const query = new URLSearchParams({ limit: '50', ...FILTERS[this.filter].query });
-    if (more && this.cursor) query.set('after', this.cursor);
     try {
-      const response = await this.options.api('/tasks?' + query);
-      if (ticket !== this.request) return true;
-      this.displayPage(response, more);
+      // A refresh reads as many tasks as are shown, so it keeps the pages Load more added.
+      const response = await (more
+        ? this.readTasks(this.cursor, 0)
+        : this.readTasks(null, this.items?.length ?? 0));
+      if (ticket === this.request) this.displayPage(response, more);
       return true;
     } catch (error) {
       if (ticket === this.request) this.fail(error);
@@ -329,10 +342,23 @@ export class Tasks {
     this.reset();
     if (value?.id) this.store = createTasksStore({ api: this.options.api, identity: value });
   }
+  // The list is already live. Keep its pagination, focus and scroll position; closing a task from
+  // its panel returns focus to its row.
+  /** @param {boolean} closing */
+  moveSelection(closing) {
+    for (const row of $$('[data-task-row]', this.view.list)) {
+      const selected = row.dataset.taskRow === this.selectedId;
+      if (row.classList.contains('selected') === selected) continue;
+      row.classList.toggle('selected', selected);
+      row.setAttribute('aria-current', String(selected));
+      if (closing) row.focus({ preventScroll: true });
+    }
+  }
   /** @param {string | null} [id] */
   show(id = null) {
     const changed = this.selectedId !== id;
     const movingWithinList = !this.options.panel.hidden && changed;
+    const closing = id === null && this.view.detail.contains(document.activeElement);
 
     this.options.panel.hidden = false;
     this.selectedId = id;
@@ -343,14 +369,8 @@ export class Tasks {
     renderTaskDetail(this);
     if (movingWithinList) {
       this.refreshing = null;
-      // The list is already live. Keep its pagination, focus and scroll position.
+      this.moveSelection(closing);
       // A pending refresh for another task must never hold up this selection.
-      for (const row of this.view.list.querySelectorAll('[data-task-row]')) {
-        const selected = row.getAttribute('data-task-row') === id;
-        if (row.classList.contains('selected') === selected) continue;
-        row.classList.toggle('selected', selected);
-        row.setAttribute('aria-current', String(selected));
-      }
       void this.loadDetail();
       return;
     }

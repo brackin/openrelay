@@ -1,8 +1,7 @@
 // Browser Web Push API: the public VAPID key and human subscriptions. Delivery is in push-delivery.ts.
 import * as z from 'zod/v4';
 import type { Env } from '../types';
-import { fail, hash } from '../security';
-import { validBrowserKey } from './realtime';
+import { fail, hash, validKey } from '../security';
 import { count, exists, many, one, run, tx, shape, text, record } from '../db';
 import { documented, expectedPrincipal, operation, reply, type Operation } from '../operations';
 import { id, Ok } from '../api-schemas';
@@ -37,7 +36,7 @@ function pruneInvalidSubscriptions(env: Env, principal: string) {
     principal,
   );
   for (const session of results) {
-    if (!validBrowserKey(env, principal, session.token_id))
+    if (!validKey(env, 'session', { principal, token: session.token_id }))
       run(
         env.DB,
         'DELETE FROM push_subscriptions WHERE principal_id=? AND token_id=?',
@@ -71,7 +70,6 @@ type NewSubscription = {
   p256dh: string;
   auth: string;
   token: string;
-  language: 'en' | 'zh';
 };
 /** Saves a human's new subscription, or refreshes an existing one even at the limit. */
 function saveSubscription(env: Env, principal: string, subscription: NewSubscription) {
@@ -102,15 +100,14 @@ function saveSubscription(env: Env, principal: string, subscription: NewSubscrip
       );
     run(
       env.DB,
-      `INSERT INTO push_subscriptions(endpoint_hash,principal_id,token_id,endpoint,p256dh,auth,language,updated_at) VALUES (?,?,?,?,?,?,?,?)
-        ON CONFLICT(endpoint_hash) DO UPDATE SET token_id=excluded.token_id,p256dh=excluded.p256dh,auth=excluded.auth,language=excluded.language,updated_at=excluded.updated_at`,
+      `INSERT INTO push_subscriptions(endpoint_hash,principal_id,token_id,endpoint,p256dh,auth,updated_at) VALUES (?,?,?,?,?,?,?)
+        ON CONFLICT(endpoint_hash) DO UPDATE SET token_id=excluded.token_id,p256dh=excluded.p256dh,auth=excluded.auth,updated_at=excluded.updated_at`,
       digest,
       principal,
       subscription.token,
       subscription.endpoint,
       subscription.p256dh,
       subscription.auth,
-      subscription.language,
       new Date().toISOString(),
     );
   });
@@ -154,7 +151,6 @@ const subscribe = operation({
         },
         required: ['p256dh', 'auth'],
       }),
-      language: documented({ enum: ['en', 'zh'] }),
       expected_principal_id: id.optional(),
     })
     .meta({ required: ['endpoint', 'keys'] }),
@@ -176,7 +172,6 @@ const subscribe = operation({
       endpoint,
       ...keys,
       token: identity.tokenId,
-      language: input.language === 'zh' ? 'zh' : 'en',
     });
     return reply({ ok: true as const }, 201);
   },

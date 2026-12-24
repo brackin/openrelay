@@ -119,8 +119,9 @@ function runHost({ runner, env, signal }, argv, { stdin, stream }) {
       clearTimeout(timer);
       clearTimeout(kill);
       signal?.removeEventListener('abort', stop);
-      if (code !== 0 || failed) reject(Error('Native host failed; messages remain pending.'));
-      else resolve(stdout);
+      if (code === 0 && !failed) return resolve(stdout);
+      const error = Error('Native host failed; messages remain pending.');
+      reject(Object.assign(error, { started: child.pid !== undefined }));
     });
     child.stdin.on('error', () => {});
     child.stdin.end(stdin);
@@ -178,13 +179,19 @@ async function openClawTurn(options) {
     await rm(inputFile, { force: true });
   }
 }
+/** @returns {Promise<string>} */
 export async function hostCliTurn(options) {
   const { checkpoint } = options;
   if (checkpoint?.phase === 'running')
     throw Error(
       'Native acceptance was interrupted; inspect this session before retrying side effects.',
     );
-  return options.runner.result_protocol === 'opencode'
-    ? openCodeTurn(options)
-    : openClawTurn(options);
+  const turn = options.runner.result_protocol === 'opencode' ? openCodeTurn : openClawTurn;
+  try {
+    return await turn(options);
+  } catch (error) {
+    // A host that never started accepted nothing, so the message can run after a repair.
+    if (error.started === false) await checkpoint?.save?.({ phase: 'queued' });
+    throw error;
+  }
 }

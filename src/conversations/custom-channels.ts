@@ -2,7 +2,7 @@
 // use the same thread IDs as ordinary conversations on every client.
 import * as z from 'zod/v4';
 import { hasVisibleText } from '../../scripts/shared/message-text.mjs';
-import { activePrincipals, memberOf, threadAccess, threadMembers } from './conversation-access';
+import { activePrincipals, readableBy, threadAccess, threadMembers } from './conversation-access';
 import { exists, many, maybe, one, run, shape, text as column, tx, type Db } from '../db';
 import {
   operation,
@@ -26,13 +26,13 @@ export const channelSummary = Thread.pick({ id: true, title: true, kind: true })
 // Keep the directory independent of activity pagination. Membership is fetched
 // only for the selected channel. No message text or owner receipt leaves here.
 export function customChannels(env: Env, p: Principal) {
-  const agent = p.kind === 'agent';
+  const [readable, params] = readableBy('t.id', p);
   return many(
     env.DB,
     shape({ id: column, title: column, kind: column }),
     `SELECT t.id,t.title,t.kind FROM custom_channels c JOIN threads t ON t.id=c.thread_id
-     WHERE c.name_key IS NOT NULL ${agent ? 'AND ' + memberOf('t.id') : ''} ORDER BY c.name_key`,
-    ...(agent ? [p.id] : []),
+     WHERE c.name_key IS NOT NULL AND ${readable} ORDER BY c.name_key`,
+    ...params,
   );
 }
 

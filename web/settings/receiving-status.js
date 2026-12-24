@@ -242,8 +242,8 @@ export class ReceivingPage {
       : null;
     $('button[data-receiving-action="mailbox"]', detail).onclick = () => this.openMailbox(p);
     const setup = $('button[data-receiving-action="setup"]', detail);
-    setup.hidden = !p.active;
-    setup.onclick = p.active ? () => options.openWake(p) : null;
+    setup.hidden = p.connection_state !== 'connected';
+    setup.onclick = () => options.openWake(p);
   }
 
   render() {

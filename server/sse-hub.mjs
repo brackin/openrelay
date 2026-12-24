@@ -10,28 +10,22 @@ const frame = (event) => encoder.encode(`event: ${event}\ndata: {}\n\n`);
  * @typedef {{ principal: string, token: string, controller: any, closed: boolean }} SseClient
  * @typedef {{ unauthorized: string, limit: string, unavailable: string }} SseMessages
  * @typedef {{ heartbeatMs?: number, debounceMs?: number, firstChangeMs?: number,
- *   maxConnections?: number, maxPerPrincipal?: number, queueSize?: number,
- *   eventName?: string, messages?: SseMessages }} SseHubOptions
+ *   maxConnections?: number, maxPerPrincipal?: number, queueSize?: number }} SseHubOptions
+ * @typedef {{ maxPerPrincipal: number, eventName: string, messages: SseMessages }} SseStream
  */
 
-const DEFAULT_MESSAGES = {
-  unauthorized: 'Your session has ended. Sign in again.',
-  limit: 'Too many live connections. Use periodic refresh.',
-  unavailable: 'Live updates are restarting. Use periodic refresh.',
-};
-
 export class SseHub {
-  /** @param {SseHubOptions} [options] */
+  /** @param {SseHubOptions & SseStream} options */
   constructor({
     heartbeatMs = 20000,
     debounceMs = 64,
     firstChangeMs = 8,
     maxConnections = 128,
-    maxPerPrincipal = 8,
+    maxPerPrincipal,
     queueSize = 8,
-    eventName = 'change',
-    messages = DEFAULT_MESSAGES,
-  } = {}) {
+    eventName,
+    messages,
+  }) {
     this.options = {
       heartbeatMs,
       debounceMs,
@@ -58,10 +52,15 @@ export class SseHub {
   }
 
   /** @param {string} principal */
+  connectionCount(principal) {
+    return this.byPrincipal.get(principal)?.size ?? 0;
+  }
+
+  /** @param {string} principal */
   atCapacity(principal) {
     return (
       this.clients.size >= this.options.maxConnections ||
-      (this.byPrincipal.get(principal)?.size ?? 0) >= this.options.maxPerPrincipal
+      this.connectionCount(principal) >= this.options.maxPerPrincipal
     );
   }
   /** @param {SseClient} client @param {() => boolean | Promise<boolean>} authorize */

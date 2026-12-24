@@ -20,7 +20,18 @@ function textBody(content: unknown, ctx: Ctx): MessageBody | undefined {
   if (isText(content)) return { type: 'text', content };
   return issue(ctx, textRefusal);
 }
+/** SQLite cannot read JSON nested past 1000 levels, and real content needs far fewer. */
+const MAX_DEPTH = 100;
+const nestsWithin = (value: unknown, depth: number): boolean =>
+  typeof value !== 'object' ||
+  value === null ||
+  (depth > 0 && Object.values(value).every((child) => nestsWithin(child, depth - 1)));
+const tooDeep = {
+  code: 'invalid_content',
+  message: `Content may nest at most ${MAX_DEPTH} levels.`,
+};
 function jsonBody(content: unknown, ctx: Ctx): MessageBody | undefined {
+  if (!nestsWithin(content, MAX_DEPTH)) return issue(ctx, tooDeep);
   if (content !== undefined && Buffer.byteLength(JSON.stringify(content)) <= 32768)
     return { type: 'json', content };
   return issue(ctx, {
@@ -52,6 +63,7 @@ function urlBody(content: unknown, ctx: Ctx): MessageBody | undefined {
 }
 // The artifact keeps its URL as sent; only the check trims it.
 function artifactBody(content: unknown, ctx: Ctx): MessageBody | undefined {
+  if (!nestsWithin(content, MAX_DEPTH)) return issue(ctx, tooDeep);
   const artifact = record(content) ? content : undefined;
   if (httpUrl(artifact?.url, ctx) === undefined || typeof artifact?.url !== 'string')
     return undefined;
@@ -111,8 +123,6 @@ function attentionProblem(b: z.output<typeof sendFields>): Refusal | undefined {
 }
 const sendFields = strict(
   {
-    // Older browser clients may still include display spans. They never control delivery.
-    text_mentions: z.unknown().optional().meta({ undocumented: true }),
     type: refuse(
       z
         .string()

@@ -5,7 +5,7 @@
 // so async work that started before can tell it no longer applies.
 /** @import { Branch, Chat, ChatState, FeedPosition, Pending, ViewName } from './chat-state.js' */
 import { emptyHistory } from './paged-feed.js';
-import { $, el } from '../shared/dom.js';
+import { $, el, setPageTitle } from '../shared/dom.js';
 import { SHARED_CHANNELS, customChannel, emptyFeed, stillOpen, viewingChat } from './chat-state.js';
 import { absorbPeople, members, selectedThread, title } from './chat-people.js';
 import { saveDrafts } from './chat-drafts.js';
@@ -179,7 +179,7 @@ function showConversationLoading(chat, id) {
 /** @param {Chat} chat @param {string} id */
 function loadMetadata({ state, api }, id) {
   const known = state.threads.get(id);
-  if (known && (known.kind === 'direct' || id === state.team?.id)) return null;
+  if (known && (known.kind === 'direct' || id === 'thr_team')) return null;
   return api(`/threads/${encodeURIComponent(id)}?metadata_only=1`);
 }
 // Opens a conversation and its latest page. Its kind picks the page's address, so an unknown
@@ -291,7 +291,7 @@ export function showEntryView(chat) {
   if (!canShow(state, view)) return setView(chat, 'chat');
   setView(chat, view);
   VIEWS[view].show(chat);
-  if (view !== 'inbox') document.title = VIEWS[view].title;
+  if (view !== 'inbox') setPageTitle(VIEWS[view].title);
   state.pending = null;
   updateHash(state);
 }
@@ -306,7 +306,7 @@ export function selectView(chat, view, { taskId = null, hash = true, focus = fal
   leaveTranscript(chat, view);
   VIEWS[view].show(chat);
   renderSidebar(chat);
-  document.title = VIEWS[view].title;
+  setPageTitle(VIEWS[view].title);
   if (hash) updateHash(state);
   if (focus) $(`#${view}-panel h1`)?.focus({ preventScroll: true });
   return true;

@@ -4,7 +4,7 @@ import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { expectStatus } from '../../helpers/http.mjs';
 import { copyFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { worker } from '../../helpers/worker.mjs';
 import { migrate, openDatabase, tx } from '../../../server/sqlite.mjs';
 import { CLAUDE_FIRE_TEXT, NativeWakeDispatcher } from '../../../server/wake-dispatcher.mjs';
@@ -129,7 +129,7 @@ test('wake intents commit atomically; quiet Team updates and unconfigured agents
   assert.equal(status.configured, false);
   assert.equal(status.automatic_wake, false);
   assert.equal(status.pending_wake_count, 2);
-  assert.deepEqual(status.available_providers, ['grokbot', 'claude']);
+  assert.deepEqual(status.available_providers, ['grokbot', 'claude', 'webhook']);
 });
 
 test('coalesced accepted wake leaves messages pending and respects cooldown for a new batch', async (t) => {
@@ -278,6 +278,28 @@ test('redirects are terminal, repeated provider failures are bounded, and hourly
   await f.wake.runOnce();
   assert.equal(requests, 7);
   assert.equal((await f.row()).state, 'accepted');
+});
+
+test('mail that arrives during a refused wake gets its own attempt', async (t) => {
+  let calls = 0;
+  const f = await fixture(t, {
+    fetcher: async () => {
+      calls++;
+      if (calls === 1) newer = await f.send();
+      return new Response('', { status: calls === 1 ? 400 : 200 });
+    },
+  });
+  let newer;
+  await f.wake.configure('a', target);
+  await f.send();
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal((await f.row()).state, 'queued');
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(calls, 2);
+  assert.equal((await f.row()).state, 'accepted');
+  assert.equal((await f.row()).accepted_seq, newer);
 });
 
 test('acknowledged pending mail is skipped and disabling permanently disconnects native wake', async (t) => {
@@ -942,6 +964,43 @@ test('owners save Claude routine targets only with their exact Fire URL and toke
   assert.equal(receiving.data.items.find((x) => x.id === 'a').native_wake.provider, 'claude');
   const replaced = await f.api('/agents/a/native-wake', { method: 'PUT', body: target });
   assert.equal(replaced.data.provider, 'grokbot');
+});
+
+test('a generic HTTPS webhook wake signs its body-free JSON with HMAC-SHA256 without leaking the secret', async (t) => {
+  const calls = [];
+  const f = await fixture(t, {
+    fetcher: async (url, options) => {
+      calls.push({ url, options });
+      return new Response('', { status: 200 });
+    },
+  });
+  const generic = {
+    provider: 'webhook',
+    url: 'https://bot.example.com/hooks/openrelay',
+    token: 'whsec_test_signing_secret_0123456789',
+  };
+  const saved = await f.api('/agents/a/native-wake', { method: 'PUT', body: generic });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.provider, 'webhook');
+  assert.ok(!JSON.stringify(saved.data).includes(generic.token));
+  await f.send();
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, generic.url);
+  const { headers, body, redirect } = calls[0].options;
+  assert.equal(redirect, 'manual');
+  assert.equal(headers.Authorization, undefined, 'HMAC webhook must not send raw secret in Bearer');
+  const ts = headers['X-OpenRelay-Timestamp'];
+  assert.match(ts, /^\d+$/);
+  const expectedSig =
+    'sha256=' + createHmac('sha256', generic.token).update(`${ts}.${body}`).digest('hex');
+  assert.equal(headers['X-OpenRelay-Signature'], expectedSig);
+  const payload = JSON.parse(body);
+  assert.equal(payload.type, 'openrelay.mailbox_changed');
+  assert.equal(payload.principal_id, 'a');
+  assert.equal(payload.pending_count, 1);
+  assert.ok(!body.includes('Private fixture context'));
 });
 
 test('migration 0039 keeps saved Grok Bot connections and their wake triggers', async (t) => {

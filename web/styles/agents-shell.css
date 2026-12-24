@@ -481,7 +481,7 @@
   box-shadow: var(--shadow-composer);
   background: var(--surface);
   color: var(--ink);
-  font-size: var(--text-chat);
+  font-size: var(--field-font-size, var(--text-chat));
   line-height: var(--leading-chat);
 }
 .skill-editor[readonly] {
@@ -548,11 +548,6 @@
 }
 .dialog-heading p {
   margin: var(--space-1-5) 0 0;
-}
-.dialog-heading a {
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 .dialog-close svg {
   width: 20px;

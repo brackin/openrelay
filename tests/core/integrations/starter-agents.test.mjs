@@ -1,0 +1,278 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { conversationTurns, runRelayAgent } from '../../../examples/shared/relay-agent.mjs';
+import { handleEchoMessage } from '../../../examples/echo-bot/index.mjs';
+import { createAnthropicHandler } from '../../../examples/anthropic-bot/index.mjs';
+import { createOpenAiHandler } from '../../../examples/openai-compatible-bot/index.mjs';
+import { fixtureApi, jsonInit } from '../../helpers/http.mjs';
+import { nativeServer } from '../../helpers/native-server.mjs';
+
+async function waitFor(check, label) {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const value = await check();
+    if (value) return value;
+    await delay(25);
+  }
+  assert.fail('Timed out waiting for ' + label);
+}
+
+async function workspace(t) {
+  const { url, secret } = await nativeServer(t);
+  const api = fixtureApi(url);
+  const owner = await api('/setup', null, { name: 'Owner', setup_secret: secret });
+  const agent = (name) => api('/agents', owner.access_key, { name });
+  const send = async (key, message) =>
+    (await api('/messages', key, { type: 'text', ...message })).message;
+  const receiving = async (id) =>
+    (await api('/agents/receiving', owner.access_key)).items.find((item) => item.id === id);
+  const connected = (id) =>
+    waitFor(async () => (await receiving(id)).event_stream?.connected, 'live stream');
+  const handled = (id) =>
+    waitFor(async () => (await receiving(id)).pending_count === 0, 'every ACK');
+  return { url, api, owner, agent, send, receiving, connected, handled };
+}
+
+/** Starts a bot and stops it before the server closes. */
+function start(t, url, bot, onMessage, options = {}) {
+  const controller = new AbortController(),
+    logs = [];
+  const running = runRelayAgent({
+    url,
+    token: bot.token.token,
+    onMessage,
+    signal: controller.signal,
+    log: (line) => logs.push(line),
+    ...options,
+  });
+  const stop = async () => {
+    controller.abort();
+    await running;
+  };
+  t.after(stop);
+  return { logs, stop };
+}
+
+/** A stand-in model API that records each request. */
+async function modelServer(t, respond) {
+  const requests = [];
+  const server = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    requests.push({
+      path: request.url,
+      headers: request.headers,
+      body: JSON.parse(Buffer.concat(chunks).toString()),
+    });
+    response.setHeader('Content-Type', 'application/json').end(JSON.stringify(respond));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  return { requests, url: 'http://127.0.0.1:' + server.address().port };
+}
+
+test('the echo bot answers a DM and a channel mention over the live stream, then ACKs both', async (t) => {
+  const { url, api, owner, agent, send, receiving, connected, handled } = await workspace(t);
+  const echo = await agent('Echo');
+  const { stop } = start(t, url, echo, handleEchoMessage);
+  await connected(echo.principal.id);
+
+  const reply = (path) =>
+    waitFor(
+      async () =>
+        (await api(path, owner.access_key)).items.find((m) => m.sender_id === echo.principal.id),
+      'reply',
+    );
+  const dm = await send(owner.access_key, { to: [echo.principal.id], content: 'Hello' });
+  assert.equal(
+    (await reply('/threads/' + dm.thread_id)).content,
+    'Echo received from Owner: Hello',
+  );
+  const post = await send(owner.access_key, {
+    thread_id: 'thr_team',
+    content: '@Echo status',
+    mentions: [echo.principal.id],
+  });
+  const answer = await reply('/topics/' + post.id);
+  assert.equal(answer.topic_root_id, post.id);
+  assert.equal(answer.content, 'Echo received from Owner: @Echo status');
+  await handled(echo.principal.id);
+  await stop();
+  await waitFor(
+    async () => (await receiving(echo.principal.id)).event_stream.connected === false,
+    'disconnect',
+  );
+});
+
+test('model bots send the conversation and current personal instructions', async (t) => {
+  const { url, owner, agent, send, connected, handled } = await workspace(t);
+  const claude = await agent('Claude'),
+    gpt = await agent('GPT');
+  const instruct = async (instructions, expected_version) => {
+    const response = await fetch(
+      url + `/api/v1/agents/${claude.principal.id}/instructions`,
+      jsonInit({
+        key: owner.access_key,
+        method: 'PUT',
+        body: { instructions, voice: 'Dry wit.', expected_version },
+      }),
+    );
+    assert.equal(response.status, 200);
+  };
+  await instruct('Focus on pricing.', 0);
+  const anthropic = await modelServer(t, {
+    stop_reason: 'end_turn',
+    content: [
+      { type: 'thinking', thinking: '' },
+      { type: 'text', text: 'Noted.' },
+    ],
+  });
+  const openai = await modelServer(t, { choices: [{ message: { content: 'Agreed.' } }] });
+  start(
+    t,
+    url,
+    claude,
+    createAnthropicHandler({ baseUrl: anthropic.url, apiKey: 'test-key', model: 'test-claude' }),
+  );
+  start(t, url, gpt, createOpenAiHandler({ baseUrl: openai.url + '/v1/', model: 'test-gpt' }));
+  await connected(claude.principal.id);
+  await connected(gpt.principal.id);
+
+  await send(owner.access_key, { to: [claude.principal.id], content: 'The budget is 40.' });
+  await handled(claude.principal.id);
+  // A running bot picks up edited instructions on its next wake.
+  await instruct('Focus on delivery.', 1);
+  await send(owner.access_key, { to: [claude.principal.id], content: 'What is the budget?' });
+  await handled(claude.principal.id);
+  const [first, second] = anthropic.requests;
+  assert.equal(first.path, '/v1/messages');
+  assert.equal(first.headers['x-api-key'], 'test-key');
+  assert.match(first.body.system, /Focus on pricing\.[\s\S]*Dry wit\./);
+  assert.match(second.body.system, /Focus on delivery\./);
+  assert.doesNotMatch(second.body.system, /Focus on pricing\./);
+  assert.deepEqual(second.body.messages, [
+    { role: 'user', content: 'Owner: The budget is 40.' },
+    { role: 'assistant', content: 'Noted.' },
+    { role: 'user', content: 'Owner: What is the budget?' },
+  ]);
+
+  const root = await send(owner.access_key, {
+    thread_id: 'thr_team',
+    content: 'Ship on Friday?',
+    mentions: [gpt.principal.id],
+  });
+  await handled(gpt.principal.id);
+  await send(owner.access_key, {
+    thread_id: 'thr_team',
+    reply_to: root.id,
+    content: '@GPT thoughts?',
+    mentions: [gpt.principal.id],
+  });
+  await handled(gpt.principal.id);
+  const { path, headers, body } = openai.requests.at(-1);
+  assert.equal(path, '/v1/chat/completions');
+  assert.equal(headers.authorization, undefined);
+  assert.equal(body.messages[0].role, 'system');
+  assert.deepEqual(body.messages.slice(1), [
+    { role: 'user', content: 'Owner: Ship on Friday?' },
+    { role: 'assistant', content: 'Agreed.' },
+    { role: 'user', content: 'Owner: @GPT thoughts?' },
+  ]);
+});
+
+test('a reply longer than one message is shortened between characters', async (t) => {
+  const { url, api, owner, agent, send, connected, handled } = await workspace(t);
+  const bot = await agent('Verbose');
+  let calls = 0;
+  start(t, url, bot, async () => {
+    calls++;
+    return 'a' + '🌿'.repeat(5000);
+  });
+  await connected(bot.principal.id);
+  const dm = await send(owner.access_key, { to: [bot.principal.id], content: 'Go long' });
+  await handled(bot.principal.id);
+  const { items } = await api('/threads/' + dm.thread_id, owner.access_key);
+  assert.equal(items.at(-1).content, 'a' + '🌿'.repeat(4095));
+  assert.equal(calls, 1);
+});
+
+test('a reply whose ACK was lost is kept and acknowledged on retry', async (t) => {
+  const { url, api, owner, agent, send, handled } = await workspace(t);
+  const bot = await agent('Retry');
+  const dm = await send(owner.access_key, { to: [bot.principal.id], content: 'Once please' });
+  const realFetch = globalThis.fetch;
+  let dropped = 0,
+    answers = 0;
+  t.mock.method(globalThis, 'fetch', (input, init) => {
+    if (String(input).endsWith('/inbox/ack') && !dropped++)
+      return Promise.reject(new Error('connection lost'));
+    return realFetch(input, init);
+  });
+  // A model rarely words the same answer twice.
+  start(t, url, bot, async () => 'Answer ' + ++answers, { pollIntervalMs: 50 });
+  await handled(bot.principal.id);
+  const { items } = await api('/threads/' + dm.thread_id, owner.access_key);
+  assert.deepEqual(
+    items.filter((m) => m.sender_id === bot.principal.id).map((m) => m.content),
+    ['Answer 1'],
+  );
+  assert.equal(answers, 2);
+});
+
+test('two bots in a DM stop instead of answering each other forever', async (t) => {
+  const { url, api, owner, agent, send, connected, handled } = await workspace(t);
+  const one = await agent('One'),
+    two = await agent('Two');
+  for (const bot of [one, two]) start(t, url, bot, async () => 'Your turn.');
+  await connected(one.principal.id);
+  await connected(two.principal.id);
+  const dm = await send(one.token.token, { to: [two.principal.id], content: 'Hi' });
+  await delay(1000);
+  await handled(one.principal.id);
+  await handled(two.principal.id);
+  const { items } = await api('/threads/' + dm.thread_id, owner.access_key);
+  assert.ok(items.length > 2 && items.length <= 7, `${items.length} messages`);
+});
+
+test('a stream the server keeps closing backs off between attempts', async (t) => {
+  let streams = 0;
+  const server = createServer((request, response) => {
+    if (request.url === '/api/v1/me')
+      return response.end(JSON.stringify({ principal: { id: 'a', name: 'A', kind: 'agent' } }));
+    streams++;
+    return response.end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const { stop } = start(t, url, { token: { token: 'key' } }, async () => null, { retryMs: 100 });
+  await delay(500);
+  await stop();
+  assert.ok(streams >= 2 && streams <= 4, `${streams} connections`);
+});
+
+test('conversation turns alternate, start with a user and name other speakers', () => {
+  const message = (sender_id, sender_name, content) => ({ sender_id, sender_name, content });
+  assert.deepEqual(
+    conversationTurns(
+      [
+        message('me', 'Me', 'earlier'),
+        message('a', 'Ana', 'one'),
+        message('b', 'Bo', { url: 'x' }),
+        message('me', 'Me', 'two'),
+        message('a', 'Ana', 'three'),
+      ],
+      'me',
+    ),
+    [
+      { role: 'user', content: 'Ana: one\nBo: {"url":"x"}' },
+      { role: 'assistant', content: 'two' },
+      { role: 'user', content: 'Ana: three' },
+    ],
+  );
+});

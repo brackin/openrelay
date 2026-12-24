@@ -38,7 +38,6 @@ function fixture(options = {}) {
     document: { hidden: false, addEventListener: listen },
     navigator: { onLine: true },
     addEventListener: listen,
-    Date: { now: () => time },
     Math: { random: () => 0 },
     setTimeout(callback, delay) {
       const id = ++serial;
@@ -51,7 +50,7 @@ function fixture(options = {}) {
   };
   const controller = new LiveUpdates({
     environment,
-    onChange: (value) => changes.push(value),
+    onChange: () => changes.push('change'),
     onStatus: (value) => states.push(value),
     onUnauthorized: (error) => unauthorized.push(error),
     ...options,
@@ -102,7 +101,7 @@ test('only authenticated ready makes the stream healthy and the URL carries no a
   f.advance(7);
   assert.equal(f.changes.length, 0);
   f.advance(1);
-  assert.deepEqual(f.changes, [{ reason: 'ready' }]);
+  assert.deepEqual(f.changes, ['change']);
   assert.throws(() => f.controller.start('secret?access_key=private'), /principal ID/);
   assert.equal(f.streams.length, 1);
 });
@@ -119,9 +118,9 @@ test('burst invalidations share a bounded batch without waiting for activity to 
   f.advance(3);
   stream.emit('change');
   f.advance(1);
-  assert.deepEqual(f.changes, [{ reason: 'ready' }], 'the burst is still pending');
+  assert.deepEqual(f.changes, ['change'], 'the burst is still pending');
   f.advance(1);
-  assert.deepEqual(f.changes, [{ reason: 'ready' }, { reason: 'change' }]);
+  assert.deepEqual(f.changes, ['change', 'change']);
   stream.emit('change');
   f.advance(8);
   assert.equal(f.changes.length, 3);
@@ -146,7 +145,6 @@ test('heartbeat sustains liveness without scheduling any duplicate polling or UI
     'heartbeats do not reset the screen’s reconciliation timer',
   );
   assert.equal(f.streams.length, 1);
-  assert.equal(f.controller.status().lastEventAt, 80080);
 });
 
 test('stalled handshakes and silent connections close before bounded reconnect', () => {
@@ -215,7 +213,7 @@ test('hidden and offline pages close the stream, clear queued work, and catch up
   assert.equal(f.streams.length, 2);
   f.streams[1].emit('ready');
   f.advance(80);
-  assert.deepEqual(f.changes, [{ reason: 'resume' }]);
+  assert.deepEqual(f.changes, ['change']);
   first.emit('change');
   first.emit('error');
   first.emit('unauthorized');

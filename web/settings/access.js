@@ -1,7 +1,7 @@
 // @ts-check
 // Settings → Workspace and connection diagnostics. The Settings session owns identity.
 import { createAppExperience } from '../shared/pwa.js';
-import { tree } from './settings-content.js';
+import { renderRows, tree } from './settings-content.js';
 import { ReceivingPage } from './receiving-status.js';
 import { toast, openModal, field, closeModal, showSecret } from '../shared/modal.js';
 import { $, el, button } from '../shared/dom.js';
@@ -20,11 +20,11 @@ const keys = $('details#access-keys');
 
 /** Runs an action and reports a failure in a toast. @param {() => Promise<unknown>} work */
 async function attempt(work) {
-  const page = navigation;
+  const { epoch } = state;
   try {
     await work();
   } catch (error) {
-    if (page === navigation && !unauthorized(error)) toast(error.message);
+    if (epoch === state.epoch && !unauthorized(error)) toast(error.message);
   }
 }
 
@@ -236,16 +236,19 @@ const loadKeys = listLoader(
     const visible = filter ? tokens.filter((token) => token.principal_id === filter?.id) : tokens;
     $('button#create-key').disabled =
       !!filter && !principals.some((p) => p.active && p.id === filter?.id);
-    $('#token-list').replaceChildren(...visible.map(tokenRow));
-    if (!visible.length)
-      $('#token-list').append(tree(el('tr'), el('td', '', 'No keys to show.', { colspan: '4' })));
+    renderRows(
+      $('#token-list'),
+      visible.length
+        ? visible.map(tokenRow)
+        : [tree(el('tr'), el('td', '', 'No keys to show.', { colspan: '4' }))],
+    );
   },
 );
 const loadInvites = listLoader('/invites', isOwner, (invites) => {
-  $('#invite-list').replaceChildren(
+  renderRows($('#invite-list'), [
     ...(invites.length ? [el('h3', '', 'Invitations')] : []),
     ...invites.map(inviteRow),
-  );
+  ]);
 });
 
 function createKey() {
@@ -343,7 +346,6 @@ function singleClick(selector, work) {
 /** @param {() => void} onSignOut */
 export function init(onSignOut) {
   createAppExperience({
-    installButton: $('#install-app'),
     settingsButton: $('#install-app-settings'),
     banner: $('#connection-banner'),
     showHelp: (title, description) => {

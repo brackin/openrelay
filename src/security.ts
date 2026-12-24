@@ -1,7 +1,7 @@
 // Authentication, tokens and sessions, role and origin checks, input and pagination validation.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isPrincipal, type Env, type Principal } from './types';
-import { both, literal, one, run, shape, text, record } from './db';
+import { both, exists, literal, one, run, shape, text, record } from './db';
 
 /** A task conflict also reports the current revision, in the error and at the top level. */
 type ErrorDetail = { kind: 'plain' } | { kind: 'revision'; current_revision: number };
@@ -23,6 +23,23 @@ export function failRevision(code: string, message: string, current_revision: nu
   const error = new ApiError(409, code, message);
   error.detail = { kind: 'revision', current_revision };
   throw error;
+}
+/** Storage triggers that enforce a documented limit: the trigger's name, and the refusal it means. */
+const storageLimits = [
+  ['agentgram_member_limit', 'member_limit', 'Threads support up to 32 participants.'],
+  ['agentgram_principal_limit', 'principal_limit', 'This instance supports up to 200 principals.'],
+] as const;
+/** The refusal an error stands for. Anything else is an internal failure: logged here, and null. */
+export function refusalFor(error: unknown, requestId?: string): ApiError | null {
+  if (error instanceof ApiError) return error;
+  const limit =
+    error instanceof Error
+      ? storageLimits.find(([trigger]) => error.message.includes(trigger))
+      : undefined;
+  if (limit) return new ApiError(409, limit[1], limit[2]);
+  // Do not log payloads, credentials, or binding error text that may contain SQL values.
+  console.error(JSON.stringify({ request_id: requestId, code: 'storage_or_internal_error' }));
+  return null;
 }
 export function errorBody(error: ApiError, requestId: string) {
   const base = { code: error.code, message: error.message };
@@ -67,6 +84,24 @@ export const usableToken = (
 ) => `${t}.revoked_at IS NULL AND (${t}.expires_at IS NULL OR ${t}.expires_at > ${now})
   AND (${t}.parent_id IS NULL OR EXISTS (SELECT 1 FROM tokens parent WHERE parent.id = ${t}.parent_id
     AND parent.revoked_at IS NULL AND (parent.expires_at IS NULL OR parent.expires_at > ${now})))`;
+const keyHolders = {
+  session: "t.kind='session' AND p.kind IN ('owner','human')",
+  access: "t.kind='access' AND p.kind='agent'",
+};
+/** Whether an open stream's credential still works: a person's browser session or an agent's access key. */
+export function validKey(
+  env: Env,
+  kind: keyof typeof keyHolders,
+  { principal, token }: { principal: string; token: string },
+) {
+  return exists(
+    env.DB,
+    `SELECT 1 FROM tokens t JOIN principals p ON p.id=t.principal_id
+    WHERE t.id=? AND p.id=? AND p.active=1 AND ${keyHolders[kind]} AND ${usableToken('t')}`,
+    token,
+    principal,
+  );
+}
 export interface Identity {
   principal: Principal;
   tokenId: string;

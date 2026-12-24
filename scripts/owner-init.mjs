@@ -128,8 +128,9 @@ export async function initializeOwner({ url, name = 'Owner', setupSecret, direct
   if ((await api('/status')).initialized) return savedOwner(api, file, origin);
   if (typeof setupSecret !== 'string' || setupSecret.length < 24)
     throw new Error('A valid deployment setup secret is required.');
-  const result = await api('/setup', { name, setup_secret: setupSecret });
+  // Setup returns the owner's key once, so make sure there is a place to save it first.
   await mkdir(directory, { recursive: true, mode: 0o700 });
+  const result = await api('/setup', { name, setup_secret: setupSecret });
   await writeOwnerAccess(file, {
     url: origin,
     principal_id: result.principal.id,

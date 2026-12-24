@@ -418,6 +418,7 @@ test('reaction migration preserves existing messages and delivery state without 
     edited_at: null,
     audience: null,
   }));
+  before.deliveries = before.deliveries.map((delivery) => ({ ...delivery, settled: 0 }));
   assert.deepEqual(await unchangedState(f), before);
   assert.deepEqual((await get(f, message)).data, { message_id: message.id, reactions: [] });
   assert.deepEqual(await rows(f, 'reaction_events'), []);

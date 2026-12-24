@@ -20,7 +20,8 @@ export function nativeWebhookStatus(
   else if (value.configured !== true) return null;
   const state = value.state === 'rate_limited' ? 'retrying' : value.state;
   return {
-    provider: value.provider === 'claude' ? 'claude' : 'grokbot',
+    provider:
+      value.provider === 'claude' || value.provider === 'webhook' ? value.provider : 'grokbot',
     state: knownState(state) ? state : 'unknown',
     attempts: typeof value.attempts === 'number' ? value.attempts : 0,
     last_attempt_at: timestamp(value.last_attempt_at),
@@ -64,7 +65,7 @@ const CONNECTION_STATE = `CASE WHEN p.active = 1 AND EXISTS (SELECT 1 FROM token
   WHEN EXISTS (SELECT 1 FROM pairings q WHERE q.principal_id = p.id AND q.status = 'invited'
     AND q.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now') AND q.created_by IN (SELECT id FROM principals WHERE kind = 'owner')) THEN 'invited'
   ELSE 'not_connected' END`;
-const RECENT_ACTIVITY = `(SELECT MAX(d.acked_at) FROM deliveries d WHERE d.recipient_id=p.id) AS last_ack_at,
+const RECENT_ACTIVITY = `(SELECT MAX(d.acked_at) FROM deliveries d WHERE d.recipient_id=p.id AND d.settled=0) AS last_ack_at,
     (SELECT m.created_at FROM messages m WHERE m.sender_id=p.id ORDER BY m.seq DESC LIMIT 1) AS last_sent_at`;
 
 const pendingMessage = shape({
@@ -74,6 +75,13 @@ const pendingMessage = shape({
   topic_root_id: maybe(text),
   created_at: text,
 });
+
+const eventStreamStatus = (env: Env, id: string, active: number) => {
+  if (!env.AGENT_EVENTS) return null;
+  const connections =
+    active === 1 && env.AGENT_EVENTS.connectionCount ? env.AGENT_EVENTS.connectionCount(id) : 0;
+  return { supported: true, connected: connections > 0, connections };
+};
 
 export async function receivingStatus(env: Env) {
   const results = many(
@@ -122,11 +130,10 @@ export async function receivingStatus(env: Env) {
         oldest_pending:
           oldest_pending_seq === null ? null : (pending.get(oldest_pending_seq) ?? null),
         notification: notificationStatus(p.active),
-        receiving_mode: null,
-        fallback_interval_seconds: null,
         wake_webhook: native ? nativeWebhookStatus(native) : null,
         native_wake: native,
         event_wake: events,
+        event_stream: eventStreamStatus(env, p.id, p.active),
       };
     }),
   );

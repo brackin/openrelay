@@ -4,7 +4,6 @@
 // session expiry keeps them. Sign-out clears them through draft-store.js.
 /** @import { Draft } from '../types.js' */
 /** @import { ChatState, PaneName } from './chat-state.js' */
-import { readDraft } from './draft-store.js';
 import { PANES } from './chat-state.js';
 
 /** @param {ChatState} state */
@@ -41,18 +40,13 @@ function keepDraft(state, key, value) {
     !Array.isArray(value.targets)
   )
     return;
-  // Discard retired reply fields, but keep an uncertain submitted
-  // attempt untouched: its original payload may already be stored.
-  delete value.replyTo;
-  delete value.replyName;
-  delete value.replySenderId;
   state.drafts.set(key, value);
 }
 /** @param {ChatState} state */
 export function loadDrafts(state) {
   state.drafts = new Map();
   try {
-    const raw = JSON.parse(readDraft(sessionStorage, draftStorageKey(state)) || '[]');
+    const raw = JSON.parse(sessionStorage.getItem(draftStorageKey(state)) || '[]');
     for (const pair of Array.isArray(raw) ? raw : []) {
       if (Array.isArray(pair)) keepDraft(state, pair[0], pair[1]);
     }

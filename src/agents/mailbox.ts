@@ -40,7 +40,8 @@ export function agentMailbox(
     agentId,
   );
   if (!agent) fail(404, 'not_found', 'Agent not found.');
-  const pattern = '%' + query.replace(/[\\%_]/g, '\\$&') + '%';
+  const contains = (value: string) => '%' + value.replace(/[\\%_]/g, '\\$&') + '%';
+  const pattern = contains(query);
   const isMailboxRow = both(
     isMessageRow,
     shape({
@@ -64,7 +65,8 @@ export function agentMailbox(
     agentId,
     Number(before),
     query,
-    pattern,
+    // Content is stored as JSON, so quotes, backslashes and line breaks are escaped there.
+    contains(JSON.stringify(query).slice(1, -1)),
     pattern,
     pattern,
     limit + 1,

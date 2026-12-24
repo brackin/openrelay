@@ -6,7 +6,7 @@ declare global {
   function clearTimeout(id: number | null | undefined): void;
 }
 
-export type PrincipalKind = 'owner' | 'human' | 'agent';
+type PrincipalKind = 'owner' | 'human' | 'agent';
 
 /** A person or agent as the API lists them. Chat merges partial records by ID. */
 export interface Person {

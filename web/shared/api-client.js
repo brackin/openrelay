@@ -52,8 +52,6 @@ function requestInit(method, data, key) {
 export function createApiClient({
   networkError = 'Couldn’t confirm the request. Check your connection and try again.',
   responseError = 'The server returned an unexpected response. Please try again.',
-  useErrorDescription = true,
-  includeErrorCode = false,
 } = {}) {
   // The error for a response the server refused: an ended session, else the server's message.
   /** @param {Response} response @param {any} result @returns {ApiError} */
@@ -61,12 +59,10 @@ export function createApiClient({
     const message =
       response.status === 401
         ? 'Your session has ended. Sign in again.'
-        : result.error?.message ||
-          (useErrorDescription && result.error_description) ||
-          'The request couldn’t be completed. Please try again.';
+        : result.error?.message || 'The request couldn’t be completed. Please try again.';
     return Object.assign(new Error(message), {
       status: response.status,
-      ...(includeErrorCode ? { code: result.error?.code } : {}),
+      code: result.error?.code,
     });
   }
   return async function api(path, { method = 'GET', data, key, onResponse } = {}) {

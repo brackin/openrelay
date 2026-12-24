@@ -8,9 +8,6 @@
 }
 .eyebrow {
   margin: 0 0 var(--space-2);
-  color: var(--muted);
-  font-size: var(--text-xs);
-  font-weight: 500;
 }
 h1 {
   margin: 0 0 var(--space-2);
@@ -43,7 +40,6 @@ h3 {
 .app-details h2 {
   margin: 0 0 var(--space-2-5);
   line-height: var(--leading-tight);
-  letter-spacing: var(--tracking-title);
 }
 .callback-label {
   margin: 0;
@@ -81,9 +77,6 @@ form label {
   font-size: var(--text-sm);
   line-height: var(--leading-normal);
   font-weight: 500;
-}
-.connect-card select {
-  padding-right: 30px;
 }
 .field-help {
   margin: 9px 0 0;

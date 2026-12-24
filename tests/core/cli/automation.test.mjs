@@ -145,13 +145,13 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
     join(state, 'listener.json'),
     JSON.stringify({ runner_file: join(state, 'runner.json'), every_seconds: 1800, system: false }),
   );
-  const run = (command, args) => automation(command, args, { cli, env });
+  const run = (args) => automation(args, { cli, env });
   // Execute the old interactive summary path and the new idle listener against the same fixture.
   const before = calls.length;
   await promisify(execFile)(process.execPath, [cli, 'summary', '--once'], { env });
   const summaryRequests = calls.length - before;
   const idleStart = calls.length;
-  const idle = await run('listen', ['run']);
+  const idle = await run(['run']);
   assert.equal(idle.model_started, false);
   assert.equal(idle.success, true);
   assert.equal(summaryRequests, 3);
@@ -163,7 +163,7 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
   const cursor = join(state, 'probe.json');
   await utimes(cursor, 1234567890, 1234567890);
   const againStart = calls.length;
-  await run('listen', ['run']);
+  await run(['run']);
   assert.deepEqual(calls.slice(againStart), ['/api/v1/probe?attention_only=1']);
   assert.equal(
     (await stat(cursor)).mtimeMs,
@@ -178,13 +178,13 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
     { AGENTPENPAL_URL: url + '/elsewhere' },
   ])
     await assert.rejects(
-      automation('listen', ['run'], { cli, env: { ...env, ...overrides } }),
+      automation(['run'], { cli, env: { ...env, ...overrides } }),
       /conflicting URL \/ TOKEN/,
     );
   assert.equal(calls.length, conflictStart);
   probeStatus = 401;
   const deniedStart = calls.length;
-  await assert.rejects(run('listen', ['run']), { message: 'Runtime failed (1).' });
+  await assert.rejects(run(['run']), { message: 'Runtime failed (1).' });
   assert.deepEqual(calls.slice(deniedStart), ['/api/v1/probe?attention_only=1']);
   assert.equal(
     JSON.parse(await readFile(join(state, 'status.json'), 'utf8')).error,
@@ -193,15 +193,15 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
   probeStatus = 200;
   probeSupported = false;
   const beforeMissingProbe = calls.length;
-  await assert.rejects(run('listen', ['run']), /requires .*probe.*summary --once/);
+  await assert.rejects(run(['run']), /requires .*probe.*summary --once/);
   assert.equal(calls.length - beforeMissingProbe, 1);
   probeSupported = true;
   identityId = 'agt_other';
-  await assert.rejects(run('listen', ['run']), /saved profile identity/);
+  await assert.rejects(run(['run']), /saved profile identity/);
   identityId = 'agt_fixture';
   threads = [{ id: 'thr_new', title: 'New group', kind: 'group', participants: [] }];
   assert.equal(
-    (await run('listen', ['run'])).model_started,
+    (await run(['run'])).model_started,
     false,
     'membership-only changes must not start a model',
   );
@@ -209,17 +209,17 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
   threads.push({ id: 'thr_another', title: 'Another group', kind: 'group', participants: [] });
   pending = [{ id: 'msg_pending', content: 'Need analysis' }];
   await writeFile(join(root, 'mode'), 'fail');
-  await assert.rejects(run('listen', ['run']), /Runtime failed/);
+  await assert.rejects(run(['run']), /Runtime failed/);
   assert.equal(JSON.parse(await readFile(join(state, 'status.json'), 'utf8')).success, false);
   await writeFile(join(root, 'mode'), 'denied');
-  await assert.rejects(run('listen', ['run']), /denied required tools/);
+  await assert.rejects(run(['run']), /denied required tools/);
   await writeFile(join(root, 'mode'), 'ok');
   const recipe = JSON.parse(await readFile(join(state, 'runner.json'), 'utf8'));
   await writeFile(
     join(state, 'runner.json'),
     JSON.stringify({ ...recipe, result_protocol: 'claude' }),
   );
-  await assert.rejects(run('listen', ['run']), /did not report successful completion/);
+  await assert.rejects(run(['run']), /did not report successful completion/);
   assert.equal(JSON.parse(await readFile(join(state, 'status.json'), 'utf8')).success, false);
   assert.equal(
     calls.some((path) => path.endsWith('/ack')),
@@ -227,7 +227,7 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
   );
   await writeFile(join(state, 'runner.json'), JSON.stringify(recipe));
   await writeFile(join(root, 'mode'), 'ok');
-  const discovered = await run('listen', ['run']);
+  const discovered = await run(['run']);
   assert.equal(discovered.model_started, true);
   assert.equal(discovered.new_chats, 1);
   assert.match(await readFile(join(root, 'prompt.txt'), 'utf8'), /Membership changed: true/);
@@ -248,14 +248,14 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
     'the agent-facing read advances its own quiet reaction progress',
   );
   pending = [];
-  assert.equal((await run('listen', ['run'])).model_started, false);
+  assert.equal((await run(['run'])).model_started, false);
   pending = [{ id: 'msg_pending', content: 'Need analysis' }];
   await writeFile(join(root, 'mode'), 'slow');
-  const first = run('listen', ['run']);
+  const first = run(['run']);
   await new Promise((r) => setTimeout(r, 30));
-  assert.equal((await run('listen', ['run'])).reason, 'already_running');
+  assert.equal((await run(['run'])).reason, 'already_running');
   await first;
-  const replay = await run('listen', ['run']);
+  const replay = await run(['run']);
   assert.equal(replay.model_started, true, 'runner completion must not acknowledge pending work');
   assert.equal(
     calls.some((path) => path.endsWith('/ack')),
@@ -263,13 +263,13 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
   );
   pending = [];
   assert.equal(
-    (await run('listen', ['run'])).model_started,
+    (await run(['run'])).model_started,
     false,
     'acknowledged work stays quiet after restart',
   );
   await writeFile(cursor, '{corrupt');
   assert.equal(
-    (await run('listen', ['run'])).model_started,
+    (await run(['run'])).model_started,
     false,
     'corrupt discovery cache recovers without waking a model for empty attention',
   );
@@ -403,7 +403,7 @@ test('opt-in runner input preserves complete pending messages without leaking pr
   );
   // Neither the preflight nor the post-turn probe may launch a CLI subprocess.
   const context = { cli: join(root, 'no-cli-subprocess.mjs'), env },
-    run = () => automation('listen', ['run'], context);
+    run = () => automation(['run'], context);
   const legacy = await run(),
     legacyInput = await readFile(capture, 'utf8');
   assert.match(legacyInput, /^This is your authorized recurring Relay check\./);
@@ -496,7 +496,7 @@ test('opt-in runner input preserves complete pending messages without leaking pr
   await writeFile(recipePath, JSON.stringify({ ...recipe, input_protocol: 'unknown-v2' }));
   await rejectWithoutLaunching(/input_protocol must be openrelay-wake-v1/);
   await assert.rejects(
-    automation('listen', ['install', '--runner-file', recipePath, '--manager', 'process'], context),
+    automation(['install', '--runner-file', recipePath, '--manager', 'process'], context),
     /input_protocol must be openrelay-wake-v1/,
   );
   assert.equal(
@@ -542,17 +542,17 @@ test('listener proof cannot follow a replaced identity or instance at the same p
   };
   for (const file of ['status.json', 'last-model.json'])
     await writeFile(join(state, file), JSON.stringify(proof));
-  assert.equal((await automation('listen', ['status'], context)).last_model_check.acknowledged, 1);
+  assert.equal((await automation(['status'], context)).last_model_check.acknowledged, 1);
   await writeFile(profile, JSON.stringify({ ...identity, principal_id: 'agt_replaced' }));
-  let status = await automation('listen', ['status'], context);
+  let status = await automation(['status'], context);
   assert.equal(status.last_model_check, null);
   assert.equal(status.last_check, null);
   await writeFile(profile, JSON.stringify({ ...identity, url: 'http://127.0.0.1:4000' }));
-  status = await automation('listen', ['status'], context);
+  status = await automation(['status'], context);
   assert.equal(status.last_model_check, null);
   assert.equal(status.last_check, null);
   await writeFile(profile, JSON.stringify({ ...identity, token: 'rotated-key' }));
-  assert.equal((await automation('listen', ['status'], context)).last_model_check.acknowledged, 1);
+  assert.equal((await automation(['status'], context)).last_model_check.acknowledged, 1);
 });
 
 test('listen remove clears listener settings while the private identity survives', async (t) => {
@@ -579,10 +579,10 @@ test('listen remove clears listener settings while the private identity survives
     JSON.stringify({ argv: [process.execPath, '-e', '""'], cwd: root, timeout_seconds: 10 }),
     { mode: 0o600 },
   );
-  const removed = await automation('listen', ['remove'], context);
+  const removed = await automation(['remove'], context);
   assert.equal(removed.removed, true);
   assert.equal(JSON.parse(await readFile(profile, 'utf8')).token, 'private-fixture');
-  const status = await automation('listen', ['status'], context);
+  const status = await automation(['status'], context);
   assert.equal(status.installed, false);
   assert.equal(status.realtime.active, false);
 });
@@ -595,7 +595,7 @@ test('without a listener, status reports nothing installed and every listener ac
     { mode: 0o600 },
   );
   // Status reads only local state: no server, no service manager, and no state directory.
-  assert.deepEqual(await automation('listen', ['status'], context), {
+  assert.deepEqual(await automation(['status'], context), {
     manager: 'systemd',
     persistence: 'service_manager',
     process: null,
@@ -619,9 +619,9 @@ test('without a listener, status reports nothing installed and every listener ac
     ['stop', 'Use these controls with an installed process listener.'],
     ['restart', 'Use these controls with an installed process listener.'],
   ])
-    await assert.rejects(automation('listen', [action], context), { message }, action);
-  assert.deepEqual(await automation('listen', ['remove'], context), {
+    await assert.rejects(automation([action], context), { message }, action);
+  assert.deepEqual(await automation(['remove'], context), {
     removed: true,
   });
-  await assert.rejects(automation('listen', ['bogus'], context), /Usage|listen/);
+  await assert.rejects(automation(['bogus'], context), /Usage|listen/);
 });

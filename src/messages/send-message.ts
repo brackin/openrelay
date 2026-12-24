@@ -222,14 +222,9 @@ export const sendMessage = operation({
       expected_recipients: toolMembers
         .optional()
         .describe('Optional reply guard. Reject a changed recipient set.'),
-      // Retired inline-mention spans: hosts with an older cached tool list may still send them.
-      text_mentions: z
-        .array(z.unknown())
-        .optional()
-        .describe('Retired and ignored. Use mentions to select recipients.'),
       idempotency_key: z.string().min(1).max(128),
     },
-    request: ({ idempotency_key, text_mentions: _retired, ...body }) => ({
+    request: ({ idempotency_key, ...body }) => ({
       body,
       key: idempotency_key,
     }),

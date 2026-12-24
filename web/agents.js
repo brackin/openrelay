@@ -21,7 +21,7 @@ import * as access from './settings/access.js';
 import { forgetIdentityDrafts } from './chat/draft-store.js';
 import { SharedInstructions } from './settings/shared-instructions.js';
 import { WakeDialog } from './settings/wake-dialog.js';
-import { $, el, button, icon } from './shared/dom.js';
+import { $, el, button, icon, wireSkipLink } from './shared/dom.js';
 import { watchPage } from './shared/pwa.js';
 import { wireSubmitShortcut } from './shared/submit-shortcut.js';
 wireSubmitShortcut();
@@ -316,9 +316,14 @@ async function consumeWakeLink() {
   if (!agent) return;
   params.delete('wake-agent');
   history.replaceState(null, '', location.pathname + (params.size ? '#' + params : ''));
+  if (agent.connection_state !== 'connected') {
+    setError(`${agent.name} isn’t connected yet. Connect it, then set up message notifications.`);
+    return;
+  }
   await wakeDialog.open(agent);
 }
 
+wireSkipLink();
 window.addEventListener('hashchange', () => {
   void routeSettings();
   if (settingsView() === 'receiving' || retryDelay) void refresh();

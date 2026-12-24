@@ -100,3 +100,25 @@ test('closing takes a thread root and a boolean', async (t) => {
     f.call('/topics/' + root.id + '/closed', { key: f.owner.key, method: 'DELETE' }),
   );
 });
+
+test('closing settles deliveries without counting as agent activity, and open tabs notice it', async (t) => {
+  const f = await conversationFixture(t);
+  const cookie = await f.session();
+  const cursor = async () =>
+    (await f.call('/browser/changes', { key: null, headers: { Cookie: cookie } })).data
+      .closed_topics;
+  const lastAck = async () =>
+    (await f.call('/agents/receiving', { key: f.owner.key })).data.items.map(
+      ({ last_ack_at }) => last_ack_at,
+    );
+  const root = (await f.send({ thread_id: 'thr_team' }, f.owner)).data.message;
+  const open = await cursor();
+  const close = (closed) =>
+    f.call(`/topics/${root.id}/closed`, { method: 'PUT', key: f.owner.key, body: { closed } });
+  assert.equal((await close(true)).status, 200);
+  assert.deepEqual((await f.call('/inbox')).data.items, []);
+  assert.deepEqual(await lastAck(), [null, null, null]);
+  assert.notEqual(await cursor(), open);
+  await close(false);
+  assert.equal(await cursor(), open);
+});

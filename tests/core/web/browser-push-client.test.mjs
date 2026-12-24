@@ -209,7 +209,7 @@ test('a permission result after logout cannot create a subscription or persist a
   f.controls.request = () => permission.promise;
   await f.client.setIdentity(person);
   const pending = f.client.enable(),
-    reset = f.client.reset();
+    reset = f.client.setIdentity(null);
   permission.resolve('granted');
   assert.equal(await pending, false);
   await reset;
@@ -306,7 +306,7 @@ test('only matching or legacy service-worker signals refresh this identity; logo
   message({ data: { type: 'mailbox_changed', principal_id: person.id } });
   message({ data: { type: 'mailbox_changed' } });
   assert.equal(f.pushed.length, 2);
-  await f.client.reset();
+  await f.client.setIdentity(null);
   message({ data: { type: 'mailbox_changed', principal_id: person.id } });
   assert.equal(f.pushed.length, 2);
 });
@@ -403,14 +403,14 @@ test('a stale tab signing out cannot retire the subscription another identity en
     'openrelay.browser-push-owner',
     JSON.stringify({ principal_id: other.id, endpoint: replacement.endpoint }),
   );
-  await f.client.reset();
+  await f.client.setIdentity(null);
   assert.equal(f.current(), replacement);
   assert.equal(f.counts.unsubscribe, 0);
   assert.match(f.client.status().message, /Sign in/);
   const currentTab = f.make();
   f.storage.set(preference(other.id), 'on');
   await currentTab.setIdentity(other);
-  await currentTab.reset();
+  await currentTab.setIdentity(null);
   assert.equal(f.current(), null);
   assert.equal(
     f.counts.unsubscribe,
@@ -472,7 +472,7 @@ test('unauthorized callbacks can reset identity without a stale operation replac
       throw Object.assign(new Error('Session ended'), { status: 401 });
     },
     onUnauthorized: () => {
-      void client.reset();
+      void client.setIdentity(null);
     },
   });
   await client.setIdentity(person);

@@ -91,7 +91,7 @@ export const AgentNotification = z
   )
   .meta({ id: 'AgentNotification' });
 export const WakeWebhookStatus = component('WakeWebhookStatus', {
-  provider: z.enum(['grokbot', 'claude']),
+  provider: z.enum(['grokbot', 'claude', 'webhook']),
   state: z.enum(WEBHOOK_STATES),
   attempts: z.int().min(0),
   last_attempt_at: nullableDate,
@@ -137,9 +137,6 @@ export const CoordinationVersion = component('CoordinationVersion', {
     ),
     guide_path: z.string().min(1).max(200),
     capabilities: z.array(id),
-    retired_surfaces: z
-      .array(id)
-      .describe('Retired Relay features. Older skill or policy text may still refer to them.'),
   }),
 });
 export const CoordinationChanges = component('CoordinationChanges', {
@@ -201,8 +198,8 @@ const wakeLimits = {
 export const NativeWakeStatus = component('NativeWakeStatus', {
   supported: z.boolean(),
   configured: z.boolean(),
-  available_providers: z.array(z.enum(['grokbot', 'claude'])),
-  provider: z.literal(['grokbot', 'claude', null]),
+  available_providers: z.array(z.enum(['grokbot', 'claude', 'webhook'])),
+  provider: z.literal(['grokbot', 'claude', 'webhook', null]),
   automatic_wake: z.boolean(),
   state: z.enum([
     'unsupported',
@@ -232,6 +229,11 @@ export const WakeObservationUnavailable = component('WakeObservationUnavailable'
   supported: z.literal(true),
   load_error: z.literal(true),
   state: z.literal('unavailable'),
+});
+export const EventStreamStatus = component('EventStreamStatus', {
+  supported: z.boolean(),
+  connected: z.boolean(),
+  connections: nonnegativeInteger,
 });
 export const EventWakeStatus = component('EventWakeStatus', {
   supported: z.boolean(),

@@ -81,13 +81,12 @@ export function title(state, thread) {
 }
 /** @param {ChatState} state @param {string} name @param {string} id */
 export function avatar(state, name, id) {
-  const person = state.people.get(id);
-  return profileIcon({ ...person, name, id }, { images: Boolean(person) });
+  return profileIcon({ ...state.people.get(id), name, id });
 }
 // The pane's conversation: the reply thread's for 'topic', else the open one, else Team.
 /** @param {ChatState} state @param {PaneName} [prefix] */
 export function selectedThread(state, prefix = 'main') {
-  return PANES[prefix].thread(state) || state.team;
+  return PANES[prefix].thread(state) || state.threads.get('thr_team');
 }
 // Active members other than me, who a message can notify.
 /** @param {ChatState} state @param {Thread | null | undefined} thread */

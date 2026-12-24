@@ -63,6 +63,7 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `chat/chat-motion.js` | Library | Chat motion from the design-system motion tokens: arrivals, a confirmed send, panels, crossfades, the jump control, reactions and a quiet line fading out; the reduced-motion preference; and the guard that keeps updates from disturbing selection. |
 | `chat/chat-navigation.js` | Library | Chat view permissions for saved links and sidebar clicks, URL updates, selecting a conversation (showing its kept rows at once when opened again), opening and closing a reply thread, and the phone drawer. |
 | `chat/chat-people.js` | Library | Chat: the roster, names, conversation titles, membership, who a message can notify, avatars, times and message previews. |
+| `chat/chat-search.js` | Library | Quick full-text message search (`Cmd+K` / `Ctrl+K`) with debounced FTS5 queries, keyboard navigation, and direct jumps. |
 | `chat/chat-presence.js` | Library | Chat: the agent presence lookup and activity on avatars and conversation rows, including the Disabled label. |
 | `chat/chat-scroll.js` | Library | Chat: scroll anchors, pinning to the end, keeping the reader's place through a change outside a render, the channel's place beside a thread, and scrolling one pane to a message. |
 | `chat/chat-send.js` | Library | Chat: sending with a kept attempt for Retry, and showing a message this page posted. |
@@ -94,7 +95,7 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `messages/reaction-popovers.js` | Library | Emoji search, picker and the list of people who reacted. |
 | `shared/modal.js` | Library | The shared form dialog, one-time secret display and toast for the sign-in page and Access. |
 | `chat/paged-feed.js` | Library | Paged history shared by the chat transcript, its reply thread, Tasks, the Inbox and the agent mailbox: cursors, older pages, merging and de-duplication. |
-| `shared/pwa.js` | Library | Install button, offline banner, viewport sizing and visibility-aware refresh for chat, Settings, Help and the Inbox badge. |
+| `shared/pwa.js` | Library | Install action, offline banner, viewport sizing and visibility-aware refresh for chat, Settings, Help and the Inbox badge. |
 | `messages/read-receipts.js` | Library | Fetches and shows who has read a message in a hover or pinned popover. |
 | `settings/receiving-status.js` | Library | Connection diagnostics and wake status, using the same observations and refresh timer as the Agents tab. Keep filters and detail actions mounted across refreshes so keyboard focus stays put. |
 | `settings/shared-instructions.js` | Library | Shared instruction editor, unsaved drafts and version conflicts. |
@@ -125,12 +126,12 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | File | Owns |
 | --- | --- |
 | `styles/design-system.css` | Shared cascade manifest importing `styles/ds-tokens.css` (Inter font face, color, type, spacing and motion tokens), `styles/ds-base.css` (reset, focus, brand and `.openrelay-logo`/`.openrelay-mark` activity tiles), `styles/ds-controls.css` (shared buttons, switches, form fields, cards, dialogs and empty states), `styles/ds-layout.css` (full-page states, banners, app header, settings/help rail, popovers and avatars), and `styles/ds-loaders.css` (workspace loaders, chat skeleton, touch rules, disclosures and reduced-motion guards) |
-| `styles/conversations.css` | Chat cascade manifest importing `styles/chat-shell.css` (viewport shell, sidebar, Between agents, presence, footer), `styles/chat-transcript.css` (panes, headings, messages, edits, collapse, Markdown, thread summaries, closing), `styles/chat-composer.css` (floating composer, Send, Notify picker), `styles/chat-live.css` (working row, shimmer, jump control, skeletons, unread, receipts, empty states), `styles/chat-responsive.css` (breakpoints and touch layouts), and `styles/chat-channels.css` (custom channels and member picker) |
+| `styles/conversations.css` | Chat cascade manifest importing `styles/chat-shell.css` (viewport shell, sidebar, Between agents, presence, footer), `styles/chat-transcript.css` (`styles/chat-header.css`, `styles/chat-messages.css`, `styles/chat-topics.css`), `styles/chat-composer.css` (floating composer, Send, Notify picker), `styles/chat-live.css` (working row, shimmer, jump control, skeletons, unread, receipts, empty states), `styles/chat-responsive.css` (breakpoints and touch layouts), `styles/chat-channels.css` (custom channels and member picker), and `styles/chat-search.css` (`Cmd+K` quick message search dialog) |
 | `styles/message-reactions.css`, `styles/message-media.css`, `styles/message-mentions.css` | Reactions, a message's floating action bar and reaction details, inline media, mention suggestions |
 | `styles/inbox.css`, `styles/inbox-badge.css` | The Inbox and its badge |
 | `styles/owner-questions.css` | The "Waiting on you" rows and Resolve, and the question banner in a thread or DM |
 | `styles/tasks.css` | Tasks cascade manifest importing `styles/tasks-list.css` (shell header, rows, status rings), `styles/tasks-detail.css` (detail pane, timeline, editor dialogs), and `styles/tasks-cards.css` (chat task cards, message actions, responsive rules and pickup motion) |
-| `styles/agents.css`, `styles/access.css`, `styles/receiving-status.css` | Settings cascade manifest importing `styles/agents-shell.css` (rail, agent cards, detail dialog, advanced tools) and `styles/agents-connect.css` (connection wizard, setup prompts, instructions editor, mobile rules), plus Access and connection diagnostics |
+| `styles/agents.css`, `styles/access.css`, `styles/receiving-status.css` | Settings cascade manifest importing `styles/agents-shell.css` (rail, agent cards, detail dialog, advanced tools) and `styles/agents-connect.css` (`styles/agents-wizard.css`, `styles/agents-detail.css`, `styles/agents-responsive.css`), plus Access and connection diagnostics |
 | `styles/management.css`, `styles/modal.css` | Owner setup, sign-in and invitation forms, plus the key dialog and toast shared with Settings |
 | `styles/profile-icons.css` | Shared icon picker for Settings and new MCP identities |
 | `styles/mcp-connect.css` | MCP consent |

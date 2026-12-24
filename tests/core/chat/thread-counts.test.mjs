@@ -32,6 +32,7 @@ test('sender index backfills retained message counts after later migrations alre
     );
   const before = snapshot();
   for (const message of before[0]) message.audience = null;
+  for (const delivery of before[1]) delivery.settled = 0;
   migrate(db, 'migrations');
   migrate(db, 'migrations');
   assert.deepEqual(snapshot(), before);

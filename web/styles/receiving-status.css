@@ -294,7 +294,7 @@
   min-width: 180px;
   flex: 1;
   background: var(--canvas);
-  font-size: var(--text-sm);
+  font-size: var(--field-font-size, var(--text-sm));
 }
 .mailbox-workspace {
   display: grid;
@@ -568,7 +568,6 @@
   .mailbox-toolbar input {
     max-width: none;
     flex-basis: 100%;
-    font-size: var(--text-lg);
   }
   .mailbox-tabs {
     width: 100%;

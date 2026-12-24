@@ -59,7 +59,7 @@ export const SHARED_CHANNELS = [
  * selected conversation's key, which is null before one is chosen. transcripts keeps the rows of
  * the last few conversations left, by ID, to show at once when one opens again; they are a
  * preview only, replaced by the conversation's own load.
- * @typedef {{ me: Person | null, selected: string | null, team: Thread | null, view: ViewName, taskId: string | null,
+ * @typedef {{ me: Person | null, selected: string | null, view: ViewName, taskId: string | null,
  *   people: Map<string, Person>, threads: Map<string | null | undefined, Thread>, channels: Map<string, Thread>,
  *   customChannels: Map<string,Thread>, channelVersion: number,
  *   channelErrors: Map<string, { thread_id: string, message: string }>, threadPages: { next: string, hasMore: boolean }[],
@@ -167,7 +167,6 @@ export function identityState(me, selected) {
   return {
     me,
     selected,
-    team: null,
     view: 'chat',
     taskId: null,
     people: new Map(),

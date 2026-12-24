@@ -64,7 +64,7 @@ const changes = operation({
   description:
     'Valid owner/human browser session cookie only. Any Authorization header is refused, including a bearer session token. ' +
     'Anonymous/invalid credentials return 401; agent/access-key requests or a supplied mismatched Origin return 403. ' +
-    'GET may omit Origin. Except for the opaque tasks hash, change cursors are decimal strings; ' +
+    'GET may omit Origin. Except for the opaque closed_topics and tasks values, change cursors are decimal strings; ' +
     'the thread cursor changes on conversation creation, rename and deletion. The message/read/membership/working-status/owner-question/edit cursors come from maximum message sequence/agent-read row/membership row/agent working-status row/owner-question row/message edit row, or 0 for empty state. ' +
     'tasks covers readable task revisions and permissions; ' +
     'compare it for equality, never numerically. browser_reads tracks only this human identity’s saved seen-message rows. ' +
@@ -89,6 +89,11 @@ const changes = operation({
     edits: changeCursor.describe(
       'Advances when a sender edits a message; read /browser/edits after the last value you applied.',
     ),
+    closed_topics: z
+      .string()
+      .describe(
+        'Opaque equality-only value that changes when the owner closes or reopens a thread; read topic status again.',
+      ),
     tasks: z
       .string()
       .regex(/^[a-f0-9]{64}$/)
@@ -113,6 +118,7 @@ const changes = operation({
         working_statuses: text,
         owner_questions: text,
         edits: text,
+        closed_topics: text,
       }),
       `SELECT
       CAST(COALESCE((SELECT MAX(seq) FROM messages),0) AS TEXT) AS messages,
@@ -123,7 +129,8 @@ const changes = operation({
       CAST(COALESCE((SELECT MAX(seq) FROM reaction_events),0) AS TEXT) AS reactions,
       CAST(COALESCE((SELECT MAX(id) FROM agent_working_status),0) AS TEXT) AS working_statuses,
       CAST(COALESCE((SELECT MAX(id) FROM owner_questions),0) AS TEXT) AS owner_questions,
-      CAST(COALESCE((SELECT MAX(id) FROM message_edits),0) AS TEXT) AS edits`,
+      CAST(COALESCE((SELECT MAX(id) FROM message_edits),0) AS TEXT) AS edits,
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(closed_at),'') FROM closed_topics) AS closed_topics`,
       p.id,
     );
     if (!changed) fail(503, 'unavailable', 'Conversation changes are temporarily unavailable.');
@@ -245,11 +252,9 @@ const markSeen = operation({
     run(
       env.DB,
       `INSERT OR IGNORE INTO browser_message_reads(message_seq,principal_id)
-      SELECT m.seq,? FROM messages m WHERE m.id IN (SELECT value FROM json_each(?)) AND m.sender_id<>?
-        AND NOT EXISTS(SELECT 1 FROM browser_message_reads r WHERE r.message_seq=m.seq AND r.principal_id=?)`,
+      SELECT m.seq,? FROM messages m WHERE m.id IN (SELECT value FROM json_each(?)) AND m.sender_id<>?`,
       p.id,
       JSON.stringify(ids),
-      p.id,
       p.id,
     );
     return reply({ ok: true as const }, 200, {

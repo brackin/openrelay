@@ -104,7 +104,6 @@ test('authenticated reads are compact and conditional', async (t) => {
     full.data.release.guide_path,
     '/references/installation.md#update-an-existing-client',
   );
-  assert.deepEqual(metadata.data.release.retired_surfaces, ['wiki', 'polls']);
   assert.ok(metadata.data.release.capabilities.includes('batch_ack'));
   assert.ok(metadata.data.release.capabilities.includes('inbox_context'));
   assert.ok(full.data.release.capabilities.includes('file_replies'));
@@ -145,35 +144,10 @@ test('authenticated reads are compact and conditional', async (t) => {
   );
   await expectStatus(404, call('/coordination/status'));
   await expectStatus(404, call('/coordination/notify', { body: { version: 1 } }));
-});
-
-test('the retired acknowledgment is a compatible no-op for agents', async (t) => {
-  const { call, a, count } = await fixture(t);
-  await call('/coordination', {
-    method: 'PUT',
-    body: { instructions: 'Second policy.', expected_version: 1 },
-  });
-  const before = await call('/coordination', { key: a.key });
-  for (const reported of [1, 2, 99]) {
-    const ack = await call('/coordination/ack', {
-      key: a.key,
-      body: { version: reported },
-    });
-    assert.equal(ack.status, 200);
-    assert.deepEqual(ack.data, { version: 2, recorded: false, up_to_date: reported === 2 });
-  }
-  assert.equal(await count('coordination_acknowledgments'), 0);
-  assert.equal(
-    (
-      await call('/coordination', {
-        key: a.key,
-        extra: { 'If-None-Match': before.headers.get('etag') },
-      })
-    ).status,
-    304,
-    'reporting a version changes nothing',
-  );
-  await expectStatus(400, call('/coordination/ack', { key: a.key, body: { version: 0 } }));
+  const ack = await call('/coordination/ack', { key: a.key, body: { version: 99 } });
+  assert.equal(ack.status, 200);
+  assert.equal(ack.data.recorded, false);
+  assert.equal(ack.data.up_to_date, false);
   await expectStatus(403, call('/coordination/ack', { body: { version: 1 } }));
 });
 

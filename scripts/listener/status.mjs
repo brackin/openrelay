@@ -6,7 +6,7 @@
 // identity and recipe stay.
 import { rm } from 'node:fs/promises';
 import { processStatus, startProcess, stopProcess } from './process.mjs';
-import { locked, identityState } from './context.mjs';
+import { locked, identityState, insideOwnTurn } from './context.mjs';
 import { timerState, unitState, stopUnits, deleteUnits, systemctl } from './units.mjs';
 
 /** @typedef {import('./context.mjs').ListenerContext} ListenerContext */
@@ -61,6 +61,9 @@ export async function status(ctx) {
     last_model_check: await identityState(ctx, at('last-model.json')),
   };
 }
+// Restarting stops the listener's workers first, including the turn that asked.
+const ownTurn =
+  'This listener is running the current turn, so it was not restarted. Run listen restart from another session.';
 /**
  * listen start, stop and restart for a process-managed listener.
  * @param {ListenerContext} ctx
@@ -68,6 +71,7 @@ export async function status(ctx) {
  */
 export async function control(ctx, action) {
   if (!ctx.processManaged) throw Error('Use these controls with an installed process listener.');
+  if (action === 'restart' && insideOwnTurn(ctx)) throw Error(ownTurn);
   if (action !== 'start') await stopProcess(ctx.root);
   if (action === 'stop') return { stopped: true, identity_and_schedule_preserved: true };
   const managed = await startProcess({
@@ -81,11 +85,13 @@ export async function control(ctx, action) {
 /**
  * After the CLI's files were updated: restarts a running listener so it runs the new code. A
  * process listener restarts its supervisor; a systemd listener restarts its long-running watch
- * (the timer already starts a fresh check each time). A stopped listener stays stopped.
+ * (the timer already starts a fresh check each time). A stopped listener stays stopped, and one
+ * running this very turn keeps its current code until it restarts.
  * @param {ListenerContext} ctx
  */
 export async function restartRunning(ctx) {
   if (!ctx.settings) return { installed: false, restarted: false };
+  if (insideOwnTurn(ctx)) return { installed: true, restarted: false, next: ownTurn };
   if (ctx.processManaged) {
     if (!(await processStatus(ctx.root)).active)
       return { installed: true, manager: 'process', restarted: false };

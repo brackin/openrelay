@@ -30,6 +30,7 @@ import {
 } from './delivery/native-wake';
 import { eventWakeOperations, otherEventWakeMethods } from './mcp/mcp-events';
 import { messageOperations } from './messages/message-routes';
+import { searchOperations } from './messages/search';
 import { browserEditOperations, messageEditOperations } from './messages/message-edits';
 import { acknowledgmentOperations } from './messages/acknowledgments';
 import type { Auth, Context, Method, Operation, Refusals, SignedIn } from './operations';
@@ -45,14 +46,6 @@ export type Table = (Route | Operation)[];
 
 /** The HTTP API under /api/v1. */
 export const routes: Table = [
-  // There is no agent push stream. Installed clients fall back to periodic checks
-  // on exactly this 501 realtime_unavailable, here and from /realtime/ticket.
-  {
-    method: 'GET',
-    path: '/events',
-    auth: 'public',
-    run: () => fail(501, 'realtime_unavailable', 'This deployment uses periodic receiving.'),
-  },
   ...pairingOperations,
   ...publicOperations,
   // Every later request is signed in, including one that ends in 404.
@@ -137,6 +130,7 @@ export const routes: Table = [
   ...adminOperations,
   ...threadOperations,
   ...messageOperations,
+  ...searchOperations,
   ...messageEditOperations,
   ...acknowledgmentOperations,
 ];

@@ -12,7 +12,6 @@ import { fileURLToPath } from 'node:url';
 /**
  * @typedef {{ executable: string, cwd: string, skill?: string, timeout_ms?: number, routing?: { enabled?: boolean },
  *   api?: import('./hermes-api.mjs').HermesApi }} HermesConfig
- * @typedef {Error & { kind?: string, session_id?: string }} HermesError
  */
 
 /** @param {string} line */
@@ -57,34 +56,6 @@ export function validateHermesResult(output) {
   return { success: true, session_id: result.session_id };
 }
 
-// An interrupted stream may still identify a session waiting for approval.
-/** @param {string} output */
-function resultSession(output) {
-  let session;
-  for (const line of output.split('\n')) {
-    const event = hermesEvent(line);
-    if (
-      event?.type === 'result' &&
-      typeof event.session_id === 'string' &&
-      event.session_id.length <= 512
-    )
-      session = event.session_id;
-  }
-  return session;
-}
-// Exit 3 waits for an approval or clarification. Keep the original native session
-// so its approval can be resumed.
-/** @param {number | null} code @param {string} output */
-function exitError(code, output) {
-  if (code !== 3) return Error('hermes_failed');
-  /** @type {HermesError} */
-  const error = Error('hermes_approval_or_clarification_pending');
-  error.kind = 'approval_pending';
-  const session = resultSession(output);
-  if (session !== undefined) error.session_id = session;
-  return error;
-}
-
 // Runs one Hermes one-shot process and resolves its output. A timeout, a stop
 // signal to this process or oversized output stops it; any failed exit rejects.
 /** @param {HermesConfig} config @param {string} prompt @param {string[]} args @returns {Promise<string>} */
@@ -120,9 +91,8 @@ async function spawnHermes(config, prompt, args) {
     const [code] = await once(child, 'close').catch(() => {
       throw Error('hermes_unavailable');
     });
-    const output = Buffer.concat(chunks).toString('utf8');
-    if (code !== 0 || failed) throw exitError(code, output);
-    return output;
+    if (code !== 0 || failed) throw Error('hermes_failed');
+    return Buffer.concat(chunks).toString('utf8');
   } finally {
     clearTimeout(timer);
     clearTimeout(killTimer);
