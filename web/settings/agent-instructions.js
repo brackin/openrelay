@@ -22,6 +22,10 @@ export class AgentInstructions {
   saved = { instructions: '', voice: '' };
   busy = false;
 
+  /** Whether closing may go ahead: there is no unsaved text, or the owner discards it. */
+  mayClose() {
+    return !this.changed() || confirm('Discard your unsaved instructions?');
+  }
   changed() {
     return (
       this.saved.instructions !== this.field.value.trim() ||

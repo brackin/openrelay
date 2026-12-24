@@ -67,7 +67,6 @@ export class Inbox {
   marking = false;
   loadError = '';
   markError = '';
-  openError = '';
 
   constructor(options) {
     this.options = options;
@@ -81,7 +80,6 @@ export class Inbox {
     this.find('.inbox-mark').addEventListener('click', () => void this.markAll());
     this.find('.inbox-more').addEventListener('click', () => void this.refresh(true));
     this.find('.inbox-retry').addEventListener('click', () => {
-      this.openError = '';
       if (this.markError) void this.markAll();
       else void this.refresh();
     });
@@ -109,10 +107,7 @@ export class Inbox {
   setVisible(visible) {
     const opening = this.container.hidden && visible;
     this.container.hidden = !visible;
-    if (!visible) {
-      this.openError = '';
-      return;
-    }
+    if (!visible) return;
     void this.refresh();
     if (opening) {
       getChatMotion(this.container.ownerDocument).open(this.container);
@@ -126,7 +121,7 @@ export class Inbox {
     this.cursor = null;
     this.loading = null;
     this.queued = false;
-    this.loadError = this.markError = this.openError = '';
+    this.loadError = this.markError = '';
     this.render();
   }
 
@@ -226,17 +221,13 @@ export class Inbox {
   }
 
   rowFor(id) {
-    const row = button('', 'inbox-item', async (event) => {
+    const row = button('', 'inbox-item', async () => {
       const current = this.items?.find((item) => item.id === id);
       if (!current) return;
       const owner = this.identity;
-      this.openError = '';
       row.setAttribute('aria-busy', 'true');
       try {
-        await this.options.onOpen(current, event);
-      } catch {
-        if (owner === this.identity && !this.container.hidden)
-          this.openError = 'Couldn’t open this message. Try again.';
+        await this.options.onOpen(current);
       } finally {
         row.removeAttribute('aria-busy');
         if (owner === this.identity) this.render();
@@ -300,7 +291,7 @@ export class Inbox {
     const { list, container, items } = this;
     const focused = /** @type {Element} */ (document.activeElement),
       hadFocus = container.contains(focused);
-    const error = this.openError || this.markError || this.loadError;
+    const error = this.markError || this.loadError;
     this.renderToolbar(error);
     list.setAttribute('aria-busy', String(Boolean(this.loading)));
     this.renderRows();

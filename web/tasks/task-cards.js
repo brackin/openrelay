@@ -291,14 +291,13 @@ export function createTaskCards({ api, onOpen, name = () => '', face = () => nul
       { within: element, pin: () => false },
     );
   });
-  /** @param {string} id @param {Task | null} [task] @param {string} [offeredTo] The one agent a private offer went to. */
-  function card(id, task = null, offeredTo = '') {
+  /** @param {string} id @param {string} offeredTo The one agent a private offer went to. */
+  function card(id, offeredTo) {
     const link = el('a', 'task-card');
     link.href = '/#task=' + id;
     link.dataset.taskId = id;
     if (offeredTo) link.dataset.offeredTo = offeredTo;
-    paintTaskCard(link, task, { name, face });
-    if (task) link.dataset.loaded = 'true';
+    paintTaskCard(link, null, { name, face });
     link.addEventListener('click', (event) => {
       if (!event.metaKey && !event.ctrlKey && !event.shiftKey && event.button === 0) {
         event.preventDefault();
@@ -316,7 +315,7 @@ export function createTaskCards({ api, onOpen, name = () => '', face = () => nul
     if (showsContent(message, reference)) group.append(rendered);
     const offeredTo = offeredOnlyTo(message);
     for (const id of ids) {
-      const link = card(id, null, offeredTo);
+      const link = card(id, offeredTo);
       if (id === reference && message.content.event === 'completed')
         link.classList.add('is-completion');
       group.append(link);
@@ -324,7 +323,6 @@ export function createTaskCards({ api, onOpen, name = () => '', face = () => nul
     return group;
   }
   return {
-    card,
     decorate,
     ...refresh,
     needsRefresh: () => Boolean(document.querySelector('.task-card:not([data-loaded])')),

@@ -19,7 +19,7 @@ import { Tasks } from './tasks/tasks.js';
 import { wireSubmitShortcut } from './shared/submit-shortcut.js';
 import { createTaskCards } from './tasks/task-cards.js';
 import { LiveUpdates } from './chat/live-updates.js';
-import { $ } from './shared/dom.js';
+import { $, wireSkipLink } from './shared/dom.js';
 import { wireAppViewport } from './shared/pwa.js';
 import { createChatState, stillOpen } from './chat/chat-state.js';
 import { avatar, personName } from './chat/chat-people.js';
@@ -188,6 +188,7 @@ const chat = {
 // composer before its own keys, so Enter and Tab choose a suggestion before Enter sends, and the
 // components above registered their document and window listeners before the ones here.
 wireAppViewport();
+wireSkipLink();
 wireComposerInputs(chat);
 wireLogout(chat);
 wireMissedMessages(chat);

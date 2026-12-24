@@ -186,6 +186,19 @@ export function tree(node, ...children) {
   return node;
 }
 
+/** @type {WeakMap<Element, string>} */ const rendered = new WeakMap();
+/**
+ * Replaces a list's rows only when they read differently, so a background refresh leaves focus
+ * and open controls alone.
+ * @param {Element} list @param {Element[]} rows
+ */
+export function renderRows(list, rows) {
+  const markup = rows.map((row) => row.outerHTML).join('');
+  if (rendered.get(list) === markup && list.childElementCount === rows.length) return;
+  rendered.set(list, markup);
+  list.replaceChildren(...rows);
+}
+
 /** Shows a status message and hides the node while the message is empty. @param {HTMLElement} node @param {string} text */
 export function say(node, text) {
   node.textContent = text;

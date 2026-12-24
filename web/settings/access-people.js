@@ -1,6 +1,6 @@
 // @ts-check
 // Workspace profiles. The page owns navigation and decides when to reload the directory.
-import { profileIcon, createIconPicker, tree } from './settings-content.js';
+import { profileIcon, createIconPicker, renderRows, tree } from './settings-content.js';
 import { openModal, field, closeModal } from '../shared/modal.js';
 import { $, el, button } from '../shared/dom.js';
 import { api, state, isOwner } from './settings-session.js';
@@ -120,8 +120,9 @@ function principalCard(p, actions) {
 export function renderPeople(principals, actions) {
   const showDisabled = $('input#show-disabled').checked;
   $('.show-disabled').hidden = !principals.some((p) => p.kind === 'human' && !p.active);
-  $('#principal-grid').replaceChildren(
-    ...principals
+  renderRows(
+    $('#principal-grid'),
+    principals
       .filter((p) => p.kind !== 'agent' && p.id !== state.me?.id && (p.active || showDisabled))
       .map((p) => principalCard(p, actions)),
   );

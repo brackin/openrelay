@@ -19,6 +19,11 @@ function memory() {
     getItem: (key) => data.get(key) || null,
     setItem: (key, value) => data.set(key, value),
     removeItem: (key) => data.delete(key),
+    /** The first draft kept, as a reopened page would read it. */
+    draft() {
+      const [saved] = data.values();
+      return Object.values(JSON.parse(saved).drafts)[0] ?? null;
+    },
   };
 }
 
@@ -47,13 +52,13 @@ test('task retries retain the original body, key and revision across reopening',
     ),
   );
   const resumed = createTasksStore({ api, identity: { id: 'person' }, storage });
-  assert.equal(resumed.draft().value.title, 'Draft');
-  assert.equal(resumed.draft().value.available_to_agents, true);
-  assert.equal(resumed.draft().value.requested_to, null);
+  assert.equal(storage.draft().value.title, 'Draft');
+  assert.equal(storage.draft().value.available_to_agents, true);
+  assert.equal(storage.draft().value.requested_to, null);
   await resumed.retry();
   assert.deepEqual(calls[1], calls[0]);
   assert.equal(resumed.pending(), null);
-  assert.equal(resumed.draft(), null);
+  assert.equal(storage.draft(), null);
 });
 
 test('late task writes cannot repopulate local state after signout', async () => {
@@ -95,13 +100,13 @@ test('conflicts retain the edit draft but permit a new reviewed operation', asyn
     ),
   );
   assert.equal(store.pending(), null);
-  assert.equal(store.draft().value.title, 'Keep this edit');
+  assert.equal(storage.draft().value.title, 'Keep this edit');
   await store.mutate(
     '/tasks/tsk_edit',
     { title: 'Keep this edit', expected_revision: 2 },
     { method: 'PATCH' },
   );
-  assert.equal(store.draft(), null);
+  assert.equal(storage.draft(), null);
 });
 
 test('task actions and unrelated edits preserve an existing draft, including uncertain retries', async () => {
@@ -121,35 +126,34 @@ test('task actions and unrelated edits preserve an existing draft, including unc
     store.mutate('/tasks/tsk_other/complete', { result: 'Finished', expected_revision: 2 }),
   );
   await store.retry();
-  assert.deepEqual(store.draft(), draft);
+  assert.deepEqual(storage.draft(), draft);
   await store.mutate(
     '/tasks/tsk_other',
     { title: 'Unrelated edit', expected_revision: 3 },
     { method: 'PATCH' },
   );
-  assert.deepEqual(store.draft(), draft);
+  assert.deepEqual(storage.draft(), draft);
   await store.mutate('/tasks/tsk_edit/accept', { expected_revision: 1 });
   assert.deepEqual(
-    store.draft(),
+    storage.draft(),
     draft,
     'even an action on the same task must not discard its edit',
   );
-  const reopened = createTasksStore({ api, identity: { id: 'person' }, storage });
-  assert.deepEqual(reopened.draft(), draft);
 });
 
 test('only successful creation consumes a new task draft', async () => {
+  const storage = memory();
   const store = createTasksStore({
     api: async () => ({ task: { id: 'tsk_new' } }),
     identity: { id: 'person' },
-    storage: memory(),
+    storage,
   });
   const draft = { task_id: null, value: { title: 'My next task' } };
   store.saveDraft(draft);
   await store.mutate('/tasks/tsk_existing/archive', { archived: true, expected_revision: 1 });
-  assert.deepEqual(store.draft(), draft);
+  assert.deepEqual(storage.draft(), draft);
   await store.mutate('/tasks', { title: draft.value.title });
-  assert.equal(store.draft(), null);
+  assert.equal(storage.draft(), null);
 });
 
 test('a new task prefers its own context and never borrows an edit or another message', async () => {

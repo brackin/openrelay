@@ -35,6 +35,15 @@ export function el(tag, className = '', text, attributes = {}) {
   return node;
 }
 
+/** Keeps the skip link's hash away from the page's router: it only moves focus. */
+export function wireSkipLink() {
+  const link = $('a.skip-link');
+  link.addEventListener('click', (event) => {
+    event.preventDefault();
+    $(link.hash).focus();
+  });
+}
+
 /** The nine tiles of the app icon, animated only while a surface is busy. */
 export function openrelayMark() {
   const mark = el('span', 'openrelay-logo openrelay-mark', undefined, { 'aria-hidden': 'true' });

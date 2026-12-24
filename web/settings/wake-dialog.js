@@ -9,7 +9,7 @@ import {
 } from './wake-status.js';
 import { $, el, button } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
-import { copyField, say, tree } from './settings-content.js';
+import { copyField, renderRows, say, tree } from './settings-content.js';
 
 const closedSubscriptions = {
   expired: 'Expired — reconnect in the app',
@@ -269,8 +269,9 @@ export class WakeDialog {
       formatDate: this.options.formatDate,
       change: (action, id) => this.change('events', action, id),
     };
-    $('#wake-subscriptions').replaceChildren(
-      ...cards.map((sub, i) => subscriptionCard(sub, i, actions)),
+    renderRows(
+      $('#wake-subscriptions'),
+      cards.map((sub, i) => subscriptionCard(sub, i, actions)),
     );
   }
   render() {

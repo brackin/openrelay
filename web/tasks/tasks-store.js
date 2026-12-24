@@ -120,8 +120,6 @@ export function createTasksStore({ api, identity, storage }) {
   }
   return {
     identity,
-    draft: (/** @type {string | null} */ scope = null) =>
-      scope ? state.drafts[scope] || null : Object.values(state.drafts)[0] || null,
     /** @param {{id:string} | null} task @param {Record<string, any>} [context] */
     editorDraft: (task, context) => editorDraft(state.drafts, task, context),
     pending: () => state.pending,

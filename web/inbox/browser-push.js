@@ -352,9 +352,6 @@ export class BrowserPush {
   retry() {
     return this.retryAction === 'disable' ? this.disable() : this.enable();
   }
-  reset() {
-    return this.setIdentity(null);
-  }
   permissionChanged() {
     if (this.lastPermission === this.permissions?.permission) return;
     this.lastPermission = this.permissions?.permission;

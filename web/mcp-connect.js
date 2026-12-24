@@ -1,7 +1,8 @@
 // @ts-check
 // MCP browser consent page (/mcp-connect.html): consent and redirect for one request.
 // Signed-out owners go to the one sign-in page, which returns here.
-import { $ } from './shared/dom.js';
+import { $, wireSkipLink } from './shared/dom.js';
+import { createApiClient } from './shared/api-client.js';
 import { createIconPicker } from './settings/settings-content.js';
 const requestValues = new URL(location.href).searchParams.getAll('request');
 const requestId =
@@ -13,6 +14,8 @@ const select = $('select#agent-select'),
 const icons = createIconPicker({ container: $('#new-agent-icons'), name, newAgent: true });
 /** @type {any} */ let details = null;
 let busy = false;
+const api = createApiClient();
+wireSkipLink();
 
 $('#workspace-host').textContent = location.hostname;
 
@@ -34,28 +37,7 @@ const statusText = {
   429: 'There have been too many connection attempts. Please wait a little, then try again.',
 };
 /** @param {string} fallback */
-const errorText = (error, fallback) =>
-  statusText[error.status] ??
-  (error.name === 'TimeoutError' ? 'The connection took too long. Please try again.' : fallback);
-
-/** A same-origin API request; GET without data, POST with it. Rejects with the HTTP status. */
-async function api(path, data) {
-  const response = await fetch(`/api/v1${path}`, {
-    method: data === undefined ? 'GET' : 'POST',
-    headers:
-      data === undefined
-        ? { Accept: 'application/json' }
-        : { Accept: 'application/json', 'Content-Type': 'application/json' },
-    credentials: 'same-origin',
-    cache: 'no-store',
-    redirect: 'error',
-    signal: AbortSignal.timeout(15000),
-    ...(data === undefined ? {} : { body: JSON.stringify(data) }),
-  });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error('Request failed'), { status: response.status });
-  return result;
-}
+const errorText = (error, fallback) => statusText[error.status] ?? fallback;
 
 /** @param {string} message */
 function unavailable(message, retry = false) {
@@ -172,7 +154,9 @@ $('#consent-form').addEventListener('submit', async (event) => {
   $('#consent-error').hidden = true;
   updateChoice();
   try {
-    const target = returnAddress((await api('/mcp/oauth/approve', data)).redirect_url);
+    const target = returnAddress(
+      (await api('/mcp/oauth/approve', { method: 'POST', data })).redirect_url,
+    );
     $('a#return-to-app').href = target.href;
     show('redirecting');
     location.assign(target.href);
