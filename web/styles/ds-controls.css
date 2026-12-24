@@ -1,0 +1,421 @@
+/* Shared components. Some controls are created in script with their own class names; those
+   names join the matching selector list here instead of repeating the styles per file. */
+/* Buttons: a base with primary, secondary, quiet and small variants, plus text and icon buttons. */
+.button,
+.primary,
+.secondary,
+.task-button,
+.inbox-mark,
+.inbox-more,
+.inbox-retry,
+.receiving-filters button,
+.mailbox-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: var(--space-1-5);
+  min-height: var(--control-height);
+  padding: 7px var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: var(--leading-snug);
+  text-align: center;
+  text-decoration: none;
+  transition:
+    background-color var(--motion-fast) var(--ease-out-quint),
+    border-color var(--motion-fast) var(--ease-out-quint),
+    box-shadow var(--motion-fast) var(--ease-out-quint),
+    color var(--motion-fast) var(--ease-out-quint);
+}
+.primary,
+.task-primary {
+  background-color: var(--accent);
+  color: var(--on-accent);
+}
+:is(.primary, .task-primary):where(:not(:disabled)) {
+  box-shadow: var(--primary-shadow);
+}
+:is(.primary, .task-primary):where(:hover:not(:disabled)) {
+  background-color: var(--accent-hover);
+  box-shadow: 0 1px 3px #153d9e38;
+}
+:is(.primary, .task-primary):where(:active:not(:disabled)) {
+  background-color: var(--accent-hover);
+  box-shadow: var(--primary-pressed);
+}
+.secondary,
+.task-button:not(.task-primary, .task-quiet),
+.receiving-filters button {
+  border-color: var(--line-control);
+  box-shadow: var(--control-shadow);
+  background: var(--surface);
+}
+.secondary:hover:not(:disabled),
+.task-button:not(.task-primary, .task-quiet):hover:not(:disabled),
+.receiving-filters button:where(:hover:not(:disabled)) {
+  border-color: var(--line-strong);
+  background-color: var(--canvas);
+}
+.secondary:active:not(:disabled),
+.task-button:not(.task-primary, .task-quiet):active:not(:disabled),
+.receiving-filters button:where(:active:not(:disabled)) {
+  box-shadow: var(--control-pressed);
+  background-color: var(--wash);
+}
+.task-quiet:hover:not(:disabled),
+.inbox-mark:hover:not(:disabled),
+.inbox-more:hover,
+.inbox-retry:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+.task-quiet,
+.inbox-mark,
+.inbox-more,
+.inbox-retry {
+  color: var(--muted);
+}
+.small,
+.inbox-mark,
+.inbox-more,
+.inbox-retry,
+.access-keys td .button {
+  padding-inline: var(--space-2-5);
+}
+.text-button {
+  min-height: 40px;
+  padding: var(--space-2) 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.text-button:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.icon-button,
+.task-icon-button,
+.emoji-picker-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: var(--control-height);
+  min-height: var(--control-height);
+  padding: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--glyph-md);
+  transition:
+    color var(--motion-fast) var(--ease-out-quint),
+    background-color var(--motion-fast) var(--ease-out-quint);
+}
+.icon-button:hover,
+.task-icon-button:hover,
+.emoji-picker-close:hover {
+  background: var(--wash);
+  color: var(--accent);
+}
+.icon-button:active:not(:disabled),
+.task-icon-button:active:not(:disabled),
+.emoji-picker-close:active:not(:disabled) {
+  background: var(--selected);
+  color: var(--ink);
+}
+.close-icon {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.8;
+}
+/* Inbox and Tasks use one switch. The face keeps the same 30px height on
+   touch screens, where the transparent part of the button takes the extra hit area. */
+.inbox-filters,
+.tasks-tabs {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: var(--space-0-5);
+  margin-left: auto;
+}
+.inbox-filters::before,
+.tasks-tabs::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 50% -3px auto;
+  height: 36px;
+  transform: translateY(-50%);
+  border-radius: var(--radius-card);
+  background: var(--wash);
+  box-shadow: inset 0 1px 2px #1c19170a;
+}
+.inbox-mark,
+.task-list-back,
+.task-list-more,
+.inbox-filters button,
+.tasks-tab {
+  align-items: center;
+  padding: 0 var(--space-2-5);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.task-list-back,
+.task-list-more {
+  display: inline-flex;
+  gap: var(--space-1);
+  min-height: 32px;
+}
+.inbox-mark,
+.inbox-filters button,
+.tasks-tab {
+  display: flex;
+  gap: var(--space-1-5);
+  min-height: 30px;
+}
+.inbox-filters button,
+.tasks-tab {
+  position: relative;
+  isolation: isolate;
+  justify-content: center;
+  transition: color var(--motion-fast) var(--ease-out-quint);
+}
+.inbox-filters button:hover,
+.tasks-tab:hover {
+  color: var(--ink);
+}
+.inbox-filters [aria-pressed='true'],
+.tasks-tab.selected {
+  color: var(--ink);
+  font-weight: 600;
+}
+.inbox-filters [aria-pressed='true']::before,
+.tasks-tab.selected::before {
+  content: '';
+  position: absolute;
+  inset: calc(50% - 15px) 0;
+  z-index: -1;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--control-shadow);
+}
+@media (max-width: 720px) {
+  .inbox-filters button,
+  .tasks-tab {
+    padding: 0 var(--space-2);
+  }
+}
+@media (pointer: coarse), (max-width: 720px) {
+  .inbox-filters button,
+  .tasks-tab {
+    min-height: var(--touch-target);
+    min-width: var(--touch-target);
+  }
+}
+/* Inline controls use outline icons. Illustrations with their own fill and stroke opt out. */
+:where(svg:not([fill], .help-jump svg)) {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* Form fields share one bordered control; phones get 16px text so focus never zooms. */
+dialog input:not([type='checkbox']):not([type='file']),
+dialog select,
+#modal input:not([type='checkbox']),
+#modal select,
+#modal textarea,
+.form-card input:not([type='checkbox']),
+.connect-card input,
+.connect-card select,
+.task-field input,
+.task-field textarea,
+.task-field select,
+.receiving-page input,
+.emoji-search {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-height);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--field-font-size, inherit);
+}
+dialog input:not([type='checkbox']):not([type='file']):focus-visible,
+dialog select:focus-visible,
+dialog textarea:focus-visible,
+#modal input:focus-visible,
+#modal select:focus-visible,
+#modal textarea:focus-visible,
+.form-card input:focus-visible,
+.connect-card input:focus-visible,
+.connect-card select:focus-visible,
+.task-field :focus-visible,
+.receiving-page input:focus-visible,
+.emoji-search:focus-visible,
+.skill-editor:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+}
+/* Keep native selection and keyboard handling, with the same disclosure arrow as menus. */
+@media (forced-colors: none) {
+  :is(dialog, .connect-card, .task-field) select:not([multiple], [size]) {
+    appearance: none;
+    padding-right: var(--space-9);
+    text-overflow: ellipsis;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%2357534e' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-size: var(--space-4);
+    background-position: right var(--space-3) center;
+  }
+}
+/* Cards and panels: bordered surfaces; a panel sits on the canvas color. */
+.card,
+.receiving-list,
+.receiving-detail,
+.mailbox-workspace,
+.task-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+.panel,
+.task-outcome,
+.task-conflict-review {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--canvas);
+}
+/* Dialogs share one raised shell; each sets its own width and padding. */
+#channel-dialog,
+#connect-dialog,
+#agent-dialog,
+#wake-dialog,
+#modal,
+.task-dialog {
+  max-height: calc(100dvh - 32px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-modal);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-dialog);
+}
+#channel-dialog::backdrop,
+#connect-dialog::backdrop,
+#agent-dialog::backdrop,
+#wake-dialog::backdrop,
+#modal::backdrop,
+.task-dialog::backdrop {
+  background: var(--backdrop);
+}
+/* Empty states: a quiet mark, a heading and one short paragraph. */
+.message-empty,
+.inbox-empty,
+.waiting-empty,
+.tasks-empty,
+.mailbox-empty,
+.mailbox-reader-placeholder,
+.receiving-empty {
+  color: var(--muted);
+  text-align: center;
+}
+:is(.message-empty, .inbox-empty, .waiting-empty, .tasks-empty) h2 {
+  margin: 0 0 var(--space-2);
+  color: var(--ink);
+  font-size: var(--text-section);
+  font-weight: 600;
+  line-height: var(--leading-tight);
+  letter-spacing: var(--tracking-title);
+}
+:is(.message-empty, .inbox-empty, .waiting-empty, .tasks-empty) p {
+  max-width: 42ch;
+  margin: 0 auto;
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+}
+.empty-symbol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  margin-bottom: var(--space-3-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: var(--glyph-md);
+}
+/* Empty lists share a baseline and a scattering of the mark's square tiles. */
+.inbox-empty,
+.waiting-empty,
+.tasks-list > .tasks-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: clamp(180px, 60cqh, 480px);
+  padding: var(--space-9) var(--space-4);
+  text-wrap: balance;
+}
+.inbox-empty-mark,
+.waiting-empty-mark,
+.tasks-empty > svg {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: var(--space-4);
+  border: 1px solid var(--success-line);
+  border-radius: var(--radius-dialog);
+  color: var(--success);
+  background: var(--success-soft);
+}
+.inbox-empty-mark svg,
+.waiting-empty-mark svg {
+  width: 28px;
+  height: 28px;
+  stroke-width: 1.8;
+}
+:is(.inbox-empty, .waiting-empty, .tasks-empty) h2 {
+  position: relative;
+}
+:is(.inbox-empty, .waiting-empty, .tasks-list > .tasks-empty) h2::before {
+  content: '';
+  position: absolute;
+  left: calc(50% - 3px);
+  top: -41px;
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  box-shadow:
+    -48px -9px var(--accent-line),
+    -65px 7px var(--line-control),
+    -36px 12px var(--line),
+    40px -12px var(--line),
+    54px 6px var(--accent-line),
+    69px -5px var(--line-control);
+}

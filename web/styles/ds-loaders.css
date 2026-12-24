@@ -1,0 +1,298 @@
+/* A single quiet loading treatment for every workspace entry point. */
+body:has(.workspace-loader:not([hidden])) > .topbar {
+  display: none;
+}
+.workspace-loader {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100dvh;
+  padding: var(--space-8) var(--space-6);
+  background: var(--canvas);
+  text-align: center;
+}
+.workspace-loader-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: 100%;
+}
+.workspace-loader-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  color: var(--ink);
+  font-size: var(--text-dialog);
+  font-weight: 600;
+  line-height: 32px;
+  letter-spacing: var(--tracking-title);
+}
+.workspace-loader-mark {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+}
+.workspace-loader .workspace-loader-content > p {
+  max-width: 36ch;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+/* Chat opens on a quiet outline of the workspace, so the real layout appears in place
+   instead of replacing a centered logo. Only the tiles of its mark move. */
+.workspace-loader.is-chat {
+  position: relative;
+  display: block;
+  padding: 0;
+  text-align: left;
+  background-image: linear-gradient(
+    to right,
+    transparent 232px,
+    var(--line) 232px 233px,
+    var(--surface) 233px
+  );
+}
+.workspace-loader.is-chat .workspace-loader-content {
+  position: absolute;
+  inset: 0 0 auto;
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  align-items: center;
+  gap: 0;
+  height: 48px;
+}
+.workspace-loader.is-chat .workspace-loader-brand {
+  gap: var(--space-2);
+  padding: 0 var(--space-4);
+}
+.workspace-loader.is-chat .workspace-loader-brand {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: var(--tracking-title);
+}
+.workspace-loader.is-chat .workspace-loader-mark {
+  width: 22px;
+  height: 22px;
+}
+
+.workspace-loader.is-chat .workspace-loader-content > p {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  max-width: none;
+  margin-left: 1px;
+  padding: 0 var(--space-5);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.workspace-skeleton {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  animation: skeleton-breathe 2.2s ease-in-out infinite;
+}
+.skeleton-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 80px var(--space-5-5) 0;
+}
+.skeleton-sidebar i,
+.skeleton-sidebar b,
+.skeleton-message span,
+.skeleton-message i {
+  display: block;
+  border-radius: var(--radius-sm);
+  background: var(--skeleton);
+}
+.skeleton-sidebar i {
+  position: relative;
+  width: 58%;
+  height: 10px;
+  margin: var(--space-1-5) 0 var(--space-1-5) var(--space-8);
+}
+.skeleton-sidebar i:before {
+  content: '';
+  position: absolute;
+  top: -4px;
+  left: -32px;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-sm);
+  background: var(--skeleton);
+}
+.skeleton-sidebar i.is-person:before {
+  top: -7px;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-control);
+}
+.skeleton-sidebar b {
+  width: 32%;
+  height: 8px;
+  margin: var(--space-5) 0 var(--space-1);
+}
+.skeleton-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-width: 0;
+  padding: 92px var(--space-6) var(--space-2-5);
+}
+/* The placeholders sit in the chat's centred column, inset as its rows are. */
+.skeleton-main > * {
+  width: 100%;
+  max-width: var(--chat-column);
+  margin-inline: auto;
+}
+.skeleton-main > .skeleton-message {
+  padding-inline: var(--space-3);
+}
+.skeleton-message {
+  display: grid;
+  grid-template-columns: var(--avatar-message) minmax(0, 1fr);
+  gap: 9px var(--space-3);
+}
+.skeleton-message span {
+  grid-row: 1/span 3;
+  width: var(--avatar-message);
+  height: var(--avatar-message);
+  border-radius: var(--radius-avatar);
+}
+.skeleton-message i {
+  width: min(560px, 78%);
+  height: 10px;
+}
+.skeleton-message i:first-of-type {
+  width: 132px;
+  height: 11px;
+}
+.skeleton-message i.is-short {
+  width: min(320px, 46%);
+}
+.skeleton-composer {
+  width: 100%;
+  max-width: var(--chat-column);
+  margin: auto auto 0;
+  height: 86px;
+  border: 1px solid var(--line-hairline);
+  border-radius: var(--radius-composer);
+  background: var(--surface);
+  box-shadow: var(--shadow-composer);
+}
+@keyframes skeleton-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+@media (max-width: 960px) {
+  .workspace-loader.is-chat {
+    background-image: linear-gradient(var(--surface), var(--surface));
+  }
+  .workspace-loader.is-chat .workspace-loader-content {
+    grid-template-columns: auto minmax(0, 1fr);
+    border-bottom: 1px solid var(--line);
+  }
+  .workspace-loader.is-chat .workspace-loader-content > p {
+    justify-content: flex-end;
+    margin-left: 0;
+    padding: 0 var(--space-4) 0 var(--space-2);
+    border-bottom: 0;
+  }
+  .workspace-skeleton {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .skeleton-sidebar {
+    display: none;
+  }
+  .skeleton-main {
+    padding: 88px var(--space-4) var(--space-2-5);
+  }
+}
+@media (max-width: 720px) {
+  .topbar {
+    --bar-inset: var(--space-3);
+    gap: var(--space-2-5);
+  }
+  .topbar nav {
+    gap: 1px;
+  }
+  .topbar nav > a {
+    min-height: 34px;
+    padding: var(--space-1) var(--space-2);
+  }
+  .workspace-loader.is-chat .workspace-loader-content {
+    height: 48px;
+  }
+  .workspace-loader.is-chat .workspace-loader-brand {
+    padding: 0 var(--space-3);
+  }
+  .skeleton-main {
+    padding: 84px var(--space-3) var(--space-2-5);
+  }
+}
+@media (pointer: coarse), (max-width: 720px) {
+  :root {
+    --control-height: var(--touch-target);
+    --field-font-size: var(--text-lg);
+  }
+  /* Native WebKit pickers can ignore min-height and shrink to 25px. */
+  dialog select,
+  .connect-card select,
+  .new-dm-form select {
+    height: var(--touch-target);
+  }
+  .topbar nav > a,
+  .topbar .text-button {
+    min-height: var(--touch-target);
+  }
+}
+/* A disclosure shows the app's chevron, turned down when open, instead of the browser's
+   triangle. */
+:is(.task-history, .help-developers, .disclosure) > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  list-style: none;
+}
+:is(.task-history, .help-developers, .disclosure) > summary::-webkit-details-marker {
+  display: none;
+}
+:is(.task-history, .help-developers, .disclosure) > summary:before {
+  content: '';
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  margin-inline: 1px 2px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--motion-fast) var(--ease-out-quint);
+}
+:is(.task-history, .help-developers, .disclosure)[open] > summary:before {
+  transform: rotate(45deg);
+}
+/* Reduced motion turns off every transition and keyframe animation on every page, the chat page's
+   logo squares included. The other pages' logo moves inside its own image, which that rule can't
+   reach, so it shows the still mark instead. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  img[src^='/app-icon.svg'] {
+    content: url('/icon.svg');
+  }
+}

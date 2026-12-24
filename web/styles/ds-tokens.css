@@ -1,0 +1,230 @@
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/InterVariable.woff2') format('woff2');
+}
+code,
+pre,
+kbd,
+samp {
+  font-family: var(--font-mono);
+}
+:root {
+  color-scheme: light;
+  font-family: var(--font);
+  font-optical-sizing: auto;
+  font-size: var(--text-base);
+  /* Weights come from the variable font; italic is Inter's slanted upright, so only style is synthesized. */
+  font-synthesis: style;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  color: var(--ink);
+  background: var(--canvas);
+  /* Colors: warm stone neutrals around Relay blue. Every text color here keeps 4.5:1 on the
+     surfaces, fills and selected rows it sits on. */
+  --canvas: #fafaf9;
+  --surface: #fff;
+  --surface-subtle: #fcfcfb;
+  /* Subtle fills: chips, inline code and list hover; a message's hover is lighter still. */
+  --wash: #f5f5f4;
+  --wash-soft: #f7f7f6;
+  --selected: #efeeec;
+  --skeleton: #eceae7;
+  --line: #eeecea;
+  --line-soft: #f0eeec;
+  --line-control: #e7e5e4;
+  --line-strong: #d6d3d1;
+  --line-tools: #eceae7;
+  --ink: #1c1917;
+  --ink-strong: #0c0a09;
+  --ink-secondary: #57534e;
+  --ink-soft: #44403c;
+  /* Stone 500, a shade deeper so it keeps 4.5:1 on hover fills and the selected row. */
+  --muted: #716a65;
+  --ink-quiet: var(--muted);
+  /* Decoration only (disabled glyphs, receipt ticks); never body text. */
+  --ink-faint: #a8a29e;
+  --on-accent: #fff;
+  --highlight: #fff7df;
+  --backdrop: #1c191733;
+  --accent: #245bd6;
+  --accent-hover: #1e4fbf;
+  --accent-soft: #eef3ff;
+  --accent-line: #cbd8f6;
+  /* A reaction you added: a lighter blue tint than a selected surface. */
+  --accent-tint: #f3f7ff;
+  --accent-tint-line: #dce6fb;
+  /* Agent violet for task assignees and the Relay mark. */
+  --agent-ink: #5b3fd1;
+  --agent-soft: #f3f0ff;
+  /* An agent working on a request: muted text a light band sweeps across, as ChatGPT and Ando
+     show work in progress (the band is decoration over --muted text, never text on its own). */
+  --working-shimmer: #d6d1cc;
+  --danger: #a33f3f;
+  --danger-soft: #fff8f5;
+  --danger-soft-hover: #fff1eb;
+  --danger-line: #ead8d2;
+  --danger-line-hover: #dcb7ac;
+  --warning: #80501b;
+  --warning-soft: #fff5e5;
+  --warning-line: #ead8bd;
+  --warning-mark: #b28b52;
+  --success: #23694e;
+  --success-soft: #4d9a7410;
+  --success-line: #659c7d30;
+  --success-mark: #358464;
+  --presence-active: #16a34a;
+  --presence-idle: #c4bfbb;
+  /* "Active" beside a presence dot: green text with 4.5:1 on the sidebar and its selected row. */
+  --presence-text: #147a3a;
+  /* Initials avatars take one soft tint per person: blue, peach, green, stone or rose. */
+  --avatar-bg: #e3ecfd;
+  --avatar-ink: #1e4fbf;
+  --avatar-peach: #fde8d7;
+  --avatar-peach-ink: #9a3d0a;
+  --avatar-green: #e3f2e7;
+  --avatar-green-ink: #1d6b3a;
+  --avatar-stone: #eceae7;
+  --avatar-stone-ink: #44403c;
+  --avatar-rose: #fbe7eb;
+  --avatar-rose-ink: #9f2948;
+  /* Type: families, sizes (text and icon glyphs) and line heights */
+  /* All entry points preload the same local Inter variable font. */
+  --font: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  /* The system's monospace: no mono face is bundled, so naming one made code differ by machine. */
+  --font-mono:
+    ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+  --text-5xs: 8px;
+  --text-4xs: 9px;
+  --text-3xs: 10px;
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-chat: 14px;
+  --text-lg: 16px;
+  --text-section: 16px;
+  --text-dialog: 18px;
+  --text-title-sm: 22px;
+  --text-title: 24px;
+  --glyph-md: 22px;
+  --glyph-lg: 24px;
+  /* Weights are 400, 500 for labels and controls, and 600 for names and headings. Only headings
+     are tracked: -0.02em for titles, -0.01em for names and small headings. */
+  --tracking-title: -0.02em;
+  --tracking-heading: -0.01em;
+  --leading-none: 1;
+  --leading-tight: 1.25;
+  --leading-snug: 1.4;
+  --leading-normal: 1.5;
+  /* Chat prose: 14px text on a 21px line. */
+  --leading-chat: 1.5;
+  --leading-relaxed: 1.6;
+  --leading-loose: 1.7;
+  --leading-reading: 1.75;
+  /* Spacing: a 4px scale with half steps */
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-2-5: 10px;
+  --space-3: 12px;
+  --space-3-5: 14px;
+  --space-4: 16px;
+  --space-4-5: 18px;
+  --space-5: 20px;
+  --space-5-5: 22px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-9: 36px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  /* Shape, elevation and layers */
+  --radius-xs: 4px;
+  --radius-badge: 5px;
+  --radius-sm: 6px;
+  --radius-control: 8px;
+  --radius-md: 8px;
+  --radius-card: 10px;
+  --radius-dialog: 12px;
+  --radius-modal: 16px;
+  --radius-composer: 16px;
+  --radius-composer-phone: 22px;
+  --radius-avatar: 8px;
+  --radius-avatar-sm: 6px;
+  --radius-pill: 999px;
+  --radius-round: 50%;
+  /* Flat control faces with a fine edge. Presses use depth without moving the text. */
+  --control-shadow: 0 1px 1px #1c19170b, 0 2px 4px -2px #1c191714;
+  --control-pressed: inset 0 1px 3px #1c19171c;
+  --primary-pressed: inset 0 1px 3px #10236b40;
+  --primary-shadow: inset 0 1px 0 #ffffff24, 0 1px 2px #153d9e21;
+  --shadow-dialog: 0 2px 6px #1c19170a, 0 16px 48px -12px #1c191729;
+  --shadow-raised: 0 1px 2px rgba(28, 25, 23, 0.06), 0 4px 12px rgba(28, 25, 23, 0.08);
+  --shadow-popover: 0 8px 28px rgba(28, 25, 23, 0.1);
+  /* A writing surface: a hairline edge and a soft layered lift; focus darkens the edge. */
+  --line-hairline: rgba(28, 25, 23, 0.1);
+  --line-hairline-focus: rgba(28, 25, 23, 0.22);
+  --shadow-composer: 0 1px 3px #1c19170a, 0 6px 24px -6px #1c191714;
+  --shadow-float: 0 1px 2px rgba(28, 25, 23, 0.06), 0 6px 16px rgba(28, 25, 23, 0.1);
+  --shadow-tools: 0 1px 2px rgba(28, 25, 23, 0.05), 0 10px 28px -6px rgba(28, 25, 23, 0.16);
+  --z-raised: 1;
+  --z-hover-tools: 3;
+  --z-menu: 4;
+  --z-skip-link: 10;
+  --z-toast: 20;
+  --z-popover: 30;
+  --z-picker: 40;
+  --z-tooltip: 45;
+  --z-mention: 70;
+  /* Sizes and motion */
+  --app-header-height: 48px;
+  --rail-width: 232px;
+  --rail-row: 34px;
+  --rail-inset: var(--space-2-5);
+  --rail-hover: color-mix(in srgb, var(--selected) 55%, var(--canvas));
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  /* Chat: messages and the composer share one centred column. */
+  --chat-column: 720px;
+  --avatar-message: 28px;
+  /* A message's floating action bar: 30px buttons on a 3px inset, with a hairline edge. */
+  --tools-button: 28px;
+  --tools-pad: 3px;
+  --control-height: 32px;
+  --touch-target: 44px;
+  /* Motion: the one set every page and chat-motion.js use. Animate transform and opacity only;
+     reduced motion turns all of it off (below). */
+  --ease-out-quint: cubic-bezier(0.23, 1, 0.32, 1);
+  --motion-fast: 120ms;
+  --motion-base: 200ms;
+  --motion-enter: 240ms;
+  /* Agents working: one sweep of the shimmer's band, linear. */
+  --motion-shimmer: 1.4s;
+}
+@media (max-width: 1199px) {
+  :root {
+    --rail-width: 216px;
+  }
+}
+@media (max-width: 960px) {
+  :root {
+    --rail-width: 196px;
+  }
+}
+@media (max-width: 720px) {
+  :root {
+    --text-chat: 15px;
+  }
+}
+@media (max-height: 560px) {
+  :root {
+    --rail-row: 28px;
+  }
+}
