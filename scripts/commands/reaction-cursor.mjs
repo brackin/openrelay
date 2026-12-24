@@ -1,7 +1,7 @@
 // @ts-check
 // Reaction update polling: validates pages and emits updates with a saved cursor.
 // The cursor never advances on an invalid page or unreadable state.
-import { mkdir, readdir, rm, lstat } from 'node:fs/promises';
+import { mkdir, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
@@ -98,20 +98,6 @@ async function cursorDirectory({ instance, principalId }) {
     .update(JSON.stringify([instance, principalId]))
     .digest('hex');
   const root = join(base, 'openrelay', 'reaction-cursors');
-  const previous = join(base, 'agentpeerchat', 'reaction-cursors');
-  const exists = (path) =>
-    lstat(path).then(
-      () => true,
-      (error) => {
-        if (error.code === 'ENOENT') return false;
-        throw stateError();
-      },
-    );
-  if (!(await exists(join(root, key))) && (await exists(join(previous, key)))) {
-    await privatePath(previous, true);
-    await privatePath(join(previous, key), true);
-    return join(previous, key);
-  }
   const directory = join(root, key);
   await mkdir(root, { recursive: true, mode: 0o700 });
   await privatePath(root, true);

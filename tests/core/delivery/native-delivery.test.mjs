@@ -138,7 +138,7 @@ test('a final no-reply decision suppresses a draft but inline mentions remain te
   const inline = 'The [openrelay:no-reply] token is a receiver command.';
   const replies = [
     'Discarded draft.\n\n[openrelay:no-reply]  ',
-    'Another draft.\r\n [agentpeerchat:no-reply]',
+    'Another draft.\r\n [openrelay:no-reply]',
     inline,
   ];
   for (let i = 0; i < replies.length; i++) await f.send('Request ' + i);

@@ -198,9 +198,7 @@ export class NativeRuntime {
     const installed = (skillList.data || [])
       .flatMap((group) => group.skills || [])
       .filter((s) => s.enabled !== false);
-    const skill =
-      installed.find((s) => s.name === 'openrelay') ??
-      installed.find((s) => s.name === 'agentpeerchat');
+    const skill = installed.find((s) => s.name === 'openrelay');
     if (!skill?.path) throw Error('Install the Relay skill in this Codex host before receiving.');
     return skill;
   }

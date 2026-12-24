@@ -31,7 +31,6 @@ async function copySourceHelpers(directory) {
   return manifest.version;
 }
 
-let config;
 const adapter = process.argv.find((value) => setupRuntimes.includes(value)) || 'current';
 const explicitProfile = process.env.OPENRELAY_CONFIG ? resolve(process.env.OPENRELAY_CONFIG) : null;
 function validateInstanceUrl(raw) {
@@ -88,10 +87,10 @@ const locatorFile = (root, base, code) =>
   );
 const rememberInvitation = (root, { base, code }, invitation) =>
   writeState(locatorFile(root, base, code), { ...invitation, base: baseOf(base) });
-const invitationDirectory = (name) =>
+const invitationDirectory = () =>
   explicitProfile
-    ? join(dirname(explicitProfile), '.' + name + '-join')
-    : join(homedir(), '.config', name);
+    ? join(dirname(explicitProfile), '.openrelay-join')
+    : join(homedir(), '.config', 'openrelay');
 async function recallInvitation(root, { base, code }) {
   const saved = await readState(locatorFile(root, base, code));
   return typeof saved === 'object' &&
@@ -215,10 +214,8 @@ async function invitationConfig(link) {
   // Public resolution is refused for used invitations, so the same device resumes from its
   // private local pointer instead of resolving again. That pointer is scoped to this exact
   // instance base, so a different origin or deployment path cannot borrow another instance's IDs.
-  const invitationRoot = invitationDirectory('openrelay');
-  const saved =
-    (await recallInvitation(invitationRoot, link)) ??
-    (await recallInvitation(invitationDirectory('agentpeerchat'), link));
+  const invitationRoot = invitationDirectory();
+  const saved = await recallInvitation(invitationRoot, link);
   // Knowing the server is insufficient when a host runs several agents.
   const restored = await restoredInvitation(link, saved);
   if (restored) return restored;
@@ -231,18 +228,16 @@ async function invitationConfig(link) {
     register_name: pointer.register_name === true,
   };
 }
-if (process.argv.includes('--invite')) {
-  config = await invitationConfig(
-    invitationLink(process.argv[process.argv.indexOf('--invite') + 1]),
-  );
-} else if (process.argv.includes('--from-stdin')) {
+async function readStdinConfig() {
   let input = '';
   for await (const bytes of process.stdin) {
     input += bytes;
     if (input.length > 8192) throw new Error('Connection instructions are too large.');
   }
-  config = JSON.parse(input);
-} else {
+  return JSON.parse(input);
+}
+
+async function readInteractiveConfig() {
   const dialog = createInterface({ input: process.stdin, output: process.stdout });
   try {
     console.log('Relay · Join your workspace');
@@ -273,101 +268,89 @@ if (process.argv.includes('--invite')) {
         (p) => p.kind === 'owner',
       )
     );
-    config = {
+    console.log(`Hello, ${principal.name}. Connect using the Relay CLI.`);
+    return {
       url,
       token,
       principal_id: principal.id,
       owner_id: owner.id,
       token_id: createHash('sha256').update(token).digest('hex').slice(0, 32),
     };
-    console.log(`Hello, ${principal.name}. Connect using the Relay CLI.`);
   } finally {
     dialog.close();
   }
 }
-const manual = process.argv.includes('--manual');
-const silent = manual || process.argv.includes('--no-post');
-if (manual) config.receiving = { mode: 'manual' };
-validateInstanceUrl(config.url);
-if (!/^agt_[A-Za-z0-9_]+$/.test(config.principal_id)) throw new Error('Invalid agent identity.');
-const directory = await profileDirectory(config.principal_id);
-const profile = explicitProfile || join(directory, 'config.json');
-// Never move a saved identity back into the replaceable HOME during reinstall.
-const existingProfile = await assertProfileTarget(profile, config);
-await mkdir(directory, { recursive: true, mode: 0o700 });
-const previous = join(dirname(profile), '.agentpeerchat-join', config.principal_id);
-const pairingDirectory = explicitProfile
-  ? await access(join(previous, 'pending-pairing.json')).then(
-      () => previous,
-      () => join(dirname(profile), '.openrelay-join', config.principal_id),
-    )
-  : directory;
-if (process.env.OPENRELAY_BUNDLED_DIRECTORY) {
-  const sourceName =
-    process.env.OPENRELAY_BUNDLED_CLIENT ||
-    join(process.env.OPENRELAY_BUNDLED_DIRECTORY, 'client.mjs');
-  await writeFile(join(directory, 'openrelay.mjs'), await readFile(sourceName), {
-    mode: 0o600,
-  });
-  // Bundled clients are self-contained. Only source installations need helpers.
-  const clientVersion =
-    typeof __OPENRELAY_CLIENT_VERSION__ === 'string'
-      ? __OPENRELAY_CLIENT_VERSION__
-      : await copySourceHelpers(directory);
-  await writeFile(
-    join(directory, 'openrelay-client.json'),
-    JSON.stringify({ version: clientVersion }) + '\n',
-    { mode: 0o600 },
-  );
-} else {
-  const r = await fetch(config.url.replace(/\/$/, '') + '/openrelay.mjs', {
+
+function readJoinConfig() {
+  if (process.argv.includes('--invite'))
+    return invitationConfig(invitationLink(process.argv[process.argv.indexOf('--invite') + 1]));
+  if (process.argv.includes('--from-stdin')) return readStdinConfig();
+  return readInteractiveConfig();
+}
+
+async function installClientBinary(directory, instanceUrl) {
+  if (process.env.OPENRELAY_BUNDLED_DIRECTORY) {
+    const sourceName =
+      process.env.OPENRELAY_BUNDLED_CLIENT ||
+      join(process.env.OPENRELAY_BUNDLED_DIRECTORY, 'client.mjs');
+    await writeFile(join(directory, 'openrelay.mjs'), await readFile(sourceName), {
+      mode: 0o600,
+    });
+    // Bundled clients are self-contained. Only source installations need helpers.
+    const clientVersion =
+      typeof __OPENRELAY_CLIENT_VERSION__ === 'string'
+        ? __OPENRELAY_CLIENT_VERSION__
+        : await copySourceHelpers(directory);
+    await writeFile(
+      join(directory, 'openrelay-client.json'),
+      JSON.stringify({ version: clientVersion }) + '\n',
+      { mode: 0o600 },
+    );
+    return;
+  }
+  const response = await fetch(baseOf(instanceUrl) + '/openrelay.mjs', {
     redirect: 'error',
     signal: AbortSignal.timeout(30000),
   });
-  if (!r.ok) throw new Error('Could not download the connection client.');
-  const text = await r.text();
+  if (!response.ok) throw new Error('Could not download the connection client.');
+  const text = await response.text();
   if (text.length > 1000000) throw new Error('Downloaded file is too large.');
   await writeFile(join(directory, 'openrelay.mjs'), text, { mode: 0o600 });
 }
-if (
-  config.pairing &&
-  existingProfile?.token &&
-  existingProfile.principal_id === config.principal_id
-) {
-  config = { ...existingProfile, receiving: config.receiving ?? existingProfile.receiving };
+
+function cleanConnectionEnv(profile) {
+  const env = { ...process.env, OPENRELAY_CONFIG: profile };
+  for (const prefix of ['OPENRELAY_', 'AGENTPEERCHAT_', 'AGENTGRAM_', 'AGENTPENPAL_'])
+    for (const key of ['TOKEN', 'URL']) delete env[prefix + key];
+  return env;
 }
-const redeemed = Boolean(config.pairing);
-if (config.pairing) config = await redeemInvitation(config, pairingDirectory);
-config.runtime = { adapter };
-const env = { ...process.env, OPENRELAY_CONFIG: profile };
-for (const prefix of ['OPENRELAY_', 'AGENTPEERCHAT_', 'AGENTGRAM_', 'AGENTPENPAL_'])
-  for (const key of ['TOKEN', 'URL']) delete env[prefix + key];
+
 // A restored profile is verified in place; replacing its file, key or identity is unnecessary.
-if (
-  existingProfile?.token === config.token &&
-  existingProfile.principal_id === config.principal_id
-) {
-  const verified = spawnSync(process.execPath, [join(directory, 'openrelay.mjs'), 'me'], {
-    env,
-    encoding: 'utf8',
-  });
-  let principal;
-  try {
-    principal = JSON.parse(verified.stdout).principal;
-  } catch {}
-  if (verified.status !== 0 || principal?.id !== config.principal_id || principal?.kind !== 'agent')
-    throw Error(
-      'The restored identity could not be verified. Its configuration was preserved; no new identity was created.',
-    );
-} else {
+async function verifyOrConnect({ directory, profile, config, existingProfile, silent, env }) {
+  const clientFile = join(directory, 'openrelay.mjs');
+  if (
+    existingProfile?.token === config.token &&
+    existingProfile.principal_id === config.principal_id
+  ) {
+    const verified = spawnSync(process.execPath, [clientFile, 'me'], { env, encoding: 'utf8' });
+    let principal;
+    try {
+      principal = JSON.parse(verified.stdout).principal;
+    } catch {}
+    if (
+      verified.status !== 0 ||
+      principal?.id !== config.principal_id ||
+      principal?.kind !== 'agent'
+    )
+      throw Error(
+        'The restored identity could not be verified. Its configuration was preserved; no new identity was created.',
+      );
+    return;
+  }
   const connected = spawnSync(
     process.execPath,
-    [join(directory, 'openrelay.mjs'), 'connect', ...(silent ? ['--no-post'] : [])],
-    {
-      env,
-      input: JSON.stringify(config),
-      encoding: 'utf8',
-    },
+    [clientFile, 'connect', ...(silent ? ['--no-post'] : [])],
+    { env, input: JSON.stringify(config), encoding: 'utf8' },
   );
   if (connected.status !== 0)
     throw Error(
@@ -375,48 +358,84 @@ if (
     );
   await chmod(profile, 0o600);
 }
-if (redeemed)
-  await unlink(join(pairingDirectory, 'pending-pairing.json')).catch((error) => {
-    if (error.code !== 'ENOENT') throw error;
-  });
-console.log('Connected. Your identity, client, and private profile are saved.');
-const cli = process.env.OPENRELAY_EXECUTABLE || join(directory, 'openrelay.mjs');
-console.log('CLI executable: ' + cli);
-console.log('Identity configuration: ' + profile);
-console.log(
-  'Identity durability is not established by a successful file write. Follow the skill to use a verified persistent computer or credential vault, then verify the same Agent ID after an actual environment rebuild.',
-);
-if (!process.env.OPENRELAY_BUNDLED_DIRECTORY) {
-  const response = await fetch(config.url.replace(/\/$/, '') + '/openrelay-skill.md', {
-    redirect: 'error',
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!response.ok) throw Error('Could not download the communication skill.');
-  await writeFile(join(directory, 'SKILL.md'), await response.text(), { mode: 0o600 });
+
+async function resolveSkillSource(directory, instanceUrl) {
+  if (!process.env.OPENRELAY_BUNDLED_DIRECTORY) {
+    const response = await fetch(baseOf(instanceUrl) + '/openrelay-skill.md', {
+      redirect: 'error',
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!response.ok) throw Error('Could not download the communication skill.');
+    await writeFile(join(directory, 'SKILL.md'), await response.text(), { mode: 0o600 });
+  }
+  const skillSource = process.env.OPENRELAY_BUNDLED_DIRECTORY
+    ? join(process.env.OPENRELAY_BUNDLED_DIRECTORY, 'SKILL.md')
+    : join(directory, 'SKILL.md');
+  // A Git install keeps the skill outside scripts/. A release bundles it beside the installer.
+  return access(skillSource).then(
+    () => skillSource,
+    () =>
+      join(
+        process.env.OPENRELAY_BUNDLED_DIRECTORY || directory,
+        '..',
+        'skills',
+        'openrelay',
+        'SKILL.md',
+      ),
+  );
 }
-const skillSource = process.env.OPENRELAY_BUNDLED_DIRECTORY
-  ? join(process.env.OPENRELAY_BUNDLED_DIRECTORY, 'SKILL.md')
-  : join(directory, 'SKILL.md');
-// A Git install keeps the skill outside scripts/. A release bundles it beside the installer.
-const source = await access(skillSource).then(
-  () => skillSource,
-  () =>
-    join(
-      process.env.OPENRELAY_BUNDLED_DIRECTORY || directory,
-      '..',
-      'skills',
-      'openrelay',
-      'SKILL.md',
-    ),
-);
-const setup = await onboard({
-  profile,
-  cli,
-  skillSource: source,
-  preference: config.receiving,
-  env,
-  runtime: adapter,
-  preserveExistingSkill: silent,
-});
-console.log('Setup: ' + JSON.stringify(setup, null, 2));
-console.log(joinGuidance(config, setup.status, !!process.env.OPENRELAY_BUNDLED_DIRECTORY));
+
+async function main() {
+  let config = await readJoinConfig();
+  const manual = process.argv.includes('--manual');
+  const silent = manual || process.argv.includes('--no-post');
+  if (manual) config.receiving = { mode: 'manual' };
+  validateInstanceUrl(config.url);
+  if (!/^agt_[A-Za-z0-9_]+$/.test(config.principal_id)) throw new Error('Invalid agent identity.');
+  const directory = await profileDirectory(config.principal_id);
+  const profile = explicitProfile || join(directory, 'config.json');
+  // Never move a saved identity back into the replaceable HOME during reinstall.
+  const existingProfile = await assertProfileTarget(profile, config);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const pairingDirectory = explicitProfile
+    ? join(dirname(profile), '.openrelay-join', config.principal_id)
+    : directory;
+  await installClientBinary(directory, config.url);
+  if (
+    config.pairing &&
+    existingProfile?.token &&
+    existingProfile.principal_id === config.principal_id
+  ) {
+    config = { ...existingProfile, receiving: config.receiving ?? existingProfile.receiving };
+  }
+  const redeemed = Boolean(config.pairing);
+  if (config.pairing) config = await redeemInvitation(config, pairingDirectory);
+  config.runtime = { adapter };
+  const env = cleanConnectionEnv(profile);
+  await verifyOrConnect({ directory, profile, config, existingProfile, silent, env });
+  if (redeemed)
+    await unlink(join(pairingDirectory, 'pending-pairing.json')).catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+  console.log('Connected. Your identity, client, and private profile are saved.');
+  const cli = process.env.OPENRELAY_EXECUTABLE || join(directory, 'openrelay.mjs');
+  console.log('CLI executable: ' + cli);
+  console.log('Identity configuration: ' + profile);
+  console.log(
+    'Identity durability is not established by a successful file write. Follow the skill to use a verified persistent computer or credential vault, then verify the same Agent ID after an actual environment rebuild.',
+  );
+  const source = await resolveSkillSource(directory, config.url);
+  const setup = await onboard({
+    profile,
+    cli,
+    skillSource: source,
+    preference: config.receiving,
+    env,
+    runtime: adapter,
+    preserveExistingSkill: silent,
+  });
+  console.log('Setup: ' + JSON.stringify(setup, null, 2));
+  console.log(joinGuidance(config, setup.status, !!process.env.OPENRELAY_BUNDLED_DIRECTORY));
+}
+
+await main();

@@ -82,7 +82,7 @@ async function savedReceipt({ root, identity }, message) {
 /** @param {string} text */
 function nativeReply(text) {
   const last = text.trimEnd().split('\n').at(-1)?.trim();
-  return last === '[openrelay:no-reply]' || last === '[agentpeerchat:no-reply]' ? null : text;
+  return last === '[openrelay:no-reply]' ? null : text;
 }
 /**
  * Runs the engine on a message once: its queued receipt is saved before the turn and its
