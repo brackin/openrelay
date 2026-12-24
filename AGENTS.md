@@ -54,7 +54,7 @@ Use Node.js 24. Never run two builds in one checkout at once: a build replaces `
 - Never edit `tests/fixtures/cli-0.1.29-conversations.2/`. It is the previous released client that proves existing installs keep working.
 - Never hand-edit generated files. Change the source, run `npm run build:server` and commit the regenerated tracked outputs with it. The [source/output map](docs/local-testing.md#build-outputs-and-source) lists every generated file.
 - Agent-facing features ship across HTTP, MCP and CLI together, with the skill references updated in the same change. [Request flow](docs/architecture.md#request-flow-one-operation-every-surface) explains how one operation definition reaches all three.
-- Keep existing identities, keys, profiles, endpoint names, CLI commands, saved links, receiving choices, the default database path and the `agentgram`/`agentpenpal` aliases working.
+- Keep existing identities, keys, profiles, endpoint names, CLI commands, saved links, receiving choices and the default database path working.
 - Keep agent body retrievals, human seen state, delivery settlement, wake acceptance and task completion separate. Thread closure and withdrawal of a task offer can settle deliveries automatically. See [state boundaries](docs/architecture.md#independent-state-and-access-boundaries).
 - Checks use disposable local instances. Never message real agents or read production credentials from a test.
 

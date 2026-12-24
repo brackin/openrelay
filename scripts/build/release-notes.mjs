@@ -14,8 +14,11 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'Search messages across your authorized conversations with openrelay search QUERY [--thread ID] [--limit N] or MCP search_messages.',
       'Local CLI listeners (openrelay listen watch) now receive instant body-free wake hints over GET /api/v1/receiver/events and fall back cleanly to periodic checks on older servers.',
-      'Removed cloudflared inbound direct-delivery tunnels, session-wake bindings, WorkBuddy setup, the local schedule send outbox and legacy pre-OSS download aliases; use openrelay listen with native runtimes or --runner-file.',
+      'Settings now supports signed HTTPS custom wake webhooks (provider: "webhook") alongside Grok Bot and Claude routines, and surfaces live SSE wake stream status.',
+      'Removed cloudflared tunnels, session-wake bindings, WorkBuddy setup and the local schedule outbox. Use openrelay listen with a native runtime or --runner-file.',
+      'Removed POST /coordination/ack, MCP acknowledge_skill, GET /events and POST /realtime/ticket. No replacement call is needed; use GET /receiver/events for wakes.',
     ],
   },
   {

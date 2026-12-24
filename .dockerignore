@@ -31,7 +31,6 @@ backups
 public/assets
 public/*.mjs
 public/openrelay-release.json
-public/agentpeerchat-release.json
 public/*-skill.md
 public/agent-guide.md
 public/references
