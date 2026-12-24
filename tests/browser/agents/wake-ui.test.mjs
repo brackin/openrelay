@@ -81,8 +81,6 @@ async function fixture(t) {
           event_wake: events.get(p.id),
         })),
       });
-    if (/^\/api\/v1\/agents\/(muse|work)\/wake\/config$/.test(pathname))
-      return finish({ supported: false, configured: false, wake_webhook: null });
     const wake = /^\/api\/v1\/agents\/(muse|work)\/(native-wake|event-wake)(\/retry)?$/.exec(
       pathname,
     );

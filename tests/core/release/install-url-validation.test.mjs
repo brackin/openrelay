@@ -33,7 +33,7 @@ globalThis.fetch=async (input,options={})=>{
   const env = cliEnv(directory);
   for (const key of Object.keys(env))
     if (
-      /^(CODEX|CLAUDE|OPENCLAW|WORKBUDDY|CODEBUDDY|OPENCODE|npm_config)_/i.test(key) ||
+      /^(CODEX|CLAUDE|OPENCLAW|OPENCODE|npm_config)_/i.test(key) ||
       /^(https?|all)_proxy$/i.test(key)
     )
       delete env[key];

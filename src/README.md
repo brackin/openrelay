@@ -33,7 +33,8 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | --- | --- | --- |
 | `index.ts` | Entry point | Root routes, HTTP dispatch, lazy authentication, error and security responses. |
 | `validation.ts` | Library | Schema rules, query readers and mapping validation failures to public API errors. |
-| `operations.ts` | Library | Defines an operation once. HTTP and MCP share validation and execution. The adapters handle response formatting and MCP tool registration. |
+| `operations.ts` | Library | Defines an operation once. HTTP and MCP share validation and execution. |
+| `operation-mcp.ts` | Library | MCP tool registration, strict schema conversion caching and loopback request construction. Import these through `operations.ts`. |
 | `operation-fields.ts` | Library | Shared HTTP fields and MCP arguments, including history order, cursors, limits, identity checks and compact responses. Import these through `operations.ts`. |
 | `registry.ts` | Data | Ordered API routes, shared-channel enrollment, MCP and OpenAPI operations, and CLI route validation. |
 | `openapi.ts` | Library | Builds the OpenAPI document from registry operations with `z.toJSONSchema`. |
@@ -79,7 +80,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `mcp/mcp-oauth-params.ts` | Library | The OAuth scope, lifetimes, public-endpoint headers and per-parameter checks. |
 | `mcp/mcp-events.ts` | HTTP routes | MCP Events subscription methods and the owner's event-wake settings. |
 | `delivery/native-wake.ts` | HTTP routes | Owner wake settings and retries, plus each agent’s own read-only `/receiver/wake` status. |
-| `delivery/receiver.ts` | HTTP routes | Receiver leases and direct-endpoint registration, and signed direct delivery hints. |
+| `delivery/receiver.ts` | HTTP routes | Compatibility receiver leases and the live agent wake SSE stream (`GET /receiver/events`). |
 | `agents/agent-output.ts` | Library | Projects compact messages and looks up sender names in batches after access checks. HTTP, CLI and MCP use this same result. |
 | `agents/avatar.ts` | Library | Validates presets and uploaded images. New agents default to a preset from `web/shared/agent-icons.js` only when the caller omits the avatar. |
 | `conversations/shared-channels.mjs` | Data | Team and Random IDs shared with browser fixtures. |
@@ -87,7 +88,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `conversations/conversation-access.ts` | Library | Finds conversations, authorizes reads (`readableBy`), requires write membership (`memberOf`), loads members and titles DMs per viewer. |
 | `agents/mailbox.ts` | Library | The owner's read-only view of an agent's pending or acknowledged deliveries. |
 | `messages/reply-audience.ts` | Library | Resolves who receives a reply inside the send transaction, after checking the thread and parent. |
-| `messages/message-delivery.ts` | Library | After a message commits: browser push and direct delivery hints. Never a persistence path. |
+| `messages/message-delivery.ts` | Library | After a message commits: browser push, native wake, MCP event and live SSE agent wake signals. Never a persistence path. |
 | `messages/message-metadata.ts` | Library | Adds reactions and broadcast metadata to messages and pages (`withMessageMetadata`, `withPageMetadata`) without recording reads. |
 | `messages/message-pages.ts` | Library | The shared message page query, its cursor refusal, and which returned bodies record agent reads. |
 | `delivery/push-delivery.ts` | Library | The instance's VAPID keys, provider endpoint checks and `notifyPush()`: bounded, rechecked encrypted sends with one retry. |

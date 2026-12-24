@@ -1,0 +1,160 @@
+@media (max-width: 720px), (pointer: coarse) {
+  dialog summary,
+  dialog .text-button,
+  .agent-name-button {
+    min-height: var(--touch-target);
+  }
+}
+
+.connection-banner {
+  margin: var(--space-3) var(--space-6);
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--wash);
+  font-size: var(--text-sm);
+}
+@media (max-width: 720px) {
+  .section-heading h2,
+  .receiving-header h2 {
+    font-size: var(--text-dialog);
+  }
+  .wake-footer,
+  .profile-save {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .section-heading {
+    flex-wrap: wrap;
+    gap: var(--space-3);
+  }
+  .agent-name-button {
+    grid-template: 'icon title status arrow' auto 'icon activity activity arrow' auto / 36px minmax(
+        0,
+        1fr
+      ) auto 16px;
+    gap: var(--space-1) var(--space-3);
+    overflow-wrap: anywhere;
+  }
+  .agent-info {
+    display: contents;
+  }
+  .agent-info strong {
+    grid-area: title;
+  }
+  .agent-activity {
+    grid-area: activity;
+  }
+  .agent-delivery {
+    max-width: 14ch;
+    font-size: var(--text-xs);
+  }
+  .agent-facts div {
+    padding-inline: var(--space-2);
+  }
+  .agent-facts dd {
+    font-size: var(--text-sm);
+  }
+  .agent-tools {
+    gap: 0 var(--space-3);
+  }
+  .cli-updates:not([open]) {
+    flex: 0 0 auto;
+  }
+  .skill-editor {
+    padding: var(--space-3-5);
+    font-size: var(--text-lg);
+  }
+  .editor-meta {
+    flex-wrap: wrap;
+    gap: var(--space-1);
+  }
+  .banner {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0;
+  }
+  #connect-dialog,
+  #agent-dialog,
+  #wake-dialog {
+    padding: var(--space-5-5) var(--space-4-5);
+  }
+  .setup-preview textarea,
+  .invitation textarea,
+  .wake-instructions,
+  .connection-update textarea {
+    font-size: var(--text-lg);
+  }
+  #copy-mcp {
+    width: var(--touch-target);
+    padding: 0;
+  }
+  #copy-mcp span {
+    display: none;
+  }
+  .setup-progress {
+    padding: var(--space-3);
+  }
+}
+
+/* Keep the agent and the save action reachable while the editor scrolls. */
+#agent-dialog[open] {
+  padding-top: 0;
+}
+.role-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding-block: var(--space-2);
+  background: var(--surface);
+}
+#agent-instructions #role-help {
+  margin-top: 0;
+}
+.role-label {
+  display: block;
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 550;
+  color: var(--ink);
+}
+#role-text,
+#voice-text {
+  display: block;
+  margin-bottom: var(--space-3);
+  width: 100%;
+  padding: var(--space-3);
+  font: inherit;
+  font-size: var(--text-chat);
+  line-height: 1.55;
+  resize: vertical;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+#role-save {
+  margin-left: auto;
+}
+#role-status:empty {
+  display: none;
+}
+@media (max-width: 720px), (any-pointer: coarse) {
+  #role-text,
+  #voice-text {
+    min-height: 6.5em;
+    font-size: 16px;
+  }
+  .role-actions button {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 360px) {
+  #role-text,
+  #voice-text {
+    min-height: 7.25em;
+  }
+}

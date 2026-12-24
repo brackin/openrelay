@@ -206,7 +206,8 @@ test('a status is a heartbeat: it keeps long work showing, and a post after it s
   // An interim post ends the entry; a status naming the conversation after it brings it back,
   // and a post after that ends it for good.
   backdate(asked, 60_000);
-  await f.post({ thread_id: 'thr_team', content: 'On it.' }, f.b);
+  const interim = await f.post({ thread_id: 'thr_team', content: 'On it.' }, f.b);
+  f.db.prepare('UPDATE messages SET created_at=? WHERE seq=?').run(ago(2000), interim.seq);
   await expectStatus(200, say({ text: 'Still reading' }));
   assert.deepEqual(await shown(), [], 'a status for anywhere does not outlast a post');
   await expectStatus(200, say({ text: 'Writing it up', thread_id: 'thr_team' }));

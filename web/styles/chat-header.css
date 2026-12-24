@@ -1,0 +1,125 @@
+/* Channel and thread share a continuous, white transcript. */
+.conversation,
+.topic-panel,
+.inbox-panel,
+.waiting-panel,
+.tasks-panel {
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+}
+.conversation,
+.inbox-panel,
+.waiting-panel,
+.tasks-panel {
+  grid-column: 2;
+}
+.topic-panel {
+  grid-column: 3;
+  border-left: 1px solid var(--line);
+  background: var(--surface-subtle);
+}
+.conversation-heading,
+.topic-heading,
+.inbox-heading,
+.waiting-heading,
+.tasks-heading {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--space-2-5);
+  min-height: var(--workspace-heading-height);
+  padding: var(--pane-heading-y) var(--pane-gutter);
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--surface);
+}
+.conversation-title-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+.conversation-title-line .quiet-pill {
+  flex-shrink: 0;
+}
+.conversation-title h1,
+.topic-heading h2,
+.inbox-heading h1,
+.waiting-heading h1,
+.tasks-heading h1 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: var(--leading-tight);
+  letter-spacing: var(--tracking-title);
+}
+/* A channel's name reads "# Team"; the mark is silent to assistive tech. */
+.conversation-title h1.is-channel:before {
+  content: '#' / '';
+  margin-right: 0.2em;
+  color: var(--muted);
+  font-weight: 500;
+}
+/* On a phone the chip and members control give way to one subtitle line. */
+.conversation-summary {
+  display: none;
+  margin: 1px 0 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+}
+/* Members: an overlapping avatar stack and the count, in a pill. */
+.conversation-people {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--space-2);
+  min-height: var(--rail-row);
+  padding: 0 var(--space-2-5) 0 var(--space-1-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--ink-soft);
+}
+.header-avatar-stack {
+  display: inline-flex;
+  align-items: center;
+}
+.header-avatar-stack .person-avatar {
+  width: 22px;
+  height: 22px;
+}
+/* A 4px overlap and 9px initials keep two-letter initials whole under the next face. */
+.header-avatar-stack .person-avatar + .person-avatar {
+  margin-left: calc(-1 * var(--space-1));
+}
+.header-avatar-stack .avatar {
+  border: 2px solid var(--surface);
+  border-radius: var(--radius-control);
+  font-size: var(--text-4xs);
+}
+.header-avatar-stack .presence-dot {
+  display: none;
+}
+.conversation-member-count {
+  min-width: 8px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.quiet-pill:empty {
+  display: none;
+}
+.quiet-pill {
+  padding: var(--space-0-5) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--wash);
+  color: var(--ink-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  white-space: nowrap;
+}
