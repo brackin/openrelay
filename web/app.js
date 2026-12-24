@@ -67,9 +67,18 @@ function authMode(mode) {
   $('input#auth-key').placeholder = placeholder;
   $('#auth-switch').hidden = mode === 'setup';
 }
-$('#auth-switch').addEventListener('click', () =>
-  authMode(state.authMode === 'invite' ? 'login' : 'invite'),
-);
+// The code came from a link this page has already cleared, so looking at sign-in keeps it.
+let invitation = '';
+$('#auth-switch').addEventListener('click', () => {
+  const key = $('input#auth-key');
+  if (state.authMode === 'invite') {
+    invitation = key.value;
+    authMode('login');
+  } else {
+    authMode('invite');
+    key.value = invitation;
+  }
+});
 /** @param {import('./shared/api-client.js').ApiError} error */
 function showSignInError(error) {
   if (state.authMode === 'setup' && error.code === 'already_initialized') {
@@ -107,11 +116,12 @@ $('#auth-form').addEventListener('submit', async (event) => {
             : { name, code: accessKey },
       });
       accessKey = result.access_key;
-      await showSecret(
-        'Save your access key',
-        'Save this sign-in key in a password manager. You’ll only see it once.',
-        accessKey,
-      );
+      await showSecret({
+        title: 'Save your access key',
+        description: 'Save this sign-in key in a password manager. You’ll only see it once.',
+        label: 'Access key',
+        value: accessKey,
+      });
       // Setup and invitations are single-use. A failed session needs the saved key.
       authMode('login');
       state.destination ||= '/';

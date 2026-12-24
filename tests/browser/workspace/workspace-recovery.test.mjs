@@ -85,7 +85,8 @@ test('changing sign-in methods never reuses a different credential', async (t) =
   assert.equal(await key.inputValue(), '');
   await key.fill('test-only');
   await toggle.click();
-  assert.equal(await key.inputValue(), '');
+  // The invitation came from a link the page has already cleared, so its code is kept.
+  assert.equal(await key.inputValue(), 'example');
 });
 
 test('editing a rejected chat draft clears stale message length feedback', async (t) => {

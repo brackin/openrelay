@@ -170,3 +170,30 @@ test('context changes, IME and Escape cannot select stale mentions; mobile sugge
   await page.evaluate(() => fixture.controllers.topic.close());
   assert.equal(await page.locator('#topic').getAttribute('aria-expanded'), 'false');
 });
+
+test('a long list takes the roomier side of its input and never covers it', async (t) => {
+  const { page, main } = await fixture(t);
+  await page.setViewportSize({ width: 320, height: 420 });
+  const picker = page.locator('.mention-picker:visible');
+  await page.evaluate(() => {
+    for (let index = 0; index < 20; index++) {
+      const id = 'agent-' + index;
+      fixture.people.push({ id, name: 'Agent ' + index, kind: 'agent', active: 1 });
+      fixture.allowed.push(id);
+    }
+  });
+  for (const bottom of [16, 130, 200, 300]) {
+    await main.evaluate((input, value) => (input.style.bottom = value + 'px'), bottom);
+    await main.fill('');
+    await main.pressSequentially('@');
+    await picker.waitFor();
+    const list = await picker.boundingBox(),
+      input = await main.boundingBox();
+    assert.ok(
+      list.y + list.height <= input.y || list.y >= input.y + input.height,
+      `the list covers its input ${bottom}px from the bottom`,
+    );
+    assert.ok(list.y >= 0 && list.y + list.height <= 420, `the list is cut off at ${bottom}px`);
+    await main.press('Escape');
+  }
+});

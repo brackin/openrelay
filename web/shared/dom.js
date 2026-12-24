@@ -35,6 +35,22 @@ export function el(tag, className = '', text, attributes = {}) {
   return node;
 }
 
+/**
+ * Gives focus back to `control` after it was disabled or hidden for a while, or to `fallback` if
+ * it can't take it any more. Leaves focus alone if it has moved on. A browser drops focus from a
+ * disabled or hidden element only at its next frame, so either counts as lost.
+ * @param {Element | null} control
+ * @param {HTMLElement} [fallback]
+ */
+export function returnFocus(control, fallback) {
+  for (const target of [control, fallback]) {
+    const held = document.activeElement;
+    const lost =
+      !held || held === document.body || held.matches(':disabled') || !held.getClientRects().length;
+    if (lost && target instanceof HTMLElement) target.focus({ preventScroll: true });
+  }
+}
+
 /** Keeps the skip link's hash away from the page's router: it only moves focus. */
 export function wireSkipLink() {
   const link = $('a.skip-link');

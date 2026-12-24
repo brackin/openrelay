@@ -400,7 +400,9 @@ async function startDirect(chat, event) {
     absorbPeople(state, members(thread));
     $('#new-dm-form').hidden = true;
     $('#new-dm').setAttribute('aria-expanded', 'false');
-    await chat.actions.selectConversation(thread.id);
+    const opened = chat.actions.selectConversation(thread.id);
+    $('#thread-title').focus({ preventScroll: true });
+    await opened;
   } catch (error) {
     if (epoch !== state.epoch) return;
     if (!unauthorized(error)) {

@@ -139,6 +139,7 @@
   overscroll-behavior: contain;
 }
 .owner-question-meta {
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: var(--text-xs);
   line-height: var(--leading-snug);

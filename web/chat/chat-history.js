@@ -72,9 +72,7 @@ export async function loadBranch(chat, mode = 'latest') {
     request: (query) => api(`/topics/${encodeURIComponent(branch.root.id)}?${query}`),
     accept: (result) => {
       if (result.thread_id !== state.selected)
-        throw new Error(
-          'This reply thread belongs to another conversation. Open its conversation first.',
-        );
+        throw Object.assign(new Error('This thread is in another conversation.'), { status: 404 });
       branch.root = result.closed_at
         ? { ...result.root, closed_at: result.closed_at }
         : result.root;

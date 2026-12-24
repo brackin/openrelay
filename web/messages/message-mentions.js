@@ -39,12 +39,12 @@ function pickerAction(event) {
 function position(surface, anchor) {
   const { left, top, width, height } = viewportBox(),
     rect = anchor.getBoundingClientRect();
+  const above = rect.top - 6 - (top + 8),
+    below = top + height - 8 - (rect.bottom + 6);
   surface.style.maxWidth = Math.max(120, width - 16) + 'px';
-  surface.style.maxHeight = Math.max(80, Math.min(288, height - 16)) + 'px';
+  surface.style.maxHeight = Math.max(80, Math.min(288, Math.max(above, below))) + 'px';
   const box = surface.getBoundingClientRect(),
-    above = rect.top - box.height - 6,
-    below = rect.bottom + 6;
-  const y = above >= top + 8 || below + box.height > top + height - 8 ? above : below;
+    y = box.height <= above || above >= below ? rect.top - 6 - box.height : rect.bottom + 6;
   surface.style.left = Math.max(left + 8, Math.min(rect.left, left + width - box.width - 8)) + 'px';
   surface.style.top = Math.max(top + 8, Math.min(y, top + height - box.height - 8)) + 'px';
 }

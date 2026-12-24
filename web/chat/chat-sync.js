@@ -21,11 +21,16 @@ import {
 } from './chat-state.js';
 import { absorbPeople, members } from './chat-people.js';
 import { refreshActivity, refreshPresence } from './chat-presence.js';
-import { setError } from './chat-dom.js';
+import { clearError, showLoadFailure } from './chat-dom.js';
 import { farFromEnd, nearBottom, rememberChannel, scrollToEnd } from './chat-scroll.js';
 import { loadThreadPage, refreshThreadList, renderSidebar } from './chat-sidebar.js';
 import { loadBranch, loadFeed, refreshRootStatus } from './chat-history.js';
-import { reconcileChannels, updateHash, renderCurrentChannel } from './chat-navigation.js';
+import {
+  forgetConversation,
+  reconcileChannels,
+  updateHash,
+  renderCurrentChannel,
+} from './chat-navigation.js';
 import { openPending } from './chat-jumps.js';
 import { refreshWorking } from './chat-working.js';
 import { refreshQuestions } from '../inbox/owner-questions.js';
@@ -98,7 +103,11 @@ async function refreshMetadata(chat, { includeThreads = true } = {}) {
   const selected = /** @type {string} Chosen above. */ (state.selected);
   const includesMembership = openingDirect(state, selected, includeThreads && Boolean(listed));
   if (!state.channels.has(selected) && !includesMembership) {
-    const current = await api(`/threads/${encodeURIComponent(selected)}?metadata_only=1`);
+    const path = `/threads/${encodeURIComponent(selected)}?metadata_only=1`;
+    const current = await api(path).catch((error) => {
+      if (error.status === 404 && !stale()) forgetConversation(chat, selected);
+      throw error;
+    });
     if (stale()) return false;
     state.threads.set(current.thread.id, current.thread);
     absorbPeople(state, members(current.thread));
@@ -261,6 +270,7 @@ function beginSync(state) {
  */
 function commitSync(chat, snapshot, { same, forced, complete, metadataFresh }) {
   const { state } = chat;
+  clearError();
   refreshWorkingLane(chat, snapshot, forced);
   // Edits have their own lane too: an edit changes no other counter.
   refreshEdits(chat, snapshot);
@@ -270,7 +280,6 @@ function commitSync(chat, snapshot, { same, forced, complete, metadataFresh }) {
   // Details refresh even when the snapshot is not kept, so a transcript still loading or just
   // switched cannot hold up unread counts, receipts and tasks.
   void refreshDetails(chat, { snapshot, force: forced, metadataFresh });
-  setError();
   state.retryDelay = CHANGE_INTERVAL;
 }
 // The Working line has its own lane, so a pickup or status never waits behind slower details. It
@@ -339,6 +348,14 @@ function nextSyncDelay(chat, success) {
   if (state.threadListDirty) return CHANGE_INTERVAL;
   return liveInterval(chat);
 }
+// Says what went wrong, where the transcript would be if none has loaded, and backs off.
+/** @param {Chat} chat @param {any} error */
+function syncFailed(chat, error) {
+  const { state } = chat;
+  if (viewingChat(state) && !state.feed.loaded && !state.feed.busy) showLoadFailure();
+  chat.actions.handleError(error);
+  state.retryDelay = Math.min(Math.max(state.retryDelay * 2, 4000), 30000);
+}
 /** @param {Chat} chat @param {boolean} [force] @param {ChangesRequest} [opening] */
 export async function refresh(chat, force = false, opening) {
   const { state } = chat;
@@ -355,8 +372,7 @@ export async function refresh(chat, force = false, opening) {
     success = await syncSteps(chat, sync, opening ?? requestChanges(chat));
   } catch (error) {
     if (sync.epoch !== state.epoch) return;
-    chat.actions.handleError(error);
-    state.retryDelay = Math.min(Math.max(state.retryDelay * 2, 4000), 30000);
+    syncFailed(chat, error);
   } finally {
     if (sync.epoch === state.epoch) {
       state.syncing = false;

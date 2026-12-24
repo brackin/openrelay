@@ -658,6 +658,9 @@
   .receiving-list td:not(:first-child, :last-child) {
     grid-column: 1/-1;
   }
+  .receiving-list td[data-label]::before {
+    content: attr(data-label);
+  }
   .receiving-list td small {
     margin-top: var(--space-1);
   }

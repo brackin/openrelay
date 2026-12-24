@@ -1,5 +1,5 @@
 // @ts-check
-import { $ } from '../shared/dom.js';
+import { $, returnFocus } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
 
 // Keep pending requests and unsaved text local to one editor instance.
@@ -61,7 +61,8 @@ export class AgentInstructions {
   /** @param {boolean} write */
   async sync(write) {
     if (!this.path || this.busy) return;
-    const current = this.generation;
+    const current = this.generation,
+      control = document.activeElement;
     this.busy = true;
     this.controls();
     this.status.textContent = write ? 'Saving…' : 'Loading…';
@@ -86,6 +87,7 @@ export class AgentInstructions {
       if (current === this.generation) {
         this.busy = false;
         this.controls();
+        returnFocus(control, this.field);
       }
     }
   }
@@ -98,6 +100,7 @@ export class AgentInstructions {
     this.clear.addEventListener('click', () => {
       this.field.value = this.voice.value = '';
       edit();
+      this.field.focus();
     });
     this.reload.addEventListener('click', () => {
       if (!this.changed() || confirm('Discard your draft and reload?')) void this.sync(false);

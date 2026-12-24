@@ -6,7 +6,7 @@ import { firstAgentChoice } from './first-agent.js';
 import { AgentInstructions } from './agent-instructions.js';
 import { AgentTest } from './agent-test.js';
 import { ago } from '../shared/time.js';
-import { $ } from '../shared/dom.js';
+import { $, returnFocus } from '../shared/dom.js';
 import { state, api, isOwner, dateText, agentStatus, setError } from './settings-session.js';
 /** @typedef {import('./settings-session.js').Agent} Agent */
 /** A semantic version as /status reports it. @param {unknown} version @returns {version is string} */
@@ -64,6 +64,7 @@ export class AgentDetails {
   async detailTask(work) {
     const epoch = this.detailEpoch,
       identity = state.epoch,
+      control = document.activeElement,
       current = () => epoch === this.detailEpoch;
     this.detailBusy(true);
     this.detailError();
@@ -74,7 +75,10 @@ export class AgentDetails {
       if (current()) this.detailError(error.message);
       else if (identity === state.epoch) setError(error.message);
     } finally {
-      if (current()) this.detailBusy(false);
+      if (current()) {
+        this.detailBusy(false);
+        returnFocus(control);
+      }
     }
   }
   updateAgentDetail() {
@@ -234,6 +238,9 @@ export class AgentDetails {
     $('#agent-dialog').addEventListener('close', () => {
       // A newer link may already be in the URL while its hashchange is still queued.
       if ($('dialog#agent-dialog').open) return;
+      // The row that opened the dialog may have been drawn again since.
+      const id = this.detailAgent?.id ?? '';
+      returnFocus(document.querySelector(`#agent-list [data-agent-id="${CSS.escape(id)}"]`));
       if (new URLSearchParams(location.hash.slice(1)).get('agent') === this.detailAgent?.id)
         history.replaceState(null, '', location.pathname);
       this.detailEpoch++;
