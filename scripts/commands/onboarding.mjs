@@ -4,38 +4,11 @@ import { readFile, writeFile, mkdir, cp } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
-import {
-  nativeHosts,
-  runtimeExecutable,
-  setupRuntimes,
-  profileCommand,
-} from '../shared/executables.mjs';
+import { nativeHosts, runtimeExecutable, setupRuntimes } from '../shared/executables.mjs';
 import { listenerContext } from '../listener/context.mjs';
 import { install } from '../listener/install.mjs';
 import { status, control } from '../listener/status.mjs';
 import { readState as read, writeState as save } from '../shared/private-state.mjs';
-
-// A plan for the host's scheduler, not proof that a task has been installed.
-// Keep credentials in the profile; only paths and the original Agent ID belong here.
-function workbuddyReceiver(skill, choice, { unit: key, profile, cli, env, identity }) {
-  const principalId = identity.principal_id;
-  if (!/^agt_[A-Za-z0-9_]+$/.test(principalId)) throw Error('Invalid Agent identity.');
-  const command = profileCommand(profile, resolve(cli));
-  const plan = {
-    task_key: key,
-    runtime: 'workbuddy',
-    execution: 'local',
-    interval_minutes: receivingMinutes(choice),
-    installed: false,
-    verified: false,
-    realtime: 'requires_host_wake_adapter',
-    workspace: resolve(env.OPENRELAY_WORKSPACE || process.cwd()),
-    prompt: `This is the existing authorized Relay receiving task ${key}. Do not create another task. Read the skill at ${JSON.stringify(resolve(skill, 'SKILL.md'))}. Use this command prefix for every CLI call: ${command}
-First run start --attention-only --limit 10 and require me.principal.id to equal ${JSON.stringify(principalId)}. Stop on a mismatch. Never print the profile, environment, credentials, or avatars. Apply the shared rules and current coordination.agent_instructions. Use the returned inbox first, then inbox --page --attention-only --after CURSOR --limit 10 --compact with next_cursor while has_more. Read relevant thread context, do only authorized work assigned to this Agent, answer direct asks and join open group questions with your own view, then ack each successfully handled message (ack takes several IDs at once). A useful update may need no reply. Deduplicate side effects by message ID. ACK completed acknowledgement-only messages without reply loops. Leave failed or unfinished work pending. Inspect chats --page for newly joined conversations and run schedule flush. End quietly when idle. Do not use a polling loop. Do not invoke another model CLI. Keep the same identity and task across runs.`,
-    next: 'Only when the owner has requested scheduled receiving, create or reuse this task in WorkBuddy 定时任务 with local execution and the saved private workspace. Use the requested interval, or the host minimum if larger. Record the actual task ID and enabled state privately beside the profile. Verify a real reply and ACK. Realtime receiving additionally requires a supported WorkBuddy wake adapter; this plan does not provide one.',
-  };
-  return { status: 'native_wake_required', native_wake: plan, next: plan.next };
-}
 
 const usage =
   'Use setup [--runtime ' + setupRuntimes.join('|') + '] [--workspace PATH] [--every 30m].';
@@ -83,8 +56,6 @@ function invokingRuntime(env) {
 }
 
 export async function detectRuntime(env = process.env) {
-  // WorkBuddy owns its login and scheduler, even if another CLI is on PATH.
-  if (env.CODEBUDDY_HOST === 'workbuddy-desktop') return 'workbuddy';
   const preferred = invokingRuntime(env);
   if (preferred && (await runtimeExecutable(preferred, env))) return preferred;
 
@@ -116,8 +87,6 @@ function runtimeDirectory(runtime, env) {
   const home = env.HOME || homedir();
   const config = (variable, fallback) => env[variable] || join(home, fallback);
   switch (runtime) {
-    case 'workbuddy':
-      return config('WORKBUDDY_CONFIG_DIR', '.workbuddy');
     case 'claude':
       return config('CLAUDE_CONFIG_DIR', '.claude');
     case 'hermes':
@@ -178,21 +147,6 @@ function receivingMinutes(choice) {
   return minutes;
 }
 
-// Only bind a session the host identifies as persistent. A custom runner owns its own session.
-async function sessionFlags(runtime, env) {
-  if (env.OPENRELAY_RUNNER_FILE) return null;
-  const persistent = env.OPENRELAY_SESSION_PERSISTENT === '1';
-  if (runtime === 'claude' && persistent && env.CLAUDE_CODE_MESSAGING_SOCKET)
-    return { 'session-socket': 'current' };
-  if (runtime !== 'codex' || !env.CODEX_THREAD_ID) return null;
-  if (persistent) return { thread: 'current' };
-  const hosted = await readFile('/proc/1/comm', 'utf8').then(
-    (value) => value.trim() === 'codex',
-    () => false,
-  );
-  return hosted ? { thread: 'current' } : null;
-}
-
 async function installListener(runtime, minutes, context) {
   const { env } = context;
   const runner = env.OPENRELAY_RUNNER_FILE;
@@ -204,14 +158,6 @@ async function installListener(runtime, minutes, context) {
       runtime === 'openclaw' && !workspace ? undefined : resolve(workspace || process.cwd()),
     every: minutes + 'm',
   };
-  const session = await sessionFlags(runtime, env);
-  if (session) {
-    try {
-      return await install(await listenerContext(context, true), { ...options, ...session });
-    } catch {
-      // If the host rejects the current session, retry with the ordinary runtime.
-    }
-  }
   return install(await listenerContext(context, true), options);
 }
 
@@ -220,10 +166,10 @@ function listenerReport(listener) {
 }
 
 /**
- * @param {{ runtime: string | null, choice: ReceivingChoice, skill: string }} setup
+ * @param {{ runtime: string | null, choice: ReceivingChoice }} setup
  * @param {{cli: string, env: NodeJS.ProcessEnv}} context
  */
-async function configureReceiving({ runtime, choice, skill }, context) {
+async function configureReceiving({ runtime, choice }, context) {
   const ctx = await listenerContext(context);
   const current = await status(ctx);
   // Setup never removes an existing listener. Use listen remove explicitly to uninstall one.
@@ -235,7 +181,6 @@ async function configureReceiving({ runtime, choice, skill }, context) {
   }
   if (choice.mode === 'manual') return { status: 'manual' };
   const runner = context.env.OPENRELAY_RUNNER_FILE;
-  if (runtime === 'workbuddy' && !runner) return workbuddyReceiver(skill, choice, ctx);
   if (runtime || runner)
     return listenerReport(await installListener(runtime, receivingMinutes(choice), context));
   return {
@@ -287,7 +232,7 @@ export async function onboard(options) {
   });
   const configuredAt = new Date().toISOString();
   const receiving = await applyReceiving(
-    { runtime: selected, choice, skill },
+    { runtime: selected, choice },
     { cli: options.cli, env: { ...env, OPENRELAY_CONFIG: options.profile } },
   );
   const report = {

@@ -5,7 +5,7 @@
 // recipe (runner.json) and the PATH launcher (bin/openrelay); then either stops the old
 // supervisor, saves the settings and starts a new one, or writes the units, saves the settings
 // and starts the units.
-import { writeFile, mkdir, rm, chmod } from 'node:fs/promises';
+import { writeFile, mkdir, chmod } from 'node:fs/promises';
 import { writeState as privateWrite } from '../shared/private-state.mjs';
 import { systemdAvailable, startProcess, stopProcess } from './process.mjs';
 import { interval, locked, verifyIdentity } from './context.mjs';
@@ -87,8 +87,6 @@ async function save(ctx, plan, extra) {
     realtime: true,
     delivery_mode: plan.mode,
   });
-  await rm(ctx.at('wake.json'), { force: true });
-  await rm(ctx.at('last-wake.json'), { force: true });
 }
 /**
  * Replaces any running supervisor with one for the new settings.
@@ -138,7 +136,7 @@ async function installUnits(ctx, plan) {
  */
 async function prepare(ctx, f) {
   const { system, manager } = chooseManager(ctx.env, f);
-  const { runner, bound } = await installRunner(ctx.env, f);
+  const { runner } = await installRunner(ctx.env, f);
   const timeout = runnerTimeout(runner);
   const seconds = interval(f.every);
   keepInstallation(ctx.settings, { manager, system });
@@ -151,7 +149,7 @@ async function prepare(ctx, f) {
     seconds,
     timeout,
     directory: unitDirectory(ctx.env, system),
-    mode: bound ? 'session' : runner.mode === 'native' ? 'native' : 'independent',
+    mode: runner.mode === 'native' ? 'native' : 'independent',
   };
   return { runner, plan };
 }

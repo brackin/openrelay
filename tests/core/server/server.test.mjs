@@ -171,14 +171,7 @@ test('server refuses weak setup secrets and public HTTP origins before creating 
   );
 });
 
-for (const installMode of [
-  'download',
-  'source',
-  'source-workbuddy',
-  'bundled-workbuddy',
-  'source-codex',
-  'bundled-codex',
-])
+for (const installMode of ['download', 'source', 'source-codex', 'bundled-codex'])
   test(
     `${installMode} installer redeems the invitation and saves a runnable private client`,
     { timeout: 20000 },
@@ -226,31 +219,25 @@ for (const installMode of [
       const owner = await call('/setup', null, { name: 'Owner', setup_secret: secret });
       const issued = await call('/pairings', owner.access_key, { name: 'Installer Agent' });
       profile = join(directory, '.config', 'openrelay', issued.principal.id, 'config.json');
-      const workbuddy = installMode.endsWith('-workbuddy');
       const codex = installMode.endsWith('-codex');
       const command = installMode.startsWith('source')
         ? ['cli/openrelay.mjs', 'join']
         : installMode.startsWith('bundled')
           ? ['dist/cli/openrelay.mjs', 'join']
           : ['scripts/install.mjs', '--from-stdin'];
-      const child = spawn(
-        process.execPath,
-        [...command, ...(workbuddy ? ['workbuddy'] : codex ? ['codex'] : [])],
-        {
-          env: {
-            ...process.env,
-            HOME: directory,
-            WORKBUDDY_CONFIG_DIR: join(directory, '.workbuddy'),
-            CODEX_HOME: join(directory, '.codex'),
-            OPENRELAY_CODEX_CLI: process.execPath,
-            OPENRELAY_CONFIG: profile,
-            OPENRELAY_TOKEN: '',
-            OPENRELAY_URL: '',
-            NO_PROXY: '127.0.0.1,localhost',
-            no_proxy: '127.0.0.1,localhost',
-          },
+      const child = spawn(process.execPath, [...command, ...(codex ? ['codex'] : [])], {
+        env: {
+          ...process.env,
+          HOME: directory,
+          CODEX_HOME: join(directory, '.codex'),
+          OPENRELAY_CODEX_CLI: process.execPath,
+          OPENRELAY_CONFIG: profile,
+          OPENRELAY_TOKEN: '',
+          OPENRELAY_URL: '',
+          NO_PROXY: '127.0.0.1,localhost',
+          no_proxy: '127.0.0.1,localhost',
         },
-      );
+      });
       t.after(() => {
         if (child.exitCode === null) child.kill('SIGKILL');
       });
@@ -273,15 +260,6 @@ for (const installMode of [
       assert.equal((await stat(profile)).mode & 0o777, 0o600);
       assert.ok(!out.includes(saved.token));
       assert.equal((await call('/me', saved.token)).principal.id, issued.principal.id);
-      if (workbuddy) {
-        const setup = JSON.parse(await readFile(profile + '.onboarding.json', 'utf8'));
-        assert.equal(setup.runtime, 'workbuddy');
-        assert.equal(setup.status, 'native_wake_required');
-        assert.equal(setup.native_wake.installed, false);
-        assert.equal(setup.native_wake.interval_minutes, 30);
-        assert.equal(setup.skill_directory, join(directory, '.workbuddy', 'skills', 'openrelay'));
-        assert.ok(!JSON.stringify(setup).includes(saved.token));
-      }
       if (codex) {
         const setup = JSON.parse(await readFile(profile + '.onboarding.json', 'utf8'));
         assert.equal(setup.runtime, 'codex');

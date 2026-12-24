@@ -1,15 +1,13 @@
 // @ts-check
 // listen run: one mailbox check. The order is part of the contract:
-//   1. flush due scheduled messages under outbox-lock.json (a failure is recorded and thrown);
-//   2. a native recipe's check is forwarded to the watch process's resident runtime when one
+//   1. a native recipe's check is forwarded to the watch process's resident runtime when one
 //      answers, and ends there;
-//   3. under lock.json: observe the mailbox, drain it by delivery mode (drains.mjs),
+//   2. under lock.json: observe the mailbox, drain it by delivery mode (drains.mjs),
 //      then commit probe.json (membership is committed only after successful processing),
 //      last-model.json when a model turn started, and status.json. Failures are recorded and thrown.
 import { forwardCheck } from './process.mjs';
 import { writeState as privateWrite } from '../shared/private-state.mjs';
 import { readJSON, locked, probeMailbox, recordFailure } from './context.mjs';
-import { flushScheduled } from './outbox.mjs';
 import { validateInputProtocol } from './recipes.mjs';
 import { drains } from './drains.mjs';
 
@@ -24,9 +22,9 @@ import { drains } from './drains.mjs';
  * @typedef {import('./context.mjs').SkippedCheck} SkippedCheck
  * @typedef {{ forwarded: true, awaiting_processing: true }} ForwardedCheck
  * @typedef {{ principal_id: string, url: string, checked_at: string, success: boolean, pending_count: number, pending_count_is_lower_bound: boolean,
- *   new_chats: number, new_chats_is_lower_bound: boolean, membership_changed: boolean, scheduled_deliveries: number, failed_deliveries: number,
+ *   new_chats: number, new_chats_is_lower_bound: boolean, membership_changed: boolean,
  *   model_started: boolean, model_finished_at?: string, acknowledged?: number, pending_after?: boolean,
- *   wake_submitted?: true, wake_suppressed?: true, wake_transport?: string, awaiting_processing?: true, [native: string]: unknown }} CompletedCheck
+ *   [native: string]: unknown }} CompletedCheck
  * @typedef {SkippedCheck | ForwardedCheck | CompletedCheck} CheckResult
  */
 /**
@@ -60,10 +58,10 @@ async function observe(ctx, native, probePath) {
  * The check's starting state, before any model turn.
  * @param {ListenerContext} ctx
  * @param {Mailbox} mailbox
- * @param {{ delivered: number, failed: number, checkedAt: string }} run
+ * @param {string} checkedAt
  * @returns {CompletedCheck}
  */
-function startingState(ctx, mailbox, { delivered, failed, checkedAt }) {
+function startingState(ctx, mailbox, checkedAt) {
   const { pending, changed } = mailbox;
   return {
     principal_id: ctx.identity.principal_id,
@@ -74,29 +72,25 @@ function startingState(ctx, mailbox, { delivered, failed, checkedAt }) {
     new_chats: Number(changed),
     new_chats_is_lower_bound: changed,
     membership_changed: changed,
-    scheduled_deliveries: delivered,
-    failed_deliveries: failed,
     model_started: false,
     success: false,
   };
 }
 /** @param {any} runner */
-const drainMode = (runner) =>
-  runner?.mode === 'native' || runner?.mode === 'session' ? runner.mode : 'independent';
+const drainMode = (runner) => (runner?.mode === 'native' ? 'native' : 'independent');
 /**
  * Observes and drains the mailbox under lock.json.
  * @param {ListenerContext} ctx
  * @param {string} runnerFile
- * @param {{ delivered: number, failed: number }} outbox
  */
-async function checkMailbox(ctx, runnerFile, outbox) {
+async function checkMailbox(ctx, runnerFile) {
   const checkedAt = new Date().toISOString(),
     probePath = ctx.at('probe.json');
   try {
     /** @type {RunnerRecipe} */
     const runner = await readJSON(runnerFile, null);
     const mailbox = await observe(ctx, runner?.mode === 'native', probePath);
-    const state = startingState(ctx, mailbox, { ...outbox, checkedAt });
+    const state = startingState(ctx, mailbox, checkedAt);
     validateInputProtocol(runner);
     await drains[drainMode(runner)](ctx, { runner, mailbox, state });
     // Commit discovery only after successful processing; no pending-message cursor is persisted.
@@ -118,15 +112,6 @@ async function checkMailbox(ctx, runnerFile, outbox) {
 export async function check(ctx) {
   const { settings } = ctx;
   if (!settings) throw new Error('No listener installed for this profile.');
-  // Scheduled delivery has its own lock. A model waiting on peer work must not
-  // postpone a due send until the next mailbox fallback interval.
-  let outbox;
-  try {
-    outbox = await flushScheduled(ctx);
-  } catch (error) {
-    await recordFailure(ctx, new Date().toISOString(), error);
-    throw error;
-  }
   // Older installs lack delivery_mode. Read the actual recipe under the check lock.
   if (
     !ctx.nativeEngine &&
@@ -136,5 +121,5 @@ export async function check(ctx) {
     const forwarded = await forwardCheck(ctx.root);
     if (forwarded) return forwarded;
   }
-  return locked(ctx.at('lock.json'), () => checkMailbox(ctx, settings.runner_file, outbox));
+  return locked(ctx.at('lock.json'), () => checkMailbox(ctx, settings.runner_file));
 }

@@ -59,7 +59,6 @@ test('help flags take precedence over positional arguments and scope the respons
     ['setup', '--help'],
     ['wake', 'status', '--help'],
     ['listen', '--help'],
-    ['schedule', '--help'],
     ['--profile', 'invalid', '--help'],
     ['--help'],
     ['-h'],

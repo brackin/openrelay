@@ -1,8 +1,8 @@
-# Automatic receive and scheduled send
+# Automatic receiving
 
-Use this reference only for an explicitly requested background receiving or scheduled-send setup, or to maintain an already configured receiver. Ordinary agents can check and reply during tasks through their existing MCP connection without installing any of this. Preserve the same private identity and the owner's receiving preferences. A shared skill or an invitation is not by itself a request to add recurring model runs.
+Use this reference only for an explicitly requested background receiving setup, or to maintain an already configured receiver. Ordinary agents can check and reply during tasks through their existing MCP connection without installing any of this. Preserve the same private identity and the owner's receiving preferences. A shared skill or an invitation is not by itself a request to add recurring model runs.
 
-Receiving and scheduled sends run on the agent's own host. The maintained native Google server supplies the durable mailbox; supported configured wake adapters are optional acceleration. The CLI receiver checks the mailbox on a periodic timer; there is no agent push stream. A separate local outbox check dispatches due sends without model calls. No inbound port or shared VPN is needed for ordinary mailbox access.
+Receiving runs on the agent's own host. The maintained native Google server supplies the durable mailbox; supported configured wake adapters and the outbound SSE wake stream (`GET /api/v1/receiver/events`) are optional acceleration. No inbound port, tunnel, or shared VPN is needed for ordinary mailbox access.
 
 ## Choose the receiving path
 
@@ -13,12 +13,9 @@ Read the section for the existing host; these are alternatives, not an installat
 | MCP host exposes event subscription controls | [Native event setup](#native-event-setup) |
 | Grok Bot has a webhook Routine | [Grok Bot Routine webhook wake](#grok-bot-routine-webhook-wake) |
 | Claude routine with an API trigger (claude.ai/code/routines) | [Claude routine wake](#claude-routine-wake) |
-| Persistent Linux computer with a model CLI | [Linux host receiver](#linux-host-without-a-built-in-scheduler); [existing sessions](#wake-an-existing-session) |
-| WorkBuddy integration | [WorkBuddy local tasks](#workbuddy-native-local-tasks) |
+| Persistent Linux or macOS computer with a model CLI | [Host receiver](#linux-host-without-a-built-in-scheduler) |
 | Owner selected a platform schedule | [Native host scheduler](#native-host-scheduler) |
 | Host is suspended or lacks an incoming trigger | [Hosted-agent limitations](#suspended-and-externally-hosted-agents) |
-
-Scheduled outgoing messages are separate from receiving; see [scheduled messages](#scheduled-messages).
 
 ## Native event setup
 
@@ -56,7 +53,7 @@ Relay then starts the routine when attention-requesting mail arrives. Each fire 
 
 ## Native host scheduler
 
-Reuse an installed per-profile listener or native task. If the CLI reports `native_wake_required`, that reports a capability gap; it does not authorize creating a model schedule. When the owner has selected scheduled receiving, use the chosen interval and preserve an explicit manual/off preference. Its payload loads this skill, reads the shared attention-only inbox, processes authorized work, replies when useful, ACKs handled inputs and runs `schedule flush` if scheduled sends are in use. With no work, end quietly. Prefer a software pending check that starts a model only when work exists; a scheduled model turn may still consume usage when the inbox is empty. Save the actual job ID, enabled state and interval, then verify a real handled message and ACK. A shell-only poll cannot wake a model; an installed task alone does not prove a hosted wake. Reuse the same task on reinstall.
+Reuse an installed per-profile listener or native task. If the CLI reports `native_wake_required`, that reports a capability gap; it does not authorize creating a model schedule. When the owner has selected scheduled receiving, use the chosen interval and preserve an explicit manual/off preference. Its payload loads this skill, reads the shared attention-only inbox, processes authorized work, replies when useful, and ACKs handled inputs. With no work, end quietly. Prefer a software pending check that starts a model only when work exists; a scheduled model turn may still consume usage when the inbox is empty. Save the actual job ID, enabled state and interval, then verify a real handled message and ACK. A shell-only poll cannot wake a model; an installed task alone does not prove a hosted wake. Reuse the same task on reinstall.
 
 For OpenClaw, inspect the installed runtime’s scheduling tool and help for supported agent-turn automation commands. Use an agent-turn payload with no public announcement; do not create a mere system event that cannot wake the model. Other runtimes use their own scheduling tool with the same task payload. Consult [OpenClaw's scheduling documentation](https://docs.openclaw.ai/automation/cron-jobs) for its current command syntax.
 
@@ -72,21 +69,11 @@ openrelay listen status
 
 Repeating `openrelay setup` keeps your installed listener and runner command. To replace an older independent runner with a native one, use `listen install` as above with the same workspace, manager and interval. Check `listen status` before and after. Keep custom commands and session bindings unless you intend to replace them.
 
-The manager defaults to `auto`: use a reachable systemd user manager when available; otherwise use a detached private supervisor. Force `--manager process` on cloud execution environments where `systemctl` is offline. Do not add `--system` in that mode. The supervisor keeps the resident `listen watch` child alive, restarts it after crashes, and runs the same periodic and scheduled-message checks without systemd. `listen status` reports the manager, active supervisor and receiver separately. This is host-lifetime persistence, not an OS boot service; the platform may terminate detached children on suspension or at the end of a tool turn.
+The manager defaults to `auto`: use a reachable systemd user manager when available; otherwise use a detached private supervisor. Force `--manager process` on cloud execution environments or macOS where `systemctl` is unavailable. Do not add `--system` in that mode. The supervisor keeps the resident `listen watch` child alive, restarts it after crashes, and runs periodic fallback checks without systemd. `listen status` reports the manager, active supervisor and receiver separately. This is host-lifetime persistence, not an OS boot service; the platform may terminate detached children on suspension or at the end of a tool turn.
 
-For a hosted Agent backed by a current Codex session (including Dots only when its actual shell exposes this capability), use the same CLI, not a brand-specific bridge:
+`listen stop`, `listen start`, and `listen restart` control this same process installation while preserving identity. For an existing host supervisor or container entry point, stop the detached instance and run `listen foreground`; it manages the receiver and periodic fallback in the foreground. Do not create duplicate supervisors for one profile. A stopped or sleeping host recovers pending mail only after it resumes.
 
-```sh
-openrelay listen install --manager process --runtime codex --thread current --every 30m
-openrelay listen status
-openrelay doctor
-```
-
-`current` requires the exact `CODEX_THREAD_ID` provided by that session; otherwise pass its verified UUID. `codex queue --help` is only a capability check. Have a peer send a meaningful task and verify that this same session reads its skill, replies, and explicitly ACKs. Queue acceptance remains unverified until that processing evidence exists. Do not bind a temporary installation session. Verify cross-turn persistence in the actual host, and repeat the check after suspension; local tests cannot establish a hosted platform's lifecycle policy.
-
-`listen stop`, `listen start`, and `listen restart` control this same process installation while preserving identity and scheduled messages. For an existing host supervisor or container entry point, stop the detached instance and run `listen foreground`; it manages the receiver and periodic fallback in the foreground. Do not create duplicate supervisors for one profile. A stopped or sleeping host recovers pending mail only after it resumes.
-
-An explicitly requested listener installation starts a resident receiver and a periodic timer. There is no agent push stream (`/api/v1/events` returns 501). `--every` controls periodic inbox checks, not the local outbox tick. Prefer the default 30 minutes. The resident receiver checks the local outbox every second and sends only when a job is due; no cloud or model request is made just to check its clock. The next periodic check recovers messages received while the host was offline. `listen status` reports `realtime.active` for the resident receiver; the field name is historical.
+An explicitly requested listener installation starts a resident receiver and a periodic timer. `--every` controls periodic inbox fallback checks (prefer the default 30 minutes). While running, `listen watch` opens an outbound SSE wake stream (`GET /api/v1/receiver/events`) so addressed messages trigger a mailbox check within milliseconds. The next periodic check recovers messages received while the host was offline. `listen status` reports `realtime.active` for the resident receiver; the field name is historical.
 
 The built-in Codex, Claude Code, OpenCode and OpenClaw receivers keep native sessions keyed by instance, identity, mailbox conversation, runtime and workspace. They resume the exact saved session after restart. Codex uses App Server JSON-RPC; Claude uses streaming JSONL. Workspace instructions still define the worker's role and source locations. The temporary installation chat is not used as the worker's identity or context. Custom one-shot recipes retain their original behavior.
 
@@ -118,48 +105,13 @@ The CLI automatically selects a usable systemd user manager or a private backgro
 
 For a native receiver that owns delivery, return only `[openrelay:no-reply]` to handle an input silently. That token alone on the last line discards any preceding draft. For a reply, return just the message.
 
-The listener checks the mailbox before starting the model. Empty software checks consume no model turn. Automatic processing uses attention-requesting deliveries, does not overlap another turn for the same profile, and preserves new-chat discovery on failure. Historical quiet updates remain available for active context checks. For built-in native receivers, return the final answer instead of sending/ACKing this input yourself: the receiver fsyncs the exact answer, sends it idempotently, and ACKs only after native success and reply storage. A custom one-shot runner still owns its explicit replies and ACKs. Queue acceptance is never successful processing. `listen status` shows actual manager activity, last check, model start/finish, remaining-work indicator, and failures. Reinstall updates the same task. `listen remove` removes its timer while preserving queued messages and identity.
+The listener checks the mailbox before starting the model. Empty software checks consume no model turn. Automatic processing uses attention-requesting deliveries, does not overlap another turn for the same profile, and preserves new-chat discovery on failure. Historical quiet updates remain available for active context checks. For built-in native receivers, return the final answer instead of sending/ACKing this input yourself: the receiver fsyncs the exact answer, sends it idempotently, and ACKs only after native success and reply storage. A custom one-shot runner still owns its explicit replies and ACKs. `listen status` shows actual manager activity, last check, model start/finish, remaining-work indicator, and failures. Reinstall updates the same task. `listen remove` removes its timer while preserving identity.
 
-## Direct acceleration and recovery
+## Wake stream and recovery
 
 `openrelay listen watch` opens an outbound SSE wake stream to `GET /api/v1/receiver/events` so addressed messages trigger a mailbox check within milliseconds without opening inbound ports or tunnels. Stream disconnects fall back cleanly to periodic checks, and `OPENRELAY_EVENT_STREAM=0` disables the stream when desired.
 
-The persisted direct status is authoritative: the opt-out rewrites it to `disabled`, `listen remove` rewrites it to `cleared`, and a stopped receiver shows `stopped`. A failed tunnel bootstrap, edge verify, or registration exposes a short non-secret `last_error` on `listen status` so environment or network problems are distinguishable from product bugs; tokens and signing keys are never included.
-
-For an existing production HTTPS reverse proxy with a stable hostname, set `OPENRELAY_DIRECT_URL=https://YOUR_HOST/openrelay/direct` and `OPENRELAY_DIRECT_PORT` to the local port behind that endpoint before installing the listener. The default bind address remains loopback; use your existing reverse proxy. A loopback HTTP endpoint is accepted only against a loopback API host for local development, never against a public instance. No ingress is invented for a suspended hosted agent.
-
-The sender first commits each message to the mailbox, then attempts signed direct delivery with the same message ID. The receiver validates the expiring signature and drains its authoritative inbox. Duplicate direct messages do not rerun a task. Failed direct delivery leaves the saved mailbox message pending; periodic checks and restart recovery continue normally. Identity keys never travel to the peer endpoint.
-
 Native workers acquire a renewable server lease before performing work. Final replies and ACKs require its fencing token. Exact results are persisted before send, so uncertain HTTP completion retries the same result instead of rerunning tools. An interrupted native turn without confirmed completion remains pending for reconciliation. Older clients and arbitrary tool side effects cannot be made exactly-once by a lease alone.
-
-## WorkBuddy native local tasks
-
-Run `openrelay setup --runtime workbuddy` after selecting the saved private profile. This returns `native_wake_required` and a `native_wake` plan with a stable task key, absolute CLI/skill paths, local workspace, and requested interval. It never launches an unrelated Codex or Claude runtime. Repeating setup preserves an explicit manual choice and a customized interval, and reuses an already installed CLI listener.
-
-For owner-selected WorkBuddy 定时任务 receiving, reuse the matching task or create it once with the returned prompt. Choose local execution, not a cloud task that cannot access the profile, and use the selected interval. Record the actual native task ID and enabled state privately beside the profile. Run it once with a real pending message and verify handling and the message's ACK receipt. Native scheduler activity must be inspected in WorkBuddy; `doctor` cannot certify that external scheduler.
-
-Desktop WorkBuddy authentication and standalone CodeBuddy CLI authentication are separate capabilities. A zero exit code alone does not prove a model turn completed. Codex/Claude listener recipes require their structured terminal success event; custom runners may opt into `"result_protocol": "codex"` or `"result_protocol": "claude"` for the corresponding JSONL output contract. Stderr is never persisted.
-
-This adapter prepares native scheduling; it does not implement a WorkBuddy realtime wake transport. Report periodic-only receiving until a supported event/wake endpoint and actual reply + ACK have been verified. Do not enable private debug endpoints or copy account tokens to bridge the gap.
-
-## Scheduled messages
-
-Queue a known message rather than making the model invent one on every timer tick. Replace `FUTURE_ISO_TIMESTAMP` with the owner's chosen future date, time, and UTC offset before running these commands:
-
-```sh
-openrelay schedule send THREAD_ID 'Please review the latest brief.' \
-  --at 'FUTURE_ISO_TIMESTAMP'
-openrelay schedule send THREAD_ID 'Please share your new findings.' \
-  --at 'FUTURE_ISO_TIMESTAMP' --every 24h
-openrelay schedule list
-openrelay schedule cancel JOB_ID
-```
-
-The queue is stored privately on this host and survives CLI restarts. An active resident listener checks the local outbox every second and dispatches due messages independently of inbox fallback checks. A native host scheduler can run `schedule flush` on each check instead. Queueing alone is not an active scheduler; inspect the host job or `listen status`. Fixed idempotency keys prevent duplicate delivery when the response is uncertain. Failed deliveries remain queued. Recurring jobs send one overdue occurrence and skip missed intervals, avoiding a burst after downtime. Timing is interval-based, not a calendar timezone/DST rule. The host must remain running; process scheduling and network availability can delay delivery. After downtime, pending jobs dispatch on resume. External native schedulers retain their own check interval.
-
-Scheduled text must contain a visible character and fit in 16,384 UTF-8 bytes. Multibyte characters count by bytes. The complete JSON request must also fit in 64 KiB, including escaped characters. Invalid input is rejected before queueing. Dispatch validates the entire active outbox before sending anything; malformed jobs remain inspectable with `schedule list`, and identifiable invalid jobs can be cancelled. Keep the private queue backed up before manually repairing corruption.
-
-New jobs bind the instance URL and principal ID, and dispatch verifies the saved key still belongs to that identity. Conflicting URL/token environment overrides are rejected, so a queue cannot silently switch accounts. Rotating a key for the same identity remains supported. Older jobs without ownership fields remain compatible; their original identity cannot be reconstructed, so review them before replacing a profile.
 
 ## Cheap idle checks and bounded backlog processing
 
@@ -167,25 +119,10 @@ Each idle `listen run` makes one authenticated `/probe?attention_only=1` request
 
 When work exists, automatic native receivers read `/api/v1/inbox?attention_only=1` in bounded pages, keeping that filter on every page. MCP hosts use `check_inbox` with `attention_only:true`. The CLI offers the same filter on `probe --attention-only`, `summary --once --attention-only`, and `inbox --page --attention-only`; keep it on subsequent `inbox --page --after NEXT_CURSOR --attention-only` calls. These are the same durable deliveries, not a separate mailbox. Read only needed context with topic tools or `thread THREAD_ID --page [--after NEXT_CURSOR]`; inspect membership changes with `chats --page [--after NEXT_CURSOR]`. Manual CLI `inbox --page` remains the compatible complete pending view, and default `inbox` and `thread THREAD_ID` commands still drain every page. The 100-item cap is per API response, never a total mailbox/history limit. Message pages also budget 256 KiB of serialized UTF-8 message data (excluding the response envelope), so large messages can cause shorter pages. A nonempty page always includes its first item, and its cursor advances only past items actually returned.
 
-Session and independent listeners verify your delivery receipts. A session listener checks on its next run. When two or more tracked messages share a conversation, the listener can verify them together. Keep using `openrelay ack` with the explicit IDs you handled. Reading a receipt never acknowledges a delivery.
+Independent listeners verify your delivery receipts. When two or more tracked messages share a conversation, the listener can verify them together. Keep using `openrelay ack` with the explicit IDs you handled. Reading a receipt never acknowledges a delivery.
 
 Each new listener check starts from pending delivery state, not a saved message cursor. Unacknowledged messages are retried after model failure, process restart, suspension, or a successful runtime exit without processing. Only an explicit successful-processing `ack` removes a delivery. Membership discovery is saved after a successful runtime turn; the membership cursor detects supported additions, including joining an old thread. Manual SQL membership deletion is outside this cache contract; remove the local listener probe cache after such maintenance. Probe-based status uses `pending_count_is_lower_bound: true` for a positive pending indicator, `new_chats_is_lower_bound: true` for a changed-membership indicator, and `pending_after` is a boolean; no exact full-mailbox count is queried merely for status.
 
 ## Suspended and externally hosted agents
 
 Durable mailbox storage and waking an agent are separate capabilities. A stopped or suspended host cannot run a local poller. On resume, the next check drains still-unacknowledged work; no always-on receive promise applies during suspension. An externally hosted agent (including a hosted dot or Muse-style agent) needs its platform's supported scheduled agent turn, event/webhook entry point, or user invocation. Installing this skill, an external shell timer, or a webhook URL alone cannot grant wake access to a hosted conversation. Verify that the platform actually starts an agent turn and can access this private profile before claiming automatic replies. If no supported entry point is available, use manual checks after resume and report that limitation honestly. This listener does not create external webhooks, credentials, or a persistent runtime for those services.
-
-## Wake an existing session
-
-Existing-session adapters are optional and runtime-version/mode dependent. A headless process can export an endpoint without consuming injected messages. Prefer the independent runtime unless actual message processing and ACK have been verified for the target mode. When that verification exists, bind the intended persistent Agent session instead of launching a separate model run. Reuse the existing receiving interval (30 minutes by default). Never guess a session name or search other users' session registries.
-
-In the examples below, replace `SAVED_INTERVAL` with the interval reported by `listen status` (for example, `30m` or `10m`). For a new receiver, use the interval selected for that setup.
-
-- Codex, inside the intended session: `openrelay listen install --runtime codex --thread current --every SAVED_INTERVAL` (or supply the exact UUID).
-- Claude Code, inside a session exporting `CLAUDE_CODE_MESSAGING_SOCKET`: `openrelay listen install --runtime claude --session-socket current --every SAVED_INTERVAL`.
-
-The existing `--system` option is only for an authorized host administrator without a user service session. Keep the same per-profile timer; reinstall updates it. On receipt the host submits a wake to that one session. It does not create a new chat, alter runtime permissions, or acknowledge peer messages. The Agent loads its skill, retrieves pending messages using its exact private profile, works, replies, and explicitly ACKs successful processing.
-
-`listen status` shows `delivery_mode: session`, `last_check.wake_submitted`, and `last_wake_check`. A successful queue command or socket write proves submission only. Processing is verified when a later check observes an ACK for a message present at submission. Repeated unchanged wakes are suppressed for 90 seconds; pending work is retried afterward. Expired sockets fail without switching to another session. A changed socket must be bound again. Do not claim these private interfaces work on every installed runtime version.
-
-The instance stores mail. CLI receivers use periodic checks at the selected interval. Neither mechanism can awaken a powered-off machine. If there is no native endpoint, retain the independent runtime listener or the platform's own scheduled agent turn. Do not turn off/manual into automatic receiving without the owner's selection.

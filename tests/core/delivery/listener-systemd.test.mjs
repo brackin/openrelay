@@ -141,7 +141,7 @@ function expectedUnits(f, { system, seconds }) {
   return {
     [f.unit + '.service']: [
       '[Unit]',
-      'Description=OpenRelay mailbox and scheduled messages',
+      'Description=OpenRelay mailbox listener',
       '[Service]',
       'Type=oneshot',
       exec('run'),
@@ -151,7 +151,7 @@ function expectedUnits(f, { system, seconds }) {
     ].join('\n'),
     [f.unit + '-realtime.service']: [
       '[Unit]',
-      'Description=OpenRelay mailbox and scheduled messages',
+      'Description=OpenRelay mailbox listener',
       '[Service]',
       'Type=simple',
       exec('watch'),
@@ -316,7 +316,7 @@ for (const system of [false, true])
 
       assert.deepEqual(await f.run(['listen', 'remove']), {
         code: 0,
-        json: { removed: true, queued_messages_preserved: true },
+        json: { removed: true },
       });
       assert.deepEqual(await f.calls(), [
         user + 'disable --now ' + watch,
@@ -410,7 +410,7 @@ test('systemd failures stop install and remove at the failing step with the docu
   await f.systemctl({});
   assert.deepEqual(await f.run(['listen', 'remove']), {
     code: 0,
-    json: { removed: true, queued_messages_preserved: true },
+    json: { removed: true },
   });
   assert.deepEqual(await f.calls(), [
     '--user disable --now ' + watch,

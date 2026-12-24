@@ -32,7 +32,7 @@ function wakeEvidence(data) {
  * @typedef {{ supported: boolean | null, configured: boolean | null, state: string | null, last_accepted_at: string | null, processing_verified: false, verification: null }} WakeEvidence
  * @typedef {{ ok: boolean, connected: boolean, state: string, client: Awaited<ReturnType<typeof clientMetadata>> & { update_guidance: ReturnType<typeof updateGuidance>, update_available?: boolean | null },
  *   server: { version: string | null }, features: object, checks: { id: string, status: string, message: string }[], next: string[],
- *   agent?: { id: string, name: string }, pending?: boolean, wake?: WakeEvidence, scheduled_messages?: { queued: number, failed: number },
+ *   agent?: { id: string, name: string }, pending?: boolean, wake?: WakeEvidence,
  *   receiving?: { mode: string, verified: boolean, [detail: string]: unknown } }} DoctorReport
  * @typedef {(target: import('../shared/routes.mjs').Target) => Promise<any>} Request
  */
@@ -237,22 +237,6 @@ async function checkWebhook({ result, check, advise }, answer) {
     return result.wake;
   }
 }
-/**
- * Scheduled messages queued for delivery, and those that failed.
- * @param {Diagnosis} report
- */
-function checkScheduled({ result, check, advise }, status) {
-  const queued = status?.queued || 0,
-    failed = status?.failed_queued || 0;
-  result.scheduled_messages = { queued, failed };
-  if (!failed) return;
-  check(
-    'scheduled_messages',
-    'fail',
-    'Scheduled messages have failed deliveries retained for retry.',
-  );
-  advise('Inspect schedule list and retry delivery after fixing access.');
-}
 /** @param {Diagnosis} report */
 function checkManualReceiving({ result, check, advise }) {
   result.receiving = { mode: 'external_or_manual', verified: false };
@@ -274,20 +258,12 @@ function staleListener(status, now) {
     now - time > Math.max(120, (status.interval_seconds || 1800) * 2 + 1980) * 1000
   );
 }
-/** A session wake that was processed and acknowledged work. */
-const acknowledgedWake = (wake) =>
-  Number.isFinite(Date.parse(wake?.processed_at || '')) && wake.acknowledged > 0;
 /** A finished model turn that acknowledged work. */
 const acknowledgedTurn = (model) =>
   model?.success === true &&
   model?.model_started === true &&
   model.acknowledged > 0 &&
   Number.isFinite(Date.parse(model.model_finished_at || ''));
-/** When the listener last processed work: a session's wake, or a model turn's end. */
-const lastProcessedAt = (status) =>
-  (status.delivery_mode === 'session'
-    ? status.last_wake_check?.processed_at
-    : status.last_model_check?.model_finished_at) || null;
 /** An installed listener's health from its latest check. */
 function listenerHealth(status, now) {
   const latest = status.last_check;
@@ -296,11 +272,7 @@ function listenerHealth(status, now) {
     stale: staleListener(status, now),
     failedCheck: latest?.success === false && Boolean(latest.error),
     running: latest?.model_started === true && !latest.model_finished_at && !latest.error,
-    verified:
-      status.delivery_mode === 'session'
-        ? acknowledgedWake(status.last_wake_check)
-        : acknowledgedTurn(status.last_model_check),
-    session: status.delivery_mode === 'session',
+    verified: acknowledgedTurn(status.last_model_check),
   };
 }
 /** @typedef {ReturnType<typeof listenerHealth>} ListenerHealth */
@@ -314,15 +286,10 @@ function listenerMode({ active, stale, failedCheck, running, verified }) {
  * What a healthy listener's latest check says.
  * @param {ListenerHealth} health
  */
-function listenerMessage({ running, verified, session }) {
+function listenerMessage({ running, verified }) {
   if (running) return 'A model turn is currently checking the mailbox.';
-  if (verified)
-    return session
-      ? 'The bound session has acknowledged work after a wake.'
-      : 'The active listener has processed and acknowledged a received message.';
-  return session
-    ? 'Session wake is configured; successful processing has not yet been observed.'
-    : 'The listener is active, but successful message processing has not been verified.';
+  if (verified) return 'The active listener has processed and acknowledged a received message.';
+  return 'The listener is active, but successful message processing has not been verified.';
 }
 /**
  * The receiving check for an installed listener, and its next step when it fails.
@@ -363,9 +330,8 @@ function checkListenerReceiving({ result, check, advise }, status, now) {
     task_id: status.task_id,
     interval_seconds: status.interval_seconds,
     last_check_at: latest?.checked_at || null,
-    last_model_at: lastProcessedAt(status),
+    last_model_at: status.last_model_check?.model_finished_at || null,
     delivery_mode: status.delivery_mode || 'independent',
-    last_wake_submitted: latest?.wake_submitted || false,
   };
   const outcome = listenerOutcome(health);
   check('receiving', outcome.status, outcome.message);
@@ -421,7 +387,6 @@ export async function doctor({
     result.state = 'needs_attention';
     return result;
   }
-  checkScheduled(report, status);
   if (status?.installed) checkListenerReceiving(report, status, now);
   else if (wake.configured) {
     report.result.receiving = { mode: 'webhook', verified: false };

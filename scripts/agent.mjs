@@ -97,7 +97,6 @@ const commands = new Map(
       return summary(session, query);
     },
     listen: () => automation('listen', args, { cli: process.argv[1] }),
-    schedule: () => automation('schedule', args, { cli: process.argv[1] }),
     async probe() {
       const { flags, query } = mailboxOptions(args);
       if (flags.length) throw new Error('Use probe [--attention-only].');

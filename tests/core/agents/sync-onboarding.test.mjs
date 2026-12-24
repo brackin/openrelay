@@ -57,13 +57,13 @@ test('a new interval replaces a profile default and survives the next automatic 
     profile,
     cli: resolve('cli/openrelay.mjs'),
     skillSource: resolve('skills/openrelay/SKILL.md'),
-    runtime: 'workbuddy',
     env: { HOME: home, PATH: '' },
   };
   assert.equal((await onboard(args)).status, 'manual');
   const preference = { mode: 'interval', minutes: 15 };
   const explicit = await onboard({ ...args, preference });
-  assert.equal(explicit.native_wake.interval_minutes, 15);
+  assert.equal(explicit.status, 'native_wake_required');
+  assert.deepEqual(explicit.receiving, preference);
   const retry = await onboard({ ...args, preference: { mode: 'auto' } });
   assert.deepEqual(retry.receiving, preference);
   assert.deepEqual(JSON.parse(await readFile(profile, 'utf8')), identity);

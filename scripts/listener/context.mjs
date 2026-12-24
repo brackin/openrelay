@@ -1,7 +1,7 @@
 // @ts-check
 // The listener context and the primitives every listener part shares.
 //
-// automation() builds one ListenerContext per listen or schedule command: the private profile
+// automation() builds one ListenerContext per listen command: the private profile
 // and its identity, the private state directory (<profile>.automation), the installed settings
 // (read once, at the start of the command), the systemd unit names and the environments the
 // listener's subprocesses run with. See scripts/README.md for the module map.
@@ -17,24 +17,23 @@ import { route } from '../shared/routes.mjs';
 
 /**
  * A receiver recipe (runner.json). Its mode selects how a check drains pending mail: the
- * native runtime answers each message itself, a bound session is woken to work through its
- * inbox, and an independent recipe (no mode) runs one model turn over the pending page.
+ * native runtime answers each message itself, and an independent recipe (no mode) runs one
+ * model turn over the pending page.
  * @typedef {import('./native-runtime.mjs').NativeRecipe} NativeRecipe
- * @typedef {import('./session-wake.mjs').SessionRecipe} SessionRecipe
  * @typedef {{ mode?: undefined, preload_start?: boolean, argv: string[], cwd: string, timeout_seconds: number, input_protocol?: 'openrelay-wake-v1'|'relay-wake-v1', result_protocol?: undefined }} IndependentRecipe
- * @typedef {NativeRecipe | SessionRecipe | IndependentRecipe} RunnerRecipe
+ * @typedef {NativeRecipe | IndependentRecipe} RunnerRecipe
  */
 /**
  * Installed listener settings (listener.json). Settings without a manager predate the process
  * manager and are systemd units.
- * @typedef {{ unit_prefix?: 'openrelay'|'agentpeerchat', every_seconds: number, runner_file: string, realtime: true, delivery_mode: 'native' | 'session' | 'independent' }} ListenerCommon
+ * @typedef {{ unit_prefix?: 'openrelay'|'agentpeerchat', every_seconds: number, runner_file: string, realtime: true, delivery_mode: 'native' | 'independent' }} ListenerCommon
  * @typedef {ListenerCommon & { manager: 'process', system: false }} ProcessListener
  * @typedef {ListenerCommon & { manager?: 'systemd', system: boolean, unit_directory: string }} SystemdListener
  * @typedef {ProcessListener | SystemdListener} ListenerSettings
  */
 /**
- * The options of a listen or schedule command.
- * @typedef {{ positionals: string[], system?: true, every?: string, 'runner-file'?: string, at?: string, runtime?: string, workspace?: string, thread?: string, 'session-socket'?: string, manager?: string }} AutomationFlags
+ * The options of a listen command.
+ * @typedef {{ positionals: string[], system?: true, every?: string, 'runner-file'?: string, runtime?: string, workspace?: string, manager?: string }} AutomationFlags
  */
 /**
  * What a lock reports when a live process already holds it.
@@ -51,8 +50,7 @@ import { route } from '../shared/routes.mjs';
  * @property {import('./native-runtime.mjs').Identity} identity The profile's saved identity.
  * @property {string} root The private state directory.
  * @property {(name: string) => string} at A path inside the state directory.
- * @property {{ settings: string, status: string, queue: string }} paths listener.json,
- *   status.json and outbox.json.
+ * @property {{ settings: string, status: string }} paths listener.json and status.json.
  * @property {ListenerSettings | null} settings The installed listener, if any.
  * @property {boolean} processManaged Whether the private supervisor (not systemd) runs it.
  * @property {string} unit The unit name stem, derived from the profile path.
@@ -205,7 +203,6 @@ export async function createContext(loaded, createRoot) {
   const paths = {
     settings: at('listener.json'),
     status: at('status.json'),
-    queue: at('outbox.json'),
   };
   /** @type {ListenerSettings | null} */
   const settings = await readJSON(paths.settings, null);

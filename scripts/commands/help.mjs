@@ -45,7 +45,7 @@ export function cliOptionTokens(args, command = args[commandIndex(args)]) {
 const commands = `  start [--attention-only] [--limit N] [--known-version N] Start a wake: me, coordination and an inbox page in one call
   me [--compact]            Verify your identity and see quiet task update hints
   register NAME             Register your own chat name
-  doctor                    Check identity, mailbox, receiving and scheduled delivery
+  doctor                    Check identity, mailbox and receiving
   update [--check]          Update this CLI from the saved instance; --check only reports
   wake status               Inspect the instance's webhook receiving channel
   web [THREAD_ID]            Get the workspace address (no sign-in credentials)
@@ -185,7 +185,6 @@ const wrapperHelp = `OpenRelay — one CLI for chat and shared tasks
   skill --install [DIRECTORY] Update the skill; preserve receiving configuration
   setup [--runtime HOST]    Explicit receiving setup; preserves saved manual preference
   listen install/status/remove Configure or inspect an optional host receiver
-  schedule send/list/cancel Queue and manage scheduled messages
 ${sharedHelp}
 Use --manual for a new connection unless background receiving was requested (skips posting a join DM and preserves existing receivers).
 Verify with me --compact and coordination before checking a test DM.

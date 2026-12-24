@@ -19,7 +19,7 @@ async function until(f) {
 const period = 1000;
 
 test(
-  'without systemd the installed supervisor runs periodic checks, restarts its watch process, dispatches scheduled mail and cleans up',
+  'without systemd the installed supervisor runs periodic checks, restarts its watch process and cleans up',
   { timeout: 300000 },
   async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'apc-process-')),
@@ -189,40 +189,6 @@ test(
       const s = await run('status');
       return s.process.worker_pid && s.process.worker_pid !== worker && s.realtime.active;
     });
-    const scheduled = await automation(
-      'schedule',
-      [
-        'send',
-        'thr_pair',
-        'Scheduled supplier reminder',
-        '--at',
-        new Date(Date.now() + 500).toISOString(),
-      ],
-      { cli, env },
-    );
-    assert.equal(scheduled.automatic_dispatch, true);
-    try {
-      await until(() => sent.some((m) => m.content === 'Scheduled supplier reminder'));
-    } catch (error) {
-      const current = await run('status'),
-        jobs = (await automation('schedule', ['list'], { cli, env })).jobs;
-      throw new Error(
-        JSON.stringify({
-          reason: 'Scheduled fixture did not dispatch',
-          process: current.process,
-          last_check: current.last_check,
-          last_model_check: current.last_model_check,
-          recent_requests: calls.slice(-15),
-          jobs: jobs.map((j) => ({
-            next_at: j.next_at,
-            last_error: j.last_error,
-            completed_at: j.completed_at,
-          })),
-          now: new Date().toISOString(),
-        }),
-        { cause: error },
-      );
-    }
     await run('stop');
     assert.equal((await run('status')).active, false);
     assert.equal((await run('status')).installed, true);
@@ -233,7 +199,6 @@ test(
     installed = false;
     assert.equal((await run('status')).active, false);
     assert.equal((await run('status')).installed, false);
-    assert.equal((await automation('schedule', ['list'], { cli, env })).jobs.length, 1);
     await until(() => {
       try {
         process.kill(stale.pid, 0);

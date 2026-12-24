@@ -1,21 +1,20 @@
 // @ts-check
 // listen status, start/stop/restart and remove. Status only reads: the supervisor or the
-// systemd units, the direct-delivery state and the identity-bound state files. The controls
-// drive the private supervisor and are refused for systemd listeners. Remove stops the
-// listener before taking lock.json, so a running check finishes first, then deletes the units
-// and the settings; the private identity, recipe and queue stay.
+// systemd units and the identity-bound state files. The controls drive the private supervisor
+// and are refused for systemd listeners. Remove stops the listener before taking lock.json,
+// so a running check finishes first, then deletes the units and the settings; the private
+// identity and recipe stay.
 import { rm } from 'node:fs/promises';
 import { processStatus, startProcess, stopProcess } from './process.mjs';
 import { locked, identityState } from './context.mjs';
 import { timerState, unitState, stopUnits, deleteUnits, systemctl } from './units.mjs';
-import { queue, waiting } from './outbox.mjs';
 
 /** @typedef {import('./context.mjs').ListenerContext} ListenerContext */
 /** @typedef {import('./process.mjs').SupervisorStatus} SupervisorStatus */
 
 /**
  * Whether the watch process runs: systemd's -realtime.service, or the supervisor's worker. It
- * hosts direct ingress, the native runtime and scheduled sends; the name is historical.
+ * hosts the outbound SSE wake stream and native runtime; the name is historical.
  * @param {ListenerContext} ctx
  * @param {SupervisorStatus | null} managed
  */
@@ -50,7 +49,6 @@ export async function status(ctx) {
   const managed = ctx.processManaged ? await processStatus(ctx.root) : null,
     timer = timerState(ctx);
   const watchActive = watchRunning(ctx, managed);
-  const queued = (await queue(ctx)).filter(waiting);
   return {
     manager: settings?.manager || 'systemd',
     persistence: ctx.processManaged ? 'host_lifetime' : 'service_manager',
@@ -58,12 +56,9 @@ export async function status(ctx) {
     receiving_transport: 'periodic',
     realtime: { active: watchActive },
     delivery_mode: settings?.delivery_mode || 'independent',
-    last_wake_check: await identityState(ctx, at('last-wake.json')),
     ...installation(ctx, managed, timer),
     last_check: await identityState(ctx, ctx.paths.status),
     last_model_check: await identityState(ctx, at('last-model.json')),
-    queued: queued.length,
-    failed_queued: queued.filter((j) => j.last_error).length,
   };
 }
 /**
@@ -112,6 +107,6 @@ export async function remove(ctx) {
   return locked(ctx.at('lock.json'), async () => {
     if (settings && settings.manager !== 'process') await deleteUnits(ctx, settings);
     await rm(ctx.paths.settings, { force: true });
-    return { removed: true, queued_messages_preserved: true };
+    return { removed: true };
   });
 }

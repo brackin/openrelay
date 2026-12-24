@@ -134,14 +134,6 @@ test('timer installation alone is unverified; verified receiving requires actual
     assert.ok(!JSON.stringify(report).includes('secret-fixture'));
   }
 });
-test('outbox failures are visible without exposing message contents', async () => {
-  const report = await doctor(
-    options({ listenerStatus: async () => ({ installed: false, queued: 3, failed_queued: 1 }) }),
-  );
-  assert.equal(report.ok, false);
-  assert.equal(report.state, 'needs_attention');
-  assert.deepEqual(report.scheduled_messages, { queued: 3, failed: 1 });
-});
 test('missing probe support and corrupt local state are explicit instead of being called healthy', async () => {
   const report = await doctor(
     options({
@@ -338,25 +330,6 @@ test('partial remote failures preserve identity and independent local receiving 
     assert.ok(!JSON.stringify(report).includes('private-server-error'));
   }
 });
-test('a submitted session wake needs a processed timestamp and ACK to verify receiving', async () => {
-  const status = {
-    installed: true,
-    active: true,
-    enabled: true,
-    delivery_mode: 'session',
-    last_check: { wake_submitted: true, checked_at: new Date(time).toISOString(), success: true },
-  };
-  let report = await doctor(options({ listenerStatus: async () => status }));
-  assert.equal(report.receiving.verified, false);
-  assert.equal(report.receiving.last_wake_submitted, true);
-  status.last_wake_check = { processed_at: new Date(time).toISOString(), acknowledged: 0 };
-  report = await doctor(options({ listenerStatus: async () => status }));
-  assert.equal(report.receiving.verified, false);
-  status.last_wake_check.acknowledged = 1;
-  report = await doctor(options({ listenerStatus: async () => status }));
-  assert.equal(report.receiving.verified, true);
-});
-
 test('coordination client metadata advertises updates only for a verified older executable version', async () => {
   const older = await clientReleaseMetadata(
     { version: '0.1.0', distribution: 'standalone', executable: '/private/client/openrelay.mjs' },

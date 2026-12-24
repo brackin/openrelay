@@ -222,8 +222,8 @@ function clientEntry(args, layout) {
   return joining ? pathToFileURL(entry).href : 'client';
 }
 /**
- * listen and schedule print their result, or their error with exit status 1.
- * @param {'listen' | 'schedule'} command
+ * listen prints its result, or its error with exit status 1.
+ * @param {'listen'} command
  * @param {string[]} args
  */
 async function automationCommand(command, args) {
@@ -262,7 +262,7 @@ async function main() {
     return serveStdio(args.slice(1), layout.clientPath, profileId);
   }
   if (command === 'setup') return setupCommand(args, layout.skillPath);
-  if (command === 'listen' || command === 'schedule') return automationCommand(command, args);
+  if (command === 'listen') return automationCommand(command, args);
   return clientEntry(args, layout);
 }
 

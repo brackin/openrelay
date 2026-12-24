@@ -1,12 +1,10 @@
 // @ts-check
-// Runner recipes: the built-in native runtimes (--runtime), a bound Codex or Claude session
-// (--thread, --session-socket), or a custom recipe file (--runner-file), and the checks every
-// recipe passes before install saves it. Checks run in order and the first failure is reported.
+// Runner recipes: built-in native runtimes (--runtime) or a custom recipe file (--runner-file),
+// and the checks every recipe passes before install saves it.
 import { access } from 'node:fs/promises';
 import { resolve, isAbsolute } from 'node:path';
 import { nativeHosts, runtimeExecutable } from '../shared/executables.mjs';
 import { spawnSync } from 'node:child_process';
-import { sessionRecipe } from './session-wake.mjs';
 import { readJSON } from './context.mjs';
 
 /** @typedef {import('./context.mjs').RunnerRecipe} RunnerRecipe */
@@ -45,10 +43,6 @@ function openclawAgent(executable, { cwd, workspace, env }) {
  * @returns {Promise<NativeRecipe>}
  */
 export async function runtimeRecipe(runtime, workspace, env = process.env) {
-  if (runtime === 'workbuddy')
-    throw Error(
-      'WorkBuddy uses its native local task scheduler. Run setup --runtime workbuddy and read the generated native_wake plan; the bundled CodeBuddy CLI does not establish desktop login or wake capability.',
-    );
   if (!nativeHosts.includes(runtime))
     throw new Error(
       'Use --runtime codex, claude, opencode or openclaw, or provide your runtime with --runner-file.',
@@ -85,12 +79,6 @@ function checkRunnerFlags(f) {
     throw new Error(
       'Choose --runtime codex|claude (no recipe needed), or --runner-file FILE for another runtime.',
     );
-  if (
-    (f.thread && f['session-socket']) ||
-    (f.thread && f.runtime !== 'codex') ||
-    (f['session-socket'] && f.runtime !== 'claude')
-  )
-    throw new Error('Use --thread only with codex, or --session-socket only with claude.');
 }
 /** @param {any} runner */
 const validArgv = (runner) =>
@@ -113,9 +101,9 @@ function validatePreload(runner) {
  * @param {any} runner
  */
 async function validateRunner(runner) {
-  if (runner?.mode !== 'session' && !validArgv(runner))
+  if (!validArgv(runner))
     throw new Error('Runner needs absolute argv[0] and cwd; arguments must be strings.');
-  if (runner.argv) await access(runner.argv[0]);
+  await access(runner.argv[0]);
   await access(runner.cwd);
   if (runner.result_protocol !== undefined && !nativeHosts.includes(runner.result_protocol))
     throw Error('Runner result_protocol must name a supported native host.');
@@ -123,29 +111,18 @@ async function validateRunner(runner) {
   validateInputProtocol(runner);
 }
 /**
- * The recipe install saves. `bound` is set when it wakes an existing Codex or Claude session.
+ * The recipe install saves.
  * @param {NodeJS.ProcessEnv} env
  * @param {AutomationFlags} f
- * @returns {Promise<{ runner: RunnerRecipe, bound: boolean }>}
+ * @returns {Promise<{ runner: RunnerRecipe }>}
  */
 export async function installRunner(env, f) {
   checkRunnerFlags(f);
-  const native = f.thread || f['session-socket'];
-  const normal = f.runtime
+  const runner = f.runtime
     ? await runtimeRecipe(f.runtime, f.workspace, env)
     : await readJSON(resolve(String(f['runner-file'])), null);
-  const runner = native
-    ? await sessionRecipe({
-        runtime: f.runtime,
-        thread: f.thread,
-        socket: f['session-socket'],
-        executable: normal.argv[0],
-        workspace: f.workspace,
-        env,
-      })
-    : normal;
   await validateRunner(runner);
-  return { runner, bound: Boolean(native) };
+  return { runner };
 }
 /**
  * The recipe's timeout in seconds (default 240).

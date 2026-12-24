@@ -249,11 +249,6 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
   );
   pending = [];
   assert.equal((await run('listen', ['run'])).model_started, false);
-  assert.equal(
-    (await run('schedule', ['list'])).automatic_dispatch,
-    false,
-    'saved settings alone do not prove an active timer',
-  );
   pending = [{ id: 'msg_pending', content: 'Need analysis' }];
   await writeFile(join(root, 'mode'), 'slow');
   const first = run('listen', ['run']);
@@ -282,36 +277,8 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
     JSON.parse(await readFile(cursor, 'utf8')).membership_cursor,
     String(threads.length),
   );
-  const at = new Date(Date.now() - 1000).toISOString();
-  const one = await run('schedule', ['send', 'thr_pair', 'Send once', '--at', at]);
-  uncertain = 3;
-  assert.equal((await run('schedule', ['flush'])).delivered.length, 0);
-  assert.equal(sent.size, 1);
-  assert.ok((await run('schedule', ['list'])).jobs[0].last_error);
-  assert.equal((await run('schedule', ['flush'])).delivered.length, 1);
-  assert.equal(sent.size, 1, 'uncertain response must not duplicate remote delivery');
-  assert.equal((await run('schedule', ['flush'])).delivered.length, 0);
-  const cancelled = await run('schedule', ['send', 'thr_pair', 'Cancel me', '--at', at]);
-  await run('schedule', ['cancel', cancelled.job.id]);
-  await run('schedule', ['flush']);
-  assert.equal(sent.size, 1);
-  const recurring = await run('schedule', [
-    'send',
-    'thr_pair',
-    'Recurring brief',
-    '--at',
-    at,
-    '--every',
-    '1h',
-  ]);
-  await run('schedule', ['flush']);
-  assert.equal(sent.size, 2);
-  const job = (await run('schedule', ['list'])).jobs.find((x) => x.id === recurring.job.id);
-  assert.ok(Date.parse(job.next_at) > Date.now());
-  assert.equal((await stat(join(state, 'outbox.json'))).mode & 0o777, 0o600);
   assert.equal((await stat(join(state, 'status.json'))).mode & 0o777, 0o600);
   assert.equal(JSON.parse(await readFile(profile, 'utf8')).token, 'private-fixture-key');
-  assert.ok(one.job.id);
   const reply = JSON.parse(
     (
       await promisify(execFile)(
@@ -324,10 +291,6 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
   assert.equal(reply.message.thread_id, 'thr_pair');
   assert.equal(reply.message.content, 'Analysis with sources');
   assert.equal(reply.message.reply_to, 'msg_context');
-  await assert.rejects(
-    run('schedule', ['send', 'thr_pair', 'Timezone required', '--at', '2026-10-15T09:00:00']),
-    /timezone/,
-  );
 });
 
 test('opt-in runner input preserves complete pending messages without leaking profile fields or acknowledging work', async (t) => {
@@ -592,51 +555,7 @@ test('listener proof cannot follow a replaced identity or instance at the same p
   assert.equal((await automation('listen', ['status'], context)).last_model_check.acknowledged, 1);
 });
 
-test('a busy model does not block the independent scheduled outbox', async (t) => {
-  const { profile, state, context } = await listenerFixture(t);
-  let sent = 0;
-  const url = await serveCli(t, async (req, res) => {
-    res.setHeader('Content-Type', 'application/json');
-    if (req.url === '/api/v1/me')
-      return res.end(JSON.stringify({ principal: { id: 'agt_fixture', kind: 'agent' } }));
-    if (req.url === '/api/v1/messages') {
-      for await (const _ of req) {
-        /* drain the request body */
-      }
-      sent++;
-      return res.end(JSON.stringify({ message: { id: 'msg_scheduled' } }));
-    }
-    res.statusCode = 404;
-    res.end('{}');
-  });
-  await writeFile(
-    profile,
-    JSON.stringify({ url, principal_id: 'agt_fixture', token: 'private-fixture' }),
-    { mode: 0o600 },
-  );
-  await mkdir(state);
-  await writeFile(join(state, 'listener.json'), JSON.stringify({ every_seconds: 1800 }));
-  await writeFile(join(state, 'lock.json'), JSON.stringify({ pid: process.pid }));
-  await writeFile(
-    join(state, 'outbox.json'),
-    JSON.stringify([
-      {
-        id: 'job_due',
-        thread_id: 'thr_fixture',
-        content: 'Due while the model works',
-        next_at: new Date(Date.now() - 1000).toISOString(),
-        profile_url: url,
-        principal_id: 'agt_fixture',
-      },
-    ]),
-  );
-  const result = await automation('listen', ['run'], context);
-  assert.equal(result.skipped, true);
-  assert.equal(sent, 1);
-  assert.ok(JSON.parse(await readFile(join(state, 'outbox.json'), 'utf8'))[0].completed_at);
-});
-
-test('listen remove clears stale direct delivery state while the private identity and queue survive', async (t) => {
+test('listen remove clears listener settings while the private identity survives', async (t) => {
   const { root, profile, state, context } = await listenerFixture(t);
   await mkdir(state);
   const identity = {
@@ -662,7 +581,6 @@ test('listen remove clears stale direct delivery state while the private identit
   );
   const removed = await automation('listen', ['remove'], context);
   assert.equal(removed.removed, true);
-  assert.equal(removed.queued_messages_preserved, true);
   assert.equal(JSON.parse(await readFile(profile, 'utf8')).token, 'private-fixture');
   const status = await automation('listen', ['status'], context);
   assert.equal(status.installed, false);
@@ -684,7 +602,6 @@ test('without a listener, status reports nothing installed and every listener ac
     receiving_transport: 'periodic',
     realtime: { active: false },
     delivery_mode: 'independent',
-    last_wake_check: null,
     installed: false,
     active: false,
     enabled: false,
@@ -692,8 +609,6 @@ test('without a listener, status reports nothing installed and every listener ac
     interval_seconds: null,
     last_check: null,
     last_model_check: null,
-    queued: 0,
-    failed_queued: 0,
   });
   await assert.rejects(stat(state), { code: 'ENOENT' });
   for (const [action, message] of [
@@ -707,7 +622,6 @@ test('without a listener, status reports nothing installed and every listener ac
     await assert.rejects(automation('listen', [action], context), { message }, action);
   assert.deepEqual(await automation('listen', ['remove'], context), {
     removed: true,
-    queued_messages_preserved: true,
   });
   await assert.rejects(automation('listen', ['bogus'], context), /Usage|listen/);
 });

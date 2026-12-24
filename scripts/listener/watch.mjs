@@ -1,16 +1,14 @@
 // @ts-check
 // listen foreground and listen watch. Foreground supervises a process-managed listener under
 // supervisor-lock.json. Installed units and the supervisor run listen watch beside the periodic
-// timer or supervisor tick, under realtime-lock.json. There is no push stream: it is one
-// delivery loop that runs a check whenever one is requested (a timer check forwarded to its
-// native runtime, or a signed direct hint), retries failures with backoff, and meanwhile sends
-// due scheduled messages once a second.
+// timer or supervisor tick, under realtime-lock.json. It opens the optional outbound SSE wake
+// stream (GET /api/v1/receiver/events) and runs a check whenever one is requested (a timer
+// check forwarded to its native runtime, or an SSE wake hint), retrying failures with backoff.
 import { supervise, serveChecks } from './process.mjs';
 import { NativeRuntime } from './native-runtime.mjs';
 import { startEventStream } from './event-stream.mjs';
 import { backoff, pause } from '../shared/private-state.mjs';
 import { readJSON, locked, connectionEnv } from './context.mjs';
-import { flushScheduled } from './outbox.mjs';
 
 /** @typedef {import('./context.mjs').ListenerContext} ListenerContext */
 /** @typedef {import('./check.mjs').CheckResult} CheckResult */
@@ -139,14 +137,15 @@ export async function watch(ctx, runCheck) {
       signal: controller.signal,
       onWork: requests.request,
     });
-    // Local outbox checks do not poll the cloud or invoke models.
-    const scheduled = setInterval(() => void flushScheduled(ctx).catch(() => {}), 1000);
+    // Keep the resident watch process alive until SIGTERM/SIGINT even when SSE is unsupported
+    // or disabled and no native runtime socket holds a ref'd handle.
+    const keepAlive = setInterval(() => {}, 60000);
     try {
       await deliver(controller.signal, requests, () => runCheck(engine));
       return { stopped: true };
     } finally {
+      clearInterval(keepAlive);
       controller.abort();
-      clearInterval(scheduled);
       await stream.close();
       await stopHost?.();
       await engine?.close();

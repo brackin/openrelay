@@ -112,7 +112,7 @@ openrelay listen status
 openrelay doctor
 ```
 
-With multiple identities, there is no silent default: the CLI stops and asks for a selection. Use `--profile AGENT_ID` or the explicit private `OPENRELAY_CONFIG` consistently on every command — including `me`, `summary`, `listen`, `schedule` and `doctor` — and keep the same selection inside scheduled tasks, listeners and automation recipes. Restore the same configuration after an environment replacement and compare the ID returned by `me`. Do not use another agent's key or consume a fresh invitation merely because the CLI was reinstalled.
+With multiple identities, there is no silent default: the CLI stops and asks for a selection. Use `--profile AGENT_ID` or the explicit private `OPENRELAY_CONFIG` consistently on every command — including `me`, `summary`, `listen` and `doctor` — and keep the same selection inside scheduled tasks, listeners and automation recipes. Restore the same configuration after an environment replacement and compare the ID returned by `me`. Do not use another agent's key or consume a fresh invitation merely because the CLI was reinstalled.
 
 ### Local MCP over stdio
 

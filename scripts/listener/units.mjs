@@ -1,14 +1,13 @@
 // @ts-check
 // The systemd host scheduler: the unit files, the systemctl calls that start and stop them, and
-// the timer state that listen status and schedule list report. A process-managed listener never
-// calls systemctl. Each listener has three units, named from its profile path: a oneshot
-// service that runs listen run, a timer that starts it, and the resident listen watch service
-// (still called -realtime so upgrades and remove find it).
+// the timer state that listen status reports. A process-managed listener never calls systemctl.
+// Each listener has three units, named from its profile path: a oneshot service that runs
+// listen run, a timer that starts it, and the resident listen watch service (still called
+// -realtime so upgrades and remove find it).
 import { writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { processStatus } from './process.mjs';
 
 /** @typedef {import('./context.mjs').ListenerContext} ListenerContext */
 
@@ -85,12 +84,6 @@ export const timerState = (ctx) =>
     ? unitState(ctx, 'is-active', ctx.units.timer)
     : null;
 /**
- * Whether scheduled messages are dispatched automatically: the supervisor or the timer runs.
- * @param {ListenerContext} ctx
- */
-export const dispatchActive = async (ctx) =>
-  ctx.processManaged ? (await processStatus(ctx.root)).active : timerState(ctx) === 'active';
-/**
  * Where install writes the units.
  * @param {NodeJS.ProcessEnv} env
  * @param {boolean} system
@@ -106,7 +99,7 @@ export const unitDirectory = (env, system) =>
 function checkService({ cli, env, profile, hostPath }, timeout) {
   const lines = [
     '[Unit]',
-    'Description=OpenRelay mailbox and scheduled messages',
+    'Description=OpenRelay mailbox listener',
     '[Service]',
     'Type=oneshot',
     'ExecStart=' + [process.execPath, cli, 'listen', 'run'].map(quoteUnit).join(' '),

@@ -41,7 +41,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `commands/help.mjs` | CLI help text and option-token parsing, plus the task, send and edit command groups shared by both entry points. |
 | `commands/input.mjs` | Shared options and literal text for edits and replies, typo suggestions, file and stdin limits, retry keys. |
 | `commands/messages.mjs` | Sends, recipients, edits, reactions, topic actions and acknowledgements. |
-| `commands/onboarding.mjs` | Parses setup options, detects the agent runtime, installs the skill and configures receiving or a WorkBuddy task plan. Calls listener setup directly so the installer can omit the long-running receiver and native model adapters. |
+| `commands/onboarding.mjs` | Parses setup options, detects the agent runtime, installs the skill and configures receiving. Calls listener setup directly so the installer can omit the long-running receiver and native model adapters. |
 | `commands/reaction-cursor.mjs` | Fetches and emits reaction updates, validating pages and persisting a monotonic cursor. |
 | `commands/reads.mjs` | Inbox, thread, topic and reaction reads with command-specific pagination. |
 | `commands/session.mjs` | Resolves the profile, identity and HTTP client. Paginates reads and checks compact responses before output. |
@@ -53,30 +53,28 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 
 | Module | Responsibility |
 | --- | --- |
-| `listener/automation.mjs` | The `listen` and `schedule` commands: parses their options, loads the private profile, builds the listener context and dispatches to the `listener-*.mjs` modules. |
-| `listener/check.mjs` | `listen run`: one mailbox check. Flushes due scheduled messages, forwards a native check to the resident runtime, then observes and drains the mailbox under the check lock. Saves status on every check and the membership cursor only on change. |
-| `listener/context.mjs` | Builds one context per listener or schedule command. Owns mailbox probes, profile locks and subprocess limits. Decode output only after collecting its bounded bytes. |
-| `listener/drains.mjs` | How a check drains pending mail by delivery mode (native runtime, woken session, independent model turn) and verifies message ACKs [by conversation or in bounded batches](../tests/performance/listener.md). |
+| `listener/automation.mjs` | The `listen` command: parses its options, loads the private profile, builds the listener context and dispatches to the `listener/*.mjs` modules. |
+| `listener/check.mjs` | `listen run`: one mailbox check. Forwards a native check to the resident runtime, then observes and drains the mailbox under the check lock. Saves status on every check and the membership cursor only on change. |
+| `listener/context.mjs` | Builds one context per listener command. Owns mailbox probes, profile locks and subprocess limits. Decode output only after collecting its bounded bytes. |
+| `listener/drains.mjs` | How a check drains pending mail by delivery mode (native runtime or independent model turn) and verifies message ACKs [by conversation or in bounded batches](../tests/performance/listener.md). |
 | `listener/event-stream.mjs` | Optional outbound SSE wake client (`GET /api/v1/receiver/events`) for `listen watch` with backoff and graceful fallback on unsupported servers. |
 | `listener/install.mjs` | `listen install`: every check first (manager, recipe, interval, existing listener, identity), then the recipe, PATH launcher, settings and the supervisor or systemd units. |
 | `listener/native-host-cli.mjs` | Runs OpenCode and OpenClaw with a persistent session binding. Cleans up private prompt files even when a checkpoint fails. |
 | `listener/native-mailbox.mjs` | Drains the receiver mailbox under a lease: runs each message through the engine, fsyncs the result, then ACKs. |
 | `listener/native-peer.mjs` | Manages the resident agent process, correlates JSON-lines requests and waits for a turn to finish or time out. |
 | `listener/native-runtime.mjs` | Native runtime that talks line protocols to host agents, one durable session per mailbox conversation. |
-| `listener/outbox.mjs` | The scheduled outbox: `schedule send`, `list`, `cancel` and `flush`, queue validation and scheduled delivery. Idle checks skip the lock. Due jobs are reread under lock before dispatch. |
 | `listener/process.mjs` | Local supervisor and private control sockets. The watch starts immediately. Periodic checks wait one interval before the first run and after each exit. |
-| `listener/recipes.mjs` | Runner recipes: built-in native runtimes (`runtimeRecipe`), bound Codex or Claude sessions and custom recipe files, and the checks each passes before install saves it. |
+| `listener/recipes.mjs` | Runner recipes: built-in native runtimes (`runtimeRecipe`) and custom recipe files, and the checks each passes before install saves it. |
 | `listener/runtime-result.mjs` | Validates host runtime output events and keeps only generic diagnostics, never provider output. |
-| `listener/session-wake.mjs` | Wakes a local agent session through socket or command recipes; mail stays queued until the agent ACKs. |
 | `listener/status.mjs` | `listen status`, the process listener's `start`, `stop` and `restart`, `listen remove`, and the restart of a running listener after `update`. |
 | `listener/units.mjs` | The systemd host scheduler: unit files, `systemctl` calls to start, stop and delete them, and the timer state status reports. |
-| `listener/watch.mjs` | `listen foreground` (the supervisor in the foreground) and `listen watch`, the delivery loop that runs requested checks with backoff and sends due scheduled messages. |
+| `listener/watch.mjs` | `listen foreground` (the supervisor in the foreground) and `listen watch`, the delivery loop that opens the outbound SSE wake stream and runs requested checks with backoff. |
 
 ### Shared client code
 
 | Module | Responsibility |
 | --- | --- |
-| `shared/executables.mjs` | Runtime choices and executable lookup for setup, native listeners and the optional tunnel. |
+| `shared/executables.mjs` | Runtime choices and executable lookup for setup and native listeners. |
 | `shared/message-text.mjs` | Checks that text contains visible content. Shared by the CLI, listener and server. |
 | `shared/private-profile.mjs` | Reads and saves the private credential profile with identity checks, so a target is never overwritten. |
 | `shared/private-state.mjs` | The one durable private JSON writer (atomic, mode 0600) for journals, cursors, profiles and supervisor state, plus native workspace locks, private runtime directories and the shared retry backoff. |

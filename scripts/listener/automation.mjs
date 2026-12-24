@@ -1,10 +1,8 @@
 // @ts-check
 // Local automation belongs to the agent host; no central scheduler or model account is needed.
-// The listen and schedule commands: this module parses the options, loads the private profile,
-// builds the listener context once and
-// dispatches the action.
+// The listen command: parses options, loads the private profile, builds the listener context
+// once and dispatches the action.
 import { loadProfile, createContext, listenerContext } from './context.mjs';
-import { schedule } from './outbox.mjs';
 import { install } from './install.mjs';
 import { status, control, remove, restartRunning } from './status.mjs';
 import { foreground, watch } from './watch.mjs';
@@ -24,18 +22,7 @@ export function parseAutomationFlags(args) {
   for (let i = 0; i < args.length; i++) {
     const key = args[i];
     if (key === '--system') result.system = true;
-    else if (
-      [
-        '--every',
-        '--runner-file',
-        '--at',
-        '--runtime',
-        '--workspace',
-        '--thread',
-        '--session-socket',
-        '--manager',
-      ].includes(key)
-    ) {
+    else if (['--every', '--runner-file', '--runtime', '--workspace', '--manager'].includes(key)) {
       if (!args[i + 1] || args[i + 1].startsWith('--'))
         throw new Error('Missing ' + key + ' value.');
       result[key.slice(2)] = args[++i];
@@ -48,8 +35,8 @@ const listenUsage =
   'Use listen install --runtime codex|claude [--workspace DIRECTORY] [--every 30m] [--manager auto|systemd|process] [--system], --runner-file FILE for other runtimes, status, run, foreground, or remove.';
 
 /**
- * The listen and schedule commands.
- * @param {'listen' | 'schedule'} command
+ * The listen command.
+ * @param {'listen'} command
  * @param {string[]} args
  * @param {{ cli: string, env?: NodeJS.ProcessEnv, nativeEngine?: import('./native-runtime.mjs').NativeRuntime | null }} options `cli` is the client the listener runs.
  * @returns {Promise<any>} The command's JSON result.
@@ -62,9 +49,8 @@ export async function automation(command, args, { cli, env = process.env, native
     action = f.positionals.shift();
   const ctx = await createContext(
     { cli, env, nativeEngine, profile, identity },
-    command !== 'listen' || action !== 'status',
+    action !== 'status',
   );
-  if (command === 'schedule') return schedule(ctx, action, f);
   if (command !== 'listen') throw new Error('Unknown automation command.');
   /** @type {Record<string, () => Promise<any>>} */
   const actions = {

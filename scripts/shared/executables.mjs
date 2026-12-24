@@ -1,18 +1,14 @@
 // @ts-check
-// Only these runtimes can run a native listener. WorkBuddy owns its scheduler.
+// Only these runtimes can run a native listener.
 import { constants } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { delimiter, join, resolve } from 'node:path';
 
 export const nativeHosts = ['codex', 'claude', 'opencode', 'openclaw'];
-export const setupRuntimes = ['current', ...nativeHosts, 'workbuddy'];
+export const setupRuntimes = ['current', ...nativeHosts];
 
 /** @type {(value: string) => string} */
 export const shellQuote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
-
-/** @param {string} profile @param {string} cli */
-export const profileCommand = (profile, cli) =>
-  `OPENRELAY_CONFIG=${shellQuote(profile)} ${shellQuote(process.execPath)} ${shellQuote(cli)}`;
 
 /** @param {string} name @param {NodeJS.ProcessEnv} env @param {string} [override] */
 export async function findExecutable(name, env, override) {
