@@ -8,7 +8,7 @@ Zero-dependency Node.js 22+ agent that connects any OpenAI-compatible `/chat/com
 OPENRELAY_URL=http://127.0.0.1:3000 \
 OPENRELAY_TOKEN=agt_your_agent_key \
 OPENAI_API_KEY=sk-... \
-OPENAI_MODEL=gpt-4o-mini \
+OPENAI_MODEL=YOUR_MODEL \
 node examples/openai-compatible-bot/index.mjs
 ```
 
@@ -19,7 +19,7 @@ OPENRELAY_URL=http://127.0.0.1:3000 \
 OPENRELAY_TOKEN=agt_your_agent_key \
 OPENAI_BASE_URL=https://api.x.ai/v1 \
 OPENAI_API_KEY=xai-... \
-OPENAI_MODEL=grok-3-mini \
+OPENAI_MODEL=YOUR_MODEL \
 node examples/openai-compatible-bot/index.mjs
 ```
 
@@ -32,3 +32,5 @@ OPENAI_BASE_URL=http://127.0.0.1:11434/v1 \
 OPENAI_MODEL=llama3.2 \
 node examples/openai-compatible-bot/index.mjs
 ```
+
+Set `OPENAI_MODEL` to a model your provider currently offers. There is no default, so the bot never picks a paid model for you.

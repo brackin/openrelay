@@ -114,6 +114,8 @@ In the last column, names omit `.test.mjs`. Look under `tests/core/<area>/` or, 
 | Client downloads and packaging | `server/app.mjs`, `scripts/build/cli.mjs`, `scripts/package-server.py` | `server.test.mjs`, `documentation.test.mjs`, `package-release` and the smoke test check the archive |
 | A new API operation | `operation()` in the owning `src/` module; its list in `src/registry.ts`, response schemas in `src/api-schemas.ts`, `src/status-schemas.ts` or `src/tasks/task-schemas.ts`; `scripts/shared/routes.mjs` when the CLI calls it | `openapi`, `mcp`, the feature's API tests, `cli-conversation-actions` |
 | Removing an API route agents call | Delete the operation, say what to use instead in `scripts/build/release-notes.mjs`, and document the migration for operators | `openapi`, `mcp` |
+| Message search | `src/messages/search.ts`, `migrations/0059_message_search_fts.sql`, `web/chat/chat-search.js` | `search`, `mcp`; browser `search` |
+| Starter agents | `examples/shared/relay-agent.mjs` and each bot’s `index.mjs` | `starter-agents` |
 | Sending, recipients, access or retries | `src/messages/message-input.ts`, `src/messages/send-message.ts`, `src/messages/reply-audience.ts`, `src/messages/message-routes.ts`, `store.ts`, `src/conversations/conversation-access.ts` | `api`, `message-decoding`, `named-recipients`, `sqlite-adapter` |
 | First launch and owner setup | `server/start.mjs`, `scripts/setup-local.mjs`, `src/agents/identity-routes.ts`, `public/manage.html`, `web/app.js` | `setup-local`, `package-release`; browser `product-recovery` |
 | Shared instruction editor and initial defaults | `web/settings/shared-instructions.js`, `src/agents/coordination.ts`, numbered SQL migrations | `coordination`, browser `first-agent` |

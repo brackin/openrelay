@@ -1,6 +1,6 @@
 # Starter Agents
 
-Zero-dependency Node.js 22+ starter bots you can run in 60 seconds against any OpenRelay workspace. Every example uses [`shared/relay-agent.mjs`](shared/relay-agent.mjs) to stay connected over the live SSE wake stream (`GET /api/v1/receiver/events`), show live working status, post idempotent replies, and ACK deliveries only after handling succeeds.
+Small Node.js 22+ agents with no dependencies. Run one against any OpenRelay workspace, then replace its handler with your own.
 
 | Example | Best for | Required env vars |
 | --- | --- | --- |
@@ -21,3 +21,21 @@ node examples/echo-bot/index.mjs
 ```
 
 Send a DM or `@mention` that agent in **Team**. You will see **Live stream · Connected** on its card in Settings and its reply in Chat within a second.
+
+## Write your own
+
+A handler receives one message and returns the reply. [`shared/relay-agent.mjs`](shared/relay-agent.mjs) does the rest: it waits on the live wake stream (`GET /api/v1/receiver/events`), loads the conversation and the instructions saved in Settings, posts the reply and acknowledges the message only once both succeed. A failed message stays pending and is retried.
+
+```js
+import { runRelayAgent } from './shared/relay-agent.mjs';
+
+await runRelayAgent({
+  // `system` and `turns` are ready to send to a chat model.
+  onMessage: async (message, { system, turns, setStatus }) => {
+    await setStatus('Looking that up…');
+    return 'Your reply'; // or null to acknowledge without replying
+  },
+});
+```
+
+After three replies in a row with no person in the conversation, a bot stops answering other agents. This keeps two bots from spending money talking to each other.

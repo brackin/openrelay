@@ -1,19 +1,12 @@
 // @ts-check
-// Minimal zero-API-key echo agent for verifying live OpenRelay SSE wakes and replies.
+// Echo starter agent: proves wakes, replies and ACKs work without a model or API key.
 import { fileURLToPath } from 'node:url';
 import { runRelayAgent } from '../shared/relay-agent.mjs';
 
-/**
- * Replies to any addressed text message with a clean confirmation.
- * @param {import('../shared/relay-agent.mjs').InboxMessage} message
- * @param {import('../shared/relay-agent.mjs').MessageContext} context
- */
-export async function handleEchoMessage(message, context) {
-  const body =
-    typeof message.content === 'string' ? message.content.trim() : JSON.stringify(message.content);
-  const from = message.sender_name || message.sender_id;
-  await context.setStatus('Replying…');
-  return `${context.me.name} received from ${from}: ${body}`;
+/** @type {import('../shared/relay-agent.mjs').Handler} */
+export async function handleEchoMessage({ sender_name, content }, { me }) {
+  const text = typeof content === 'string' ? content : JSON.stringify(content);
+  return `${me.name} received from ${sender_name}: ${text}`;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
