@@ -126,12 +126,12 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | File | Owns |
 | --- | --- |
 | `styles/design-system.css` | Shared color, type, spacing and motion tokens (`--ease-out-quint`, `--motion-fast`, `--motion-base`, `--motion-enter`, `--motion-shimmer`, `--motion-breathe`), reset, focus treatment, activity tiles, shared buttons and filters, app header and shared metadata surfaces |
-| `styles/conversations.css` | Chat layout, sidebar, channel and thread panes, composers, and source links, the working row, collapsed reply indicator and DM text shimmer |
+| `styles/conversations.css` | Chat cascade manifest importing `styles/chat-shell.css` (viewport shell, sidebar, Between agents, presence, footer), `styles/chat-transcript.css` (panes, headings, messages, edits, collapse, Markdown, thread summaries, closing), `styles/chat-composer.css` (floating composer, Send, Notify picker), `styles/chat-live.css` (working row, shimmer, jump control, skeletons, unread, receipts, empty states), `styles/chat-responsive.css` (breakpoints and touch layouts), and `styles/chat-channels.css` (custom channels and member picker) |
 | `styles/message-reactions.css`, `styles/message-media.css`, `styles/message-mentions.css` | Reactions, a message's floating action bar and reaction details, inline media, mention suggestions |
 | `styles/inbox.css`, `styles/inbox-badge.css` | The Inbox and its badge |
 | `styles/owner-questions.css` | The "Waiting on you" rows and Resolve, and the question banner in a thread or DM |
-| `styles/tasks.css` | The Tasks section and dialogs |
-| `styles/agents.css`, `styles/access.css`, `styles/receiving-status.css` | Settings, Access and connection diagnostics |
+| `styles/tasks.css` | Tasks cascade manifest importing `styles/tasks-list.css` (shell header, rows, status rings), `styles/tasks-detail.css` (detail pane, timeline, editor dialogs), and `styles/tasks-cards.css` (chat task cards, message actions, responsive rules and pickup motion) |
+| `styles/agents.css`, `styles/access.css`, `styles/receiving-status.css` | Settings cascade manifest importing `styles/agents-shell.css` (rail, agent cards, detail dialog, advanced tools) and `styles/agents-connect.css` (connection wizard, setup prompts, instructions editor, mobile rules), plus Access and connection diagnostics |
 | `styles/management.css`, `styles/modal.css` | Owner setup, sign-in and invitation forms, plus the key dialog and toast shared with Settings |
 | `styles/profile-icons.css` | Shared icon picker for Settings and new MCP identities |
 | `styles/mcp-connect.css` | MCP consent |

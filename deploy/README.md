@@ -20,7 +20,8 @@ Its JavaScript modules carry `// @ts-check`; `npm run check` type-checks them wi
 
 | File | Kind | Responsibility |
 | --- | --- | --- |
-| `receiver.mjs` | Adapter | Verifies signed wake webhooks and runs the Hermes listener. Stop and restart requests share one shutdown. `WakeQueue` commits new events and completions in separate SQLite transactions. Replays of stored IDs succeed even at capacity. |
+| `receiver.mjs` | Adapter | Runs the Hermes webhook HTTP listener and subscription lifecycle. Stop and restart requests share one shutdown. Re-exports `WakeQueue` and `verifyWebhook`. |
+| `wake-queue.mjs` | Library | Signed webhook verification (`verifyWebhook`), payload guards and SQLite `WakeQueue` (commits new events and completions in separate transactions so replays of stored IDs succeed even at capacity). |
 | `run-hermes.mjs` | Adapter | Runs Hermes with its configured model through the local gateway or one-shot client. Prompt and result limits count raw bytes before UTF-8 decoding. |
 | `hermes-api.mjs` | Adapter | Starts a run on the configured gateway, reads its events and distinguishes connection refusal from an uncertain run. |
 | `config.example.json` | Config | Example receiver configuration. |

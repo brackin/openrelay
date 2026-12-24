@@ -1,0 +1,993 @@
+/* Channel and thread share a continuous, white transcript. */
+.conversation,
+.topic-panel,
+.inbox-panel,
+.waiting-panel,
+.tasks-panel {
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+}
+.conversation,
+.inbox-panel,
+.waiting-panel,
+.tasks-panel {
+  grid-column: 2;
+}
+.topic-panel {
+  grid-column: 3;
+  border-left: 1px solid var(--line);
+  background: var(--surface-subtle);
+}
+.conversation-heading,
+.topic-heading,
+.inbox-heading,
+.waiting-heading,
+.tasks-heading {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--space-2-5);
+  min-height: var(--workspace-heading-height);
+  padding: var(--pane-heading-y) var(--pane-gutter);
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--surface);
+}
+.conversation-title-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+.conversation-title-line .quiet-pill {
+  flex-shrink: 0;
+}
+.conversation-title h1,
+.topic-heading h2,
+.inbox-heading h1,
+.waiting-heading h1,
+.tasks-heading h1 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: var(--leading-tight);
+  letter-spacing: var(--tracking-title);
+}
+/* A channel's name reads "# Team"; the mark is silent to assistive tech. */
+.conversation-title h1.is-channel:before {
+  content: '#' / '';
+  margin-right: 0.2em;
+  color: var(--muted);
+  font-weight: 500;
+}
+/* On a phone the chip and members control give way to one subtitle line. */
+.conversation-summary {
+  display: none;
+  margin: 1px 0 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+}
+/* Members: an overlapping avatar stack and the count, in a pill. */
+.conversation-people {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--space-2);
+  min-height: var(--rail-row);
+  padding: 0 var(--space-2-5) 0 var(--space-1-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--ink-soft);
+}
+.header-avatar-stack {
+  display: inline-flex;
+  align-items: center;
+}
+.header-avatar-stack .person-avatar {
+  width: 22px;
+  height: 22px;
+}
+/* A 4px overlap and 9px initials keep two-letter initials whole under the next face. */
+.header-avatar-stack .person-avatar + .person-avatar {
+  margin-left: calc(-1 * var(--space-1));
+}
+.header-avatar-stack .avatar {
+  border: 2px solid var(--surface);
+  border-radius: var(--radius-control);
+  font-size: var(--text-4xs);
+}
+.header-avatar-stack .presence-dot {
+  display: none;
+}
+.conversation-member-count {
+  min-width: 8px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.quiet-pill:empty {
+  display: none;
+}
+.quiet-pill {
+  padding: var(--space-0-5) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--wash);
+  color: var(--ink-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  white-space: nowrap;
+}
+.message-scroll,
+.topic-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: var(--space-4-5) 0 var(--space-4);
+}
+/* The conversation's messages sit in a centred column, aligned with the composer below. With few
+   messages the column rests on the composer: its auto top margin takes the spare height, so the
+   transcript still scrolls normally once it is taller than the pane. */
+.message-scroll {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-4) var(--space-6) var(--space-5);
+  scrollbar-gutter: stable both-edges;
+}
+.message-column {
+  flex-shrink: 0;
+  width: 100%;
+  max-width: var(--chat-column);
+  margin: auto auto 0;
+}
+.messages {
+  width: 100%;
+  margin: 0;
+}
+.topic-entry {
+  position: relative;
+  margin: 0;
+  padding: var(--space-3);
+}
+/* Hover and the open topic are soft, rounded highlights inset behind the row, so neighbouring
+   rows never merge into one full-width slab. Hover is a faint grey; the open topic reads blue. */
+.topic-entry,
+#topic-messages > .message {
+  isolation: isolate;
+}
+.topic-entry:after,
+#topic-messages > .message:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: var(--radius-dialog);
+  background: transparent;
+  pointer-events: none;
+  transition: background-color var(--motion-fast) var(--ease-out-quint);
+}
+@media (hover: hover) {
+  .topic-entry:hover:after,
+  #topic-messages > .message:hover:after {
+    background: var(--wash-soft);
+  }
+}
+#topic-messages > .message:after {
+  inset: 1px var(--space-2);
+}
+#topic-messages > .message:focus-within:after {
+  background: var(--wash-soft);
+}
+.topic-entry.is-open:after,
+.topic-entry.is-open:hover:after {
+  background: color-mix(in srgb, var(--accent-soft) 85%, transparent);
+}
+.message {
+  position: relative;
+  display: flex;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  transition:
+    background-color var(--motion-base) var(--ease-out-quint),
+    box-shadow var(--motion-base) var(--ease-out-quint);
+}
+/* Message avatars are rounded squares; initials sit on the person's tint. */
+.message > .person-avatar .avatar {
+  border-radius: var(--radius-avatar);
+  font-size: var(--text-xs);
+}
+.message-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-height: 18px;
+  margin-bottom: var(--space-1);
+  line-height: 18px;
+}
+.message-meta strong {
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: var(--tracking-heading);
+}
+.message-meta time {
+  color: var(--ink-quiet);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* An edited message says so beside its time, as quietly; its tooltip says when. */
+.message-edited {
+  margin-left: calc(var(--space-1) - var(--space-2));
+  color: var(--ink-quiet);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+  cursor: default;
+}
+/* Editing a message you sent: the text gives way, in place, to a small composer of the same type
+   size, which grows with its text; Cancel and Save sit under it. */
+.message-editor {
+  display: flow-root;
+  max-width: 76ch;
+  margin: var(--space-0-5) 0 var(--space-1);
+  border: 1px solid var(--line-hairline-focus);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-soft) 80%, transparent);
+}
+.message-editor-field,
+.composer textarea {
+  display: block;
+  width: 100%;
+  resize: none;
+  field-sizing: content;
+  border: 0;
+  background: transparent;
+  font-size: var(--text-chat);
+  line-height: var(--leading-chat);
+}
+.message-editor-field {
+  min-height: 0;
+  max-height: max(160px, 40dvh);
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  color: var(--ink);
+}
+.message-editor-field:focus {
+  outline: none;
+}
+.message-editor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: 0 var(--space-2) var(--space-2) var(--space-3);
+}
+.message-editor-hint {
+  margin-right: auto;
+  color: var(--ink-quiet);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-snug);
+}
+.message-editor-footer > button {
+  min-height: 28px;
+  padding-block: var(--space-1);
+  font-size: var(--text-xs);
+}
+.message-editor-error {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-1-5);
+  color: var(--danger);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+}
+/* A consecutive message belongs to the same visual run, without losing its time
+   or receipt controls. Repeated identity remains available to screen readers. */
+.topic-entry.is-continuation:not(.is-unread-boundary),
+#topic-messages > .message.is-continuation:not(.is-unread-boundary) {
+  padding-top: var(--space-0-5);
+  padding-bottom: var(--space-1-5);
+}
+.message.is-continuation:not(.is-unread-boundary) > .person-avatar {
+  visibility: hidden;
+}
+.message.is-continuation:not(.is-unread-boundary) .message-meta {
+  min-height: 18px;
+  margin-bottom: 1px;
+}
+.message.is-continuation:not(.is-unread-boundary) .message-meta > strong {
+  margin: -1px;
+  padding: 0;
+  border: 0;
+}
+.message.is-targeted,
+#topic-messages > .message.is-targeted {
+  border-radius: var(--radius-sm);
+  background: var(--highlight);
+  box-shadow: 0 0 0 4px var(--highlight);
+}
+.message-text {
+  max-width: 76ch;
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-chat);
+  line-height: var(--leading-chat);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.message.is-continuation:not(.is-unread-boundary) .message-notified {
+  display: none;
+}
+.message-meta .message-notified {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.message-text strong {
+  font-weight: 600;
+}
+/* A long message folds to its first ten lines under a soft fade; Show more opens it in place. */
+.message-text[data-collapsed='true'] {
+  max-height: 240px;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 80px), transparent);
+}
+.message-expand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 26px;
+  margin: var(--space-1) 0 0 calc(-1 * var(--space-2));
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out-quint);
+}
+.message-expand:hover {
+  background: var(--accent-tint);
+}
+.message-expand-icon,
+.message-source svg,
+.message-receipt svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2;
+}
+.message-expand-icon {
+  transition: transform var(--motion-base) var(--ease-out-quint);
+}
+.message-expand[aria-expanded='true'] .message-expand-icon {
+  transform: rotate(180deg);
+}
+@media (pointer: coarse) {
+  .message-expand {
+    min-height: var(--touch-target);
+  }
+}
+/* Lists and headings an agent writes in Markdown. Markers sit in muted ink in a hanging indent,
+   items breathe 4px apart, and a list, quote or code block takes the place of the blank line
+   around it: one line of space, the same gap as between two paragraphs. */
+.message-list {
+  margin: 1lh 0;
+  padding-left: 1.5em;
+}
+.message-list.is-first-block {
+  margin-top: 0;
+}
+.message-list.is-last-block {
+  margin-bottom: 0;
+}
+.message-list .message-list {
+  margin: var(--space-1) 0 0;
+}
+.message-list > li {
+  padding-left: var(--space-1);
+}
+.message-list > li + li {
+  margin-top: var(--space-1);
+}
+.message-list > li::marker {
+  color: var(--muted);
+}
+ol.message-list > li::marker {
+  font-variant-numeric: tabular-nums;
+}
+.message-heading {
+  display: block;
+  margin: var(--space-3) 0 var(--space-1);
+  font-weight: 600;
+  letter-spacing: var(--tracking-heading);
+}
+.message-heading.is-first-block {
+  margin-top: 0;
+}
+.message-quote {
+  margin: 1lh 0;
+  padding: 0 0 0 var(--space-3);
+  border-left: 3px solid var(--line);
+  color: var(--ink-secondary);
+}
+.message-rule {
+  margin: var(--space-3) 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+:is(.message-quote, .message-rule, .message-code-frame).is-first-block {
+  margin-top: 0;
+}
+:is(.message-quote, .message-rule, .message-code-frame).is-last-block {
+  margin-bottom: 0;
+}
+.message-inline-code {
+  padding: 1px var(--space-1-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--wash);
+  font: var(--text-sm) / var(--leading-normal) var(--font-mono);
+}
+.message-code-block,
+.message-code {
+  overflow: auto;
+  padding: var(--space-3) var(--space-3-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--wash-soft);
+  font: var(--text-sm)/var(--leading-relaxed) var(--font-mono);
+}
+.message-code-block {
+  display: block;
+  max-width: 100%;
+  margin: var(--space-2) 0;
+  white-space: pre;
+}
+/* A block in a message body sits in a frame that holds its copy button, one line from the text. */
+.message-code-frame {
+  position: relative;
+  display: block;
+  margin: 1lh 0;
+}
+.message-code-frame > .message-code-block {
+  margin: 0;
+}
+.code-copy {
+  position: absolute;
+  top: var(--space-1-5);
+  right: var(--space-1-5);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--motion-fast) var(--ease-out-quint),
+    color var(--motion-fast) var(--ease-out-quint);
+}
+.message-code-frame:is(:hover, :focus-within) > .code-copy,
+.code-copy.is-copied {
+  opacity: 1;
+}
+.code-copy:hover,
+.code-copy.is-copied {
+  color: var(--ink);
+}
+@media (pointer: coarse) {
+  .code-copy {
+    width: 36px;
+    height: 36px;
+    opacity: 1;
+  }
+}
+.direct-drafts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.direct-drafts select {
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-1-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+}
+.direct-drafts .text-button {
+  padding: var(--space-1-5);
+}
+.message-code {
+  max-height: 380px;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.message-link {
+  display: inline-block;
+  max-width: 76ch;
+  color: var(--accent);
+  font-size: var(--text-chat);
+  line-height: var(--leading-normal);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+.message-text .message-link {
+  display: inline;
+  font: inherit;
+}
+.message-link:hover,
+.message-link:focus-visible {
+  color: var(--accent-hover);
+  text-decoration-color: currentColor;
+}
+/* A long address reads as a small source in the sentence. The real host always
+   has room to wrap. Only the optional path label can shorten in a narrow reply. */
+.message-link.message-source {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: min(100%, 76ch);
+  padding: 1px 7px 1px 5px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-tint);
+  box-shadow: inset 0 0 0 1px var(--accent-tint-line);
+  color: var(--accent-hover);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 19px;
+  text-decoration: none;
+  vertical-align: middle;
+  white-space: normal;
+  transition: background-color var(--motion-fast) var(--ease-out-quint);
+}
+.message-source svg {
+  flex: none;
+}
+.source-host {
+  flex: none;
+  max-width: calc(100% - 32px);
+  overflow-wrap: anywhere;
+}
+.source-label,
+.reply-count-label,
+.reply-last,
+.topic-context span,
+#reply-target-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.source-label {
+  margin-left: 3px;
+  padding-left: 7px;
+  border-left: 1px solid var(--accent-line);
+  color: var(--ink-secondary);
+  font-weight: 400;
+  line-height: 14px;
+}
+@media (pointer: coarse) {
+  .message-link.message-source {
+    min-height: 24px;
+  }
+}
+.message-source:hover,
+.message-source:focus-visible {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.message-source:hover .source-host,
+.message-source:focus-visible .source-host {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.topic-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 0 calc(var(--avatar-message) + var(--space-3));
+}
+.topic-actions .text-button {
+  min-height: 26px;
+  padding: 3px 5px;
+  border-radius: var(--radius-sm);
+}
+.reply-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: calc(-1 * var(--space-1-5));
+  font-weight: 600;
+}
+.reply-count:hover,
+.topic-back:hover {
+  background: var(--wash);
+  text-decoration: none;
+}
+/* A thread summary: who replied, how many replies, New, and when the last one came. */
+.topic-actions .reply-count.has-replies {
+  min-height: 26px;
+  max-width: 100%;
+  padding: 2px var(--space-2) 2px var(--space-1-5);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+}
+.reply-count.has-replies:hover {
+  background: var(--wash);
+  color: var(--accent-hover);
+}
+.topic-entry.is-open .reply-count.has-replies {
+  background: transparent;
+}
+.reply-avatar-stack {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.reply-avatar-stack .avatar {
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--surface);
+  border-radius: var(--radius-avatar-sm);
+  font-size: var(--text-5xs);
+  line-height: var(--leading-none);
+  transition: border-color var(--motion-fast) var(--ease-out-quint);
+}
+@media (hover: hover) {
+  .topic-entry:hover .reply-avatar-stack .avatar {
+    border-color: var(--wash-soft);
+  }
+}
+.reply-avatar-stack .avatar + .avatar {
+  margin-left: -5px;
+}
+.reply-count-label {
+  min-width: 0;
+}
+.reply-last {
+  color: var(--muted);
+  font-weight: 400;
+}
+.thread-link-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  stroke-width: 1.7;
+}
+.unread-badge {
+  flex-shrink: 0;
+  padding: 1px var(--space-1-5);
+  border-radius: var(--radius-badge);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  text-decoration: none;
+}
+/* Without replies, Reply joins the message's floating action bar (message-reactions.css) at its
+   right end: the bar leaves room for it, and it sits in that room, above the bar so the bar never
+   takes its clicks. A reader who cannot react sees it as its own small bar. Like the bar, it
+   rises into view on hover and focus. */
+.topic-entry.no-replies > .topic-actions {
+  position: absolute;
+  z-index: calc(var(--z-hover-tools) + 1);
+  top: calc(var(--bar-top) + 1px + var(--tools-pad));
+  right: calc(var(--bar-right) + 1px + var(--tools-pad));
+  margin: 0;
+}
+.topic-entry.no-replies:not(.has-reaction-tools) > .topic-actions {
+  top: var(--bar-top);
+  right: var(--bar-right);
+}
+.topic-actions .reply-count:not(.has-replies) {
+  justify-content: center;
+  width: var(--tools-button);
+  min-height: var(--tools-button);
+  margin: 0;
+  padding: 0;
+  border-radius: var(--radius-control);
+  color: var(--ink-secondary);
+  opacity: 0;
+  transform: translateY(3px);
+  transition:
+    opacity var(--motion-fast) var(--ease-out-quint),
+    transform var(--motion-fast) var(--ease-out-quint),
+    background-color var(--motion-fast) var(--ease-out-quint);
+}
+.topic-entry:not(.has-reaction-tools) .topic-actions .reply-count:not(.has-replies) {
+  width: calc(var(--tools-button) + 2 * var(--tools-pad) + 2px);
+  min-height: calc(var(--tools-button) + 2 * var(--tools-pad) + 2px);
+  border: 1px solid var(--line-tools);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
+}
+.topic-entry:hover .reply-count:not(.has-replies),
+.topic-entry:focus-within .reply-count:not(.has-replies) {
+  opacity: 1;
+  transform: none;
+}
+/* Day dividers: hairlines either side of a small centred label. */
+.message-day-divider,
+.new-messages-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-2) 0 var(--space-3);
+  line-height: 20px;
+}
+.message-day-divider {
+  color: var(--ink-quiet);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+.message-day-divider:first-child {
+  margin-top: 0;
+}
+.message-day-divider:before,
+.message-day-divider:after,
+.topic-divider:after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line-soft);
+}
+.message-day-divider > span {
+  flex-shrink: 0;
+}
+/* Right under a day's divider or a thread's reply count, "New" joins that line as a pill on an
+   accent-tinted rule instead of stacking a second divider. The full "New messages" stays for
+   assistive tech. */
+:is(
+  .message-day-divider.starts-unread > span,
+  .topic-scroll.starts-unread #topic-reply-count
+)::after {
+  content: 'New' / '';
+  margin-left: var(--space-2);
+  padding: 1px var(--space-1-5);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+}
+.message-day-divider.starts-unread::before,
+.message-day-divider.starts-unread::after,
+.topic-scroll.starts-unread .topic-divider::after {
+  background: var(--accent-line);
+}
+.message-day-divider + .new-messages-divider,
+#topic-messages > .new-messages-divider:first-child {
+  margin: 0;
+}
+
+/* Flat thread replies use the same rhythm as the channel. */
+.topic-heading {
+  justify-content: space-between;
+  background: var(--surface-subtle);
+}
+.topic-heading .eyebrow {
+  font-weight: 400;
+}
+.topic-back {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: var(--space-1-5);
+  min-width: 32px;
+  min-height: 32px;
+  max-width: 55%;
+  padding: var(--space-1);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+}
+/* The owner completes a thread from its heading. The same check stays on its summary
+   and on the note in place of the composer, including for readers who cannot reopen it. */
+.topic-finish,
+.topic-closed-note .text-button {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--space-1-5);
+  margin-left: auto;
+  min-height: 30px;
+  padding: 0 var(--space-2-5);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  box-shadow: var(--control-shadow);
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    box-shadow var(--motion-fast),
+    background-color var(--motion-fast),
+    border-color var(--motion-fast),
+    color var(--motion-fast);
+}
+.topic-finish:hover,
+.topic-closed-note .text-button:hover {
+  border-color: var(--success-line);
+  background-color: var(--success-soft);
+  color: var(--success);
+  text-decoration: none;
+}
+.topic-finish:active:not(:disabled),
+.topic-closed-note .text-button:active:not(:disabled) {
+  box-shadow: var(--control-pressed);
+}
+.topic-finish svg {
+  width: 16px;
+  height: 16px;
+  stroke: var(--success-mark);
+  stroke-width: 1.7;
+}
+.topic-closed-note button svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.9;
+}
+.topic-closed-chip,
+.reply-closed {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--success-soft);
+  box-shadow: inset 0 0 0 1px var(--success-line);
+  color: var(--success);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: var(--leading-snug);
+  vertical-align: middle;
+}
+:is(.topic-closed-chip, .reply-closed)::before {
+  content: '';
+  width: 7px;
+  height: 4px;
+  border: solid currentColor;
+  border-width: 0 0 1.5px 1.5px;
+  transform: translateY(-1px) rotate(-45deg);
+}
+.topic-closed-chip {
+  margin-left: var(--space-1-5);
+}
+.topic-panel .topic-closed-note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  padding: var(--space-3) var(--space-4);
+  border-color: var(--success-line);
+  background: var(--success-soft);
+  color: var(--ink-secondary);
+  line-height: var(--leading-snug);
+}
+.topic-closed-note strong {
+  display: block;
+  color: var(--success);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.topic-closed-note > svg {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  fill: var(--success-mark);
+  stroke: none;
+}
+.topic-closed-note > svg path {
+  fill: none;
+  stroke: var(--surface);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .topic-closed-note > svg path {
+    stroke-dasharray: 16;
+    animation: complete-check var(--motion-enter) var(--ease-out-quint);
+  }
+  @keyframes complete-check {
+    from {
+      stroke-dashoffset: 16;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+}
+@media (pointer: coarse), (max-width: 720px) {
+  .topic-closed-note .text-button {
+    min-height: var(--touch-target);
+    padding-inline: var(--space-3);
+  }
+}
+.topic-context {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  width: 100%;
+  min-width: 0;
+  min-height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 16px;
+  text-align: left;
+}
+.topic-context:hover {
+  color: var(--ink);
+}
+.topic-context span {
+  min-width: 0;
+}
+.topic-context > .eyebrow {
+  flex: 0 1 auto;
+  max-width: 45%;
+}
+.topic-context > span[aria-hidden] {
+  flex-shrink: 0;
+}
+#topic-context-text {
+  flex: 1;
+}
+#topic-root {
+  padding: var(--space-1) var(--space-5) var(--space-2-5);
+}
+#topic-messages > .message {
+  padding: var(--space-3) var(--space-5);
+}
+/* Dividers between replies line up with the replies' text column edges. */
+#topic-messages > :is(.message-day-divider, .new-messages-divider) {
+  margin-inline: var(--space-5);
+}
+#topic-messages .reaction-tools {
+  right: 8px;
+}
+.topic-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  margin: var(--space-4) var(--space-5) var(--space-2-5);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}

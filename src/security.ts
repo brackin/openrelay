@@ -7,17 +7,22 @@ import { both, literal, one, run, shape, text, record } from './db';
 type ErrorDetail = { kind: 'plain' } | { kind: 'revision'; current_revision: number };
 /** The one refusal type: HTTP status, stable code and message. OAuth routes write it in RFC 6749 form. */
 export class ApiError extends Error {
+  public detail: ErrorDetail = { kind: 'plain' };
   constructor(
     public status: number,
     public code: string,
     message: string,
-    public detail: ErrorDetail = { kind: 'plain' },
   ) {
     super(message);
   }
 }
-export function fail(status: number, code: string, message: string, detail?: ErrorDetail): never {
-  throw new ApiError(status, code, message, detail);
+export function fail(status: number, code: string, message: string): never {
+  throw new ApiError(status, code, message);
+}
+export function failRevision(code: string, message: string, current_revision: number): never {
+  const error = new ApiError(409, code, message);
+  error.detail = { kind: 'revision', current_revision };
+  throw error;
 }
 export function errorBody(error: ApiError, requestId: string) {
   const base = { code: error.code, message: error.message };

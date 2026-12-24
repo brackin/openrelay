@@ -1,6 +1,6 @@
 // The task lifecycle: the right each change needs, how it moves the task, and applying one change.
 import type { Principal } from '../types';
-import { expectRevision, fail, id } from '../security';
+import { expectRevision, fail, failRevision, id } from '../security';
 import type { SignedIn } from '../operations';
 import { run, tx } from '../db';
 import {
@@ -221,10 +221,11 @@ export async function change<A extends Action>(
   const current = requireTask(env, principal, params.id);
   if (action === 'accept') refuseTaken(current, principal);
   expectRevision(input.expected_revision, current.revision, () =>
-    fail(409, 'task_conflict', 'This task changed. Read the latest version before trying again.', {
-      kind: 'revision',
-      current_revision: current.revision,
-    }),
+    failRevision(
+      'task_conflict',
+      'This task changed. Read the latest version before trying again.',
+      current.revision,
+    ),
   );
   if (current.archived && action !== 'archive')
     fail(409, 'task_archived', 'Unarchive this task before changing it.');

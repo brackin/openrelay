@@ -1,0 +1,246 @@
+/* Tasks shares the chat shell: one 48px heading with the title, the Open/Done switch and New
+   task; the list in the transcript's centred column; and, with a task open, its pane beside it
+   like a reply thread. */
+.tasks-panel svg,
+.task-dialog svg,
+.task-card svg,
+.message-action svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  stroke-width: 1.6;
+}
+.task-button.tasks-new {
+  min-height: var(--control-height);
+  margin-left: var(--space-1-5);
+  padding: 0 var(--space-3) 0 var(--space-2-5);
+  border-radius: var(--radius-md);
+}
+.tasks-new svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2;
+}
+.tasks-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.tasks-panel.has-task .tasks-layout {
+  grid-template-columns: minmax(280px, 1fr) minmax(360px, 44%);
+}
+/* The list's padding centres it in a column as wide as the transcript's. */
+.tasks-list {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-4) max(var(--space-6), calc((100% - var(--chat-column)) / 2)) var(--space-6);
+  scrollbar-gutter: stable;
+}
+.task-group {
+  margin: 0 0 var(--space-5);
+}
+.task-group > h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-1);
+  padding: 0 var(--space-2-5);
+  color: var(--ink-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 30px;
+}
+.task-group > h2::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  background: var(--line-soft);
+}
+.task-group-count {
+  min-width: 18px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--wash);
+  color: var(--ink-secondary);
+  font-size: var(--text-2xs);
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+/* A row: status, the title with a done task's result or a blocker under it in one quiet line,
+   then any deadline or when it finished, and the owner. */
+.task-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--touch-target);
+  padding: var(--space-2-5);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  transition: background-color var(--motion-fast) var(--ease-out-quint);
+}
+.task-row:hover {
+  background: var(--wash-soft);
+}
+.task-row.selected {
+  background: var(--accent-soft);
+}
+.task-row-text {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.task-row-title,
+.task-row-excerpt,
+.task-row-owner > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-row-title,
+.task-row-excerpt {
+  min-width: 0;
+}
+.task-row-title {
+  font-size: var(--text-chat);
+  line-height: var(--leading-snug);
+  font-weight: 500;
+}
+.task-row-excerpt {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.task-row.has-excerpt {
+  align-items: start;
+  padding-block: var(--space-3);
+}
+.task-row.has-excerpt > .task-status-mark {
+  margin-top: 2px;
+}
+.task-row.has-excerpt > .task-row-meta {
+  min-height: 20px;
+}
+.task-row-due {
+  font-variant-numeric: tabular-nums;
+}
+.task-row-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-shrink: 0;
+  justify-self: end;
+  min-width: 0;
+  max-width: 280px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.task-row-due {
+  white-space: nowrap;
+}
+.task-row-owner,
+.task-facts dd {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+/* An open handoff has a group icon. An unassigned task has a person outline. */
+.task-row-owner > .avatar,
+.task-fact-person > .avatar,
+.task-owner-any,
+.task-history-item > .avatar,
+.task-history-item > .task-owner-any {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  overflow: hidden;
+  border-radius: var(--radius-avatar-sm);
+  font-size: var(--text-4xs);
+  font-weight: 600;
+}
+.task-row-owner > .avatar,
+.task-fact-person > .avatar,
+.task-owner-any {
+  flex: 0 0 20px;
+}
+.task-owner-any {
+  background: var(--wash);
+  color: var(--ink-secondary);
+}
+.task-owner-any.is-available {
+  background: var(--agent-soft);
+  color: var(--agent-ink);
+}
+.task-owner-any svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.7;
+}
+/* Status: an empty ring is not started (dashed violet when any agent may claim it), half filled
+   is under way, amber is blocked and a filled check is done. */
+.task-status-mark {
+  box-sizing: border-box;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--ink-faint);
+  border-radius: var(--radius-round);
+}
+.task-status-mark.is-available {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--agent-ink) 70%, var(--canvas));
+}
+.task-status-mark.is-accepted {
+  padding: 2px;
+  border-color: var(--accent);
+  background: conic-gradient(var(--accent) 0 0.5turn, transparent 0) content-box;
+}
+.task-status-mark.is-blocked {
+  border-color: var(--warning-mark);
+  background: var(--warning-soft);
+}
+.task-status-mark.is-done {
+  border-color: var(--success-mark);
+  background: var(--success-mark)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4.5 8.2 2.3 2.3 4.7-4.9' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 12px no-repeat;
+}
+.task-list-back {
+  margin: 0 0 var(--space-2) calc(-1 * var(--space-1));
+}
+.task-list-more svg {
+  order: 1;
+}
+.task-list-back svg,
+.task-list-more svg {
+  width: 15px;
+  height: 15px;
+}
+.task-list-back:hover,
+.task-list-more:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+.tasks-empty > svg {
+  width: 44px;
+  height: 44px;
+  padding: var(--space-2-5);
+  color: var(--accent);
+  background: var(--accent-tint);
+  border-color: var(--accent-tint-line);
+}
+.task-detail .tasks-empty {
+  margin: var(--space-16) auto;
+}
+.tasks-empty button {
+  margin-top: var(--space-4);
+}

@@ -1,0 +1,773 @@
+/* Keep the channel beside its thread; trade the navigation rail for room first. */
+@media (max-width: 1199px) {
+  .workspace {
+    --thread-width: 360px;
+  }
+  .workspace.topic-open .conversation-heading,
+  .workspace.topic-open .message-scroll,
+  .workspace.topic-open .conversation > .composer {
+    padding-inline: var(--space-4);
+  }
+}
+/* The inner display has room for the rail both in Safari and beside the Home Screen
+   status strip. A rotated phone is still short enough to need the drawer. */
+@media (width < 840px),
+  (max-width: 960px) and (height < 500px),
+  (max-width: 960px) and (not (any-pointer: coarse)) {
+  .workspace,
+  .workspace:is(.tasks-open, .inbox-open, .waiting-open) {
+    --thread-width: 340px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspace.topic-open {
+    grid-template-columns: minmax(0, 1fr) var(--thread-width);
+  }
+  .sidebar {
+    display: none;
+    grid-column: 1/-1;
+  }
+  .conversation,
+  .inbox-panel,
+  .waiting-panel,
+  .tasks-panel {
+    grid-column: 1;
+  }
+  .topic-panel {
+    grid-column: 2;
+  }
+  .workspace.nav-open .sidebar {
+    display: flex;
+  }
+  .workspace.nav-open :is(.conversation, .topic-panel, .inbox-panel, .waiting-panel, .tasks-panel) {
+    display: none;
+  }
+  .mobile-nav,
+  #close-nav {
+    display: inline-flex;
+  }
+}
+@media (min-width: 840px) and (max-width: 960px) and (min-height: 500px) and (any-pointer: coarse) {
+  .workspace-loader.is-chat,
+  .workspace {
+    --sidebar-width: var(--rail-width);
+  }
+  .workspace-loader.is-chat {
+    background-image: linear-gradient(
+      to right,
+      var(--canvas) var(--sidebar-width),
+      var(--surface) var(--sidebar-width)
+    );
+  }
+  .workspace-loader.is-chat .workspace-loader-content,
+  .workspace-skeleton {
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  }
+  .skeleton-sidebar {
+    display: flex;
+    border-right: 1px solid var(--line);
+  }
+  .workspace {
+    --thread-width: clamp(338px, 38%, 360px);
+    --pane-gutter: 14px;
+    --pane-heading-y: 4px;
+    --workspace-heading-height: 53px;
+  }
+  .sidebar-top {
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .sidebar-navigation {
+    padding-top: var(--space-2);
+  }
+  .sidebar-footer {
+    padding-bottom: max(var(--space-2), var(--safe-bottom));
+  }
+  .workspace.topic-open .conversation-heading,
+  .workspace.topic-open .message-scroll,
+  .workspace.topic-open .conversation > .composer {
+    padding-inline: var(--space-3);
+  }
+  .workspace.topic-open .quiet-pill {
+    display: none;
+  }
+  .workspace.topic-open .composer-bottom {
+    gap: var(--space-1-5);
+    padding-inline: var(--space-2);
+  }
+  .workspace.topic-open .composer-note {
+    font-size: var(--text-2xs);
+  }
+  .workspace.topic-open .topic-heading {
+    gap: var(--space-1);
+    padding-inline: var(--space-3);
+  }
+  .workspace.topic-open .topic-finish {
+    margin-inline: var(--space-1);
+  }
+  .workspace.topic-open .reply-last {
+    display: none;
+  }
+  /* The keyboard can leave less room than the fixed links and account footer need. */
+  @container workspace (max-height: 400px) {
+    .sidebar {
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    .sidebar-lists {
+      flex: none;
+      overflow: visible;
+    }
+  }
+}
+@media (max-width: 799px), (max-width: 960px) and (pointer: coarse) {
+  /* The button keeps its check mark, accessible name and title. */
+  .topic-finish {
+    position: relative;
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+  .topic-finish span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+/* Phones and narrow portrait windows focus on one conversation at a time. */
+@media (max-width: 799px) {
+  .workspace.topic-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspace.topic-open .conversation {
+    display: none;
+  }
+  .workspace.topic-open .topic-panel {
+    grid-column: 1;
+    border-left: 0;
+  }
+  .topic-back span:last-child {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    text-overflow: ellipsis;
+  }
+  .topic-close-icon {
+    display: none;
+  }
+  .topic-back {
+    padding: var(--space-1-5) var(--space-2);
+  }
+}
+@media (max-width: 720px) {
+  .topic-back {
+    max-width: 60%;
+  }
+  .workspace {
+    --pane-gutter: 12px;
+    --pane-heading-y: 5px;
+    --avatar-message: 30px;
+  }
+  .conversation-heading,
+  .topic-heading,
+  .inbox-heading,
+  .waiting-heading,
+  .tasks-heading {
+    gap: var(--space-2);
+  }
+  .conversation-heading {
+    padding-inline: var(--space-2);
+  }
+  .conversation-title-line {
+    flex-wrap: wrap;
+    gap: 1px var(--space-1-5);
+  }
+  .quiet-pill {
+    display: none;
+  }
+  /* A DM's "Working…" takes the subtitle's line. */
+  .conversation-working {
+    flex-basis: 100%;
+  }
+  .conversation-summary {
+    display: block;
+  }
+  .message-scroll,
+  .topic-scroll {
+    padding-top: var(--space-3);
+  }
+  .message-scroll {
+    padding: var(--space-3) var(--space-2) var(--space-4);
+  }
+  .topic-entry,
+  #topic-messages > .message {
+    padding: var(--space-3) var(--space-2);
+  }
+  .message {
+    gap: var(--space-2-5);
+  }
+  .message-meta strong {
+    font-size: var(--text-base);
+  }
+  .message-meta time {
+    font-size: var(--text-xs);
+  }
+  /* Working rows keep the narrower messages' layout, so a reply still lands where its row was. */
+  .working-row,
+  #topic-working .working-row {
+    gap: var(--space-2-5);
+    padding: var(--space-2);
+  }
+  .working-label {
+    line-height: var(--leading-normal);
+  }
+  #topic-messages > .message:after {
+    inset: 1px var(--space-1);
+  }
+  .topic-entry.is-continuation:not(.is-unread-boundary),
+  #topic-messages > .message.is-continuation:not(.is-unread-boundary) {
+    padding-bottom: 5px;
+  }
+  .topic-actions {
+    flex-wrap: wrap;
+    margin-top: 0;
+  }
+  /* A phone keeps the summary to its avatars, count and New. */
+  .reply-last {
+    display: none;
+  }
+  .topic-back,
+  .topic-actions .text-button,
+  .attention-menu > summary,
+  .attention-option {
+    min-height: var(--touch-target);
+  }
+  .sidebar-footer {
+    padding-bottom: max(var(--space-3-5), var(--safe-bottom));
+  }
+  /* Keep the audience in the card so only the safe area separates it from the bottom. */
+  .composer,
+  .topic-panel .composer {
+    padding: var(--space-0-5) var(--space-2-5) max(var(--space-2), var(--safe-bottom));
+  }
+  .composer-surface {
+    border-radius: var(--radius-composer-phone);
+  }
+  .composer textarea {
+    min-height: 46px;
+    padding: 11px var(--space-2-5) var(--space-1-5) 15px;
+    border-radius: var(--radius-composer-phone) var(--radius-composer-phone) 0 0;
+    font-size: var(--text-lg);
+  }
+  .composer-bottom {
+    grid-template-columns: minmax(0, max-content) minmax(4rem, 1fr) auto;
+    gap: 0 var(--space-2);
+    padding: 0 var(--space-2) var(--space-2) 15px;
+  }
+  .composer-note {
+    font-size: var(--text-2xs);
+  }
+}
+@media (pointer: coarse), (max-width: 720px) {
+  .workspace {
+    --send-size: 36px;
+  }
+  /* The 36px send button keeps a 44px target. */
+  .send-button:after {
+    content: '';
+    position: absolute;
+    inset: calc((var(--send-size) - var(--touch-target)) / 2);
+  }
+  .send-button svg {
+    width: 17px;
+    height: 17px;
+  }
+  /* The 30px audience selector keeps a 44px target. */
+  .attention-menu > summary {
+    position: relative;
+    overflow: visible;
+    min-height: 30px;
+    line-height: 18px;
+  }
+  .attention-menu > summary:after {
+    content: '';
+    position: absolute;
+    inset: calc((30px - var(--touch-target)) / 2) 0;
+  }
+}
+@media (max-width: 720px) {
+  #topic-root {
+    padding-inline: var(--space-2);
+  }
+  .topic-divider {
+    margin-inline: var(--space-2);
+  }
+  .message-day-divider,
+  .new-messages-divider,
+  #topic-messages > :is(.message-day-divider, .new-messages-divider) {
+    margin: var(--space-2) var(--space-2);
+  }
+  .error-banner {
+    padding: 9px var(--space-3);
+  }
+  .observer-note {
+    padding: var(--space-3-5) var(--space-3);
+  }
+  .history-status.is-loading + .history-skeleton {
+    padding: var(--space-2-5) var(--space-3);
+  }
+}
+/* A grouped message keeps its time in the avatar gutter even if confirmation
+   crosses a minute boundary. Only a repeated minute waits for hover or focus. */
+@media (min-width: 721px) and (pointer: fine) {
+  /* Keep a thread’s hover actions above metadata, including compact message runs. */
+  .topic-scroll {
+    padding-top: var(--space-10);
+  }
+  .topic-panel .reaction-tools {
+    top: -38px;
+  }
+  .topic-panel .reaction-tools:after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -4px;
+    height: 4px;
+  }
+  .message.is-continuation:not(.is-unread-boundary) .message-body {
+    position: relative;
+  }
+  /* The receipt floats beside the first line, so long text wraps back to the full width under it
+    instead of staying squeezed into a narrower column for its whole height. */
+  .message.is-continuation:not(.is-unread-boundary) .message-meta {
+    float: right;
+    min-height: 22px;
+    margin: 0 0 0 var(--space-2);
+    align-items: center;
+    padding: 0;
+  }
+  .message.is-continuation:not(.is-unread-boundary) .message-send-label:not(:empty),
+  .message.is-continuation:not(.is-unread-boundary) .message-meta time {
+    position: absolute;
+    right: calc(100% + var(--space-2));
+    top: 3px;
+    font-size: var(--text-4xs);
+    line-height: 18px;
+    white-space: nowrap;
+  }
+  .message.is-same-minute:not(.is-unread-boundary) .message-meta time {
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--ease-out-quint);
+  }
+  .message.is-same-minute:not(.is-unread-boundary):hover .message-meta time,
+  .message.is-same-minute:not(.is-unread-boundary):focus-within .message-meta time {
+    opacity: 1;
+  }
+  /* A slow send temporarily replaces the time in the gutter. */
+  .message.is-continuation.is-slow:not(.is-unread-boundary) .message-meta time {
+    opacity: 0;
+  }
+  .message.is-continuation:not(.is-unread-boundary)
+    .message-body
+    > :not(.message-meta, .message-text) {
+    clear: both;
+  }
+  /* The editor takes the text's place beside the floating receipt, so nothing moves down. */
+  .message.is-continuation:not(.is-unread-boundary) .message-body > .message-editor {
+    clear: none;
+  }
+}
+@media (pointer: coarse), (max-width: 720px) {
+  .workspace-link,
+  .team-link,
+  .workspace-links a,
+  .thread-item {
+    min-height: var(--touch-target);
+  }
+  .sidebar-section-title > .icon-button {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+    margin: calc((24px - var(--touch-target)) / 2) 0;
+  }
+  .jump-latest {
+    --jump-size: var(--touch-target);
+  }
+  .message-send-retry {
+    min-height: var(--touch-target);
+    padding: var(--space-2) var(--space-2-5);
+  }
+  .topic-context:before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: var(--touch-target);
+    transform: translateY(-50%);
+  }
+  .topic-actions .reply-count.has-replies {
+    min-height: var(--touch-target);
+  }
+  /* A message's add-reaction, task and Reply buttons float above its top right in one raised
+     bar, like the desktop hover bar, for the message tapped last or with focus. Otherwise they
+     take no space; they stay in the tab order, and focus shows them. The entry is their anchor,
+     so the bar lines up in a channel and in a thread. A thread's root keeps its actions in place
+     below it. */
+  :is(#messages, #topic-messages) {
+    --tools-top: -36px;
+    --reply-chip: var(--touch-target);
+  }
+  /* Their bottom edge meets the message's first line, whose entry starts lower with a header. */
+  :is(.topic-entry, #topic-messages > .message).is-continuation:not(.is-unread-boundary) {
+    --tools-top: -42px;
+  }
+  .topic-entry > .message {
+    position: static;
+  }
+  /* The message they belong to is highlighted, as hover does with a mouse. */
+  .topic-entry:has(> .message.is-revealed):not(.is-open):after,
+  #topic-messages > .message.is-revealed:after {
+    background: var(--wash);
+  }
+  :is(#messages, #topic-messages) .message-reactions {
+    --add-width: 0px;
+    --task-width: 0px;
+    --edit-width: 0px;
+    --reply-slot: 0px;
+  }
+  :is(#messages, #topic-messages) .message-reactions:has(> .reaction-add-inline) {
+    --add-width: var(--touch-target);
+  }
+  :is(#messages, #topic-messages) .message-reactions:has(> .message-task-touch) {
+    --task-width: var(--touch-target);
+  }
+  :is(#messages, #topic-messages) .message-reactions:has(> .message-edit-touch) {
+    --edit-width: var(--touch-target);
+  }
+  #topic-messages .message-reactions:has(> .message-reply-touch) {
+    --reply-slot: var(--touch-target);
+  }
+  #topic-messages .message .message-reply-touch {
+    right: calc(var(--space-3) + 1px);
+  }
+  #messages > .topic-entry.no-replies .message-reactions {
+    --reply-slot: var(--reply-chip);
+  }
+  :is(#messages, #topic-messages) .message-reactions:not(.has-reactions) {
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+  }
+  :is(#messages, #topic-messages)
+    .message-reactions:has(> :is(.reaction-add-inline, .message-action-touch)):before {
+    content: '';
+    position: absolute;
+    z-index: var(--z-hover-tools);
+    top: var(--tools-top);
+    right: var(--space-3);
+    width: calc(var(--add-width) + var(--task-width) + var(--edit-width) + var(--reply-slot) + 2px);
+    height: calc(var(--touch-target) + 2px);
+    border: 1px solid var(--line-tools);
+    border-radius: var(--radius-dialog);
+    background: var(--surface);
+    box-shadow: var(--shadow-float);
+  }
+  :is(#messages, #topic-messages) .message :is(.reaction-add-inline, .message-action-touch) {
+    position: absolute;
+    z-index: var(--z-hover-tools);
+    top: calc(var(--tools-top) + 1px);
+    margin: 0;
+  }
+  :is(#messages, #topic-messages) .message .message-edit-touch {
+    right: calc(var(--space-3) + var(--reply-slot) + 1px);
+  }
+  :is(#messages, #topic-messages) .message .message-task-touch {
+    right: calc(var(--space-3) + var(--reply-slot) + 1px + var(--edit-width));
+  }
+  :is(#messages, #topic-messages) .message .reaction-add-inline {
+    right: calc(var(--space-3) + var(--reply-slot) + 1px + var(--edit-width) + var(--task-width));
+  }
+  #messages > .topic-entry.no-replies > .topic-actions {
+    z-index: var(--z-hover-tools);
+    pointer-events: none;
+    top: calc(var(--tools-top) + 1px);
+    right: calc(var(--space-3) + 1px);
+    bottom: auto;
+  }
+  /* Reply sits at the bar's end; a reader who cannot react sees it as the bar on its own. */
+  #messages .topic-actions .reply-count:not(.has-replies) {
+    width: var(--reply-chip);
+    min-height: var(--touch-target);
+    border-radius: var(--radius-card);
+  }
+  #messages > .topic-entry:not(.has-reaction-tools) .topic-actions .reply-count:not(.has-replies) {
+    width: calc(var(--reply-chip) + 2px);
+    min-height: calc(var(--touch-target) + 2px);
+    margin: -1px;
+    border: 1px solid var(--line-tools);
+    border-radius: var(--radius-dialog);
+    background: var(--surface);
+    box-shadow: var(--shadow-float);
+  }
+  .reply-icon {
+    width: 18px;
+    height: 18px;
+  }
+  /* Hidden, they wait 4px low; shown, they rise into place together. */
+  :is(#messages, #topic-messages) .message-reactions:before,
+  :is(#messages, #topic-messages) .message :is(.reaction-add-inline, .message-action-touch),
+  #messages .topic-actions .reply-count:not(.has-replies) {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(4px);
+    transition:
+      opacity var(--motion-fast) var(--ease-out-quint),
+      transform var(--motion-fast) var(--ease-out-quint);
+  }
+  :is(#messages, #topic-messages) .message.is-revealed .message-reactions:before,
+  :is(#messages, #topic-messages) .message:focus-within .message-reactions:before,
+  :is(#messages, #topic-messages) .message-reactions.picker-open:before,
+  :is(#messages, #topic-messages)
+    .message:is(.is-revealed, :focus-within)
+    :is(.reaction-add-inline, .message-action-touch),
+  :is(#messages, #topic-messages)
+    .message-reactions.picker-open
+    :is(.reaction-add-inline, .message-action-touch),
+  #messages > .topic-entry:focus-within .reply-count:not(.has-replies),
+  #messages > .topic-entry > .message.is-revealed ~ .topic-actions .reply-count:not(.has-replies) {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
+  .topic-entry.no-replies .message-meta {
+    padding-right: 0;
+  }
+  .message.is-continuation:not(.is-unread-boundary) .message-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--space-1-5);
+    align-items: center;
+  }
+  .message.is-continuation:not(.is-unread-boundary) .message-text {
+    grid-column: 1/-1;
+    grid-row: 1;
+  }
+  .message.is-continuation:not(.is-unread-boundary) .message-meta {
+    grid-column: 1;
+    grid-row: 2;
+    align-items: center;
+    min-height: 0;
+    margin: 0;
+    padding-right: 0;
+  }
+  /* It shares its header's minute, so its footer keeps only a receipt, and takes no room until
+     the receipt shows: on my latest message, or once the message is tapped or focused. */
+  .message.is-continuation:not(.is-unread-boundary) .message-meta > time {
+    display: none;
+  }
+  .message.is-continuation:not(
+      .is-unread-boundary,
+      .is-revealed,
+      :focus-within,
+      .is-own-latest,
+      .is-edited
+    )
+    .message-meta {
+    height: 0;
+    overflow: hidden;
+  }
+  /* The editor takes the text's place in a continuation's grid. */
+  .message.is-continuation:not(.is-unread-boundary) .message-editor {
+    grid-column: 1/-1;
+    grid-row: 1;
+  }
+  /* A phone has no Escape key or hint to read; Cancel and Save are tall enough to tap. */
+  .message-editor-hint {
+    display: none;
+  }
+  .message-editor-field {
+    font-size: var(--text-lg);
+  }
+  .message-editor-footer > button {
+    min-height: var(--touch-target);
+    padding-inline: var(--space-4);
+  }
+  .message.is-continuation:not(.is-unread-boundary) .message-reactions:not(.has-reactions) {
+    grid-column: 2;
+    grid-row: 2;
+    margin: 0;
+  }
+  .message.is-continuation:not(.is-unread-boundary) .message-reactions.has-reactions {
+    grid-column: 1/-1;
+    grid-row: 3;
+    margin-top: 0;
+  }
+  .topic-entry.is-continuation:not(.is-unread-boundary, .no-replies) .topic-actions {
+    margin-top: 0;
+  }
+}
+/* Preserve useful scroll areas in short windows and at browser zoom. */
+@media (max-height: 560px) {
+  .workspace {
+    --pane-heading-y: 5px;
+  }
+  .sidebar-lists {
+    padding-top: var(--space-1);
+    padding-bottom: var(--space-2);
+  }
+  .sidebar-primary {
+    margin-bottom: var(--space-3);
+  }
+  .team-link {
+    padding-top: 3px;
+    padding-bottom: 3px;
+  }
+  .sidebar-section-title {
+    margin-top: var(--space-1-5);
+    margin-bottom: 3px;
+  }
+  .sidebar-footer {
+    padding-top: var(--space-1);
+    padding-bottom: max(7px, var(--safe-bottom));
+  }
+  .workspace-links {
+    padding-bottom: var(--space-0-5);
+  }
+  .composer,
+  .topic-panel .composer {
+    padding-top: var(--space-1-5);
+    padding-bottom: max(var(--space-2), var(--safe-bottom));
+  }
+  .composer textarea {
+    height: auto;
+    min-height: 40px;
+    max-height: clamp(40px, calc(var(--app-height, 100dvh) - 200px), 88px);
+  }
+}
+/* A landscape keyboard can leave less than a header and two rows of controls.
+   Query the actual space left in the app, even when the layout viewport did not shrink. */
+@container workspace (max-height: 320px) {
+  .message-scroll,
+  .topic-scroll {
+    padding-block: 0;
+  }
+}
+@container workspace (max-height: 220px) {
+  .conversation-heading,
+  .topic-heading {
+    min-height: var(--touch-target);
+    padding-block: 0;
+  }
+  .composer,
+  .topic-panel .composer {
+    padding-block: 2px 6px;
+  }
+  .attention-menu fieldset {
+    max-height: clamp(68px, calc(100cqh - 90px), 130px);
+  }
+}
+@container workspace (min-width: 480px) and (max-width: 720px) and (max-height: 220px) {
+  .composer-surface {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .composer textarea {
+    min-height: var(--touch-target);
+    padding-block: 11px;
+    line-height: 22px;
+    border-radius: var(--radius-composer-phone);
+  }
+  .composer-bottom {
+    grid-template-columns: auto fit-content(112px) auto;
+    padding: 0 var(--space-2);
+  }
+  .attention-menu {
+    max-width: 136px;
+  }
+  .attention-menu fieldset {
+    left: auto;
+    right: 0;
+  }
+}
+/* Leave the middle of a short landscape menu available for scrolling channels and DMs. */
+@media (min-width: 500px) and (max-width: 960px) and (height < 500px) {
+  .sidebar-primary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-bottom: 0;
+  }
+  .sidebar-footer {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+    border-top: 1px solid var(--line);
+  }
+  .workspace-links {
+    padding-bottom: 0;
+  }
+  .sidebar-account {
+    min-width: 0;
+    padding-block: 0;
+    border-top: 0;
+  }
+  .sidebar-footer strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+@media (pointer: coarse) {
+  .mobile-nav,
+  #close-nav,
+  .topic-back {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+  .message-receipt {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+    margin: -12px -2px;
+    cursor: pointer;
+  }
+  /* As with a mouse, a receipt shows on my latest message, and on a message tapped or focused.
+     It keeps its place and stays focusable, so a tap on its message or a Tab shows it. A
+     thread's root, its subject, keeps its receipt in view, as it keeps its actions. */
+  .message-meta > .message-receipt:not(.message-send-state) {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--motion-fast) var(--ease-out-quint);
+  }
+  .message:is(.is-revealed, :focus-within, .is-own-latest)
+    > .message-body
+    > .message-meta
+    > .message-receipt,
+  #topic-root .message-meta > .message-receipt,
+  .message-meta > .message-receipt[aria-expanded='true'] {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .topic-finish {
+    position: relative;
+  }
+  .topic-finish::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, var(--touch-target));
+    height: var(--touch-target);
+    transform: translate(-50%, -50%);
+  }
+  .sidebar-account > #logout {
+    width: var(--touch-target);
+    height: var(--touch-target);
+  }
+  /* 16px composer text, so focusing it never zooms a touch screen. */
+  .composer textarea {
+    font-size: var(--text-lg);
+  }
+}

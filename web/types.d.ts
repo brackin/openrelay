@@ -36,7 +36,7 @@ export interface Message {
   thread_id: string;
   sender_id: string;
   type: 'text' | 'json' | 'url' | 'artifact';
-  content: any;
+  content: unknown;
   created_at: string;
   /** When the sender last edited it; absent while it reads as sent. */
   edited_at?: string;

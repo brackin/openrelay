@@ -1,0 +1,540 @@
+/* The task pane: like the reply thread beside a conversation. */
+.task-detail {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-left: 1px solid var(--line);
+  background: var(--surface-subtle);
+}
+.task-detail-heading,
+.task-dialog-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.task-detail-heading {
+  gap: var(--space-2);
+  position: sticky;
+  top: 0;
+  z-index: var(--z-raised);
+  min-height: var(--workspace-heading-height);
+  padding: var(--pane-heading-y) var(--space-3) var(--pane-heading-y) var(--pane-gutter);
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--surface-subtle);
+}
+.task-detail-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-0-5);
+}
+.task-detail-tools svg {
+  width: 17px;
+  height: 17px;
+}
+/* The status as a pill tinted by its colour: grey not started, violet up for grabs, blue under
+   way, amber blocked, green done. */
+.task-state-label,
+.task-context-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  border-radius: var(--radius-pill);
+  color: var(--ink-secondary);
+}
+.task-state-label {
+  padding: 3px var(--space-2-5) 3px var(--space-2);
+  background: var(--wash);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+.task-state-label:before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-round);
+  background: var(--ink-faint);
+}
+.task-state-label.is-available {
+  background: var(--agent-soft);
+  color: var(--agent-ink);
+}
+.task-state-label.is-available:before {
+  background: var(--agent-ink);
+}
+.task-state-label.is-accepted {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.task-state-label.is-accepted:before {
+  background: var(--accent);
+}
+.task-state-label.is-blocked {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.task-state-label.is-blocked:before {
+  background: var(--warning-mark);
+}
+.task-state-label.is-done {
+  background: color-mix(in srgb, var(--success-mark) 12%, var(--surface));
+  color: var(--success);
+}
+.task-state-label.is-done:before {
+  background: var(--success-mark);
+}
+.task-state-label.is-archived {
+  background: var(--wash);
+  color: var(--muted);
+}
+.task-detail-body {
+  padding: var(--space-5) var(--space-6) var(--space-6);
+}
+.task-detail-body h2 {
+  margin: 0 0 var(--space-3);
+  font-size: 20px;
+  line-height: var(--leading-tight);
+  font-weight: 600;
+  letter-spacing: var(--tracking-title);
+  overflow-wrap: anywhere;
+}
+.task-description,
+.task-outcome p,
+.task-result-prose {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-chat);
+  line-height: var(--leading-chat);
+  margin: 0;
+}
+.task-facts {
+  display: grid;
+  grid-template-columns: 108px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2-5) var(--space-3);
+  margin: var(--space-5) 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+.task-facts dt {
+  color: var(--muted);
+}
+.task-fact-person {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: var(--space-2);
+}
+.task-facts dd {
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* A quiet word after a value: not accepted yet, or overdue. */
+.task-fact-tag {
+  flex: none;
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--wash);
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+}
+.task-facts dd.is-overdue .task-fact-tag {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.is-overdue {
+  color: var(--danger);
+}
+.task-outcome {
+  margin: var(--space-5) 0;
+  padding: var(--space-3-5) var(--space-4) var(--space-4);
+  border-radius: var(--radius-dialog);
+  background: var(--surface);
+}
+.task-outcome.is-done {
+  border-color: color-mix(in srgb, var(--success-mark) 22%, transparent);
+  background: color-mix(in srgb, var(--success-mark) 6%, var(--surface));
+}
+.task-outcome.is-blocked {
+  border-color: var(--warning-line);
+  background: var(--warning-soft);
+}
+.task-outcome h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin: 0 0 var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+.task-outcome.is-done h3 {
+  color: var(--success);
+}
+.task-outcome.is-blocked h3 {
+  color: var(--warning);
+}
+.tasks-panel .task-outcome h3 svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.2;
+}
+.task-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+}
+.task-context-links {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin: var(--space-4) 0 0;
+}
+.task-context-link {
+  align-self: flex-start;
+  min-height: 30px;
+  padding: 0 var(--space-3) 0 var(--space-2-5);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  text-align: left;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  transition:
+    background-color var(--motion-fast) var(--ease-out-quint),
+    color var(--motion-fast) var(--ease-out-quint);
+}
+.tasks-panel .task-context-link svg {
+  width: 15px;
+  height: 15px;
+}
+.task-context-link:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+.task-history {
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line-soft);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.task-history-items {
+  margin-top: var(--space-2);
+}
+.task-history-record {
+  position: relative;
+}
+/* The line from one face down to the next. */
+.task-history-record:not(:last-child):before {
+  content: '';
+  position: absolute;
+  top: 30px;
+  bottom: -6px;
+  left: 9.5px;
+  width: 1px;
+  background: var(--line);
+}
+.task-history-item {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2-5);
+  padding: var(--space-2) 0;
+  cursor: pointer;
+}
+.task-history-line {
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.task-history-line strong {
+  font-weight: 500;
+  color: var(--ink);
+}
+.task-history-item time {
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.task-detail-loading {
+  padding: var(--space-6);
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.task-load-more {
+  margin: var(--space-2) auto;
+  display: flex;
+}
+.tasks-panel {
+  position: relative;
+}
+.tasks-status {
+  position: absolute;
+  bottom: var(--space-4);
+  left: 50%;
+  z-index: var(--z-raised);
+  max-width: min(420px, calc(100% - 32px));
+  margin: 0;
+  padding: var(--space-1-5) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--ink);
+  color: var(--canvas);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: var(--leading-normal);
+  box-shadow: var(--shadow-float);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.tasks-status:empty {
+  display: none;
+}
+.tasks-status.is-error {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 1px solid var(--danger-line);
+}
+.tasks-status.is-fleeting {
+  animation: tasks-status-fleeting 2.4s var(--ease-out-quint) forwards;
+}
+@keyframes tasks-status-fleeting {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 4px);
+  }
+  10%,
+  75% {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-50%);
+    visibility: hidden;
+  }
+}
+.task-draft-notice {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-control);
+  padding: var(--space-2-5) var(--space-3);
+  color: var(--accent);
+  font-size: var(--text-sm);
+  margin-bottom: var(--space-4);
+}
+.task-dialog {
+  width: min(580px, calc(100vw - 28px));
+  /* Native dialogs occupy the top layer, outside the keyboard-sized workspace. */
+  top: var(--viewport-top, 0px);
+  bottom: calc(100% - var(--app-height, 100%) - var(--viewport-top, 0px));
+  max-height: calc(var(--app-height, 100dvh) - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+}
+.task-dialog-heading {
+  padding: var(--space-4-5) var(--space-5-5);
+  border-bottom: 1px solid var(--line);
+}
+.task-dialog h2 {
+  margin: 0;
+  font-size: var(--text-dialog);
+  font-weight: 600;
+  letter-spacing: var(--tracking-title);
+}
+.task-form {
+  padding: var(--space-5) var(--space-5-5) 0;
+}
+.task-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 17px;
+  min-width: 0;
+}
+.task-field label {
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+.task-field textarea {
+  resize: vertical;
+  line-height: var(--leading-normal);
+}
+.task-field small {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+.task-action-title {
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  font-weight: 500;
+  margin: 0 0 var(--space-4-5);
+}
+.task-form > p:not(.task-action-title) {
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+}
+.task-dialog-footer {
+  margin: var(--space-5) -22px 0;
+  padding: var(--space-4) var(--space-5-5);
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  background: var(--canvas);
+}
+.task-dialog-footer p {
+  font-size: var(--text-2xs);
+  line-height: var(--leading-normal);
+  color: var(--muted);
+  margin: 0;
+  max-width: 290px;
+}
+.task-dialog-actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+/* New and Edit task: a small heading, then one writing area (a large title over details that grow
+   as you write), who it is for as a pill, and a footer that says Command-Enter creates it. */
+.task-editor {
+  width: min(560px, calc(100vw - 28px));
+}
+.task-editor .task-dialog-heading {
+  padding: var(--space-3-5) var(--space-3) 0 var(--space-5);
+  border-bottom: 0;
+}
+.task-editor h2 {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--muted);
+  letter-spacing: 0;
+}
+.task-editor .task-form {
+  padding: 0 var(--space-5);
+}
+.task-compose {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-1) 0 var(--space-4);
+}
+/* Stronger than the shared bordered field, which every dialog input otherwise wears. */
+.task-dialog.task-editor .task-compose > input.task-title-field,
+.task-dialog.task-editor .task-compose > textarea.task-details-field,
+.task-dialog.task-editor .task-compose > :focus-visible {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  outline: none;
+}
+.task-dialog.task-editor .task-compose > input.task-title-field {
+  font-size: var(--text-dialog);
+  font-weight: 600;
+  letter-spacing: var(--tracking-title);
+  line-height: 28px;
+}
+.task-dialog.task-editor .task-compose > textarea.task-details-field {
+  min-height: 63px;
+  max-height: 40vh;
+  font-size: var(--text-base);
+  line-height: var(--leading-chat);
+  resize: none;
+  overflow-y: auto;
+}
+.task-assign {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5) var(--space-2);
+  padding: var(--space-3) 0 var(--space-4);
+  border-top: 1px solid var(--line);
+}
+.task-assign-label {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.task-assignee {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: var(--space-1-5);
+  height: 28px;
+  padding: 0 var(--space-2) 0 var(--space-1);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  transition: background-color var(--motion-fast) var(--ease-out-quint);
+}
+.task-assignee:hover:not(:has(select:disabled)) {
+  background: var(--canvas);
+}
+.task-assignee:focus-within {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+.task-assignee > .avatar,
+.task-assignee > .task-owner-any {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  font-size: var(--text-4xs);
+}
+.task-dialog.task-editor .task-assignee > select {
+  appearance: none;
+  width: auto;
+  min-height: 0;
+  min-width: 0;
+  max-width: 220px;
+  margin-right: -22px;
+  padding: 0 22px 0 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.task-assignee > svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.task-assignee:has(select:disabled) {
+  opacity: 0.6;
+}
+.task-assignee select:disabled {
+  cursor: not-allowed;
+}
+.task-editor .task-assignment-hint {
+  flex-basis: 100%;
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+.task-editor .task-form-error {
+  margin: 0 0 var(--space-3);
+}
+.task-editor .task-dialog-footer {
+  margin: 0 -20px;
+  padding: var(--space-3) var(--space-5);
+  align-items: center;
+  background: var(--canvas);
+}

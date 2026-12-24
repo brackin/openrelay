@@ -9,13 +9,10 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 class SmokeFailure extends Error {}
-function requireThat(value, message) {
+const requireThat = (value, message) => {
   if (!value) throw new SmokeFailure(message);
-}
-function principalId(value) {
-  return typeof value === 'string' && /^agt_[a-f0-9]{32}$/.test(value);
-}
-
+};
+const principalId = (value) => typeof value === 'string' && /^agt_[a-f0-9]{32}$/.test(value);
 const ACCESS_KEY = /^agt_[a-f0-9]{64}$/;
 const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
 
@@ -100,8 +97,8 @@ function message(value, label) {
 // The fetch override lets tests/core/release/standalone-copies.test.mjs exercise the actual API and SQLite
 // in process, without contacting a deployment or opening a port.
 export async function runSmoke(owner, { fetchImpl = fetch, signal } = {}) {
-  const origin = ownerOrigin(owner);
-  const run = randomUUID();
+  const origin = ownerOrigin(owner),
+    run = randomUUID();
   const smoke = {
     owner,
     run,
@@ -144,11 +141,8 @@ async function verifyDeployment(smoke) {
   report.checks.push(
     'Message delivery, duplicate prevention, reply relationship and return delivery',
   );
-  for (const [recipient, sent] of [
-    [b, first],
-    [a, reply],
-  ])
-    await checkAcknowledgement(smoke, recipient, sent);
+  await checkAcknowledgement(smoke, b, first);
+  await checkAcknowledgement(smoke, a, reply);
   report.checks.push(
     'Both deliveries acknowledged; acknowledgements repeat safely; owner receipts agree',
   );
@@ -250,13 +244,13 @@ function checkAbsent(page, id, failure) {
 
 async function checkAcknowledgement({ api }, recipient, sent) {
   const path = `/messages/${sent.id}`;
-  const acknowledge = (label) => api(label, path + '/ack', { key: recipient.key, method: 'POST' });
-  const ack = await acknowledge('Acknowledge delivery');
+  const ackCall = (label) => api(label, path + '/ack', { key: recipient.key, method: 'POST' });
+  const ack = await ackCall('Acknowledge delivery');
   requireThat(
     ack.message_id === sent.id && ack.acked_at,
     'Delivery acknowledgement was not recorded.',
   );
-  const repeated = await acknowledge('Repeat acknowledgement');
+  const repeated = await ackCall('Repeat acknowledgement');
   requireThat(
     repeated.acked_at === ack.acked_at,
     'Repeated acknowledgement changed the original receipt.',
@@ -267,9 +261,7 @@ async function checkAcknowledgement({ api }, recipient, sent) {
   checkAbsent(pending, sent.id, 'Could not confirm removal from the pending inbox.');
   const receipt = await api('Owner delivery receipt', path);
   requireThat(
-    receipt.receipts?.some(
-      (item) => item.recipient_id === recipient.id && item.acked_at === ack.acked_at,
-    ),
+    receipt.receipts?.some((r) => r.recipient_id === recipient.id && r.acked_at === ack.acked_at),
     'Owner receipt did not reflect the acknowledgement.',
   );
 }
@@ -285,30 +277,24 @@ async function checkPrivacy(smoke, a, b) {
 }
 
 async function createPrivateFixture({ api, run, owner }, a) {
-  const restricted = await api('Create private fixture', '/threads', {
+  const { thread } = await api('Create private fixture', '/threads', {
     method: 'POST',
     body: { title: `Smoke privacy ${run}`, members: [a.id] },
     status: 201,
   });
-  const thread = restricted.thread;
   requireThat(
     typeof thread?.id === 'string' &&
       thread.members?.length === 2 &&
-      thread.members.some((item) => item.id === a.id) &&
-      thread.members.some((item) => item.id === owner.principal_id),
+      [a.id, owner.principal_id].every((id) => thread.members.some((m) => m.id === id)),
     'Private fixture has unexpected members.',
   );
-  const secretFixture = message(
-    (
-      await api('Send private fixture', '/messages', {
-        method: 'POST',
-        body: { thread_id: thread.id, type: 'text', content: `Synthetic privacy fixture ${run}` },
-        idempotency: run + '-private',
-        status: 201,
-      })
-    ).message,
-    'Private fixture',
-  );
+  const sent = await api('Send private fixture', '/messages', {
+    method: 'POST',
+    body: { thread_id: thread.id, type: 'text', content: `Synthetic privacy fixture ${run}` },
+    idempotency: run + '-private',
+    status: 201,
+  });
+  const secretFixture = message(sent.message, 'Private fixture');
   await api('Authorized member read', `/messages/${secretFixture.id}`, { key: a.key });
   return { thread, message: secretFixture };
 }
@@ -402,9 +388,7 @@ async function verifyTokensRevoked({ api, agents, report }) {
     const tokens = await api('Verify test token revocation', '/tokens', { cleanup: true });
     requireThat(
       Array.isArray(tokens.items) &&
-        tokens.items
-          .filter((token) => agents.has(token.principal_id))
-          .every((token) => token.revoked_at),
+        tokens.items.filter((t) => agents.has(t.principal_id)).every((t) => t.revoked_at),
       'Disposable agent tokens remain active.',
     );
   } catch {
@@ -413,10 +397,9 @@ async function verifyTokensRevoked({ api, agents, report }) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const controller = new AbortController();
-  const interrupt = () => controller.abort();
-  process.once('SIGINT', interrupt);
-  process.once('SIGTERM', interrupt);
+  const controller = new AbortController(),
+    interrupt = () => controller.abort();
+  for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, interrupt);
   try {
     requireThat(
       process.argv.length === 3,
@@ -428,12 +411,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       details.isFile() && (details.mode & 0o077) === 0,
       'The owner access file must be private (chmod 600).',
     );
-    let owner;
-    try {
-      owner = JSON.parse(await readFile(file, 'utf8'));
-    } catch {
-      throw new SmokeFailure('Cannot read the owner access file as JSON.');
-    }
+    const raw = await readFile(file, 'utf8').catch(() => '');
+    const owner = (() => {
+      try {
+        return JSON.parse(raw);
+      } catch {
+        throw new SmokeFailure('Cannot read the owner access file as JSON.');
+      }
+    })();
     const report = await runSmoke(owner, { signal: controller.signal });
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.ok ? 0 : 1;
@@ -445,7 +430,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     );
     process.exitCode = 1;
   } finally {
-    process.removeListener('SIGINT', interrupt);
-    process.removeListener('SIGTERM', interrupt);
+    for (const sig of ['SIGINT', 'SIGTERM']) process.removeListener(sig, interrupt);
   }
 }

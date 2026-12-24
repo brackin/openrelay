@@ -10,18 +10,25 @@ import { clockTime } from '../shared/time.js';
 import { el } from '../shared/dom.js';
 import { PANES, sharedChannel } from './chat-state.js';
 
+/** @param {unknown} value @returns {Record<string, unknown> | null} */
+const contentRecord = (value) =>
+  value && typeof value === 'object' ? /** @type {Record<string, unknown>} */ (value) : null;
+
 /** @param {Partial<Message> | null | undefined} message */
 export function contentText(message) {
   if (!message) return '';
   if (typeof message.content === 'string') return message.content;
-  if (message.type === 'artifact')
-    return String(message.content?.name || message.content?.url || 'Attachment');
+  if (message.type === 'artifact') {
+    const artifact = contentRecord(message.content);
+    const label = artifact?.name || artifact?.url;
+    return typeof label === 'string' ? label : 'Attachment';
+  }
   return JSON.stringify(message.content, null, 2) ?? '';
 }
 // The kind of a JSON message, such as 'task'.
 /** @param {Partial<Message> | null | undefined} message */
 export function jsonKind(message) {
-  return message?.type === 'json' ? message.content?.kind : undefined;
+  return message?.type === 'json' ? contentRecord(message.content)?.kind : undefined;
 }
 /** @param {number} count @param {string} one @param {string} many */
 export function plural(count, one, many) {
