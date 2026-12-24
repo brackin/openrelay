@@ -2,7 +2,7 @@
 // Native wake transport: Grok Bot Routine webhooks and Claude routine API triggers on the shared
 // outbox engine. Validates targets with wake-target.mjs and sends only through outbox.mjs and
 // webhook-fetch.mjs.
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { ignoreInternalWrites, tx } from './sqlite.mjs';
 import { WAKE_PROVIDERS, validateNativeWakeTarget } from './wake-target.mjs';
 import { COALESCE_MS, LEASE_MS, MAX_ATTEMPTS, Outbox, WINDOW_MS, activeStates } from './outbox.mjs';
@@ -21,9 +21,11 @@ const STALLED_MS = 5 * 60000;
 const LIMITS = {
   grokbot: { cooldownMs: 2000, perHour: 120 },
   claude: { cooldownMs: 3 * 60000, perHour: 20 },
+  webhook: { cooldownMs: 2000, perHour: 120 },
 };
 /** @param {unknown} provider */
-const limits = (provider) => LIMITS[provider === 'claude' ? 'claude' : 'grokbot'];
+const limits = (provider) =>
+  provider === 'claude' ? LIMITS.claude : provider === 'webhook' ? LIMITS.webhook : LIMITS.grokbot;
 /** @param {number | string} value */
 const iso = (value) => new Date(value).toISOString();
 
@@ -246,12 +248,15 @@ export class NativeWakeDispatcher extends Outbox {
   /** @param {{ provider: string, token: string }} target @param {string} principal
    * @param {{eventId: string, batchSeq: number}} batch @returns {RequestInit} */
   wakeRequest(target, principal, { eventId, batchSeq }) {
-    const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + target.token };
     // Claude only accepts the fixed trigger text. Other receivers get counts, never content.
     if (target.provider === 'claude')
       return {
         redirect: 'manual',
-        headers: { ...headers, 'anthropic-version': '2023-06-01' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + target.token,
+          'anthropic-version': '2023-06-01',
+        },
         body: JSON.stringify({ text: CLAUDE_FIRE_TEXT }),
       };
     const summary = this.db
@@ -259,16 +264,37 @@ export class NativeWakeDispatcher extends Outbox {
         (SELECT MAX(version) FROM coordination_revisions) AS coordination_version
       FROM deliveries WHERE recipient_id=? AND acked_at IS NULL AND wake_requested=1 AND message_seq<=?`)
       .get(principal, batchSeq);
+    const body = JSON.stringify({
+      type: 'openrelay.mailbox_changed',
+      principal_id: principal,
+      event_id: eventId,
+      latest_seq: batchSeq,
+      ...summary,
+    });
+    if (target.provider === 'webhook') {
+      const timestamp = String(Math.floor(this.clock() / 1000));
+      const signature = createHmac('sha256', target.token)
+        .update(`${timestamp}.${body}`)
+        .digest('hex');
+      return {
+        redirect: 'manual',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': eventId,
+          'X-OpenRelay-Timestamp': timestamp,
+          'X-OpenRelay-Signature': 'sha256=' + signature,
+        },
+        body,
+      };
+    }
     return {
       redirect: 'manual',
-      headers: { ...headers, 'Idempotency-Key': eventId },
-      body: JSON.stringify({
-        type: 'openrelay.mailbox_changed',
-        principal_id: principal,
-        event_id: eventId,
-        latest_seq: batchSeq,
-        ...summary,
-      }),
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + target.token,
+        'Idempotency-Key': eventId,
+      },
+      body,
     };
   }
   /**

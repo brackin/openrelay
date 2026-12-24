@@ -91,7 +91,7 @@ export const AgentNotification = z
   )
   .meta({ id: 'AgentNotification' });
 export const WakeWebhookStatus = component('WakeWebhookStatus', {
-  provider: z.enum(['grokbot', 'claude']),
+  provider: z.enum(['grokbot', 'claude', 'webhook']),
   state: z.enum(WEBHOOK_STATES),
   attempts: z.int().min(0),
   last_attempt_at: nullableDate,
@@ -201,8 +201,8 @@ const wakeLimits = {
 export const NativeWakeStatus = component('NativeWakeStatus', {
   supported: z.boolean(),
   configured: z.boolean(),
-  available_providers: z.array(z.enum(['grokbot', 'claude'])),
-  provider: z.literal(['grokbot', 'claude', null]),
+  available_providers: z.array(z.enum(['grokbot', 'claude', 'webhook'])),
+  provider: z.literal(['grokbot', 'claude', 'webhook', null]),
   automatic_wake: z.boolean(),
   state: z.enum([
     'unsupported',

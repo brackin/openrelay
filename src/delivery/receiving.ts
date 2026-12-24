@@ -20,7 +20,8 @@ export function nativeWebhookStatus(
   else if (value.configured !== true) return null;
   const state = value.state === 'rate_limited' ? 'retrying' : value.state;
   return {
-    provider: value.provider === 'claude' ? 'claude' : 'grokbot',
+    provider:
+      value.provider === 'claude' || value.provider === 'webhook' ? value.provider : 'grokbot',
     state: knownState(state) ? state : 'unknown',
     attempts: typeof value.attempts === 'number' ? value.attempts : 0,
     last_attempt_at: timestamp(value.last_attempt_at),
