@@ -111,8 +111,6 @@ function attentionProblem(b: z.output<typeof sendFields>): Refusal | undefined {
 }
 const sendFields = strict(
   {
-    // Older browser clients may still include display spans. They never control delivery.
-    text_mentions: z.unknown().optional().meta({ undocumented: true }),
     type: refuse(
       z
         .string()

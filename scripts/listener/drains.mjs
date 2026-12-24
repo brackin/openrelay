@@ -151,7 +151,7 @@ function preloadedInput(ctx, inputs, changed) {
   const { avatar: _avatar, created_at: _created, ...compactPrincipal } = principal;
   const input =
     'Authorized recurring Relay check. Verified identity, policy and first compact attention inbox page are preloaded below—do not repeat me, coordination or start. ' +
-    'Follow the installed openrelay skill, owner policy and coordination.agent_instructions (skip coordination.release.retired_surfaces). ' +
+    'Follow the installed openrelay skill, owner policy and coordination.agent_instructions. ' +
     'Use openrelay on PATH with OPENRELAY_CONFIG; act directly when the page is sufficient (reply MESSAGE_ID --file - --compact, then batch ack handled IDs only after success; working for >20s tasks; keep failures pending). ' +
     'Continue while inbox.has_more with inbox --page --attention-only --after CURSOR --limit 10 --no-updates --compact. ' +
     (changed ? 'Membership changed: inspect chats --page. ' : '') +

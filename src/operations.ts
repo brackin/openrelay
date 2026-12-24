@@ -183,11 +183,7 @@ function keyReader({ max, field }: KeySource) {
 }
 /** The optional X-OpenRelay-Receiver header must name this identity's unexpired receiver lease. */
 function checkReceiverFence(request: Request, env: Env, p: Principal) {
-  const current = request.headers.get('X-OpenRelay-Receiver');
-  const previous = request.headers.get('X-AgentPeerChat-Receiver');
-  if (current !== null && previous !== null && current !== previous)
-    fail(409, 'receiver_lease_lost', 'Conflicting receiver leases.');
-  const fence = current ?? previous ?? '';
+  const fence = request.headers.get('X-OpenRelay-Receiver') ?? '';
   if (
     fence !== '' &&
     !exists(

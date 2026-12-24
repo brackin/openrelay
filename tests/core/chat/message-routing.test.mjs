@@ -29,8 +29,7 @@ test('ambiguous destinations cannot silently post to the channel or wake everyon
   }
   await expectStatus(404, send({ reply_to: 'msg_missing' }));
   assert.deepEqual(snapshot(), before);
-  const parent = (await send({ reply_to: root.id, text_mentions: [], mentions: [f.b.id] })).data
-    .message;
+  const parent = (await send({ reply_to: root.id, mentions: [f.b.id] })).data.message;
   assert.equal(parent.reply_to, root.id);
   const leaf = (await f.send({ reply_to: parent.id, mentions: [f.b.id] })).data.message;
   assert.equal(leaf.reply_to, parent.id);

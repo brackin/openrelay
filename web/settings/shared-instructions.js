@@ -2,7 +2,6 @@
 // The workspace policy has a server revision and an independent, tab-local editor draft.
 // Changing the signed-in identity invalidates in-flight work and clears the editor.
 import { $ } from '../shared/dom.js';
-import { readDraft } from '../chat/draft-store.js';
 import { renderInstructions, say } from './settings-content.js';
 import { api, dateText, state, setError, isOwner } from './settings-session.js';
 const MAX_BYTES = 12000;
@@ -94,7 +93,7 @@ export class SharedInstructions {
   restoreDraft() {
     if (!isOwner()) return;
     try {
-      const saved = JSON.parse(readDraft(sessionStorage, draftKey()) || 'null');
+      const saved = JSON.parse(sessionStorage.getItem(draftKey()) || 'null');
       if (
         typeof saved?.instructions !== 'string' ||
         typeof saved.original !== 'string' ||

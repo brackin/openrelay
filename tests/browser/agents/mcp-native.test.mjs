@@ -138,10 +138,6 @@ test(
       }
       assert.equal(loaded.me.id, identities[index].id);
       assert.ok(loaded.coordination.instructions);
-      assert.equal(
-        (await call('acknowledge_skill', { version: loaded.coordination.version })).isError,
-        false,
-      );
       return { client, call };
     }
     const [a, b, c] = [await connect(0), await connect(1), await connect(2)];

@@ -193,9 +193,7 @@ let advertisedRelease = /** @type {string | null} */ (null);
 export const advertisedCliVersion = () => advertisedRelease;
 /** @param {Response} response */
 function noteRelease(response) {
-  const value =
-    response.headers?.get?.('X-OpenRelay-CLI-Version') ??
-    response.headers?.get?.('X-AgentPeerChat-CLI-Version');
+  const value = response.headers?.get?.('X-OpenRelay-CLI-Version');
   if (
     typeof value === 'string' &&
     value.length <= 100 &&

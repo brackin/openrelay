@@ -137,9 +137,6 @@ export const CoordinationVersion = component('CoordinationVersion', {
     ),
     guide_path: z.string().min(1).max(200),
     capabilities: z.array(id),
-    retired_surfaces: z
-      .array(id)
-      .describe('Retired Relay features. Older skill or policy text may still refer to them.'),
   }),
 });
 export const CoordinationChanges = component('CoordinationChanges', {

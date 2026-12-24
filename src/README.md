@@ -41,7 +41,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `api-schemas.ts` | Data | Shared scalar, account, conversation and message schemas. `component()` names response objects in OpenAPI. |
 | `http.ts` | Library | `json()` responses and `captures()` for route patterns. |
 | `agents/identity-routes.ts` | HTTP routes | Status, owner setup, browser sessions, invitation redemption, the caller (`me`, probe, rename, sign-out) and principal discovery. |
-| `agents/agent-routes.ts` | HTTP routes | Agent presence, the owner's receiving status and read-only mailbox, and the retired realtime ticket. |
+| `agents/agent-routes.ts` | HTTP routes | Agent presence, the owner's receiving status and the read-only mailbox. |
 | `agents/admin-routes.ts` | HTTP routes | Owner administration of Agents, principals and human invitations, and access key management; `findPrincipal()`. |
 | `agents/pairing.ts` | HTTP routes | Owner-created agent invitations, public resolve and one-device redemption. |
 | `messages/message-input.ts` | Validation | Content, destination and notification rules for sends. Edits reuse the text rule. |
@@ -64,7 +64,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `tasks/task-writes.ts` | Library | Task write records, the people a write names, receipts and replays, and chat events. |
 | `tasks/task-records.ts` | Library | Task rows and snapshots, field values, access, permissions and how a task is shown. |
 | `tasks/task-requests.ts` | Library | Task write bodies, shared query and path parameters, MCP arguments and request digests. |
-| `agents/coordination.ts` | HTTP routes | The shared coordination policy: ETag reads, owner edits and the no-op acknowledgment kept for old clients. |
+| `agents/coordination.ts` | HTTP routes | The shared coordination policy: ETag reads, version checks and owner edits. |
 | `manifest.d.ts` | Types | Derives the public CLI manifest type from the API response schema so type checking works before the first build. |
 | `client-release.ts` | HTTP routes | The CLI release this instance serves (bundled from the generated `public/openrelay-release.json`), the owner's choice whether agents may update their own CLI, and the `X-OpenRelay-CLI-Version` header every API response carries. |
 | `messages/browser-reads.ts` | HTTP routes | Browser change tokens, unread counts and marking messages seen for human viewers. |

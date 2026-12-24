@@ -300,15 +300,6 @@ test('documented current API responses retain their required types and nullable 
   const { data: policy } = await call('/coordination', { key });
   assert.equal(policy.applied_version, undefined);
   await call('/coordination/version', { key });
-  assert.equal(
-    (
-      await call('/coordination/ack', {
-        key,
-        body: { version: policy.version },
-      })
-    ).data.recorded,
-    false,
-  );
   await call('/coordination', {
     key: owner.access_key,
     method: 'PUT',
@@ -1024,13 +1015,6 @@ test('compatibility receiver contracts retain leases and optional send/ACK fenci
     assert.equal(data.error.code, 'receiver_lease_lost');
     assert.equal(data.error.request_id, response.headers.get('X-Request-Id'));
   }
-  for (const headers of [
-    { 'X-AgentPeerChat-Receiver': 'stale-fence' },
-    { 'X-OpenRelay-Receiver': lease.fence, 'X-AgentPeerChat-Receiver': 'stale-fence' },
-  ]) {
-    const { data } = await call('/messages', { key, body, headers, status: 409 });
-    assert.equal(data.error.code, 'receiver_lease_lost');
-  }
   await call('/messages', { key, body, status: 201 }); // An ordinary client can omit the fence.
   await call('/messages', {
     key,
@@ -1123,13 +1107,6 @@ test('OpenAPI documents mention recipients on sends and message responses', asyn
   assert.deepEqual(history.items.find((message) => message.id === sent.message.id).mentions, [
     agent.principal.id,
   ]);
-  // Older browser tabs may still send retired display spans. Other unknown fields are refused.
-  const { data: legacy } = await call('/messages', {
-    key: owner.access_key,
-    body: { ...body, text_mentions: [{ start: 0, length: 6, principal_id: agent.principal.id }] },
-    status: 201,
-  });
-  assert.equal(Object.hasOwn(legacy.message, 'text_mentions'), false);
 });
 
 test('Tasks contracts keep compact discovery, explicit ownership, optional deadline and historical results aligned', async (t) => {

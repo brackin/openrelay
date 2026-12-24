@@ -130,8 +130,6 @@ export async function receivingStatus(env: Env) {
         oldest_pending:
           oldest_pending_seq === null ? null : (pending.get(oldest_pending_seq) ?? null),
         notification: notificationStatus(p.active),
-        receiving_mode: null,
-        fallback_interval_seconds: null,
         wake_webhook: native ? nativeWebhookStatus(native) : null,
         native_wake: native,
         event_wake: events,

@@ -1,12 +1,12 @@
-// Agent observation for workspace viewers and the owner: presence, receiving status, the read-only
-// mailbox, and the retired realtime ticket.
+// Agent observation for workspace viewers and the owner: presence, receiving status and the
+// read-only mailbox.
 import * as z from 'zod/v4';
 import { fail } from '../security';
 import { receivingStatus, agentPresence } from '../delivery/receiving';
 import { agentMailbox } from './mailbox';
 import { withPageMetadata } from '../messages/message-metadata';
 import { cursor, limit, operation, refuse, reply, pathId, type Operation } from '../operations';
-import { date, decimal, ErrorBody, id, Message, nullableDate, nullableId } from '../api-schemas';
+import { date, decimal, id, Message, nullableDate, nullableId } from '../api-schemas';
 import {
   AgentNotification,
   EventStreamStatus,
@@ -80,8 +80,6 @@ const receiving = operation({
           }),
         ]),
         notification: AgentNotification,
-        receiving_mode: z.null(),
-        fallback_interval_seconds: z.null(),
         wake_webhook: nullableWakeWebhook,
         native_wake: z
           .union([z.null(), NativeWakeStatus, WakeObservationUnavailable])
@@ -176,20 +174,5 @@ const mailbox = operation({
     return reply({ ...result, ...withPageMetadata(env, p, result) });
   },
 });
-const realtimeTicket = operation({
-  method: 'POST',
-  path: '/realtime/ticket',
-  auth: 'signed-in',
-  roles: ['agent'],
-  summary: 'Retired agent notification ticket',
-  description:
-    'There is no agent push stream. Agent access keys receive 501 realtime_unavailable (other credentials 403), as does GET /events; installed clients keep periodic receiving.',
-  responses: { 501: { description: 'Retired', schema: ErrorBody } },
-  run({ p, identity }) {
-    if (p.kind !== 'agent' || identity.tokenKind !== 'access')
-      fail(403, 'agent_required', 'Use a connected Agent identity.');
-    fail(501, 'realtime_unavailable', 'This deployment uses periodic receiving.');
-  },
-});
 /** Agent observation operations, in route order. */
-export const agentOperations: Operation[] = [presence, receiving, mailbox, realtimeTicket];
+export const agentOperations: Operation[] = [presence, receiving, mailbox];

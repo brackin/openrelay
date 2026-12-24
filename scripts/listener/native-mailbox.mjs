@@ -235,8 +235,7 @@ export async function drainNative({
       identity,
       root,
       engine,
-      // Previous servers only enforce the original lease header.
-      headers: { 'X-OpenRelay-Receiver': lease.fence, 'X-AgentPeerChat-Receiver': lease.fence },
+      headers: { 'X-OpenRelay-Receiver': lease.fence },
       signal,
       stopped: () => Boolean(signal?.aborted) || lease.lost(),
     });

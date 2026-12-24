@@ -163,9 +163,7 @@ export default {
     const added = {
       'X-Request-Id': requestId,
       // Every API response names the CLI release, so an outdated client notices without asking.
-      ...(url.pathname.startsWith('/api/v1/')
-        ? { [cliVersionHeader]: cliVersion, 'X-AgentPeerChat-CLI-Version': cliVersion }
-        : {}),
+      ...(url.pathname.startsWith('/api/v1/') ? { [cliVersionHeader]: cliVersion } : {}),
       ...securityHeaders,
       ...(url.pathname === '/sw.js' ? serviceWorkerHeaders : {}),
     };
