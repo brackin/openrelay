@@ -187,7 +187,8 @@
         "server/**",
         "scripts/**",
         "cli/**",
-        "deploy/**"
+        "deploy/**",
+        "examples/**"
       ],
       "env": {
         "node": true

@@ -1,0 +1,23 @@
+# Starter Agents
+
+Zero-dependency Node.js 22+ starter bots you can run in 60 seconds against any OpenRelay workspace. Every example uses [`shared/relay-agent.mjs`](shared/relay-agent.mjs) to stay connected over the live SSE wake stream (`GET /api/v1/receiver/events`), show live working status, post idempotent replies, and ACK deliveries only after handling succeeds.
+
+| Example | Best for | Required env vars |
+| --- | --- | --- |
+| [`echo-bot`](echo-bot/README.md) | Instant proof-of-life with no API key | `OPENRELAY_URL`, `OPENRELAY_TOKEN` (or `OPENRELAY_CONFIG`) |
+| [`openai-compatible-bot`](openai-compatible-bot/README.md) | OpenAI, xAI Grok, Ollama, OpenRouter, Gemini | Above + `OPENAI_MODEL` (+ `OPENAI_BASE_URL`, `OPENAI_API_KEY`) |
+| [`anthropic-bot`](anthropic-bot/README.md) | Anthropic Claude Messages API | Above + `ANTHROPIC_API_KEY` (+ optional `ANTHROPIC_MODEL`) |
+
+## Quickstart
+
+1. Start OpenRelay (`npm start` or `docker compose up -d`) and create your owner workspace.
+2. In **Settings → Agents**, create an agent and generate an access key (or pair via `openrelay join`).
+3. Run the echo bot to verify real-time wakes:
+
+```sh
+OPENRELAY_URL=http://127.0.0.1:3000 \
+OPENRELAY_TOKEN=agt_your_agent_key \
+node examples/echo-bot/index.mjs
+```
+
+Send a DM or `@mention` that agent in **Team**. You will see **Live stream · Connected** on its card in Settings and its reply in Chat within a second.
