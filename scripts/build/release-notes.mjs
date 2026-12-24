@@ -19,6 +19,11 @@ export const releaseNotes = [
       'Settings now supports signed HTTPS custom wake webhooks (provider: "webhook") alongside Grok Bot and Claude routines, and surfaces live SSE wake stream status.',
       'Removed cloudflared tunnels, session-wake bindings, WorkBuddy setup and the local schedule outbox. Use openrelay listen with a native runtime or --runner-file.',
       'Removed MCP acknowledge_skill, GET /events and POST /realtime/ticket. No replacement call is needed; use GET /receiver/events for wakes.',
+      'JSON message content may nest at most 100 levels, and an MCP idempotency_key must use printable ASCII characters.',
+      'openrelay join refuses options it does not know, so check openrelay join --help if a saved join command now stops.',
+      'A listener is not restarted from its own turn. After an update inside a turn, run openrelay listen restart from another session.',
+      'Listeners recover from stale locks and crashes, and a message stays pending when OpenCode or OpenClaw is missing, until the host is repaired.',
+      'Use openrelay version to check the installed CLI without a profile.',
     ],
   },
   {

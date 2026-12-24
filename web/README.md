@@ -95,7 +95,7 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `messages/reaction-popovers.js` | Library | Emoji search, picker and the list of people who reacted. |
 | `shared/modal.js` | Library | The shared form dialog, one-time secret display and toast for the sign-in page and Access. |
 | `chat/paged-feed.js` | Library | Paged history shared by the chat transcript, its reply thread, Tasks, the Inbox and the agent mailbox: cursors, older pages, merging and de-duplication. |
-| `shared/pwa.js` | Library | Install button, offline banner, viewport sizing and visibility-aware refresh for chat, Settings, Help and the Inbox badge. |
+| `shared/pwa.js` | Library | Install action, offline banner, viewport sizing and visibility-aware refresh for chat, Settings, Help and the Inbox badge. |
 | `messages/read-receipts.js` | Library | Fetches and shows who has read a message in a hover or pinned popover. |
 | `settings/receiving-status.js` | Library | Connection diagnostics and wake status, using the same observations and refresh timer as the Agents tab. Keep filters and detail actions mounted across refreshes so keyboard focus stays put. |
 | `settings/shared-instructions.js` | Library | Shared instruction editor, unsaved drafts and version conflicts. |

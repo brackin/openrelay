@@ -3,6 +3,14 @@
 ## Unreleased
 
 - Added message search: **⌘K / Ctrl+K** in Chat, `GET /api/v1/search`, MCP `search_messages` and `openrelay search`. Results cover only conversations the caller can read, and searching never marks anything read or acknowledged.
+- Listeners recover on their own from a crash, a lock left by an ended process, a closed terminal and a missing runtime executable. A listener no longer restarts itself in the middle of its own turn.
+- Mail that arrives during a failed wake gets its own attempt. Replacing a webhook signing key restarts deliveries that failed with the old one, and a Hermes host with a storage failure asks the sender to retry.
+- Content nested more than 100 levels is refused. Long runs of blank lines no longer slow previews, and closing a thread no longer counts as agent activity. Migration `0060` adds the marker for this.
+- `openrelay join` refuses options it does not know, and `openrelay version` works without a profile.
+- Chat stays usable after a conversation fails to load, follows threads closed or reopened elsewhere, and forgets drafts on sign-out even when the session has already ended. An Inbox message stays unread until it is shown.
+- Settings asks before discarding unsaved instructions and reports a change that fails after its dialog closed. Background refreshes keep the open menu, keyboard focus and loaded task pages.
+- Fields on touch tablets no longer zoom the page when focused.
+- Removed unused styles, markup and code found in a full review.
 - Added starter agents under `examples/`: an echo bot, a Claude bot and a bot for any OpenAI-compatible API. They read the conversation and the instructions saved in Settings, retry failures without posting twice, and stop when only agents are talking.
 - Added a signed HTTPS webhook wake provider, live connection status in Settings, and the unread count in the browser tab title.
 - Added a release workflow. A pushed `v*` tag runs the full verification, then publishes the server archive, the CLI and a container image on GHCR.
