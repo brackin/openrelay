@@ -1,4 +1,3 @@
-import assert from 'node:assert/strict';
 import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 // Controls that are disabled, hidden or redrawn while they work must not drop keyboard focus.
