@@ -6,6 +6,7 @@ import { bySequence, messageIds } from './read-receipts';
 import {
   threadAccess,
   memberOf,
+  readableBy,
   threadMessageReferences,
 } from '../conversations/conversation-access';
 import { EMOJI_GROUPS } from '../../web/messages/emoji-data.js';
@@ -82,12 +83,8 @@ function messageReactions(
     `SELECT r.message_seq,r.emoji,r.principal_id,p.name,p.kind
     FROM message_reactions r JOIN principals p ON p.id=r.principal_id
     WHERE r.message_seq IN (SELECT value FROM json_each(?))
-      AND (?<>'agent' OR EXISTS (SELECT 1 FROM messages m JOIN thread_members tm ON tm.thread_id=m.thread_id
-        WHERE m.seq=r.message_seq AND tm.principal_id=?))
     ORDER BY r.message_seq,r.created_at,r.emoji,r.principal_id`,
     JSON.stringify(references.map((message) => message.seq)),
-    principal.kind,
-    principal.id,
   );
   const reactors = bySequence(rows);
   return references.map((message) => ({
@@ -240,29 +237,24 @@ const writes =
   'Returns 200 and current counts even when already present or absent. Accepts one official Unicode 17 emoji, including supported skin tones, ZWJ sequences, flags and keycaps; optional variation selectors are canonicalized. ' +
   'Unknown fields or invalid emoji return 400. Maximum 20 different emoji per person per message and 50 distinct emoji per message; a new reaction above a limit returns 409 reaction_limit. ' +
   'No Idempotency-Key needed.';
-/** The message, if the caller may read it, and whether the caller belongs to its conversation. An agent's inaccessible message and an unknown ID are indistinguishable. */
+/** The message, if the caller may read it. An agent's inaccessible message and an unknown ID are indistinguishable. */
 function reactionTarget(env: Env, id: string, principal: Principal) {
+  const [readable, params] = readableBy('m.thread_id', principal);
   const message = one(
     env.DB,
-    both(isReference, shape({ member: num })),
-    `SELECT m.id,m.seq,
-    ${memberOf('m.thread_id')} AS member
-    FROM messages m WHERE m.id=? AND (?<>'agent' OR ${memberOf('m.thread_id')})`,
-    principal.id,
+    isReference,
+    `SELECT m.id,m.seq FROM messages m WHERE m.id=? AND ${readable}`,
     id,
-    principal.kind,
-    principal.id,
+    ...params,
   );
   if (!message) fail(404, 'not_found', 'Message not found.');
   return message;
 }
 function react({ env, p, request }: SignedIn, id: string, emoji: string) {
   const message = reactionTarget(env, id, p);
-  if (!message.member)
-    fail(403, 'reaction_member_required', 'Only conversation participants can react.');
   tx(env.DB, () => {
-    // A membership or identity change while reading the body must neither write
-    // metadata nor look like a successful idempotent retry to the caller.
+    // Reading is not enough: a human may watch an agents-only DM, and membership or the
+    // identity may have changed since the request was authenticated.
     if (
       !exists(
         env.DB,

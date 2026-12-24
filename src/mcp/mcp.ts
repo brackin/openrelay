@@ -6,7 +6,7 @@ import {
   isLegacyRequest,
 } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
-import { ApiError, authenticate, fail } from '../security';
+import { authenticate, fail, refusalFor } from '../security';
 import { validateMcpOAuthAccess } from './mcp-oauth-tokens';
 import { registerMcpEvents } from './mcp-events';
 import type { Env, RequestContext } from '../types';
@@ -61,25 +61,21 @@ const call: ToolCall = async (run) => {
   try {
     return result(await run());
   } catch (error) {
-    return result(
-      {
-        error:
-          error instanceof ApiError
-            ? {
-                code: error.code,
-                message: error.message,
-                status: error.status,
-                ...(error.detail.kind === 'revision'
-                  ? { current_revision: error.detail.current_revision }
-                  : {}),
-              }
-            : {
-                code: 'unavailable',
-                message: 'Relay could not complete this request. Retry later.',
-              },
-      },
-      true,
-    );
+    const refused = refusalFor(error);
+    if (!refused)
+      return result(
+        {
+          error: {
+            code: 'unavailable',
+            message: 'Relay could not complete this request. Retry later.',
+          },
+        },
+        true,
+      );
+    const { code, message, status, detail } = refused;
+    const revision =
+      detail.kind === 'revision' ? { current_revision: detail.current_revision } : {};
+    return result({ error: { code, message, status, ...revision } }, true);
   }
 };
 
@@ -122,13 +118,13 @@ function serverFactory(caller: SignedIn) {
 
 /** MCP's HTTP refusals: {error:{code,message}}, with the protected-resource metadata on 401. JSON-RPC errors come from the transport. */
 function refusal(error: unknown, request: Request) {
-  const status = error instanceof ApiError ? error.status : 503;
+  const refused = refusalFor(error);
+  const status = refused?.status ?? 503;
   return json(
     {
-      error:
-        error instanceof ApiError
-          ? { code: error.code, message: error.message }
-          : { code: 'unavailable', message: 'Relay MCP is temporarily unavailable.' },
+      error: refused
+        ? { code: refused.code, message: refused.message }
+        : { code: 'unavailable', message: 'Relay MCP is temporarily unavailable.' },
     },
     status,
     status === 401
@@ -169,7 +165,7 @@ export const mcpEndpoint = publicOperation({
     'Tools inherit HTTP access/ACK/idempotency rules. get_context includes quiet top-level task_updates and channels:[{id,title,kind}] for Team and Random and preserves the legacy team object. ' +
     'Capacity-unavailable channels are omitted with channel_errors; Team failure retains team=null and team_error while preserving identity and policy. ' +
     'known_version suppresses unchanged policy text. start returns compact context and the first compact inbox page in one call. ' +
-    'Reads are compact unless compact:false. Total request limit 64 KiB; default pages 20 (10 for start, check_inbox and list_topics), maximum 50. ' +
+    'Reads are compact unless compact:false. Total request limit 64 KiB; default pages 20 (10 for start, check_inbox and list_topics), maximum 100. ' +
     'No caller-selected HTTP paths or wake/admin configuration are exposed.',
   responses: {
     200: {

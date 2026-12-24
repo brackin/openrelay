@@ -338,7 +338,10 @@ test('0025 backfills nested private replies without changing delivery, hashes, r
     after.map((row) => row.topic_root_id),
     [null, root.id, root.id, null],
   );
-  assert.deepEqual(f.db.prepare('SELECT * FROM deliveries').all(), deliveries);
+  assert.deepEqual(
+    f.db.prepare('SELECT * FROM deliveries').all(),
+    deliveries.map((row) => Object.assign(row, { settled: 0 })),
+  );
   assert.deepEqual(f.db.prepare('SELECT * FROM message_reads').all(), receipts);
   assert.deepEqual(f.db.prepare('SELECT * FROM tokens ORDER BY id').all(), tokens);
   const retry = await f.send(
@@ -349,7 +352,10 @@ test('0025 backfills nested private replies without changing delivery, hashes, r
   assert.equal(retry.data.replayed, true);
   assert.equal(retry.data.message.id, reply.id);
   assert.equal(retry.data.message.topic_root_id, root.id);
-  assert.deepEqual(f.db.prepare('SELECT * FROM deliveries').all(), deliveries);
+  assert.deepEqual(
+    f.db.prepare('SELECT * FROM deliveries').all(),
+    deliveries.map((row) => Object.assign(row, { settled: 0 })),
+  );
   assert.equal((await f.call('/threads/legacy_dm/topics')).data.items[0].reply_count, 2);
   assert.deepEqual(
     (await f.call('/topics/' + root.id)).data.items.map((m) => m.id),

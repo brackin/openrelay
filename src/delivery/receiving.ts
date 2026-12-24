@@ -65,7 +65,7 @@ const CONNECTION_STATE = `CASE WHEN p.active = 1 AND EXISTS (SELECT 1 FROM token
   WHEN EXISTS (SELECT 1 FROM pairings q WHERE q.principal_id = p.id AND q.status = 'invited'
     AND q.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now') AND q.created_by IN (SELECT id FROM principals WHERE kind = 'owner')) THEN 'invited'
   ELSE 'not_connected' END`;
-const RECENT_ACTIVITY = `(SELECT MAX(d.acked_at) FROM deliveries d WHERE d.recipient_id=p.id) AS last_ack_at,
+const RECENT_ACTIVITY = `(SELECT MAX(d.acked_at) FROM deliveries d WHERE d.recipient_id=p.id AND d.settled=0) AS last_ack_at,
     (SELECT m.created_at FROM messages m WHERE m.sender_id=p.id ORDER BY m.seq DESC LIMIT 1) AS last_sent_at`;
 
 const pendingMessage = shape({

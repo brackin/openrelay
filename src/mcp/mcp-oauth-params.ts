@@ -31,9 +31,9 @@ export function parameter(params: URLSearchParams, field: string, max = 2048) {
   if (params.getAll(field).length > 1) bad('invalid_request', `Repeated ${field}.`);
   return textParam(params.get(field), field, max);
 }
-/** An optional parameter: empty when absent, otherwise checked as any other. */
+/** An optional parameter: empty when absent or sent without a value (RFC 6749 §3.1), otherwise checked as any other. */
 export const optionalParameter = (params: URLSearchParams, field: string, max: number) =>
-  params.has(field) ? parameter(params, field, max) : '';
+  params.getAll(field).some(Boolean) ? parameter(params, field, max) : '';
 /** The MCP audience the client asked for, which must be this server's. */
 export function resource(value: string, expected: string) {
   // A single audience also supports older MCP clients that omit RFC 8707's parameter.

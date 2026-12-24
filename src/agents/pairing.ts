@@ -3,18 +3,7 @@ import * as z from 'zod/v4';
 import { newAgentAvatar, newAgentAvatarField } from './avatar';
 import { isPrincipal, type Env, type Principal as Identity } from '../types';
 import { fail, hash, id, secret } from '../security';
-import {
-  count,
-  exists,
-  literal,
-  maybe,
-  one,
-  run,
-  tx,
-  shape,
-  text as column,
-  type Decoded,
-} from '../db';
+import { exists, literal, maybe, one, run, tx, shape, text as column, type Decoded } from '../db';
 import {
   documented,
   issue,
@@ -49,14 +38,6 @@ function invitationBase(url: URL) {
   // Keep a deployment subdirectory (for example /team/chat) in shared invitation URLs.
   return url.origin + url.pathname.replace(/\/api\/v1(?:\/.*)?$/, '');
 }
-function ownerId(env: Env) {
-  const row = one(
-    env.DB,
-    shape({ id: column }),
-    "SELECT id FROM principals WHERE kind = 'owner' LIMIT 1",
-  );
-  return row?.id ?? null;
-}
 function visible(env: Env, row: Pairing) {
   const principal = one(
     env.DB,
@@ -67,7 +48,7 @@ function visible(env: Env, row: Pairing) {
   return {
     pairing: { id: row.id, status: row.status, expires_at: row.expires_at },
     principal,
-    owner_id: ownerId(env) ?? row.created_by,
+    owner_id: row.created_by,
     token_id: row.token_id,
   };
 }
@@ -98,7 +79,7 @@ const resolvePairing = publicOperation({
     return reply({
       invitation: { id: row.id, status: row.status, expires_at: row.expires_at },
       principal,
-      owner_id: ownerId(env) ?? row.created_by,
+      owner_id: row.created_by,
       name_required: nameRequired(principal?.name),
     });
   },
@@ -198,8 +179,6 @@ function invitedAgent(env: Env, request: PairingRequest): Identity {
 }
 /** A new, inactive Agent for the invitation. Call inside tx. */
 function newAgent(env: Env, request: PairingRequest): Identity {
-  if (count(env.DB, 'SELECT COUNT(*) AS n FROM principals') >= 200)
-    fail(409, 'principal_limit', 'This instance supports up to 200 principals.');
   const name =
     request.name === undefined || request.name === ''
       ? 'Unconnected agent'

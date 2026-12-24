@@ -1,7 +1,8 @@
 // Presentation only: previews never interpret embedded routing or mutate messages.
 import { record as isRecord, type Row } from '../db';
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-const INPUT_LIMIT = 32768;
+// Previews show at most 240 characters; the patterns below can be quadratic in what they read.
+const INPUT_LIMIT = 4096;
 
 export function notificationLabel(value: unknown, maximum = 80): string {
   if (typeof value !== 'string') return '';
@@ -31,7 +32,7 @@ function plainText(value: string): string {
     .replace(/\[([^\]\n]+)\]\([^\n]*?\)/g, '$1')
     .replace(/<(https?:\/\/[^>\s]+)>/g, '$1')
     .replace(/<\/?[a-zA-Z][^>\n]*>/g, '')
-    .replace(/^\s*```[^\n]*\n|^\s*```\s*$/gm, '')
+    .replace(/^[^\S\n]*```[^\n]*(?:\n|$)/gm, '')
     .replace(/^\s{0,3}(?:#{1,6}\s+|>\s*|[-*+]\s+(?:\[[ xX]\]\s*)?)/gm, '')
     .replace(/(?:\*\*|__|~~|`)/g, '')
     .replace(/(?<!\w)([*_])([^\n]+?)\1(?!\w)/g, '$2')

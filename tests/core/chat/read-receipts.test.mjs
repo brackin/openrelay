@@ -310,7 +310,7 @@ test('migration preserves historical handling without inventing a read time', as
   migrate(f.db, 'migrations');
   assert.deepEqual(
     f.db.prepare('SELECT * FROM deliveries WHERE message_seq=?').all(message.seq),
-    before,
+    before.map((row) => Object.assign(row, { settled: 0 })),
   );
   assert.deepEqual(await f.recorded(), []);
   let receipt = await f.readers(message);

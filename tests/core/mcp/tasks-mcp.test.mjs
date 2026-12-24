@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { connectAgent } from '../../helpers/mcp-client.mjs';
-import { conversationFixture } from '../../helpers/conversation-api.mjs';
+import { conversationFixture, mcpCall } from '../../helpers/conversation-api.mjs';
 
 for (const mode of ['legacy', { pin: '2026-07-28' }])
   test(`Tasks MCP ${typeof mode === 'string' ? mode : 'modern'} exposes consistent ownership, due dates and results`, async (t) => {
@@ -355,3 +355,29 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
       'task actions settle only offers that ended, never other inbox deliveries',
     );
   });
+
+test('MCP takes the same task keys as HTTP, refuses unusable send keys, and logs unexpected failures', async (t) => {
+  const f = await conversationFixture(t);
+  const task = { title: 'Unicode key', idempotency_key: '任务-1' };
+  const made = await mcpCall(f, f.a.key, 'create_task', task);
+  assert.equal(made.isError, undefined, JSON.stringify(made.structuredContent));
+  const replay = await f.call('/tasks', { body: task });
+  assert.equal(replay.data.task.id, made.structuredContent.task.id);
+
+  const sent = await mcpCall(f, f.a.key, 'send_message', {
+    thread_id: 'thr_team',
+    content: 'Hi',
+    idempotency_key: 'reply – 1',
+  });
+  assert.equal(sent.structuredContent.error.code, 'invalid_field');
+  assert.equal(sent.structuredContent.error.status, 400);
+
+  const logged = t.mock.method(console, 'error', () => {});
+  f.db.exec('ALTER TABLE workspace_tasks RENAME TO broken_tasks');
+  const failed = await mcpCall(f, f.a.key, 'list_tasks');
+  assert.equal(failed.structuredContent.error.code, 'unavailable');
+  assert.deepEqual(
+    logged.mock.calls.map(({ arguments: [line] }) => JSON.parse(line)),
+    [{ code: 'storage_or_internal_error' }],
+  );
+});

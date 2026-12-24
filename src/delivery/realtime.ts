@@ -1,8 +1,6 @@
 // Browser live updates: the native server-sent event stream and its session-key check.
 import * as z from 'zod/v4';
-import type { Env } from '../types';
-import { fail, checkOrigin, usableToken } from '../security';
-import { exists } from '../db';
+import { fail, validKey } from '../security';
 import { browserIdentity, operation, reply } from '../operations';
 
 // Browser streams use their existing HttpOnly session. A web tab must never make
@@ -10,7 +8,7 @@ import { browserIdentity, operation, reply } from '../operations';
 export const browserEvents = operation({
   method: 'GET',
   path: '/browser/events',
-  auth: 'browser-stream',
+  auth: 'browser',
   ...browserIdentity,
   summary: 'Receive browser workspace invalidations',
   description:
@@ -34,28 +32,14 @@ export const browserEvents = operation({
   async run({ request, env, p, identity }) {
     if (!env.BROWSER_EVENTS || request.headers.get('Upgrade')?.toLowerCase() === 'websocket')
       fail(501, 'realtime_unavailable', 'Realtime is unavailable on this deployment.');
-    // EventSource may omit Origin on same-origin GETs. Reject explicit foreign
-    // origins/fetch metadata; cookies remain HttpOnly and SameSite=Strict.
-    if (request.headers.has('Origin')) checkOrigin(request);
+    // EventSource may omit Origin, so fetch metadata must not name another site either.
     const site = request.headers.get('Sec-Fetch-Site') ?? '';
     if (!['', 'same-origin', 'none'].includes(site))
       fail(403, 'origin_mismatch', 'Use the instance origin.');
     return reply(
       await env.BROWSER_EVENTS.connect(p.id, identity.tokenId, () =>
-        validBrowserKey(env, p.id, identity.tokenId),
+        validKey(env, 'session', { principal: p.id, token: identity.tokenId }),
       ),
     );
   },
 });
-export function validBrowserKey(env: Env, principal: string, token: string) {
-  const now = new Date().toISOString();
-  return exists(
-    env.DB,
-    `SELECT 1 FROM tokens t JOIN principals p ON p.id=t.principal_id
-    WHERE t.id=? AND p.id=? AND p.kind IN ('owner','human') AND p.active=1 AND t.kind='session' AND ${usableToken('t', '?')}`,
-    token,
-    principal,
-    now,
-    now,
-  );
-}

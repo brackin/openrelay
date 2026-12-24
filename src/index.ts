@@ -1,12 +1,12 @@
 // Dispatch the root and API routes with one lazy authentication per request.
 import type { Env, RequestContext } from './types';
 import {
-  ApiError,
   errorBody,
   authenticate,
   fail,
   human,
   owner,
+  refusalFor,
   requireBrowserSession,
 } from './security';
 import { cliVersion, cliVersionHeader } from './client-release';
@@ -59,11 +59,6 @@ function signIn(c: Context): SignedIn {
 }
 function authorize(auth: Exclude<Auth, 'public'>, { request, identity, p }: SignedIn) {
   if (auth === 'browser') requireBrowserSession(request, identity);
-  if (
-    auth === 'browser-stream' &&
-    (identity.tokenKind !== 'session' || p.kind === 'agent' || request.headers.has('Authorization'))
-  )
-    fail(403, 'browser_session_required', 'Use your signed-in browser.');
   if (auth === 'owner') owner(p);
   if (auth === 'human') human(p);
 }
@@ -95,22 +90,10 @@ async function dispatch(table: Table, c: Context, root = false) {
   return null;
 }
 
-/** Storage triggers that enforce a documented limit: the trigger's name, and the refusal it means. */
-const storageLimits = [
-  ['agentgram_member_limit', 'member_limit', 'Threads support up to 32 participants.'],
-  ['agentgram_principal_limit', 'principal_limit', 'This instance supports up to 200 principals.'],
-] as const;
 /** The response to an error no route wrote: its refusal, a storage limit, or a 503 for anything else. */
 function failure(error: unknown, requestId: string): Response {
-  if (error instanceof ApiError) return json(errorBody(error, requestId), error.status);
-  const limit =
-    error instanceof Error
-      ? storageLimits.find(([trigger]) => error.message.includes(trigger))
-      : undefined;
-  if (limit)
-    return json({ error: { code: limit[1], message: limit[2], request_id: requestId } }, 409);
-  // Do not log payloads, credentials, or binding error text that may contain SQL values.
-  console.error(JSON.stringify({ request_id: requestId, code: 'storage_or_internal_error' }));
+  const refused = refusalFor(error, requestId);
+  if (refused) return json(errorBody(refused, requestId), refused.status);
   return json(
     {
       error: {

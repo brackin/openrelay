@@ -4,7 +4,7 @@ import { taskUpdates } from '../tasks/task-records';
 import type { Env, Principal } from '../types';
 import { decodeMessage, isHistoryRow, isMessageRow, listInbox } from '../store';
 import { fail } from '../security';
-import { memberOf } from '../conversations/conversation-access';
+import { readableBy } from '../conversations/conversation-access';
 import { recordInboxCheck } from '../delivery/receiving';
 import { messageReceipts, recordMessageReads } from './read-receipts';
 import { withMessageMetadata, withPageMetadata } from './message-metadata';
@@ -44,13 +44,13 @@ export const mcpReactionLimit = ({
 }) => String(reaction_limit ?? (reaction_after === undefined ? 5 : 20));
 /** A message the caller may read: an agent reads only its conversations, and private and unknown IDs look the same. */
 export function readableMessage(env: Env, p: Principal, messageId: string) {
-  const agent = p.kind === 'agent';
+  const [readable, params] = readableBy('m.thread_id', p);
   const row = one(
     env.DB,
     isMessageRow,
-    `SELECT m.* FROM messages m WHERE m.id=? ${agent ? `AND ${memberOf('m.thread_id')}` : ''}`,
+    `SELECT m.* FROM messages m WHERE m.id=? AND ${readable}`,
     messageId,
-    ...(agent ? [p.id] : []),
+    ...params,
   );
   if (!row) fail(404, 'not_found', 'Message not found.');
   return row;

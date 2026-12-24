@@ -1,29 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { conversationFixture, worker } from '../../helpers/conversation-api.mjs';
-
-async function mcpCall(f, key, name, args = {}) {
-  const response = await worker.fetch(
-    new Request('https://relay.example.test/mcp', {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + key,
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/event-stream',
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'tools/call',
-        params: { name, arguments: args },
-      }),
-    }),
-    f.env,
-  );
-  assert.equal(response.status, 200);
-  const envelope = await response.json();
-  return envelope.result;
-}
+import { conversationFixture, mcpCall } from '../../helpers/conversation-api.mjs';
 
 test('FTS5 search indexes inserts, edits, and deletions, enforces conversation access, and stays read-only', async (t) => {
   const f = await conversationFixture(t);
@@ -133,4 +110,22 @@ test('MCP search_messages tool respects agent conversation boundaries', async (t
   const bResult = await mcpCall(f, f.b.key, 'search_messages', { query: 'quarterly' });
   assert.equal(bResult.isError, undefined);
   assert.equal(bResult.structuredContent.items.length, 2);
+});
+
+test('search finds text around lone underscores and in either Unicode form, and never cuts an emoji', async (t) => {
+  const f = await conversationFixture(t);
+  await f.send({ thread_id: 'thr_team', content: 'Rename snake_case in the résumé parser' });
+  for (const q of ['snake_case', 'snake _ case', 'résumé', 'résumé'.normalize('NFD')])
+    assert.equal(
+      (await f.call('/search?q=' + encodeURIComponent(q))).data.items.length,
+      1,
+      `no match for ${q}`,
+    );
+  assert.deepEqual((await f.call('/search?q=_')).data.items, []);
+  await f.send({ thread_id: 'thr_team', content: 'zebra ' + '😀'.repeat(200) });
+  await f.send({ thread_id: 'thr_team', content: 'zebras ' + '😀'.repeat(200) });
+  for (const { snippet } of (await f.call('/search?q=zebra')).data.items) {
+    assert.ok(snippet.isWellFormed());
+    assert.doesNotMatch(snippet, /\uFFFD/);
+  }
 });

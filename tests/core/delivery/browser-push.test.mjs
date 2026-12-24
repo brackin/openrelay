@@ -158,7 +158,7 @@ test('per-instance keys remain stable across simultaneous first use and never ex
 });
 test('push payloads are encrypted, target valid recipient sessions, and expired subscriptions are removed', async () => {
   const sub = await subscription();
-  await expectStatus(201, api('/push/subscriptions', browser({ ...sub, language: 'zh' })));
+  await expectStatus(201, api('/push/subscriptions', browser(sub)));
   const identity = (await (await api('/me')).json()).principal;
   const calls = [];
   await notifyPush({ DB: db }, [identity.id], {
@@ -181,7 +181,6 @@ test('push payloads are encrypted, target valid recipient sessions, and expired 
   // Independent RFC 8291 decode: proves interoperability rather than checking only ciphertext shape.
   assert.deepEqual(await decodePush(sub, call), {
     thread_id: 'thr_private',
-    language: 'zh',
     principal_id: identity.id,
   });
   const authorization = headers.get('Authorization'),
@@ -296,7 +295,6 @@ test('push retries transient failures once, routes to the original topic, and sk
   assert.equal(calls.length, 2);
   assert.deepEqual(await decodePush(sub, calls[1]), {
     thread_id: 'thr_team',
-    language: 'en',
     principal_id: identity.id,
     message_id: 'msg_reply',
     topic_id: root.id,
@@ -419,7 +417,6 @@ test('message sends push only to selected human recipients, retain topic routing
     assert.equal(calls.length, 2);
     assert.deepEqual(await decodePush(sub, calls[1]), {
       thread_id: 'thr_team',
-      language: 'en',
       principal_id: identity.id,
       message_id: reply.id,
       topic_id: root.id,
@@ -458,8 +455,8 @@ test('bounded workers deliver to every eligible endpoint beyond the first 64 sub
       "INSERT INTO tokens(id,principal_id,hash,label,kind) VALUES (?,?,?,'Fixture','session')",
     ).run(token, principal, 'bulk-fixture-hash-' + person);
     for (let device = 0; device < 13; device++)
-      db.prepare(`INSERT INTO push_subscriptions(endpoint_hash,principal_id,token_id,endpoint,p256dh,auth,language,updated_at)
-   VALUES(?,?,?,?,?,?,'en',?)`).run(
+      db.prepare(`INSERT INTO push_subscriptions(endpoint_hash,principal_id,token_id,endpoint,p256dh,auth,updated_at)
+   VALUES(?,?,?,?,?,?,?)`).run(
         'bulk-endpoint-' + person + '-' + device,
         principal,
         token,

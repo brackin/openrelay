@@ -2,6 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatus } from '../../helpers/http.mjs';
 import { setup, setupApi } from '../../helpers/setup-api.mjs';
+import { conversationFixture } from '../../helpers/conversation-api.mjs';
 
 let request, db, owner, a, b, human, thread, first;
 function call(path, key = owner, method = 'GET', body) {
@@ -159,4 +160,16 @@ test('byte-bounded pagination returns every large delivery exactly once', async 
   assert.ok(pages.length >= 2, 'large bodies must split at the page byte budget');
   assert.equal(new Set(seen).size, seen.length);
   for (const id of fixture) assert.ok(seen.includes(id));
+});
+
+test('mailbox search matches quotes, backslashes and line breaks in message text', async (t) => {
+  const f = await conversationFixture(t);
+  await f.send({ to: [f.a.id], content: 'say "hello" to C:\\temp\nthen stop' }, f.owner);
+  for (const q of ['hello', '"hello"', 'C:\\temp', 'temp\nthen'])
+    assert.equal(
+      (await f.call(`/agents/${f.a.id}/mailbox?q=${encodeURIComponent(q)}`, { key: f.owner.key }))
+        .data.items.length,
+      1,
+      `no match for ${JSON.stringify(q)}`,
+    );
 });

@@ -3,6 +3,7 @@
 import * as z from 'zod/v4';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { record } from './db';
+import { fail } from './security';
 import type { Method, Raw, SignedIn } from './operations';
 
 type ToolResult = {
@@ -48,7 +49,11 @@ export function selfRequest(op: { method: Method; path: string }, caller: Signed
   const headers = new Headers({
     Authorization: caller.request.headers.get('Authorization') ?? '',
   });
-  if (raw.key !== undefined) headers.set('Idempotency-Key', raw.key);
+  if (raw.key !== undefined) {
+    if (!/^[\x20-\x7e]*$/.test(raw.key))
+      fail(400, 'invalid_field', 'idempotency_key must use printable ASCII characters.');
+    headers.set('Idempotency-Key', raw.key);
+  }
   if (raw.body !== undefined) headers.set('Content-Type', 'application/json');
   const request = new Request(url, {
     method: op.method,

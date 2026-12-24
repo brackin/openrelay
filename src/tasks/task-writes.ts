@@ -306,7 +306,7 @@ export function postAvailable(written: Written, placed?: Place) {
 export function withdrawOffer({ env, principal, task }: Written) {
   run(
     env.DB,
-    `UPDATE deliveries SET acked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+    `UPDATE deliveries SET settled=1,acked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
     WHERE acked_at IS NULL AND recipient_id<>? AND message_seq IN (
       SELECT d.message_seq FROM deliveries d CROSS JOIN messages m ON m.seq=d.message_seq
       WHERE d.acked_at IS NULL AND m.type='json' AND json_extract(m.content,'$.kind')='task'

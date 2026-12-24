@@ -1,8 +1,8 @@
 // Receiver leases and SSE wake stream for agents running one receiver at a time (operations.ts checks the lease fence).
 import * as z from 'zod/v4';
-import type { Env, Principal } from '../types';
-import { body, fail, secret, usableToken } from '../security';
-import { exists, num, one, run, shape, text as column } from '../db';
+import type { Principal } from '../types';
+import { body, fail, secret, validKey } from '../security';
+import { num, one, run, shape, text as column } from '../db';
 import { issue, operation, parse, reply, text, type Operation, type SignedIn } from '../operations';
 
 export const agentOnly = ({ p }: { p: Principal }) => {
@@ -73,18 +73,6 @@ const releaseLease = operation({
     return reply({ released: true as const });
   },
 });
-function validAgentKey(env: Env, principal: string, token: string) {
-  const now = new Date().toISOString();
-  return exists(
-    env.DB,
-    `SELECT 1 FROM tokens t JOIN principals p ON p.id=t.principal_id
-    WHERE t.id=? AND p.id=? AND p.kind='agent' AND p.active=1 AND t.kind='access' AND ${usableToken('t', '?')}`,
-    token,
-    principal,
-    now,
-    now,
-  );
-}
 const receiverEvents = operation({
   client: 'receiver_events',
   auth: 'signed-in',
@@ -114,7 +102,7 @@ const receiverEvents = operation({
       );
     return reply(
       await env.AGENT_EVENTS.connect(p.id, identity.tokenId, () =>
-        validAgentKey(env, p.id, identity.tokenId),
+        validKey(env, 'access', { principal: p.id, token: identity.tokenId }),
       ),
     );
   },

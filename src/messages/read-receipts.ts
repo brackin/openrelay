@@ -76,8 +76,7 @@ export function recordMessageReads(
     `INSERT OR IGNORE INTO message_reads(message_seq, principal_id)
     SELECT m.seq, p.id FROM messages m JOIN principals p ON p.id=? AND p.kind='agent' AND p.active=1
     WHERE m.seq IN (SELECT value FROM json_each(?)) AND m.sender_id<>p.id
-      AND ${memberOf('m.thread_id', 'p.id')}
-      AND NOT EXISTS (SELECT 1 FROM message_reads r WHERE r.message_seq=m.seq AND r.principal_id=p.id)`,
+      AND ${memberOf('m.thread_id', 'p.id')}`,
     principal.id,
     JSON.stringify(sequences),
   );
@@ -94,31 +93,19 @@ const isPeerRead = shape({
  * Keep both maxima across the whole conversation or topic even when the page shows only one item.
  */
 export const peerReads = lastSummary(
-  (db: Db, viewer: string, ...[thread, topicRoot]: [string, string?]) => {
-    if (topicRoot === undefined) {
-      return many(
-        db,
-        isPeerRead,
-        `SELECT r.principal_id, p.name, r.last_read_seq, r.last_read_at
-        FROM thread_peer_reads r JOIN principals p ON p.id=r.principal_id AND p.active=1
-        WHERE r.thread_id=? AND r.principal_id<>?
-        ORDER BY r.last_read_seq DESC, r.principal_id LIMIT 20`,
-        thread,
-        viewer,
-      );
-    }
-    return many(
+  (db: Db, viewer: string, ...[thread, topicRoot]: [string, string?]) =>
+    many(
       db,
       isPeerRead,
       `SELECT r.principal_id, p.name, r.last_read_seq, r.last_read_at
-      FROM topic_peer_reads r JOIN principals p ON p.id=r.principal_id AND p.active=1
-      WHERE r.thread_id=? AND r.topic_root_id=? AND r.principal_id<>?
+      FROM ${topicRoot === undefined ? 'thread_peer_reads' : 'topic_peer_reads'} r
+      JOIN principals p ON p.id=r.principal_id AND p.active=1
+      WHERE r.thread_id=? ${topicRoot === undefined ? '' : 'AND r.topic_root_id=?'} AND r.principal_id<>?
       ORDER BY r.last_read_seq DESC, r.principal_id LIMIT 20`,
       thread,
-      topicRoot,
+      ...(topicRoot === undefined ? [] : [topicRoot]),
       viewer,
-    );
-  },
+    ),
 );
 
 /** Rows grouped by message sequence, in row order, without the sequence. */

@@ -106,6 +106,9 @@ const signInBrowser = publicOperation({
     'Human access keys only. Sets HttpOnly SameSite=Strict cookie. Requires exact same-origin Origin.',
   responses: PrincipalResponse,
   run({ request, env }, { body }) {
+    // A pasted key with smart quotes or a line break cannot be sent as a header.
+    if (!/^[\x21-\x7e]+$/.test(body.access_key))
+      fail(401, 'unauthorized', 'Access key is invalid, expired, or revoked.');
     const identity = authenticate(
       new Request(request.url, { headers: { Authorization: `Bearer ${body.access_key}` } }),
       env,

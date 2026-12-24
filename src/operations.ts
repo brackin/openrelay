@@ -15,9 +15,8 @@ export { mcpTool, toolInput, type ToolCall } from './operation-mcp';
 export { issue, parse, refuse, strict, type Refusal } from './validation';
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-/** public: no identity. signed-in: any identity. browser: a signed-in browser session.
- * browser-stream: the same session for EventSource, without the origin check. owner, human: that principal kind. */
-export type Auth = 'public' | 'signed-in' | 'browser' | 'browser-stream' | 'owner' | 'human';
+/** public: no identity. signed-in: any identity. browser: a signed-in browser session. owner, human: that principal kind. */
+export type Auth = 'public' | 'signed-in' | 'browser' | 'owner' | 'human';
 export type Role = 'public' | 'owner' | 'human' | 'agent';
 export type Context = {
   request: Request;

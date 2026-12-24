@@ -5,7 +5,7 @@ import { isPrincipal, type Env } from '../types';
 import { fail, hash, id, mintToken, owner, secret, usableToken } from '../security';
 import { avatarValue, newAgentAvatar, newAgentAvatarField } from './avatar';
 import { documented, operation, parse, reply, pathId, text, type Operation } from '../operations';
-import { count, one, rows, run, tx, shape, text as column } from '../db';
+import { one, rows, run, tx, shape, text as column } from '../db';
 import {
   date,
   nullableDate,
@@ -46,8 +46,6 @@ const createAgent = operation({
       : parse(text('description', 500), body.description);
     const agentId = id('agt');
     const { id: tokenId, token } = tx(env.DB, () => {
-      if (count(env.DB, 'SELECT COUNT(*) AS n FROM principals') >= 200)
-        fail(409, 'principal_limit', 'This instance supports up to 200 principals.');
       run(
         env.DB,
         "INSERT INTO principals(id, name, kind, description, avatar) VALUES (?, ?, 'agent', ?, ?)",
@@ -157,13 +155,14 @@ const listTokens = operation({
       }),
     ),
   }),
+  // An app's hourly OAuth keys follow their parent and would crowd out the keys a person can revoke.
   run: ({ env, p }) =>
     reply({
       items: rows(
         env.DB,
         `SELECT t.id, t.principal_id, t.label, t.kind, t.expires_at, t.revoked_at, t.created_at,
     p.name AS principal_name FROM tokens t JOIN principals p ON p.id = t.principal_id
-    WHERE t.kind = 'access' ${p.kind === 'owner' ? '' : 'AND t.principal_id = ?'} ORDER BY t.created_at DESC LIMIT 200`,
+    WHERE t.kind = 'access' AND t.parent_id IS NULL ${p.kind === 'owner' ? '' : 'AND t.principal_id = ?'} ORDER BY t.created_at DESC LIMIT 200`,
         ...(p.kind === 'owner' ? [] : [p.id]),
       ),
     }),

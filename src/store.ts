@@ -125,17 +125,12 @@ export function openThread(db: Db, thread: NewThread & { id: string; createdBy: 
     thread.createdBy,
     thread.kind,
   );
-  insertMembers(db, thread, thread.kind === 'direct');
+  insertMembers(db, thread);
 }
-export function insertMembers(
-  db: Db,
-  { id, members }: { id: string; members: string[] },
-  allowExisting = true,
-) {
-  const ignore = allowExisting ? 'OR IGNORE ' : '';
+export function insertMembers(db: Db, { id, members }: { id: string; members: string[] }) {
   run(
     db,
-    `INSERT ${ignore}INTO thread_members(thread_id, principal_id) VALUES ${members.map(() => '(?, ?)').join(',')}`,
+    `INSERT OR IGNORE INTO thread_members(thread_id, principal_id) VALUES ${members.map(() => '(?, ?)').join(',')}`,
     ...members.flatMap((member) => [id, member]),
   );
 }

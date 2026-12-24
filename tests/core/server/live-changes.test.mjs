@@ -21,6 +21,7 @@ test('browser changes require a current human cookie session and never expose co
     working_statuses: '0',
     owner_questions: '0',
     edits: '0',
+    closed_topics: '0:',
     tasks: await hash('[]'),
   });
   assert.equal(empty.headers.get('cache-control'), 'no-store');
@@ -110,6 +111,7 @@ test('compact browser checks do not enroll Team or change activity, and notice m
   assert.equal(afterDirect.messages, String(direct.data.message.seq));
   assert.deepEqual(Object.keys(afterDirect).sort(), [
     'browser_reads',
+    'closed_topics',
     'edits',
     'memberships',
     'messages',
@@ -143,6 +145,7 @@ test('browser counters preserve SQLite integers and report unavailable storage i
     working_statuses: '0',
     owner_questions: '0',
     edits: '0',
+    closed_topics: '0:',
     tasks: await hash('[]'),
   });
   f.env.DB = {

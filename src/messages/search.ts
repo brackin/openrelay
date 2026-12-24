@@ -43,8 +43,11 @@ const SearchHit = z.object({
 });
 
 /** Extracts safe Unicode word tokens for FTS5 prefix matching; never produces a syntax error. */
-export function searchTokens(raw: string): string[] {
-  const matches = raw.match(/[\p{L}\p{N}_]+/gu) ?? [];
+function searchTokens(raw: string): string[] {
+  // The index drops a lone underscore, which would leave an empty phrase that matches nothing.
+  const matches = (raw.normalize('NFC').match(/[\p{L}\p{N}_]+/gu) ?? []).filter((term) =>
+    /[^_]/.test(term),
+  );
   const seen = new Set<string>();
   const tokens: string[] = [];
   for (const term of matches) {
@@ -59,7 +62,7 @@ export function searchTokens(raw: string): string[] {
 
 /** Builds a safe FTS5 MATCH query requiring every extracted token as a prefix. */
 function ftsMatchExpression(tokens: string[]): string {
-  return tokens.map((token) => `"${token.replaceAll('"', '""')}"*`).join(' AND ');
+  return tokens.map((token) => `"${token}"*`).join(' AND ');
 }
 
 /** Earliest index of any search token in `lower`, or -1 when none appears verbatim. */
@@ -79,7 +82,11 @@ function makeSnippet(rawContent: string, tokens: string[]): string {
   if (plain.length <= SNIPPET_CHARS) return plain;
   const matchAt = firstMatchIndex(plain.toLowerCase(), tokens);
   const start = matchAt <= 40 ? 0 : Math.max(0, matchAt - 48);
-  const slice = plain.slice(start, start + SNIPPET_CHARS).trim();
+  // Drop half of an emoji cut at either end.
+  const slice = plain
+    .slice(start, start + SNIPPET_CHARS)
+    .replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, '')
+    .trim();
   return `${start > 0 ? '…' : ''}${slice}${start + SNIPPET_CHARS < plain.length ? '…' : ''}`;
 }
 
@@ -185,7 +192,7 @@ const searchMessages = operation({
       id: row.id,
       seq: row.seq,
       thread_id: row.thread_id,
-      topic_root_id: row.topic_root_id ?? null,
+      topic_root_id: row.topic_root_id,
       sender_id: row.sender_id,
       sender_name: row.sender_name,
       thread_title: resolveThreadTitle(titleScope, row),

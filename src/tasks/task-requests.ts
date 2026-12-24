@@ -145,7 +145,7 @@ export const toolTaskFields = {
   due_at: z.string().nullish(),
   due_timezone: z.string().max(100).nullish(),
 };
-/** A task write as MCP makes it: compact is the query, the key is sent in both places, and direct hints stay with CLI senders. */
+/** A task write as MCP makes it: compact is the query, the body carries the key, and direct hints stay with CLI senders. */
 export const taskRequest = <A extends { compact?: boolean | undefined; idempotency_key: string }>(
   { compact: brief, ...body }: A,
   id?: string,
@@ -153,7 +153,6 @@ export const taskRequest = <A extends { compact?: boolean | undefined; idempoten
   ...(id === undefined ? {} : { params: { id } }),
   query: { compact: flagValue(brief) },
   body,
-  key: body.idempotency_key,
 });
 /** The request hash of a task write: its method, path and body without the idempotency key. */
 export function digest({ request, url }: SignedIn, input: Record<string, unknown>) {

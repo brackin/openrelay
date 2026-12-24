@@ -11,7 +11,7 @@ import { rootAccess } from './topics';
 import { resolveOwnerQuestion } from './owner-questions';
 
 /** When the thread was closed, or null while it is open. */
-export const closedAt = (env: Env, rootId: string) =>
+const closedAt = (env: Env, rootId: string) =>
   one(
     env.DB,
     shape({ closed_at: text }),
@@ -45,7 +45,7 @@ function close(env: Env, rootId: string, ownerId: string) {
   );
   run(
     env.DB,
-    `UPDATE deliveries SET acked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+    `UPDATE deliveries SET settled=1,acked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
     WHERE acked_at IS NULL AND message_seq IN (SELECT seq FROM messages WHERE id=? OR topic_root_id=?)
     AND recipient_id IN (SELECT id FROM principals WHERE kind='agent')`,
     rootId,

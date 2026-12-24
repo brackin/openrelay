@@ -557,6 +557,7 @@ test('browser change contract requires a human cookie session and exposes only s
   const { data: before } = await call('/browser/changes', { cookie });
   assert.deepEqual(Object.keys(before).sort(), [
     'browser_reads',
+    'closed_topics',
     'edits',
     'memberships',
     'messages',
@@ -568,7 +569,10 @@ test('browser change contract requires a human cookie session and exposes only s
     'working_statuses',
   ]);
   for (const [name, cursor] of Object.entries(before))
-    assert.match(cursor, name === 'tasks' ? /^[a-f0-9]{64}$/ : /^\d+$/);
+    assert.match(
+      cursor,
+      name === 'tasks' ? /^[a-f0-9]{64}$/ : name === 'closed_topics' ? /^\d+:/ : /^\d+$/,
+    );
   assert.deepEqual(
     (await call('/browser/changes', { cookie, headers: { Origin: base } })).data,
     before,
@@ -937,7 +941,6 @@ test('browser push documents and enforces human session auth for every method', 
   ]);
   const subscription = {
     endpoint: 'https://fcm.googleapis.com/fcm/send/openapi-fixture',
-    language: 'en',
     keys: {
       p256dh: Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString(
         'base64url',

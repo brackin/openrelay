@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatus } from '../../helpers/http.mjs';
 import { setup, setupApi } from '../../helpers/setup-api.mjs';
+import { conversationFixture, origin } from '../../helpers/conversation-api.mjs';
 
 async function fixture(t) {
   const { db, call } = setupApi();
@@ -114,4 +115,36 @@ test('a credential that depends on the revoked key is not a recovery replacement
     await expectStatus(409, revokeOwner());
   }
   await expectStatus(200, f.call('/me', { key: f.owner.access_key }));
+});
+
+test('a badly pasted access key is refused as invalid, not reported as an outage', async (t) => {
+  const f = await conversationFixture(t);
+  for (const access_key of [
+    `“${f.owner.key}”`,
+    f.owner.key.slice(0, 9) + '\n' + f.owner.key.slice(9),
+  ]) {
+    const result = await f.call('/session', {
+      key: null,
+      body: { access_key },
+      headers: { Origin: origin },
+    });
+    assert.equal(result.status, 401);
+    assert.equal(result.data.error.code, 'unauthorized');
+  }
+});
+
+test('hourly app keys never crowd the keys a person can revoke out of the list', async (t) => {
+  const f = await conversationFixture(t);
+  const insert = f.db.prepare(
+    "INSERT INTO tokens(id,principal_id,hash,label,kind,parent_id,created_at) VALUES (?,?,?,'MCP app access','access',?,'2999-01-01T00:00:00.000Z')",
+  );
+  for (let n = 0; n < 200; n++)
+    insert.run('tok_app_' + n, f.a.id, 'app-hash-' + n, 'tok_' + f.a.id);
+  const { data } = await f.call('/tokens', { key: f.owner.key });
+  assert.deepEqual(data.items.map(({ id }) => id).sort(), [
+    'tok_codex',
+    'tok_grok',
+    'tok_muse',
+    'tok_owner',
+  ]);
 });

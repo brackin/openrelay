@@ -116,6 +116,13 @@ function activityBoundary(after: string, descending: boolean) {
     values,
   };
 }
+/** The conversation's latest message. Its content is a JSON column inside the row's JSON. */
+function lastMessage(stored: string | null) {
+  const message = stored === null ? null : parseJsonColumn(stored);
+  return record(message) && typeof message.content === 'string'
+    ? { ...message, content: parseJsonColumn(message.content) }
+    : null;
+}
 export const listThreads = operation({
   client: 'list_threads',
   auth: 'signed-in',
@@ -158,7 +165,7 @@ export const listThreads = operation({
       isThreadPageRow,
       `SELECT ${paging.cursor} AS cursor, t.*,
       (SELECT json_group_array(json_object('id', pm.id, 'name', pm.name, 'kind', pm.kind, 'avatar', pm.avatar, 'sent_count', (SELECT COUNT(*) FROM messages sent WHERE sent.thread_id = t.id AND sent.sender_id = pm.id))) FROM thread_members tm JOIN principals pm ON pm.id = tm.principal_id WHERE tm.thread_id = t.id) AS participants,
-      (SELECT json_object('type', m.type, 'content', json(m.content), 'sender_id', m.sender_id, 'created_at', m.created_at) FROM messages m WHERE m.seq = t.last_message_seq) AS last_message
+      (SELECT json_object('type', m.type, 'content', m.content, 'sender_id', m.sender_id, 'created_at', m.created_at) FROM messages m WHERE m.seq = t.last_message_seq) AS last_message
       ${pageSource(paging, sort, p.kind === 'agent')}`,
       ...paging.values,
       ...(p.kind === 'agent' ? [p.id] : []),
@@ -166,7 +173,7 @@ export const listThreads = operation({
     );
     const items = results.slice(0, count).map((row) => {
       const participants = participantsOf(row.participants);
-      const last_message = row.last_message === null ? null : parseJsonColumn(row.last_message);
+      const last_message = lastMessage(row.last_message);
       return viewerTitle({ ...row, last_message, participants }, participants, p.id);
     });
     return reply({
