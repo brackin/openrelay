@@ -4,11 +4,6 @@
   gap: var(--space-2);
   margin: var(--space-1) 0 0 calc(var(--avatar-message) + var(--space-3));
 }
-.topic-actions .text-button {
-  min-height: 26px;
-  padding: 3px 5px;
-  border-radius: var(--radius-sm);
-}
 .reply-count {
   display: inline-flex;
   align-items: center;
@@ -303,8 +298,6 @@
   fill: none;
   stroke: var(--surface);
   stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 @media (prefers-reduced-motion: no-preference) {
   .topic-closed-note > svg path {

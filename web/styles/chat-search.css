@@ -37,11 +37,7 @@
   height: 17px;
   flex: none;
   color: var(--muted);
-  fill: none;
-  stroke: currentColor;
   stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 #search-input {
   flex: 1;
@@ -50,7 +46,7 @@
   background: transparent;
   color: var(--ink);
   font: inherit;
-  font-size: var(--text-base);
+  font-size: var(--field-font-size, var(--text-base));
   line-height: var(--leading-normal);
   outline: none;
 }
@@ -139,8 +135,5 @@
   #search-dialog {
     margin: var(--space-3) auto auto;
     max-height: calc(var(--app-height, 100dvh) - 24px);
-  }
-  #search-input {
-    font-size: 16px;
   }
 }

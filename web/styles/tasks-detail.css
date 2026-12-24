@@ -369,11 +369,6 @@
   resize: vertical;
   line-height: var(--leading-normal);
 }
-.task-field small {
-  font-size: var(--text-2xs);
-  color: var(--muted);
-  line-height: var(--leading-snug);
-}
 .task-action-title {
   font-size: var(--text-base);
   line-height: var(--leading-normal);
@@ -393,13 +388,6 @@
   justify-content: space-between;
   gap: var(--space-4);
   background: var(--canvas);
-}
-.task-dialog-footer p {
-  font-size: var(--text-2xs);
-  line-height: var(--leading-normal);
-  color: var(--muted);
-  margin: 0;
-  max-width: 290px;
 }
 .task-dialog-actions {
   display: flex;

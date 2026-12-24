@@ -47,7 +47,6 @@
   }
   .agent-delivery {
     max-width: 14ch;
-    font-size: var(--text-xs);
   }
   .agent-facts div {
     padding-inline: var(--space-2);
@@ -63,7 +62,6 @@
   }
   .skill-editor {
     padding: var(--space-3-5);
-    font-size: var(--text-lg);
   }
   .editor-meta {
     flex-wrap: wrap;
@@ -113,13 +111,6 @@
 }
 #agent-instructions #role-help {
   margin-top: 0;
-}
-.role-label {
-  display: block;
-  margin: var(--space-4) 0 var(--space-2);
-  font-size: var(--text-sm);
-  font-weight: 550;
-  color: var(--ink);
 }
 #role-text,
 #voice-text {

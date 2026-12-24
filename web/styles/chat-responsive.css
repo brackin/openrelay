@@ -173,8 +173,6 @@
   }
   .conversation-heading,
   .topic-heading,
-  .inbox-heading,
-  .waiting-heading,
   .tasks-heading {
     gap: var(--space-2);
   }
@@ -195,7 +193,6 @@
   .conversation-summary {
     display: block;
   }
-  .message-scroll,
   .topic-scroll {
     padding-top: var(--space-3);
   }
@@ -315,9 +312,6 @@
   }
   .observer-note {
     padding: var(--space-3-5) var(--space-3);
-  }
-  .history-status.is-loading + .history-skeleton {
-    padding: var(--space-2-5) var(--space-3);
   }
 }
 /* A grouped message keeps its time in the avatar gutter even if confirmation

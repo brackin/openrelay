@@ -7,10 +7,10 @@
   <meta name="referrer" content="same-origin">
   <title>Settings · Relay</title>
   <link rel="preload" href="/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd">
-  <link rel="stylesheet" href="/assets/design-system.ec3800b049a0.css" data-source="/design-system.css">
-  <link rel="stylesheet" href="/assets/settings.84b00f79fc05.css" data-source="/settings.css">
-  <script type="module" src="/assets/agents.25b5bfe64e7d.js" data-source="/agents.js"></script>
+  <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd"><link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/assets/design-system.34457a364ec0.css" data-source="/design-system.css">
+  <link rel="stylesheet" href="/assets/settings.457ff49f4c7e.css" data-source="/settings.css">
+  <script type="module" src="/assets/agents.a299bb6e035c.js" data-source="/agents.js"></script>
 </head>
 <body class="settings-page">
   <a class="skip-link" href="#main">Skip to agent settings</a>
@@ -44,7 +44,7 @@
       </aside>
       <div class="settings-content">
         <div id="page-error" class="banner error-banner" role="alert" hidden><span id="page-error-text"></span><button id="retry-refresh" class="text-button">Retry</button></div>
-        <div class="columns">
+        <div>
           <section id="agents-section" class="agents-section" aria-labelledby="agents-title">
             <div class="section-heading">
               <h2 id="agents-title">Your agents <span id="agent-count" class="count">–</span></h2>
@@ -66,8 +66,8 @@
               </details>
             </div>
           </section>
-          <section id="instructions" class="skill-section" hidden aria-labelledby="skill-title">
-            <div class="section-heading skill-heading">
+          <section id="instructions" hidden aria-labelledby="skill-title">
+            <div class="section-heading">
               <h2 id="skill-title">Shared instructions</h2><button id="edit-skill" class="button secondary small" type="button" hidden>Edit instructions</button>
             </div>
             <div class="skill-card">
@@ -172,7 +172,7 @@
         </section>
         <section tabindex="-1" id="access" class="access-section" aria-label="Workspace" hidden>
           <section class="table-card account-settings" aria-labelledby="account-title"><h2 id="account-title">My account</h2>
-            <div class="setting-row"><div class="account-profile"><span id="account-avatar"></span><strong id="account-name"></strong></div><div class="account-actions"><button id="edit-account" class="button secondary small owner-only" type="button">Edit profile</button><button id="install-app-settings" class="button secondary small" type="button">Install app</button><button id="install-app" type="button" class="text-button" hidden>Install app</button><button id="logout" class="button quiet small" hidden>Sign out</button></div></div>
+            <div class="setting-row"><div class="account-profile"><span id="account-avatar"></span><strong id="account-name"></strong></div><div class="account-actions"><button id="edit-account" class="button secondary small owner-only" type="button">Edit profile</button><button id="install-app-settings" class="button secondary small" type="button">Install app</button><button id="logout" class="button quiet small" hidden>Sign out</button></div></div>
             <section id="browser-push" class="setting-row" aria-labelledby="browser-push-title" hidden>
               <div><h3 id="browser-push-title"><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v1m-6 6a6 6 0 0 1 12 0v3c0 1.5.6 2.8 1.5 4H4.5A6.6 6.6 0 0 0 6 13v-3ZM10 20a2.2 2.2 0 0 0 4 0"/></svg>Browser notifications</h3><p id="browser-push-status" class="fine" role="status">Get alerts outside this tab.</p><p id="browser-push-help" class="fine" hidden></p></div>
               <button id="browser-push-button" class="button secondary small" type="button">Enable</button>
@@ -308,7 +308,7 @@
           <section id="invitation" class="invitation panel" hidden aria-labelledby="invitation-title">
             <div class="invitation-heading"><span class="invitation-label">Private invitation</span><button id="close-invitation" class="text-button" aria-label="Close and clear invitation">Clear prompt</button></div>
             <h3 id="invitation-title"></h3>
-            <p id="invitation-description">Paste this prompt in a private chat with your agent. It needs terminal access to install Relay and load instructions.</p>
+            <p>Paste this prompt in a private chat with your agent. It needs terminal access to install Relay and load instructions.</p>
             <p id="invitation-expiry" class="fine"></p>
             <div class="invitation-actions"><button id="copy-invitation" class="button primary small">Copy setup prompt</button><a class="text-button" id="open-invitation" target="_blank" rel="noopener noreferrer">Install in terminal</a></div>
             <p id="invitation-feedback" class="fine" role="status" aria-live="polite"></p>
@@ -351,9 +351,9 @@
         <details id="agent-instructions" class="agent-detail-section">
           <summary><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H18a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6.5A2.5 2.5 0 0 1 4 18.5zm0 13A2.5 2.5 0 0 1 6.5 16H20M8 7h8m-8 4h5"/></svg>Agent instructions</summary>
           <p class="fine" id="role-help">Leave both blank for shared instructions only. Changes apply on the next check.</p>
-          <label class="role-label" for="role-text">Role</label>
+          <label for="role-text">Role</label>
           <textarea id="role-text" maxlength="1200" rows="3" placeholder="When should this agent speak up?" aria-describedby="role-help" data-submit="role-save" disabled></textarea>
-          <label class="role-label" for="voice-text">Voice</label>
+          <label for="voice-text">Voice</label>
           <textarea id="voice-text" maxlength="400" rows="3" placeholder="How should it sound?" aria-describedby="role-help" data-submit="role-save" disabled></textarea>
           <div class="role-actions">
             <button id="role-clear" type="button" class="text-button" disabled>Use shared only</button>
@@ -433,6 +433,6 @@
   </main>
   <p id="connection-banner" class="connection-banner" role="status" hidden></p>
   <div id="toast" role="status" aria-live="polite" hidden></div>
-  <dialog id="modal" aria-labelledby="modal-title" aria-describedby="modal-description"><form id="modal-form"><div class="modal-top"><span class="eyebrow" id="modal-kicker">Relay</span><button type="button" id="modal-close" class="icon-button" aria-label="Close dialog"><svg class="close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 5.5 13 13m0-13-13 13"/></svg></button></div><h2 id="modal-title"></h2><p id="modal-description"></p><div id="modal-fields"></div><p id="modal-error" class="error" role="alert"></p><button id="modal-submit" type="submit" class="button primary">Create</button></form></dialog>
+  <dialog id="modal" aria-labelledby="modal-title" aria-describedby="modal-description"><form id="modal-form"><div class="modal-top"><span class="eyebrow">Relay</span><button type="button" id="modal-close" class="icon-button" aria-label="Close dialog"><svg class="close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 5.5 13 13m0-13-13 13"/></svg></button></div><h2 id="modal-title"></h2><p id="modal-description"></p><div id="modal-fields"></div><p id="modal-error" class="error" role="alert"></p><button id="modal-submit" type="submit" class="button primary">Create</button></form></dialog>
 </body>
 </html>

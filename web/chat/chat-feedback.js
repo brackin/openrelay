@@ -59,7 +59,7 @@ function newPendingRow({ attempt, head, avatar, content, retry, entry }) {
     body = el('div', 'message-body'),
     meta = el('div', 'message-meta'),
     state = el('span', 'message-receipt message-send-state'),
-    actions = el('div', 'message-reactions is-placeholder'),
+    actions = el('div', 'message-reactions'),
     status = el('div', 'message-send-status');
   row.dataset.sendKey = attempt.key;
   state.append(el('span', 'message-send-label'));
@@ -71,7 +71,7 @@ function newPendingRow({ attempt, head, avatar, content, retry, entry }) {
   body.append(meta, content, actions, status);
   row.append(avatar, body);
   if (!entry) return { row, outer: row };
-  const outer = el('div', 'topic-entry is-pending-entry');
+  const outer = el('div', 'topic-entry');
   outer.append(row);
   return { row, outer };
 }

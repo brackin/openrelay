@@ -168,3 +168,31 @@ browserTest(
       .waitFor();
   },
 );
+
+browserTest(
+  'fields on a touch tablet are large enough that focusing them never zooms the page',
+  { timeout: 45000 },
+  async (f) => {
+    await f.signIn();
+    const touch = await f.browser.newContext({
+      viewport: { width: 1024, height: 900 },
+      hasTouch: true,
+    });
+    await touch.addCookies(await f.page.context().cookies());
+    const page = await touch.newPage();
+    for (const [path, selectors] of [
+      ['/', ['#search-input']],
+      ['/agents.html', ['#mailbox-search', '#skill-instructions']],
+    ]) {
+      await page.goto(f.base + path);
+      assert.equal(await page.locator('link[rel="manifest"]').count(), 1, path);
+      for (const selector of selectors) {
+        const size = await page
+          .locator(selector)
+          .evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+        assert.ok(size >= 16, `${selector} is ${size}px`);
+      }
+    }
+    await touch.close();
+  },
+);

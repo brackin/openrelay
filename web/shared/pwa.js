@@ -27,20 +27,17 @@ export function wireAppViewport() {
   viewport();
 }
 
-function wireInstall({ installButton, settingsButton, showHelp }) {
+function wireInstall({ settingsButton, showHelp }) {
   let deferred;
-  installButton.title = installButton.ariaLabel = 'Install app';
   const labels = () => {
     settingsButton.textContent = standaloneApp(window) ? 'App installed' : 'Install app';
   };
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferred = e;
-    installButton.hidden = standaloneApp(window);
   });
   window.addEventListener('appinstalled', () => {
     deferred = null;
-    installButton.hidden = true;
     labels();
   });
   const install = async () => {
@@ -52,8 +49,6 @@ function wireInstall({ installButton, settingsButton, showHelp }) {
       const event = deferred;
       deferred = null;
       await event.prompt();
-      await event.userChoice;
-      installButton.hidden = true;
     } else
       showHelp(
         'Install app',
@@ -62,7 +57,6 @@ function wireInstall({ installButton, settingsButton, showHelp }) {
           : 'In Chrome, open the ⋮ menu and choose Install app or Add to Home screen.',
       );
   };
-  installButton.addEventListener('click', () => void install());
   settingsButton.addEventListener('click', () => void install());
 
   labels();
@@ -75,7 +69,6 @@ export function createAppExperience(options) {
   banner.textContent = 'You’re offline. Your draft is saved; reconnect to send.';
   const connectivity = () => {
     banner.hidden = navigator.onLine !== false;
-    document.body.classList.toggle('app-offline', !banner.hidden);
   };
   window.addEventListener('online', connectivity);
   window.addEventListener('offline', connectivity);

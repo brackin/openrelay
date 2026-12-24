@@ -60,7 +60,7 @@ function taskButton(tasks, message, thread) {
       },
       control,
     );
-  const control = button('', 'message-task-action', open, {
+  const control = button('', '', open, {
     'aria-label': 'Create task from message',
   });
   control.append(taskIcon(), el('span', '', 'Create task'));
@@ -102,7 +102,7 @@ function messageActions(chat, message) {
     }
     if (thread.kind === 'group' && message.topic_root_id && !state.branch?.root.closed_at) {
       add('reply', 'Reply to message', () => {
-        const control = button('', 'message-reply-action', () => chooseReply(chat, message), {
+        const control = button('', '', () => chooseReply(chat, message), {
           'aria-label': 'Reply to ' + personName(state, message.sender_id),
         });
         control.append(icon('M10 5 3 12l7 7v-5c5 0 8 1 11 5 0-7-3-10-11-10Z'));

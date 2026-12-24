@@ -110,7 +110,6 @@ function principalCard(p, actions) {
     ),
     el('h2', '', p.name),
     el('p', '', p.description || ''),
-    el('small', 'principal-kind', 'Contact'),
     footer,
   );
 }

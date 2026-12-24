@@ -101,9 +101,6 @@
   border-radius: var(--radius-control);
   font-size: var(--text-4xs);
 }
-.header-avatar-stack .presence-dot {
-  display: none;
-}
 .conversation-member-count {
   min-width: 8px;
   font-size: var(--text-sm);

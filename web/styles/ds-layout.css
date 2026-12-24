@@ -41,7 +41,6 @@
   box-shadow: var(--shadow-composer);
 }
 .center-state h1,
-.receiving-header h1,
 .form-card h1,
 .connect-card h1 {
   font-size: var(--text-title);
@@ -95,11 +94,6 @@
   padding: var(--safe-top) calc(var(--bar-inset) + var(--safe-right)) 0
     calc(var(--bar-inset) + var(--safe-left));
   gap: var(--space-4);
-}
-.topbar .brand-icon,
-.sidebar-top .brand-icon {
-  width: 22px;
-  height: 22px;
 }
 .topbar nav {
   display: flex;

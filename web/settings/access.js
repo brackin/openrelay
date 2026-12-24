@@ -346,7 +346,6 @@ function singleClick(selector, work) {
 /** @param {() => void} onSignOut */
 export function init(onSignOut) {
   createAppExperience({
-    installButton: $('#install-app'),
     settingsButton: $('#install-app-settings'),
     banner: $('#connection-banner'),
     showHelp: (title, description) => {

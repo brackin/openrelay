@@ -231,8 +231,6 @@
   color: var(--ink);
 }
 .tasks-empty > svg {
-  width: 44px;
-  height: 44px;
   padding: var(--space-2-5);
   color: var(--accent);
   background: var(--accent-tint);

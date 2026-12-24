@@ -371,8 +371,7 @@
     display: none;
   }
   .task-list-back,
-  .task-list-more,
-  .task-row {
+  .task-list-more {
     min-height: var(--touch-target);
   }
 }
@@ -510,16 +509,5 @@
   100% {
     opacity: 0;
     visibility: hidden;
-  }
-}
-/* Without motion the moment is a colour that fades: nothing scales, rings or rises. */
-@media (prefers-reduced-motion: reduce) {
-  .task-state-label.is-claimed-now,
-  .task-state-label.is-claimed-now:before,
-  .task-facts dd.is-claimed-now .task-fact-person > .avatar,
-  .task-row.is-claimed-now .task-status-mark,
-  .task-card.is-claimed-now .task-card-mark,
-  .task-card.is-claimed-now .task-card-kicker {
-    animation: none;
   }
 }

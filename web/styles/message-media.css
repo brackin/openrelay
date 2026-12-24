@@ -116,8 +116,3 @@
     pointer-events: auto;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .message-media-toggle {
-    transition: none;
-  }
-}

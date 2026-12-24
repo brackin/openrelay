@@ -242,9 +242,7 @@ dialog select,
 .form-card input:not([type='checkbox']),
 .connect-card input,
 .connect-card select,
-.task-field input,
 .task-field textarea,
-.task-field select,
 .receiving-page input,
 .emoji-search {
   display: block;
@@ -282,7 +280,7 @@ textarea::placeholder {
 }
 /* Keep native selection and keyboard handling, with the same disclosure arrow as menus. */
 @media (forced-colors: none) {
-  :is(dialog, .connect-card, .task-field) select:not([multiple], [size]) {
+  :is(dialog, .connect-card) select:not([multiple], [size]) {
     appearance: none;
     padding-right: var(--space-9);
     text-overflow: ellipsis;

@@ -218,7 +218,6 @@ function paintTaskCard(card, task, { name, face, unavailable = false }) {
   card.dataset.signature = signature;
   const { taken, pickedUp } = claimOf(card, task);
   card.replaceChildren();
-  card.classList.toggle('is-unavailable', unavailable);
   card.classList.toggle('is-taken', taken);
 
   cardState(card, task);

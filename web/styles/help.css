@@ -78,7 +78,6 @@
 .help-content h2 {
   font-size: var(--text-section);
   font-weight: 600;
-  letter-spacing: var(--tracking-heading);
   margin: var(--space-6) 0 var(--space-3);
   padding-top: var(--space-6);
   border-top: 1px solid var(--line);
@@ -245,7 +244,6 @@
   }
   .help-contents a {
     padding: var(--space-2);
-    line-height: var(--leading-snug);
   }
   .help-developers {
     margin-top: var(--space-4);
