@@ -146,7 +146,8 @@ class SearchDialog {
     this.dialog.showModal();
     this.input.focus();
     this.input.select();
-    if (!this.input.value.trim()) this.clearResults(EMPTY_PROMPT);
+    // Closing cancelled any request, and older matches may have changed since.
+    this.schedule(this.input.value);
   }
   /** @param {string} value */
   schedule(value) {
