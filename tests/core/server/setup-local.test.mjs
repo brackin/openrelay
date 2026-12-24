@@ -129,7 +129,7 @@ test('Docker packaging keeps a non-root runtime, healthcheck and safe loopback C
   assert.match(dockerignore, /^node_modules$/m);
   assert.match(compose, /127\.0\.0\.1:\$\{PORT:-3000\}:3000/);
   // The advertised origin follows a custom host port.
-  assert.ok(compose.includes('${OPENRELAY_PUBLIC_URL:-http://127.0.0.1:${PORT:-3000}}'));
+  assert.match(compose, /OPENRELAY_PUBLIC_URL:-http:\/\/127\.0\.0\.1:\$\{PORT:-3000\}\}/);
   assert.match(compose, /OPENRELAY_ENV_FILE:\s*\/data\/\.dev\.vars/);
   assert.match(compose, /openrelay-data:\/data/);
 });
