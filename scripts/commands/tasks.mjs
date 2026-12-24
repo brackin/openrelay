@@ -175,10 +175,14 @@ export async function runTask(command, args, request) {
       return request(route('read_task', taskId(args[0])), {
         query: compactSuffix(taskOptions(command, args.slice(1), ['--compact'])),
       });
-    case 'task-history':
+    case 'task-history': {
+      const options = taskOptions(command, args.slice(1), ['--after', '--limit', '--compact']);
+      // History has one form. The switch only prints it on one line.
+      options.delete('--compact');
       return request(route('get_task_history', taskId(args[0])), {
-        query: '?' + taskQuery(taskOptions(command, args.slice(1), ['--after', '--limit'])),
+        query: '?' + taskQuery(options),
       });
+    }
     case 'task-revision': {
       const id = taskId(args[0]);
       const options = taskOptions(command, args.slice(2), ['--compact']);

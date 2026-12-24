@@ -155,6 +155,46 @@ test('a final no-reply decision suppresses a draft but inline mentions remain te
   );
 });
 
+test('an interrupted turn stays pending without holding up later messages', async (t) => {
+  const f = await fixture(t);
+  const stuck = (await f.send('one')).message;
+  const receipts = join(f.root, 'receipts');
+  await mkdir(receipts, { recursive: true });
+  await writeState(join(receipts, stuck.id + '.json'), {
+    message_id: stuck.id,
+    thread_id: stuck.thread_id,
+    url: f.identity.url,
+    principal_id: f.identity.principal_id,
+    phase: 'running',
+  });
+  const engine = new NativeRuntime({
+    root: f.root,
+    runner: { cwd: f.root, argv: ['fixture'], result_protocol: 'claude', timeout_seconds: 10 },
+    identity: f.identity,
+  });
+  const interrupted = engine.run.bind(engine);
+  const answered = [];
+  engine.run = async (input) => {
+    if (input.checkpoint.phase === 'running') return interrupted(input);
+    answered.push(input.message.content);
+    return 'Report ' + input.message.content;
+  };
+  const drain = () => drainNative({ identity: f.identity, root: f.root, engine });
+  // More than one page follows the interrupted message.
+  for (let i = 0; i < 21; i++) await f.send('later ' + i);
+  await assert.rejects(drain(), (error) => {
+    assert.ok(error.message.includes(stuck.id));
+    assert.match(error.message, /openrelay ack/);
+    return true;
+  });
+  assert.equal(answered.length, 21);
+  const pending = async () => (await f.call('/inbox', f.b.token.token)).items.map((m) => m.id);
+  assert.deepEqual(await pending(), [stuck.id], 'never rerun and never acknowledged');
+  await f.call('/messages/' + stuck.id + '/ack', f.b.token.token, {});
+  assert.equal((await drain()).acknowledged, 0);
+  await engine.close();
+});
+
 test('burst inputs remain FIFO; a failed model or oversized output never acknowledges work', async (t) => {
   const f = await fixture(t);
   await f.send('one');
@@ -467,7 +507,7 @@ test('native protocol preserves exact sessions, serializes work, and does not tr
 
   const ambiguous = task('unknown');
   ambiguous.checkpoint.phase = 'running';
-  await assert.rejects(new NativeRuntime(opts).run(ambiguous), /acceptance was interrupted/);
+  await assert.rejects(new NativeRuntime(opts).run(ambiguous), /interrupted before its result/);
 });
 test('setup rejects duplicate workspace options', () => {
   assert.throws(() => setupOptions(['--workspace', '/a', '--workspace', '/b']), /Duplicate/);
@@ -543,7 +583,7 @@ test('Claude streaming reuses a process, resumes the exact session, and retains 
   await engine.close();
   const uncertain = task('msg_uncertain');
   uncertain.checkpoint.phase = 'running';
-  await assert.rejects(new NativeRuntime(opts).run(uncertain), /acceptance was interrupted/);
+  await assert.rejects(new NativeRuntime(opts).run(uncertain), /interrupted before its result/);
 });
 
 test('native preflight overlaps both reads and recovers a finished turn even when skill lookup fails', async (t) => {

@@ -2,7 +2,7 @@
 // Agent identity, explicit connection confirmation and read-only notification diagnostics.
 import { instanceAddress } from '../shared/transport.mjs';
 import { assertProfileTarget, saveProfile } from '../shared/private-profile.mjs';
-import { requireArgs } from './input.mjs';
+import { looksLikeOption, requireArgs, unexpected } from './input.mjs';
 import { route, WEBHOOK_STATES } from '../shared/routes.mjs';
 /** @typedef {import('./session.mjs').Session} Session */
 export const wakeState = (wake) =>
@@ -155,6 +155,8 @@ export const connectionCommands = {
   connect,
   register({ args, request }) {
     requireArgs(args, 1);
+    const option = args.find(looksLikeOption);
+    if (option) throw unexpected('register', option, { allowed: [], usage: 'Use register NAME.' });
     return request(route('update_me'), { body: { name: args.join(' ') } });
   },
   async web({ args, rawInstance }) {

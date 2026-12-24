@@ -71,6 +71,14 @@ globalThis.fetch=async (input,options={})=>{
   return { ...result, requests, profile };
 }
 
+test('damaged connection instructions are refused without printing the key or a stack trace', async (t) => {
+  const root = await tempDirectory(t, 'openrelay-install-input-');
+  const installer = join(repository, 'scripts/install.mjs');
+  const result = await runCli(['--from-stdin'], installer, cliEnv(root), `"${token}" oops`);
+  assert.equal(result.code, 1);
+  assert.equal(result.stderr, 'Connection instructions are not valid JSON. Copy them again.\n');
+});
+
 for (const url of [
   'http://openrelay.example',
   'https://user:password@openrelay.example',

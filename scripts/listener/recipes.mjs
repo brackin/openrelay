@@ -1,7 +1,7 @@
 // @ts-check
 // Runner recipes: built-in native runtimes (--runtime) or a custom recipe file (--runner-file),
 // and the checks every recipe passes before install saves it.
-import { access } from 'node:fs/promises';
+import { access, stat } from 'node:fs/promises';
 import { resolve, isAbsolute } from 'node:path';
 import { nativeHosts, runtimeExecutable } from '../shared/executables.mjs';
 import { spawnSync } from 'node:child_process';
@@ -27,10 +27,10 @@ function openclawAgent(executable, { cwd, workspace, env }) {
   let items;
   try {
     items = JSON.parse(list.stdout);
-  } catch {
+  } catch {}
+  if (!Array.isArray(items))
     throw Error('Initialize your OpenClaw agent before enabling receiving.');
-  }
-  const selected = items.find((p) => p.id === (env.OPENRELAY_OPENCLAW_AGENT || 'main'));
+  const selected = items.find((p) => p?.id === (env.OPENRELAY_OPENCLAW_AGENT || 'main'));
   if (!selected?.workspace) throw Error('Choose a configured OpenClaw agent.');
   if (workspace && resolve(selected.workspace) !== cwd)
     throw Error('OpenClaw workspace differs from --workspace; use its configured workspace.');
@@ -100,8 +100,8 @@ function validatePreload(runner) {
 async function validateRunner(runner) {
   if (!validArgv(runner))
     throw new Error('Runner needs absolute argv[0] and cwd; arguments must be strings.');
-  await access(runner.argv[0]);
-  await access(runner.cwd);
+  if (!(await stat(runner.argv[0])).isFile() || !(await stat(runner.cwd)).isDirectory())
+    throw new Error('Runner argv[0] must be a program and cwd a directory.');
   if (runner.result_protocol !== undefined && !nativeHosts.includes(runner.result_protocol))
     throw Error('Runner result_protocol must name a supported native host.');
   validatePreload(runner);

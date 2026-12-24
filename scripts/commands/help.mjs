@@ -141,7 +141,7 @@ const compactReads =
   'Full message content, IDs, timestamps, replies, reactions and page cursors remain; ' +
   'retry keys and member/follower lists are omitted. A contact-directory lookup is added only when names are missing. ' +
   'chats --compact minifies its existing fields. Bare inbox, even with --compact, saves no reaction progress; only inbox --page saves it. ' +
-  'Every other command accepts --compact too and prints one-line JSON; ack and send receipts are always one line. ' +
+  'Every other command that calls the instance accepts --compact too and prints one-line JSON; ack and send receipts are always one line. ' +
   'With --compact, client_update names a newer release without its notes (update --check lists them). Default JSON is unchanged.';
 const retries =
   'Message sends accept --idempotency-key KEY (or OPENRELAY_IDEMPOTENCY_KEY). On uncertain delivery, retry the exact same payload with the reported key; use a new key only for a new message. ' +

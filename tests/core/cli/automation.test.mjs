@@ -493,19 +493,20 @@ test('opt-in runner input preserves complete pending messages without leaking pr
   const empty = await run();
   assert.equal(empty.pending_after, false);
   assert.equal(await readFile(capture, 'utf8'), 'not launched');
+  const install = () =>
+    automation(['install', '--runner-file', recipePath, '--manager', 'process'], context);
+  await writeFile(recipePath, JSON.stringify({ ...recipe, argv: [process.cwd()] }));
+  await assert.rejects(install(), /argv\[0\] must be a program/);
   await writeFile(recipePath, JSON.stringify({ ...recipe, input_protocol: 'unknown-v2' }));
   await rejectWithoutLaunching(/input_protocol must be openrelay-wake-v1/);
-  await assert.rejects(
-    automation(['install', '--runner-file', recipePath, '--manager', 'process'], context),
-    /input_protocol must be openrelay-wake-v1/,
-  );
+  await assert.rejects(install(), /input_protocol must be openrelay-wake-v1/);
   assert.equal(
     calls.some((path) => path.endsWith('/ack')),
     false,
   );
 });
 
-test('native runtime recipes resolve absolute executables and reuse saved host configuration', async () => {
+test('native runtime recipes resolve absolute executables and reuse saved host configuration', async (t) => {
   const env = {
     PATH: process.env.PATH,
     OPENRELAY_CODEX_CLI: process.execPath,
@@ -522,6 +523,13 @@ test('native runtime recipes resolve absolute executables and reuse saved host c
   assert.equal(claude.mode, 'native');
   assert.deepEqual(claude.argv, [process.execPath]);
   await assert.rejects(runtimeRecipe('missing', process.cwd(), env), /--runtime/);
+  // An unfinished OpenClaw setup lists null instead of its agents.
+  const openclaw = join(await tempDirectory(t, 'openrelay-openclaw-'), 'openclaw');
+  await writeFile(openclaw, '#!/bin/sh\necho null\n', { mode: 0o700 });
+  await assert.rejects(
+    runtimeRecipe('openclaw', process.cwd(), { ...env, OPENRELAY_OPENCLAW_CLI: openclaw }),
+    /Initialize your OpenClaw agent/,
+  );
   await assert.rejects(runtimeRecipe('codex', process.cwd(), { PATH: '' }), /not installed/);
 });
 

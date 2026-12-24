@@ -6,15 +6,12 @@
 // check forwarded to its native runtime, or an SSE wake hint), retrying failures with backoff.
 import { supervise, serveChecks } from './process.mjs';
 import { NativeRuntime } from './native-runtime.mjs';
+import { InterruptedTurn } from './native-peer.mjs';
 import { startEventStream } from './event-stream.mjs';
 import { backoff, pause } from '../shared/private-state.mjs';
 import { readJSON, locked, connectionEnv } from './context.mjs';
 
 /** @typedef {import('./context.mjs').ListenerContext} ListenerContext */
-
-// An interrupted native acceptance needs inspection, never an automatic rerun.
-const NEEDS_INSPECTION =
-  /acceptance was interrupted|already exists without a completed result|Inspect.*session before retrying/;
 
 /**
  * listen foreground: supervise a process-managed listener in this process.
@@ -55,7 +52,8 @@ function deliveries(stopped, check) {
           retry = value?.skipped ? 1000 : null;
           if (!value?.skipped) failures = 0;
         } catch (error) {
-          retry = NEEDS_INSPECTION.test(error.message) ? null : backoff(failures++, 1000, 60000);
+          // Only a person can settle an interrupted turn. Checking again soon would not help.
+          retry = error instanceof InterruptedTurn ? null : backoff(failures++, 1000, 60000);
         }
       }
     },

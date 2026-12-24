@@ -234,7 +234,12 @@ async function readStdinConfig() {
     input += bytes;
     if (input.length > 8192) throw new Error('Connection instructions are too large.');
   }
-  return JSON.parse(input);
+  try {
+    return JSON.parse(input);
+  } catch {
+    // The parser's own message quotes the input, which holds the access key.
+    throw new Error('Connection instructions are not valid JSON. Copy them again.');
+  }
 }
 
 async function readInteractiveConfig() {
@@ -250,24 +255,17 @@ async function readInteractiveConfig() {
       throw new Error(
         'Provide OPENRELAY_TOKEN through your secret manager, or use the connection instructions copied from the web client.',
       );
-    const me = await fetch(url + '/api/v1' + ROUTES.read_me.path, {
-      method: ROUTES.read_me.method,
-      headers: { Authorization: `Bearer ${token}` },
-      redirect: 'error',
-    });
-    if (!me.ok) throw new Error('This access key is invalid.');
-    const principal = /** @type {{ principal: { id: string, name: string } }} */ (await me.json())
-      .principal;
-    const directory = await fetch(url + '/api/v1' + ROUTES.list_principals.path, {
-      method: ROUTES.list_principals.method,
-      headers: { Authorization: `Bearer ${token}` },
-      redirect: 'error',
-    });
-    const owner = /** @type {{ id: string }} */ (
-      /** @type {{ items: { id: string, kind: string }[] }} */ (await directory.json()).items.find(
-        (p) => p.kind === 'owner',
-      )
-    );
+    /** @param {'read_me' | 'list_principals'} name @returns {Promise<any>} */
+    const read = async (name) => {
+      const response = await fetch(url + '/api/v1' + ROUTES[name].path, {
+        headers: { Authorization: `Bearer ${token}` },
+        redirect: 'error',
+      });
+      if (!response.ok) throw new Error('This access key is invalid.');
+      return response.json();
+    };
+    const { principal } = await read('read_me');
+    const owner = (await read('list_principals')).items.find((p) => p.kind === 'owner');
     console.log(`Hello, ${principal.name}. Connect using the Relay CLI.`);
     return {
       url,
@@ -437,4 +435,7 @@ async function main() {
   console.log(joinGuidance(config, setup.status, !!process.env.OPENRELAY_BUNDLED_DIRECTORY));
 }
 
-await main();
+await main().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
