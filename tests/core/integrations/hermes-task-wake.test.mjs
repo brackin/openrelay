@@ -2,14 +2,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { deliveryFixture } from '../../helpers/native-server.mjs';
 import { automation } from '../../../scripts/listener/automation.mjs';
-import { requestJSON } from '../../../scripts/shared/transport.mjs';
-import { startDirect } from '../../../scripts/listener/direct-delivery.mjs';
+import { startEventStream } from '../../../scripts/listener/event-stream.mjs';
 
 // Only a hung CLI may be killed; a loaded host can make a healthy command slow.
 const execute = promisify(execFile),
@@ -35,16 +33,9 @@ async function fixture(t) {
   };
   return { root, app, url, call, owner, planner, atlas, muse, env, profile };
 }
-const freePort = async () => {
-  const socket = createServer();
-  await new Promise((done) => socket.listen(0, '127.0.0.1', done));
-  const { port } = socket.address();
-  await new Promise((done) => socket.close(done));
-  return port;
-};
 
 test(
-  'a direct assignment wakes the configured Hermes model and the listener verifies task completion',
+  'a direct assignment wakes the configured Hermes model via SSE and the listener verifies task completion',
   { concurrency: false, timeout: hangGuard * 2 },
   async (t) => {
     const f = await fixture(t),
@@ -99,24 +90,30 @@ console.log(JSON.stringify({ type: 'result', exit_code: 0, session_id: 'task-fix
     const listen = () =>
       automation('listen', ['run'], { cli, env: { ...f.env, OPENRELAY_CONFIG: atlasProfile } });
 
-    // Direct ingress runs a listener check when a signed hint arrives, as `listen watch` does.
+    // Outbound SSE wake runs a listener check when a wake hint arrives, as `listen watch` does.
+    const { promise: ready, resolve: markReady } = Promise.withResolvers();
     const { promise: woken, resolve: finish } = Promise.withResolvers();
-    const endpoint = 'http://127.0.0.1:' + (await freePort()) + '/openrelay/direct';
-    const receiver = await startDirect({
-      identity: { url: f.url, principal_id: atlasId, token: f.atlas.token.token },
-      root: state,
-      env: { OPENRELAY_DIRECT_URL: endpoint },
-      request: requestJSON,
-      onWork: async () =>
+    let initialized = false;
+    const stop = new AbortController();
+    const stream = startEventStream({
+      identity: { url: f.url, token: f.atlas.token.token },
+      signal: stop.signal,
+      onWork: async () => {
+        if (!initialized) {
+          initialized = true;
+          markReady();
+          return;
+        }
         finish(
           await listen().then(
             (value) => ({ value }),
             (error) => ({ error }),
           ),
-        ),
+        );
+      },
     });
-    t.after(() => receiver.close());
-    assert.equal(receiver.available, true);
+    t.after(() => stream.close());
+    await ready;
 
     // Another agent assigns the work with its CLI, which forwards the task's signed direct hint.
     const created = execute(
@@ -160,27 +157,37 @@ console.log(JSON.stringify({ type: 'result', exit_code: 0, session_id: 'task-fix
   },
 );
 
-test('an any-agent offer signals each listening agent with the task reference', async (t) => {
-  const { atlas, muse, owner, call } = await fixture(t);
+test('an any-agent offer wakes each listening agent over SSE with the task reference in inbox', async (t) => {
+  const { url, atlas, muse, owner, call } = await fixture(t);
   const agents = [atlas, muse];
-  for (const [index, agent] of agents.entries()) {
-    await call('/receiver/direct', agent.token.token, {
-      endpoint: 'https://agent' + index + '.example.test/openrelay/direct',
-      signing_key: String(index + 1).repeat(64),
+  const stop = new AbortController();
+  const wakes = [];
+  for (const agent of agents) {
+    let initialized = false;
+    const ready = Promise.withResolvers(),
+      woken = Promise.withResolvers();
+    const stream = startEventStream({
+      identity: { url, token: agent.token.token },
+      signal: stop.signal,
+      onWork: () => {
+        if (!initialized) {
+          initialized = true;
+          ready.resolve();
+        } else woken.resolve(agent.principal.id);
+      },
     });
+    t.after(() => stream.close());
+    await ready.promise;
+    wakes.push(woken.promise);
   }
   const created = await call('/tasks', owner.access_key, {
     title: 'Compare cancellation policies',
     available_to_agents: true,
     idempotency_key: crypto.randomUUID(),
   });
-  const hints = created.direct.map((hint) => JSON.parse(hint.payload));
-  assert.deepEqual(
-    hints.map((hint) => hint.recipient_id).sort(),
-    agents.map((agent) => agent.principal.id).sort(),
-  );
+  const wokenIds = await Promise.all(wakes);
+  assert.deepEqual(wokenIds.sort(), agents.map((agent) => agent.principal.id).sort());
   const notice = { kind: 'task', task_id: created.task.id, event: 'available' };
-  for (const hint of hints) assert.deepEqual(hint.message.content, notice);
   for (const agent of agents) {
     const inbox = await call('/inbox?attention_only=1', agent.token.token);
     assert.deepEqual(

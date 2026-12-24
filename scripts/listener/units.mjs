@@ -12,7 +12,7 @@ import { processStatus } from './process.mjs';
 
 /** @typedef {import('./context.mjs').ListenerContext} ListenerContext */
 
-// Proxy, runtime-home and direct-delivery settings the units keep when the installer has them.
+// Proxy, runtime-home and event-stream settings the units keep when the installer has them.
 const PASSED_ENVIRONMENT = [
   'HTTPS_PROXY',
   'HTTP_PROXY',
@@ -25,11 +25,7 @@ const PASSED_ENVIRONMENT = [
   'NODE_USE_ENV_PROXY',
   'CODEX_HOME',
   'CLAUDE_CONFIG_DIR',
-  'OPENRELAY_DIRECT_URL',
-  'OPENRELAY_DIRECT_PORT',
-  'OPENRELAY_DIRECT_BIND',
-  'OPENRELAY_TUNNEL',
-  'OPENRELAY_CLOUDFLARED',
+  'OPENRELAY_EVENT_STREAM',
 ];
 
 /** @param {string} value */

@@ -119,11 +119,11 @@ async function resend(c: SignedIn, message: Stored) {
     'SELECT recipient_id FROM deliveries WHERE message_seq=? AND acked_at IS NULL AND wake_requested=1',
     message.seq,
   ).map((r) => r.recipient_id);
-  const direct = await signalMessage(c, { message, recipients, replayed: true });
+  await signalMessage(c, { message, recipients, replayed: true });
   const saved = broadcastSequences(c.env, [message]).has(message.seq)
     ? { ...message, notify: 'all' as const }
     : message;
-  return reply({ message: saved, replayed: true, direct });
+  return reply({ message: saved, replayed: true });
 }
 export const sendMessage = operation({
   client: 'send_message',
@@ -181,20 +181,12 @@ export const sendMessage = operation({
       });
       return { sent, plan };
     });
-    const direct = await signalMessage(c, {
+    await signalMessage(c, {
       message: sent,
       recipients: plan.recipients,
       replayed: false,
     });
-    // An empty direct list is left out of the JSON.
-    return reply(
-      {
-        message: sent,
-        replayed: false,
-        direct: direct.length ? direct : undefined,
-      },
-      201,
-    );
+    return reply({ message: sent, replayed: false }, 201);
   },
   mcp: {
     readOnly: false,

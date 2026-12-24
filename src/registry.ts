@@ -126,7 +126,7 @@ export const routes: Table = [
   ...receiverOperations,
   {
     method: '*',
-    path: /^\/receiver\/(?:lease|direct|events)$/,
+    path: /^\/receiver\/(?:lease|events)$/,
     auth: 'signed-in',
     run: receiverFallback,
   },

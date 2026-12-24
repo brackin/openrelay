@@ -981,8 +981,8 @@ test('browser push documents and enforces human session auth for every method', 
   }
 });
 
-test('compatibility receiver contracts retain leases, direct registration and optional send/ACK fencing', async (t) => {
-  const { call, db, owner, agent, key } = await contractFixture(t);
+test('compatibility receiver contracts retain leases and optional send/ACK fencing', async (t) => {
+  const { call, owner, agent, key } = await contractFixture(t);
   const holder = 'receiver_contract_a',
     successor = 'receiver_contract_b';
   const { data: lease } = await call('/receiver/lease', { key, body: { holder } });
@@ -992,30 +992,13 @@ test('compatibility receiver contracts retain leases, direct registration and op
   assert.deepEqual((await call('/receiver/lease', { key, body: { holder: successor } })).data, {
     acquired: false,
   });
-  const direct = {
-    endpoint: 'https://receiver.example.test/openrelay/direct',
-    signing_key: 'a'.repeat(64),
-  };
-  for (const [path, body] of [
-    ['/receiver/lease', { holder }],
-    ['/receiver/direct', direct],
-  ]) {
-    await call(path, { body, status: 401 });
-    const { data } = await call(path, { key: owner.access_key, body, status: 403 });
-    assert.equal(data.error.code, 'agent_required');
-  }
-  await call('/receiver/direct', { key, body: direct });
-  await call('/receiver/direct', { key, method: 'DELETE', body: { signing_key: 'b'.repeat(64) } });
-  assert.ok(
-    db.prepare('SELECT 1 FROM direct_receivers WHERE principal_id=?').get(agent.principal.id) ??
-      null,
-  );
-  await call('/receiver/direct', { key, method: 'DELETE', body: direct });
-  assert.equal(
-    db.prepare('SELECT 1 FROM direct_receivers WHERE principal_id=?').get(agent.principal.id) ??
-      null,
-    null,
-  );
+  await call('/receiver/lease', { body: { holder }, status: 401 });
+  const { data: nonAgent } = await call('/receiver/lease', {
+    key: owner.access_key,
+    body: { holder },
+    status: 403,
+  });
+  assert.equal(nonAgent.error.code, 'agent_required');
   const body = { to: [owner.principal.id], type: 'text', content: 'Receiver fixture' };
   const { data: incoming } = await call('/messages', {
     key: owner.access_key,

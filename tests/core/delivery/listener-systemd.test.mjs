@@ -91,7 +91,7 @@ async function fixture(t) {
     HOME: root,
     PATH: bin + ':' + dirname(process.execPath) + ':/usr/bin:/bin',
     OPENRELAY_CONFIG: profile,
-    OPENRELAY_TUNNEL: 'off',
+    OPENRELAY_EVENT_STREAM: '0',
     CODEX_HOME: '/codex%home',
     FIXTURE_SYSTEMCTL_LOG: log,
     FIXTURE_SYSTEMCTL: rules,
@@ -135,7 +135,7 @@ function expectedUnits(f, { system, seconds }) {
     'Environment=' + q('HOME=' + f.root),
     'Environment=' + q('PATH=' + path),
     'Environment=' + q('CODEX_HOME=/codex%home'),
-    'Environment=' + q('OPENRELAY_TUNNEL=off'),
+    'Environment=' + q('OPENRELAY_EVENT_STREAM=0'),
   ];
   const exec = (verb) => 'ExecStart=' + [process.execPath, cli, 'listen', verb].map(q).join(' ');
   return {

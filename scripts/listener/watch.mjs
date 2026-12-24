@@ -7,9 +7,7 @@
 // due scheduled messages once a second.
 import { supervise, serveChecks } from './process.mjs';
 import { NativeRuntime } from './native-runtime.mjs';
-import { startDirect } from './direct-delivery.mjs';
 import { startEventStream } from './event-stream.mjs';
-import { requestJSON } from '../shared/transport.mjs';
 import { backoff, pause } from '../shared/private-state.mjs';
 import { readJSON, locked, connectionEnv } from './context.mjs';
 import { flushScheduled } from './outbox.mjs';
@@ -119,26 +117,6 @@ async function residentRuntime(ctx, runnerFile, signal) {
     : null;
 }
 /**
- * Direct ingress, when it starts. Optional ingress must never disable outbound receiving.
- * @param {ListenerContext} ctx
- * @param {AbortSignal} signal
- * @param {() => unknown} onWork
- */
-async function optionalDirect(ctx, signal, onWork) {
-  try {
-    return await startDirect({
-      identity: ctx.identity,
-      root: ctx.root,
-      env: ctx.env,
-      signal,
-      onWork,
-      request: requestJSON,
-    });
-  } catch {
-    return { close: async () => {} };
-  }
-}
-/**
  * listen watch. `runCheck` runs one listen run check in this process; it reads the profile and
  * settings again, and a native recipe's check uses this watch's resident runtime.
  * @param {ListenerContext} ctx
@@ -155,7 +133,6 @@ export async function watch(ctx, runCheck) {
     const engine = await residentRuntime(ctx, settings.runner_file, controller.signal);
     const requests = checkRequests();
     const stopHost = engine ? await serveChecks(ctx.root, requests.request) : null;
-    const direct = await optionalDirect(ctx, controller.signal, requests.request);
     const stream = startEventStream({
       identity: ctx.identity,
       env: ctx.env,
@@ -171,7 +148,6 @@ export async function watch(ctx, runCheck) {
       controller.abort();
       clearInterval(scheduled);
       await stream.close();
-      await direct.close();
       await stopHost?.();
       await engine?.close();
       process.removeListener('SIGTERM', stop);

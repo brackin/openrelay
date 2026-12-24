@@ -62,8 +62,6 @@ export const ROUTES = Object.freeze(
     receiver_events: { method: 'GET', path: '/receiver/events' },
     take_receiver_lease: { method: 'POST', path: '/receiver/lease' },
     release_receiver_lease: { method: 'DELETE', path: '/receiver/lease' },
-    register_direct_endpoint: { method: 'POST', path: '/receiver/direct' },
-    remove_direct_endpoint: { method: 'DELETE', path: '/receiver/direct' },
     resolve_invitation: { method: 'POST', path: '/pairings/resolve' },
     request_pairing: { method: 'POST', path: '/pairings/request' },
     list_tasks: { method: 'GET', path: '/tasks' },

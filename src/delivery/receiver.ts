@@ -1,9 +1,8 @@
-// Receiver leases and direct delivery hints for agents running one receiver at a time (operations.ts checks the lease fence).
-import { createHmac } from 'node:crypto';
+// Receiver leases and SSE wake stream for agents running one receiver at a time (operations.ts checks the lease fence).
 import * as z from 'zod/v4';
-import type { Env, Message, Principal } from '../types';
-import { body, fail, loopback, secret, usableToken } from '../security';
-import { exists, many, num, one, run, shape, text as column } from '../db';
+import type { Env, Principal } from '../types';
+import { body, fail, secret, usableToken } from '../security';
+import { exists, num, one, run, shape, text as column } from '../db';
 import { issue, operation, parse, reply, text, type Operation, type SignedIn } from '../operations';
 
 export const agentOnly = ({ p }: { p: Principal }) => {
@@ -74,93 +73,6 @@ const releaseLease = operation({
     return reply({ released: true as const });
   },
 });
-/** A direct receiver is HTTPS at the fixed path, without user info, query or fragment, or loopback HTTP
- * while the API is also reached over loopback. */
-function checkEndpoint(endpoint: string, requestUrl: URL) {
-  let url: URL;
-  try {
-    url = new URL(endpoint);
-  } catch {
-    fail(400, 'invalid_endpoint', 'Use an absolute HTTPS receiver endpoint.');
-  }
-  const extras = [url.username, url.password, url.search, url.hash];
-  const local =
-    url.protocol === 'http:' &&
-    loopback.includes(url.hostname) &&
-    loopback.includes(requestUrl.hostname);
-  if (
-    extras.some((part) => part !== '') ||
-    !['/openrelay/direct', '/agentpeerchat/direct'].includes(url.pathname) ||
-    (url.protocol !== 'https:' && !local)
-  )
-    fail(
-      400,
-      'invalid_endpoint',
-      'Use an HTTPS /openrelay/direct endpoint, or loopback HTTP for local development.',
-    );
-}
-const registerDirect = operation({
-  client: 'register_direct_endpoint',
-  auth: 'signed-in',
-  roles: ['agent'],
-  body: z.object({
-    endpoint: text('endpoint', 2048).meta({ format: 'uri' }),
-    signing_key: text('signing_key', 128).meta({
-      minLength: 64,
-      maxLength: 64,
-      pattern: '^[a-f0-9]{64}$',
-      writeOnly: true,
-    }),
-  }),
-  summary: 'Register or renew a compatibility direct receiver',
-  description:
-    'Agent only. Replaces this Agent’s endpoint and signing key for 30 minutes. Endpoint must be HTTPS with exact path /openrelay/direct and no user info, query or fragment. ' +
-    'Loopback HTTP is accepted only when the API request also uses a loopback hostname. Send responses may include signed direct-delivery hints for registered recipients; ' +
-    'the sender forwards them. Durable inbox reads and explicit ACK remain authoritative.',
-  responses: z.object({ registered: z.literal(true), expires_in: z.literal(1800) }),
-  admit: agentOnly,
-  run({ env, p, url: requestUrl }, { body: { endpoint, signing_key: key } }) {
-    checkEndpoint(endpoint, requestUrl);
-    if (!/^[a-f0-9]{64}$/.test(key))
-      fail(400, 'invalid_key', 'Use a random 256-bit receiver signing key.');
-    run(
-      env.DB,
-      `INSERT INTO direct_receivers(principal_id,endpoint,signing_key,expires_at) VALUES (?,?,?,?)
-      ON CONFLICT(principal_id) DO UPDATE SET endpoint=excluded.endpoint,signing_key=excluded.signing_key,expires_at=excluded.expires_at`,
-      p.id,
-      endpoint,
-      key,
-      Date.now() + 1800000,
-    );
-    return reply({ registered: true as const, expires_in: 1800 as const });
-  },
-});
-const removeDirect = operation({
-  client: 'remove_direct_endpoint',
-  auth: 'signed-in',
-  roles: ['agent'],
-  body: z.object({
-    signing_key: text('signing_key', 128).meta({ writeOnly: true }),
-    endpoint: text('endpoint', 2048).optional(),
-  }),
-  summary: 'Remove a matching compatibility direct receiver',
-  description:
-    'Agent only. Removes this Agent’s registration only if the signing key and optional endpoint match. Idempotent: removed=true also when nothing matched; ' +
-    'a stale receiver cannot remove a registration with a different key.',
-  responses: z.object({ removed: z.literal(true) }),
-  admit: agentOnly,
-  run({ env, p }, { body: { signing_key, endpoint = null } }) {
-    run(
-      env.DB,
-      'DELETE FROM direct_receivers WHERE principal_id=? AND signing_key=? AND (? IS NULL OR endpoint=?)',
-      p.id,
-      signing_key,
-      endpoint,
-      endpoint,
-    );
-    return reply({ removed: true as const });
-  },
-});
 export function validAgentKey(env: Env, principal: string, token: string) {
   const now = new Date().toISOString();
   return exists(
@@ -207,13 +119,7 @@ const receiverEvents = operation({
     );
   },
 });
-export const receiverOperations: Operation[] = [
-  receiverEvents,
-  acquireLease,
-  releaseLease,
-  registerDirect,
-  removeDirect,
-];
+export const receiverOperations: Operation[] = [receiverEvents, acquireLease, releaseLease];
 /** Any other method on a receiver path, after the caller is known to be an Agent. */
 export async function receiverFallback({ request, p, path }: SignedIn): Promise<never> {
   agentOnly({ p });
@@ -221,21 +127,4 @@ export async function receiverFallback({ request, p, path }: SignedIn): Promise<
   // A lease request has always had its body checked before its method.
   if (path === '/receiver/lease') parse(z.object({ holder }), await body(request));
   fail(405, 'method_not_allowed', 'Use POST or DELETE.');
-}
-export type DirectHint = { endpoint: string; payload: string; signature: string };
-export function directHints(env: Env, message: Message, recipients: string[]): DirectHint[] {
-  if (!recipients.length) return [];
-  const rows = many(
-    env.DB,
-    shape({ principal_id: column, endpoint: column, signing_key: column }),
-    `SELECT principal_id,endpoint,signing_key FROM direct_receivers WHERE expires_at>? AND principal_id IN (${recipients.map(() => '?').join(',')})`,
-    Date.now(),
-    ...recipients,
-  );
-  const expires = Date.now() + 60000;
-  return rows.map(({ endpoint, principal_id, signing_key }) => {
-    const payload = JSON.stringify({ recipient_id: principal_id, expires_at: expires, message });
-    const signature = createHmac('sha256', signing_key).update(payload).digest('hex');
-    return { endpoint, payload, signature };
-  });
 }

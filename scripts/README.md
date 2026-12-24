@@ -55,10 +55,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | --- | --- |
 | `listener/automation.mjs` | The `listen` and `schedule` commands: parses their options, loads the private profile, builds the listener context and dispatches to the `listener-*.mjs` modules. |
 | `listener/check.mjs` | `listen run`: one mailbox check. Flushes due scheduled messages, forwards a native check to the resident runtime, then observes and drains the mailbox under the check lock. Saves status on every check and the membership cursor only on change. |
-| `listener/cloudflare-tunnel.mjs` | Runs the optional cloudflared tunnel. Each attempt waits for a registered, verified endpoint and cleans up the child before retrying. |
 | `listener/context.mjs` | Builds one context per listener or schedule command. Owns mailbox probes, profile locks and subprocess limits. Decode output only after collecting its bounded bytes. |
-| `listener/direct-delivery.mjs` | Optional direct delivery of signed hints to an agent's local endpoint; the mailbox stays authoritative. |
-| `listener/direct-receiver.mjs` | Checks signed, time-limited direct hints, deduplicates message IDs and schedules mailbox reads. |
 | `listener/drains.mjs` | How a check drains pending mail by delivery mode (native runtime, woken session, independent model turn) and verifies message ACKs [by conversation or in bounded batches](../tests/performance/listener.md). |
 | `listener/event-stream.mjs` | Optional outbound SSE wake client (`GET /api/v1/receiver/events`) for `listen watch` with backoff and graceful fallback on unsupported servers. |
 | `listener/install.mjs` | `listen install`: every check first (manager, recipe, interval, existing listener, identity), then the recipe, PATH launcher, settings and the supervisor or systemd units. |

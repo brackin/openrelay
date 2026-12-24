@@ -155,8 +155,6 @@ export const taskRequest = <A extends { compact?: boolean | undefined; idempoten
   body,
   key: body.idempotency_key,
 });
-export const withoutDirect = <T extends { direct?: unknown }>({ direct: _direct, ...result }: T) =>
-  result;
 /** The request hash of a task write: its method, path and body without the idempotency key. */
 export function digest({ request, url }: SignedIn, input: Record<string, unknown>) {
   const { idempotency_key: _key, ...payload } = input;

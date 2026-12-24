@@ -3,7 +3,6 @@
 // Keep the serialized body and idempotency key identical across every attempt.
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { deliverDirect } from '../listener/direct-delivery.mjs';
 import { backoff } from './private-state.mjs';
 import { ROUTES } from './routes.mjs';
 const transient = new Set([408, 429, 500, 502, 503, 504]);
@@ -231,10 +230,7 @@ async function attemptRequest(request, deadline, { fetchImpl, now }) {
     });
     noteRelease(response);
     const data = await jsonBody(response);
-    if (response.ok && data !== undefined) {
-      if (request.send && data.direct) await deliverDirect(data.direct, { fetchImpl });
-      return { data };
-    }
+    if (response.ok && data !== undefined) return { data };
     failure.error = responseError(response, data);
     if (permanentFailure(response)) throw failure.error;
     failure.retryAfter = response.headers.get('Retry-After');

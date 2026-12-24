@@ -374,7 +374,7 @@ function shutdown({
 }
 
 // Receiver lease/direct renewals never alter browser-visible state.
-const INTERNAL_AGENT_ROUTES = new Set(['/api/v1/receiver/lease', '/api/v1/receiver/direct']);
+const INTERNAL_AGENT_ROUTES = new Set(['/api/v1/receiver/lease']);
 /**
  * Runs the shared worker for one HTTP request and writes its reply.
  * @param {{ worker: Worker, environment: any, context: unknown, origin: URL, streams: Set<Outgoing> }} parts

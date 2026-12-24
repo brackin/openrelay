@@ -6,8 +6,7 @@
 // and the settings; the private identity, recipe and queue stay.
 import { rm } from 'node:fs/promises';
 import { processStatus, startProcess, stopProcess } from './process.mjs';
-import { clearDirectState } from './direct-delivery.mjs';
-import { readJSON, locked, identityState } from './context.mjs';
+import { locked, identityState } from './context.mjs';
 import { timerState, unitState, stopUnits, deleteUnits, systemctl } from './units.mjs';
 import { queue, waiting } from './outbox.mjs';
 
@@ -24,20 +23,6 @@ const watchRunning = (ctx, managed) =>
   managed
     ? managed.watch_active
     : Boolean(ctx.settings?.realtime) && unitState(ctx, 'is-active', ctx.units.watch) === 'active';
-/**
- * The published direct-delivery state. Terminal states (disabled opt-out, cleared listener) stay
- * authoritative; only a crash-stale active attempt is rewritten as stopped.
- * @param {any} direct
- * @param {boolean} watchActive
- */
-function settleDirect(direct, watchActive) {
-  if (direct && !watchActive && !['stopped', 'disabled', 'cleared'].includes(direct.state)) {
-    direct.available = false;
-    direct.state = 'stopped';
-    direct.endpoint = null;
-  }
-  return direct;
-}
 /**
  * Whether the listener is installed, running and enabled at boot.
  * @param {ListenerContext} ctx
@@ -65,14 +50,13 @@ export async function status(ctx) {
   const managed = ctx.processManaged ? await processStatus(ctx.root) : null,
     timer = timerState(ctx);
   const watchActive = watchRunning(ctx, managed);
-  const direct = settleDirect(await readJSON(at('direct-state.json'), null), watchActive);
   const queued = (await queue(ctx)).filter(waiting);
   return {
     manager: settings?.manager || 'systemd',
     persistence: ctx.processManaged ? 'host_lifetime' : 'service_manager',
     process: managed,
     receiving_transport: 'periodic',
-    realtime: { ...(direct ? { direct } : {}), active: watchActive },
+    realtime: { active: watchActive },
     delivery_mode: settings?.delivery_mode || 'independent',
     last_wake_check: await identityState(ctx, at('last-wake.json')),
     ...installation(ctx, managed, timer),
@@ -128,9 +112,6 @@ export async function remove(ctx) {
   return locked(ctx.at('lock.json'), async () => {
     if (settings && settings.manager !== 'process') await deleteUnits(ctx, settings);
     await rm(ctx.paths.settings, { force: true });
-    // The removed listener owned its direct receiver; clear that state so listen
-    // status never reports a stale tunnel. The private identity stays untouched.
-    await clearDirectState(ctx.root);
     return { removed: true, queued_messages_preserved: true };
   });
 }

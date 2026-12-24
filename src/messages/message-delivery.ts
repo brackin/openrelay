@@ -1,8 +1,7 @@
-// Post-commit message signals for wake timers, browser push and direct hints.
+// Post-commit message signals for agent SSE wakes, webhook timers and browser push.
 import type { Message } from '../types';
 import type { SignedIn } from '../operations';
 import { notifyPush } from '../delivery/push-delivery';
-import { directHints } from '../delivery/receiver';
 
 /** A committed message and the recipients to signal. A replay sends no second push. */
 type Delivery = { message: Message; recipients: string[]; replayed: boolean };
@@ -34,5 +33,4 @@ export async function signalMessage(
     if (ctx) ctx.waitUntil(job);
     else await job;
   }
-  return directHints(env, message, recipients);
 }

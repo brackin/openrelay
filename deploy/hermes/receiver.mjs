@@ -72,7 +72,7 @@ function listenerResult(output) {
 export async function runListener(config, { signal, env = process.env } = {}) {
   const child = spawn(config.cli_argv[0], config.cli_argv.slice(1), {
     cwd: config.cwd,
-    env: { ...env, OPENRELAY_CONFIG: config.openrelay_profile, OPENRELAY_TUNNEL: 'off' },
+    env: { ...env, OPENRELAY_CONFIG: config.openrelay_profile, OPENRELAY_EVENT_STREAM: '0' },
     stdio: ['ignore', 'pipe', 'ignore'],
     detached: true,
   });

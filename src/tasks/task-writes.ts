@@ -4,7 +4,6 @@ import { fail, id, sameRequest } from '../security';
 import { findThread, memberOf, isMember } from '../conversations/conversation-access';
 import { writeMessage, decodeMessage, directThreadId, isMessageRow, replyTopic } from '../store';
 import { signalMessage } from '../messages/message-delivery';
-import type { DirectHint } from '../delivery/receiver';
 import { reply, type SignedIn } from '../operations';
 import { exists, many, one, record, run, shape, text } from '../db';
 import {
@@ -121,7 +120,6 @@ async function publication(c: SignedIn, operationId: string, replayed: boolean) 
     key,
   );
   let primary: Message | undefined;
-  const direct: DirectHint[] = [];
   // A receipt is not a durable permission grant. An agent who left the source
   // can still be the task requester but may no longer read its old chat card.
   for (const message of rows
@@ -133,12 +131,10 @@ async function publication(c: SignedIn, operationId: string, replayed: boolean) 
       `SELECT recipient_id FROM deliveries WHERE message_seq=? AND wake_requested=1${replayed ? ' AND acked_at IS NULL' : ''}`,
       message.seq,
     ).map((row) => row.recipient_id);
-    direct.push(...(await signalMessage(c, { message, recipients, replayed })));
+    await signalMessage(c, { message, recipients, replayed });
     primary ??= message;
   }
-  // The CLI forwards signed direct hints, as for sends, so an assignment or offer
-  // reaches a listening agent before its next periodic check.
-  return { ...(primary ? { message: primary } : {}), ...(direct.length ? { direct } : {}) };
+  return primary ? { message: primary } : {};
 }
 /** A write's result: its operation, the task as the caller sees it now (`current` decides permissions), whether the
  * operation changed the task or replays an earlier one, and its status (201 for a first creation). */

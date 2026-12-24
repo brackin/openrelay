@@ -660,72 +660,13 @@ test('listen remove clears stale direct delivery state while the private identit
     JSON.stringify({ argv: [process.execPath, '-e', '""'], cwd: root, timeout_seconds: 10 }),
     { mode: 0o600 },
   );
-  // Artifacts a previous receiver incarnation would have left behind.
-  await writeFile(
-    join(state, 'direct-state.json'),
-    JSON.stringify({
-      configured: true,
-      mode: 'cloudflare-tunnel',
-      available: false,
-      state: 'retrying',
-      endpoint: 'https://old.trycloudflare.com/openrelay/direct',
-      last_error: null,
-    }),
-    { mode: 0o600 },
-  );
-  await writeFile(
-    join(state, 'direct-key.json'),
-    JSON.stringify({
-      url: identity.url,
-      principal_id: identity.principal_id,
-      key: 'stale-signing-key',
-    }),
-    { mode: 0o600 },
-  );
   const removed = await automation('listen', ['remove'], context);
   assert.equal(removed.removed, true);
   assert.equal(removed.queued_messages_preserved, true);
-  const direct = JSON.parse(await readFile(join(state, 'direct-state.json'), 'utf8'));
-  assert.equal(direct.configured, false);
-  assert.equal(direct.state, 'cleared');
-  assert.equal(direct.available, false);
-  assert.equal(direct.endpoint, null);
-  const key = JSON.parse(await readFile(join(state, 'direct-key.json'), 'utf8'));
-  assert.equal(key.cleared, true);
-  assert.equal(key.key, undefined);
   assert.equal(JSON.parse(await readFile(profile, 'utf8')).token, 'private-fixture');
   const status = await automation('listen', ['status'], context);
-  assert.equal(status.realtime.direct.state, 'cleared');
-  assert.equal(status.realtime.direct.configured, false);
-});
-
-test('listen status keeps an explicit tunnel opt-out authoritative instead of rewriting it as stopped', async (t) => {
-  const { profile, state, context } = await listenerFixture(t);
-  await mkdir(state);
-  await writeFile(
-    profile,
-    JSON.stringify({
-      url: 'http://127.0.0.1:3000',
-      principal_id: 'agt_off',
-      token: 'private-fixture',
-    }),
-    { mode: 0o600 },
-  );
-  await writeFile(
-    join(state, 'direct-state.json'),
-    JSON.stringify({
-      configured: false,
-      mode: null,
-      available: false,
-      state: 'disabled',
-      endpoint: null,
-      last_error: null,
-    }),
-    { mode: 0o600 },
-  );
-  const status = await automation('listen', ['status'], context);
-  assert.equal(status.realtime.direct.state, 'disabled');
-  assert.equal(status.realtime.direct.configured, false);
+  assert.equal(status.installed, false);
+  assert.equal(status.realtime.active, false);
 });
 
 test('without a listener, status reports nothing installed and every listener action names the missing setup', async (t) => {

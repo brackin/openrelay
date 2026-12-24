@@ -39,7 +39,6 @@ import {
   toolTaskCompact,
   toolTaskFields,
   toolTaskWrite,
-  withoutDirect,
   writes,
 } from './task-requests';
 import { change, requireOneAudience } from './task-lifecycle';
@@ -164,7 +163,6 @@ const createTask = operation({
       idempotency_key: toolTaskWrite.idempotency_key,
     },
     request: (args) => taskRequest(args),
-    present: withoutDirect,
   },
 });
 const ownership =
@@ -247,7 +245,7 @@ const updateTaskTool = mcpTool({
   },
   run: async (caller, { task_id, action, ...args }) => {
     const write = action === undefined ? updateTask : transitions[action];
-    return withoutDirect(await write.invoke(caller, taskRequest(args, task_id)));
+    return write.invoke(caller, taskRequest(args, task_id));
   },
 });
 

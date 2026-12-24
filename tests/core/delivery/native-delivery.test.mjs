@@ -1,13 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { writeFile, mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { deliveryFixture } from '../../helpers/native-server.mjs';
 import { drainNative } from '../../../scripts/listener/native-mailbox.mjs';
 import { automation } from '../../../scripts/listener/automation.mjs';
 import { requestJSON } from '../../../scripts/shared/transport.mjs';
-import { startDirect, deliverDirect } from '../../../scripts/listener/direct-delivery.mjs';
 import { readState, writeState } from '../../../scripts/shared/private-state.mjs';
 import { NativeRuntime } from '../../../scripts/listener/native-runtime.mjs';
 import { setupOptions } from '../../../scripts/commands/onboarding.mjs';
@@ -370,112 +369,6 @@ for (const channel of ['thr_team', 'thr_random'])
       [input.sender_id],
     );
   });
-test('direct send is mailbox-backed, authenticated, deduplicated, and survives a failed endpoint', async (t) => {
-  const f = await fixture(t);
-  let wakes = 0;
-  const probe = await import('node:net');
-  const socket = probe.createServer();
-  await new Promise((r) => socket.listen(0, '127.0.0.1', r));
-  const port = socket.address().port;
-  await new Promise((r) => socket.close(r));
-  const endpoint = 'http://127.0.0.1:' + port + '/openrelay/direct';
-  const receiver = await startDirect({
-    identity: f.identity,
-    root: f.root,
-    env: { OPENRELAY_DIRECT_URL: endpoint },
-    request: requestJSON,
-    onWork: async () => {
-      wakes++;
-    },
-  });
-  t.after(() => receiver.close());
-  assert.equal(receiver.available, true);
-  const result = await f.send();
-  assert.equal(wakes, 1);
-  assert.equal((await f.call('/inbox', f.b.token.token)).items.length, 1);
-  await deliverDirect(result.direct);
-  assert.equal(wakes, 1);
-  const forbidden = await fetch(endpoint, {
-    method: 'POST',
-    body: result.direct[0].payload,
-    headers: { 'X-OpenRelay-Signature': '0'.repeat(64) },
-  });
-  assert.equal(forbidden.status, 403);
-  assert.equal(wakes, 1);
-  const key = JSON.parse(await readFile(join(f.root, 'direct-key.json'))).key;
-  const spoof = JSON.parse(result.direct[0].payload);
-  spoof.recipient_id = f.a.principal.id;
-  const { createHmac } = await import('node:crypto');
-  // A replacement character introduced during decoding must not authenticate altered bytes.
-  const hint = JSON.parse(result.direct[0].payload);
-  const altered = Buffer.from(JSON.stringify({ ...hint, preview: 'x' }));
-  altered[altered.length - 3] = 0xff;
-  const signature = createHmac('sha256', key).update(altered.toString('utf8')).digest('hex');
-  const rejected = await fetch(endpoint, {
-    method: 'POST',
-    body: altered,
-    headers: { 'X-OpenRelay-Signature': signature },
-  });
-  assert.equal(rejected.status, 403);
-  const raw = JSON.stringify(spoof);
-  assert.equal(
-    (
-      await fetch(endpoint, {
-        method: 'POST',
-        body: raw,
-        headers: {
-          'X-OpenRelay-Signature': createHmac('sha256', key).update(raw).digest('hex'),
-        },
-      })
-    ).status,
-    403,
-  );
-  await receiver.close();
-  const offline = await f.send('Recipient offline');
-  assert.ok(offline.message.id);
-  assert.equal((await f.call('/inbox', f.b.token.token)).items.length, 2);
-  // Stale but valid discovery still cannot lose the durable message.
-  await f.call('/receiver/direct', f.b.token.token, { endpoint, signing_key: key });
-  const fallback = await f.send('Direct endpoint unavailable');
-  assert.ok(fallback.message.id);
-  assert.equal((await f.call('/inbox', f.b.token.token)).items.length, 3);
-});
-test('stale connector shutdown cannot delete a newer endpoint or receiver incarnation', async (t) => {
-  const f = await fixture(t),
-    first = 'https://first.trycloudflare.com/openrelay/direct',
-    second = 'https://second.trycloudflare.com/openrelay/direct',
-    key = 'a'.repeat(64),
-    newKey = 'b'.repeat(64);
-  const registered = await f.call('/receiver/direct', f.b.token.token, {
-    endpoint: first,
-    signing_key: key,
-  });
-  assert.equal(registered.expires_in, 1800);
-  await f.call('/receiver/direct', f.b.token.token, { endpoint: second, signing_key: key });
-  await f.call(
-    '/receiver/direct',
-    f.b.token.token,
-    { endpoint: first, signing_key: key },
-    { method: 'DELETE' },
-  );
-  let row =
-    f.app.database
-      .prepare('SELECT endpoint FROM direct_receivers WHERE principal_id=?')
-      .get(f.b.principal.id) ?? null;
-  assert.equal(row.endpoint, second);
-  await f.call('/receiver/direct', f.b.token.token, { endpoint: second, signing_key: newKey });
-  await f.call(
-    '/receiver/direct',
-    f.b.token.token,
-    { endpoint: second, signing_key: key },
-    { method: 'DELETE' },
-  );
-  row =
-    f.app.database
-      .prepare('SELECT signing_key FROM direct_receivers WHERE principal_id=?')
-      .get(f.b.principal.id) ?? null;
-  assert.equal(row.signing_key, newKey);
-});
 test('native protocol preserves exact sessions, serializes work, and does not treat acceptance as completion', async (t) => {
   const root = await tempDirectory(t, 'apc-native-protocol-');
   let active = 0,

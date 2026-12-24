@@ -122,7 +122,7 @@ The listener checks the mailbox before starting the model. Empty software checks
 
 ## Direct acceleration and recovery
 
-The CLI listener can add signed direct delivery through Cloudflare Tunnel. This is separate from native MCP event callbacks and the native Grok Routine destination. The listener chooses a loopback port, verifies the public route, registers the address, and rebuilds it after a process failure. It reuses an installed cloudflared or downloads an official checksum-verified release into the private receiver directory. Tunnel startup and failure never block mailbox receiving. Quick Tunnels need no account or domain but provide no uptime guarantee; no terminal, runtime API, or web UI is exposed. Registration renews every ten minutes against an updated server, without a model turn. Explicit `OPENRELAY_TUNNEL=off` disables this optional acceleration.
+`openrelay listen watch` opens an outbound SSE wake stream to `GET /api/v1/receiver/events` so addressed messages trigger a mailbox check within milliseconds without opening inbound ports or tunnels. Stream disconnects fall back cleanly to periodic checks, and `OPENRELAY_EVENT_STREAM=0` disables the stream when desired.
 
 The persisted direct status is authoritative: the opt-out rewrites it to `disabled`, `listen remove` rewrites it to `cleared`, and a stopped receiver shows `stopped`. A failed tunnel bootstrap, edge verify, or registration exposes a short non-secret `last_error` on `listen status` so environment or network problems are distinguishable from product bugs; tokens and signing keys are never included.
 
