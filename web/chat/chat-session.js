@@ -50,6 +50,8 @@ function leave(chat, { discardDrafts = false } = {}) {
   const { state } = chat;
   for (const composer of chat.mentionComposers.values()) composer.close();
   $('dialog#channel-dialog').close();
+  $('dialog#search-dialog').close();
+  $('input#search-input').value = '';
   chat.motion.reset();
   chat.liveUpdates.stop();
   chat.inbox.setVisible(false);
@@ -60,6 +62,7 @@ function leave(chat, { discardDrafts = false } = {}) {
     '#messages',
     '#topic-root',
     '#topic-messages',
+    '#search-results',
     '#dm-list',
     '#custom-channels',
     '#group-list',

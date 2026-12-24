@@ -172,7 +172,7 @@ const searchMessages = operation({
       JOIN threads t ON t.id = m.thread_id
       JOIN principals s ON s.id = m.sender_id
       WHERE f.body MATCH ? AND ${readable}${threadClause}
-      ORDER BY m.seq DESC
+      ORDER BY f.rowid DESC
       LIMIT ?`,
       ftsMatchExpression(tokens),
       ...accessParams,

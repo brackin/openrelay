@@ -150,9 +150,11 @@ class SearchDialog {
   }
   /** @param {string} value */
   schedule(value) {
-    clearTimeout(this.timer);
+    this.cancel();
+    // Drop the previous matches now, so Enter cannot open one for an older query.
+    this.hits = [];
+    this.activeIndex = -1;
     if (!value.trim()) {
-      this.requestId++;
       this.clearResults(EMPTY_PROMPT);
       return;
     }
@@ -180,6 +182,7 @@ export function wireSearch(chat) {
   search.dialog.addEventListener('close', () => search.cancel());
   search.input.addEventListener('input', () => search.schedule(search.input.value));
   search.input.addEventListener('keydown', (event) => {
+    if (event.isComposing) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       search.move(1);

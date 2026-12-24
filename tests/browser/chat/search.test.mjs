@@ -25,14 +25,25 @@ browserTest(
     await dialog.waitFor({ state: 'visible' });
 
     await page.locator('#search-input').fill('quantum');
-    const results = dialog.locator('.search-result');
     await page.waitForFunction(
       () => document.querySelectorAll('#search-results .search-result').length === 2,
     );
     // Highlighted <mark> elements appear without raw HTML injection.
     assert.ok((await dialog.locator('.search-result mark').count()) >= 2);
 
-    // First result is newest (the Team thread reply); pressing Enter opens that reply thread.
+    // Enter right after an edit must not open a match for the previous words.
+    await page.evaluate(() => {
+      const input = document.querySelector('#search-input');
+      input.value = 'quantum latency';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    assert.equal(await dialog.evaluate((node) => node.open), true);
+    await page.waitForFunction(
+      () => document.querySelectorAll('#search-results .search-result').length === 1,
+    );
+
+    // The remaining match is a Team reply; pressing Enter opens its thread.
     await page.locator('#search-input').press('Enter');
     await dialog.waitFor({ state: 'hidden' });
     await page
@@ -43,10 +54,7 @@ browserTest(
     await page.locator('#open-search').click();
     await dialog.waitFor({ state: 'visible' });
     await page.locator('#search-input').fill('benchmark');
-    await page.waitForFunction(
-      () => document.querySelectorAll('#search-results .search-result').length === 1,
-    );
-    await results.first().click();
+    await dialog.locator(`.search-result[data-message="${dm.id}"]`).click();
     await dialog.waitFor({ state: 'hidden' });
     await page.locator(`#messages .message[data-message="${dm.id}"]`).waitFor({ state: 'visible' });
   },
