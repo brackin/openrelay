@@ -200,15 +200,23 @@ export function wireLogout(chat) {
   $('#logout').addEventListener('click', async () => {
     const { state, api } = chat;
     $('button#logout').disabled = true;
-    const epoch = state.epoch;
+    const epoch = state.epoch,
+      signingOut = state.me?.id;
+    // Stop live timers and SSE before revoking the session so a concurrent 401 cannot save drafts.
+    stopLive(state);
+    chat.liveUpdates.stop();
     try {
       await api('/session', { method: 'DELETE' });
+      if (signingOut) forgetIdentityDrafts(signingOut);
       if (epoch !== state.epoch) return;
       state.pending = null;
       history.replaceState(null, '', location.pathname + location.search);
       showSignIn(chat, { discardDrafts: true });
     } catch (error) {
-      if (epoch === state.epoch) handleError(chat, error);
+      if (epoch === state.epoch) {
+        if (state.me) chat.liveUpdates.start(state.me.id);
+        handleError(chat, error);
+      }
     } finally {
       $('button#logout').disabled = false;
     }

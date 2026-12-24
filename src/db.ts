@@ -49,19 +49,25 @@ export function decode<T>(guard: Guard<T>, row: Row): T {
 }
 
 // Keep a bounded set of compiled reads on the connection that prepared them.
-// Every execution binds its own parameters. Writes can hold whole message bodies,
-// so their statements stay short-lived.
+// Every execution binds its own parameters. Writes stay short-lived so large bodies are
+// never retained on a cached statement.
 const reads = new WeakMap<Db, Map<string, StatementSync>>();
 function statement(db: Db, sql: string) {
-  // Some writes use one() with RETURNING.
-  if (!/^\s*SELECT\b/i.test(sql)) return db.prepare(sql);
+  // Cache read-only SELECT and WITH...SELECT queries; skip writes (including RETURNING).
+  if (!/^\s*(?:SELECT|WITH)\b/i.test(sql) || /\b(?:INSERT|UPDATE|DELETE)\b/i.test(sql))
+    return db.prepare(sql);
   let cache = reads.get(db);
   if (!cache) {
     cache = new Map();
     reads.set(db, cache);
   }
   const found = cache.get(sql);
-  if (found) return found;
+  if (found) {
+    // Refresh recency so hot queries stay cached ahead of one-off statements.
+    cache.delete(sql);
+    cache.set(sql, found);
+    return found;
+  }
   const result = db.prepare(sql);
   if (cache.size >= 128) {
     const oldest = cache.keys().next();

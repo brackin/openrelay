@@ -134,7 +134,7 @@ browserTest(
     });
     const page = await context.newPage();
     await page.goto(f.base + '/#access_key=' + owner.access_key);
-    await page.locator('#workspace').waitFor();
+    await page.locator('#messages .message').first().waitFor();
     await page.evaluate((id) => {
       location.hash = 'topic=' + id;
     }, root.id);

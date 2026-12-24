@@ -438,7 +438,10 @@ test(
     await warning.waitFor({ state: 'hidden' });
     await waitForAppIdle(page);
     assert.equal(calls(), 3);
+    await page.locator('#receiving-refresh:not([disabled])').waitFor();
+    const manual = page.waitForResponse((response) => response.url().endsWith('/agents/receiving'));
     await refresh.evaluate((button) => button.click());
+    await manual;
     await waitForAppIdle(page);
     assert.equal(calls(), 4);
   },

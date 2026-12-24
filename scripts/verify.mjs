@@ -49,6 +49,11 @@ async function run(name, command, arguments_) {
   }
 }
 const node = (name, arguments_) => run(name, process.execPath, arguments_);
+const parsedConcurrency = Number(process.env.OPENRELAY_TEST_CONCURRENCY);
+const concurrency =
+  Number.isInteger(parsedConcurrency) && parsedConcurrency >= 1 && parsedConcurrency <= 8
+    ? parsedConcurrency
+    : 3;
 try {
   // An interrupted new run must never leave the previous run's success in place.
   await saveReport();
@@ -58,13 +63,13 @@ try {
   if (scope !== 'browser')
     await node('unit and API contracts', [
       '--test',
-      '--test-concurrency=3',
+      `--test-concurrency=${concurrency}`,
       'tests/core/**/*.test.mjs',
     ]);
   if (scope !== 'core')
     await node('browser journeys', [
       '--test',
-      '--test-concurrency=3',
+      `--test-concurrency=${concurrency}`,
       'tests/browser/**/*.test.mjs',
     ]);
   if (scope !== 'browser') {

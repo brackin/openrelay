@@ -7,7 +7,9 @@ import { join } from 'node:path';
 /** Opens the database. Only one server process may use a database file. */
 export function openDatabase(/** @type {string} */ path) {
   const database = new DatabaseSync(path, { timeout: 5000 });
-  database.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
+  database.exec(
+    'PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA cache_size = -16000; PRAGMA temp_store = MEMORY;',
+  );
   return database;
 }
 
