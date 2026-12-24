@@ -128,7 +128,6 @@ function prepareRequest(
     method,
     headers: {
       ...headers,
-      ...(pathname.endsWith('/client/release') ? { 'X-OpenRelay-Client': 'openrelay' } : {}),
       Authorization: `Bearer ${token}`,
       ...(encoded === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...(key === undefined ? {} : { 'Idempotency-Key': key }),

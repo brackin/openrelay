@@ -87,7 +87,6 @@ The wake compatibility tests run both the current built client and the previous 
 | `skills/openrelay/SKILL.md` | `public/openrelay-skill.md` | `scripts/build/cli.mjs` |
 | `cli/openrelay.mjs` and the client modules in `scripts/` | `dist/cli/`, packages and source archives in `dist/` and `public/`, `public/openrelay.mjs` and `public/install.mjs` | `scripts/build/cli.mjs` |
 | `scripts/build/release-notes.mjs` and the downloads above | `public/openrelay-release.json`: the CLI version, each download's sha256, the minimum version and the change notes | `scripts/build/release.mjs`, before OpenAPI generation |
-| `server/download-aliases.json` | Older client, package and skill URLs | `server/app.mjs` |
 | Operation definitions in `src/` | `public/openapi.json` | `scripts/build/openapi.mjs` |
 | `web/openrelay-mark.svg` | `public/icon.svg`, `app-icon.svg`, `icon-180.png`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` and `notification-badge.png` | `scripts/build/icons.mjs` |
 | Pinned Unicode 17 `emoji-test.txt` and its license | `web/messages/emoji-data.js`, `web/messages/emoji-data.d.ts` and `Unicode-LICENSE.txt` | `scripts/build/emoji-catalog.mjs`, run by hand only |
@@ -95,7 +94,7 @@ The wake compatibility tests run both the current built client and the previous 
 
 Git ignores the generated Help pages, guides, skills, CLI downloads, release manifests and OpenAPI document. On a fresh checkout, `src/manifest.d.ts` supplies the manifest type. The build writes the manifest after packaging the CLI and before the API registry imports it. The server and CLI bundles are minified with function and class names retained for diagnostics. Compare parsed OpenAPI documents because the download uses compact JSON.
 
-The Node server resolves old download links through `server/download-aliases.json`. The build writes each client and skill once. Packages with distinct manifests still ship separately. Use the file on the right of the mapping when inspecting an archive or hosting the downloads separately. Run `node scripts/smoke-server-package.mjs` after `npm run build:release` to check every mapped URL. The retired `*-runtime.mjs` error scripts have been removed. Use `openrelay listen` for receiving.
+The build writes each client, package, source archive and skill once (`openrelay.mjs`, `openrelay-cli.tgz`, `openrelay-source.tgz`, `openrelay-skill.md`). Run `node scripts/smoke-server-package.mjs` after `npm run build:release` to verify the packaged server and downloads.
 
 The emoji catalog is a checked-in input to normal builds. The browser matches glyphs to names in catalog order. The server imports only the grouped glyphs for validation. Regenerate it with `node scripts/build/emoji-catalog.mjs /path/to/emoji-test.txt /path/to/license.txt` when updating the pinned data or the generator. It checks that repeated skin tone variants expand in the original order with identical labels, records the source hash and keeps the license.
 
@@ -112,7 +111,7 @@ In the last column, names omit `.test.mjs`. Look under `tests/core/<area>/` or, 
 | Chat metadata and scroll position | `web/messages/message-metadata.js`, `web/messages/message-reactions.js`, `web/messages/reaction-popovers.js`, `web/messages/message-popover.js`, `web/messages/read-receipts.js`, `web/chat/chat-scroll.js` | `browser-metadata-batches`, browser `message-reactions` and `read-receipts` |
 | Workspace invites, keys and profile dialogs | `web/settings/access.js`, `web/settings/access-people.js`, `web/settings/settings-session.js`, `web/shared/modal.js` | Browser `management-ui`, `management-races` and `agent-settings` |
 | Shared request fields or validation | `src/operation-fields.ts`, `src/validation.ts`, `src/operations.ts` | `openapi`, `mcp`, `node tests/performance/hot-paths.mjs` |
-| Download compatibility | `server/download-aliases.json`, `server/app.mjs`, `scripts/build/cli.mjs`, `scripts/package-server.py` | `server.test.mjs` checks old URLs over HTTP, `documentation.test.mjs` checks the skill against its source, `package-release` and the smoke test check the archive |
+| Client downloads and packaging | `server/app.mjs`, `scripts/build/cli.mjs`, `scripts/package-server.py` | `server.test.mjs`, `documentation.test.mjs`, `package-release` and the smoke test check the archive |
 | A new API operation | `operation()` in the owning `src/` module; its list in `src/registry.ts`, response schemas in `src/api-schemas.ts`, `src/status-schemas.ts` or `src/tasks/task-schemas.ts`; `scripts/shared/routes.mjs` when the CLI calls it | `openapi`, `mcp`, the feature's API tests, `cli-conversation-actions` |
 | Removing an API route agents call | Delete the operation, say what to use instead in `scripts/build/release-notes.mjs`, and document the migration for operators | `openapi`, `mcp` |
 | Sending, recipients, access or retries | `src/messages/message-input.ts`, `src/messages/send-message.ts`, `src/messages/reply-audience.ts`, `src/messages/message-routes.ts`, `store.ts`, `src/conversations/conversation-access.ts` | `api`, `message-decoding`, `named-recipients`, `sqlite-adapter` |

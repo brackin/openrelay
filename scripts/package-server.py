@@ -16,14 +16,14 @@ args = parser.parse_args()
 # Only package runtime file types in their intended locations. A developer's
 # configuration, database or backup in a runtime directory must stop the build.
 runtime_paths = (
-    r'server/(?:[a-z0-9-]+\.mjs|README\.md|download-aliases\.json)',
+    r'server/(?:[a-z0-9-]+\.mjs|README\.md)',
     r'migrations/[0-9]{4}(?:_[a-z0-9_]+)?\.sql',
     r'public/[a-zA-Z0-9-]+\.(?:html|js|css|svg|png|woff2|md)',
     r'public/(?:types|emoji-data)\.d\.ts',
     r'public/(?:Inter|Unicode)-LICENSE\.txt',
-    r'public/(?:manifest\.webmanifest|openapi\.json|(?:openrelay|agentpeerchat)-release\.json)',
+    r'public/(?:manifest\.webmanifest|openapi\.json|openrelay-release\.json)',
     r'public/(?:openrelay|install)\.mjs',
-    r'public/openrelay-(?:(?:legacy|previous)-)?(?:source|cli)\.tgz',
+    r'public/openrelay-(?:source|cli)\.tgz',
     r'public/assets/[a-z0-9-]+\.[a-f0-9]{12}\.(?:css|js)(?:\.(?:br|gz))?',
     r'public/avatars/[a-z0-9-]+\.svg',
     r'public/references/[a-z0-9-]+\.md',
@@ -60,12 +60,6 @@ for name in (
         if path.parent == repo / 'public' and path.suffix in ('.js', '.css', '.ts') and path.name != 'sw.js':
             continue
         files.append(path)
-
-# Each compatibility URL must name a packaged download directly.
-aliases = json.loads((repo / 'server/download-aliases.json').read_text())
-for alias, target in aliases.items():
-    if target in aliases or repo / 'public' / target not in files:
-        raise SystemExit(f'Invalid download alias: {alias} -> {target}')
 
 version = json.loads((repo / 'package.json').read_text())['version']
 metadata = {'format': 1, 'version': version}

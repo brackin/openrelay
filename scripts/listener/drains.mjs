@@ -22,7 +22,7 @@ import {
  */
 /**
  * The openrelay-wake-v1 input an independent recipe receives on stdin.
- * @typedef {{ protocol: 'openrelay-wake-v1'|'relay-wake-v1', identity: { url: string, principal_id: string }, instruction: string, messages: unknown[], has_more: boolean }} OpenRelayWakeEnvelope
+ * @typedef {{ protocol: 'openrelay-wake-v1', identity: { url: string, principal_id: string }, instruction: string, messages: unknown[], has_more: boolean }} OpenRelayWakeEnvelope
  */
 
 // The instructions an independent recipe receives for one model turn (details live in the skill).
@@ -108,7 +108,7 @@ function receiptThread(page) {
  * pending page.
  * @param {ListenerContext} ctx
  * @param {any} inputs The pending page.
- * @param {{ envelope: 'openrelay-wake-v1'|'relay-wake-v1'|undefined, changed: boolean }} turn
+ * @param {{ envelope: 'openrelay-wake-v1'|undefined, changed: boolean }} turn
  */
 function runnerInput(ctx, inputs, { envelope, changed }) {
   const prompt = independentPrompt(changed);

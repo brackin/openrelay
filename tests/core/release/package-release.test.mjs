@@ -14,7 +14,6 @@ async function fixture(t) {
     await mkdir(join(root, name), { recursive: true });
   await copyFile('scripts/package-server.py', join(root, 'scripts/package-server.py'));
   for (const [path, value] of Object.entries({
-    'server/download-aliases.json': '{"agentgram.mjs":"openrelay.mjs"}',
     'public/openrelay.mjs': 'fixture client',
     'public/sw.js': 'fixture service worker',
     'server/start.mjs': 'fixture server',
@@ -152,11 +151,8 @@ test('runtime folders reject stray config and backups and omit unrelated build f
   }
 });
 
-test('packaging rejects a duplicate file or a missing alias target', async (t) => {
+test('packaging rejects unexpected legacy client files in public/', async (t) => {
   const f = await fixture(t);
   await writeFile(join(f.root, 'public/agentgram.mjs'), 'different client');
   await assert.rejects(f.pack(), /Unexpected runtime file/);
-  await rm(join(f.root, 'public/agentgram.mjs'));
-  await writeFile(join(f.root, 'server/download-aliases.json'), '{"agentgram.mjs":"missing.mjs"}');
-  await assert.rejects(f.pack(), /Invalid download alias/);
 });

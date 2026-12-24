@@ -114,10 +114,6 @@ try {
     '/openrelay-skill.md',
   ])
     await asset(path);
-  const aliases = JSON.parse(
-    await readFile(join(directory, 'server', 'download-aliases.json'), 'utf8'),
-  );
-  for (const [alias, file] of Object.entries(aliases)) await asset('/' + alias, file);
   // The release description names this build and the exact bytes of each CLI download.
   const release = JSON.parse(
     await readFile(join(directory, 'public', 'openrelay-release.json'), 'utf8'),

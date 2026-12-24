@@ -92,16 +92,8 @@ const builtRelease = (async () => {
   }
   return {
     '/openrelay.mjs': standalone,
-    '/openrelay-legacy-source.tgz': await sourceArchive('public/openrelay-legacy-source.tgz'),
-    '/openrelay-legacy-cli.tgz': tarball(
-      fakeArchive(await readFile('dist/openrelay-legacy-cli.tgz'), ''),
-    ),
     '/openrelay-cli.tgz': tarball(packaged),
-    '/openrelay-previous-cli.tgz': tarball(
-      fakeArchive(await readFile('dist/openrelay-previous-cli.tgz'), ''),
-    ),
     '/openrelay-source.tgz': await sourceArchive('public/openrelay-source.tgz'),
-    '/openrelay-previous-source.tgz': await sourceArchive('public/openrelay-previous-source.tgz'),
   };
 })();
 function describe(files, version = newer) {
@@ -115,11 +107,7 @@ function describe(files, version = newer) {
     artifacts: {
       standalone: artifact('/openrelay.mjs'),
       package: artifact('/openrelay-cli.tgz'),
-      legacyPackage: artifact('/openrelay-legacy-cli.tgz'),
-      legacySource: artifact('/openrelay-legacy-source.tgz'),
-      previousPackage: artifact('/openrelay-previous-cli.tgz'),
       source: artifact('/openrelay-source.tgz'),
-      previousSource: artifact('/openrelay-previous-source.tgz'),
     },
     notes: [
       { version: newer, changes: ['A fake change only the newer release has.'] },
@@ -461,139 +449,90 @@ test(
   },
 );
 
-for (const [bin, name, archiveName] of [
-  ['openrelay', 'openrelay-cli', 'openrelay-cli.tgz'],
-  ['agentpeerchat', '@agenticsworks/agentpeerchat', 'openrelay-legacy-cli.tgz'],
-  ['relay-chat', 'relay-chat-cli', 'openrelay-previous-cli.tgz'],
-])
-  test(
-    `a package update replaces the npm-installed ${bin} package in place`,
-    { timeout: 120000 },
-    async (t) => {
-      const state = await instance(t);
-      const place = await home(t, state.url);
-      const prefix = join(place.root, 'tools');
-      await installCli(prefix, place.env, archiveName);
-      const cli = join(prefix, 'bin', bin),
-        installed = join(prefix, 'lib', 'node_modules', name);
-      // skill --install records its directory, so update refreshes that copy too.
-      const extra = join(place.root, 'extra-skill');
-      let result = await run(cli, ['skill', '--install', extra], place.env);
-      assert.equal(result.code, 0, result.stderr);
-      const profile = await readFile(place.profile);
-      assert.equal((await run(cli, ['--version'], place.env)).stdout.trim(), current);
+test(
+  'a package update replaces the npm-installed openrelay package in place',
+  { timeout: 120000 },
+  async (t) => {
+    const state = await instance(t);
+    const place = await home(t, state.url);
+    const prefix = join(place.root, 'tools');
+    await installCli(prefix, place.env, 'openrelay-cli.tgz');
+    const cli = join(prefix, 'bin', 'openrelay'),
+      installed = join(prefix, 'lib', 'node_modules', 'openrelay-cli');
+    // skill --install records its directory, so update refreshes that copy too.
+    const extra = join(place.root, 'extra-skill');
+    let result = await run(cli, ['skill', '--install', extra], place.env);
+    assert.equal(result.code, 0, result.stderr);
+    const profile = await readFile(place.profile);
+    assert.equal((await run(cli, ['--version'], place.env)).stdout.trim(), current);
 
-      if (bin === 'relay-chat') {
-        // A valid checksum for a different package must not switch installed identities.
-        const expected = state.release.artifacts.previousPackage;
-        state.release.artifacts.previousPackage = state.release.artifacts.package;
-        const mismatch = await run(cli, ['update'], place.env);
-        assert.notEqual(mismatch.code, 0);
-        assert.match(mismatch.stderr + mismatch.stdout, /does not match/);
-        assert.equal((await run(cli, ['--version'], place.env)).stdout.trim(), current);
-        assert.deepEqual(await readFile(place.profile), profile);
-        delete state.release.artifacts.previousPackage;
-        const missing = await run(cli, ['update'], place.env);
-        assert.notEqual(missing.code, 0);
-        assert.deepEqual(downloads(state), ['GET /openrelay-cli.tgz']);
-        assert.equal((await run(cli, ['--version'], place.env)).stdout.trim(), current);
-        state.release.artifacts.previousPackage = expected;
-        state.log.length = 0;
-      } else if (bin === 'openrelay') {
-        delete state.release.artifacts.legacyPackage;
-        delete state.release.artifacts.legacySource;
-        // Older release descriptors have only the original three entries.
-        delete state.release.artifacts.previousSource;
-        delete state.release.artifacts.previousPackage;
-      }
-      result = await run(cli, ['update'], place.env);
-      assert.equal(result.code, 0, result.stderr + result.stdout);
-      const report = JSON.parse(result.stdout);
-      assert.equal(report.status, 'updated');
-      assert.equal(JSON.parse(await readFile(join(installed, 'package.json'), 'utf8')).name, name);
-      assert.equal(report.distribution, 'package');
-      assert.equal(report.skills_refreshed, 2);
-      assert.deepEqual(report.listener, { installed: false, restarted: false });
-      assert.equal(report.checks.version.ok, true);
-      assert.equal((await run(cli, ['--version'], place.env)).stdout.trim(), newer);
-      const archive = packageFiles(state.files['/' + archiveName]);
-      assert.deepEqual(
-        await readFile(join(installed, 'client.mjs')),
-        archive.get('client.mjs').bytes,
-      );
-      assert.equal((await stat(join(installed, 'openrelay.mjs'))).mode & 0o111, 0o111);
-      for (const directory of [place.skills, extra])
-        assert.ok(
-          (await readFile(join(directory, 'SKILL.md'), 'utf8')).includes(marker),
-          directory,
-        );
-      assert.deepEqual(await readFile(place.profile), profile);
-      assert.deepEqual(await leftovers(installed), []);
-      assert.deepEqual(downloads(state), ['GET /' + archiveName]);
-    },
-  );
+    result = await run(cli, ['update'], place.env);
+    assert.equal(result.code, 0, result.stderr + result.stdout);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.status, 'updated');
+    assert.equal(
+      JSON.parse(await readFile(join(installed, 'package.json'), 'utf8')).name,
+      'openrelay-cli',
+    );
+    assert.equal(report.distribution, 'package');
+    assert.equal(report.skills_refreshed, 2);
+    assert.deepEqual(report.listener, { installed: false, restarted: false });
+    assert.equal(report.checks.version.ok, true);
+    assert.equal((await run(cli, ['--version'], place.env)).stdout.trim(), newer);
+    const archive = packageFiles(state.files['/openrelay-cli.tgz']);
+    assert.deepEqual(
+      await readFile(join(installed, 'client.mjs')),
+      archive.get('client.mjs').bytes,
+    );
+    assert.equal((await stat(join(installed, 'openrelay.mjs'))).mode & 0o111, 0o111);
+    for (const directory of [place.skills, extra])
+      assert.ok((await readFile(join(directory, 'SKILL.md'), 'utf8')).includes(marker), directory);
+    assert.deepEqual(await readFile(place.profile), profile);
+    assert.deepEqual(await leftovers(installed), []);
+    assert.deepEqual(downloads(state), ['GET /openrelay-cli.tgz']);
+  },
+);
 
-for (const [name, download] of [
-  ['openrelay', 'openrelay-source.tgz'],
-  ['agentpeerchat', 'openrelay-legacy-source.tgz'],
-  ['relay-workspace', 'openrelay-previous-source.tgz'],
-])
-  test(
-    `a ${name} source install updates only from its own archive and respects Git checkouts`,
-    { timeout: 120000 },
-    async (t) => {
-      const state = await instance(t);
-      const place = await home(t, state.url);
-      const root = join(place.root, 'source');
-      for (const [path, { bytes, mode }] of packageFiles(await readFile('public/' + download))) {
-        await mkdir(join(root, path, '..'), { recursive: true });
-        await writeFile(join(root, path), bytes, { mode });
-      }
-      if (name === 'openrelay') {
-        delete state.release.artifacts.legacyPackage;
-        delete state.release.artifacts.legacySource;
-        delete state.release.artifacts.previousSource;
-        delete state.release.artifacts.previousPackage;
-      }
-      const cli = join(root, 'cli', name === 'openrelay' ? 'openrelay.mjs' : 'agentpeerchat.mjs');
-      if (name === 'relay-workspace') {
-        const archive = state.release.artifacts.previousSource;
-        delete state.release.artifacts.previousSource;
-        const missing = await run(cli, ['update'], place.env);
-        assert.notEqual(missing.code, 0);
-        assert.match(missing.stderr + missing.stdout, /does not match/);
-        assert.deepEqual(downloads(state), []);
-        assert.equal(JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).name, name);
-        state.release.artifacts.previousSource = archive;
-      }
-      await mkdir(join(root, '.git'));
-      let result = await run(cli, ['update', '--check'], place.env);
-      assert.equal(result.code, 0, result.stderr);
-      assert.match(JSON.parse(result.stdout).next, /Git checkout\. Update it with git/);
-      result = await run(cli, ['update'], place.env);
-      assert.equal(result.code, 1);
-      assert.match(result.stderr, /Git checkout/);
-      assert.deepEqual(downloads(state), []);
-      await rm(join(root, '.git'), { recursive: true });
+test(
+  'an openrelay source install updates only from its own archive and respects Git checkouts',
+  { timeout: 120000 },
+  async (t) => {
+    const state = await instance(t);
+    const place = await home(t, state.url);
+    const root = join(place.root, 'source');
+    for (const [path, { bytes, mode }] of packageFiles(
+      await readFile('public/openrelay-source.tgz'),
+    )) {
+      await mkdir(join(root, path, '..'), { recursive: true });
+      await writeFile(join(root, path), bytes, { mode });
+    }
+    const cli = join(root, 'cli', 'openrelay.mjs');
+    await mkdir(join(root, '.git'));
+    let result = await run(cli, ['update', '--check'], place.env);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(JSON.parse(result.stdout).next, /Git checkout\. Update it with git/);
+    result = await run(cli, ['update'], place.env);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /Git checkout/);
+    assert.deepEqual(downloads(state), []);
+    await rm(join(root, '.git'), { recursive: true });
 
-      result = await run(cli, ['update'], place.env);
-      assert.equal(result.code, 0, result.stderr + result.stdout);
-      const report = JSON.parse(result.stdout);
-      assert.equal(report.status, 'updated');
-      assert.equal(report.distribution, 'source');
-      assert.equal(report.checks.version.version, newer);
-      assert.equal(JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version, newer);
-      assert.ok(
-        (await readFile(join(root, 'scripts', 'agent.mjs'), 'utf8')).endsWith(marker + '\n'),
-      );
-      assert.ok(
-        (await readFile(join(root, 'skills', 'openrelay', 'SKILL.md'), 'utf8')).includes(marker),
-      );
-      assert.ok((await readFile(join(place.skills, 'SKILL.md'), 'utf8')).includes(marker));
-      assert.equal(JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).name, name);
-      assert.deepEqual(downloads(state), ['GET /' + download]);
-    },
-  );
+    result = await run(cli, ['update'], place.env);
+    assert.equal(result.code, 0, result.stderr + result.stdout);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.status, 'updated');
+    assert.equal(report.distribution, 'source');
+    assert.equal(report.checks.version.version, newer);
+    assert.equal(JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version, newer);
+    assert.ok((await readFile(join(root, 'scripts', 'agent.mjs'), 'utf8')).endsWith(marker + '\n'));
+    assert.ok(
+      (await readFile(join(root, 'skills', 'openrelay', 'SKILL.md'), 'utf8')).includes(marker),
+    );
+    assert.ok((await readFile(join(place.skills, 'SKILL.md'), 'utf8')).includes(marker));
+    assert.equal(JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).name, 'openrelay');
+    assert.deepEqual(downloads(state), ['GET /openrelay-source.tgz']);
+  },
+);
 
 test('archives with entries outside the package are refused', () => {
   const archive = (path) => tarball(new Map([[path, { bytes: Buffer.from('x'), mode: 0o644 }]]));

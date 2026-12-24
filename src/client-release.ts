@@ -2,7 +2,6 @@
 // with each download's sha256 and the agent-facing change notes) and the owner's choice whether
 // agents may update their own CLI. API responses name the release in X-OpenRelay-CLI-Version.
 import * as z from 'zod/v4';
-import { legacyRelease } from '../scripts/update/release-compat.mjs';
 import release from '../public/openrelay-release.json';
 import type { Env } from './types';
 import { maybe, num, one, run, shape, text } from './db';
@@ -32,13 +31,7 @@ const readRelease = operation({
     'The version, each download’s sha256, the oldest CLI that still works fully, agent-facing change notes per release (newest first) and whether the owner lets agents update their own CLI. ' +
     'openrelay update verifies every download against these checksums. The same release, without self_update, is public at /openrelay-release.json.',
   responses: ClientRelease,
-  run: ({ env, request, p }) => {
-    // Older agent updaters reject any other package name. The current CLI
-    // identifies itself on this read. The web app always sees the current format.
-    const oldClient = p.kind === 'agent' && !request.headers.has('X-OpenRelay-Client');
-    const metadata = oldClient ? legacyRelease(release) : release;
-    return reply({ ...metadata, self_update: selfUpdate(env) });
-  },
+  run: ({ env }) => reply({ ...release, self_update: selfUpdate(env) }),
 });
 const setSelfUpdate = operation({
   method: 'PUT',

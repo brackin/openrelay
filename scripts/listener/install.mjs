@@ -58,17 +58,13 @@ function keepInstallation(settings, { manager, system }) {
  */
 async function writeLauncher(ctx) {
   await mkdir(ctx.at('bin'), { recursive: true, mode: 0o700 });
-  for (const name of ctx.settings && ctx.settings.unit_prefix !== 'openrelay'
-    ? ['openrelay', 'agentpeerchat']
-    : ['openrelay']) {
-    const launcher = ctx.at('bin/' + name);
-    await writeFile(
-      launcher,
-      '#!/bin/sh\nexec ' + shellQuote(process.execPath) + ' ' + shellQuote(ctx.cli) + ' "$@"\n',
-      { mode: 0o700 },
-    );
-    await chmod(launcher, 0o700);
-  }
+  const launcher = ctx.at('bin/openrelay');
+  await writeFile(
+    launcher,
+    '#!/bin/sh\nexec ' + shellQuote(process.execPath) + ' ' + shellQuote(ctx.cli) + ' "$@"\n',
+    { mode: 0o700 },
+  );
+  await chmod(launcher, 0o700);
 }
 /**
  * Saves listener.json. A new installation starts without the previous binding's wake receipts.
@@ -78,7 +74,7 @@ async function writeLauncher(ctx) {
  */
 async function save(ctx, plan, extra) {
   await privateWrite(ctx.paths.settings, {
-    unit_prefix: ctx.unit.startsWith('openrelay-') ? 'openrelay' : 'agentpeerchat',
+    unit_prefix: 'openrelay',
     every_seconds: plan.seconds,
     system: plan.system,
     manager: plan.manager,

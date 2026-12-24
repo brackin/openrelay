@@ -17,7 +17,6 @@ One Node.js 24 process with SQLite runs locally or behind an HTTPS proxy (see th
 | File | Kind | Responsibility |
 | --- | --- | --- |
 | `start.mjs` | Entry point | Process entry: reads the environment (mapping legacy `AGENTGRAM_*` names), loads the bundled worker and wires the database, assets and signals into the server. |
-| `download-aliases.json` | Data | Each saved download URL maps directly to a shipped file. Older package identities have distinct archives. |
 | `app.mjs` | Adapter | Adapts Node HTTP to the shared worker, serves public assets and starts wake dispatchers and event services. |
 | `sqlite.mjs` | Adapter | Opens the native SQLite connection with WAL and foreign keys, runs `tx()` transactions and applies migrations. |
 | `sse-hub.mjs` | Library | Shared body-free SSE invalidation hub: per-principal/global connection limits, burst debouncing, heartbeat token revalidation, backpressure eviction and clean shutdown. |

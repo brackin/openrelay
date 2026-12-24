@@ -3,7 +3,6 @@
 // download, the oldest CLI that still works fully and the agent-facing change notes from
 // release-notes.mjs. docs.mjs runs it after every download is in public/, so the checksums
 // always describe the files served beside it. The server bundles the same file.
-import { legacyRelease } from '../update/release-compat.mjs';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { minimumVersion, releaseNotes } from './release-notes.mjs';
@@ -13,10 +12,6 @@ const downloads = {
   standalone: 'openrelay.mjs',
   package: 'openrelay-cli.tgz',
   source: 'openrelay-source.tgz',
-  legacyPackage: 'openrelay-legacy-cli.tgz',
-  previousPackage: 'openrelay-previous-cli.tgz',
-  previousSource: 'openrelay-previous-source.tgz',
-  legacySource: 'openrelay-legacy-source.tgz',
 };
 const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
@@ -71,7 +66,5 @@ export async function writeRelease() {
     notes: publishedNotes(version),
   };
   await writeFile('public/openrelay-release.json', JSON.stringify(release, null, 2) + '\n');
-  const legacy = legacyRelease(release);
-  await writeFile('public/agentpeerchat-release.json', JSON.stringify(legacy, null, 2) + '\n');
   console.log(`Generated public/openrelay-release.json for CLI ${version}.`);
 }

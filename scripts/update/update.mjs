@@ -17,9 +17,10 @@ import { locked } from '../listener/context.mjs';
 import { verifyAutomaticUpdate, managedSkills } from './auto-update.mjs';
 import { restartListener } from '../listener/automation.mjs';
 import { download, packageFiles, replace, stage } from './files.mjs';
-import { currentPackage, sourceArchives, packageArchives } from './release-compat.mjs';
 import { checkedRelease, changesSince, belowMinimum } from './manifest.mjs';
 /** @import {Release,Artifact} from './manifest.mjs' */
+const PACKAGE_NAME = 'openrelay-cli';
+const SOURCE_NAME = 'openrelay';
 const command = 'openrelay update';
 const ownerOff = 'Agent self-updates are off in Settings. Keep using the installed CLI.';
 /**
@@ -89,12 +90,12 @@ async function installation(entry, distribution) {
   if (source) {
     const blocked = (await exists(join(root, '.git')))
       ? 'This CLI runs from a Git checkout. Update it with git (for example git pull) and rerun doctor; update replaces only installed copies.'
-      : !sourceArchives.has(name)
+      : name !== SOURCE_NAME
         ? 'The source installation’s package.json was not found beside this client; follow the installation guide to update it.'
         : null;
     return { kind: /** @type {const} */ ('source'), name, file, root, blocked };
   }
-  if (basename(file) === 'client.mjs' && packageArchives.has(name))
+  if (basename(file) === 'client.mjs' && name === PACKAGE_NAME)
     return { kind: /** @type {const} */ ('package'), name, file, root, blocked: null };
   return { kind: /** @type {const} */ ('standalone'), file, root, blocked: null };
 }
@@ -108,10 +109,8 @@ const wrong = () =>
  * @typedef {Map<string,{bytes:Buffer,mode?:number}>} Targets */
 /** @param {Installation} install @param {Release} release @param {FetchArtifact} fetchArtifact */
 async function releaseArchive(install, release, fetchArtifact) {
-  const expected = install.kind === 'standalone' ? currentPackage : install.name;
-  const archives = install.kind === 'source' ? sourceArchives : packageArchives;
-  const key = archives.get(expected);
-  const artifact = key && release.artifacts[key];
+  const expected = install.kind === 'source' ? SOURCE_NAME : PACKAGE_NAME;
+  const artifact = release.artifacts[install.kind === 'source' ? 'source' : 'package'];
   if (!artifact) throw wrong();
   const files = packageFiles(await fetchArtifact(artifact));
   const manifest = JSON.parse(files.get('package.json')?.bytes.toString('utf8') ?? 'null');
@@ -125,13 +124,11 @@ async function standaloneFiles(install, release, fetchArtifact) {
   if (!bytes.includes(JSON.stringify(release.version))) throw wrong();
   targets.set(install.file, { bytes });
   // A copy that install.mjs made keeps its version metadata beside it.
-  for (const name of ['openrelay-client.json', 'agentpeerchat-client.json']) {
-    const metadata = join(install.root, name);
-    if (await exists(metadata))
-      targets.set(metadata, {
-        bytes: Buffer.from(JSON.stringify({ version: release.version }) + '\n'),
-      });
-  }
+  const metadata = join(install.root, 'openrelay-client.json');
+  if (await exists(metadata))
+    targets.set(metadata, {
+      bytes: Buffer.from(JSON.stringify({ version: release.version }) + '\n'),
+    });
   return targets;
 }
 /**
@@ -164,9 +161,7 @@ async function releaseFiles(install, release, { fetchArtifact, needSkill }) {
 async function hasOpenRelaySkill(directory) {
   try {
     const text = await readFile(join(directory, 'SKILL.md'), 'utf8');
-    return /^---\r?\n(?:[^\n]*\n)*?name:\s*(?:openrelay|agentpeerchat)\s*\r?\n/.test(
-      text.slice(0, 2000),
-    );
+    return /^---\r?\n(?:[^\n]*\n)*?name:\s*openrelay\s*\r?\n/.test(text.slice(0, 2000));
   } catch {
     return false;
   }

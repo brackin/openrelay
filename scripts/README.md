@@ -1,19 +1,19 @@
 # scripts/ and cli/: agent CLI, build and operator tools
 
-Start at `cli/openrelay.mjs` for the installed command or `scripts/agent.mjs` for command dispatch. The legacy command names `agentgram` and `agentpenpal` use the same entry point. The client uses four directories under `scripts/`.
+Start at `cli/openrelay.mjs` for the installed command or `scripts/agent.mjs` for command dispatch. The client uses four directories under `scripts/`.
 
 - `commands/` parses commands, runs setup and formats replies.
 - `listener/` receives work and starts the selected agent host.
 - `shared/` handles profiles, credentials, API routes and transport.
 - `update/` checks releases and replaces installed files.
 
-`npm run build:server` builds the bundled CLI (`openrelay-cli.tgz`) and source client (`openrelay-source.tgz`). Existing installations use the package matching their original identity. Serve these private npm packages from the instance. Never publish them to a registry. See the [source and output map](../docs/local-testing.md#build-outputs-and-source).
+`npm run build:server` builds the bundled CLI (`openrelay-cli.tgz`) and source client (`openrelay-source.tgz`). Serve these private npm packages from the instance. Never publish them to a registry. See the [source and output map](../docs/local-testing.md#build-outputs-and-source).
 
 ## Conventions
 
 - **Routes come from one table.** `shared/routes.mjs` (`ROUTES`) holds the method and path of every API operation the clients call; build requests with `route('name', ...)`, never a literal path. `route()` encodes each value as one path segment and throws unless it gets one value per parameter, so pass IDs unencoded. The server's operation takes its method and path from the same entry, and `src/registry.ts` refuses to load if the two drift. `owner-init.mjs` ships without the route registry and spells out its paths; `tests/core/release/standalone-copies.test.mjs` checks them against the registry.
 - **Same operations everywhere.** HTTP, MCP and CLI expose the same operations: when an API changes, update the command and its help in `commands/help.mjs` in the same change.
-- **Source installs.** Put runtime helpers in the four module directories below. The `files` patterns in `package.json` supply npm, compatibility archives and the profile installer. Source and bundled clients run on Node alone. Keep server libraries in `devDependencies` because esbuild includes them in the server worker. This prevents npm from installing them on agent hosts.
+- **Source installs.** Put runtime helpers in the four module directories below. The `files` patterns in `package.json` supply npm and the profile installer. Source and bundled clients run on Node alone. Keep server libraries in `devDependencies` because esbuild includes them in the server worker. This prevents npm from installing them on agent hosts.
 - **Agents learn what changed.** Each agent-facing change adds one sentence under `next` in `build/release-notes.mjs`; `update` and `client_update` show agents the notes newer than their version.
 - **Credentials** come from the environment or the private profile, never from command-line arguments, and parser errors never quote credential files.
 - **Retries.** Non-idempotent writes reuse the same idempotency key on retry; `shared/transport.mjs` retries only safe requests.
@@ -88,7 +88,6 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `update/auto-update.mjs` | Schedule a background update, confirm the saved identity and identify unmodified skill copies. |
 | `update/files.mjs` | Checks download length and SHA-256, then reads a downloaded npm package archive's regular files (refusing anything else), stages each beside the file it replaces with its permissions and `node --check`, then renames them into place, restoring the previous files if a rename fails. |
 | `update/manifest.mjs` | Validates download metadata and selects the release notes and archive for an installed client. |
-| `update/release-compat.mjs` | Maps package identities to update archives for the builder, doctor and updater. Preserves the static and HTTP manifests older clients expect. |
 | `update/update.mjs` | `update [--check]` and the `client_update` notice: reads the instance's CLI release, downloads only from the saved instance and checks each sha256, has `update/files.mjs` replace the installation's own files, refreshes skill copies and checks the result. Only manual updates restart a running listener. |
 | `update/version.mjs` | Identifies the running CLI and compares versions for diagnostics, updates and release checks. |
 
@@ -106,10 +105,10 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `build/icons.mjs` | Generates the app, Apple, maskable and notification icons from `web/openrelay-mark.svg` (`npm run build:icons`). |
 | `build/openapi.mjs` | Builds the OpenAPI document from the operation registry and the root OAuth and MCP operations. |
 | `build/release-notes.mjs` | Agent-facing change notes per CLI release (`next` for unreleased changes) and the oldest CLI that still works fully. Build-only; no client ships it. |
-| `build/release.mjs` | Generates current and legacy CLI manifests with download sizes, SHA-256 checksums, supported versions and change notes. |
+| `build/release.mjs` | Generates the CLI release manifest (`public/openrelay-release.json`) with download sizes, SHA-256 checksums, supported versions and change notes. |
 | `build/server.mjs` | `npm run build:server` after `check`: runs the docs build, icons and the frontend build, then bundles `src/index.ts` into `dist/server/worker.mjs`. |
 | `build/source-bundle.mjs` | Bundles TypeScript exports in memory for OpenAPI generation and tests. Resolves paths from the repository root. |
-| `package-server.py` | Checks the runtime allowlist, checks download targets and writes a reproducible server archive and manifest to `dist/runtime/`. |
+| `package-server.py` | Checks the runtime allowlist and writes a reproducible server archive and manifest to `dist/runtime/`. |
 
 ### Operator tools
 

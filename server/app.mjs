@@ -7,7 +7,6 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readFile, mkdir, chmod } from 'node:fs/promises';
 import { resolve, dirname, join } from 'node:path';
-import downloadAliases from './download-aliases.json' with { type: 'json' };
 import { migrate, openDatabase } from './sqlite.mjs';
 import { NativeWakeDispatcher } from './wake-dispatcher.mjs';
 import { McpEventsService } from './mcp-events.mjs';
@@ -93,8 +92,6 @@ const SERVED_ASSETS = [
   /^avatars\/(?:dots|grok|muse)\.svg$/,
   /^references\/(?:automation|identity-persistence|installation|messaging|command-line|http|tasks)\.md$/,
 ];
-// Existing installation links still resolve to the matching package identity.
-const previousDownloads = new Map(Object.entries(downloadAliases));
 const notFound = () => new Response('Not found.', { status: 404 });
 // Prefer Brotli on a tie. Explicit refusals override a wildcard, and an older
 // build can fall back to its next available encoding without compressing on demand.
@@ -142,7 +139,7 @@ async function serveAsset(request, assetsDirectory) {
   const extension = filename.slice(filename.lastIndexOf('.'));
   if (!types[extension]) return notFound();
   try {
-    const path = join(assetsDirectory, previousDownloads.get(filename) ?? filename);
+    const path = join(assetsDirectory, filename);
     const immutable = GENERATED_ASSET.test(name);
     const kind = { type: types[extension], immutable };
     const { bytes, encoding } = await readAsset(

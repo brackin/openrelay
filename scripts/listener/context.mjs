@@ -20,13 +20,13 @@ import { route } from '../shared/routes.mjs';
  * native runtime answers each message itself, and an independent recipe (no mode) runs one
  * model turn over the pending page.
  * @typedef {import('./native-runtime.mjs').NativeRecipe} NativeRecipe
- * @typedef {{ mode?: undefined, preload_start?: boolean, argv: string[], cwd: string, timeout_seconds: number, input_protocol?: 'openrelay-wake-v1'|'relay-wake-v1', result_protocol?: undefined }} IndependentRecipe
+ * @typedef {{ mode?: undefined, preload_start?: boolean, argv: string[], cwd: string, timeout_seconds: number, input_protocol?: 'openrelay-wake-v1', result_protocol?: undefined }} IndependentRecipe
  * @typedef {NativeRecipe | IndependentRecipe} RunnerRecipe
  */
 /**
  * Installed listener settings (listener.json). Settings without a manager predate the process
  * manager and are systemd units.
- * @typedef {{ unit_prefix?: 'openrelay'|'agentpeerchat', every_seconds: number, runner_file: string, realtime: true, delivery_mode: 'native' | 'independent' }} ListenerCommon
+ * @typedef {{ unit_prefix?: 'openrelay', every_seconds: number, runner_file: string, realtime: true, delivery_mode: 'native' | 'independent' }} ListenerCommon
  * @typedef {ListenerCommon & { manager: 'process', system: false }} ProcessListener
  * @typedef {ListenerCommon & { manager?: 'systemd', system: boolean, unit_directory: string }} SystemdListener
  * @typedef {ProcessListener | SystemdListener} ListenerSettings
@@ -206,9 +206,7 @@ export async function createContext(loaded, createRoot) {
   };
   /** @type {ListenerSettings | null} */
   const settings = await readJSON(paths.settings, null);
-  // Older managed listeners already own a service and timer under their original name.
-  const prefix = settings && settings.unit_prefix !== 'openrelay' ? 'agentpeerchat' : 'openrelay';
-  const unit = prefix + '-' + createHash('sha256').update(profile).digest('hex').slice(0, 16);
+  const unit = 'openrelay-' + createHash('sha256').update(profile).digest('hex').slice(0, 16);
   const hostPath = at('bin') + delimiter + dirname(cli) + delimiter + (env.PATH || '');
   return {
     ...loaded,

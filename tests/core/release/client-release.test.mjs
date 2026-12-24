@@ -18,15 +18,7 @@ test('the generated release names this build, every download checksum and the ch
   assert.equal(release.minimum_version, minimumVersion);
   assert.equal(release.command, 'openrelay update');
   assert.ok(compareVersions(release.minimum_version, release.version) <= 0);
-  assert.deepEqual(Object.keys(release.artifacts).sort(), [
-    'legacyPackage',
-    'legacySource',
-    'package',
-    'previousPackage',
-    'previousSource',
-    'source',
-    'standalone',
-  ]);
+  assert.deepEqual(Object.keys(release.artifacts).sort(), ['package', 'source', 'standalone']);
   for (const artifact of Object.values(release.artifacts)) {
     assert.match(artifact.path, /^\/openrelay(?:-[a-z-]+)?\.(mjs|tgz)$/);
     const bytes = await readFile('public' + artifact.path);
@@ -58,12 +50,7 @@ test('agents read the release and the owner’s self-update choice; only the own
   const human = await f.identity('hum', 'human');
   const release = await readRelease();
 
-  const read = await f.call('/client/release', { headers: { 'X-OpenRelay-Client': 'openrelay' } });
-  const legacy = await f.call('/client/release');
-  const old = JSON.parse(await readFile('public/agentpeerchat-release.json', 'utf8'));
-  assert.equal(old.name, 'agentpeerchat');
-  assert.equal(old.artifacts.package.path, '/openrelay-legacy-cli.tgz');
-  assert.deepEqual(legacy.data, { ...old, self_update: { allowed: true, updated_at: null } });
+  const read = await f.call('/client/release');
   assert.equal((await f.call('/client/release', { key: f.owner.key })).data.name, 'openrelay');
   assert.equal(read.status, 200, JSON.stringify(read.data));
   assert.equal(read.headers.get('X-OpenRelay-CLI-Version'), pkg.version);

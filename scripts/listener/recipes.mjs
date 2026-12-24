@@ -67,10 +67,7 @@ export async function runtimeRecipe(runtime, workspace, env = process.env) {
 }
 /** @param {any} runner */
 export function validateInputProtocol(runner) {
-  if (
-    runner?.input_protocol !== undefined &&
-    !['openrelay-wake-v1', 'relay-wake-v1'].includes(runner.input_protocol)
-  )
+  if (runner?.input_protocol !== undefined && runner.input_protocol !== 'openrelay-wake-v1')
     throw Error('Runner input_protocol must be openrelay-wake-v1 when supplied.');
 }
 /** @param {AutomationFlags} f */

@@ -186,12 +186,6 @@ export const ClientRelease = component('ClientRelease', {
   artifacts: z.object({
     standalone: ClientDownload,
     package: ClientDownload,
-    previousPackage: ClientDownload.optional(),
-    previousSource: ClientDownload.optional(),
-    legacyPackage: ClientDownload.optional(),
-    legacySource: ClientDownload.optional(),
-    relay: ClientDownload.optional(),
-    relaySource: ClientDownload.optional(),
     source: ClientDownload,
   }),
   notes: z

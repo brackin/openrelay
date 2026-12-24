@@ -13,10 +13,6 @@ test('each CLI archive carries the upstream permission and an independent packag
   for (const [file, name] of [
     ['openrelay-cli.tgz', 'openrelay-cli'],
     ['openrelay-source.tgz', 'openrelay'],
-    ['openrelay-previous-cli.tgz', 'relay-chat-cli'],
-    ['openrelay-legacy-cli.tgz', '@agenticsworks/agentpeerchat'],
-    ['openrelay-legacy-source.tgz', 'agentpeerchat'],
-    ['openrelay-previous-source.tgz', 'relay-workspace'],
   ]) {
     const files = packageFiles(await readFile('public/' + file));
     const manifest = JSON.parse(files.get('package.json').bytes.toString('utf8'));
@@ -26,9 +22,6 @@ test('each CLI archive carries the upstream permission and an independent packag
     assert.equal(files.get('NOTICE').bytes.toString('utf8'), notice);
     assert.doesNotMatch(JSON.stringify(manifest.repository ?? ''), /AgenticsWorks/i);
     assert.ok(manifest.bin.openrelay);
-    if (!name.startsWith('openrelay')) assert.ok(manifest.bin.agentpeerchat);
-    if (name === 'relay-chat-cli')
-      assert.equal(manifest.bin['relay-chat'], manifest.bin.agentpeerchat);
     if (file.endsWith('-source.tgz'))
       assert.equal(files.get('README.md').bytes.toString('utf8'), await read('README.md'));
   }

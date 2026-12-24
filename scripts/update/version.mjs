@@ -2,7 +2,8 @@
 // The version is read from the running bundle, even if renamed or moved.
 import { basename } from 'node:path';
 import { readFile } from 'node:fs/promises';
-import { sourceArchives, packageArchives } from './release-compat.mjs';
+
+const PACKAGE_NAMES = new Set(['openrelay', 'openrelay-cli']);
 
 const versionPattern =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
@@ -15,23 +16,16 @@ export const version = (value) => parseVersion(value)?.[0] ?? null;
 async function activeVersion() {
   if (typeof __OPENRELAY_CLIENT_VERSION__ === 'string')
     return version(__OPENRELAY_CLIENT_VERSION__);
-  for (const relative of [
-    '../openrelay-client.json',
-    '../agentpeerchat-client.json',
-    '../package.json',
-    '../../package.json',
-  ]) {
+  for (const relative of ['../openrelay-client.json', '../package.json', '../../package.json']) {
     try {
       const metadata = JSON.parse(await readFile(new URL(relative, import.meta.url), 'utf8'));
       if (
-        (relative.endsWith('-client.json') ||
-          sourceArchives.has(metadata.name) ||
-          packageArchives.has(metadata.name)) &&
+        (relative.endsWith('-client.json') || PACKAGE_NAMES.has(metadata.name)) &&
         version(metadata.version)
       )
         return metadata.version;
     } catch {
-      /* A copied legacy source client may not have release metadata. */
+      /* A standalone copy may not have release metadata beside it. */
     }
   }
   return null;

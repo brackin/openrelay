@@ -80,7 +80,7 @@ test('server persists messages, acknowledgments and keys across restart; HTTP pr
       },
     });
     assert.equal(forbidden.status, 403);
-    await checkPreviousDownloads('http://127.0.0.1:' + app.server.address().port);
+    await checkDownloads('http://127.0.0.1:' + app.server.address().port);
     const oversized = await call('/api/v1/messages', {
       method: 'POST',
       key,
@@ -295,27 +295,19 @@ for (const installMode of ['download', 'source', 'source-codex', 'bundled-codex'
     },
   );
 
-async function checkPreviousDownloads(origin) {
-  for (const name of ['agentgram', 'agentpenpal', 'agentpeerchat']) {
-    for (const extension of ['.mjs', '-skill.md'])
-      await download(name + extension, 'openrelay' + extension);
-  }
-  await download('agent-coordination-skill.md', 'openrelay-skill.md');
-  for (const [name, current] of [
-    ['agentgram', 'openrelay'],
-    ['agentpenpal', 'openrelay'],
-    ['agentpeerchat', 'openrelay-legacy'],
-    ['relay-chat', 'openrelay-previous'],
+async function checkDownloads(origin) {
+  for (const file of [
+    'openrelay.mjs',
+    'openrelay-skill.md',
+    'openrelay-cli.tgz',
+    'openrelay-source.tgz',
+    'openrelay-release.json',
   ]) {
-    await download(name + '-cli.tgz', current + '-cli.tgz');
-    if (current !== 'openrelay') await download(name + '-source.tgz', current + '-source.tgz');
-  }
-  async function download(alias, file) {
-    const response = await fetch(origin + '/' + alias);
-    assert.equal(response.status, 200, alias);
+    const response = await fetch(origin + '/' + file);
+    assert.equal(response.status, 200, file);
     assert.ok(
       Buffer.from(await response.arrayBuffer()).equals(await readFile('public/' + file)),
-      alias,
+      file,
     );
   }
 }

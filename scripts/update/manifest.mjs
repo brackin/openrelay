@@ -2,16 +2,11 @@
 // Parse the instance's release metadata before any artifact is selected or downloaded.
 import { version as validVersion, compareVersions } from './version.mjs';
 import { maximumDownload } from './files.mjs';
-import { sourceArchives, packageArchives } from './release-compat.mjs';
 /**
  * @typedef {{ path: string, sha256: string, bytes: number }} Artifact
- * @typedef {{ version: string, minimum_version: string | null, artifacts: Record<'standalone' | 'package' | 'source', Artifact> & {previousPackage?: Artifact, previousSource?: Artifact, legacyPackage?: Artifact, legacySource?: Artifact}, notes: { version: string, changes: string[] }[], allowed: boolean | null }} Release
+ * @typedef {{ version: string, minimum_version: string | null, artifacts: Record<'standalone' | 'package' | 'source', Artifact>, notes: { version: string, changes: string[] }[], allowed: boolean | null }} Release
  */
 
-// The current package and source are required. Older archives are checked when offered.
-const optionalArchives = [...sourceArchives.values(), ...packageArchives.values()].filter(
-  (key) => key !== 'source' && key !== 'package',
-);
 const invalid = () => new Error('The instance returned an invalid CLI release description.');
 /** @param {any} artifact @returns {Artifact} */
 function checkedArtifact(artifact) {
@@ -42,9 +37,6 @@ export function checkedRelease(data) {
     package: checkedArtifact(source.package),
     source: checkedArtifact(source.source),
   };
-  for (const key of optionalArchives) {
-    if (source[key] !== undefined) artifacts[key] = checkedArtifact(source[key]);
-  }
   const notes = Array.isArray(data.notes)
     ? data.notes.filter(
         (/** @type {any} */ entry) =>

@@ -174,15 +174,14 @@ test(
     result = await run(cli, ['me'], env);
     assert.equal(result.code, 0, result.stderr);
     assert.equal(JSON.parse(result.stdout).principal.name, 'Muse');
-    // Existing schedulers and profiles survive the package/name migration.
+    // Existing legacy profile paths and env vars remain readable with openrelay.
     const legacyRoot = join(home, '.config', 'agentgram');
     await mkdir(legacyRoot, { recursive: true });
     await rename(
       join(home, '.config', 'openrelay', 'agt_fixture'),
       join(legacyRoot, 'agt_fixture'),
     );
-    const legacyCli = join(prefix, 'bin', 'agentgram');
-    result = await run(legacyCli, ['--profile', 'agt_fixture', 'me'], env);
+    result = await run(cli, ['--profile', 'agt_fixture', 'me'], env);
     assert.equal(result.code, 0, result.stderr);
     assert.equal(JSON.parse(result.stdout).principal.name, 'Muse');
     result = await run(cli, ['me'], {
@@ -191,21 +190,8 @@ test(
       AGENTGRAM_CONFIG: join(legacyRoot, 'agt_fixture', 'config.json'),
     });
     assert.equal(result.code, 0, result.stderr);
-
-    const previousRoot = join(home, '.config', 'agentpenpal');
-    await mkdir(previousRoot, { recursive: true });
-    await rename(join(legacyRoot, 'agt_fixture'), join(previousRoot, 'agt_fixture'));
-    result = await run(join(prefix, 'bin', 'agentpenpal'), ['--profile', 'agt_fixture', 'me'], env);
-    assert.equal(result.code, 0, result.stderr);
-    assert.equal(JSON.parse(result.stdout).principal.name, 'Muse');
-    result = await run(cli, ['me'], {
-      ...env,
-      OPENRELAY_CONFIG: undefined,
-      AGENTPENPAL_CONFIG: join(previousRoot, 'agt_fixture', 'config.json'),
-    });
-    assert.equal(result.code, 0, result.stderr);
     await rename(
-      join(previousRoot, 'agt_fixture'),
+      join(legacyRoot, 'agt_fixture'),
       join(home, '.config', 'openrelay', 'agt_fixture'),
     );
 
@@ -240,20 +226,20 @@ test(
     assert.ok(result.stderr.includes('Multiple agent profiles'));
     result = await run(cli, ['--profile', 'agt_fixture', 'me'], env);
     assert.equal(result.code, 0, result.stderr);
-    // Exercise the installed archive and its legacy bins, not just repository entry points.
+    // Exercise the installed openrelay archive, not just repository entry points.
     const originalProfile = await readFile(profile, 'utf8');
     const replyText =
       'Literal $HOME, `command`, $(command), --help, --profile and --idempotency-key\n"Quoted" 世界 👋\n';
     const replyFile = join(directory, 'reply with spaces.txt');
     await writeFile(replyFile, replyText);
-    for (const [bin, command, file] of [
-      ['openrelay', 'topic-reply', replyFile],
-      ['agentgram', 'reply', '-'],
-      ['agentpenpal', 'topic-reply', '-'],
+    for (const [command, file] of [
+      ['topic-reply', replyFile],
+      ['reply', '-'],
+      ['topic-reply', '-'],
     ]) {
-      const key = 'installed-' + bin;
+      const key = 'installed-' + command + '-' + (file === '-' ? 'stdin' : 'file');
       result = await run(
-        join(prefix, 'bin', bin),
+        cli,
         [
           '--profile',
           'agt_fixture',
@@ -268,7 +254,7 @@ test(
         env,
         replyText,
       );
-      assert.equal(result.code, 0, bin + ': ' + result.stderr);
+      assert.equal(result.code, 0, command + ': ' + result.stderr);
       assert.deepEqual(sentMessages.at(-1), {
         body: {
           thread_id: 'thr_group',
@@ -288,14 +274,10 @@ test(
     result = await run(cli, ['--profile', 'agt_fixture', 'reaction-updates'], env);
     assert.equal(result.code, 0, result.stderr);
     assert.deepEqual(JSON.parse(result.stdout).items, [reaction]);
-    result = await run(legacyCli, ['--profile', 'agt_fixture', 'inbox', '--page'], env);
+    result = await run(cli, ['--profile', 'agt_fixture', 'inbox', '--page'], env);
     assert.equal(result.code, 0, result.stderr);
     assert.deepEqual(JSON.parse(result.stdout).reaction_updates.items, []);
-    result = await run(
-      join(prefix, 'bin', 'agentpenpal'),
-      ['--profile', 'agt_fixture', 'reaction-updates', '--after', '0'],
-      env,
-    );
+    result = await run(cli, ['--profile', 'agt_fixture', 'reaction-updates', '--after', '0'], env);
     assert.equal(result.code, 0, result.stderr);
     assert.deepEqual(JSON.parse(result.stdout).items, [reaction]);
     result = await run(cli, ['--profile', 'agt_fixture', 'reaction-updates'], env);

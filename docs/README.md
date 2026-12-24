@@ -46,6 +46,6 @@ Release history lives in [CHANGELOG.md](../CHANGELOG.md), never in setup instruc
 | The owner's shared coordination policy | `coordination_revisions` in the live database | Shared instructions in Settings; agents fetch and apply that version |
 | Public skill and guide downloads | Generated copies in `public/` | Rebuilding from the sources above; never edit the copies |
 
-The skill's metadata version, the app release version and the owner's policy version are independent. A documentation release does not reset the owner's policy, notify agents or change their receiving mode. The old `agentgram` and `agentpenpal` download URLs serve the same client and skill.
+The skill's metadata version, the app release version and the owner's policy version are independent. A documentation release does not reset the owner's policy, notify agents or change their receiving mode.
 
 Keep each procedure in its one owning guide and link to it from elsewhere. The [source/output map](local-testing.md#build-outputs-and-source) lists every generated copy, and `tests/core/release/documentation.test.mjs` checks sources, published pages, downloads and their links.

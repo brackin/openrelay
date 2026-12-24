@@ -1,13 +1,12 @@
 // @ts-check
-// Builds the CLI package: bundle the client and installer to dist/cli.
-// Pack OpenRelay and compatibility downloads from the same client and skill.
+// Builds the CLI package: bundle the client and installer to dist/cli,
+// and pack openrelay-cli.tgz and openrelay-source.tgz from the same client and skill.
 import { createHash } from 'node:crypto';
 import { globSync } from 'node:fs';
 import { build } from 'esbuild';
 import { mkdir, readFile, writeFile, copyFile, rm, cp, rename } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { currentPackage, legacy, previous } from '../update/release-compat.mjs';
 const directory = 'dist/cli';
 await rm(directory, { recursive: true, force: true });
 await mkdir(directory, { recursive: true });
@@ -74,7 +73,7 @@ async function publish(cwd, archive) {
 }
 
 const client = {
-  name: currentPackage,
+  name: 'openrelay-cli',
   private: true,
   version,
   type: 'module',
@@ -84,59 +83,16 @@ const client = {
   bin: Object.fromEntries(Object.keys(root.bin).map((name) => [name, './openrelay.mjs'])),
   files: ['*.mjs', 'SKILL.md', 'references', 'LICENSE', 'NOTICE'],
 };
-const manifest = (cwd, data) =>
-  writeFile(cwd + '/package.json', JSON.stringify(data, null, 2) + '\n');
-await manifest(directory, client);
+await writeFile(directory + '/package.json', JSON.stringify(client, null, 2) + '\n');
 await publish(directory, 'openrelay-cli.tgz');
 await publish('.', 'openrelay-source.tgz');
 
-// Old updaters verify both package identity and file layout. Keep their aliases
-// in separate downloads so a fresh install only ships the current layout.
-const staging = 'dist/compat';
-await rm(staging, { recursive: true, force: true });
-const bundled = staging + '/cli';
-const source = staging + '/source';
-try {
-  await cp(directory, bundled, { recursive: true });
-  for (const file of globSync([...root.files, 'README.md']))
-    await cp(file, source + '/' + file, { recursive: true });
-  // Old npm bin links point at this filename even after an in-place upgrade.
-  for (const folder of [bundled, source + '/cli'])
-    await writeFile(
-      folder + '/agentpeerchat.mjs',
-      "#!/usr/bin/env node\nimport './openrelay.mjs';\n",
-      { mode: 0o755 },
-    );
-  await cp('skills/openrelay', source + '/skills/agentpeerchat', { recursive: true });
-  for (const old of [legacy, previous]) {
-    const aliases = ['agentpeerchat', ...(old === previous ? ['relay-chat'] : [])];
-    const bins = (from, path) => ({
-      ...from,
-      ...Object.fromEntries(aliases.map((name) => [name, path])),
-    });
-    await manifest(bundled, {
-      ...client,
-      name: old.client,
-      bin: bins(client.bin, './agentpeerchat.mjs'),
-    });
-    await publish(bundled, old.prefix + '-cli.tgz');
-    await manifest(source, {
-      ...root,
-      name: old.source,
-      bin: bins(root.bin, './cli/agentpeerchat.mjs'),
-      files: [...root.files, 'cli/agentpeerchat.mjs', 'skills/agentpeerchat'],
-    });
-    await publish(source, old.prefix + '-source.tgz');
-  }
-} finally {
-  await rm(staging, { recursive: true, force: true });
-}
-
-// Remove generated copies from older builds so an in-place rebuild and a clean
-// checkout serve the same files. The server maps saved links to the originals.
+// Remove generated files from older builds so an in-place rebuild and a clean
+// checkout serve the same files.
 for (const file of globSync([
-  'public/agent{peerchat,gram,penpal}{.mjs,-skill.md}',
+  'public/agent{peerchat,gram,penpal}{.mjs,-skill.md,-release.json}',
   'public/agent{gram,penpal}-cli.tgz',
+  'public/openrelay-{legacy,previous}-{cli,source}.tgz',
   'public/agent-coordination-skill.md',
   'public/{openrelay,agentpeerchat,agentgram,agentpenpal}-runtime.mjs',
 ]))
@@ -144,4 +100,4 @@ for (const file of globSync([
 await copyFile(directory + '/client.mjs', 'public/openrelay.mjs');
 await copyFile(directory + '/install.mjs', 'public/install.mjs');
 await copyFile('skills/openrelay/SKILL.md', 'public/openrelay-skill.md');
-console.log(`Built OpenRelay CLI ${version}, source and compatibility downloads.`);
+console.log(`Built OpenRelay CLI ${version} and source archive.`);

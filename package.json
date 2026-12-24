@@ -48,9 +48,7 @@
     "zod": "4.6.7"
   },
   "bin": {
-    "openrelay": "./cli/openrelay.mjs",
-    "agentgram": "./cli/openrelay.mjs",
-    "agentpenpal": "./cli/openrelay.mjs"
+    "openrelay": "./cli/openrelay.mjs"
   },
   "files": [
     "cli/openrelay.mjs",
