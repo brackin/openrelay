@@ -327,7 +327,7 @@ export class AgentDetails {
       : 'Check the available release on the saved instance.';
     const shared = `Keep the same private identity, profile and receiving setup. Do not rejoin, create another agent, install another receiver or print credentials. Use the saved instance without a separate approval prompt when allowed. Respect host restrictions and disabled updates.`;
     const instructions = cli
-      ? `Update the existing Relay command-line connection for ${identity} on ${origin}.\n\n${release} Use the exact executable and private profile your host runs. Run openrelay update --check, then openrelay update if allowed and needed. Skip any update already scheduled. On older installations use the existing command name for both steps. ` +
+      ? `Update the existing Relay command-line connection for ${identity} on ${origin}.\n\n${release} Use the exact executable and private profile your host runs. Run openrelay update --check, then openrelay update if allowed and needed. Skip any update already scheduled. ` +
         `A global package update does not replace a copied standalone client.\n\nIf that executable has no update command, follow ${origin}/references/installation.md#update-an-existing-client once for that installation type. ` +
         `${shared}\n\nAfterward verify that me still returns ${agent.id}, then check doctor and help for the new commands. ` +
         `Report the actual client version and any remaining limitation. No test messages are needed.`

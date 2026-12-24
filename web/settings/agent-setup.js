@@ -101,7 +101,7 @@ export function wireConnectionCopies() {
   });
 }
 
-const terminal = new Set(['claude-code', 'codex', 'hermes', 'terminal', 'remote-cli']);
+const terminal = new Set(['claude-code', 'codex', 'hermes', 'openclaw', 'terminal', 'remote-cli']);
 const hosted = new Set(['chatgpt', 'claude', 'hosted', 'remote-cli']);
 
 /** @param {string} host @param {Location | URL} address */

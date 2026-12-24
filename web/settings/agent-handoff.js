@@ -14,6 +14,7 @@ const hosts = new Map([
   ['claude-code', 'claude'],
   ['claude-code-mcp', 'claude'],
   ['hermes', 'hermes'],
+  ['openclaw', 'openclaw'],
   ['opencode', 'opencode'],
 ]);
 

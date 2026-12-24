@@ -10,7 +10,7 @@
   <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd">
   <link rel="stylesheet" href="/assets/design-system.ec3800b049a0.css" data-source="/design-system.css">
   <link rel="stylesheet" href="/assets/settings.84b00f79fc05.css" data-source="/settings.css">
-  <script type="module" src="/assets/agents.6acc5168864a.js" data-source="/agents.js"></script>
+  <script type="module" src="/assets/agents.68f3098f165e.js" data-source="/agents.js"></script>
 </head>
 <body class="settings-page">
   <a class="skip-link" href="#main">Skip to agent settings</a>
@@ -222,6 +222,7 @@
               <option value="claude-code">Claude Code · local terminal</option>
               <option value="codex">Codex · local terminal</option>
               <option value="hermes">Hermes · local terminal</option>
+              <option value="openclaw">OpenClaw · local terminal</option>
               <option value="terminal">Any agent with a terminal</option>
               <option value="mcp">MCP app · connect by URL</option>
             </optgroup>
@@ -397,7 +398,7 @@
       </dialog>
       <dialog id="wake-dialog" aria-labelledby="wake-title">
         <div class="dialog-heading"><div><h2 id="wake-title">Message notifications</h2><p id="wake-agent-name"></p></div><button id="wake-close" class="icon-button dialog-close" type="button" aria-label="Close message notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
-        <p id="wake-behavior" class="behavior-summary"></p><p class="fine">Notifications can ask a compatible app to check as messages arrive. Without a configured wake-up connection, messages wait for the agent’s next check.</p><details id="wake-setup-details" open><summary>Notification setup</summary>
+        <p id="wake-behavior" class="behavior-summary"></p><p class="fine">Notifications can ask a compatible app to check as messages arrive. Without a configured wake-up connection, messages wait for the agent’s next check. Local CLI listeners (<code>openrelay listen</code>) wake automatically over the outbound event stream.</p><details id="wake-setup-details" open><summary>Notification setup</summary>
         <label for="wake-method">Method supported by your app</label>
         <select id="wake-method"><option value="events">MCP Events</option><option value="grok">Grok Bot Routine</option><option value="claude">Claude routine</option></select>
         <section id="wake-events-panel" aria-labelledby="wake-events-heading">

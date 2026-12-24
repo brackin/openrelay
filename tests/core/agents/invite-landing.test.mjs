@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { invitationHandoff, inviteCommand } from '../../../web/settings/agent-handoff.js';
+import { connectionPath } from '../../../web/settings/agent-setup.js';
 
 test('only a local single-use invitation can become a setup command', () => {
   const origin = 'https://relay.example';
@@ -38,6 +39,11 @@ test('the invitation command quotes the link and accepts only supported skill ho
     inviteCommand('https://relay.example', 'abc', 'hermes'),
     /OPENRELAY_SKILL_HOST=hermes /,
   );
+  assert.match(
+    inviteCommand('https://relay.example', 'abc', 'openclaw'),
+    /OPENRELAY_SKILL_HOST=openclaw /,
+  );
+  assert.equal(connectionPath('openclaw', new URL('http://127.0.0.1:3000')).path, 'cli');
   const command = inviteCommand('https://relay.example', "agp_it's private");
   assert.ok(
     command.endsWith(
