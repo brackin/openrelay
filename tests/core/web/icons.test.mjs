@@ -51,7 +51,7 @@ test('icon exports retain the canonical mark at app, Apple and notification size
   );
   // An image's own styles can't see reduced motion, so the pages show the still mark instead.
   assert.match(
-    await readFile(resolve('web/styles/design-system.css'), 'utf8'),
+    await readFile(resolve('web/styles/ds-loaders.css'), 'utf8'),
     /@media \(prefers-reduced-motion: reduce\) \{[^@]*img\[src\^=(["'])\/app-icon\.svg\1\] \{\s*content: url\((["'])\/icon\.svg\2\);/,
   );
   for (const size of [16, 24, 32]) {
@@ -212,7 +212,7 @@ test('the chat page draws the moving logo as page squares equal to the mark', as
   const root = await fixture(t);
   await buildIcons(root);
   const app = await readFile(join(root, 'public/app-icon.svg'), 'utf8'),
-    css = await readFile(resolve('web/styles/design-system.css'), 'utf8'),
+    css = await readFile(resolve('web/styles/ds-base.css'), 'utf8'),
     page = await readFile(resolve('public/index.html'), 'utf8');
   // The chat page shows the squares everywhere the other pages show app-icon.svg.
   assert.doesNotMatch(page, /app-icon\.svg/);

@@ -45,7 +45,7 @@ test('built-in icons are tidy square vector tiles', async () => {
     assert.doesNotMatch(svg, /<text|<script|<image|href=|url\((?!#)/, preset);
   }
   // Light tiles (Muse, Grok Bot's head) keep their shape on white through an inset hairline.
-  const css = await readFile(resolve('web/styles/design-system.css'), 'utf8');
+  const css = await readFile(resolve('web/styles/ds-layout.css'), 'utf8');
   assert.match(
     css,
     /\.avatar:has\(> img\) \{[^}]*outline:\s+1px solid var\(--line-hairline\);\s+outline-offset:\s+-1px;/,
