@@ -51,13 +51,6 @@ export async function loadFeed(chat, mode = 'latest') {
       renderHeading(chat);
       if (mode !== 'latest' || added)
         renderFeed(chat, { pin: mode === 'initial', added: mode === 'latest' && added });
-      if (mode === 'initial')
-        void chat.directDrafts.open({
-          thread: state.threads.get(threadId),
-          drafts: state.drafts,
-          known: feed.items,
-          valid,
-        });
     },
   });
 }

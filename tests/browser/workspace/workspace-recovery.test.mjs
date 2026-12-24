@@ -47,7 +47,7 @@ test('restoring a draft cannot silently offer an absent assignee’s task to eve
   const { page } = f;
   await page.evaluate((id) => {
     sessionStorage.setItem(
-      'relay.task-edits.v1:' + encodeURIComponent(id),
+      'openrelay.task-edits.v1:' + encodeURIComponent(id),
       JSON.stringify({
         drafts: {
           'new:{}': {

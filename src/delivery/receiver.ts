@@ -73,7 +73,7 @@ const releaseLease = operation({
     return reply({ released: true as const });
   },
 });
-export function validAgentKey(env: Env, principal: string, token: string) {
+function validAgentKey(env: Env, principal: string, token: string) {
   const now = new Date().toISOString();
   return exists(
     env.DB,

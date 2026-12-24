@@ -11,7 +11,7 @@ export const setupRuntimes = ['current', ...nativeHosts];
 export const shellQuote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
 
 /** @param {string} name @param {NodeJS.ProcessEnv} env @param {string} [override] */
-export async function findExecutable(name, env, override) {
+async function findExecutable(name, env, override) {
   const candidates = override
     ? [override]
     : (env.PATH || '')

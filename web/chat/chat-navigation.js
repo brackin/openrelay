@@ -140,7 +140,7 @@ function keepTranscript(state) {
  * @param {{ selected?: string | null, pending?: Pending | null }} [next]
  */
 function leaveTranscript(chat, view, { selected = chat.state.selected, pending = null } = {}) {
-  const { state, unread, directDrafts } = chat;
+  const { state, unread } = chat;
   const changed = state.view !== view;
   saveDrafts(state);
   keepTranscript(state);
@@ -150,7 +150,6 @@ function leaveTranscript(chat, view, { selected = chat.state.selected, pending =
   state.selected = selected;
   state.feed = emptyFeed(selected);
   unread.reset();
-  directDrafts.close();
   for (const composer of chat.mentionComposers.values()) composer.close();
   if (changed || view !== 'tasks') closeTopic(chat, { hash: false });
   setNavigationOpen(false);

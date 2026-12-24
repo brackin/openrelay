@@ -500,28 +500,6 @@ ol.message-list > li::marker {
     opacity: 1;
   }
 }
-.direct-drafts {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-bottom: var(--space-2);
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-.direct-drafts select {
-  flex: 1;
-  min-width: 0;
-  max-width: 100%;
-  padding: var(--space-1-5);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--ink);
-}
-.direct-drafts .text-button {
-  padding: var(--space-1-5);
-}
 .message-code {
   max-height: 380px;
   margin: 0;

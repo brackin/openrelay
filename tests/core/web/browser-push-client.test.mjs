@@ -732,12 +732,10 @@ test('a permission-change event during the Enable prompt does not invalidate its
   assert.equal(f.counts.subscribe, 1);
 });
 
-test('device preferences migrate once and remain isolated when storage is unavailable', async () => {
-  const legacy = 'relay.browser-push.' + person.id;
-  const f = fixture({ stored: [[legacy, 'on']] });
+test('device preferences persist and remain isolated when storage is unavailable', async () => {
+  const f = fixture({ stored: [[preference(person.id), 'on']] });
   await f.client.setIdentity(person);
   assert.equal(f.client.status().state, 'on');
-  assert.equal(f.storage.has(legacy), false);
   assert.equal(f.storage.get(preference(person.id)), 'on');
   assert.equal(f.counts.permission, 0);
 

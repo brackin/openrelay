@@ -46,13 +46,7 @@ test('task retries retain the original body, key and revision across reopening',
       { method: 'PATCH' },
     ),
   );
-  // Simulate an upgrade between the interrupted write and the retry.
-  const savedKey = 'openrelay.task-edits.v1:person';
-  const previousKey = 'relay.task-edits.v1:person';
-  storage.setItem(previousKey, storage.getItem(savedKey));
-  storage.removeItem(savedKey);
   const resumed = createTasksStore({ api, identity: { id: 'person' }, storage });
-  assert.equal(storage.getItem(previousKey), null);
   assert.equal(resumed.draft().value.title, 'Draft');
   assert.equal(resumed.draft().value.available_to_agents, true);
   assert.equal(resumed.draft().value.requested_to, null);
@@ -186,7 +180,7 @@ test('a legacy single draft keeps its message when restored from New task', () =
   const storage = memory();
   const context = { thread_id: 'team', source_message_id: 'msg_7' };
   const value = { title: 'Follow up' };
-  storage.setItem('relay.task-edits.v1:person', JSON.stringify({ draft: { context, value } }));
+  storage.setItem('openrelay.task-edits.v1:person', JSON.stringify({ draft: { context, value } }));
   const store = createTasksStore({ api: async () => ({}), identity: { id: 'person' }, storage });
   assert.deepEqual(store.editorDraft(null), {
     context,

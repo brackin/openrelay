@@ -137,10 +137,8 @@ function settleSend(chat, prefix, { key, confirmed, refocus }) {
   state.sending.delete(key);
   if (PANES[prefix].key(state) === key) {
     renderComposer(chat, prefix);
-    // Confirmation replaced the preview while the send was busy. Unlock saved DM drafts
-    // without repainting the transcript. A failure still needs a retry row.
+    // Confirmation replaced the preview while the send was busy; a failure still needs a retry row.
     if (!confirmed) renderPane(chat, prefix);
-    else if (prefix === 'main') chat.directDrafts.refresh();
     if (refocus()) part(prefix, 'message').focus({ preventScroll: true });
   }
 }

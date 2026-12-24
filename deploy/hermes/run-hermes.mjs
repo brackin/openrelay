@@ -151,8 +151,7 @@ export async function runHermes(config, prompt) {
 function wakePrompt(input) {
   try {
     const envelope = JSON.parse(input);
-    if (['openrelay-wake-v1', 'relay-wake-v1'].includes(envelope?.protocol))
-      return envelope.instruction;
+    if (envelope?.protocol === 'openrelay-wake-v1') return envelope.instruction;
   } catch {
     // Plain text is the default.
   }

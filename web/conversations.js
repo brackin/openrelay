@@ -11,7 +11,6 @@
 import { createApiClient, onSignedOut } from './shared/api-client.js';
 import { createReadReceipts } from './messages/read-receipts.js';
 import { HumanUnread } from './inbox/human-unread.js';
-import { DirectDraftRecovery } from './chat/direct-drafts.js';
 import { getChatMotion } from './chat/chat-motion.js';
 import { MessageReactions } from './messages/message-reactions.js';
 import { Inbox } from './inbox/inbox.js';
@@ -22,18 +21,13 @@ import { createTaskCards } from './tasks/task-cards.js';
 import { LiveUpdates } from './chat/live-updates.js';
 import { $ } from './shared/dom.js';
 import { wireAppViewport } from './shared/pwa.js';
-import { PANES, createChatState, stillOpen } from './chat/chat-state.js';
+import { createChatState, stillOpen } from './chat/chat-state.js';
 import { avatar, personName } from './chat/chat-people.js';
 import { refreshActivity, resetPresence } from './chat/chat-presence.js';
-import { draft, hasDraft, saveDrafts } from './chat/chat-drafts.js';
+import { draft, hasDraft } from './chat/chat-drafts.js';
 import { setError } from './chat/chat-dom.js';
-import {
-  chooseReply,
-  renderComposer,
-  wireAttentionMenus,
-  wireComposerInputs,
-} from './chat/chat-composer.js';
-import { renderBranch, renderFeed } from './chat/chat-transcript.js';
+import { chooseReply, wireAttentionMenus, wireComposerInputs } from './chat/chat-composer.js';
+import { renderBranch } from './chat/chat-transcript.js';
 import { applyEdits } from './chat/chat-edits.js';
 import { updateTopicActions, wireMessageReveal } from './chat/chat-messages.js';
 import { wireChannels } from './chat/chat-channels.js';
@@ -151,16 +145,6 @@ const liveUpdates = new LiveUpdates({
   },
   onUnauthorized: (error) => handleError(chat, error),
 });
-const directDrafts = new DirectDraftRecovery({
-  container: $('#main-composer'),
-  api,
-  save: () => saveDrafts(state),
-  isSending: () => state.sending.has(PANES.main.key(state)),
-  onRestore: () => {
-    renderComposer(chat, 'main', { restore: true });
-    renderFeed(chat);
-  },
-});
 /** @type {ChatActions} */
 const actions = {
   handleError: (error) => handleError(chat, error),
@@ -193,7 +177,6 @@ const chat = {
   tasks,
   taskCards,
   liveUpdates,
-  directDrafts,
   mentionComposers: new Map(),
   messageSignatures: new WeakMap(),
   actions,

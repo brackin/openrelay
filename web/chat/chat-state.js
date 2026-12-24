@@ -106,7 +106,6 @@ export const SHARED_CHANNELS = [
  *   tasks: import('../tasks/tasks.js').Tasks,
  *   taskCards: ReturnType<typeof import('../tasks/task-cards.js').createTaskCards>,
  *   liveUpdates: import('./live-updates.js').LiveUpdates,
- *   directDrafts: import('./direct-drafts.js').DirectDraftRecovery,
  *   mentionComposers: Map<PaneName, import('../messages/message-mentions.js').MentionComposer>,
  *   messageSignatures: WeakMap<Element, string>,
  *   actions: ChatActions,

@@ -325,28 +325,24 @@ function cleanConnectionEnv(profile) {
   return env;
 }
 
+function verifyRestored(clientFile, principalId, env) {
+  const verified = spawnSync(process.execPath, [clientFile, 'me'], { env, encoding: 'utf8' });
+  let principal;
+  try {
+    principal = JSON.parse(verified.stdout).principal;
+  } catch {}
+  if (verified.status !== 0 || principal?.id !== principalId || principal?.kind !== 'agent')
+    throw Error(
+      'The restored identity could not be verified. Its configuration was preserved; no new identity was created.',
+    );
+}
+
 // A restored profile is verified in place; replacing its file, key or identity is unnecessary.
 async function verifyOrConnect({ directory, profile, config, existingProfile, silent, env }) {
   const clientFile = join(directory, 'openrelay.mjs');
-  if (
-    existingProfile?.token === config.token &&
-    existingProfile.principal_id === config.principal_id
-  ) {
-    const verified = spawnSync(process.execPath, [clientFile, 'me'], { env, encoding: 'utf8' });
-    let principal;
-    try {
-      principal = JSON.parse(verified.stdout).principal;
-    } catch {}
-    if (
-      verified.status !== 0 ||
-      principal?.id !== config.principal_id ||
-      principal?.kind !== 'agent'
-    )
-      throw Error(
-        'The restored identity could not be verified. Its configuration was preserved; no new identity was created.',
-      );
-    return;
-  }
+  const restored =
+    existingProfile?.token === config.token && existingProfile.principal_id === config.principal_id;
+  if (restored) return verifyRestored(clientFile, config.principal_id, env);
   const connected = spawnSync(
     process.execPath,
     [clientFile, 'connect', ...(silent ? ['--no-post'] : [])],
@@ -360,7 +356,8 @@ async function verifyOrConnect({ directory, profile, config, existingProfile, si
 }
 
 async function resolveSkillSource(directory, instanceUrl) {
-  if (!process.env.OPENRELAY_BUNDLED_DIRECTORY) {
+  const bundledDir = process.env.OPENRELAY_BUNDLED_DIRECTORY;
+  if (!bundledDir) {
     const response = await fetch(baseOf(instanceUrl) + '/openrelay-skill.md', {
       redirect: 'error',
       signal: AbortSignal.timeout(30000),
@@ -368,48 +365,42 @@ async function resolveSkillSource(directory, instanceUrl) {
     if (!response.ok) throw Error('Could not download the communication skill.');
     await writeFile(join(directory, 'SKILL.md'), await response.text(), { mode: 0o600 });
   }
-  const skillSource = process.env.OPENRELAY_BUNDLED_DIRECTORY
-    ? join(process.env.OPENRELAY_BUNDLED_DIRECTORY, 'SKILL.md')
-    : join(directory, 'SKILL.md');
+  const skillSource = join(bundledDir || directory, 'SKILL.md');
   // A Git install keeps the skill outside scripts/. A release bundles it beside the installer.
   return access(skillSource).then(
     () => skillSource,
-    () =>
-      join(
-        process.env.OPENRELAY_BUNDLED_DIRECTORY || directory,
-        '..',
-        'skills',
-        'openrelay',
-        'SKILL.md',
-      ),
+    () => join(bundledDir || directory, '..', 'skills', 'openrelay', 'SKILL.md'),
   );
 }
 
+async function resolveCredentials(config, existingProfile, pairingDirectory) {
+  if (!config.pairing) return { config, redeemed: false };
+  if (existingProfile?.token && existingProfile.principal_id === config.principal_id) {
+    return {
+      config: { ...existingProfile, receiving: config.receiving ?? existingProfile.receiving },
+      redeemed: false,
+    };
+  }
+  return { config: await redeemInvitation(config, pairingDirectory), redeemed: true };
+}
+
 async function main() {
-  let config = await readJoinConfig();
   const manual = process.argv.includes('--manual');
   const silent = manual || process.argv.includes('--no-post');
-  if (manual) config.receiving = { mode: 'manual' };
-  validateInstanceUrl(config.url);
-  if (!/^agt_[A-Za-z0-9_]+$/.test(config.principal_id)) throw new Error('Invalid agent identity.');
-  const directory = await profileDirectory(config.principal_id);
+  const initial = await readJoinConfig();
+  if (manual) initial.receiving = { mode: 'manual' };
+  validateInstanceUrl(initial.url);
+  if (!/^agt_[A-Za-z0-9_]+$/.test(initial.principal_id)) throw new Error('Invalid agent identity.');
+  const directory = await profileDirectory(initial.principal_id);
   const profile = explicitProfile || join(directory, 'config.json');
   // Never move a saved identity back into the replaceable HOME during reinstall.
-  const existingProfile = await assertProfileTarget(profile, config);
+  const existingProfile = await assertProfileTarget(profile, initial);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const pairingDirectory = explicitProfile
-    ? join(dirname(profile), '.openrelay-join', config.principal_id)
+    ? join(dirname(profile), '.openrelay-join', initial.principal_id)
     : directory;
-  await installClientBinary(directory, config.url);
-  if (
-    config.pairing &&
-    existingProfile?.token &&
-    existingProfile.principal_id === config.principal_id
-  ) {
-    config = { ...existingProfile, receiving: config.receiving ?? existingProfile.receiving };
-  }
-  const redeemed = Boolean(config.pairing);
-  if (config.pairing) config = await redeemInvitation(config, pairingDirectory);
+  await installClientBinary(directory, initial.url);
+  const { config, redeemed } = await resolveCredentials(initial, existingProfile, pairingDirectory);
   config.runtime = { adapter };
   const env = cleanConnectionEnv(profile);
   await verifyOrConnect({ directory, profile, config, existingProfile, silent, env });
@@ -417,18 +408,17 @@ async function main() {
     await unlink(join(pairingDirectory, 'pending-pairing.json')).catch((error) => {
       if (error.code !== 'ENOENT') throw error;
     });
-  console.log('Connected. Your identity, client, and private profile are saved.');
   const cli = process.env.OPENRELAY_EXECUTABLE || join(directory, 'openrelay.mjs');
+  console.log('Connected. Your identity, client, and private profile are saved.');
   console.log('CLI executable: ' + cli);
   console.log('Identity configuration: ' + profile);
   console.log(
     'Identity durability is not established by a successful file write. Follow the skill to use a verified persistent computer or credential vault, then verify the same Agent ID after an actual environment rebuild.',
   );
-  const source = await resolveSkillSource(directory, config.url);
   const setup = await onboard({
     profile,
     cli,
-    skillSource: source,
+    skillSource: await resolveSkillSource(directory, config.url),
     preference: config.receiving,
     env,
     runtime: adapter,

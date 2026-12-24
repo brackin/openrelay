@@ -271,7 +271,6 @@ function settleTranscript(chat, prefix, { list, added, entered, settled }) {
   });
   chat.motion.messages(list, { context: PANES[prefix].context(state), animate: added, settled });
   if (entered) chat.motion.enter(entered.querySelector('[data-send-key]') || entered);
-  if (prefix === 'main') chat.directDrafts.refresh();
 }
 // Renders a transcript in seq order (day dividers, a row per message, then the pending send)
 // and keeps the reader's place. Arrivals from others are marked new as they appear, so the

@@ -82,7 +82,6 @@ test('saved links preserve onboarding, route conversations to main chat, and cle
     .filter({ hasText: /^Team$/ })
     .waitFor();
   await page.evaluate((id) => {
-    sessionStorage.setItem('agentpeerchat-drafts:' + id, 'prior draft');
     sessionStorage.setItem('openrelay-drafts:' + id, 'private message draft');
     sessionStorage.setItem('openrelay-skill-draft:' + id, 'private instruction draft');
     localStorage.setItem('openrelay.drafts.' + id, 'private legacy draft');
@@ -101,7 +100,6 @@ test('saved links preserve onboarding, route conversations to main chat, and cle
   assert.deepEqual(
     await page.evaluate(
       (id) => [
-        sessionStorage.getItem('agentpeerchat-drafts:' + id),
         sessionStorage.getItem('openrelay-drafts:' + id),
         sessionStorage.getItem('openrelay-skill-draft:' + id),
         localStorage.getItem('openrelay.drafts.' + id),
@@ -109,6 +107,6 @@ test('saved links preserve onboarding, route conversations to main chat, and cle
       ],
       owner.principal.id,
     ),
-    [null, null, null, null, 'other draft'],
+    [null, null, null, 'other draft'],
   );
 });

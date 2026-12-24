@@ -1,46 +1,26 @@
 // @ts-check
-// Recover only the signed-in person's drafts. Never discard a retry record
-// until its replacement has been persisted successfully.
-const previousKeys = [
-  ['openrelay-drafts:', 'agentpeerchat-drafts:'],
-  ['openrelay-skill-draft:', 'agentpeerchat-skill-draft:'],
-  ['openrelay.task-edits.v1:', 'relay.task-edits.v1:'],
+// Read and clear one signed-in identity's local drafts and pending task edits.
+const SESSION_KEYS = [
+  'openrelay-agent-tests:',
+  'openrelay-drafts:',
+  'openrelay-skill-draft:',
+  'openrelay.task-edits.v1:',
 ];
-/** @param {Pick<Storage,'getItem'|'setItem'> & Partial<Pick<Storage,'removeItem'>>} storage @param {string} key */
+
+/** @param {Pick<Storage,'getItem'>} storage @param {string} key */
 export function readDraft(storage, key) {
-  const current = storage.getItem(key);
-  if (current !== null) return current;
-  const pair = previousKeys.find(([prefix]) => key.startsWith(prefix));
-  if (!pair) return null;
-  const old = pair[1] + key.slice(pair[0].length);
-  const saved = storage.getItem(old);
-  if (saved !== null) {
-    try {
-      storage.setItem(key, saved);
-      storage.removeItem?.(old);
-    } catch {
-      // Read-only storage can still restore the editor.
-    }
-  }
-  return saved;
+  return storage.getItem(key);
 }
 
 export function forgetIdentityDrafts(id) {
   if (!id) return;
-  try {
-    globalThis.sessionStorage.removeItem('openrelay-agent-tests:' + id);
-  } catch {}
-  for (const [current, previous] of previousKeys) {
-    const suffix = current.includes('task-edits') ? encodeURIComponent(id) : id;
-    for (const key of [current, previous]) {
-      try {
-        globalThis.sessionStorage.removeItem(key + suffix);
-      } catch {}
-    }
-  }
-  for (const prefix of ['openrelay.drafts.', 'agentpeerchat.drafts.']) {
+  for (const prefix of SESSION_KEYS) {
+    const suffix = prefix.includes('task-edits') ? encodeURIComponent(id) : id;
     try {
-      globalThis.localStorage.removeItem(prefix + id);
+      globalThis.sessionStorage.removeItem(prefix + suffix);
     } catch {}
   }
+  try {
+    globalThis.localStorage.removeItem('openrelay.drafts.' + id);
+  } catch {}
 }

@@ -10,8 +10,6 @@ const pushAvailable = (environment, nav, permissions) =>
     environment.isSecureContext && nav?.serviceWorker && environment.PushManager && permissions,
   );
 
-const legacyKey = (key) => key.replace(/^openrelay\./, 'relay.');
-
 export class PushDevice {
   #tail = Promise.resolve();
   #memory = new Map();
@@ -27,14 +25,8 @@ export class PushDevice {
   }
   #read(key) {
     try {
-      if (this.#persistentStorage && this.environment.localStorage) {
-        const storage = this.environment.localStorage;
-        const value = storage.getItem(key);
-        if (value !== null) return value;
-        const previous = storage.getItem(legacyKey(key));
-        if (previous !== null) this.#write(key, previous);
-        return previous;
-      }
+      if (this.#persistentStorage && this.environment.localStorage)
+        return this.environment.localStorage.getItem(key);
     } catch {
       this.#persistentStorage = false;
     }
@@ -47,7 +39,6 @@ export class PushDevice {
       if (this.#persistentStorage) {
         if (value === null) this.environment.localStorage?.removeItem(key);
         else this.environment.localStorage?.setItem(key, value);
-        this.environment.localStorage?.removeItem(legacyKey(key));
       }
     } catch {
       this.#persistentStorage = false; /* Private browsing can keep this session's choice in memory. */
