@@ -254,10 +254,14 @@ export class McpEventDelivery extends Outbox {
           stamp,
           row.id,
         );
-      this.db
-        .prepare(`UPDATE mcp_event_limits SET delivery_window_start=CASE WHEN delivery_window_start<=? THEN ? ELSE delivery_window_start END,
-        delivery_attempts=CASE WHEN delivery_window_start<=? THEN 1 ELSE delivery_attempts+1 END WHERE principal_id=?`)
-        .run(stamp - WINDOW_MS, stamp, stamp - WINDOW_MS, row.principal_id);
+      this.write(
+        `UPDATE mcp_event_limits SET delivery_window_start=CASE WHEN delivery_window_start<=? THEN ? ELSE delivery_window_start END,
+        delivery_attempts=CASE WHEN delivery_window_start<=? THEN 1 ELSE delivery_attempts+1 END WHERE principal_id=?`,
+        stamp - WINDOW_MS,
+        stamp,
+        stamp - WINDOW_MS,
+        row.principal_id,
+      );
     });
     return lease;
   }
@@ -292,11 +296,12 @@ export class McpEventDelivery extends Outbox {
     if (!current) return;
     const lapsed = this.ended(current, finished);
     if (lapsed)
-      this.db
-        .prepare(
-          'UPDATE mcp_event_queue SET state=?,next_attempt_at=NULL,lease_id=NULL,lease_until=NULL WHERE subscription_id=? AND lease_id=?',
-        )
-        .run(lapsed, row.id, claim.lease);
+      this.write(
+        'UPDATE mcp_event_queue SET state=?,next_attempt_at=NULL,lease_id=NULL,lease_until=NULL WHERE subscription_id=? AND lease_id=?',
+        lapsed,
+        row.id,
+        claim.lease,
+      );
     else this.settle(current, claim, attempt);
   }
   /**

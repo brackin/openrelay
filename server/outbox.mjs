@@ -4,6 +4,7 @@
 // under a lease, and the engine sends it with a timeout, then records acceptance,
 // a retry with backoff, or a final failure. Callback URLs go through webhook-fetch.mjs.
 import { webhookFetch } from './webhook-fetch.mjs';
+import { ignoreInternalWrites } from './sqlite.mjs';
 
 export const MAX_ATTEMPTS = 5;
 export const COALESCE_MS = 1000;
@@ -184,21 +185,39 @@ export class Outbox {
       !(row.lease_id && row.lease_until > stamp)
     );
   }
+  /** Records a queue-only write without busting workspace read summaries.
+   * @param {string} sql @param {...any} params */
+  write(sql, ...params) {
+    const result = this.db.prepare(sql).run(...params);
+    ignoreInternalWrites(this.db, Number(result.changes));
+    return result;
+  }
   /** Ends the current batch in a resting state, unless another worker holds the row. @param {QueueRow} row @param {string} state @param {number} stamp */
   stop(row, state, stamp) {
     const { table, key, clears, time } = this.transport;
-    this.db
-      .prepare(`UPDATE ${table} SET state=?,next_attempt_at=NULL,lease_id=NULL,lease_until=NULL,${clears},updated_at=?
-      WHERE ${key}=? AND target_seq=? AND (lease_id IS NULL OR lease_until<=?)`)
-      .run(state, time(stamp), row[key], row.target_seq, stamp);
+    this.write(
+      `UPDATE ${table} SET state=?,next_attempt_at=NULL,lease_id=NULL,lease_until=NULL,${clears},updated_at=?
+      WHERE ${key}=? AND target_seq=? AND (lease_id IS NULL OR lease_until<=?)`,
+      state,
+      time(stamp),
+      row[key],
+      row.target_seq,
+      stamp,
+    );
   }
   /** A recovered, uncertain batch was handled elsewhere: give newer mail a fresh event without retrying the old one. Keep the quota and cooldown. @param {QueueRow} row @param {number} stamp */
   retire(row, stamp) {
     const { table, key, clears, time } = this.transport;
-    this.db
-      .prepare(`UPDATE ${table} SET ${clears},attempts=0,state='queued',next_attempt_at=MAX(?,cooldown_until),lease_id=NULL,lease_until=NULL,updated_at=?
-      WHERE ${key}=? AND event_id IS ? AND batch_seq IS ? AND (lease_id IS NULL OR lease_until<=?)`)
-      .run(stamp + COALESCE_MS, time(stamp), row[key], row.event_id, row.batch_seq, stamp);
+    this.write(
+      `UPDATE ${table} SET ${clears},attempts=0,state='queued',next_attempt_at=MAX(?,cooldown_until),lease_id=NULL,lease_until=NULL,updated_at=?
+      WHERE ${key}=? AND event_id IS ? AND batch_seq IS ? AND (lease_id IS NULL OR lease_until<=?)`,
+      stamp + COALESCE_MS,
+      time(stamp),
+      row[key],
+      row.event_id,
+      row.batch_seq,
+      stamp,
+    );
   }
   /**
    * A fresh event can otherwise start a second worker on the same unhandled inbox.
@@ -226,10 +245,15 @@ export class Outbox {
   /** Moves the next attempt, and sets a state when given one, unless another worker holds the row. @param {QueueRow} row @param {Deferral} deferral @param {number} stamp */
   defer(row, { state, until }, stamp) {
     const { table, key, time } = this.transport;
-    this.db
-      .prepare(`UPDATE ${table} SET state=COALESCE(?,state),next_attempt_at=?,lease_id=NULL,lease_until=NULL,updated_at=?
-      WHERE ${key}=? AND (lease_id IS NULL OR lease_until<=?)`)
-      .run(state, until, time(stamp), row[key], stamp);
+    this.write(
+      `UPDATE ${table} SET state=COALESCE(?,state),next_attempt_at=?,lease_id=NULL,lease_until=NULL,updated_at=?
+      WHERE ${key}=? AND (lease_id IS NULL OR lease_until<=?)`,
+      state,
+      until,
+      time(stamp),
+      row[key],
+      stamp,
+    );
   }
   /**
    * POSTs one claimed signal with the transport's timeout. Never throws and never
@@ -278,43 +302,37 @@ export class Outbox {
       finished = this.clock(),
       status = attempt.status;
     if (accepted(status)) {
-      this.db
-        .prepare(`UPDATE ${table} SET accepted_seq=MAX(accepted_seq,?),state=CASE WHEN target_seq>? THEN 'queued' ELSE 'accepted' END,
+      this.write(
+        `UPDATE ${table} SET accepted_seq=MAX(accepted_seq,?),state=CASE WHEN target_seq>? THEN 'queued' ELSE 'accepted' END,
         ${clears},attempts=0,lease_id=NULL,lease_until=NULL,next_attempt_at=CASE WHEN target_seq>? THEN MAX(?,cooldown_until) ELSE NULL END,
-        last_accepted_at=?,last_http_status=?,updated_at=? WHERE ${key}=? AND lease_id=?`)
-        .run(
-          batchSeq,
-          batchSeq,
-          batchSeq,
-          finished + COALESCE_MS,
-          time(finished),
-          status,
-          time(finished),
-          current[key],
-          lease,
-        );
+        last_accepted_at=?,last_http_status=?,updated_at=? WHERE ${key}=? AND lease_id=?`,
+        batchSeq,
+        batchSeq,
+        batchSeq,
+        finished + COALESCE_MS,
+        time(finished),
+        status,
+        time(finished),
+        current[key],
+        lease,
+      );
       return;
     }
     const final =
       terminal(attempt.error) ||
       current.attempts >= MAX_ATTEMPTS ||
       (status !== null && ![408, 429].includes(status) && status < 500);
-    this.db
-      .prepare(`UPDATE ${table} SET state=?,lease_id=NULL,lease_until=NULL,next_attempt_at=?,last_http_status=?,updated_at=?
-      WHERE ${key}=? AND lease_id=?`)
-      .run(
-        final ? 'failed' : 'retrying',
-        final
-          ? null
-          : Math.max(
-              finished + delay(current.attempts),
-              current.cooldown_until,
-              attempt.retryAfter,
-            ),
-        status,
-        time(finished),
-        current[key],
-        lease,
-      );
+    this.write(
+      `UPDATE ${table} SET state=?,lease_id=NULL,lease_until=NULL,next_attempt_at=?,last_http_status=?,updated_at=?
+      WHERE ${key}=? AND lease_id=?`,
+      final ? 'failed' : 'retrying',
+      final
+        ? null
+        : Math.max(finished + delay(current.attempts), current.cooldown_until, attempt.retryAfter),
+      status,
+      time(finished),
+      current[key],
+      lease,
+    );
   }
 }

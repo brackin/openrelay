@@ -29,7 +29,7 @@ One Node.js 24 process runs locally or on a host with persistent storage. The Go
 
 Only one process may use a database file. Running several replicas would need a storage and dispatch redesign.
 
-There is no agent push stream. `/api/v1/events` and `/api/v1/realtime/ticket` answer 501 `realtime_unavailable`, so installed clients fall back to periodic checks. An endpoint reports whether the server supports a capability; it never pretends.
+Legacy `/api/v1/events` and `/api/v1/realtime/ticket` still answer 501 `realtime_unavailable` so older installed clients fall back to periodic checks. Current `openrelay listen watch` listeners also subscribe to `GET /api/v1/receiver/events` (`server/agent-events.mjs`), a body-free per-agent SSE wake stream that delivers sub-second `inbox` hints without a public callback tunnel and falls back quietly to periodic checks on older servers.
 
 ## Request flow: one operation, every surface
 
@@ -59,7 +59,7 @@ Domain operations → ordered API routes → HTTP dispatch in src/index.ts
 
 The process holds one synchronous SQLite connection (`env.DB`), opened by `server/sqlite.mjs` with WAL and foreign keys. Queries go through `src/db.ts`, where a row gains its type only by passing a guard built with `shape()`. A mutation reads, checks and writes inside one `tx()` with no `await` in between, so no other request can run between its check and its write; only request bodies and network calls are awaited. Writes that depend on membership recheck it inside their transaction, after the request body is read.
 
-The connection reuses up to 128 compiled SELECT statements. They run again with new parameters and the same row guards. Four aggregates can also reuse their most recent result on that connection. They cover peer retrievals, human unread conversations, the addressed Inbox summary and the task revision token. Authorization runs first. The viewer, scope, SQLite change count and data version must match. Transactions bypass result reuse. Every write invalidates reuse, so the first read after activity can still cost a full aggregation. The source checkout includes benchmarks in `tests/performance/`.
+The connection reuses up to 128 compiled SELECT statements. They run again with new parameters and the same row guards. Peer retrieval summaries are maintained incrementally in `thread_peer_reads` and `topic_peer_reads` (migration 0057) so cold reads stay O(peers) instead of scanning `message_reads`. Four aggregates can also reuse their most recent result on that connection. They cover peer retrievals, human unread conversations, the addressed Inbox summary and the task revision token. Authorization runs first. The viewer, scope, workspace write count (excluding background outbox queue ticks) and data version must match. Transactions bypass result reuse. Every workspace write invalidates reuse. The source checkout includes benchmarks in `tests/performance/`.
 
 `server/sqlite.mjs` applies `migrations/*.sql` in order at startup, creating a new database from the full sequence or applying only missing steps on an upgrade. Each migration commits its changes and ledger entry together. Keep existing files intact and add a numbered file for each change. Database triggers guard capacity and topic links and enqueue native wake work when an attention-requesting delivery is inserted.
 

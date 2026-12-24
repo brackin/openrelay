@@ -185,6 +185,16 @@ const unread = operation({
     return reply({ conversations, unread_message_ids: ids.filter((id) => unseen.has(id)) });
   },
 });
+function browserReadCursor(db: Db, principalId: string) {
+  return (
+    one(
+      db,
+      shape({ cursor: text }),
+      'SELECT CAST(COALESCE(MAX(rowid),0) AS TEXT) AS cursor FROM browser_message_reads WHERE principal_id=?',
+      principalId,
+    )?.cursor ?? '0'
+  );
+}
 const markSeen = operation({
   method: 'POST',
   path: '/browser/read',
@@ -226,7 +236,9 @@ const markSeen = operation({
         topic.through_seq,
         p.id,
       );
-      return reply({ ok: true as const });
+      return reply({ ok: true as const }, 200, {
+        'X-OpenRelay-Browser-Reads': browserReadCursor(env.DB, p.id),
+      });
     }
     const ids = parse(shownIds, body.message_ids);
     requireMessages(env, ids);
@@ -240,7 +252,9 @@ const markSeen = operation({
       p.id,
       p.id,
     );
-    return reply({ ok: true as const });
+    return reply({ ok: true as const }, 200, {
+      'X-OpenRelay-Browser-Reads': browserReadCursor(env.DB, p.id),
+    });
   },
 });
 /** Browser state operations, routed before shared-channel enrollment. */

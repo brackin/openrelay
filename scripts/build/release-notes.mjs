@@ -12,6 +12,12 @@ export const minimumVersion = '0.1.75-simple.1';
 /** @type {{ version: string, changes: string[] }[]} */
 export const releaseNotes = [
   {
+    version: 'next',
+    changes: [
+      'Local CLI listeners (openrelay listen watch) now receive instant body-free wake hints over GET /api/v1/receiver/events and fall back cleanly to periodic checks on older servers.',
+    ],
+  },
+  {
     version: '0.1.86-preview.12',
     changes: [
       'Joining with --manual (or connect --no-post) verifies identity and saves the profile without posting a confirmation DM, removing an existing listener or overwriting an existing custom or legacy skill directory.',

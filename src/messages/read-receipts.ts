@@ -95,26 +95,27 @@ const isPeerRead = shape({
  */
 export const peerReads = lastSummary(
   (db: Db, viewer: string, ...[thread, topicRoot]: [string, string?]) => {
-    // Separate root and reply lookups let SQLite use both indexes without walking the conversation.
-    const messages =
-      topicRoot === undefined
-        ? 'SELECT seq FROM messages WHERE thread_id=?'
-        : `SELECT seq FROM messages WHERE thread_id=? AND id=?
-       UNION ALL SELECT seq FROM messages WHERE thread_id=? AND topic_root_id=?`;
-    // Resolve names once per reader. Filter inactive identities before limiting the result.
+    if (topicRoot === undefined) {
+      return many(
+        db,
+        isPeerRead,
+        `SELECT r.principal_id, p.name, r.last_read_seq, r.last_read_at
+        FROM thread_peer_reads r JOIN principals p ON p.id=r.principal_id AND p.active=1
+        WHERE r.thread_id=? AND r.principal_id<>?
+        ORDER BY r.last_read_seq DESC, r.principal_id LIMIT 20`,
+        thread,
+        viewer,
+      );
+    }
     return many(
       db,
       isPeerRead,
-      `WITH peers AS (
-      SELECT r.principal_id, MAX(m.seq) AS last_read_seq, MAX(r.read_at) AS last_read_at
-      FROM message_reads r JOIN (${messages}) m ON m.seq=r.message_seq
-      WHERE r.principal_id<>? GROUP BY r.principal_id
-    )
-    SELECT peers.principal_id,p.name,peers.last_read_seq,peers.last_read_at
-    FROM peers JOIN principals p ON p.id=peers.principal_id AND p.active=1
-    ORDER BY peers.last_read_seq DESC, peers.principal_id LIMIT 20`,
+      `SELECT r.principal_id, p.name, r.last_read_seq, r.last_read_at
+      FROM topic_peer_reads r JOIN principals p ON p.id=r.principal_id AND p.active=1
+      WHERE r.thread_id=? AND r.topic_root_id=? AND r.principal_id<>?
+      ORDER BY r.last_read_seq DESC, r.principal_id LIMIT 20`,
       thread,
-      ...(topicRoot === undefined ? [] : [topicRoot, thread, topicRoot]),
+      topicRoot,
       viewer,
     );
   },

@@ -67,7 +67,7 @@ export const SHARED_CHANNELS = [
  *   drafts: Map<string, Draft>, sending: Set<string | null>, syncing: boolean, forceSync: boolean, changes: Changes | null,
  *   detailsRunning: boolean, detailsChanges: Changes | null,
  *   detailsPending: { snapshot: Changes, force: boolean, metadataFresh: boolean } | null, metadataAt: number, retryDelay: number,
- *   working: Working, questions: Questions, edits: EditsLane }} IdentityState
+ *   working: Working, questions: Questions, edits: EditsLane, ownBrowserReads: bigint }} IdentityState
  * The page's own state, which outlives identities.
  * @typedef {{ epoch: number, selection: number, branchSelection: number, pending: Pending | null, changeQueued: boolean,
  *   liveTimer: number | null, rootStatusDirty: boolean, presence: Map<string, any>, presenceAvailable: boolean,
@@ -205,6 +205,7 @@ export function identityState(me, selected) {
       resolving: new Set(),
     },
     edits: { cursor: null, target: 0n, running: false },
+    ownBrowserReads: 0n,
   };
 }
 // The page's state before anyone signs in. The object lives as long as the page: changing

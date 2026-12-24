@@ -71,7 +71,7 @@ export class HumanUnread {
   arrival = new Set();
   known = new Set();
 
-  /** @param {{ api: import('../shared/api-client.js').Api, onChange: () => void, refreshInbox: () => Promise<boolean> }} options */
+  /** @param {{ api: import('../shared/api-client.js').Api, onChange: () => void, refreshInbox: () => Promise<boolean>, onMarked?: (cursor: string) => void }} options */
   constructor(options) {
     this.options = options;
     document.addEventListener('visibilitychange', () => {
@@ -230,15 +230,24 @@ export class HumanUnread {
     }
     return ids;
   }
+  /** @param {Record<string, unknown>} data @param {number} token */
+  async postRead(data, token) {
+    let cursor = '';
+    await this.options.api('/browser/read', {
+      method: 'POST',
+      data,
+      onResponse: (response) => {
+        cursor = response.headers.get('X-OpenRelay-Browser-Reads') ?? '';
+      },
+    });
+    if (token === this.generation && /^\d+$/.test(cursor)) this.options.onMarked?.(cursor);
+  }
   /** @param {number} token @param {OpenedTopic | null} opened */
   async markShown(token, opened) {
     if (document.hidden) return false;
     const markTopic = opened && opened === this.topic && opened.current();
     if (markTopic) {
-      await this.options.api('/browser/read', {
-        method: 'POST',
-        data: { topic_id: opened.id, through_seq: opened.through },
-      });
+      await this.postRead({ topic_id: opened.id, through_seq: opened.through }, token);
       if (token !== this.generation) return false;
     }
     if (this.topic === opened) this.topic = null;
@@ -250,7 +259,7 @@ export class HumanUnread {
     return !!markTopic || ids.size > 0;
   }
   async markIds(ids, token) {
-    await this.options.api('/browser/read', { method: 'POST', data: { message_ids: ids } });
+    await this.postRead({ message_ids: ids }, token);
     if (token !== this.generation) return;
     for (const id of ids) this.unread.delete(id);
     this.marked();

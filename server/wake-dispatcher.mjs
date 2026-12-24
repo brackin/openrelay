@@ -3,7 +3,7 @@
 // outbox engine. Validates targets with wake-target.mjs and sends only through outbox.mjs and
 // webhook-fetch.mjs.
 import { randomUUID } from 'node:crypto';
-import { tx } from './sqlite.mjs';
+import { ignoreInternalWrites, tx } from './sqlite.mjs';
 import { WAKE_PROVIDERS, validateNativeWakeTarget } from './wake-target.mjs';
 import { COALESCE_MS, LEASE_MS, MAX_ATTEMPTS, Outbox, WINDOW_MS, activeStates } from './outbox.mjs';
 
@@ -367,6 +367,7 @@ export class NativeWakeDispatcher extends Outbox {
         principal,
         record.revision,
       );
+    if (claimed) ignoreInternalWrites(this.db, 1);
     return claimed ? { lease, batchSeq, eventId } : null;
   }
 }

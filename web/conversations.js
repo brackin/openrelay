@@ -78,6 +78,10 @@ const unread = new HumanUnread({
   // The browser_reads cursor updates reply counts. A human mark changes neither agent receipts
   // nor reactions, which have independent cursors.
   refreshInbox: () => inbox.refresh(),
+  onMarked: (cursor) => {
+    const next = BigInt(cursor);
+    if (next > state.ownBrowserReads) state.ownBrowserReads = next;
+  },
 });
 const motion = getChatMotion();
 const reactions = new MessageReactions({

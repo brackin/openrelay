@@ -15,6 +15,10 @@ export interface Env {
   BROWSER_EVENTS?: {
     connect(principal: string, token: string, authorize: () => boolean): Promise<Response>;
   };
+  AGENT_EVENTS?: {
+    connect(principal: string, token: string, authorize: () => boolean): Promise<Response>;
+    notify(recipients: string[]): void;
+  };
 }
 export const principalKind = literal('owner', 'human', 'agent');
 export const isPrincipal = shape({

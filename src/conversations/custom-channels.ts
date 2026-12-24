@@ -181,6 +181,9 @@ function clearHistory(db: Db, thread: string) {
     run(db, `DELETE FROM ${table} WHERE message_id IN ${ids}`, thread);
   for (const table of ['deliveries', 'message_reactions', 'reaction_events'])
     run(db, `DELETE FROM ${table} WHERE message_seq IN ${seqs}`, thread);
+  // Clear peer summaries before deleting messages so cascade deletes skip recomputation.
+  run(db, 'DELETE FROM thread_peer_reads WHERE thread_id=?', thread);
+  run(db, 'DELETE FROM topic_peer_reads WHERE thread_id=?', thread);
   run(
     db,
     'UPDATE messages SET topic_root_id=NULL,reply_to=NULL WHERE thread_id=? AND reply_to IS NOT NULL',

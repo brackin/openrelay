@@ -132,11 +132,19 @@ function detailChanges(state, { snapshot, force, metadataFresh }) {
   return { changed, metadata, content, taskChanges, shown };
 }
 
+// Ignore the SSE echo of this tab's own POST /browser/read; another tab's mark has a higher cursor.
+/** @param {ChatState} state @param {Changes} snapshot */
+function hasExternalBrowserRead(state, snapshot) {
+  const value = snapshot.browser_reads;
+  return typeof value === 'string' && /^\d+$/.test(value) && BigInt(value) > state.ownBrowserReads;
+}
+
 /** @param {Chat} chat @param {NonNullable<ChatState['detailsPending']>} request */
 function startDetails(chat, request) {
   const { state, receipts, reactions, unread, tasks, taskCards } = chat;
   const { changed, metadata, content, taskChanges, shown } = detailChanges(state, request);
-  const reads = shown || changed('browser_reads');
+  const reads =
+    shown || (changed('browser_reads') && hasExternalBrowserRead(state, request.snapshot));
   const jobs = /** @satisfies {[unknown, () => unknown][]} */ ([
     [metadata, () => refreshMetadata(chat, { includeThreads: false })],
     [reads, () => refreshRootStatus(chat)],

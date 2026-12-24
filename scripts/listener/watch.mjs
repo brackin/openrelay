@@ -8,6 +8,7 @@
 import { supervise, serveChecks } from './process.mjs';
 import { NativeRuntime } from './native-runtime.mjs';
 import { startDirect } from './direct-delivery.mjs';
+import { startEventStream } from './event-stream.mjs';
 import { requestJSON } from '../shared/transport.mjs';
 import { backoff, pause } from '../shared/private-state.mjs';
 import { readJSON, locked, connectionEnv } from './context.mjs';
@@ -155,6 +156,12 @@ export async function watch(ctx, runCheck) {
     const requests = checkRequests();
     const stopHost = engine ? await serveChecks(ctx.root, requests.request) : null;
     const direct = await optionalDirect(ctx, controller.signal, requests.request);
+    const stream = startEventStream({
+      identity: ctx.identity,
+      env: ctx.env,
+      signal: controller.signal,
+      onWork: requests.request,
+    });
     // Local outbox checks do not poll the cloud or invoke models.
     const scheduled = setInterval(() => void flushScheduled(ctx).catch(() => {}), 1000);
     try {
@@ -163,6 +170,7 @@ export async function watch(ctx, runCheck) {
     } finally {
       controller.abort();
       clearInterval(scheduled);
+      await stream.close();
       await direct.close();
       await stopHost?.();
       await engine?.close();

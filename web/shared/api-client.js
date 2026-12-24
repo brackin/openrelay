@@ -3,7 +3,7 @@
 
 /**
  * @typedef {Error & { status?: number, code?: string }} ApiError
- * @typedef {{ method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', data?: unknown, key?: string }} RequestOptions
+ * @typedef {{ method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', data?: unknown, key?: string, onResponse?: (response: Response) => void }} RequestOptions
  * @typedef {(path: string, options?: RequestOptions) => Promise<any>} Api
  */
 const session = new EventTarget();
@@ -69,7 +69,7 @@ export function createApiClient({
       ...(includeErrorCode ? { code: result.error?.code } : {}),
     });
   }
-  return async function api(path, { method = 'GET', data, key } = {}) {
+  return async function api(path, { method = 'GET', data, key, onResponse } = {}) {
     let response;
     try {
       response = await fetch('/api/v1' + path, requestInit(method, data, key));
@@ -83,6 +83,7 @@ export function createApiClient({
       throw new Error(responseError);
     }
     if (!response.ok) throw failure(response, result);
+    onResponse?.(response);
     return result;
   };
 }

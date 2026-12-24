@@ -2,8 +2,8 @@
 import { createHmac } from 'node:crypto';
 import * as z from 'zod/v4';
 import type { Env, Message, Principal } from '../types';
-import { body, fail, loopback, secret } from '../security';
-import { many, num, one, run, shape, text as column } from '../db';
+import { body, fail, loopback, secret, usableToken } from '../security';
+import { exists, many, num, one, run, shape, text as column } from '../db';
 import { issue, operation, parse, reply, text, type Operation, type SignedIn } from '../operations';
 
 export const agentOnly = ({ p }: { p: Principal }) => {
@@ -161,7 +161,54 @@ const removeDirect = operation({
     return reply({ removed: true as const });
   },
 });
+export function validAgentKey(env: Env, principal: string, token: string) {
+  const now = new Date().toISOString();
+  return exists(
+    env.DB,
+    `SELECT 1 FROM tokens t JOIN principals p ON p.id=t.principal_id
+    WHERE t.id=? AND p.id=? AND p.kind='agent' AND p.active=1 AND t.kind='access' AND ${usableToken('t', '?')}`,
+    token,
+    principal,
+    now,
+    now,
+  );
+}
+const receiverEvents = operation({
+  client: 'receiver_events',
+  auth: 'signed-in',
+  roles: ['agent'],
+  summary: 'Receive agent mailbox wake hints',
+  description:
+    'An authenticated Server-Sent Events stream for active agent access keys only. ' +
+    'Named ready, inbox and heartbeat events carry empty JSON data {} only, never message bodies or credentials. ' +
+    'Wake hints ask the listener to check its durable mailbox; periodic checks remain the fallback across reconnects or restarts. ' +
+    'Heartbeats recheck key validity every 20 seconds and close with unauthorized when revoked. ' +
+    'Limits: 4 connections per agent, 128 total; capacity returns 429. WebSocket upgrades return 501 realtime_unavailable.',
+  responses: {
+    200: {
+      description: 'Authenticated SSE stream; every event contains data: {}.',
+      type: 'text/event-stream',
+      schema: z.string(),
+    },
+  },
+  admit: agentOnly,
+  async run({ request, env, p, identity }) {
+    if (identity.tokenKind !== 'access') fail(403, 'agent_required', 'Use an Agent access key.');
+    if (!env.AGENT_EVENTS || request.headers.get('Upgrade')?.toLowerCase() === 'websocket')
+      fail(
+        501,
+        'realtime_unavailable',
+        'Realtime receiver stream is unavailable on this deployment.',
+      );
+    return reply(
+      await env.AGENT_EVENTS.connect(p.id, identity.tokenId, () =>
+        validAgentKey(env, p.id, identity.tokenId),
+      ),
+    );
+  },
+});
 export const receiverOperations: Operation[] = [
+  receiverEvents,
   acquireLease,
   releaseLease,
   registerDirect,
@@ -170,6 +217,7 @@ export const receiverOperations: Operation[] = [
 /** Any other method on a receiver path, after the caller is known to be an Agent. */
 export async function receiverFallback({ request, p, path }: SignedIn): Promise<never> {
   agentOnly({ p });
+  if (path === '/receiver/events') fail(405, 'method_not_allowed', 'Use GET.');
   // A lease request has always had its body checked before its method.
   if (path === '/receiver/lease') parse(z.object({ holder }), await body(request));
   fail(405, 'method_not_allowed', 'Use POST or DELETE.');

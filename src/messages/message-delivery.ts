@@ -12,6 +12,11 @@ export async function signalMessage(
   { env, url, ctx }: Pick<SignedIn, 'env' | 'url' | 'ctx'>,
   { message, recipients, replayed }: Delivery,
 ) {
+  try {
+    env.AGENT_EVENTS?.notify(recipients);
+  } catch {
+    console.warn(JSON.stringify({ code: 'agent_stream_deferred' }));
+  }
   if (!replayed) {
     for (const transport of [env.NATIVE_WAKE, env.MCP_EVENTS]) {
       try {

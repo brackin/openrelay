@@ -1,6 +1,7 @@
 // Synchronous typed access to the process's native SQLite connection (opened by server/sqlite.mjs).
 // Rows gain their types only by passing a guard built from these checks.
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
+import { ignoredWriteCount } from '../server/sqlite.mjs';
 export { tx } from '../server/sqlite.mjs';
 
 export type Db = DatabaseSync;
@@ -106,11 +107,13 @@ export function lastSummary<A extends (string | undefined)[], T>(read: (db: Db, 
   const previous = new WeakMap<Db, { version: string; args: A; value: T }>();
   return (db: Db, ...args: A): T => {
     if (db.isTransaction) return read(db, ...args);
-    const version = statement(
+    const row = statement(
       db,
-      "SELECT total_changes() || '/' || data_version AS version FROM pragma_data_version",
-    ).get()?.version;
-    if (typeof version !== 'string') return read(db, ...args);
+      'SELECT total_changes() AS changes, data_version AS data FROM pragma_data_version',
+    ).get();
+    if (!row || typeof row.changes !== 'number' || typeof row.data !== 'number')
+      return read(db, ...args);
+    const version = `${row.changes - ignoredWriteCount(db)}/${row.data}`;
     const cached = previous.get(db);
     if (
       cached?.version === version &&

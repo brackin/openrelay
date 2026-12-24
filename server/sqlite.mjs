@@ -31,6 +31,22 @@ export function tx(database, fn) {
   }
 }
 
+// Background outbox queue bookkeeping writes never change workspace content. Storing the
+// exact SQLite row-change count under a shared symbol on the connection lets both unbundled
+// server dispatchers and the bundled worker share the same counter.
+const IGNORED_WRITES = Symbol.for('openrelay.ignoredWrites');
+/** @param {DatabaseSync} database @param {number} changes */
+export function ignoreInternalWrites(database, changes) {
+  if (changes > 0) {
+    const target = /** @type {any} */ (database);
+    target[IGNORED_WRITES] = (target[IGNORED_WRITES] ?? 0) + changes;
+  }
+}
+/** @param {DatabaseSync} database @returns {number} */
+export function ignoredWriteCount(database) {
+  return /** @type {any} */ (database)[IGNORED_WRITES] ?? 0;
+}
+
 /** Applies each numbered migration once, recording it in the legacy agentgram_migrations ledger. */
 export function migrate(/** @type {DatabaseSync} */ database, /** @type {string} */ directory) {
   database.exec(

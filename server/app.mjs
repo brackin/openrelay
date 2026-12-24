@@ -12,6 +12,7 @@ import { migrate, openDatabase } from './sqlite.mjs';
 import { NativeWakeDispatcher } from './wake-dispatcher.mjs';
 import { McpEventsService } from './mcp-events.mjs';
 import { BrowserEventsService } from './browser-events.mjs';
+import { AgentEventsService } from './agent-events.mjs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 /** @type {Record<string, string>} */
@@ -329,11 +330,21 @@ function trackedServer(handleRequest, handlers) {
 // Stop admission immediately, then keep storage open until both existing
 // HTTP requests and callback workers have finished using it.
 /**
- * @param {{ server: import('node:http').Server, browsers: BrowserEventsService, streams: Set<Outgoing>,
- *   wake: NativeWakeDispatcher, events: McpEventsService, handlers: Set<Promise<void>>,
+ * @param {{ server: import('node:http').Server, browsers: BrowserEventsService, agentEvents: AgentEventsService,
+ *   streams: Set<Outgoing>, wake: NativeWakeDispatcher, events: McpEventsService, handlers: Set<Promise<void>>,
  *   background: Set<Promise<unknown>>, database: import('node:sqlite').DatabaseSync }} running
  */
-function shutdown({ server, browsers, streams, wake, events, handlers, background, database }) {
+function shutdown({
+  server,
+  browsers,
+  agentEvents,
+  streams,
+  wake,
+  events,
+  handlers,
+  background,
+  database,
+}) {
   /** @type {Promise<void>} */
   const closedServer = new Promise((resolveClose, reject) =>
     server.close((error) =>
@@ -343,20 +354,27 @@ function shutdown({ server, browsers, streams, wake, events, handlers, backgroun
     ),
   );
   const closedBrowsers = browsers.close();
+  const closedAgents = agentEvents.close();
   for (const stream of streams) stream.destroy();
-  return Promise.allSettled([closedServer, wake.close(), events.close(), closedBrowsers]).then(
-    async (results) => {
-      await Promise.allSettled(handlers);
-      // Push work must not delay the HTTP response, but still owns storage
-      // until it settles. Drain tasks added by other background tasks too.
-      while (background.size) await Promise.allSettled(background);
-      database.close();
-      const failed = results.find((result) => result.status === 'rejected');
-      if (failed) throw failed.reason;
-    },
-  );
+  return Promise.allSettled([
+    closedServer,
+    wake.close(),
+    events.close(),
+    closedBrowsers,
+    closedAgents,
+  ]).then(async (results) => {
+    await Promise.allSettled(handlers);
+    // Push work must not delay the HTTP response, but still owns storage
+    // until it settles. Drain tasks added by other background tasks too.
+    while (background.size) await Promise.allSettled(background);
+    database.close();
+    const failed = results.find((result) => result.status === 'rejected');
+    if (failed) throw failed.reason;
+  });
 }
 
+// Receiver lease/direct renewals never alter browser-visible state.
+const INTERNAL_AGENT_ROUTES = new Set(['/api/v1/receiver/lease', '/api/v1/receiver/direct']);
 /**
  * Runs the shared worker for one HTTP request and writes its reply.
  * @param {{ worker: Worker, environment: any, context: unknown, origin: URL, streams: Set<Outgoing> }} parts
@@ -364,14 +382,19 @@ function shutdown({ server, browsers, streams, wake, events, handlers, backgroun
 function requestHandler({ worker, environment, context, origin, streams }) {
   const writeCount = environment.DB.prepare('SELECT total_changes() AS count');
   // Includes writes made by MCP tools and first agent-read receipts. Idle
-  // browser reads and unchanged INSERT OR IGNORE statements produce no hint.
+  // browser reads, unchanged INSERT OR IGNORE statements and receiver lease
+  // renewals produce no browser hint.
   /** @param {Request} request */
   async function respond(request) {
     const before = writeCount.get().count;
     try {
       return await worker.fetch(request, environment, context);
     } finally {
-      if (writeCount.get().count !== before) environment.BROWSER_EVENTS.invalidate();
+      if (
+        writeCount.get().count !== before &&
+        !INTERNAL_AGENT_ROUTES.has(new URL(request.url).pathname)
+      )
+        environment.BROWSER_EVENTS.invalidate();
     }
   }
   /** @param {import('node:http').IncomingMessage} incoming @param {Outgoing} outgoing */
@@ -394,7 +417,7 @@ function requestHandler({ worker, environment, context, origin, streams }) {
  * admission, then releases storage once every request and background task has finished.
  * @param {{ worker: Worker, databasePath: string, setupSecret: string | undefined, publicUrl: string,
  *   assetsDirectory: string, migrationsDirectory: string, wakeOptions?: ServiceOptions,
- *   eventsOptions?: ServiceOptions, browserEventsOptions?: object }} options
+ *   eventsOptions?: ServiceOptions, browserEventsOptions?: object, agentEventsOptions?: object }} options
  */
 export async function createApplication({
   worker,
@@ -406,6 +429,7 @@ export async function createApplication({
   wakeOptions = {},
   eventsOptions = {},
   browserEventsOptions = {},
+  agentEventsOptions = {},
 }) {
   const origin = publicOrigin(publicUrl);
   if (typeof setupSecret !== 'string' || setupSecret.length < 24)
@@ -414,6 +438,7 @@ export async function createApplication({
   const wake = new NativeWakeDispatcher(database, wakeOptions);
   const events = new McpEventsService(database, eventsOptions);
   const browsers = new BrowserEventsService(browserEventsOptions);
+  const agentEvents = new AgentEventsService(agentEventsOptions);
   /** @type {Set<Outgoing>} */
   const streams = new Set();
   const environment = {
@@ -422,12 +447,8 @@ export async function createApplication({
     NATIVE_WAKE: wake,
     MCP_EVENTS: events,
     BROWSER_EVENTS: browsers,
-    ASSETS: {
-      /** @param {Request} request */
-      async fetch(request) {
-        return serveAsset(request, assetsDirectory);
-      },
-    },
+    AGENT_EVENTS: agentEvents,
+    ASSETS: { fetch: (/** @type {Request} */ request) => serveAsset(request, assetsDirectory) },
   };
   /** @type {Set<Promise<void>>} */
   const handlers = new Set();
@@ -438,24 +459,24 @@ export async function createApplication({
   if (eventsOptions.autoStart !== false) events.start();
   /** @type {Promise<void> | undefined} */
   let closing;
+  const running = {
+    server,
+    browsers,
+    agentEvents,
+    streams,
+    wake,
+    events,
+    handlers,
+    background,
+    database,
+  };
   return {
     server,
     database,
     wake,
     events,
     browsers,
-    close() {
-      closing ??= shutdown({
-        server,
-        browsers,
-        streams,
-        wake,
-        events,
-        handlers,
-        background,
-        database,
-      });
-      return closing;
-    },
+    agentEvents,
+    close: () => (closing ??= shutdown(running)),
   };
 }

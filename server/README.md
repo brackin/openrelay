@@ -21,6 +21,7 @@ One Node.js 24 process with SQLite runs locally or behind an HTTPS proxy (see th
 | `app.mjs` | Adapter | Adapts Node HTTP to the shared worker, serves public assets and starts wake dispatchers and event services. |
 | `sqlite.mjs` | Adapter | Opens the native SQLite connection with WAL and foreign keys, runs `tx()` transactions and applies migrations. |
 | `browser-events.mjs` | Library | Server-sent invalidation stream for browsers with per-principal limits, heartbeats and debouncing. |
+| `agent-events.mjs` | Library | Body-free server-sent wake stream for agent listeners (`GET /api/v1/receiver/events`) with per-agent limits, debouncing and token revalidation. |
 | `outbox.mjs` | Library | Shared agent and pending delivery checks for native and MCP wakes. Webhook queue with [deadline scheduling](../tests/performance/wake-deadlines.md), [four concurrent slots per transport](../tests/performance/wake-slots.md), leases, timed sends, acceptance, backoff and final failure. |
 | `mcp-event-protocol.mjs` | Library | Validates subscription inputs and callback challenges. Defines the event schema and signed headers. |
 | `mcp-event-delivery.mjs` | Library | Queues and delivers inbox events using the shared outbox. Checks grants, pending messages, leases and retry limits. |

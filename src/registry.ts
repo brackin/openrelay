@@ -124,7 +124,12 @@ export const routes: Table = [
   browserEvents,
   ...ownerPairingOperations,
   ...receiverOperations,
-  { method: '*', path: /^\/receiver\/(?:lease|direct)$/, auth: 'signed-in', run: receiverFallback },
+  {
+    method: '*',
+    path: /^\/receiver\/(?:lease|direct|events)$/,
+    auth: 'signed-in',
+    run: receiverFallback,
+  },
   agentWakeStatus,
   { method: '*', path: '/receiver/wake', auth: 'signed-in', run: otherAgentWakeMethods },
   ...agentOperations,

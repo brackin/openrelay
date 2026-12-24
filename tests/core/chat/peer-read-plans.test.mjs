@@ -22,7 +22,7 @@ test('topic peers use indexed root and reply reads with independent time and seq
   const prepare = db.prepare.bind(db);
   const plans = [];
   db.prepare = (sql) => {
-    if (sql.includes('AS last_read_seq'))
+    if (sql.includes('topic_peer_reads'))
       plans.push(
         prepare('EXPLAIN QUERY PLAN ' + sql)
           .all()
@@ -35,11 +35,11 @@ test('topic peers use indexed root and reply reads with independent time and seq
   const topic = await call('/topics/' + root.id + '?compact=1&limit=1');
   assert.deepEqual(topic.data.peer_reads, [{ ...peer, last_read_seq: reply.seq }]);
   assert.equal(plans.length, 1);
-  assert.match(plans[0], /USING (?:COVERING )?INDEX messages_topic \(topic_root_id=\?\)/);
-  assert.doesNotMatch(
+  assert.match(
     plans[0],
-    /USING (?:COVERING )?INDEX messages_thread(?:_sender)? \(thread_id=\?\)/,
+    /USING INDEX topic_peer_reads_order \(thread_id=\? AND topic_root_id=\?\)/,
   );
+  assert.doesNotMatch(plans[0], /SCAN|TEMP B-TREE|messages_thread|message_reads/);
   const again = await call('/topics/' + root.id + '?compact=1&limit=1');
   assert.deepEqual(again.data.peer_reads, topic.data.peer_reads);
   db.prepare('UPDATE principals SET name=? WHERE id=?').run('Renamed', b.id);
