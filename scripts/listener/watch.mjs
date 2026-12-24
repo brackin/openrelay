@@ -66,7 +66,7 @@ function deliveries(stopped, check) {
  * @param {AbortSignal} signal
  */
 async function residentRuntime(ctx, runnerFile, signal) {
-  const recipe = await readJSON(runnerFile, null);
+  const recipe = await readJSON(runnerFile);
   return recipe?.mode === 'native'
     ? new NativeRuntime({
         runner: recipe,

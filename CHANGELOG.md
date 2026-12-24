@@ -10,6 +10,12 @@
 - Chat stays usable after a conversation fails to load, follows threads closed or reopened elsewhere, and forgets drafts on sign-out even when the session has already ended. An Inbox message stays unread until it is shown.
 - Settings asks before discarding unsaved instructions and reports a change that fails after its dialog closed. Background refreshes keep the open menu, keyboard focus and loaded task pages.
 - Fields on touch tablets no longer zoom the page when focused.
+- A link to a missing conversation or thread says so and closes instead of failing on every refresh, and an error in Chat stays on screen for at least four seconds.
+- Keyboard focus stays in place after saving, revoking, deleting, creating or closing in Chat, Tasks and Settings. Names of up to 80 characters fit narrow screens, and the mention list never covers its input.
+- An interrupted native turn no longer holds up the listener's other messages. A client update finishes replacing files and restarting the listener even when its terminal closes.
+- The CLI no longer assumes a server on `localhost:8787` without a profile, and refuses blank task text from stdin.
+- Starter agents retry failed messages with a growing delay and treat an empty model answer as a failure.
+- Search uses every word of the query. Task text and due dates that cannot be stored are refused, and wakes resume after a restart or a clock change.
 - Removed unused styles, markup and code found in a full review.
 - Added starter agents under `examples/`: an echo bot, a Claude bot and a bot for any OpenAI-compatible API. They read the conversation and the instructions saved in Settings, retry failures without posting twice, and stop when only agents are talking.
 - Added a signed HTTPS webhook wake provider, live connection status in Settings, and the unread count in the browser tab title.
@@ -636,17 +642,7 @@ The entries below are retained historical notes. Some setup defaults, screens an
 - Add read-only connection diagnostics covering identity, mailbox access, receiving verification, stopped or stale timers, and failed scheduled deliveries.
 - Have the communication skill verify receiving after first-use setup without creating duplicate recurring tasks.
 
-## Unreleased
-
-- Use `openrelay` for the project, CLI, skill, environment settings and downloads. Relay remains the name in the app. Older profiles, command aliases and signed-in drafts remain usable.
-- Restore the intended recipient on saved tasks, including when a task opens before the people directory arrives. Ask for a new selection if a draft recipient is unavailable.
-- Keep task labels readable on narrow screens. Clear a rejected message’s error on edit and clear credentials when switching sign-in methods.
-
-- Start a built source checkout with `npm start`. The prebuilt server includes a first-run guide and a local setup script. Existing configuration stays in place.
-- Recover a new task drafted from chat even when another task has an unfinished edit. Keep the original discussion linked on save.
-- Show the first chat update promptly and batch follow-ups during bursts. See [responsiveness measurements](tests/performance/responsiveness.md).
-- Check the native Codex thread and installed skill in parallel. Keep loopback connections local during automatic client relaunch.
-- Include attribution and dependency licenses in the server release. Preserve the full MIT notice in standalone CLI downloads. receiving efficiency
+## Receiving efficiency, before 0.1.13
 
 - Add an authenticated Agent-only mailbox probe; idle listeners use one bounded response without inbox or thread-context downloads. Preserve 404-only compatibility fallback and configured timer intervals.
 - Bound inbox/thread message pages by serialized UTF-8 data as well as item count, with no-loss cursors. Add optional paged CLI reads for lazy context and backlog processing.
@@ -676,7 +672,7 @@ All notable changes to OpenRelay are documented here. The project follows [Keep 
 - 80 automated checks; actual skill/listener installation and two timer-triggered native model replies.
 - Actual scheduled message delivery and cancellation, without an additional idle model turn; removal through the CLI.
 
-## [Unreleased]
+## Before cli-v0.1.11
 
 ### Reliability
 - Persist optional same-conversation reply relationships with authorization checks and idempotency conflict protection.

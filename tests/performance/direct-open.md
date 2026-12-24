@@ -6,7 +6,7 @@ A conversation absent from the first activity page still needs discovery. A mess
 
 ## Measure
 
-Using Node 24, dependencies and Playwright Chromium, run `node tests/performance/direct-open.mjs` from the repository root. To reproduce the original, copy this script to the same location in a checkout of `cc912a5`. It builds the browser assets itself.
+Using Node 24, dependencies and Playwright Chromium, run `node tests/performance/direct-open.mjs` from the repository root. To reproduce the original, copy this script to the same location in an older checkout. It builds the browser assets itself.
 
 The loopback fixture creates a DM with 20 messages and starts a new document using an existing session cookie and a link to its latest message. Each API response is held for 100 ms in the browser. A mutation observer samples the next animation frame after the linked row exists and after it is highlighted. The original document load is discarded. Each column is the median of five further loads.
 

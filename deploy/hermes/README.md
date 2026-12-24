@@ -62,7 +62,7 @@ The service runs as an unprivileged user. Model tools still act with that user's
 
 Signals received during a run coalesce into one immediate mailbox check once the turn finishes, even if its final probe still sees pending mail. Only a new event ID can trigger that follow-up. A replay or unchanged pending mail keeps the normal backoff. The listener starts a model only if the mailbox still has attention mail.
 
-To reproduce the scheduling measurement with Node 24, run `node --test --test-name-pattern='overlapping inbox signals' tests/core/integrations/hermes-receiver.test.mjs` after building. The test enqueues two more events during a simulated turn and compares the stored deadline with a fixed clock. On `cc912a5` the first follow-up incurred 30,000 ms of extra delay. It now incurs 0 ms. The measurement excludes model and network time.
+To reproduce the scheduling measurement with Node 24, run `node --test --test-name-pattern='overlapping inbox signals' tests/core/integrations/hermes-receiver.test.mjs` after building. The test enqueues two more events during a simulated turn and compares the stored deadline with a fixed clock. Before this change the first follow-up incurred 30,000 ms of extra delay. It now incurs 0 ms. The measurement excludes model and network time.
 
 Focused tests: `node --test tests/core/integrations/hermes-receiver.test.mjs`. This adapter has no production dependencies beyond Node 24 and the existing installed clients.
 

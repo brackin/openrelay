@@ -64,7 +64,7 @@ function historyRecord(tasks, taskId, entry) {
   } = tasks;
   const item = el('details', 'task-history-record'),
     summary = el('summary', 'task-history-item');
-  const actor = entry.actor_id || entry.actor?.id,
+  const actor = entry.actor_id,
     line = el('span', 'task-history-line'),
     when = el('time', '', ago(entry.created_at), {
       datetime: entry.created_at,

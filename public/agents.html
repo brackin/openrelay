@@ -10,7 +10,7 @@
   <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd"><link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/assets/design-system.34457a364ec0.css" data-source="/design-system.css">
   <link rel="stylesheet" href="/assets/settings.8b97720c2289.css" data-source="/settings.css">
-  <script type="module" src="/assets/agents.f9f0cadd8636.js" data-source="/agents.js"></script>
+  <script type="module" src="/assets/agents.420001b3ec72.js" data-source="/agents.js"></script>
 </head>
 <body class="settings-page">
   <a class="skip-link" href="#main">Skip to agent settings</a>
@@ -110,7 +110,7 @@
             <aside class="receiving-detail" aria-label="Agent details" hidden></aside>
             <template id="receiving-details">
               <header>
-                <h2 data-user-content></h2>
+                <h2></h2>
                 <button type="button" class="icon-button" data-receiving-action="close" aria-label="Close details">×</button>
               </header>
               <span></span>
@@ -127,7 +127,7 @@
           <section class="agent-mailbox" hidden>
             <button type="button" class="mailbox-back text-button">All Agents</button>
             <header class="mailbox-header">
-              <div class="mailbox-identity"><div><span class="mailbox-eyebrow">Agent mailbox</span><h2 data-user-content></h2></div></div>
+              <div class="mailbox-identity"><div><span class="mailbox-eyebrow">Agent mailbox</span><h2></h2></div></div>
               <button id="mailbox-refresh" type="button" class="secondary">Refresh</button>
             </header>
             <p class="mailbox-caption">A read-only view of messages delivered to this Agent. Opening a message does not acknowledge it.</p>
@@ -157,13 +157,13 @@
               </template>
               <template id="mailbox-message">
                 <div class="mailbox-reader-top"><button type="button" class="text-button mailbox-reader-back">Back to messages</button></div>
-                <div class="mailbox-author"><h3 data-user-content></h3></div>
-                <div class="mailbox-context"><span data-user-content></span><time></time></div>
-                <div class="mailbox-body" data-user-content></div>
+                <div class="mailbox-author"><h3></h3></div>
+                <div class="mailbox-context"><span></span><time></time></div>
+                <div class="mailbox-body"></div>
                 <dl class="mailbox-metadata">
-                  <div><dt>Delivered to</dt><dd data-recipient data-user-content></dd></div>
-                  <div><dt>Received</dt><dd data-received data-user-content></dd></div>
-                  <div><dt>Acknowledgment</dt><dd data-acknowledged data-user-content></dd></div>
+                  <div><dt>Delivered to</dt><dd data-recipient></dd></div>
+                  <div><dt>Received</dt><dd data-received></dd></div>
+                  <div><dt>Acknowledgment</dt><dd data-acknowledged></dd></div>
                 </dl>
                 <footer class="mailbox-reader-footer"><button type="button" class="primary">Open conversation</button></footer>
               </template>

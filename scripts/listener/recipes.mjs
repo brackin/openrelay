@@ -117,7 +117,7 @@ export async function installRunner(env, f) {
   checkRunnerFlags(f);
   const runner = f.runtime
     ? await runtimeRecipe(f.runtime, f.workspace, env)
-    : await readJSON(resolve(String(f['runner-file'])), null);
+    : await readJSON(resolve(String(f['runner-file'])));
   await validateRunner(runner);
   return runner;
 }

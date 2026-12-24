@@ -4,7 +4,7 @@
 
 ## Reproduce
 
-Run the [benchmark](batch-ack.mjs) from each checkout with Node 24 and dependencies installed. For baseline `cc912a5`, copy the benchmark into the same relative path. The fixture creates and removes a private temporary SQLite file. No live messages or network requests are involved.
+Run the [benchmark](batch-ack.mjs) from each checkout with Node 24 and dependencies installed. For an older baseline, copy the benchmark into the same relative path. The fixture creates and removes a private temporary SQLite file. No live messages or network requests are involved.
 
 ```sh
 node tests/performance/batch-ack.mjs

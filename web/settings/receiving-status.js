@@ -164,7 +164,7 @@ export class ReceivingPage {
           this.options.avatar(p),
           tree(
             el('span'),
-            el('strong', '', p.name, { 'data-user-content': '' }),
+            el('strong', '', p.name),
             ...(p.active ? [] : [el('small', '', 'Disabled')]),
           ),
         ),

@@ -6,7 +6,7 @@ If a poll finds more due work than free slots, a successful completion queues a 
 
 ## Reproduce
 
-Use Node 24 with dependencies installed. To measure the original revision, copy `tests/performance/wake-slots.mjs` to the same path in a checkout of `cc912a5`. From each root run the following commands.
+Use Node 24 with dependencies installed. To compare with an older revision, copy `tests/performance/wake-slots.mjs` to the same path in its checkout. From each root run the following commands.
 
 ```sh
 node tests/performance/wake-slots.mjs

@@ -36,7 +36,7 @@ import { drains } from './drains.mjs';
  */
 async function observe(ctx, native, probePath) {
   const answer = await probeMailbox(ctx, native);
-  const previous = await readJSON(probePath, null).catch(() => null);
+  const previous = await readJSON(probePath).catch(() => null);
   /** @type {ProbeCursor} */
   const next = {
     url: ctx.identity.url,
@@ -88,7 +88,7 @@ async function checkMailbox(ctx, runnerFile) {
     probePath = ctx.at('probe.json');
   try {
     /** @type {RunnerRecipe} */
-    const runner = await readJSON(runnerFile, null);
+    const runner = await readJSON(runnerFile);
     const mailbox = await observe(ctx, runner?.mode === 'native', probePath);
     const state = startingState(ctx, mailbox, checkedAt);
     validateInputProtocol(runner);
@@ -116,7 +116,7 @@ export async function check(ctx) {
   if (
     !ctx.nativeEngine &&
     settings.runner_file &&
-    (settings.delivery_mode ?? (await readJSON(settings.runner_file, null))?.mode) === 'native'
+    (settings.delivery_mode ?? (await readJSON(settings.runner_file))?.mode) === 'native'
   ) {
     const forwarded = await forwardCheck(ctx.root);
     if (forwarded) return forwarded;

@@ -19,7 +19,7 @@ The combined request checks the exact ID list and each recipient. A partial or r
 
 ## Earlier results
 
-Measured in milliseconds with Node 24.23.0 on macOS arm64. Each cell compares the baseline `cc912a5`, in-process probes alone, then probes with bounded receipt checks. The gateway stage took 84–88 ms across these trials. Timings include local filesystem and process costs and vary with host load.
+Measured in milliseconds with Node 24.23.0 on macOS arm64. Each cell compares the revision before this change, in-process probes alone, then probes with bounded receipt checks. The gateway stage took 84–88 ms across these trials. Timings include local filesystem and process costs and vary with host load.
 
 | Mode | Pending | Before turn | After simulated reply | Total |
 | --- | ---: | ---: | ---: | ---: |
