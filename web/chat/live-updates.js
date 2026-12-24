@@ -5,35 +5,30 @@ const NOOP = () => {};
 const BATCH_DELAY = 8;
 const CONNECT_TIMEOUT = 10000;
 const HEARTBEAT_TIMEOUT = 45000;
-// When several reasons arrive in one batch, the screen hears the strongest.
-const PRIORITY = { change: 0, ready: 1, resume: 2 };
 /**
- * @typedef {keyof typeof PRIORITY} LiveReason
  * @typedef {'stopped' | 'connecting' | 'healthy' | 'unavailable' | 'paused' | 'offline'} LiveState
- * @typedef {{ state: LiveState, healthy: boolean, lastEventAt: number | null }} LiveStatus
+ * @typedef {{ state: LiveState, healthy: boolean }} LiveStatus
  */
 /**
- * The page globals the transport uses. Tests pass a fake; the timers, clock and random fall back to the page's.
+ * The page globals the transport uses. Tests pass a fake; the timers and random fall back to the page's.
  * @typedef {{ document?: Pick<Document, 'hidden' | 'addEventListener'>, navigator?: Pick<Navigator, 'onLine'>,
  *   EventSource?: typeof EventSource, setTimeout?: typeof setTimeout, clearTimeout?: typeof clearTimeout,
- *   Date?: Pick<DateConstructor, 'now'>, Math?: Pick<Math, 'random'>, addEventListener?: Window['addEventListener'] }} LiveEnvironment
+ *   Math?: Pick<Math, 'random'>, addEventListener?: Window['addEventListener'] }} LiveEnvironment
  */
 
 export class LiveUpdates {
   /** @type {string | null} */ principalId = null;
   /** @type {EventSource | null} */ source = null;
   /** @type {LiveState} */ state = 'stopped';
-  /** @type {number | null} */ lastEventAt = null;
   /** @type {number | null} */ retryTimer = null;
   /** @type {number | null} */ watchdog = null;
   /** @type {number | null} */ batchTimer = null;
-  /** @type {LiveReason | null} */ pendingReason = null;
 
   generation = 0;
   failures = 0;
 
   /**
-   * @param {{ onChange: (event: { reason: LiveReason }) => unknown, onStatus?: (status: LiveStatus) => void,
+   * @param {{ onChange: () => unknown, onStatus?: (status: LiveStatus) => void,
    *   onUnauthorized?: (error: Error & { status: number }) => void, environment?: LiveEnvironment }} options
    */
   constructor({ onChange, onStatus, onUnauthorized, environment = globalThis }) {
@@ -55,7 +50,7 @@ export class LiveUpdates {
     return null;
   }
   status() {
-    return { state: this.state, healthy: this.state === 'healthy', lastEventAt: this.lastEventAt };
+    return { state: this.state, healthy: this.state === 'healthy' };
   }
   /** @param {LiveState} state */
   publish(state) {
@@ -76,26 +71,19 @@ export class LiveUpdates {
     this.clearTimer(this.batchTimer);
     this.retryTimer = null;
     this.batchTimer = null;
-    this.pendingReason = null;
     this.closeSource();
   }
-  /** @param {LiveReason} reason */
-  changed(reason) {
-    if (this.paused) return;
-    if (!this.pendingReason || PRIORITY[reason] > PRIORITY[this.pendingReason])
-      this.pendingReason = reason;
-    if (this.batchTimer !== null) return;
+  changed() {
+    if (this.paused || this.batchTimer !== null) return;
     const epoch = this.generation;
     // A fixed window also bounds the wait during continuous activity.
     this.batchTimer = this.setTimer(() => {
       if (epoch !== this.generation) return;
       this.batchTimer = null;
-      const next = this.pendingReason;
-      this.pendingReason = null;
-      if (this.paused || !next) return;
+      if (this.paused) return;
       // Failed screen refreshes do not interrupt a healthy stream.
       try {
-        Promise.resolve(this.onChange({ reason: next })).catch(NOOP);
+        Promise.resolve(this.onChange()).catch(NOOP);
       } catch {}
     }, BATCH_DELAY);
   }
@@ -145,14 +133,13 @@ export class LiveUpdates {
     for (const event of ['ready', 'change', 'heartbeat']) {
       stream.addEventListener(event, () => {
         if (!current() || (event !== 'ready' && this.state !== 'healthy')) return;
-        this.lastEventAt = (this.environment.Date || Date).now();
         watch(HEARTBEAT_TIMEOUT);
         if (event === 'heartbeat') {
           this.failures = 0;
           return;
         }
         if (event === 'ready') this.publish('healthy');
-        if (current()) this.changed(event === 'ready' ? 'ready' : 'change');
+        if (current()) this.changed();
       });
     }
     stream.addEventListener('unauthorized', () => {
@@ -175,14 +162,13 @@ export class LiveUpdates {
     } else if (this.state === 'paused' || this.state === 'offline') {
       this.failures = 0;
       this.connect();
-      this.changed('resume');
+      this.changed();
     }
   }
   stop() {
     this.principalId = null;
     this.clearWork();
     this.failures = 0;
-    this.lastEventAt = null;
     this.publish('stopped');
   }
   /** @param {string} id */

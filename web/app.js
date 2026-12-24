@@ -18,7 +18,7 @@ const state = {
   epoch: 0,
   navigation: 0,
 };
-const api = createApiClient({ includeErrorCode: true });
+const api = createApiClient();
 wireSubmitShortcut();
 function invalidateInvitation() {
   state.inviteGeneration++;

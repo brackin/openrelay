@@ -28,6 +28,17 @@ browserTest(
     await page.waitForFunction(
       () => document.querySelectorAll('#search-results .search-result').length === 2,
     );
+    // A screen reader hears how many matches there are and which one is chosen.
+    const input = page.getByRole('combobox', { name: 'Search messages' });
+    assert.equal(await page.locator('#search-status').textContent(), '2 matching messages');
+    const active = () =>
+      input.evaluate(
+        (node) =>
+          document.getElementById(node.getAttribute('aria-activedescendant'))?.dataset.message,
+      );
+    const newest = await active();
+    await input.press('ArrowDown');
+    assert.deepEqual([newest, await active()].sort(), [dm.id, teamReply.id].sort());
     // Highlighted <mark> elements appear without raw HTML injection.
     assert.ok((await dialog.locator('.search-result mark').count()) >= 2);
 

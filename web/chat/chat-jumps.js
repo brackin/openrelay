@@ -138,7 +138,8 @@ function revealTarget(chat, target, jump) {
   revealUnread(messageRow($('#messages'), target.id, '.message'));
   return true;
 }
-/** @param {Chat} chat @param {MessageTarget} target */
+// Resolves to whether the message is now shown.
+/** @param {Chat} chat @param {MessageTarget} target @returns {Promise<boolean>} */
 export async function openMessageTarget(chat, target) {
   const { state } = chat;
   const jump = messageJump(state);
@@ -150,13 +151,15 @@ export async function openMessageTarget(chat, target) {
     }
     // selectConversation also resolves when its load failed, after showing that error; without this,
     // the jump would page or open a thread in a conversation that did not load.
-    if (!jump.current() || !conversationLoaded(state, target.thread_id)) return;
+    if (!jump.current() || !conversationLoaded(state, target.thread_id)) return false;
     setNavigationOpen(false);
-    if (!(await revealTarget(chat, target, jump))) return;
+    if (!(await revealTarget(chat, target, jump))) return false;
     await chat.unread.refresh();
+    return true;
   } catch (error) {
     // A jump the user has moved on from fails quietly; its error would name a view no longer shown.
     if (jump.current()) throw error;
+    return false;
   }
 }
 // Opens a message if it is in the expected conversation; known skips the lookup.
@@ -216,7 +219,10 @@ export async function openPending(chat) {
     const current = stillOpen(state);
     const reply = await testReply(chat, target);
     if (!current()) return;
-    if (reply) return openMessageTarget(chat, reply);
+    if (reply) {
+      await openMessageTarget(chat, reply);
+      return;
+    }
   }
   await openMessage(chat, {
     id: target.message,

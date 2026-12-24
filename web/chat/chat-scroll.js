@@ -74,15 +74,11 @@ export function scrollToEnd(container, smooth) {
   container.scrollTo({ top: container.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
 }
 // Settles a transcript after a render: pinned to its end, else back at its anchor.
-/**
- * @param {Element} container @param {Anchor} anchor
- * @param {{ pinned: boolean, jump: HTMLElement }} place
- */
-export function finishScroll(container, anchor, { pinned, jump }) {
+/** @param {Element} container @param {Anchor} anchor @param {boolean} pinned */
+export function finishScroll(container, anchor, pinned) {
   if (pinned) {
     restingColumn(container)?.style.removeProperty('margin-top');
     container.scrollTop = container.scrollHeight;
-    jump.hidden = true;
   } else restoreAnchor(container, anchor);
 }
 // Changes a transcript's content outside a render without moving its reader, as quiet metadata
@@ -99,10 +95,7 @@ export function keepPlace(container, selector, change) {
       !hasTranscriptInteraction(container),
     anchor = readAnchor(container, selector);
   change();
-  if (pinned) {
-    restingColumn(container)?.style.removeProperty('margin-top');
-    container.scrollTop = container.scrollHeight;
-  } else restoreAnchor(container, anchor);
+  finishScroll(container, anchor, pinned);
 }
 // Reactions and unread markers can change both panes at once. Measure them before
 // painting, then restore the same live rows. Full renders use IDs instead (readAnchor).

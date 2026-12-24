@@ -5,6 +5,7 @@
 import { $, el, reconcileChildren } from '../shared/dom.js';
 import { messageTime } from '../shared/time.js';
 import { openMessageTarget } from './chat-jumps.js';
+import { plural } from './chat-people.js';
 
 /**
  * @typedef {{ id: string, seq: number, thread_id: string, topic_root_id: string | null,
@@ -40,16 +41,20 @@ function appendHighlighted(container, text, tokens) {
   if (cursor < text.length) container.append(document.createTextNode(text.slice(cursor)));
 }
 
-/** Builds one selectable search result row. @param {SearchHit} hit @param {string[]} tokens @param {(hit: SearchHit) => void} choose */
+/** Builds one selectable search result row; its ID is what the input names as the active one. @param {SearchHit} hit @param {string[]} tokens @param {(hit: SearchHit) => void} choose */
 function resultRow(hit, tokens, choose) {
-  const item = el('li', 'search-result-item');
-  const button = el('button', 'search-result', '', { type: 'button', role: 'option' });
+  const item = el('li', '', null, { role: 'presentation' });
+  const button = el('button', 'search-result', '', {
+    id: 'search-result-' + hit.id,
+    type: 'button',
+    role: 'option',
+  });
   button.dataset.message = hit.id;
   const meta = el('span', 'search-result-meta');
   const channel = hit.thread_kind === 'direct' ? hit.thread_title : '#' + hit.thread_title;
   meta.append(
     el('strong', 'search-result-sender', hit.sender_name),
-    el('span', 'search-result-sep', '·', { 'aria-hidden': 'true' }),
+    el('span', '', '·', { 'aria-hidden': 'true' }),
     el('span', 'search-result-thread', channel),
     el('time', 'search-result-time', messageTime(hit.created_at), { dateTime: hit.created_at }),
   );
@@ -61,9 +66,12 @@ function resultRow(hit, tokens, choose) {
   return item;
 }
 
-/** Updates active keyboard selection styling on the results list. @param {HTMLElement} list @param {number} index */
-function highlightActive(list, index) {
+/** Marks the result the arrow keys chose, for the eye and for a screen reader. @param {HTMLInputElement} input @param {HTMLElement} list @param {number} index */
+function highlightActive(input, list, index) {
   const buttons = [...list.querySelectorAll('button.search-result')];
+  if (buttons[index]) input.setAttribute('aria-activedescendant', buttons[index].id);
+  else input.removeAttribute('aria-activedescendant');
+  input.setAttribute('aria-expanded', String(buttons.length > 0));
   buttons.forEach((node, i) => {
     const active = i === index;
     node.classList.toggle('is-active', active);
@@ -87,15 +95,16 @@ class SearchDialog {
     this.status = $('#search-status');
   }
   /** @param {string} message */
-  setStatus(message) {
+  setStatus(message, { spoken = false } = {}) {
     this.status.textContent = message;
-    this.status.hidden = !message;
+    this.status.classList.toggle('sr-only', spoken);
   }
   /** @param {string} message */
   clearResults(message) {
     this.hits = [];
     this.activeIndex = -1;
     reconcileChildren(this.list, []);
+    highlightActive(this.input, this.list, -1);
     this.setStatus(message);
   }
   /** @param {SearchHit} hit */
@@ -117,8 +126,12 @@ class SearchDialog {
       items.map((hit) => resultRow(hit, tokens, (selected) => this.choose(selected))),
     );
     this.activeIndex = items.length ? 0 : -1;
-    highlightActive(this.list, this.activeIndex);
-    this.setStatus(items.length ? '' : 'No matching messages.');
+    highlightActive(this.input, this.list, this.activeIndex);
+    if (items.length)
+      this.setStatus(plural(items.length, 'matching message', 'matching messages'), {
+        spoken: true,
+      });
+    else this.setStatus('No matching messages.');
   }
   /** @param {string} query */
   async run(query) {
@@ -139,7 +152,7 @@ class SearchDialog {
   move(delta) {
     if (!this.hits.length) return;
     this.activeIndex = (this.activeIndex + delta + this.hits.length) % this.hits.length;
-    highlightActive(this.list, this.activeIndex);
+    highlightActive(this.input, this.list, this.activeIndex);
   }
   open() {
     if (!this.chat.state.me || this.dialog.open) return;

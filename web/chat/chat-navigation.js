@@ -179,7 +179,7 @@ function showConversationLoading(chat, id) {
 /** @param {Chat} chat @param {string} id */
 function loadMetadata({ state, api }, id) {
   const known = state.threads.get(id);
-  if (known && (known.kind === 'direct' || id === state.team?.id)) return null;
+  if (known && (known.kind === 'direct' || id === 'thr_team')) return null;
   return api(`/threads/${encodeURIComponent(id)}?metadata_only=1`);
 }
 // Opens a conversation and its latest page. Its kind picks the page's address, so an unknown

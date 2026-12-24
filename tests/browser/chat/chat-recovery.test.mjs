@@ -1,0 +1,181 @@
+import assert from 'node:assert/strict';
+import { holdFirst, savedDrafts } from '../../helpers/chat-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+
+// Failures and changes made elsewhere that the chat must come back from.
+
+const message = (page, id) => page.locator(`#messages .message[data-message="${id}"]`);
+
+/** Closes or reopens a thread as the owner, from outside the page. */
+async function setClosed(f, rootId, closed) {
+  const response = await fetch(`${f.base}/api/v1/topics/${rootId}/closed`, {
+    method: 'PUT',
+    headers: {
+      Authorization: 'Bearer ' + f.owner.access_key,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ closed }),
+  });
+  assert.equal(response.status, 200);
+}
+
+browserTest(
+  'a message of nothing but quote marks shows as text and leaves the chat working',
+  { timeout: 45000 },
+  async (f) => {
+    const { page } = f;
+    const deep = await f.send(f.muse, '>'.repeat(16000));
+    const after = await f.send(f.muse, 'Still here');
+    await f.start();
+    await message(page, after.id).waitFor();
+    assert.equal(await message(page, deep.id).locator('blockquote').count(), 8);
+    assert.equal(await page.locator('#workspace-error-text').textContent(), '');
+  },
+);
+
+browserTest(
+  'a direct message opened by a link shows its replies even when a sync runs before its metadata',
+  { timeout: 60000 },
+  async (f) => {
+    const { page } = f;
+    const question = await f.send(f.owner, 'A question', { to: [f.muse.principal.id] });
+    const answer = await f.send(f.muse, 'The answer', {
+      thread_id: question.thread_id,
+      reply_to: question.id,
+    });
+    // The conversation is older than the first page of activity.
+    await page.route('**/api/v1/threads?*', async (route) => {
+      const response = await route.fetch(),
+        body = await response.json();
+      body.items = body.items.filter((thread) => thread.id !== question.thread_id);
+      await route.fulfill({ response, json: body });
+    });
+    await f.start();
+    const metadata = await holdFirst(page, (request) =>
+      request.url().includes(`/threads/${question.thread_id}?metadata_only`),
+    );
+    const requested = [];
+    page.on('request', (request) => requested.push(new URL(request.url()).pathname));
+    await page.evaluate((id) => {
+      location.hash = 'thread=' + id;
+      window.dispatchEvent(new Event('online'));
+    }, question.thread_id);
+    await metadata.reached;
+    await page.waitForTimeout(500);
+    await metadata.release();
+    await message(page, answer.id).waitFor();
+    assert.ok(!requested.some((path) => path.endsWith(question.thread_id + '/topics')));
+  },
+);
+
+browserTest(
+  'an edit that saves after its conversation was left shows as saved on return',
+  { timeout: 45000 },
+  async (f) => {
+    const { page } = f;
+    const mine = await f.send(f.owner, 'Before');
+    await f.start();
+    await message(page, mine.id).hover();
+    await message(page, mine.id).locator('.message-edit-desktop').click();
+    await page.locator('.message-editor-field').fill('After');
+    const save = await holdFirst(page, (request) => request.method() === 'PATCH');
+    await page.locator('.message-editor-field').press('Enter');
+    const held = await save.reached;
+    await page.locator('#random-link').click();
+    await waitForAppIdle(page, held);
+    const saved = page.waitForResponse((response) => response.request().method() === 'PATCH');
+    await save.release();
+    await saved;
+    await waitForAppIdle(page);
+    await page.locator('#team-link').click();
+    await page.waitForFunction(
+      (id) =>
+        document.querySelector(`#messages .message[data-message="${id}"] .message-text`)
+          ?.textContent === 'After',
+      mine.id,
+    );
+    assert.equal(await page.locator('.message-editor').count(), 0);
+  },
+);
+
+browserTest(
+  'an Inbox message whose conversation fails to load stays unread',
+  { timeout: 45000 },
+  async (f) => {
+    const { page } = f;
+    const mail = await f.send(f.muse, 'Please read me', { to: [f.owner.principal.id] });
+    await f.start();
+    await page.locator('#inbox-link').click();
+    const item = page.locator(`.inbox-item[data-inbox-message="${mail.id}"]`);
+    await item.waitFor();
+    await page.route(`**/threads/${mail.thread_id}?*`, (route) =>
+      route.fulfill({ status: 500, json: { error: { message: 'Down for a moment' } } }),
+    );
+    const marked = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().includes('/browser/read'))
+        marked.push(request.postData());
+    });
+    await item.getByText('Please read me').click();
+    await page.getByText('Down for a moment').first().waitFor();
+    await page.waitForTimeout(500);
+    assert.deepEqual(marked, []);
+  },
+);
+
+browserTest(
+  'signing out forgets drafts even when the session has already ended',
+  { timeout: 45000 },
+  async (f) => {
+    const { page } = f;
+    await f.start();
+    await page.locator('#main-message').fill('A private draft');
+    assert.match(JSON.stringify([...(await savedDrafts(page, f.owner))]), /A private draft/);
+    await page.context().clearCookies();
+    await page.locator('#logout').click();
+    await page.locator('#auth-form').waitFor({ state: 'visible' });
+    assert.doesNotMatch(
+      await page.evaluate(() => JSON.stringify([sessionStorage, localStorage])),
+      /A private draft/,
+    );
+  },
+);
+
+browserTest(
+  'a thread closed or reopened elsewhere updates the open thread and its row',
+  { timeout: 45000 },
+  async (f) => {
+    const { page } = f;
+    const root = await f.send(f.muse, 'A discussion');
+    await f.send(f.grok, 'A reply', { reply_to: root.id });
+    await f.start('thread=' + f.team.id + '&topic=' + root.id);
+    await page.locator('#topic-composer').waitFor();
+    await setClosed(f, root.id, true);
+    await page.locator('#topic-closed-note').waitFor();
+    assert.equal(await page.locator('#topic-composer').isHidden(), true);
+    await page.locator(`#messages [data-message="${root.id}"] .reply-closed`).waitFor();
+    await setClosed(f, root.id, false);
+    await page.locator('#topic-composer').waitFor();
+    await page
+      .locator(`#messages [data-message="${root.id}"] .reply-closed`)
+      .waitFor({ state: 'detached' });
+  },
+);
+
+browserTest(
+  'completing a thread does not take focus from a reader who has moved on',
+  { timeout: 45000 },
+  async (f) => {
+    const { page } = f;
+    const root = await f.send(f.muse, 'A discussion');
+    await f.send(f.grok, 'A reply', { reply_to: root.id });
+    await f.start('thread=' + f.team.id + '&topic=' + root.id);
+    const close = await holdFirst(page, (request) => request.url().endsWith('/closed'));
+    await page.locator('#topic-finish').click();
+    await close.reached;
+    await page.locator('#main-message').focus();
+    await close.release();
+    await page.locator('#topic-closed-note').waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'main-message');
+  },
+);

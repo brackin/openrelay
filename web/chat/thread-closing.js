@@ -6,7 +6,12 @@
 import { $ } from '../shared/dom.js';
 
 /** Whether the open thread is closed. @param {Chat} chat */
-const isClosed = ({ state }) => Boolean(state.branch?.root.closed_at);
+export const isClosed = ({ state }) => Boolean(state.branch?.root.closed_at);
+/** A message carries closed_at only while its thread is closed. @param {{ closed_at?: string }} message @param {string | null | undefined} closedAt */
+export function setClosedAt(message, closedAt) {
+  if (closedAt) message.closed_at = closedAt;
+  else delete message.closed_at;
+}
 
 /**
  * Shows the close button, the Closed chip and the closed note for the open thread, and hides the
@@ -29,9 +34,7 @@ export function renderThreadClosing(chat, writable) {
 function remember(chat, rootId, closedAt) {
   const { state } = chat;
   for (const message of [state.branch?.root, state.feed.items.get(rootId)]) {
-    if (!message || message.id !== rootId) continue;
-    if (closedAt) message.closed_at = closedAt;
-    else delete message.closed_at;
+    if (message?.id === rootId) setClosedAt(message, closedAt);
   }
   chat.actions.renderThreadState(rootId);
 }
@@ -47,8 +50,12 @@ async function setClosed(chat, closed) {
       method: 'PUT',
       data: { closed },
     });
+    // Focus follows only while the reader is still at the button of this thread.
+    const focused = document.activeElement,
+      waiting = focused === button || focused === document.body;
     remember(chat, rootId, result.closed_at);
-    $(closed ? '#topic-reopen' : '#topic-message').focus({ preventScroll: true });
+    if (waiting && chat.state.branch?.root.id === rootId)
+      $(closed ? '#topic-reopen' : '#topic-message').focus({ preventScroll: true });
   } catch (error) {
     chat.actions.handleError(error);
   } finally {

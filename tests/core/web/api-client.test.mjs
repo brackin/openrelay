@@ -5,8 +5,6 @@ import { createApiClient } from '../../../web/shared/api-client.js';
 const settingsOptions = {
   networkError: 'Couldn’t reach the app. Check your connection and try again.',
   responseError: 'The app returned an unexpected response. Please try again.',
-  useErrorDescription: false,
-  includeErrorCode: true,
 };
 
 test('browser API reads use same-origin cookies, reject redirects and bypass caches without mutation headers', async (t) => {
@@ -66,34 +64,23 @@ test('expired sessions retain the status used by each screen to preserve drafts 
     await assert.rejects(createApiClient(options)('/me'), (error) => {
       assert.equal(error.message, 'Your session has ended. Sign in again.');
       assert.equal(error.status, 401);
-      assert.equal(error.code, options.includeErrorCode ? 'unauthorized' : undefined);
+      assert.equal(error.code, 'unauthorized');
       return true;
     });
   }
 });
 
-test('HTTP errors preserve page-specific descriptions and Settings conflict codes', async (t) => {
-  let body = {
-    error: { message: 'A newer policy exists.', code: 'coordination_conflict' },
-    error_description: 'Secondary detail',
-  };
+test('HTTP errors carry the server’s message, status and code', async (t) => {
+  let body = { error: { message: 'A newer policy exists.', code: 'coordination_conflict' } };
   t.mock.method(globalThis, 'fetch', async () => Response.json(body, { status: 409 }));
-  const team = createApiClient(),
-    settings = createApiClient(settingsOptions);
-  await assert.rejects(settings('/coordination'), {
+  const api = createApiClient();
+  await assert.rejects(api('/coordination'), {
     message: 'A newer policy exists.',
     status: 409,
     code: 'coordination_conflict',
   });
-  await assert.rejects(team('/fixture'), { message: 'A newer policy exists.', status: 409 });
-  body = { error_description: 'Secondary detail' };
-  await assert.rejects(team('/fixture'), { message: 'Secondary detail', status: 409 });
-  await assert.rejects(settings('/fixture'), {
-    message: 'The request couldn’t be completed. Please try again.',
-    status: 409,
-  });
   body = {};
-  await assert.rejects(team('/fixture'), {
+  await assert.rejects(api('/fixture'), {
     message: 'The request couldn’t be completed. Please try again.',
     status: 409,
   });

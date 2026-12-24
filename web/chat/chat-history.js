@@ -13,6 +13,7 @@ import { PAGE_SIZE, stillOpen, viewingChat } from './chat-state.js';
 import { absorbPeople, members } from './chat-people.js';
 import { setHistoryStatus } from './chat-dom.js';
 import { updateTopicActions } from './chat-messages.js';
+import { isClosed, setClosedAt } from './thread-closing.js';
 import { renderBranch, renderFeed, renderHeading, renderReplyCount } from './chat-transcript.js';
 
 /** @param {Chat} chat @param {PageMode} [mode] */
@@ -22,7 +23,10 @@ export async function loadFeed(chat, mode = 'latest') {
   const feed = state.feed,
     threadId = feed.threadId;
   if (!state.me || !threadId) return false;
-  const direct = state.threads.get(threadId)?.kind === 'direct';
+  const team = threadId === 'thr_team',
+    thread = state.threads.get(threadId);
+  // Its kind picks the page's address, so an unknown conversation waits for its metadata.
+  if (!thread && !team) return false;
   // Each conversation selected and each sign-in or sign-out replaces state.feed.
   const valid = () => feed === state.feed;
   return loadPages(feed, mode, {
@@ -33,15 +37,14 @@ export async function loadFeed(chat, mode = 'latest') {
     initial: () => setHistoryStatus('Loading messages…', true),
     request: (query) =>
       api(
-        direct
+        thread?.kind === 'direct'
           ? `/threads/${encodeURIComponent(threadId)}?${query}`
-          : threadId === state.team?.id
+          : team
             ? '/team?' + query
             : `/threads/${encodeURIComponent(threadId)}/topics?${query}`,
       ),
     accept: (result) => {
       if (result.thread) {
-        if (result.thread.id === 'thr_team') state.team = result.thread;
         state.threads.set(result.thread.id, result.thread);
         absorbPeople(state, members(result.thread));
       }
@@ -59,7 +62,8 @@ export async function loadBranch(chat, mode = 'latest') {
   const { state, api } = chat;
   const branch = state.branch;
   if (!state.me || !branch) return true;
-  const valid = () => branch === state.branch;
+  const valid = () => branch === state.branch,
+    closed = isClosed(chat);
   return loadPages(branch, mode, {
     list: $('#topic-messages'),
     more: $('button#more-replies'),
@@ -79,8 +83,7 @@ export async function loadBranch(chat, mode = 'latest') {
       return result;
     },
     finish: (mode, added) => {
-      if (!valid()) return;
-      if (mode !== 'latest' || added)
+      if (mode !== 'latest' || added || closed !== isClosed(chat))
         renderBranch(chat, { pin: mode === 'initial', added: mode === 'latest' && added });
       if (mode === 'initial')
         chat.unread.openedTopic(
@@ -105,24 +108,28 @@ function statusIds(state, feed) {
   }
   return metadataIds(newest, priority, state.pollPage);
 }
-// Updates the counts on the loaded messages and their rows, and the open thread's reply count.
+// Updates the counts and closed marks on the loaded messages, their rows and the open thread.
 /** @param {Chat} chat @param {Feed} feed @param {(Partial<Message> & { id: string })[]} items */
 function applyRootStatus(chat, feed, items) {
-  const { state } = chat;
+  const { state } = chat,
+    closed = isClosed(chat);
   const entries = new Map(
     [...$$('.topic-entry', $('#messages'))].map((element) => [element.dataset.message, element]),
   );
   for (const status of items) {
     const message = feed.items.get(status.id);
     if (message) {
-      // Status carries closed_at only while a thread is closed, so a reopened one loses its mark.
-      if (!status.closed_at) delete message.closed_at;
       Object.assign(message, status);
+      setClosedAt(message, status.closed_at);
       const entry = entries.get(status.id);
       if (entry) updateTopicActions(chat, entry, message);
     }
-    if (state.branch?.root.id === status.id) state.branch.replyCount = status.reply_count;
+    if (state.branch?.root.id === status.id) {
+      state.branch.replyCount = status.reply_count;
+      setClosedAt(state.branch.root, status.closed_at);
+    }
   }
+  if (closed !== isClosed(chat)) renderBranch(chat);
 }
 // Refreshes the reply counts under channel messages. Resolves to false when the conversation or
 // thread changed before the counts arrived.

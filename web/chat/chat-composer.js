@@ -322,7 +322,7 @@ export function renderComposer(chat, prefix, { restore = false } = {}) {
   const attention = renderAttention(state, view);
   const { busy, locked } = lockComposer(chat, view);
   renderSendControls(state, view, { attention, busy });
-  chat.mentionComposers.get(prefix)?.sync({ context: key });
+  chat.mentionComposers.get(prefix)?.sync();
   if (locked) chat.mentionComposers.get(prefix)?.close();
   renderUnconfirmed(view, busy);
 }

@@ -76,37 +76,31 @@ export class MentionComposer {
   /** @type {{ start: number, end: number } | null} The @query being typed. */ range = null;
   /** @type {Person[]} */ options = [];
   /**
-   * @param {{ input: HTMLTextAreaElement, getCandidates: () => Person[] | null | undefined, getSelfId?: () => string | null,
-   *   getContext?: () => string, onSelect?: (person: Person) => void }} options
+   * @param {{ input: HTMLTextAreaElement, getCandidates: () => Person[] | null | undefined,
+   *   onSelect?: (person: Person) => void }} options
    */
-  constructor({
-    input,
-    getCandidates,
-    getSelfId = () => null,
-    getContext = () => input.dataset.context || '',
-    onSelect = () => {},
-  }) {
+  constructor({ input, getCandidates, onSelect = () => {} }) {
     const { picker, list } = attachList(input);
     this.input = input;
     this.picker = picker;
     this.list = list;
     this.getCandidates = getCandidates;
-    this.getSelfId = getSelfId;
-    this.getContext = getContext;
     this.onSelect = onSelect;
     this.previous = input.value;
-    this.context = getContext();
+    this.context = this.currentContext();
     this.listen();
     this.sync();
   }
 
+  /** The draft the input shows. */
+  currentContext() {
+    return this.input.dataset.context || '';
+  }
   candidates() {
-    const self = this.getSelfId();
     const seen = new Set();
     return (this.getCandidates() || []).filter((person) => {
       if (
         !active(person) ||
-        person.id === self ||
         !id(person.id) ||
         typeof person.name !== 'string' ||
         !person.name.trim() ||
@@ -129,8 +123,9 @@ export class MentionComposer {
     this.options = [];
   }
 
-  sync({ context = this.getContext() } = {}) {
-    const { input } = this;
+  sync() {
+    const { input } = this,
+      context = this.currentContext();
     const signature = JSON.stringify(
       this.candidates()
         .sort((a, b) => a.id.localeCompare(b.id))
@@ -261,7 +256,7 @@ export class MentionComposer {
   }
 
   stale() {
-    return this.input.readOnly || this.input.disabled || this.getContext() !== this.context;
+    return this.input.readOnly || this.input.disabled || this.currentContext() !== this.context;
   }
   /** @param {KeyboardEvent} event */
   keydown(event) {

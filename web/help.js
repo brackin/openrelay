@@ -4,7 +4,7 @@ import { createApiClient } from './shared/api-client.js';
 import { watchPage } from './shared/pwa.js';
 import { createInboxBadge } from './inbox/inbox-badge.js';
 
-const api = createApiClient({ includeErrorCode: true });
+const api = createApiClient();
 const badge = createInboxBadge({ api });
 watchPage(badge.refresh);
 window.addEventListener('focus', badge.refresh);

@@ -46,8 +46,6 @@ export function dateText(value) {
 export const api = createApiClient({
   networkError: 'Couldn’t reach the app. Check your connection and try again.',
   responseError: 'The app returned an unexpected response. Please try again.',
-  useErrorDescription: false,
-  includeErrorCode: true,
 });
 export function setError(message = '', scope = 'action') {
   state.errorScope = message ? scope : '';

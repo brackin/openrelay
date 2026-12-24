@@ -57,14 +57,13 @@ function absorbDirectory(state, { discovery, people }) {
   const channels = discovery.items;
   state.channelErrors = new Map((discovery.errors || []).map((error) => [error.thread_id, error]));
   state.channels = new Map(channels.map((thread) => [thread.id, thread]));
-  state.team = state.channels.get('thr_team') || state.team;
   absorbPeople(state, people.items);
   for (const thread of channels) {
     state.threads.set(thread.id, thread);
     absorbPeople(state, members(thread));
   }
   if (!state.selected) {
-    state.selected = state.team?.id || 'thr_team';
+    state.selected = 'thr_team';
     state.feed = emptyFeed(state.selected);
   }
 }
@@ -128,8 +127,9 @@ function detailChanges(state, { snapshot, force, metadataFresh }) {
     taskChanges = changed('tasks', 'memberships');
   // Anything shown may have changed: new content, new metadata or a scrolled transcript.
   const shown = content || metadata || state.rootStatusDirty;
+  const reads = shown || (changed('browser_reads') && hasExternalBrowserRead(state, snapshot));
   state.rootStatusDirty = false;
-  return { changed, metadata, content, taskChanges, shown };
+  return { changed, metadata, content, taskChanges, shown, reads };
 }
 
 // Ignore the SSE echo of this tab's own POST /browser/read; another tab's mark has a higher cursor.
@@ -142,12 +142,10 @@ function hasExternalBrowserRead(state, snapshot) {
 /** @param {Chat} chat @param {NonNullable<ChatState['detailsPending']>} request */
 function startDetails(chat, request) {
   const { state, receipts, reactions, unread, tasks, taskCards } = chat;
-  const { changed, metadata, content, taskChanges, shown } = detailChanges(state, request);
-  const reads =
-    shown || (changed('browser_reads') && hasExternalBrowserRead(state, request.snapshot));
+  const { changed, metadata, content, taskChanges, shown, reads } = detailChanges(state, request);
   const jobs = /** @satisfies {[unknown, () => unknown][]} */ ([
     [metadata, () => refreshMetadata(chat, { includeThreads: false })],
-    [reads, () => refreshRootStatus(chat)],
+    [reads || changed('closed_topics'), () => refreshRootStatus(chat)],
     [shown || changed('reads') || receipts.needsRefresh(), receipts.refresh],
     [shown || changed('reactions') || reactions.needsRefresh(), reactions.refresh],
     // The Inbox count is read after shown messages are marked, so one you are reading never
@@ -288,11 +286,13 @@ function refreshWorkingLane(chat, snapshot, forced) {
     if (done) working.changes = snapshot;
   });
 }
-// A deleted channel no longer has a transcript. Reconcile its directory first.
+// A deleted channel no longer has a transcript, and an unknown conversation cannot load one.
+// Reconcile the directory first.
 /** @param {ChatState} state @param {Changes} snapshot */
 function needsDirectory(state, snapshot) {
   return (
     !state.metadataAt ||
+    !state.threads.has(state.selected) ||
     (customChannel(state.selected) && snapshot.threads !== state.changes?.threads)
   );
 }
