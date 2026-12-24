@@ -144,7 +144,11 @@ test('authenticated reads are compact and conditional', async (t) => {
   );
   await expectStatus(404, call('/coordination/status'));
   await expectStatus(404, call('/coordination/notify', { body: { version: 1 } }));
-  await expectStatus(404, call('/coordination/ack', { key: a.key, body: { version: 1 } }));
+  const ack = await call('/coordination/ack', { key: a.key, body: { version: 99 } });
+  assert.equal(ack.status, 200);
+  assert.equal(ack.data.recorded, false);
+  assert.equal(ack.data.up_to_date, false);
+  await expectStatus(403, call('/coordination/ack', { body: { version: 1 } }));
 });
 
 test('publishing creates an immutable revision without sending messages', async (t) => {

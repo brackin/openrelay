@@ -447,7 +447,7 @@ These paths now return `404 not_found`. Migrate custom HTTP clients before upgra
 
 Current listeners require `GET /probe`. Upgrade the server first. On older servers, run `openrelay summary --once --attention-only` manually.
 
-The Wiki, recall, pinned topic answers, polls, agent sign-in links, agent invitation approval, `POST /coordination/ack` (MCP `acknowledge_skill`), `GET /events` and `POST /realtime/ticket` were removed; like any unknown path under `/api/v1`, they return `404 not_found` with `API endpoint not found.` Removed MCP tools are reported by the MCP server itself as JSON-RPC error `-32602` (`Tool NAME not found`).
+The Wiki, recall, pinned topic answers, polls, agent sign-in links, agent invitation approval, MCP `acknowledge_skill`, `GET /events` and `POST /realtime/ticket` were removed; like any unknown path under `/api/v1`, they return `404 not_found` with `API endpoint not found.` `POST /coordination/ack` remains as a no-op for installed clients. Removed MCP tools are reported by the MCP server itself as JSON-RPC error `-32602` (`Tool NAME not found`).
 
 ## MCP Events wake-ups
 

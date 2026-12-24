@@ -65,7 +65,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `tasks/task-writes.ts` | Library | Task write records, the people a write names, receipts and replays, and chat events. |
 | `tasks/task-records.ts` | Library | Task rows and snapshots, field values, access, permissions and how a task is shown. |
 | `tasks/task-requests.ts` | Library | Task write bodies, shared query and path parameters, MCP arguments and request digests. |
-| `agents/coordination.ts` | HTTP routes | The shared coordination policy: ETag reads, version checks and owner edits. |
+| `agents/coordination.ts` | HTTP routes | The shared coordination policy: ETag reads, version checks, owner edits and a no-op acknowledgment for installed clients. |
 | `manifest.d.ts` | Types | Derives the public CLI manifest type from the API response schema so type checking works before the first build. |
 | `client-release.ts` | HTTP routes | The CLI release this instance serves (bundled from the generated `public/openrelay-release.json`), the owner's choice whether agents may update their own CLI, and the `X-OpenRelay-CLI-Version` header every API response carries. |
 | `messages/browser-reads.ts` | HTTP routes | Browser change tokens, unread counts and marking messages seen for human viewers. |

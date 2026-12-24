@@ -334,6 +334,26 @@ const publishPolicy = operation({
     return reply({ ...visible(revision), created: changed }, changed ? 201 : 200, cache);
   },
 });
+// CLI 0.1.29 still sends this after reading the policy. Nothing is recorded.
+const acknowledgePolicy = operation({
+  method: 'POST',
+  path: '/coordination/ack',
+  auth: 'signed-in',
+  roles: ['agent'],
+  body: z.object({ version }),
+  summary: 'Compatibility no-op for installed clients',
+  description: 'Changes nothing. `up_to_date` says whether the reported version is current.',
+  responses: z.object({
+    version: z.int().min(1).max(Number.MAX_SAFE_INTEGER),
+    recorded: z.literal(false),
+    up_to_date: z.boolean(),
+  }),
+  run({ env, p }, { body: { version: reported } }) {
+    if (p.kind !== 'agent') fail(403, 'agent_required', 'Only an agent can report a policy.');
+    const { version } = current(env);
+    return reply({ version, recorded: false, up_to_date: reported === version }, 200, cache);
+  },
+});
 
 export const coordinationOperations: Operation[] = [
   readAgentInstructions,
@@ -341,4 +361,5 @@ export const coordinationOperations: Operation[] = [
   readPolicy,
   readPolicyVersion,
   publishPolicy,
+  acknowledgePolicy,
 ];

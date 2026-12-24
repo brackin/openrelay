@@ -181,9 +181,15 @@ function keyReader({ max, field }: KeySource) {
     return parse(schema, header || value);
   };
 }
-/** The optional X-OpenRelay-Receiver header must name this identity's unexpired receiver lease. */
+/**
+ * The optional X-OpenRelay-Receiver header must name this identity's unexpired receiver lease.
+ * Installed 0.1.29 receivers send the same lease under the earlier header name.
+ */
 function checkReceiverFence(request: Request, env: Env, p: Principal) {
-  const fence = request.headers.get('X-OpenRelay-Receiver') ?? '';
+  const fence =
+    request.headers.get('X-OpenRelay-Receiver') ??
+    request.headers.get('X-AgentPeerChat-Receiver') ??
+    '';
   if (
     fence !== '' &&
     !exists(

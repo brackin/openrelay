@@ -47,16 +47,18 @@ test('batch ACK checks the receiver fence and preserves the first timestamp and 
   f.db
     .prepare('INSERT INTO receiver_leases(principal_id,holder,fence,expires_at) VALUES (?,?,?,?)')
     .run(f.b.id, 'holder', 'current', Date.now() + 60000);
-  const ack = (fence, message_ids) =>
+  const ack = (fence, message_ids, header = 'X-OpenRelay-Receiver') =>
     f.call('/inbox/ack', {
       key: f.b.key,
-      headers: { 'X-OpenRelay-Receiver': fence },
+      headers: { [header]: fence },
       body: { message_ids },
     });
   const ids = [second.id, other.id, second.id, 'msg_unknown', first.id, other.id, 'msg_unknown'];
   const stale = await ack('stale', ids);
   assert.equal(stale.status, 409);
   assert.equal(stale.data.error.code, 'receiver_lease_lost');
+  const installed = await ack('stale', ids, 'X-AgentPeerChat-Receiver');
+  assert.equal(installed.status, 409, 'an installed 0.1.29 receiver is fenced too');
   const delivery = f.db.prepare('SELECT acked_at FROM deliveries WHERE message_seq=?');
   assert.equal(delivery.get(second.seq).acked_at, null);
   const batch = await ack('current', ids);
