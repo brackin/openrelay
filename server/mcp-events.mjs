@@ -148,7 +148,6 @@ export class McpEventsService extends McpEventDelivery {
    * @param {{ id: string, url: string, secret: string }} subscription @param {string} body @param {string} eventId
    */
   async request(subscription, body, eventId) {
-    if (this.stopped) throw new Error('MCP events service is closing.');
     const controller = new AbortController();
     this.controllers.add(controller);
     try {

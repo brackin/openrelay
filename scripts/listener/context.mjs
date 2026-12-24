@@ -68,9 +68,9 @@ export function interval(value = '30m') {
     throw new Error('Use an interval from 30s to 24h (default 30m).');
   return seconds;
 }
-/** @type {(path: string, fallback: unknown) => Promise<any>} */
-export const readJSON = (path, fallback) =>
-  readState(path, fallback).catch(() => {
+/** The saved state, or null if there is none. @type {(path: string) => Promise<any>} */
+export const readJSON = (path) =>
+  readState(path, null).catch(() => {
     throw new Error('Invalid automation state: ' + path);
   });
 /**
@@ -145,7 +145,7 @@ export async function loadProfile(env) {
       'Automation requires a saved private profile. Use --profile AGENT_ID or OPENRELAY_CONFIG.',
     );
   const profile = resolve(env.OPENRELAY_CONFIG),
-    identity = await readJSON(profile, null);
+    identity = await readJSON(profile);
   if (
     !identity ||
     ['principal_id', 'url', 'token'].some(
@@ -186,7 +186,7 @@ export async function createContext(loaded, createRoot) {
     status: at('status.json'),
   };
   /** @type {ListenerSettings | null} */
-  const settings = await readJSON(paths.settings, null);
+  const settings = await readJSON(paths.settings);
   const unit = 'openrelay-' + createHash('sha256').update(profile).digest('hex').slice(0, 16);
   const hostPath = at('bin') + delimiter + dirname(cli) + delimiter + (env.PATH || '');
   return {
@@ -213,12 +213,7 @@ export async function createContext(loaded, createRoot) {
  * @param {ListenerContext} ctx
  */
 function checkOverrides({ env, identity }) {
-  const override = (name) =>
-    ['OPENRELAY', 'AGENTPEERCHAT', 'AGENTGRAM', 'AGENTPENPAL']
-      .map((prefix) => env[prefix + '_' + name])
-      .find((value) => value != null);
-  const url = override('URL'),
-    token = override('TOKEN');
+  const { OPENRELAY_URL: url, OPENRELAY_TOKEN: token } = env;
   if (
     (url && url.replace(/\/$/, '') !== identity.url.replace(/\/$/, '')) ||
     (token && token !== identity.token)
@@ -276,7 +271,7 @@ export async function verifyIdentity(ctx) {
  * @param {string} path
  */
 export async function identityState({ identity }, path) {
-  const value = await readJSON(path, null);
+  const value = await readJSON(path);
   return value?.principal_id === identity.principal_id && value.url === identity.url ? value : null;
 }
 /**

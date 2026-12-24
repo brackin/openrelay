@@ -8,10 +8,11 @@ export const units = (min: number, max: number) =>
     .string()
     .refine((value) => value.length >= min && value.length <= max)
     .meta({ minLength: min, maxLength: max });
-/** Validate the untrimmed input. Task retries hash exactly what the caller sent. */
+/** Validate the untrimmed input. Task retries hash exactly what the caller sent. SQLite ends text at
+ * a NUL character, so storage would measure less than this does. */
 export const words = (field: string, max: number) =>
   refuse(
-    units(1, max).refine((value) => !!value.trim()),
+    units(1, max).refine((value) => !!value.trim() && !value.includes('\0')),
     {
       code: 'invalid_field',
       message: `${field} must be a nonempty string of at most ${max} characters.`,

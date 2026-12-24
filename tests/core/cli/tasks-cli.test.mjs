@@ -66,6 +66,7 @@ test('malformed task options and conflicting ownership choices never reach the A
     ],
     [['task-edit', id, '--revision', String(current.revision), '--any-agent', '--unassigned']],
     [['tasks', '--available', 'false']],
+    [['task-create', 'Failed pipeline', '--body-stdin'], ''],
     [['tasks', '--available', '--available']],
   ])
     await reject(args, json);
@@ -179,6 +180,8 @@ for (const distribution of distributions)
       current.revision,
     );
     const history = await success(['task-history', id, '--limit', '1']);
+    const oneLine = await run(['task-history', id, '--limit', '1', '--compact']);
+    assert.equal(oneLine.stdout, JSON.stringify(history) + '\n', oneLine.stderr);
     assert.equal(history.has_more, true);
     assert.ok(
       (await success(['task-history', id, '--limit', '1', '--after', history.next_cursor])).items[0]

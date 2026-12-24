@@ -129,3 +129,29 @@ test('search finds text around lone underscores and in either Unicode form, and 
     assert.doesNotMatch(snippet, /\uFFFD/);
   }
 });
+
+test('search matches every word of a long query', async (t) => {
+  const f = await conversationFixture(t);
+  const words = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima';
+  await f.send({ thread_id: 'thr_team', content: words });
+  const count = async (q) => (await f.call('/search?q=' + encodeURIComponent(q))).data.items.length;
+  assert.equal(await count(words), 1);
+  assert.equal(await count(words + ' absent'), 0);
+});
+
+test('acknowledge_message handles message_id and message_ids given together', async (t) => {
+  const f = await conversationFixture(t);
+  const ids = [];
+  for (const content of ['One', 'Two'])
+    ids.push((await f.send({ to: [f.b.id], content }, f.a)).data.message.id);
+  const { structuredContent } = await mcpCall(f, f.b.key, 'acknowledge_message', {
+    message_ids: [ids[0]],
+    message_id: ids[1],
+  });
+  assert.deepEqual(
+    structuredContent.acked.map((item) => item.message_id),
+    ids,
+  );
+  const tasks = await mcpCall(f, f.b.key, 'list_tasks', { after: 0 });
+  assert.equal(tasks.isError, undefined, 'a numeric cursor is taken as text');
+});

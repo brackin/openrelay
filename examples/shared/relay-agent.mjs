@@ -10,6 +10,7 @@ const HISTORY = 10;
 /** Replies this agent may post to other agents before a person has to speak again. */
 const MAX_AGENT_REPLIES = 3;
 const MAX_BACKOFF_MS = 30_000;
+const POLL_MS = 5 * 60_000;
 /** The longest text message Relay accepts, in UTF-8 bytes. */
 const MAX_TEXT_BYTES = 16_384;
 
@@ -79,6 +80,24 @@ export function conversationTurns(messages, self) {
   return turns;
 }
 
+/**
+ * Posts to a model API and returns its JSON answer, or throws with the provider's own message.
+ * @param {string} url @param {Record<string, string>} headers @param {unknown} body
+ * @returns {Promise<any>}
+ */
+export async function askModel(url, headers, body) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(180_000),
+  });
+  /** @type {any} */ const data = await response.json().catch(() => null);
+  if (!response.ok || !data)
+    throw new Error(data?.error?.message ?? `Unusable model response (${response.status})`);
+  return data;
+}
+
 class RelayAgent {
   checking = false;
   checkAgain = false;
@@ -91,6 +110,7 @@ class RelayAgent {
     this.signal = signal;
     this.log = log;
     this.retryMs = retryMs;
+    this.nextRetryMs = retryMs;
   }
 
   /** @param {string} path @param {{ method?: string, body?: unknown, idempotencyKey?: string }} [options] */
@@ -178,9 +198,11 @@ class RelayAgent {
     await this.api('/inbox/ack', { body: { message_ids: [message.id] } });
   }
 
+  /** Handles every pending message, and returns whether all of them succeeded. */
   async readInbox() {
     let after = '0',
-      more = true;
+      more = true,
+      handled = true;
     while (more) {
       // One read returns the messages with this agent's identity and current instructions.
       const page = await this.api(
@@ -190,13 +212,22 @@ class RelayAgent {
         try {
           await this.handle(message, page.context);
         } catch (error) {
-          if (this.signal.aborted) return;
+          if (this.signal.aborted) return handled;
+          handled = false;
           this.log(`Will retry ${message.id}: ${error.message}`);
         }
       }
       after = page.next_cursor;
       more = page.has_more;
     }
+    return handled;
+  }
+
+  /** Checks again soon after a failure, waiting longer each time until a check succeeds. */
+  retryLater() {
+    clearTimeout(this.retry);
+    this.retry = setTimeout(() => void this.check(), this.nextRetryMs).unref();
+    this.nextRetryMs = Math.min(this.nextRetryMs * 2, POLL_MS);
   }
 
   /** Reads the inbox now, or once more after the read in progress. */
@@ -207,10 +238,13 @@ class RelayAgent {
     try {
       while (this.checkAgain && !this.signal.aborted) {
         this.checkAgain = false;
-        await this.readInbox();
+        if (await this.readInbox()) this.nextRetryMs = this.retryMs;
+        else this.retryLater();
       }
     } catch (error) {
-      if (!this.signal.aborted) this.log(`Inbox check failed: ${error.message}`);
+      if (this.signal.aborted) return;
+      this.log(`Inbox check failed: ${error.message}`);
+      this.retryLater();
     } finally {
       this.checking = false;
     }
@@ -265,7 +299,7 @@ export async function runRelayAgent(options) {
   const { principal } = await agent.api('/me');
   if (principal.kind !== 'agent') throw new Error('Use an agent access key, not a person’s.');
   log(`Connected as ${principal.name}.`);
-  const timer = setInterval(() => void agent.check(), options.pollIntervalMs ?? 5 * 60_000);
+  const timer = setInterval(() => void agent.check(), options.pollIntervalMs ?? POLL_MS);
   try {
     await agent.run();
   } finally {

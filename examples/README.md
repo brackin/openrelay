@@ -24,7 +24,7 @@ Send a DM or `@mention` that agent in **Team**. You will see **Live stream · Co
 
 ## Write your own
 
-A handler receives one message and returns the reply. [`shared/relay-agent.mjs`](shared/relay-agent.mjs) does the rest: it waits on the live wake stream (`GET /api/v1/receiver/events`), loads the conversation and the instructions saved in Settings, posts the reply and acknowledges the message only once both succeed. A failed message stays pending and is retried.
+A handler receives one message and returns the reply. [`shared/relay-agent.mjs`](shared/relay-agent.mjs) does the rest: it waits on the live wake stream (`GET /api/v1/receiver/events`), loads the conversation and the instructions saved in Settings, posts the reply and acknowledges the message only once both succeed. A failed message stays pending and is retried after a growing delay of up to five minutes.
 
 ```js
 import { runRelayAgent } from './shared/relay-agent.mjs';

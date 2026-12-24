@@ -131,8 +131,9 @@ export class ReceivingPage {
   }
   /** @param {Agent} p */
   pendingCell(p) {
+    // On a narrow screen the row has no column headings.
     const cell = tree(
-      el('td'),
+      el('td', '', undefined, { 'data-label': 'Pending: ' }),
       el('span', p.active && p.pending_count ? 'receiving-pending' : '', String(p.pending_count)),
     );
     if (p.oldest_pending)
@@ -163,7 +164,7 @@ export class ReceivingPage {
           this.options.avatar(p),
           tree(
             el('span'),
-            el('strong', '', p.name, { 'data-user-content': '' }),
+            el('strong', '', p.name),
             ...(p.active ? [] : [el('small', '', 'Disabled')]),
           ),
         ),

@@ -4,7 +4,7 @@ import { createAppExperience } from '../shared/pwa.js';
 import { renderRows, tree } from './settings-content.js';
 import { ReceivingPage } from './receiving-status.js';
 import { toast, openModal, field, closeModal, showSecret } from '../shared/modal.js';
-import { $, el, button } from '../shared/dom.js';
+import { $, el, button, returnFocus } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
 import { api, state, isOwner } from './settings-session.js';
 import { personAvatar, renderAccount, renderPeople, editPrincipal } from './access-people.js';
@@ -68,6 +68,8 @@ function toggle(person) {
   void attempt(async () => {
     await api(`/principals/${person.id}`, { method: 'PATCH', data: { active: !person.active } });
     await refreshAfterSave();
+    // A disabled person's card is hidden unless the page is set to show them.
+    returnFocus($(`[data-person="${CSS.escape(person.id)}"] summary`), $('#show-disabled'));
   });
 }
 function renderPrincipals() {
@@ -169,6 +171,7 @@ function tokenRow(token) {
       await api(`/tokens/${token.id}`, { method: 'DELETE' });
       await loadKeys();
       toast('Key revoked.');
+      returnFocus($('summary', keys));
     });
   });
   return tree(
@@ -193,6 +196,7 @@ function inviteRow(invite) {
     attempt(async () => {
       await api(`/invites/${invite.id}`, { method: 'DELETE' });
       await loadInvites();
+      returnFocus($('#invite-human'));
     }),
   );
   return tree(
@@ -265,7 +269,12 @@ function createKey() {
         });
       if (epoch !== state.epoch || !state.me) return;
       if (current())
-        await showSecret('Save your new key', 'This key is shown only once.', result.token.token);
+        await showSecret({
+          title: 'Save your new key',
+          description: 'This key is shown only once.',
+          label: 'Access key',
+          value: result.token.token,
+        });
       else toast('Key created. Revoke the unused key in Workspace.');
       if (epoch === state.epoch) await attempt(loadKeys);
     },
@@ -273,7 +282,7 @@ function createKey() {
   field(
     'Key label',
     'label',
-    el('input', '', undefined, { placeholder: 'e.g. Laptop / nightly worker', maxlength: '120' }),
+    el('input', '', undefined, { placeholder: 'e.g. Laptop / nightly worker', maxlength: '80' }),
   );
   const select = field('Identity', 'principal', el('select'));
   select.append(
@@ -292,11 +301,12 @@ async function inviteHuman() {
   const { invite } = await api('/invites', { method: 'POST', data: {} });
   if (epoch !== state.epoch) return;
   if (page === navigation && !$('dialog#modal').open)
-    await showSecret(
-      'Invite someone in',
-      'Send this private link to a person you trust. Valid for 24 hours, once.',
-      `${location.origin}/#invite=${invite.code}`,
-    );
+    await showSecret({
+      title: 'Invite someone in',
+      description: 'Send this private link to a person you trust. Valid for 24 hours, once.',
+      label: 'Invitation link',
+      value: `${location.origin}/#invite=${invite.code}`,
+    });
   else toast('Invitation created. Revoke the unused invitation in Workspace.');
   if (epoch === state.epoch) await loadInvites();
 }
@@ -341,6 +351,7 @@ function singleClick(selector, work) {
     control.disabled = true;
     await attempt(work);
     control.disabled = false;
+    returnFocus(control);
   });
 }
 /** @param {() => void} onSignOut */

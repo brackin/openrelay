@@ -1050,3 +1050,45 @@ test('migration 0039 keeps saved Grok Bot connections and their wake triggers', 
   db.prepare("UPDATE principals SET active=0 WHERE id='a'").run();
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM native_wake_targets').get().n, 0);
 });
+
+test('a clock corrected backwards does not hold wakes until the wrong time returns', async (t) => {
+  const f = await fixture(t),
+    month = 30 * 86400000;
+  await f.wake.configure('a', target);
+  f.advance(month);
+  await f.send();
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 1);
+  f.advance(-month);
+  await f.send();
+  // The first poll forgets the future times; the next sends.
+  await f.wake.runOnce();
+  f.advance(3000);
+  await f.wake.runOnce();
+  assert.equal(f.calls.length, 2);
+});
+
+test('stopping the server during a wake does not use up an attempt or change its event', async (t) => {
+  const events = [];
+  const f = await fixture(t, {
+    fetcher: (_url, { headers, signal }) =>
+      new Promise((_resolve, reject) => {
+        events.push(headers['Idempotency-Key']);
+        signal.addEventListener('abort', () => reject(signal.reason));
+      }),
+  });
+  await f.wake.configure('a', target);
+  await f.send();
+  await f.due();
+  f.db.prepare("UPDATE native_wake_queue SET attempts=4 WHERE principal_id='a'").run();
+  const running = f.wake.runOnce();
+  while (!events.length) await new Promise((resolve) => setImmediate(resolve));
+  await f.wake.close();
+  await running;
+  const stopped = f.row();
+  assert.equal(stopped.state, 'retrying');
+  assert.equal(stopped.attempts, 4, 'the fifth attempt is still available');
+  assert.equal(stopped.event_id, events[0]);
+  assert.ok(stopped.next_attempt_at <= f.clock() + 2000, 'only the cooldown delays the retry');
+});

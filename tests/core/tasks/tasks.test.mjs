@@ -626,3 +626,34 @@ test('two-destination task publication rolls back together and receipt replay hi
     'a receipt cannot return an inaccessible source card',
   );
 });
+
+test('text with a NUL character and a due date past year 9999 are refused as invalid', async (t) => {
+  const f = await conversationFixture(t);
+  const task = okay(await create(f));
+  for (const result of [
+    await create(f, { title: '\0a' }),
+    await create(f, { idempotency_key: '\0a' }),
+    await create(f, { due_at: '9999-12-31T23:59:59-14:00' }),
+    await change(f, task, '', { idempotency_key: '\0', title: 'New' }),
+    await change(f, task, 'block', { reason: '\0' }),
+  ]) {
+    assert.equal(result.status, 400, JSON.stringify(result.data));
+    assert.equal(result.data.error.code, 'invalid_field');
+  }
+});
+
+test('an old message nested too deep for SQLite does not block claiming a shared task', async (t) => {
+  const f = await conversationFixture(t);
+  const { thread_id } = (await f.send({ to: [f.b.id] })).data.message;
+  f.db
+    .prepare(
+      "INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash) VALUES('msg_deep',?,?,'json',?,'deep','deep')",
+    )
+    .run(thread_id, f.a.id, '['.repeat(1500) + ']'.repeat(1500));
+  const { seq } = f.db.prepare("SELECT seq FROM messages WHERE id='msg_deep'").get();
+  f.db
+    .prepare('INSERT INTO deliveries(recipient_id,message_seq,wake_requested) VALUES(?,?,0)')
+    .run(f.b.id, seq);
+  const task = okay(await create(f, { available_to_agents: true }));
+  assert.equal(okay(await change(f, task, 'accept', {}, f.b.key)).status, 'accepted');
+});

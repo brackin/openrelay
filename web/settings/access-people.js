@@ -98,7 +98,7 @@ function principalCard(p, actions) {
   }
   if (isOwner()) footer.append(manageControls(p, actions));
   return tree(
-    el('article', 'principal-card'),
+    el('article', 'principal-card', undefined, { 'data-person': p.id }),
     tree(
       el('div', 'principal-top'),
       personAvatar(p),

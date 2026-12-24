@@ -75,9 +75,22 @@ export function actionButton({ text, action, id, className = 'text-button' }, ru
   control.dataset.id = id;
   return control;
 }
+const ERROR_SHOWN = 4000;
+let errorAt = 0;
+/** @type {ReturnType<typeof setTimeout> | undefined} */
+let errorTimer;
 export function setError(message = '') {
+  clearTimeout(errorTimer);
+  errorAt = Date.now();
   $('#workspace-error').hidden = !message;
   $('#workspace-error-text').textContent = message;
+}
+// A sync that succeeds clears the error, but one often follows within moments, so an error from
+// anything else stays long enough to read.
+export function clearError() {
+  if ($('#workspace-error').hidden) return;
+  clearTimeout(errorTimer);
+  errorTimer = setTimeout(setError, Math.max(0, errorAt + ERROR_SHOWN - Date.now()));
 }
 // A reopened conversation's kept rows stop being an inert preview once its transcript renders.
 export function endPreview() {
@@ -90,6 +103,12 @@ export function setHistoryStatus(text, loading = false) {
   const status = $('#history-status');
   status.textContent = text;
   status.classList.toggle('is-loading', loading);
+}
+// A conversation whose first page failed, in place of its preview or placeholders.
+export function showLoadFailure() {
+  endPreview();
+  $('#messages').replaceChildren();
+  setHistoryStatus('Messages couldn’t be loaded. Use Retry to try again.');
 }
 // What an empty conversation says: a channel starts with its name, a DM with the person, a group
 // with its members, and one the reader only observes says messages will show there.

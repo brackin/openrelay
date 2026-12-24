@@ -24,7 +24,7 @@ Zero prepares means the connection reused compiled statements. The queries still
 
 ## Earlier measurements
 
-These are observations from an isolated Mac with Node 24.23.0 and Chromium 141.0.7390.37. The baseline is the clean preview 2 checkout at `9e27321`. Each row compares the baseline with the corresponding local change in preview 3. Use the [benchmark setup](README.md) and copy the new benchmark files into the baseline before comparing. Run each command from its checkout after building.
+These are observations from an isolated Mac with Node 24.23.0 and Chromium 141.0.7390.37. The baseline is preview 2. Each row compares the baseline with the corresponding local change in preview 3. Use the [benchmark setup](README.md) and copy the new benchmark files into the baseline before comparing. Run each command from its checkout after building.
 
 | Work measured | Before | After | Reproduce |
 | --- | ---: | ---: | --- |

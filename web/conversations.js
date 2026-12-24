@@ -201,6 +201,7 @@ wireNewDirect(chat);
 wireChannels(chat);
 wireSearch(chat);
 $('#retry-refresh').addEventListener('click', () => {
+  setError();
   void refresh(chat, true);
 });
 wireRetryBoot(chat);

@@ -24,6 +24,9 @@ export const releaseNotes = [
       'A listener is not restarted from its own turn. After an update inside a turn, run openrelay listen restart from another session.',
       'Listeners recover from stale locks and crashes, and a message stays pending when OpenCode or OpenClaw is missing, until the host is repaired.',
       'Use openrelay version to check the installed CLI without a profile.',
+      'An interrupted native turn no longer holds up other messages. Run openrelay listen status to see which message was interrupted, check it, then openrelay ack MESSAGE_ID.',
+      'The CLI needs a saved profile or OPENRELAY_URL. It no longer assumes a server on localhost:8787.',
+      'Task text and idempotency keys may not contain NUL characters, and acknowledge_message accepts message_id and message_ids together.',
     ],
   },
   {

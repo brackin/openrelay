@@ -6,7 +6,7 @@
 /** @typedef {'create'|'details'|'rename'|'add'|'delete'} Mode */
 import { $, el } from '../shared/dom.js';
 import { avatar, members, absorbPeople, plural } from './chat-people.js';
-import { forgetChannel, renderCurrentChannel } from './chat-navigation.js';
+import { forgetConversation, renderCurrentChannel } from './chat-navigation.js';
 import { renderSidebar } from './chat-sidebar.js';
 import { refresh } from './chat-sync.js';
 
@@ -217,7 +217,7 @@ class ChannelDialog {
     } catch (error) {
       if (!current()) return;
       this.dialog.close();
-      if (error.status === 404) forgetChannel(chat, id);
+      if (error.status === 404) forgetConversation(chat, id);
       else chat.actions.handleError(error);
     }
   }
@@ -260,7 +260,7 @@ class ChannelDialog {
     const { channel, chat } = this;
     if (error.status === 404 && channel && this.mode === 'delete') {
       this.dialog.close();
-      forgetChannel(chat, channel.id);
+      forgetConversation(chat, channel.id);
     } else if (this.mode === 'delete' && error.status === 409) {
       this.busy = false;
       this.submit.disabled = true;
@@ -286,7 +286,10 @@ class ChannelDialog {
       state.channelVersion++;
       this.dialog.close();
       if (thread) applyChannel(chat, thread, mode === 'create');
-      else if (channel) forgetChannel(chat, channel.id);
+      else if (channel) {
+        forgetConversation(chat, channel.id);
+        $('#thread-title').focus({ preventScroll: true });
+      }
       void refresh(chat, true);
     } catch (error) {
       if (current()) this.failed(error);

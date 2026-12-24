@@ -1,7 +1,7 @@
 // @ts-check
 // The workspace policy has a server revision and an independent, tab-local editor draft.
 // Changing the signed-in identity invalidates in-flight work and clears the editor.
-import { $ } from '../shared/dom.js';
+import { $, returnFocus } from '../shared/dom.js';
 import { renderInstructions, say } from './settings-content.js';
 import { api, dateText, state, setError, isOwner } from './settings-session.js';
 const MAX_BYTES = 12000;
@@ -167,6 +167,8 @@ export class SharedInstructions {
     this.editing = editing;
     this.display(this.current, true);
     showResult('');
+    if (editing) this.editor.focus();
+    else $('#edit-skill').focus();
   }
   /** After a version conflict, shows the latest version and keeps the draft. @param {() => boolean} current */
   async showLatestAfterConflict(current) {
@@ -189,7 +191,8 @@ export class SharedInstructions {
     if (!this.original || !this.canSave()) return;
     const epoch = state.epoch;
     const current = () => state.epoch === epoch;
-    const { setBusy, handleError, onSaved } = this.actions;
+    const { setBusy, handleError, onSaved } = this.actions,
+      control = document.activeElement;
     setBusy(true);
     setError();
     showResult('');
@@ -215,6 +218,7 @@ export class SharedInstructions {
       if (current()) {
         setBusy(false);
         onSaved();
+        returnFocus(control, $('#edit-skill'));
       }
     }
   }

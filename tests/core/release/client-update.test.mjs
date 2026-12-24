@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { installCli, runCli, runExecutable } from '../../helpers/cli.mjs';
 import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
@@ -383,7 +385,7 @@ test('update refuses when the owner turned it off, and a bad download leaves the
 });
 
 test(
-  'a standalone update replaces the file, keeps the profile, refreshes the skill and restarts the listener',
+  'a standalone update asked to stop still replaces the file, keeps the profile, refreshes the skill and restarts the listener',
   { timeout: 120000 },
   async (t) => {
     const { state, place, cli } = await standaloneInstall(t);
@@ -400,9 +402,16 @@ test(
     await until(async () => (await listen('status')).process?.active);
     const supervisor = (await listen('status')).process.pid;
 
-    const result = await run(cli, ['update'], place.env);
-    assert.equal(result.code, 0, result.stderr + result.stdout);
-    const report = JSON.parse(result.stdout);
+    const updating = spawn(process.execPath, [cli, 'update'], { env: place.env });
+    let output = '';
+    for (const stream of [updating.stdout, updating.stderr])
+      stream.on('data', (chunk) => (output += chunk));
+    const closed = once(updating, 'close');
+    // Ctrl+C once the files are replaced must not leave the listener stopped.
+    while (!(await readFile(cli)).equals(state.files['/openrelay.mjs'])) await wait(1);
+    updating.kill('SIGINT');
+    assert.deepEqual(await closed, [0, null], output);
+    const report = JSON.parse(output);
     assert.equal(report.status, 'updated');
     assert.equal(report.from_version, current);
     assert.equal(report.to_version, newer);

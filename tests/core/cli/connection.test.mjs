@@ -168,6 +168,28 @@ test(
   },
 );
 
+test('a key without an instance address is never sent to a guessed server', async () => {
+  for (const command of ['me', 'web', 'doctor']) {
+    const { code, stdout, stderr } = await execute([command], '', { OPENRELAY_TOKEN: 'agt_key' });
+    assert.equal(code, 1, command);
+    assert.doesNotMatch(stdout + stderr, /localhost|agt_key/);
+    if (command === 'me') assert.match(stderr, /Set OPENRELAY_URL/);
+  }
+});
+
+test('a misspelled register option does not rename the agent', async (t) => {
+  const requests = [];
+  const url = await serveCli(t, (request, response) => {
+    requests.push(request.url);
+    response.end('{}');
+  });
+  const env = { OPENRELAY_URL: url, OPENRELAY_TOKEN: 'agt_key' };
+  const result = await execute(['register', '--profil', 'Ada'], '', env);
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /register takes no --profil.*Use register NAME/);
+  assert.deepEqual(requests, []);
+});
+
 test('summary persists membership discovery across restarts, finds an old group newly joined without messages, and never acks', async (t) => {
   let joined = false,
     pending = true;

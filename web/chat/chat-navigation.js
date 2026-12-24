@@ -10,7 +10,7 @@ import { SHARED_CHANNELS, customChannel, emptyFeed, stillOpen, viewingChat } fro
 import { absorbPeople, members, selectedThread, title } from './chat-people.js';
 import { saveDrafts } from './chat-drafts.js';
 import { captureFeedPosition } from './chat-scroll.js';
-import { endPreview, setHistoryStatus } from './chat-dom.js';
+import { setError, setHistoryStatus, showLoadFailure } from './chat-dom.js';
 import { renderComposer } from './chat-composer.js';
 import { renderFeed, renderHeading } from './chat-transcript.js';
 import { renderSidebar } from './chat-sidebar.js';
@@ -152,7 +152,7 @@ function leaveTranscript(chat, view, { selected = chat.state.selected, pending =
   unread.reset();
   for (const composer of chat.mentionComposers.values()) composer.close();
   if (changed || view !== 'tasks') closeTopic(chat, { hash: false });
-  setNavigationOpen(false);
+  closeNavigation(view);
 }
 // The conversation while it loads, with its heading if it is known: the rows it showed when it
 // was last open, inert and at their end, else placeholders after a moment. It fades in.
@@ -214,11 +214,9 @@ export async function selectConversation(chat, id, { hash = true, pending = null
 }
 /** @param {Chat} chat @param {string} id @param {any} error */
 function conversationFailed(chat, id, error) {
-  if (customChannel(id) && error.status === 404) return forgetChannel(chat, id);
+  if (error.status === 404) forgetConversation(chat, id);
+  else showLoadFailure();
   chat.actions.handleError(error);
-  endPreview();
-  $('#messages').replaceChildren();
-  setHistoryStatus('Messages couldn’t be loaded. Use Retry to try again.');
 }
 // Refresh a renamed channel's empty-state label along with its header.
 /** @param {Chat} chat */
@@ -236,11 +234,11 @@ export function reconcileChannels(chat, channels = []) {
   state.customChannels = new Map(channels.map((thread) => [thread.id, thread]));
   const known = new Set(previous.keys());
   if (state.selected && customChannel(state.selected)) known.add(state.selected);
-  for (const id of known) if (!state.customChannels.has(id)) forgetChannel(chat, id);
+  for (const id of known) if (!state.customChannels.has(id)) forgetConversation(chat, id);
 }
-// A directory refresh can remove the active channel on another device.
+// A deleted channel, or a link to a conversation that isn't there, falls back to Team.
 /** @param {Chat} chat @param {string} id */
-export function forgetChannel(chat, id) {
+export function forgetConversation(chat, id) {
   const { state } = chat;
   state.customChannels.delete(id);
   state.threads.delete(id);
@@ -270,6 +268,13 @@ export function setNavigationOpen(open) {
   $('#workspace').classList.toggle('nav-open', open);
   for (const view of Object.values(VIEWS))
     $(view.menu)?.setAttribute('aria-expanded', String(open));
+}
+// Closing the phone drawer hides the control that had focus, so its menu button takes it.
+/** @param {ViewName} view */
+function closeNavigation(view) {
+  if (!$('#workspace').classList.contains('nav-open')) return;
+  setNavigationOpen(false);
+  $(VIEWS[view].menu).focus({ preventScroll: true });
 }
 /** @param {ChatState} state */
 export function openNavigation(state) {
@@ -320,8 +325,23 @@ function focusTopicHeading() {
 /** @param {Chat} chat @param {boolean} focus */
 async function reopenTopic(chat, focus) {
   if (focus) focusTopicHeading();
-  if (!(/** @type {Branch} The open thread. */ (chat.state.branch).loaded)) {
-    await loadBranch(chat, 'initial').catch(chat.actions.handleError);
+  if (!(/** @type {Branch} The open thread. */ (chat.state.branch).loaded))
+    await loadOpenedTopic(chat, focus);
+}
+// The first page of the thread just opened. A link can name a thread that isn't in this
+// conversation; its panel closes again, since every later sync would fail on it.
+/** @param {Chat} chat @param {boolean} focus */
+async function loadOpenedTopic(chat, focus) {
+  try {
+    await loadBranch(chat, 'initial');
+  } catch (error) {
+    if (error.status === 404) {
+      closeTopic(chat, { focus });
+      setError('This thread couldn’t be found in this conversation.');
+      return;
+    }
+    chat.actions.handleError(error);
+    $('#topic-history-status').textContent = 'Replies couldn’t be loaded. Use Retry to try again.';
   }
 }
 // A new reply thread replaces the open one. Its root is the channel's copy until it loads.
@@ -381,12 +401,7 @@ export async function openTopic(chat, id, { hash = true, focus = false } = {}) {
   showTopicLoading(chat, focus);
   renderFeed(chat, { position });
   if (hash) updateHash(state);
-  try {
-    await loadBranch(chat, 'initial');
-  } catch (error) {
-    chat.actions.handleError(error);
-    $('#topic-history-status').textContent = 'Replies couldn’t be loaded. Use Retry to try again.';
-  }
+  await loadOpenedTopic(chat, focus);
 }
 // Shared channel and view links, the phone drawer, and the thread panel's back and context
 // buttons.
@@ -407,10 +422,7 @@ export function wireNavigation(chat) {
       setNavigationOpen(false);
   });
   $('#open-nav').addEventListener('click', () => openNavigation(chat.state));
-  close.addEventListener('click', () => {
-    setNavigationOpen(false);
-    $(VIEWS[chat.state.view].menu)?.focus({ preventScroll: true });
-  });
+  close.addEventListener('click', () => closeNavigation(chat.state.view));
   $('#close-topic').addEventListener('click', () => closeTopic(chat, { focus: true }));
   $('#topic-context').addEventListener('click', () => {
     $('#topic-scroll').scrollTop = 0;

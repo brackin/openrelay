@@ -66,15 +66,17 @@ function checkCompactPage(page) {
 /** @param {string} command @param {string[]} args @param {string} entry */
 export async function openSession(command, args, entry) {
   const config = await profileFor(command);
-  const rawInstance = process.env.OPENRELAY_URL || config.url || 'http://localhost:8787';
+  const rawInstance = process.env.OPENRELAY_URL || config.url || '';
   const instance = rawInstance.replace(/\/$/, ''),
     base = instance + '/api/v1';
   const token = process.env.OPENRELAY_TOKEN || config.token;
-  if (!token && command !== 'doctor' && command !== 'web') {
+  // doctor reports a missing connection itself, and web needs no key.
+  if (command !== 'doctor' && !(rawInstance && (token || command === 'web')))
     throw new Error(
-      'No saved Agent connection is selected. Reuse your private OPENRELAY_CONFIG or --profile, or join once with the instance invitation.',
+      token
+        ? 'Set OPENRELAY_URL to your instance’s address.'
+        : 'No saved Agent connection is selected. Reuse your private OPENRELAY_CONFIG or --profile, or join once with the instance invitation.',
     );
-  }
 
   /**
    * Calls one operation of the instance. `send` marks a keyed message or Task write.

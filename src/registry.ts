@@ -26,9 +26,9 @@ import {
   agentWakeStatus,
   otherAgentWakeMethods,
   nativeWakeOperations,
-  otherNativeWakeMethods,
+  otherWakeMethods,
 } from './delivery/native-wake';
-import { eventWakeOperations, otherEventWakeMethods } from './mcp/mcp-events';
+import { eventWakeOperations } from './mcp/mcp-events';
 import { messageOperations } from './messages/message-routes';
 import { searchOperations } from './messages/search';
 import { browserEditOperations, messageEditOperations } from './messages/message-edits';
@@ -95,14 +95,14 @@ export const routes: Table = [
     method: '*',
     path: /^\/agents\/([^/]+)\/native-wake(?:\/retry)?$/,
     auth: 'owner',
-    run: otherNativeWakeMethods,
+    run: otherWakeMethods('GET, PUT, or DELETE'),
   },
   ...eventWakeOperations,
   {
     method: '*',
     path: /^\/agents\/([^/]+)\/event-wake(?:\/retry)?$/,
     auth: 'owner',
-    run: otherEventWakeMethods,
+    run: otherWakeMethods('GET or DELETE'),
   },
   ...workingStatusOperations,
   ...coordinationOperations,

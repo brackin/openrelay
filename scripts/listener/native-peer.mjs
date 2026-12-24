@@ -2,6 +2,16 @@
 // JSON-lines transport for resident Codex and Claude processes.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
+/**
+ * A turn that ended before its result was saved. Its tools may already have acted, so it needs a
+ * person's check and never runs again by itself.
+ */
+export class InterruptedTurn extends Error {
+  constructor(message = 'This turn was interrupted before its result was saved.') {
+    super(message);
+  }
+}
+
 /** A JSON-lines peer process with request/response correlation. */
 export class NativePeer {
   /**

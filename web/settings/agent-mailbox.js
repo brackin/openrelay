@@ -9,8 +9,6 @@ import { keepFocus, tree, say } from './settings-content.js';
 /** @param {any} message */
 const mailboxContent = (message) =>
   typeof message.content === 'string' ? message.content : JSON.stringify(message.content, null, 2);
-/** Text written by a person or agent. @param {keyof HTMLElementTagNameMap} tag @param {string} className @param {string} text */
-const user = (tag, className, text) => el(tag, className, text, { 'data-user-content': '' });
 /** @param {string} value */
 const date = (value) =>
   new Date(value).toLocaleString(undefined, {
@@ -166,11 +164,11 @@ export class AgentMailbox {
       ),
       tree(
         el('span', 'mailbox-message-top'),
-        user('strong', '', m.sender_name),
+        el('strong', '', m.sender_name),
         el('time', '', date(m.created_at)),
       ),
-      user('span', 'mailbox-preview', preview(m)),
-      tree(el('span', 'mailbox-message-bottom'), user('span', '', conversation(m)), badge(m)),
+      el('span', 'mailbox-preview', preview(m)),
+      tree(el('span', 'mailbox-message-bottom'), el('span', '', conversation(m)), badge(m)),
     );
   }
 

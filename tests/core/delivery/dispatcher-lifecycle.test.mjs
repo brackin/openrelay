@@ -12,7 +12,7 @@ function queuedKeys(keys) {
     polls: () => polls,
     prepare() {
       return {
-        run() {},
+        run: () => ({ changes: 0 }),
         all() {
           polls++;
           return [...due].map((id) => ({

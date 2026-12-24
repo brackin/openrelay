@@ -8,6 +8,7 @@ import {
   identifier,
   refuse,
   strict,
+  toolWideCursor,
   units,
   words,
   type SignedIn,
@@ -47,10 +48,13 @@ const editable = {
     .nullish()
     .describe(taskDescriptions.due_timezone),
 };
-const bodyKey = refuse(units(1, 160), {
-  code: 'invalid_field',
-  message: 'idempotency_key must be a nonempty string of at most 160 characters.',
-}).optional();
+const bodyKey = refuse(
+  units(1, 160).refine((value) => !value.includes('\0')),
+  {
+    code: 'invalid_field',
+    message: 'idempotency_key must be a nonempty string of at most 160 characters.',
+  },
+).optional();
 const maxExpectedRevision = Number.MAX_SAFE_INTEGER - 2;
 const expectedRevision = refuse(z.int().min(1).max(maxExpectedRevision), {
   code: 'invalid_field',
@@ -123,12 +127,8 @@ export const toolTaskWrite = {
   expected_revision: expectedRevision,
   idempotency_key: z.string().min(1).max(160),
 };
-const toolTaskCursor = z
-  .string()
-  .regex(/^(0|[1-9]\d{0,18})$/)
-  .refine((value) => /^(0|[1-9]\d{0,18})$/.test(value) && BigInt(value) <= 9223372036854775807n);
 export const toolTaskPage = {
-  after: toolTaskCursor.optional(),
+  after: toolWideCursor.optional(),
   limit: z.int().min(1).max(50).optional(),
 };
 export const toolTaskFields = {

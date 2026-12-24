@@ -142,6 +142,14 @@ test('the local transport refuses ambiguous, swapped or overridden profiles with
   }
 });
 
+test('a last request without a line feed is still answered', async (t) => {
+  const { env, a } = await setup(t);
+  const list = JSON.stringify({ jsonrpc: '2.0', id: 'list', method: 'tools/list' });
+  const result = await run(env, ['--profile', a.id], list);
+  assert.equal(result.stderr, '');
+  assert.equal(JSON.parse(result.stdout).id, 'list');
+});
+
 test('bounded stdio framing survives bad input and never follows a redirect or retries a tool call', async (t) => {
   let calls = 0;
   const { env, a } = await setup(t, (req, res) => {

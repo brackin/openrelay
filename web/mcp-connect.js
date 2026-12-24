@@ -1,7 +1,7 @@
 // @ts-check
 // MCP browser consent page (/mcp-connect.html): consent and redirect for one request.
 // Signed-out owners go to the one sign-in page, which returns here.
-import { $, wireSkipLink } from './shared/dom.js';
+import { $, returnFocus, wireSkipLink } from './shared/dom.js';
 import { createApiClient } from './shared/api-client.js';
 import { createIconPicker } from './settings/settings-content.js';
 const requestValues = new URL(location.href).searchParams.getAll('request');
@@ -177,6 +177,7 @@ $('#consent-form').addEventListener('submit', async (event) => {
     select.disabled = false;
     approve.textContent = 'Approve connection';
     updateChoice();
+    returnFocus(approve);
   }
 });
 

@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { InterruptedTurn } from './native-peer.mjs';
 
 // OpenCode emits one JSON event per line. Persist the first session ID immediately,
 // but do not report a completed turn until both the process and the save succeed.
@@ -182,10 +183,7 @@ async function openClawTurn(options) {
 /** @returns {Promise<string>} */
 export async function hostCliTurn(options) {
   const { checkpoint } = options;
-  if (checkpoint?.phase === 'running')
-    throw Error(
-      'Native acceptance was interrupted; inspect this session before retrying side effects.',
-    );
+  if (checkpoint?.phase === 'running') throw new InterruptedTurn();
   const turn = options.runner.result_protocol === 'opencode' ? openCodeTurn : openClawTurn;
   try {
     return await turn(options);

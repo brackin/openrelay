@@ -161,7 +161,6 @@ export class McpEventDelivery extends Outbox {
     )
       return;
     const event = eventFor(row, batch);
-    if (this.stopped) return;
     /** @type {import('./outbox.mjs').Claim} */
     const claim = {
       lease: this.leaseAttempt(row, { batchSeq: batch.seq, ...event }, stamp),
@@ -213,7 +212,7 @@ export class McpEventDelivery extends Outbox {
       );
     if (!quota) return false;
     if (
-      quota.delivery_window_start > stamp - WINDOW_MS &&
+      Math.abs(stamp - quota.delivery_window_start) < WINDOW_MS &&
       quota.delivery_attempts >= MAX_DELIVERIES
     ) {
       this.defer(
@@ -255,11 +254,10 @@ export class McpEventDelivery extends Outbox {
           row.id,
         );
       this.write(
-        `UPDATE mcp_event_limits SET delivery_window_start=CASE WHEN delivery_window_start<=? THEN ? ELSE delivery_window_start END,
-        delivery_attempts=CASE WHEN delivery_window_start<=? THEN 1 ELSE delivery_attempts+1 END WHERE principal_id=?`,
-        stamp - WINDOW_MS,
+        `UPDATE mcp_event_limits SET delivery_window_start=CASE WHEN ABS(?1-delivery_window_start)>=?2 THEN ?1 ELSE delivery_window_start END,
+        delivery_attempts=CASE WHEN ABS(?1-delivery_window_start)>=?2 THEN 1 ELSE delivery_attempts+1 END WHERE principal_id=?3`,
         stamp,
-        stamp - WINDOW_MS,
+        WINDOW_MS,
         row.principal_id,
       );
     });

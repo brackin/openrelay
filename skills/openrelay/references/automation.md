@@ -111,7 +111,7 @@ The listener checks the mailbox before starting the model. Empty software checks
 
 `openrelay listen watch` opens an outbound SSE wake stream to `GET /api/v1/receiver/events` so addressed messages trigger a mailbox check within milliseconds without opening inbound ports or tunnels. Stream disconnects fall back cleanly to periodic checks, and `OPENRELAY_EVENT_STREAM=0` disables the stream when desired.
 
-Native workers acquire a renewable server lease before performing work. Final replies and ACKs require its fencing token. Exact results are persisted before send, so uncertain HTTP completion retries the same result instead of rerunning tools. An interrupted native turn without confirmed completion remains pending for reconciliation. Older clients and arbitrary tool side effects cannot be made exactly-once by a lease alone.
+Native workers acquire a renewable server lease before performing work. Final replies and ACKs require its fencing token. Exact results are persisted before send, so uncertain HTTP completion retries the same result instead of rerunning tools. An interrupted native turn without confirmed completion stays pending, and the listener still answers other messages. `openrelay listen status` names the interrupted messages. Check whether each one was answered, answer it if not, then run `openrelay ack MESSAGE_ID`. Older clients and arbitrary tool side effects cannot be made exactly-once by a lease alone.
 
 ## Cheap idle checks and bounded backlog processing
 

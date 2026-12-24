@@ -67,7 +67,8 @@ async function modelServer(t, respond) {
       headers: request.headers,
       body: JSON.parse(Buffer.concat(chunks).toString()),
     });
-    response.setHeader('Content-Type', 'application/json').end(JSON.stringify(respond));
+    const answer = typeof respond === 'function' ? respond(requests.length) : respond;
+    response.setHeader('Content-Type', 'application/json').end(JSON.stringify(answer));
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -182,6 +183,30 @@ test('model bots send the conversation and current personal instructions', async
     { role: 'assistant', content: 'Agreed.' },
     { role: 'user', content: 'Owner: @GPT thoughts?' },
   ]);
+});
+
+test('a model answer without text keeps the message pending and is retried soon', async (t) => {
+  const { url, api, owner, agent, send, connected, handled } = await workspace(t);
+  const handlers = {
+    Claude: [
+      createAnthropicHandler,
+      (text) => ({ stop_reason: 'max_tokens', content: text ? [{ type: 'text', text }] : [] }),
+    ],
+    GPT: [createOpenAiHandler, (content) => ({ choices: [{ message: { content } }] })],
+  };
+  for (const [name, [create, answer]] of Object.entries(handlers)) {
+    const bot = await agent(name);
+    const model = await modelServer(t, (count) => answer(count > 2 ? 'Back again.' : ''));
+    const handler = create({ baseUrl: model.url + '/', apiKey: 'test-key', model: 'test' });
+    const { logs } = start(t, url, bot, handler, { retryMs: 20 });
+    await connected(bot.principal.id);
+    const dm = await send(owner.access_key, { to: [bot.principal.id], content: 'Hello' });
+    await handled(bot.principal.id);
+    const { items } = await api('/threads/' + dm.thread_id, owner.access_key);
+    assert.equal(items.at(-1).content, 'Back again.');
+    assert.equal(logs.filter((line) => line.startsWith('Will retry')).length, 2);
+    assert.doesNotMatch(model.requests[0].path, /^\/\//);
+  }
 });
 
 test('a reply longer than one message is shortened between characters', async (t) => {

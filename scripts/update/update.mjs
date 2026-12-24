@@ -292,6 +292,22 @@ async function readRelease(request) {
   }
 }
 /**
+ * Runs `work` to its end even if this process is asked to stop. Stopping between replacing the
+ * files and restarting the listener would leave the agent offline.
+ * @template T
+ * @param {() => Promise<T>} work
+ */
+async function finishing(work) {
+  const signals = /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP']);
+  const ignore = () => {};
+  for (const name of signals) process.on(name, ignore);
+  try {
+    return await work();
+  } finally {
+    for (const name of signals) process.off(name, ignore);
+  }
+}
+/**
  * Downloads and checks everything, then replaces the files, refreshes the installed skills,
  * restarts a running listener and runs the follow-up checks.
  * @param {Awaited<ReturnType<typeof installation>>} install
@@ -305,17 +321,23 @@ async function applyUpdate(install, release, { origin, executable, principalId, 
     fetchArtifact: (artifact) => download(origin, artifact),
     needSkill: skills.length > 0,
   });
-  await replace(await stage(targets));
+  const staged = await stage(targets);
+  const applied = await finishing(async () => {
+    await replace(staged);
+    return {
+      files_replaced: targets.size,
+      skills_refreshed: await refreshSkills(skill, skills, env).catch(() => null),
+      // A listener can be running the very turn that requested this update.
+      listener: automatic
+        ? { restarted: false }
+        : await restartListener({ cli: executable, env }).catch((error) => ({
+            restarted: false,
+            error: error.message,
+          })),
+    };
+  });
   return {
-    files_replaced: targets.size,
-    skills_refreshed: await refreshSkills(skill, skills, env).catch(() => null),
-    // A listener can be running the very turn that requested this update.
-    listener: automatic
-      ? { restarted: false }
-      : await restartListener({ cli: executable, env }).catch((error) => ({
-          restarted: false,
-          error: error.message,
-        })),
+    ...applied,
     checks: followUp({ executable, env, principalId, expected: release.version }),
   };
 }

@@ -19,7 +19,7 @@ The benchmark uses the in-process API and in-memory SQLite. It creates groups al
 
 ## Results
 
-Median wall time / main-thread CPU time in milliseconds on macOS arm64, Node 24.23.0 and SQLite 3.54.1. Each cell is the median of three run medians. The base is `cc912a5`. “Page first” adds only this change. “Indexed counts” uses the separate sender index and stored total change from `7e7e466`. The last column combines both changes. Run order by column was 1–2–3–4, then 4–3–2–1, then 3–4–1–2.
+Median wall time / main-thread CPU time in milliseconds on macOS arm64, Node 24.23.0 and SQLite 3.54.1. Each cell is the median of three run medians. The base is the revision before either change. “Page first” adds only this change. “Indexed counts” uses the separate sender index and stored total. The last column combines both changes. Run order by column was 1–2–3–4, then 4–3–2–1, then 3–4–1–2.
 
 | Groups | Activity | Viewer | Base | Page first | Indexed counts | Indexed counts and page first |
 | ---: | --- | --- | ---: | ---: | ---: | ---: |

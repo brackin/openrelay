@@ -4,7 +4,7 @@ A long conversation made unrelated DOM updates expensive in Chromium. Removing g
 
 ## Reproduce
 
-With Node 24, dependencies and Playwright Chromium installed, run `node tests/performance/transcript-paint.mjs`. To measure the original, copy this script to the same location in a checkout of `cc912a5`. The fixture builds assets from that checkout. Use the same machine and run one browser benchmark at a time.
+With Node 24, dependencies and Playwright Chromium installed, run `node tests/performance/transcript-paint.mjs`. To measure the original, copy this script to the same location in an older checkout. The fixture builds assets from that checkout. Use the same machine and run one browser benchmark at a time.
 
 The fixture loads 90 Team rows and uses reduced motion. It toggles the Jump to latest button, adds or removes a sidebar row, and adds or removes a visually hidden label in a message header. Each mutation forces layout by reading the body height. Each cell is median milliseconds per mutation across five groups of 40, after discarding a warmup group. This measures main-thread style and layout work. It excludes network time and does not measure frame rate or how long a person waits for an entire reply.
 

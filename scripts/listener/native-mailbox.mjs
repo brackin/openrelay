@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { requestJSON, instanceApi } from '../shared/transport.mjs';
 import { readState, writeState } from '../shared/private-state.mjs';
 import { route } from '../shared/routes.mjs';
+import { InterruptedTurn } from './native-peer.mjs';
 
 /**
  * What a native drain adds to the check result.
@@ -186,27 +187,41 @@ function mailboxContext(page, id) {
   return { recipientName: page.context?.principal?.name, coordination: page.context?.coordination };
 }
 /**
- * Processes pending pages until one is empty or the receiver stops.
+ * Processes pending pages until one is empty or the receiver stops. A message whose turn was
+ * interrupted stays pending without holding up the others, and is reported at the end.
  * @param {Drain} drain
  * @returns {Promise<NativeDrain>}
  */
 async function drainMailbox(drain) {
+  /** @type {string[]} */
+  const interrupted = [];
   let processed = 0,
     modelTurns = 0,
+    after = '0',
     more = true;
   while (more && !drain.signal?.aborted) {
     // Historical quiet FYIs remain readable during active tasks, without starting
     // automatic model turns when a new addressed message wakes this receiver.
     const page = await drain.call(route('check_inbox'), {
-      query: '?after=0&limit=20&attention_only=1&include_context=1',
+      query: `?after=${after}&limit=20&attention_only=1&include_context=1`,
     });
     const context = mailboxContext(page, drain.identity.principal_id);
     for (const message of page.items) {
-      if (await processMessage(drain, message, context)) modelTurns++;
-      processed++;
+      const ran = await processMessage(drain, message, context).catch((error) => {
+        if (error instanceof InterruptedTurn) return null;
+        throw error;
+      });
+      if (ran === null) interrupted.push(message.id);
+      else processed++;
+      if (ran) modelTurns++;
     }
+    after = page.next_cursor;
     more = page.items.length > 0;
   }
+  if (interrupted.length)
+    throw new InterruptedTurn(
+      `Interrupted before a result was saved: ${interrupted.join(', ')}. Check what the agent already did, then run openrelay ack with each ID. Other messages are still answered.`,
+    );
   return {
     model_started: modelTurns > 0,
     acknowledged: processed,
@@ -217,17 +232,12 @@ async function drainMailbox(drain) {
 /**
  * Each result is fsynced before sending. Retrying a send or ACK never reruns tools.
  * @param {{ identity: import('./native-runtime.mjs').Identity, root: string, engine: import('./native-runtime.mjs').NativeRuntime,
- *   signal?: AbortSignal, request?: typeof requestJSON }} options
+ *   request?: typeof requestJSON }} options
  * @returns {Promise<NativeDrain>}
  */
-export async function drainNative({
-  identity,
-  root,
-  engine,
-  signal = engine.signal,
-  request = requestJSON,
-}) {
-  const call = instanceApi(identity, request);
+export async function drainNative({ identity, root, engine, request = requestJSON }) {
+  const call = instanceApi(identity, request),
+    { signal } = engine;
   const lease = await holdLease(call, engine);
   try {
     return await drainMailbox({

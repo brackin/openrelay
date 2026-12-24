@@ -8,11 +8,11 @@ An early check keeps the original safety poll due, including when four callbacks
 
 ## Immediate first wake (0.1.84)
 
-Comparing ad51afb with this release on Node 24.23.0, 20 local trials per transport measured a median of 1,006 ms to 6 ms for native callbacks and 1,006 ms to 7 ms for MCP Events. The respective p95 values went from 1,010 to 8 ms and 1,008 to 10 ms. Copy this release's benchmark into both checkouts and run the command below. These measure callback entry, before provider or model latency.
+Comparing the previous revision with this change on Node 24.23.0, 20 local trials per transport measured a median of 1,006 ms to 6 ms for native callbacks and 1,006 ms to 7 ms for MCP Events. The respective p95 values went from 1,010 to 8 ms and 1,008 to 10 ms. Copy this benchmark into both checkouts and run the command below. These measure callback entry, before provider or model latency.
 
 ## Earlier measurement (0.1.83)
 
-Run `node tests/performance/wake-deadlines.mjs` from the checkout root with Node 24 and installed dependencies. To compare with `cc912a5`, copy this benchmark and `tests/helpers/wake-deadlines.mjs` to the same paths there. Run `node --test tests/core/delivery/wake-scheduling.test.mjs` for the fixed-clock checks.
+Run `node tests/performance/wake-deadlines.mjs` from the checkout root with Node 24 and installed dependencies. To compare with an older revision, copy this benchmark and `tests/helpers/wake-deadlines.mjs` to the same paths in its checkout. Run `node --test tests/core/delivery/wake-scheduling.test.mjs` for the fixed-clock checks.
 
 One local run used 20 separate in-memory instances. Each sent a Team message at a different offset from 50 to 1,950 ms in 100 ms steps. The benchmark uses the actual worker, delivery triggers, outbox timers and transport code with in-process callbacks. It excludes network transit and model execution. Values are milliseconds from the start of a send to callback entry. The last column measures time past the stored deadline.
 

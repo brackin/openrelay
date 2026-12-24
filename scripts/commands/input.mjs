@@ -139,6 +139,8 @@ export async function fileContent(type, path) {
   if (type === 'text') return textContent(text);
   if (type === 'task-text') {
     if (text.length > 50000) throw new Error('Text input must fit in 50,000 characters.');
+    // Usually a pipeline that failed. An empty --body-file still clears a description.
+    if (path === '-' && !text.trim()) throw new Error('Nothing was read from stdin.');
     return text;
   }
   const value = parseInput(text);

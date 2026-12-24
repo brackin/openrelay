@@ -28,6 +28,8 @@ async function* lines() {
       at = lf + 1;
     }
   }
+  // A host may close stdin right after its last request, without a line feed.
+  if (size) yield size > maxBytes ? null : buffer.toString('utf8', 0, size).trim();
 }
 
 const nameFields = new Map([

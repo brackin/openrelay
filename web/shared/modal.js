@@ -75,16 +75,14 @@ form.addEventListener('submit', async (event) => {
 });
 /**
  * Shows a value to copy; resolves when the dialog closes.
- * @param {string} title
- * @param {string} description
- * @param {string} value
+ * @param {{ title: string, description: string, label: string, value: string }} secret
  * @returns {Promise<void>}
  */
-export function showSecret(title, description, value) {
+export function showSecret({ title, description, label, value }) {
   return new Promise((resolve) => {
     openModal(title, description);
     modal.resolveSecret = resolve;
-    const box = field('Connection instructions', 'secret', el('textarea'));
+    const box = field(label, 'secret', el('textarea'));
     box.value = value;
     box.readOnly = true;
     box.className = 'secret-box';
@@ -94,7 +92,7 @@ export function showSecret(title, description, value) {
         toast('Copied. Save it somewhere safe.');
       } catch {
         box.select();
-        toast('Select and copy the key manually.');
+        toast('Select and copy it manually.');
       }
     });
     $('#modal-fields').append(copy);

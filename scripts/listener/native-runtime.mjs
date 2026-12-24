@@ -1,7 +1,7 @@
 // @ts-check
 // Native runtime for host agents: line protocols with one durable session per mailbox conversation.
 import { hostCliTurn } from './native-host-cli.mjs';
-import { NativePeer, awaitResult } from './native-peer.mjs';
+import { InterruptedTurn, NativePeer, awaitResult } from './native-peer.mjs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -234,12 +234,9 @@ export class NativeRuntime {
     const existing = history.value;
     if (existing) {
       if (existing.status === 'completed' && finalText(existing)) return finalText(existing);
-      throw Error(
-        'This native input already exists without a completed result. Inspect the saved Codex thread before retrying side effects.',
-      );
+      throw new InterruptedTurn();
     }
-    if (checkpoint?.phase === 'running')
-      throw Error('Native acceptance was interrupted; inspect the saved thread before retrying.');
+    if (checkpoint?.phase === 'running') throw new InterruptedTurn();
     if (discovery.status === 'rejected') throw discovery.reason;
     const answer = await this.runCodex(p, { binding, prompt, checkpoint, skill: discovery.value });
     await writeState(path, binding);
@@ -346,10 +343,7 @@ export class NativeRuntime {
   }
 
   async claudeTurn({ key, path, binding: previous, checkpoint, prompt }) {
-    if (checkpoint?.phase === 'running')
-      throw Error(
-        'Claude acceptance was interrupted without a durable result. Inspect this native session before retrying side effects.',
-      );
+    if (checkpoint?.phase === 'running') throw new InterruptedTurn();
     const { peer: p, binding, fresh } = await this.claudePeer({ key, binding: previous, path });
     let sent = false,
       toolActivity = false,

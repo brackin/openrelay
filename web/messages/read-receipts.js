@@ -147,7 +147,6 @@ class ReceiptPopover {
     list.replaceChildren(
       ...(receipt?.readers || []).map((reader) => {
         const item = el('li');
-        item.dataset.reader = reader.principal_id;
         item.append(el('strong', '', reader.name));
         const value = el('time', '', formatViewTime(reader.read_at, now));
         value.dateTime = reader.read_at;

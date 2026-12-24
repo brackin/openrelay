@@ -102,6 +102,7 @@ export class Tasks {
           this.selectedId = response.task.id;
           this.current = response.task;
           onNavigate(this.selectedId);
+          this.view.detail.querySelector('h2')?.focus({ preventScroll: true });
         } else void this.refresh();
         onChange?.();
       },

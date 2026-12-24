@@ -302,15 +302,17 @@ export function postAvailable(written: Written, placed?: Place) {
 }
 /** Takes back an offer that ended, because someone claimed it or it was reassigned, archived or closed: every other
  * agent's alert still waiting for it is settled, so nobody else is woken for the task or finds it in their inbox.
- * Read through the pending deliveries, which stay few however long the history grows. */
+ * Read through the pending deliveries, which stay few however long the history grows. Old messages may
+ * nest deeper than SQLite can read, so each is checked first. */
 export function withdrawOffer({ env, principal, task }: Written) {
   run(
     env.DB,
     `UPDATE deliveries SET settled=1,acked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
     WHERE acked_at IS NULL AND recipient_id<>? AND message_seq IN (
       SELECT d.message_seq FROM deliveries d CROSS JOIN messages m ON m.seq=d.message_seq
-      WHERE d.acked_at IS NULL AND m.type='json' AND json_extract(m.content,'$.kind')='task'
-      AND json_extract(m.content,'$.task_id')=? AND json_extract(m.content,'$.event')='available')`,
+      WHERE d.acked_at IS NULL AND m.type='json' AND CASE WHEN json_valid(m.content) THEN
+        json_extract(m.content,'$.kind')='task' AND json_extract(m.content,'$.task_id')=?
+        AND json_extract(m.content,'$.event')='available' END)`,
     principal.id,
     task.id,
   );
