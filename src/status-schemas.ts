@@ -233,6 +233,11 @@ export const WakeObservationUnavailable = component('WakeObservationUnavailable'
   load_error: z.literal(true),
   state: z.literal('unavailable'),
 });
+export const EventStreamStatus = component('EventStreamStatus', {
+  supported: z.boolean(),
+  connected: z.boolean(),
+  connections: nonnegativeInteger,
+});
 export const EventWakeStatus = component('EventWakeStatus', {
   supported: z.boolean(),
   configured: z.boolean(),

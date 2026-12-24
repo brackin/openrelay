@@ -58,10 +58,15 @@ export class SseHub {
   }
 
   /** @param {string} principal */
+  connectionCount(principal) {
+    return this.byPrincipal.get(principal)?.size ?? 0;
+  }
+
+  /** @param {string} principal */
   atCapacity(principal) {
     return (
       this.clients.size >= this.options.maxConnections ||
-      (this.byPrincipal.get(principal)?.size ?? 0) >= this.options.maxPerPrincipal
+      this.connectionCount(principal) >= this.options.maxPerPrincipal
     );
   }
   /** @param {SseClient} client @param {() => boolean | Promise<boolean>} authorize */

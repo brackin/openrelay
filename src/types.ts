@@ -18,6 +18,7 @@ export interface Env {
   AGENT_EVENTS?: {
     connect(principal: string, token: string, authorize: () => boolean): Promise<Response>;
     notify(recipients: string[]): void;
+    connectionCount?(principal: string): number;
   };
 }
 export const principalKind = literal('owner', 'human', 'agent');

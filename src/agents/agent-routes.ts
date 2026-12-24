@@ -9,6 +9,7 @@ import { cursor, limit, operation, refuse, reply, pathId, type Operation } from 
 import { date, decimal, ErrorBody, id, Message, nullableDate, nullableId } from '../api-schemas';
 import {
   AgentNotification,
+  EventStreamStatus,
   EventWakeStatus,
   NativeWakeStatus,
   nullableWakeWebhook,
@@ -92,6 +93,12 @@ const receiving = operation({
           .union([z.null(), EventWakeStatus, WakeObservationUnavailable])
           .describe(
             'An observation failure reports load_error=true without claiming configured=false or zero subscriptions. Null means this service is not installed.',
+          )
+          .optional(),
+        event_stream: z
+          .union([z.null(), EventStreamStatus])
+          .describe(
+            'Live outbound SSE wake stream connections for this agent on GET /api/v1/receiver/events. Null when the stream service is unavailable.',
           )
           .optional(),
       }),

@@ -7,6 +7,7 @@ import { worker } from '../../helpers/worker.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { jsonInit } from '../../helpers/http.mjs';
 import { startEventStream } from '../../../scripts/listener/event-stream.mjs';
+import { agentWake, agentWakeSummary } from '../../../web/settings/wake-status.js';
 import { ignoreInternalWrites } from '../../../server/sqlite.mjs';
 import { importSource } from '../../../scripts/build/source-bundle.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
@@ -184,9 +185,21 @@ test('startEventStream wakes on ready/inbox and falls back cleanly on 404/501', 
     },
   });
   t.after(() => stream.close());
-  // Wait briefly for initial 'ready' wake, then trigger an 'inbox' wake.
+  // Wait briefly for initial 'ready' wake, then confirm /agents/receiving reports live SSE status.
   await new Promise((r) => setTimeout(r, 80));
   assert.equal(wakes, 1);
+  const liveReceiving = (await api('/agents/receiving', owner.access_key, 'GET')).data.items.find(
+    (item) => item.id === agentA.principal.id,
+  );
+  assert.deepEqual(liveReceiving.event_stream, {
+    supported: true,
+    connected: true,
+    connections: 1,
+  });
+  const liveWake = agentWake(liveReceiving);
+  assert.equal(liveWake.state, 'connected');
+  assert.equal(agentWakeSummary(liveWake), 'Receives message notifications');
+  assert.ok(liveWake.connections.some((c) => c.label === 'Live stream' && c.text === 'Connected'));
   await api('/messages', owner.access_key, 'POST', {
     to: [agentA.principal.id],
     type: 'text',
@@ -201,6 +214,12 @@ test('startEventStream wakes on ready/inbox and falls back cleanly on 404/501', 
   assert.ok(wakes >= 2);
   controller.abort();
   await stream.close();
+  await new Promise((r) => setTimeout(r, 40));
+  const afterClose = (await api('/agents/receiving', owner.access_key, 'GET')).data.items.find(
+    (item) => item.id === agentA.principal.id,
+  );
+  assert.deepEqual(afterClose.event_stream, { supported: true, connected: false, connections: 0 });
+  assert.equal(agentWake(afterClose).state, 'waiting');
 
   // Older server returning 501 stops cleanly without looping.
   let attempts = 0;

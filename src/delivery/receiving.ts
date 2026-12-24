@@ -75,6 +75,13 @@ const pendingMessage = shape({
   created_at: text,
 });
 
+const eventStreamStatus = (env: Env, id: string, active: number) => {
+  if (!env.AGENT_EVENTS) return null;
+  const connections =
+    active === 1 && env.AGENT_EVENTS.connectionCount ? env.AGENT_EVENTS.connectionCount(id) : 0;
+  return { supported: true, connected: connections > 0, connections };
+};
+
 export async function receivingStatus(env: Env) {
   const results = many(
     env.DB,
@@ -127,6 +134,7 @@ export async function receivingStatus(env: Env) {
         wake_webhook: native ? nativeWebhookStatus(native) : null,
         native_wake: native,
         event_wake: events,
+        event_stream: eventStreamStatus(env, p.id, p.active),
       };
     }),
   );
