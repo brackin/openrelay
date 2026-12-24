@@ -15,6 +15,7 @@ export const releaseNotes = [
     version: 'next',
     changes: [
       'Local CLI listeners (openrelay listen watch) now receive instant body-free wake hints over GET /api/v1/receiver/events and fall back cleanly to periodic checks on older servers.',
+      'Removed cloudflared inbound direct-delivery tunnels, session-wake bindings, WorkBuddy setup, the local schedule send outbox and legacy pre-OSS download aliases; use openrelay listen with native runtimes or --runner-file.',
     ],
   },
   {
