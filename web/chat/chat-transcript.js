@@ -7,7 +7,7 @@
 /** @import { Branch, Chat, ChatState, Feed, FeedPosition, PaneName } from './chat-state.js' */
 import { hasTranscriptInteraction } from './chat-motion.js';
 import { messageGrouping, pendingMessage, setArrivalPill } from './chat-feedback.js';
-import { $$, $, el, reconcileChildren } from '../shared/dom.js';
+import { $$, $, el, reconcileChildren, setPageTitle } from '../shared/dom.js';
 import { CHANGE_INTERVAL, PANES, customChannel, sharedChannel, viewingChat } from './chat-state.js';
 import {
   canCompose,
@@ -117,7 +117,7 @@ export function renderHeading(chat, { loading = false } = {}) {
   $('textarea#main-message').placeholder = channel ? 'Message #' + label : 'Write a message…';
   paintWorkingHeading(chat);
   renderQuestionBanners(chat);
-  if (viewingChat(state)) document.title = label + ' · Relay';
+  if (viewingChat(state)) setPageTitle(label + ' · Relay');
   renderComposer(chat, 'main');
 }
 // The pane's unconfirmed send, as the message it will become: sent by me now, in this

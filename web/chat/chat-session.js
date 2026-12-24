@@ -6,7 +6,7 @@
 /** @import { Chat } from './chat-state.js' */
 import { forgetIdentityDrafts } from './draft-store.js';
 import { unauthorized } from '../shared/api-client.js';
-import { $ } from '../shared/dom.js';
+import { $, setPageTitle } from '../shared/dom.js';
 import { PANE_NAMES, identityState, paused } from './chat-state.js';
 import { absorbPeople, avatar } from './chat-people.js';
 import { resetPresence } from './chat-presence.js';
@@ -77,7 +77,7 @@ function leave(chat, { discardDrafts = false } = {}) {
   $('#boot-error').hidden = true;
   $('#boot').hidden = false;
   $('#logout').hidden = true;
-  document.title = 'Chat · Relay';
+  setPageTitle('Chat · Relay');
 }
 // The one sign-in page returns here afterwards.
 /** @param {Chat} chat @param {{ discardDrafts?: boolean }} [options] */
