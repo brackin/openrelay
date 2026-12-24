@@ -178,7 +178,7 @@ test(
       OPENRELAY_CONFIG: profile,
     };
     // The listener must still be able to read its profile during removal.
-    t.after(() => automation('listen', ['remove'], { cli, env }));
+    t.after(() => automation(['remove'], { cli, env }));
     t.after(() => new Promise((done) => local.close(done)));
     t.after(() => rm(home, { recursive: true, force: true }));
     const result = await onboard({

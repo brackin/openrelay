@@ -4,7 +4,7 @@
 // every call, so no real service manager is touched.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, readdir, mkdir, rm, stat } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, readdir, mkdir, rm, stat, symlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
@@ -98,9 +98,9 @@ async function fixture(t) {
     FIXTURE_SYSTEM_UNITS: systemUnits,
   };
   /** Runs the CLI and returns its parsed output, or its error text. */
-  const run = (args, extra = {}) =>
+  const run = (args, extra = {}, entry = cli) =>
     new Promise((done, fail) => {
-      const child = spawn(process.execPath, ['--import', preload, cli, ...args], {
+      const child = spawn(process.execPath, ['--import', preload, entry, ...args], {
         env: { ...env, ...extra },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -333,6 +333,19 @@ for (const system of [false, true])
       assert.deepEqual(await f.calls(), []);
     },
   );
+
+test('unit command lines keep a $ in the CLI path literal', { timeout: 120000 }, async (t) => {
+  const f = await fixture(t);
+  const linked = join(f.root, 'relay$HOME.mjs');
+  await symlink(cli, linked);
+  const args = ['listen', 'install', '--runner-file', f.recipe, '--manager', 'systemd'];
+  const installed = await f.run(args, {}, linked);
+  assert.equal(installed.code, 0, installed.error);
+  const units = await unitFiles(f.userUnits);
+  const command = join(f.root, 'relay$$HOME.mjs');
+  assert.ok(units[f.unit + '.service'].includes(`"${command}" "listen" "run"`));
+  assert.ok(units[f.unit + '-realtime.service'].includes(`"${command}" "listen" "watch"`));
+});
 
 test('systemd failures stop install and remove at the failing step with the documented error', async (t) => {
   const f = await fixture(t),

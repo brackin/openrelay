@@ -201,21 +201,15 @@ function noteRelease(response) {
   )
     advertisedRelease = value;
 }
-/** @type {(response: Response | undefined) => boolean} */
-const permanentFailure = (response) =>
-  response !== undefined && !response.ok && !transient.has(response.status);
 /**
- * One attempt: the parsed response, or the failure to retry with any Retry-After it carries. If
- * handling a successful response throws (a null body on a send, or direct delivery after one),
- * the attempt keeps the previous error. Throws the caller's abort, or a permanent HTTP failure.
+ * One attempt: the parsed response, or the failure to retry with any Retry-After it carries.
+ * Throws the caller's abort, or a permanent HTTP failure.
  * @param {PreparedRequest} request
  * @param {number} deadline
  * @param {{ fetchImpl: typeof fetch, now: () => number }} dependencies
- * @returns {Promise<{ data: any } | { error?: RequestError, retryAfter?: string | null }>}
+ * @returns {Promise<{ data: any } | { error: RequestError, retryAfter?: string | null }>}
  */
 async function attemptRequest(request, deadline, { fetchImpl, now }) {
-  /** @type {{ error?: RequestError, retryAfter?: string | null }} */
-  const failure = {};
   let response;
   try {
     response = await fetchImpl(request.url, {
@@ -225,19 +219,16 @@ async function attemptRequest(request, deadline, { fetchImpl, now }) {
       body: request.encoded,
       signal: attemptSignal(request.signal, deadline - now()),
     });
-    noteRelease(response);
-    const data = await jsonBody(response);
-    if (response.ok && data !== undefined) return { data };
-    failure.error = responseError(response, data);
-    if (permanentFailure(response)) throw failure.error;
-    failure.retryAfter = response.headers.get('Retry-After');
-  } catch (error) {
+  } catch {
     request.signal?.throwIfAborted();
-    // Do not reinterpret permanent HTTP failures as transport failures.
-    if (permanentFailure(response)) throw error;
-    if (response === undefined) failure.error = transportError(request.send);
+    return { error: transportError(request.send) };
   }
-  return failure;
+  noteRelease(response);
+  const data = await jsonBody(response);
+  if (response.ok && data !== undefined) return { data };
+  const error = responseError(response, data);
+  if (!response.ok && !transient.has(response.status)) throw error;
+  return { error, retryAfter: response.headers.get('Retry-After') };
 }
 /**
  * How long to wait before the next attempt: backoff with jitter, or longer if the instance's
@@ -283,7 +274,7 @@ async function attempts(request, { fetchImpl, wait, now, random }) {
     request.signal?.throwIfAborted();
     const outcome = await attemptRequest(request, deadline, { fetchImpl, now });
     if ('data' in outcome) return outcome.data;
-    lastError = outcome.error ?? lastError;
+    lastError = outcome.error;
     if (!request.retryable || attempt === 2) break;
     const delay = retryDelay(attempt, outcome.retryAfter, { random, now });
     // A longer server cooldown is left to the caller/host scheduler, never shortened.

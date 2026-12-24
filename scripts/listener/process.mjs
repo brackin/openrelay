@@ -111,11 +111,11 @@ async function serve(path, { purpose, limit }, answer) {
 /** @type {(root: string) => Promise<{ forwarded: true, awaiting_processing: true } | null>} */
 export const forwardCheck = (root) =>
   ask(runtimeSocket(root), 'check', { timeout: 2000, late: forwarded });
-/** @type {(root: string, check: () => Promise<unknown>) => Promise<() => Promise<void>>} */
-export const serveChecks = (root, check) =>
+/** @type {(root: string, requestCheck: () => void) => Promise<() => Promise<void>>} */
+export const serveChecks = (root, requestCheck) =>
   serve(runtimeSocket(root), { purpose: 'Runtime socket', limit: 32 }, (line) => {
     if (line !== 'check\n') return null;
-    void check().catch(() => {});
+    requestCheck();
     return JSON.stringify(forwarded);
   });
 /** @type {(root: string, action: 'status' | 'stop') => Promise<any>} */
@@ -184,6 +184,8 @@ export async function startProcess({ root, profile, cli, env }) {
 }
 
 /** @typedef {Map<string, import('node:child_process').ChildProcess>} Workers */
+/** A closed terminal (SIGHUP) stops the workers too; they run in their own process groups. */
+const STOP_SIGNALS = /** @type {const} */ (['SIGTERM', 'SIGINT', 'SIGHUP']);
 
 /** @param {Workers} children @param {NodeJS.Signals} signal */
 function terminate(children, signal) {
@@ -268,13 +270,11 @@ export async function supervise(options) {
   });
   try {
     await writeState(stateFile(root), { socket, nonce, pid: process.pid });
-    process.once('SIGTERM', stop);
-    process.once('SIGINT', stop);
+    for (const signal of STOP_SIGNALS) process.once(signal, stop);
     await runWorkers(children, options, stopping.signal);
   } finally {
     stop();
-    process.removeListener('SIGTERM', stop);
-    process.removeListener('SIGINT', stop);
+    for (const signal of STOP_SIGNALS) process.removeListener(signal, stop);
     terminate(children, 'SIGTERM');
     for (let i = 0; i < 30 && children.size; i++) await sleep(100);
     terminate(children, 'SIGKILL');

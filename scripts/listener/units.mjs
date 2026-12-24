@@ -30,16 +30,17 @@ const PASSED_ENVIRONMENT = [
 /** @param {string} value */
 function quoteUnit(value) {
   if (/[\n\r\0]/.test(value)) throw new Error('Invalid unit path.');
-  return (
-    '"' +
-    value
-      .replaceAll('\\', '\\\\')
-      .replaceAll('"', '\\"')
-      .replaceAll('%', '%%')
-      .replaceAll('$', '$$') +
-    '"'
-  );
+  return '"' + value.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%') + '"';
 }
+/**
+ * A command line. systemd expands $ in the arguments, but not in the executable or Environment=.
+ * @param {string} executable @param {...string} args
+ */
+const execStart = (executable, ...args) =>
+  'ExecStart=' +
+  [quoteUnit(executable), ...args.map((arg) => quoteUnit(arg).replaceAll('$', () => '$$'))].join(
+    ' ',
+  );
 /**
  * Runs systemctl for system units, or for the user's units (--user); returns its trimmed
  * output and throws when it exits nonzero.
@@ -102,7 +103,7 @@ function checkService({ cli, env, profile, hostPath }, timeout) {
     'Description=OpenRelay mailbox listener',
     '[Service]',
     'Type=oneshot',
-    'ExecStart=' + [process.execPath, cli, 'listen', 'run'].map(quoteUnit).join(' '),
+    execStart(process.execPath, cli, 'listen', 'run'),
     'TimeoutStartSec=' + (timeout + 180) + 's',
     'Environment=' + quoteUnit('OPENRELAY_CONFIG=' + profile),
     'Environment=' + quoteUnit('HOME=' + (env.HOME || homedir())),
@@ -124,7 +125,7 @@ function watchService(cli, service, system) {
       line === 'Type=oneshot'
         ? 'Type=simple'
         : line.startsWith('ExecStart=')
-          ? 'ExecStart=' + [process.execPath, cli, 'listen', 'watch'].map(quoteUnit).join(' ')
+          ? execStart(process.execPath, cli, 'listen', 'watch')
           : line,
     )
     .filter((line) => !line.startsWith('TimeoutStartSec='));

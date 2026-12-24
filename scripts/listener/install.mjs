@@ -132,7 +132,7 @@ async function installUnits(ctx, plan) {
  */
 async function prepare(ctx, f) {
   const { system, manager } = chooseManager(ctx.env, f);
-  const { runner } = await installRunner(ctx.env, f);
+  const runner = await installRunner(ctx.env, f);
   const timeout = runnerTimeout(runner);
   const seconds = interval(f.every);
   keepInstallation(ctx.settings, { manager, system });

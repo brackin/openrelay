@@ -109,22 +109,75 @@ export function pause(milliseconds, signal) {
   });
 }
 
-// One native turn per checkout, even when two listener processes share it.
-async function waitOnOwner(path) {
-  const missing = Symbol('released');
-  const owner = await readState(path, missing);
-  if (owner === missing) return;
-  if (!Number.isInteger(owner?.pid) || owner.pid < 1)
-    throw Error('Inspect the invalid native workspace lock.');
+// PID lock files. The complete owner record is published in one step, so no process sees an empty lock.
+/** Locks this process holds or is taking. @type {Set<string>} */
+const held = new Set();
+
+/** Whether a lock's owner still runs, or null when the lock is gone. @param {string} path */
+async function ownerRuns(path) {
+  const owner = await readState(path).catch((error) => {
+    if (error instanceof SyntaxError) return {}; // Left unfinished by a crash.
+    throw error;
+  });
+  if (owner === null) return null;
+  // Our own PID in another lock file is from an earlier process, as in a restarted container.
+  if (!Number.isInteger(owner.pid) || owner.pid < 1 || owner.pid === process.pid) return false;
   try {
     process.kill(owner.pid, 0);
+    return true;
   } catch (error) {
-    if (error.code !== 'ESRCH') throw error;
-    await rm(path, { force: true });
-    return;
+    return error.code !== 'ESRCH';
   }
-  await new Promise((r) => setTimeout(r, 200));
 }
+/** @param {string} path */
+async function removeStaleLock(path) {
+  const aside = path + '.' + randomUUID() + '.stale';
+  try {
+    await rename(path, aside);
+  } catch (error) {
+    if (error.code === 'ENOENT') return;
+    throw error;
+  }
+  // Another process can replace the stale lock before the rename. Put a live lock back.
+  if (await ownerRuns(aside)) await link(aside, path).catch(() => {});
+  await rm(aside, { force: true });
+}
+/** @param {string} path */
+async function publishLock(path) {
+  while (true) {
+    try {
+      await writeState(path, { pid: process.pid }, { createOnly: true });
+      return true;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+    const running = await ownerRuns(path);
+    if (running) return false;
+    if (running === false) await removeStaleLock(path);
+  }
+}
+/**
+ * Takes a PID lock, replacing one whose owner has ended.
+ * @param {string} path
+ * @returns {Promise<(() => Promise<void>) | null>} Its release, or null while another holder runs.
+ */
+export async function takeLock(path) {
+  if (held.has(path)) return null;
+  held.add(path);
+  let taken = false;
+  try {
+    taken = await publishLock(path);
+  } finally {
+    if (!taken) held.delete(path);
+  }
+  if (!taken) return null;
+  return async () => {
+    await rm(path, { force: true });
+    held.delete(path);
+  };
+}
+
+// One native turn per checkout, even when two listener processes share it.
 export async function workspaceTurn(cwd, signal, work) {
   const root = await privateDirectory(
     join(tmpdir(), 'openrelay-workspaces-' + (process.getuid?.() ?? 'user')),
@@ -132,20 +185,16 @@ export async function workspaceTurn(cwd, signal, work) {
   );
   const path = join(root, createHash('sha256').update(resolve(cwd)).digest('hex') + '.json');
 
-  // Publish a complete owner record atomically. A second listener must never see an empty file.
-  while (true) {
+  /** @type {Awaited<ReturnType<typeof takeLock>>} */
+  let release = null;
+  while (!release) {
     if (signal?.aborted) throw Error('Receiver stopped before this workspace became available.');
-    try {
-      await writeState(path, { pid: process.pid }, { createOnly: true });
-      break;
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      await waitOnOwner(path);
-    }
+    release = await takeLock(path);
+    if (!release) await new Promise((r) => setTimeout(r, 200));
   }
   try {
     return await work();
   } finally {
-    await rm(path, { force: true });
+    await release();
   }
 }

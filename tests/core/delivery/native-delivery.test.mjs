@@ -225,7 +225,7 @@ test('automatic native checks ignore historical quiet context and ACK completion
     close: async () => {},
   };
   const run = () =>
-    automation('listen', ['run'], {
+    automation(['run'], {
       cli: resolve('cli/openrelay.mjs'),
       env: { OPENRELAY_CONFIG: profile },
       nativeEngine: engine,

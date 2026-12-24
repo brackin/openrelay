@@ -394,8 +394,7 @@ test(
       JSON.stringify({ argv: [process.execPath, '-e', ''], cwd: place.root, timeout_seconds: 10 }),
       { mode: 0o600 },
     );
-    const listen = (action, args = []) =>
-      automation('listen', [action, ...args], { cli, env: place.env });
+    const listen = (action, args = []) => automation([action, ...args], { cli, env: place.env });
     await listen('install', ['--runner-file', runner, '--manager', 'process']);
     place.stop.push(() => listen('remove'));
     await until(async () => (await listen('status')).process?.active);

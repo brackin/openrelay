@@ -159,9 +159,7 @@ async function skillCommand(args, skillPath) {
   await recordSkillDirectory(installed);
   console.log('Relay skill installed at ' + join(installed, 'SKILL.md'));
   if (listen)
-    printJSON(
-      await automation('listen', ['install', ...listenerArgs], { cli: resolve(process.argv[1]) }),
-    );
+    printJSON(await automation(['install', ...listenerArgs], { cli: resolve(process.argv[1]) }));
   // A documentation update must not install, restart, or remove a receiver.
   else
     printJSON({
@@ -223,12 +221,11 @@ function clientEntry(args, layout) {
 }
 /**
  * listen prints its result, or its error with exit status 1.
- * @param {'listen'} command
  * @param {string[]} args
  */
-async function automationCommand(command, args) {
+async function listenCommand(args) {
   try {
-    printJSON(await automation(command, args.slice(1), { cli: resolve(process.argv[1]) }));
+    printJSON(await automation(args.slice(1), { cli: resolve(process.argv[1]) }));
   } catch (e) {
     console.error(e.message);
     process.exitCode = 1;
@@ -251,7 +248,7 @@ async function main() {
   const profileId = await applyProfile(args, optionTokens);
   const layout = clientLayout();
   const command = args[0];
-  if (command === '--version') {
+  if (command === '--version' || command === 'version') {
     console.log(JSON.parse(await readFile(layout.packagePath, 'utf8')).version);
     process.exit(0);
   }
@@ -262,7 +259,7 @@ async function main() {
     return serveStdio(args.slice(1), layout.clientPath, profileId);
   }
   if (command === 'setup') return setupCommand(args, layout.skillPath);
-  if (command === 'listen') return automationCommand(command, args);
+  if (command === 'listen') return listenCommand(args);
   return clientEntry(args, layout);
 }
 

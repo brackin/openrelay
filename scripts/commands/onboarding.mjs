@@ -214,7 +214,7 @@ function selectedRuntime(runtime, env) {
 }
 
 /**
- * @param {{ profile: string, cli: string, skillSource: string, skillTarget?: string, preference?: ReceivingChoice, env?: NodeJS.ProcessEnv, runtime?: string, preserveExistingSkill?: boolean }} options
+ * @param {{ profile: string, cli: string, skillSource: string, preference?: ReceivingChoice, env?: NodeJS.ProcessEnv, runtime?: string, preserveExistingSkill?: boolean }} options
  */
 export async function onboard(options) {
   const env = options.env ?? process.env;
@@ -225,7 +225,6 @@ export async function onboard(options) {
   const selected = await selectedRuntime(options.runtime, env);
   const skill = await installSkill({
     source: options.skillSource,
-    target: options.skillTarget,
     runtime: selected,
     env,
     preserveExisting: options.preserveExistingSkill === true,

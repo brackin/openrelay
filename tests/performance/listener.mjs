@@ -107,7 +107,7 @@ async function sample({ checkout, cli, runListener, automation }, n, mode) {
           },
           { env },
         )
-      : await automation('listen', ['run'], { cli, env });
+      : await automation(['run'], { cli, env });
   const end = performance.now();
   assert.equal(result.success, true);
   assert.equal(result.acknowledged, n);

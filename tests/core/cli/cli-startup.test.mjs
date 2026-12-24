@@ -37,6 +37,25 @@ test('help works without a readable identity and never waits for private connect
   assert.equal(await readFile(f.profile, 'utf8'), 'broken fixture-private-value');
 });
 
+test('version needs no selected profile, and join refuses options it does not know', async (t) => {
+  const f = await fixture(t);
+  for (const id of ['agt_one', 'agt_two']) {
+    const saved = join(f.directory, '.config', 'openrelay', id);
+    await mkdir(saved, { recursive: true });
+    await writeFile(join(saved, 'config.json'), '{}');
+  }
+  const env = { ...cliEnv(f.directory), PATH: '' };
+  const { version } = JSON.parse(await readFile('package.json', 'utf8'));
+  for (const spelling of ['--version', 'version']) {
+    const result = await runCli([spelling], 'cli/openrelay.mjs', env);
+    assert.equal(result.stdout.trim(), version, result.stderr);
+  }
+  const link = 'https://127.0.0.1:1/#agent-invite=fixture';
+  const joined = await runCli(['join', '--invite', link, '--manuel'], 'cli/openrelay.mjs', env);
+  assert.notEqual(joined.code, 0);
+  assert.match(joined.stderr, /Unknown join option --manuel/);
+});
+
 test('invalid private input returns actionable errors without quoting its contents', async (t) => {
   const f = await fixture(t);
   for (const content of ['fixture-private-value', 'null', '[]']) {

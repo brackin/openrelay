@@ -281,6 +281,14 @@ async function readInteractiveConfig() {
   }
 }
 
+/** A misspelled option must not connect differently than requested. */
+function checkJoinOptions() {
+  const known = ['--from-stdin', '--manual', '--no-post', ...setupRuntimes];
+  const args = process.argv.slice(2);
+  if (args.includes('--invite')) args.splice(args.indexOf('--invite'), 2);
+  const unknown = args.find((value) => !known.includes(value));
+  if (unknown) throw new Error(`Unknown join option ${unknown}. See openrelay join --help.`);
+}
 function readJoinConfig() {
   if (process.argv.includes('--invite'))
     return invitationConfig(invitationLink(process.argv[process.argv.indexOf('--invite') + 1]));
@@ -385,6 +393,7 @@ async function resolveCredentials(config, existingProfile, pairingDirectory) {
 }
 
 async function main() {
+  checkJoinOptions();
   const manual = process.argv.includes('--manual');
   const silent = manual || process.argv.includes('--no-post');
   const initial = await readJoinConfig();

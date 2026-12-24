@@ -111,7 +111,7 @@ async function validateRunner(runner) {
  * The recipe install saves.
  * @param {NodeJS.ProcessEnv} env
  * @param {AutomationFlags} f
- * @returns {Promise<{ runner: RunnerRecipe }>}
+ * @returns {Promise<RunnerRecipe>}
  */
 export async function installRunner(env, f) {
   checkRunnerFlags(f);
@@ -119,7 +119,7 @@ export async function installRunner(env, f) {
     ? await runtimeRecipe(f.runtime, f.workspace, env)
     : await readJSON(resolve(String(f['runner-file'])), null);
   await validateRunner(runner);
-  return { runner };
+  return runner;
 }
 /**
  * The recipe's timeout in seconds (default 240).

@@ -2,6 +2,7 @@
 // Native runtime for host agents: line protocols with one durable session per mailbox conversation.
 import { hostCliTurn } from './native-host-cli.mjs';
 import { NativePeer, awaitResult } from './native-peer.mjs';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { readState, writeState, workspaceTurn } from '../shared/private-state.mjs';
@@ -94,14 +95,19 @@ export class NativeRuntime {
           },
         });
     });
-    await p.request('initialize', {
-      clientInfo: {
-        name: 'openrelay',
-        title: 'Relay receiver',
-        version: (await clientMetadata()).version ?? '0.1.0',
-      },
-    });
-    p.send({ method: 'initialized' });
+    try {
+      await p.request('initialize', {
+        clientInfo: {
+          name: 'openrelay',
+          title: 'Relay receiver',
+          version: (await clientMetadata()).version ?? '0.1.0',
+        },
+      });
+      p.send({ method: 'initialized' });
+    } catch (error) {
+      await p.close();
+      throw error;
+    }
     this.codex = p;
     return p;
   }
@@ -296,8 +302,8 @@ export class NativeRuntime {
 
   async claudePeer({ key, binding, path }) {
     let p = this.claude.get(key);
+    const fresh = !binding;
     if (!p || p.closed) {
-      const fresh = !binding;
       if (fresh) {
         binding = { native_id: randomUUID(), runtime: 'claude' };
         await writeState(path, binding);
@@ -336,7 +342,7 @@ export class NativeRuntime {
         }
       }
     }
-    return { peer: p, binding };
+    return { peer: p, binding, fresh };
   }
 
   async claudeTurn({ key, path, binding: previous, checkpoint, prompt }) {
@@ -344,8 +350,9 @@ export class NativeRuntime {
       throw Error(
         'Claude acceptance was interrupted without a durable result. Inspect this native session before retrying side effects.',
       );
-    const { peer: p, binding } = await this.claudePeer({ key, binding: previous, path });
-    let toolActivity = false,
+    const { peer: p, binding, fresh } = await this.claudePeer({ key, binding: previous, path });
+    let sent = false,
+      toolActivity = false,
       safeFailure = false;
     const completed = awaitResult(
       p,
@@ -383,10 +390,16 @@ export class NativeRuntime {
         parent_tool_use_id: null,
         uuid: randomUUID(),
       });
+      sent = true;
       return await completed;
     } catch (e) {
-      if (safeFailure) await taskCheckpoint(checkpoint, { phase: 'queued' });
-      await p.close();
+      try {
+        // Claude never saved a new session it was sent nothing for, so it cannot be resumed.
+        if (!sent && fresh) await rm(path, { force: true });
+        if (!sent || safeFailure) await taskCheckpoint(checkpoint, { phase: 'queued' });
+      } finally {
+        await p.close();
+      }
       throw e;
     }
   }

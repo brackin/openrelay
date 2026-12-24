@@ -194,7 +194,7 @@ for (const installMode of ['download', 'source', 'source-codex', 'bundled-codex'
               () => false,
             ))
           )
-            await automation('listen', ['remove'], {
+            await automation(['remove'], {
               cli: resolve('cli/openrelay.mjs'),
               env: { ...process.env, OPENRELAY_CONFIG: profile },
             });

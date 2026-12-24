@@ -11,11 +11,6 @@ import { backoff, pause } from '../shared/private-state.mjs';
 import { readJSON, locked, connectionEnv } from './context.mjs';
 
 /** @typedef {import('./context.mjs').ListenerContext} ListenerContext */
-/** @typedef {import('./check.mjs').CheckResult} CheckResult */
-/**
- * A requested check, settled with that check's result.
- * @typedef {{ promise: Promise<CheckResult>, resolve: (result: CheckResult) => void, reject: (reason?: unknown) => void }} CheckRequest
- */
 
 // An interrupted native acceptance needs inspection, never an automatic rerun.
 const NEEDS_INSPECTION =
@@ -37,64 +32,34 @@ export async function foreground(ctx) {
   );
 }
 /**
- * Check requests. Requests that arrive while a check runs are served together by the next one.
- */
-function checkRequests() {
-  /** @type {CheckRequest | null} */
-  let requested = null,
-    wake = new AbortController();
-  return {
-    /** Asks for a check and wakes the loop; resolves with that check's result. */
-    request: () => {
-      requested ??= Promise.withResolvers();
-      wake.abort();
-      return requested.promise;
-    },
-    /**
-     * Unless a request is already waiting (null), the wait for one, for `retry` milliseconds
-     * (null: no limit), or until the watch stops.
-     * @param {number | null} retry
-     * @param {AbortSignal} stopped
-     */
-    next: (retry, stopped) =>
-      requested ? null : pause(retry, AbortSignal.any([stopped, wake.signal])),
-    /** Takes the waiting request, if any, so later requests wait for the next check. */
-    take: () => {
-      const served = requested;
-      requested = null;
-      wake = new AbortController();
-      return served;
-    },
-  };
-}
-/**
  * The delivery loop. After each check it waits for the next request, looks again shortly when
- * another process holds the check lock, or retries a failure with backoff.
+ * another process holds the check lock, or retries a failure with backoff. Requests that arrive
+ * while a check runs are served together by the next one.
  * @param {AbortSignal} stopped
- * @param {ReturnType<typeof checkRequests>} requests
  * @param {() => Promise<any>} check
  */
-async function deliver(stopped, requests, check) {
-  /** @type {number | null} */
-  let retry = null;
-  for (let failures = 0; !stopped.aborted;) {
-    const idle = requests.next(retry, stopped);
-    if (idle) await idle;
-    if (stopped.aborted) break;
-    const served = requests.take();
-    try {
-      const value = await check();
-      served?.resolve(value);
-      if (value?.skipped) retry = 1000;
-      else {
-        retry = null;
-        failures = 0;
+function deliveries(stopped, check) {
+  let wake = new AbortController();
+  return {
+    /** Asks for a check; its failure is recorded by the check and retried by the loop. */
+    request: () => wake.abort(),
+    async run() {
+      /** @type {number | null} */
+      let retry = null;
+      for (let failures = 0; ;) {
+        await pause(retry, AbortSignal.any([stopped, wake.signal]));
+        if (stopped.aborted) return;
+        wake = new AbortController();
+        try {
+          const value = await check();
+          retry = value?.skipped ? 1000 : null;
+          if (!value?.skipped) failures = 0;
+        } catch (error) {
+          retry = NEEDS_INSPECTION.test(error.message) ? null : backoff(failures++, 1000, 60000);
+        }
       }
-    } catch (error) {
-      served?.reject(error);
-      retry = NEEDS_INSPECTION.test(error.message) ? null : backoff(failures++, 1000, 60000);
-    }
-  }
+    },
+  };
 }
 /**
  * The resident native runtime for a native recipe, or null.
@@ -129,19 +94,19 @@ export async function watch(ctx, runCheck) {
     process.once('SIGTERM', stop);
     process.once('SIGINT', stop);
     const engine = await residentRuntime(ctx, settings.runner_file, controller.signal);
-    const requests = checkRequests();
-    const stopHost = engine ? await serveChecks(ctx.root, requests.request) : null;
+    const delivery = deliveries(controller.signal, () => runCheck(engine));
+    const stopHost = engine ? await serveChecks(ctx.root, delivery.request) : null;
     const stream = startEventStream({
       identity: ctx.identity,
       env: ctx.env,
       signal: controller.signal,
-      onWork: requests.request,
+      onWork: delivery.request,
     });
     // Keep the resident watch process alive until SIGTERM/SIGINT even when SSE is unsupported
     // or disabled and no native runtime socket holds a ref'd handle.
     const keepAlive = setInterval(() => {}, 60000);
     try {
-      await deliver(controller.signal, requests, () => runCheck(engine));
+      await delivery.run();
       return { stopped: true };
     } finally {
       clearInterval(keepAlive);

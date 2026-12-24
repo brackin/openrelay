@@ -88,7 +88,7 @@ console.log(JSON.stringify({ type: 'result', exit_code: 0, session_id: 'task-fix
       }),
     );
     const listen = () =>
-      automation('listen', ['run'], { cli, env: { ...f.env, OPENRELAY_CONFIG: atlasProfile } });
+      automation(['run'], { cli, env: { ...f.env, OPENRELAY_CONFIG: atlasProfile } });
 
     // Outbound SSE wake runs a listener check when a wake hint arrives, as `listen watch` does.
     const { promise: ready, resolve: markReady } = Promise.withResolvers();

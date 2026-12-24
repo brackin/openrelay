@@ -29,10 +29,8 @@ export async function download(instance, artifact) {
     throw failed('failed (connection error or timeout)');
   }
   if (!response.ok) throw failed(`failed with status ${response.status}`);
-  if (Number(response.headers.get('Content-Length') ?? 0) > maximumDownload)
-    throw failed('is larger than expected');
   if (!response.body) throw failed('was empty');
-  // Bound the stream even for a chunked transfer or an inaccurate length header.
+  // The release's size bounds the stream, whatever length the response declares.
   const bytes = Buffer.alloc(artifact.bytes);
   let size = 0;
   for await (const chunk of response.body) {

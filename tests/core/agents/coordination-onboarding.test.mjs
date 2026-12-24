@@ -77,8 +77,7 @@ test('a restored private manual profile stays manual without its onboarding side
     profile,
     cli: resolve('cli/openrelay.mjs'),
     skillSource: resolve('skills/openrelay/SKILL.md'),
-    skillTarget: join(directory, 'skill'),
-    env: { PATH: '' },
+    env: { PATH: '', OPENRELAY_SKILL_DIRECTORY: join(directory, 'skill') },
   });
   assert.equal(result.status, 'manual');
   assert.equal(result.receiving.mode, 'manual');

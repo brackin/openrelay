@@ -36,12 +36,11 @@ const listenUsage =
 
 /**
  * The listen command.
- * @param {'listen'} command
  * @param {string[]} args
  * @param {{ cli: string, env?: NodeJS.ProcessEnv, nativeEngine?: import('./native-runtime.mjs').NativeRuntime | null }} options `cli` is the client the listener runs.
  * @returns {Promise<any>} The command's JSON result.
  */
-export async function automation(command, args, { cli, env = process.env, nativeEngine }) {
+export async function automation(args, { cli, env = process.env, nativeEngine }) {
   // The profile is checked before the options, and the state directory is created (except for
   // listen status) before the installed settings are read.
   const { profile, identity } = await loadProfile(env);
@@ -51,7 +50,6 @@ export async function automation(command, args, { cli, env = process.env, native
     { cli, env, nativeEngine, profile, identity },
     action !== 'status',
   );
-  if (command !== 'listen') throw new Error('Unknown automation command.');
   /** @type {Record<string, () => Promise<any>>} */
   const actions = {
     status: () => status(ctx),
@@ -63,8 +61,7 @@ export async function automation(command, args, { cli, env = process.env, native
     supervise: () => foreground(ctx),
     foreground: () => foreground(ctx),
     // Each check the watch runs is a fresh listen run that reads the profile and settings again.
-    watch: () =>
-      watch(ctx, (engine) => automation('listen', ['run'], { cli, env, nativeEngine: engine })),
+    watch: () => watch(ctx, (engine) => automation(['run'], { cli, env, nativeEngine: engine })),
     run: async () => {
       const result = await check(ctx);
       if ('success' in result && result.success && result.principal_id === identity.principal_id)
