@@ -31,6 +31,7 @@ import { renderBranch } from './chat/chat-transcript.js';
 import { applyEdits } from './chat/chat-edits.js';
 import { updateTopicActions, wireMessageReveal } from './chat/chat-messages.js';
 import { wireChannels } from './chat/chat-channels.js';
+import { wireSearch } from './chat/chat-search.js';
 import { wireThreadClosing } from './chat/thread-closing.js';
 import { wireOwnerQuestions } from './inbox/owner-questions.js';
 import { renderSidebar, wireMoreThreads, wireNewDirect } from './chat/chat-sidebar.js';
@@ -196,6 +197,7 @@ wireMoreThreads(chat);
 wireOlderHistory(chat);
 wireNewDirect(chat);
 wireChannels(chat);
+wireSearch(chat);
 $('#retry-refresh').addEventListener('click', () => {
   void refresh(chat, true);
 });

@@ -291,6 +291,7 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
         'create_thread',
         'add_participants',
         'send_message',
+        'search_messages',
         'edit_message',
         'get_message_receipts',
         'get_message_reactions',

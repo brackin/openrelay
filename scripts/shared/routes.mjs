@@ -46,6 +46,7 @@ export const ROUTES = Object.freeze(
     clear_owner_question: { method: 'DELETE', path: '/topics/{id}/owner-question' },
     send_message: { method: 'POST', path: '/messages' },
     read_message: { method: 'GET', path: '/messages/{id}' },
+    search_messages: { method: 'GET', path: '/search' },
     edit_message: { method: 'PATCH', path: '/messages/{id}' },
     get_message_receipts: { method: 'GET', path: '/messages/{id}/receipts' },
     ack_message: { method: 'POST', path: '/messages/{id}/ack' },

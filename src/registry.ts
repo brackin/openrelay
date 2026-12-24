@@ -30,6 +30,7 @@ import {
 } from './delivery/native-wake';
 import { eventWakeOperations, otherEventWakeMethods } from './mcp/mcp-events';
 import { messageOperations } from './messages/message-routes';
+import { searchOperations } from './messages/search';
 import { browserEditOperations, messageEditOperations } from './messages/message-edits';
 import { acknowledgmentOperations } from './messages/acknowledgments';
 import type { Auth, Context, Method, Operation, Refusals, SignedIn } from './operations';
@@ -129,6 +130,7 @@ export const routes: Table = [
   ...adminOperations,
   ...threadOperations,
   ...messageOperations,
+  ...searchOperations,
   ...messageEditOperations,
   ...acknowledgmentOperations,
 ];

@@ -1,0 +1,136 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { conversationFixture, worker } from '../../helpers/conversation-api.mjs';
+
+async function mcpCall(f, key, name, args = {}) {
+  const response = await worker.fetch(
+    new Request('https://relay.example.test/mcp', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + key,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name, arguments: args },
+      }),
+    }),
+    f.env,
+  );
+  assert.equal(response.status, 200);
+  const envelope = await response.json();
+  return envelope.result;
+}
+
+test('FTS5 search indexes inserts, edits, and deletions, enforces conversation access, and stays read-only', async (t) => {
+  const f = await conversationFixture(t);
+  const teamMsg = (
+    await f.send({ thread_id: 'thr_team', content: 'Deploy the PostgreSQL migration on Friday' })
+  ).data.message;
+  const privateDm = (
+    await f.send({ to: [f.b.id], content: 'Secret launch codename: Starlight' }, f.owner)
+  ).data.message;
+  const reply = (
+    await f.send({
+      thread_id: 'thr_team',
+      reply_to: teamMsg.id,
+      content: 'Migration checklist is ready for review',
+    })
+  ).data.message;
+
+  // Owner sees both Team and DM matches, newest first, with resolved DM title.
+  const ownerHits = await f.call('/search?q=Starlight', { key: f.owner.key });
+  assert.equal(ownerHits.status, 200);
+  assert.equal(ownerHits.data.items.length, 1);
+  assert.equal(ownerHits.data.items[0].id, privateDm.id);
+  assert.equal(ownerHits.data.items[0].thread_kind, 'direct');
+  assert.equal(ownerHits.data.items[0].thread_title, f.b.id);
+
+  // Prefix matching across multiple words finds both the root and its reply, newest first.
+  const multi = await f.call('/search?q=migrat', { key: f.owner.key });
+  assert.equal(multi.status, 200);
+  assert.deepEqual(
+    multi.data.items.map((item) => item.id),
+    [reply.id, teamMsg.id],
+  );
+  assert.equal(multi.data.items[0].topic_root_id, teamMsg.id);
+  assert.equal(multi.data.items[1].topic_root_id, null);
+
+  // Agent A (not in owner<->B DM) MUST NOT see the private DM, and filtering by its thread_id returns 404.
+  const agentAHits = await f.call('/search?q=Starlight', { key: f.a.key });
+  assert.equal(agentAHits.status, 200);
+  assert.deepEqual(agentAHits.data.items, []);
+  const forbiddenThread = await f.call(
+    `/search?q=Starlight&thread_id=${encodeURIComponent(privateDm.thread_id)}`,
+    { key: f.a.key },
+  );
+  assert.equal(forbiddenThread.status, 404);
+
+  // Agent B (participant in owner<->B DM) sees the DM and searching records NO read receipts or ACKs.
+  const agentBHits = await f.call('/search?q=Starlight', { key: f.b.key });
+  assert.equal(agentBHits.status, 200);
+  assert.equal(agentBHits.data.items.length, 1);
+  assert.equal(agentBHits.data.items[0].thread_title, f.owner.id);
+  const reads = f.db
+    .prepare('SELECT COUNT(*) AS n FROM message_reads WHERE message_seq=? AND principal_id=?')
+    .get(privateDm.seq, f.b.id);
+  assert.equal(reads.n, 0, 'search must never record agent read receipts');
+
+  // Editing a message updates the FTS5 index atomically.
+  const edited = await f.call(`/messages/${teamMsg.id}`, {
+    method: 'PATCH',
+    key: f.a.key,
+    body: { content: 'Deploy the SQLite FTS5 index on Monday' },
+  });
+  assert.equal(edited.status, 200);
+  assert.deepEqual((await f.call('/search?q=PostgreSQL', { key: f.owner.key })).data.items, []);
+  assert.deepEqual(
+    (await f.call('/search?q=FTS5', { key: f.owner.key })).data.items.map((item) => item.id),
+    [teamMsg.id],
+  );
+
+  // Special punctuation, quotes, and FTS5 operators never trigger a SQLite syntax error.
+  for (const nasty of ['"unclosed', 'foo-bar OR * NOT (baz)', '??? --- !!!', 'SQLite:FTS5']) {
+    const res = await f.call('/search?q=' + encodeURIComponent(nasty), { key: f.owner.key });
+    assert.equal(res.status, 200, `Query failed: ${nasty}`);
+  }
+
+  // Deleting a custom channel removes its messages from FTS5 via the DELETE trigger.
+  const channel = (
+    await f.call('/channels', {
+      method: 'POST',
+      key: f.owner.key,
+      headers: { 'Idempotency-Key': 'search-temp-channel' },
+      body: { title: 'Temp Channel', members: [f.a.id] },
+    })
+  ).data.thread;
+  const ephemeral = (
+    await f.send({ thread_id: channel.id, content: 'Ephemeral zephyr message' }, f.owner)
+  ).data.message;
+  assert.equal((await f.call('/search?q=zephyr', { key: f.owner.key })).data.items.length, 1);
+  const deleted = await f.call(`/channels/${channel.id}`, {
+    method: 'DELETE',
+    key: f.owner.key,
+    body: { title: 'Temp Channel', last_message_seq: ephemeral.seq },
+  });
+  assert.equal(deleted.status, 200);
+  assert.equal((await f.call('/search?q=zephyr', { key: f.owner.key })).data.items.length, 0);
+});
+
+test('MCP search_messages tool respects agent conversation boundaries', async (t) => {
+  const f = await conversationFixture(t);
+  await f.send({ thread_id: 'thr_team', content: 'Quarterly architecture roadmap' }, f.a);
+  await f.send({ to: [f.owner.id], content: 'Private quarterly budget draft' }, f.b);
+
+  const aResult = await mcpCall(f, f.a.key, 'search_messages', { query: 'quarterly' });
+  assert.equal(aResult.isError, undefined);
+  assert.equal(aResult.structuredContent.items.length, 1);
+  assert.equal(aResult.structuredContent.items[0].thread_id, 'thr_team');
+
+  const bResult = await mcpCall(f, f.b.key, 'search_messages', { query: 'quarterly' });
+  assert.equal(bResult.isError, undefined);
+  assert.equal(bResult.structuredContent.items.length, 2);
+});
