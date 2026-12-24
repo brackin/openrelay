@@ -130,7 +130,7 @@ test(
     assert.match(await page.textContent('#auth-error'), /SETUP_SECRET/);
     assert.equal(await page.isVisible('#setup-help[open]'), true);
     assert.match(await page.textContent('#setup-help'), /\.dev\.vars/);
-    await page.locator('#auth-key').fill(setupSecret);
+    await page.locator('#auth-key').fill('SETUP_SECRET=' + setupSecret);
     await page.locator('#auth-submit').click();
     await page.locator('#field-secret').waitFor();
     const key = await page.locator('#field-secret').inputValue();

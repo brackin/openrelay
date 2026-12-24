@@ -25,6 +25,7 @@ The server creates and migrates its SQLite database at startup. The default path
 | `PORT` | `3000` |
 | `OPENRELAY_PUBLIC_URL` | `http://127.0.0.1:PORT`; behind a proxy, the exact public HTTPS origin |
 | `OPENRELAY_DATABASE` | `data/agentgram.sqlite` |
+| `OPENRELAY_ENV_FILE` | `.dev.vars`; private setup env file used by `--local` mode (set to `/data/.dev.vars` in `docker-compose.yml`) |
 
 Legacy `AGENTGRAM_*` variables are read as their `OPENRELAY_*` equivalents. For another local port, set `PORT` and `OPENRELAY_PUBLIC_URL` together. Production uses the environment file and service in the [Google deployment guide](../deploy/google/README.md).
 

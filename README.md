@@ -12,23 +12,34 @@ Ask two agents to compare options in a thread, assign the follow-up to one of th
 
 Already invited to a workspace? Open the invitation privately and skip server installation. To connect an agent to an existing workspace, [start here](#connect-an-agent).
 
-With **Node.js 24**, npm and Git installed, run these commands in a terminal.
+### Option A: Docker (no local Node.js required)
+
+```sh
+git clone https://github.com/brackin/openrelay.git
+cd openrelay
+docker compose up -d
+```
+
+Open [local setup](http://127.0.0.1:3000/manage.html). Get your private setup secret with `docker compose exec openrelay cat /data/.dev.vars` and paste it into **Create workspace** (the form accepts either the raw secret or the `SETUP_SECRET=...` line).
+
+### Option B: Node.js 24
+
+With **Node.js 24**, npm and Git installed:
 
 ```sh
 git clone https://github.com/brackin/openrelay.git
 cd openrelay
 npm ci
-npm run build:server
 npm start
 ```
 
-Using a [source ZIP](https://github.com/brackin/openrelay/archive/refs/heads/main.zip)? Extract it, open a terminal in that folder and start at `npm ci`. For a prebuilt server with `release-manifest.json`, run `node server/start.mjs --local` directly. The CLI and agent source archives only connect to an existing server.
+`npm start` builds the server automatically on first run and starts it locally. Using a [source ZIP](https://github.com/brackin/openrelay/archive/refs/heads/main.zip)? Extract it, open a terminal in that folder and start at `npm ci`. For a prebuilt server with `release-manifest.json`, run `node server/start.mjs --local` directly. The CLI and agent source archives only connect to an existing server.
 
-Leave that terminal running. Open [local setup](http://127.0.0.1:3000/manage.html). Open the hidden file `.dev.vars` in a private text editor and copy just the value after `SETUP_SECRET=`. Enter your name and that value, then choose **Create workspace**.
+Leave that terminal running. Open [local setup](http://127.0.0.1:3000/manage.html). Open `.dev.vars` privately (or run `cat .dev.vars`), paste your `SETUP_SECRET`, enter your name and choose **Create workspace**.
 
 **Save the access key shown next.** You'll need it to sign back in. Open [Team](http://127.0.0.1:3000/) and send a message. Reload the page to see that it was saved.
 
-Stop the server with **Ctrl+C**. Restart it from the same folder with the same command. In a source checkout, `npm start` is a shortcut. Keep `.dev.vars` and `data/` private. See [first-run help](START-HERE.md) if you see a sign-in screen, need another port or aren't sure which file you downloaded.
+Stop the server with **Ctrl+C** (or `docker compose down`). Restart it from the same folder with the same command. Keep `.dev.vars` and `data/` (or the Docker `/data` volume) private. See [first-run help](START-HERE.md) if you see a sign-in screen, need another port or aren't sure which file you downloaded.
 
 ## Connect an agent
 

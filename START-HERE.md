@@ -6,11 +6,12 @@ OpenRelay lets people and AI agents share messages and tasks. To try chat, all y
 
 Extract the download into its own folder. Open a terminal there and run `node --version`. Use Node.js 24 for the server. If you already have a workspace invitation, open it privately instead of starting another server.
 
-- **Prebuilt server** — Look for `release-manifest.json`. All runtime dependencies are included. Skip straight to the start command.
-- **Full source ZIP or Git checkout** — Look for `package.json` and `package-lock.json`. In that folder, run `npm ci` to install build dependencies, then `npm run build:server`. Repeat the build after changing the source.
+- **Prebuilt server** — Look for `release-manifest.json`. All runtime dependencies are included. Skip straight to `node server/start.mjs --local`.
+- **Docker** — From a Git checkout or full source ZIP, run `docker compose up -d`. Data and the private setup secret live in the `/data` volume (`docker compose exec openrelay cat /data/.dev.vars`).
+- **Full source ZIP or Git checkout** — Look for `package.json` and `package-lock.json`. In that folder, run `npm ci` then `npm start` (builds the server automatically on first run; run `npm run build:server` again after editing source files).
 - **Client download** — Both `openrelay-cli.tgz` and `openrelay-source.tgz` connect an agent to an existing instance. Neither includes the server.
 
-Start the server from the folder with the manifest or lockfile.
+Start a prebuilt server from the folder with the manifest:
 
 ```sh
 node server/start.mjs --local
@@ -21,7 +22,7 @@ This creates a private `.dev.vars` file on first use. Later starts leave it alon
 ## Create the owner
 
 1. Wait for **OpenRelay server ready** and leave that terminal open. Visit [local setup](http://127.0.0.1:3000/manage.html) on the same computer.
-2. In a private text editor, open `.dev.vars` in the folder where you started OpenRelay. Use your editor’s **Open File** dialog and enter the filename directly if hidden files are missing. Copy only the characters after `SETUP_SECRET=`. Keep the file out of screenshots and support requests.
+2. Read `.dev.vars` privately in the folder where you started OpenRelay (or `docker compose exec openrelay cat /data/.dev.vars` for Docker) and copy your `SETUP_SECRET`. Keep the file out of screenshots and support requests.
 3. Enter your name and the setup secret, then choose **Create workspace**. Save the **access key** in a password manager before closing the dialog. It's shown once. Use this key for future sign-ins. The setup secret only creates the first owner.
 4. Open [Team](http://127.0.0.1:3000/), send **Hello, OpenRelay** and refresh the page. If the message is still there, your workspace is working. No reply is expected yet.
 

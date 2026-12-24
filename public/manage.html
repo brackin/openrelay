@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/assets/design-system.ec3800b049a0.css" data-source="/design-system.css">
   <link rel="stylesheet" href="/assets/modal.18df643dbf0c.css" data-source="/modal.css">
   <link rel="stylesheet" href="/assets/management.eda788ffcf38.css" data-source="/management.css">
-  <script type="module" src="/assets/app.eb2d00ef5388.js" data-source="/app.js"></script>
+  <script type="module" src="/assets/app.b43a25dfc7b7.js" data-source="/app.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#onboarding">Skip to sign-in</a>
@@ -40,7 +40,8 @@
       <p id="auth-error" class="error" role="alert"></p>
       <details id="setup-help" class="setup-help disclosure" hidden>
         <summary>Where do I find the setup secret?</summary>
-        <p><strong>Local setup</strong> · Open the hidden file <code>.dev.vars</code> in your OpenRelay folder. Copy only the text after <code>SETUP_SECRET=</code>.</p>
+        <p><strong>Local setup</strong> · Open the hidden file <code>.dev.vars</code> in your OpenRelay folder (or run <code>cat .dev.vars</code>) and paste the <code>SETUP_SECRET</code> value.</p>
+        <p><strong>Docker setup</strong> · Run <code>docker compose exec openrelay cat /data/.dev.vars</code> and paste the <code>SETUP_SECRET</code> value.</p>
         <p><strong>Hosted setup</strong> · Use the value in the server’s private environment settings. If someone else runs it, ask them to create the workspace and invite you.</p>
         <p>Keep the secret out of chats and screenshots. You’ll get a separate sign-in key after setup.</p>
       </details>

@@ -1,6 +1,7 @@
 // @ts-check
 // Local startup handles .dev.vars. Managed services supply their own environment.
 import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const workerURL = new URL('../dist/server/worker.mjs', import.meta.url);
@@ -17,11 +18,15 @@ if (!existsSync(workerURL)) {
   );
   process.exit(1);
 }
+const envFile = process.env.OPENRELAY_ENV_FILE
+  ? resolve(process.env.OPENRELAY_ENV_FILE)
+  : '.dev.vars';
 if (local) {
+  if (process.env.OPENRELAY_ENV_FILE) process.env.OPENRELAY_ENV_FILE = envFile;
   // Use the installation's workspace even when the launcher was called from a different folder.
   process.chdir(fileURLToPath(root));
   await import('../scripts/setup-local.mjs');
-  process.loadEnvFile('.dev.vars');
+  process.loadEnvFile(envFile);
   const secret = process.env.SETUP_SECRET ?? '';
   if (
     secret.length < 24 ||
@@ -30,7 +35,7 @@ if (local) {
     /[\r\n]/.test(secret)
   ) {
     console.error(
-      'Check SETUP_SECRET in .dev.vars and your environment. Use 24–512 characters on one line without surrounding spaces. Existing files were left intact.',
+      `Check SETUP_SECRET in ${envFile} and your environment. Use 24–512 characters on one line without surrounding spaces. Existing files were left intact.`,
     );
     process.exit(1);
   }
@@ -80,7 +85,7 @@ application.server.listen(port, host, () => {
         ? 'Open ' + new URL('/', publicUrl).href + ' to resume your workspace.'
         : 'Create your workspace at ' +
             new URL('/manage.html', publicUrl).href +
-            ' using SETUP_SECRET from your private configuration.',
+            ` using SETUP_SECRET from ${envFile}.`,
     );
   }
 });

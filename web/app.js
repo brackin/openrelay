@@ -100,6 +100,11 @@ $('#auth-form').addEventListener('submit', async (event) => {
   $('button#auth-switch').disabled = true;
   try {
     let accessKey = $('input#auth-key').value.trim();
+    if (state.authMode === 'setup')
+      accessKey = accessKey
+        .replace(/^SETUP_SECRET\s*=\s*/, '')
+        .replace(/^(['"])(.*)\1$/, '$2')
+        .trim();
     const named = state.authMode !== 'login';
     if (named) {
       const name = $('input#auth-name').value.trim();

@@ -16,6 +16,7 @@
     "check": "tsc && tsc -p config/tsconfig.node.json && tsc -p config/tsconfig.browser.json && tsc -p config/tsconfig.sw.json",
     "lint": "oxlint --type-aware --report-unused-disable-directives && oxfmt --check",
     "format": "oxfmt",
+    "prestart": "node scripts/build/ensure-server.mjs",
     "start": "node server/start.mjs --local",
     "setup:local": "node scripts/setup-local.mjs",
     "client": "node scripts/agent.mjs",

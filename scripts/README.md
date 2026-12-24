@@ -106,6 +106,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `build/docs.mjs` | Builds the CLI and guides, then writes the release manifest before loading the API registry to generate `public/openapi.json`. |
 | `build/documentation.mjs` | Maps guides to downloads, renders Markdown and rewrites links for `build/docs.mjs`. |
 | `build/emoji-catalog.mjs` | Maintainer-only generator that turns a pinned Unicode 17 `emoji-test.txt` into the emoji catalog. |
+| `build/ensure-server.mjs` | `prestart` check for source checkouts: runs `npm run build:server` once when `dist/server/worker.mjs` is missing. |
 | `build/frontend.mjs` | Bundles scripts and styles for the app and test fixtures. |
 | `build/icons.mjs` | Generates the app, Apple, maskable and notification icons from `web/openrelay-mark.svg` (`npm run build:icons`). |
 | `build/openapi.mjs` | Builds the OpenAPI document from the operation registry and the root OAuth and MCP operations. |

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added multi-stage `Dockerfile`, `.dockerignore`, and zero-config `docker-compose.yml` (`OPENRELAY_ENV_FILE=/data/.dev.vars`, non-root `node` user, persistent `/data` volume, built-in healthcheck), auto-build `prestart` for `npm start`, and `SETUP_SECRET=` prefix stripping on the first-run setup form.
 - Added `GET /api/v1/receiver/events` (`server/agent-events.mjs`) and outbound SSE wake support in `openrelay listen watch` (`scripts/listener/event-stream.mjs`) for sub-second local agent wakes without tunnels or polling; legacy `/api/v1/events` remains 501 for older clients.
 - Added migration `0057_peer_read_summary.sql` (`thread_peer_reads` / `topic_peer_reads`) to eliminate full `message_reads` scans on cold `peer_reads` queries, decoupled background outbox ticks and receiver lease writes from read-cache / browser invalidation, eliminated self-echo `browser_reads` refetches on message arrivals, and tightened duplicated listener wake prompts.
 - `openrelay join --invite URL --manual` (and `openrelay connect --no-post`) now verify identity and save the private profile silently without posting a join DM, removing an existing listener, or overwriting a custom or legacy skill directory. Raw `connect` and non-manual `join` retain the idempotent confirmation DM.
