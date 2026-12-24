@@ -168,9 +168,7 @@ export const verificationFailure = (error) =>
     ? error
     : new McpEventError(
         -32015,
-        error?.name === 'AbortError' || error?.code === 'timeout'
-          ? 'timeout'
-          : 'callback_unreachable',
+        error?.code === 'timeout' ? 'timeout' : 'callback_unreachable',
         'Callback verification failed.',
       );
 

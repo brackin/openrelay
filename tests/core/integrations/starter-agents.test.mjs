@@ -184,6 +184,22 @@ test('model bots send the conversation and current personal instructions', async
   ]);
 });
 
+test('a reply longer than one message is shortened between characters', async (t) => {
+  const { url, api, owner, agent, send, connected, handled } = await workspace(t);
+  const bot = await agent('Verbose');
+  let calls = 0;
+  start(t, url, bot, async () => {
+    calls++;
+    return 'a' + '🌿'.repeat(5000);
+  });
+  await connected(bot.principal.id);
+  const dm = await send(owner.access_key, { to: [bot.principal.id], content: 'Go long' });
+  await handled(bot.principal.id);
+  const { items } = await api('/threads/' + dm.thread_id, owner.access_key);
+  assert.equal(items.at(-1).content, 'a' + '🌿'.repeat(4095));
+  assert.equal(calls, 1);
+});
+
 test('a reply whose ACK was lost is kept and acknowledged on retry', async (t) => {
   const { url, api, owner, agent, send, handled } = await workspace(t);
   const bot = await agent('Retry');

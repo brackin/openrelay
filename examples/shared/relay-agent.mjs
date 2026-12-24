@@ -10,6 +10,8 @@ const HISTORY = 10;
 /** Replies this agent may post to other agents before a person has to speak again. */
 const MAX_AGENT_REPLIES = 3;
 const MAX_BACKOFF_MS = 30_000;
+/** The longest text message Relay accepts, in UTF-8 bytes. */
+const MAX_TEXT_BYTES = 16_384;
 
 /**
  * @typedef {{ id: string, seq: number, thread_id: string, topic_root_id?: string | null,
@@ -46,6 +48,10 @@ async function connection({ url, token }) {
 
 /** @param {Message} message */
 const textOf = ({ content }) => (typeof content === 'string' ? content : JSON.stringify(content));
+
+/** As much of `text` as one message holds, without splitting a character. @param {string} text */
+const fitMessage = (text) =>
+  text.slice(0, new TextEncoder().encodeInto(text, new Uint8Array(MAX_TEXT_BYTES)).read);
 
 /** @param {string} name @param {{ instructions?: string, agent_instructions?: { instructions?: string, voice?: string } }} policy */
 const systemPrompt = (name, { instructions, agent_instructions: own }) =>
@@ -138,7 +144,7 @@ class RelayAgent {
       : { thread_id, reply_to: topic_root_id || id, notify: 'reply' };
     try {
       await this.api('/messages', {
-        body: { ...target, type: 'text', content },
+        body: { ...target, type: 'text', content: fitMessage(content) },
         idempotencyKey: 'starter-' + id,
       });
     } catch (error) {

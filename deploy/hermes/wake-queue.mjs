@@ -8,7 +8,7 @@ export const MAX_BODY = 65536;
 const REPLAY_MS = 300000;
 
 /**
- * @typedef {{ attempts: number, next_at: number, subscription_id: string | null, refresh_at: number }} QueueState
+ * @typedef {{ attempts: number, next_at: number }} QueueState
  */
 
 /** @param {string} code */
@@ -90,7 +90,7 @@ export class WakeQueue {
     this.db = new DatabaseSync(path);
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,received_at INTEGER NOT NULL,completed_at INTEGER);
-      CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY CHECK(id=1),attempts INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0,subscription_id TEXT,refresh_at INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY CHECK(id=1),attempts INTEGER NOT NULL DEFAULT 0,next_at INTEGER NOT NULL DEFAULT 0);
       INSERT OR IGNORE INTO state(id) VALUES(1);`);
   }
   /** @template T @param {() => T} change */
@@ -145,12 +145,6 @@ export class WakeQueue {
     this.db
       .prepare('UPDATE state SET attempts=?,next_at=? WHERE id=1')
       .run(attempts, now + Math.min(900000, 30000 * 2 ** (attempts - 1)));
-  }
-  /** @param {string} id @param {number} refreshAt */
-  subscribed(id, refreshAt) {
-    this.db
-      .prepare('UPDATE state SET subscription_id=?,refresh_at=? WHERE id=1')
-      .run(id, refreshAt);
   }
   close() {
     this.db.close();

@@ -197,7 +197,7 @@ export class McpEventDelivery extends Outbox {
       return null;
     }
     if (row.attempts >= MAX_ATTEMPTS) {
-      this.stop(row, 'failed', stamp);
+      this.fail(row, seq, stamp);
       return null;
     }
     return { seq, count: batch.count, latest: batch.latest };

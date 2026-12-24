@@ -110,20 +110,20 @@ function clientName(value: unknown) {
   if (!name) bad('invalid_client_metadata', 'Provide a client name.');
   return name;
 }
+const listOf = (value: unknown, allowed: (item: unknown) => boolean) =>
+  Array.isArray(value) && value.length > 0 && value.every(allowed);
 /** Optional client metadata may only restate what this server supports: public clients with PKCE
  * and no secret, code and refresh grants, and code responses. Checked in this order. */
 function checkClientMetadata(b: Record<string, unknown>) {
-  const { token_endpoint_auth_method: method, grant_types: grants, response_types: types } = b;
+  const {
+    token_endpoint_auth_method: method = 'none',
+    grant_types: grants = ['authorization_code'],
+    response_types: types = ['code'],
+  } = b;
   const refuse = (message: string) => bad('invalid_client_metadata', message);
-  if (method !== undefined && method !== 'none')
-    refuse('This server uses public clients with PKCE and no client secret.');
-  if (
-    grants !== undefined &&
-    !(Array.isArray(grants) && grants.length > 0 && grants.every(isGrantType))
-  )
-    refuse('Unsupported grant type.');
-  if (types !== undefined && !(Array.isArray(types) && types.length === 1 && types[0] === 'code'))
-    refuse('Only code responses are supported.');
+  if (method !== 'none') refuse('This server uses public clients with PKCE and no client secret.');
+  if (!listOf(grants, isGrantType)) refuse('Unsupported grant type.');
+  if (!listOf(types, (type) => type === 'code')) refuse('Only code responses are supported.');
 }
 /** 1–10 callback URLs, without duplicates. */
 function callbackUris(value: unknown) {

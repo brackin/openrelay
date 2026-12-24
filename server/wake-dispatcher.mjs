@@ -18,14 +18,14 @@ const STALLED_MS = 5 * 60000;
 // The gap after each attempt and the hourly cap, per provider. Every Claude routine fire starts a
 // new cloud session (no idempotency; 30 fires an hour per routine), so a run gets three minutes
 // to handle and acknowledge its mail before another is asked for, and retries wait as long.
+/** @type {{ [provider: string]: { cooldownMs: number, perHour: number } }} */
 const LIMITS = {
   grokbot: { cooldownMs: 2000, perHour: 120 },
   claude: { cooldownMs: 3 * 60000, perHour: 20 },
   webhook: { cooldownMs: 2000, perHour: 120 },
 };
-/** @param {unknown} provider */
-const limits = (provider) =>
-  provider === 'claude' ? LIMITS.claude : provider === 'webhook' ? LIMITS.webhook : LIMITS.grokbot;
+/** @param {string | undefined} provider */
+const limits = (provider = 'grokbot') => LIMITS[provider];
 /** @param {number | string} value */
 const iso = (value) => new Date(value).toISOString();
 
@@ -342,7 +342,7 @@ export class NativeWakeDispatcher extends Outbox {
       return null;
     }
     if (record.attempts >= MAX_ATTEMPTS) {
-      this.stop(record, 'failed', stamp);
+      this.fail(record, record.batch_seq, stamp);
       return null;
     }
     if (record.cooldown_until > stamp) {

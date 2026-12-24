@@ -143,15 +143,14 @@ export class McpEventsService extends McpEventDelivery {
     return { id, prior };
   }
   /**
-   * Verification POSTs a challenge signed with the new secret only, and reads the echo.
+   * Verification POSTs a challenge signed with the new secret only, and reads the echo. The
+   * fetcher applies the time limit; the controller lets close() stop it.
    * @param {{ id: string, url: string, secret: string }} subscription @param {string} body @param {string} eventId
    */
   async request(subscription, body, eventId) {
     if (this.stopped) throw new Error('MCP events service is closing.');
     const controller = new AbortController();
     this.controllers.add(controller);
-    const timer = setTimeout(() => controller.abort(), this.transport.timeoutMs);
-    timer.unref();
     try {
       return await this.fetcher(subscription.url, {
         method: 'POST',
@@ -170,7 +169,6 @@ export class McpEventsService extends McpEventDelivery {
         body,
       });
     } finally {
-      clearTimeout(timer);
       this.controllers.delete(controller);
     }
   }
@@ -325,10 +323,15 @@ export class McpEventsService extends McpEventDelivery {
       );
   }
   /**
-   * Queues current mail for a new, revived or rotated subscription; a renewal keeps its queue.
+   * Queues current mail for a new or revived subscription, or one whose new secret may fix failed
+   * deliveries. A renewal keeps its queue.
    * @param {Subscription} subscription
    */
   queueSubscription({ binding, id, savedAt, rotated, revived }) {
+    const failed = this.db
+      .prepare("SELECT 1 FROM mcp_event_queue WHERE subscription_id=? AND state='failed'")
+      .get(id);
+    const restart = Number(revived || (rotated && !!failed));
     this.db
       .prepare(`INSERT INTO mcp_event_queue(subscription_id,target_seq,state,next_attempt_at,updated_at)
           SELECT ?,COALESCE(MAX(d.message_seq),0),CASE WHEN COUNT(d.message_seq)>0 THEN 'queued' ELSE 'idle' END,
@@ -345,18 +348,18 @@ export class McpEventsService extends McpEventDelivery {
         savedAt + COALESCE,
         savedAt,
         binding.principal_id,
-        Number(revived),
-        Number(revived),
+        restart,
+        restart,
         Number(rotated),
-        Number(revived),
+        restart,
         Number(rotated),
         savedAt + COALESCE,
         Number(rotated || revived),
         Number(rotated || revived),
-        Number(revived),
-        Number(revived),
-        Number(revived),
-        Number(revived),
+        restart,
+        restart,
+        restart,
+        restart,
       );
   }
   /** @param {any} context @param {unknown} params */

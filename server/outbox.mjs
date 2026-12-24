@@ -219,6 +219,11 @@ export class Outbox {
       stamp,
     );
   }
+  /** Gives up on a batch. Mail that arrived after it still gets its own event. @param {QueueRow} row @param {number} batchSeq @param {number} stamp */
+  fail(row, batchSeq, stamp) {
+    if (this.pendingWake(row.principal_id, 'latest') > batchSeq) this.retire(row, stamp);
+    else this.stop(row, 'failed', stamp);
+  }
   /**
    * A fresh event can otherwise start a second worker on the same unhandled inbox.
    * Only hold a follow-up while an accepted delivery is actually outstanding.
@@ -294,7 +299,7 @@ export class Outbox {
   /**
    * Records an attempt on the row that still holds its lease: accepted mail moves
    * accepted_seq (and queues newer mail after the cooldown); anything else retries
-   * with backoff until the attempt limit or a final refusal.
+   * with backoff until the attempt limit or a final refusal, which fail() then settles.
    * @param {QueueRow} current @param {Claim} claim @param {Attempt} attempt
    */
   settle(current, { lease, batchSeq }, attempt) {
@@ -334,5 +339,6 @@ export class Outbox {
       current[key],
       lease,
     );
+    if (final) this.fail(current, batchSeq, finished);
   }
 }

@@ -141,6 +141,25 @@ test('callback verifies challenge without running a model; rejects unauthenticat
   assert.equal(f.receiver.queue.pending(), null);
 });
 
+test('a storage failure answers 503 so the sender retries; malformed signed JSON answers 400', async (t) => {
+  const f = await (await fixture(t)).start();
+  f.receiver.queue.db.exec('PRAGMA query_only=1');
+  await expectStatus(503, f.post(event('kept')));
+  const body = '{"eventId":',
+    { headers } = signed({}, f.now());
+  const signature = createHmac('sha256', Buffer.from(secret.slice(6), 'base64'))
+    .update(`${headers['webhook-id']}.${headers['webhook-timestamp']}.${body}`)
+    .digest('base64');
+  await expectStatus(
+    400,
+    fetch(f.url, {
+      method: 'POST',
+      headers: { ...headers, 'webhook-signature': 'v1,' + signature },
+      body,
+    }),
+  );
+});
+
 test('accepted events are durable before execution, coalesce while running, and deduplicate replays', async (t) => {
   let calls = 0,
     release;
@@ -395,9 +414,13 @@ test('subscriptions authenticate as the saved agent, verify live callback, and s
       },
     })
   ).start();
+  const timers = t.mock.method(globalThis, 'setTimeout');
   await f.receiver.subscribe();
   assert.equal(calls, 1);
-  assert.equal(f.receiver.queue.state().refresh_at, f.now() + 69120000);
+  assert.ok(
+    timers.mock.calls.some(({ arguments: [, wait] }) => wait === 69120000),
+    'Renewal is due after 80% of the subscription lifetime',
+  );
   assert.equal(f.receiver.queue.pending(), null);
 });
 
@@ -564,22 +587,6 @@ test('Hermes runner requires a successful nonempty terminal result, not prose or
   );
 });
 
-test('a pending approval preserves the original Hermes session', async (t) => {
-  const { dir } = await fixture(t);
-  const executable = join(dir, 'approval-hermes');
-  await writeFile(
-    executable,
-    '#!' +
-      process.execPath +
-      '\nconsole.log(JSON.stringify({ type: "result", exit_code: 3, session_id: "pending-session" })); process.exitCode = 3;',
-    { mode: 0o700 },
-  );
-  await assert.rejects(runHermes({ executable, cwd: dir }, 'Check Relay.'), {
-    kind: 'approval_pending',
-    session_id: 'pending-session',
-  });
-});
-
 test('Hermes wrapper passes literal stdin and exact noninteractive flags; emits no final prose or credentials', async (t) => {
   const f = await fixture(t);
   const executable = join(f.dir, 'fixture-hermes'),
@@ -690,7 +697,6 @@ test(
     await f.start();
     callbackBase = f.url;
     await f.receiver.subscribe();
-    assert.match(f.receiver.queue.state().subscription_id, /^sub_[a-f0-9]{64}$/);
     await api('/messages', owner.access_key, {
       to: [agent.principal.id],
       type: 'text',

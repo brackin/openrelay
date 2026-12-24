@@ -280,6 +280,28 @@ test('redirects are terminal, repeated provider failures are bounded, and hourly
   assert.equal((await f.row()).state, 'accepted');
 });
 
+test('mail that arrives during a refused wake gets its own attempt', async (t) => {
+  let calls = 0;
+  const f = await fixture(t, {
+    fetcher: async () => {
+      calls++;
+      if (calls === 1) newer = await f.send();
+      return new Response('', { status: calls === 1 ? 400 : 200 });
+    },
+  });
+  let newer;
+  await f.wake.configure('a', target);
+  await f.send();
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal((await f.row()).state, 'queued');
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(calls, 2);
+  assert.equal((await f.row()).state, 'accepted');
+  assert.equal((await f.row()).accepted_seq, newer);
+});
+
 test('acknowledged pending mail is skipped and disabling permanently disconnects native wake', async (t) => {
   const f = await fixture(t);
   await f.wake.configure('a', target);

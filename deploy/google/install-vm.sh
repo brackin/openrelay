@@ -98,7 +98,8 @@ finally:
         os.unlink(name)
 PY
 
-if systemctl is-active --quiet openrelay.service; then
+# Stop an installed service even while it restarts after a crash, so nothing writes during the backup.
+if systemctl cat openrelay.service >/dev/null 2>&1; then
   systemctl stop openrelay.service
 fi
 if [[ -f /var/lib/openrelay/data/openrelay.sqlite ]]; then
