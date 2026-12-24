@@ -14,6 +14,8 @@ const MAX_IN_FLIGHT = 4;
 // worker can delay a later batch. Never extend this deadline as mail arrives.
 const HANDLING_MS = 45000;
 export const WINDOW_MS = 3600000;
+// The longest wait a provider may ask for with Retry-After.
+const MAX_DEFER_MS = 86400000;
 export const activeStates = ['queued', 'sending', 'retrying', 'rate_limited'];
 
 /**
@@ -138,6 +140,7 @@ export class Outbox {
     const stamp = this.clock(),
       { table, key } = this.transport;
     this.beforeTick(stamp);
+    this.forgetFuture(stamp);
     this.backlog = this.inFlight.size >= MAX_IN_FLIGHT;
     if (this.backlog) return;
     // Look ahead one poll in the existing indexed scan. A timer can fire early, or
@@ -169,6 +172,25 @@ export class Outbox {
   }
   /** @param {number} _stamp */
   beforeTick(_stamp) {}
+  /**
+   * A clock corrected backwards leaves times no attempt could have set. Without this, the row
+   * would wait until the wrong time comes around. @param {number} stamp
+   */
+  forgetFuture(stamp) {
+    const { table } = this.transport,
+      soon = stamp + WINDOW_MS;
+    this.write(
+      `UPDATE ${table} SET cooldown_until=MIN(cooldown_until,?),lease_until=MIN(lease_until,?),next_attempt_at=MIN(next_attempt_at,?)
+      WHERE cooldown_until>? OR lease_until>? OR next_attempt_at>CASE state WHEN 'retrying' THEN ? ELSE ? END`,
+      stamp,
+      stamp,
+      stamp,
+      soon,
+      soon,
+      stamp + MAX_DEFER_MS,
+      soon,
+    );
+  }
   /** @param {string} _id @returns {Promise<void>} */
   async dispatch(_id) {
     throw new Error('A transport dispatches its own rows.');
@@ -272,7 +294,6 @@ export class Outbox {
     timer.unref();
     /** @type {Attempt} */ const attempt = { status: null, retryAfter: 0, error: null };
     try {
-      if (this.stopped) throw new Error('The outbox is closing.');
       const response = await this.fetcher(url, {
         ...init,
         method: 'POST',
@@ -285,7 +306,7 @@ export class Outbox {
           header &&
           (/^\d+$/.test(header) ? this.clock() + Number(header) * 1000 : Date.parse(header));
         if (typeof parsed === 'number' && Number.isFinite(parsed))
-          attempt.retryAfter = Math.min(this.clock() + 86400000, parsed);
+          attempt.retryAfter = Math.min(this.clock() + MAX_DEFER_MS, parsed);
       }
       await response.body?.cancel();
     } catch (error) {
@@ -296,14 +317,22 @@ export class Outbox {
     }
     return attempt;
   }
+  /** Whether another attempt could never succeed. @param {Attempt} attempt */
+  refused({ status, error }) {
+    return (
+      this.transport.terminal(error) ||
+      (status !== null && ![408, 429].includes(status) && status < 500)
+    );
+  }
   /**
    * Records an attempt on the row that still holds its lease: accepted mail moves
    * accepted_seq (and queues newer mail after the cooldown); anything else retries
-   * with backoff until the attempt limit or a final refusal, which fail() then settles.
+   * with backoff until the attempt limit or a final refusal, which fail() then settles. An attempt
+   * this server's own stop interrupted does not count; its batch and event stay fixed.
    * @param {QueueRow} current @param {Claim} claim @param {Attempt} attempt
    */
   settle(current, { lease, batchSeq }, attempt) {
-    const { table, key, clears, time, accepted, delay, terminal } = this.transport,
+    const { table, key, clears, time, accepted, delay } = this.transport,
       finished = this.clock(),
       status = attempt.status;
     if (accepted(status)) {
@@ -323,10 +352,18 @@ export class Outbox {
       );
       return;
     }
-    const final =
-      terminal(attempt.error) ||
-      current.attempts >= MAX_ATTEMPTS ||
-      (status !== null && ![408, 429].includes(status) && status < 500);
+    if (this.stopped && status === null) {
+      this.write(
+        `UPDATE ${table} SET state='retrying',attempts=MAX(1,attempts-1),lease_id=NULL,lease_until=NULL,
+        next_attempt_at=MAX(?,cooldown_until),updated_at=? WHERE ${key}=? AND lease_id=?`,
+        finished,
+        time(finished),
+        current[key],
+        lease,
+      );
+      return;
+    }
+    const final = this.refused(attempt) || current.attempts >= MAX_ATTEMPTS;
     this.write(
       `UPDATE ${table} SET state=?,lease_id=NULL,lease_until=NULL,next_attempt_at=?,last_http_status=?,updated_at=?
       WHERE ${key}=? AND lease_id=?`,

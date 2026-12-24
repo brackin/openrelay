@@ -70,7 +70,9 @@ const acknowledgeMessages = operation({
       message_id: identifier.optional().describe('One message ID, when acknowledging just one.'),
     },
     request: ({ message_ids, message_id }) => ({
-      body: { message_ids: message_ids ?? (message_id === undefined ? [] : [message_id]) },
+      body: {
+        message_ids: [...(message_ids ?? []), ...(message_id === undefined ? [] : [message_id])],
+      },
     }),
     // One message_id keeps the single form's answer, including its 404.
     present: (result, { message_ids, message_id }) =>

@@ -1,5 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { request } from 'node:http';
+import { connect } from 'node:net';
+import { text as textOf } from 'node:stream/consumers';
 import { nativeApplication } from '../../helpers/native-server.mjs';
 
 async function fixture(t, handler) {
@@ -119,7 +123,11 @@ test('HTTP error handling returns a safe response for non-Error throws and inval
     });
     assert.equal(response.status, 500);
     assert.deepEqual(await response.json(), {
-      error: { code: 'server_error', message: 'Server is unavailable.' },
+      error: {
+        code: 'server_error',
+        message: 'Server is unavailable.',
+        request_id: response.headers.get('X-Request-Id'),
+      },
     });
   }
 });
@@ -165,4 +173,50 @@ test('waitUntil work does not delay HTTP responses and drains before storage clo
   await closing;
   assert.deepEqual({ ...queried }, { available: 1 });
   assert.throws(() => app.database.prepare('SELECT 1').get(), /database is not open/);
+});
+
+test('a connection that never finishes its request does not hold up a stop', async (t) => {
+  const app = await fixture(t, { fetch: () => Response.json({ ok: true }) });
+  await new Promise((resolveListen) => app.server.listen(0, '127.0.0.1', resolveListen));
+  const { port } = app.server.address();
+  for (const sent of [
+    '',
+    'GET / HTTP/1.1\r\nHost: x',
+    'POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\nhalf',
+  ]) {
+    const socket = connect(port, '127.0.0.1');
+    socket.on('error', () => {});
+    await once(socket, 'connect');
+    socket.write(sent);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const started = Date.now();
+  await app.close();
+  assert.ok(Date.now() - started < 6000);
+  assert.throws(() => app.database.prepare('SELECT 1').get(), /database is not open/);
+});
+
+test('errors the host answers itself keep the API error shape', async (t) => {
+  const app = await fixture(t, { fetch: () => Response.json({ ok: true }) });
+  await new Promise((resolveListen) => app.server.listen(0, '127.0.0.1', resolveListen));
+  const { port } = app.server.address();
+  const ask = (options, body) =>
+    new Promise((resolve, reject) => {
+      const outgoing = request({ port, host: '127.0.0.1', path: '/', ...options }, async (reply) =>
+        resolve({ reply, error: JSON.parse(await textOf(reply)).error }),
+      );
+      outgoing.on('error', reject);
+      outgoing.end(body);
+    });
+  for (const [options, body, status, code] of [
+    [{ method: 'TRACE' }, undefined, 405, 'method_not_allowed'],
+    [{ path: '//x' }, undefined, 400, 'invalid_request'],
+    [{ method: 'POST' }, 'x'.repeat(65537), 413, 'body_too_large'],
+  ]) {
+    const { reply, error } = await ask(options, body);
+    assert.equal(reply.statusCode, status);
+    assert.equal(error.code, code);
+    assert.equal(error.request_id, reply.headers['x-request-id']);
+    assert.equal(reply.headers['x-content-type-options'], 'nosniff');
+  }
 });

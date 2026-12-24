@@ -13,7 +13,6 @@ import { identifier, operation, refuse, reply, type Operation } from '../operati
 import { date, id, nullableId } from '../api-schemas';
 
 const MAX_QUERY = 200;
-const MAX_TERMS = 12;
 const SNIPPET_CHARS = 180;
 
 const isSearchRow = shape({
@@ -55,7 +54,6 @@ function searchTokens(raw: string): string[] {
     if (seen.has(key)) continue;
     seen.add(key);
     tokens.push(term);
-    if (tokens.length >= MAX_TERMS) break;
   }
   return tokens;
 }

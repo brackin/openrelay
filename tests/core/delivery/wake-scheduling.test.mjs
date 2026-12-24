@@ -156,6 +156,7 @@ test('a timer hint during a full batch preserves the next safety poll', async (t
   const wake = new NativeWakeDispatcher({
     prepare() {
       return {
+        run: () => ({ changes: 0 }),
         all(horizon) {
           return [...queue]
             .filter(([, due]) => due <= horizon)

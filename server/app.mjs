@@ -4,6 +4,7 @@
 import { createServer } from 'node:http';
 import { mkdir, chmod } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { migrate, openDatabase } from './sqlite.mjs';
 import { serveAsset } from './assets.mjs';
 import { NativeWakeDispatcher } from './wake-dispatcher.mjs';
@@ -77,6 +78,8 @@ async function toRequest(incoming, origin) {
     throw httpError('Invalid request URL.', 400);
   const url = new URL(incoming.url, origin);
   if (url.origin !== origin.origin) throw httpError('Invalid request URL.', 400);
+  // Fetch cannot represent TRACE.
+  if (incoming.method === 'TRACE') throw httpError('Method not allowed.', 405);
   if (Number(incoming.headers['content-length']) > 65536) {
     incoming.resume();
     throw httpError('Request is too large.', 413);
@@ -137,6 +140,11 @@ async function streamEvents(response, outgoing, streams) {
     streams.delete(outgoing);
   }
 }
+const errorCodes = new Map([
+  [400, 'invalid_request'],
+  [405, 'method_not_allowed'],
+  [413, 'body_too_large'],
+]);
 /** @param {any} error */
 const errorStatus = (error) =>
   Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599
@@ -148,17 +156,21 @@ function writeError(outgoing, error) {
     outgoing.destroy();
     return;
   }
-  const status = errorStatus(error);
+  const status = errorStatus(error),
+    requestId = randomUUID();
   outgoing.writeHead(status, {
     'Content-Type': 'application/json',
     'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Request-Id': requestId,
     ...(status === 413 ? { Connection: 'close' } : {}),
   });
   outgoing.end(
     JSON.stringify({
       error: {
-        code: status === 413 ? 'body_too_large' : 'server_error',
+        code: errorCodes.get(status) ?? 'server_error',
         message: status < 500 ? error.message : 'Server is unavailable.',
+        request_id: requestId,
       },
     }),
   );
@@ -208,6 +220,8 @@ function trackedServer(handleRequest, handlers) {
   server.headersTimeout = 15000;
   return server;
 }
+/** How long a stop waits for a connection that never finishes its request. */
+const CLOSE_GRACE_MS = 3000;
 // Stop admission immediately, then keep storage open until both existing
 // HTTP requests and callback workers have finished using it.
 /**
@@ -234,6 +248,8 @@ function shutdown({
         : resolveClose(),
     ),
   );
+  // server.close() stops Node's own request timeouts, so a silent connection would hold it open.
+  const cutoff = setTimeout(() => server.closeAllConnections(), CLOSE_GRACE_MS);
   const closedBrowsers = browsers.close();
   const closedAgents = agentEvents.close();
   for (const stream of streams) stream.destroy();
@@ -244,6 +260,7 @@ function shutdown({
     closedBrowsers,
     closedAgents,
   ]).then(async (results) => {
+    clearTimeout(cutoff);
     await Promise.allSettled(handlers);
     // Push work must not delay the HTTP response, but still owns storage
     // until it settles. Drain tasks added by other background tasks too.

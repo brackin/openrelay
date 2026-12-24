@@ -332,7 +332,8 @@ export class NativeWakeDispatcher extends Outbox {
    * @returns {Window | null}
    */
   sendWindow(record, stamp) {
-    const newWindow = stamp - record.window_start >= WINDOW_MS;
+    // A window that starts in the future was set by a wrong clock.
+    const newWindow = Math.abs(stamp - record.window_start) >= WINDOW_MS;
     const window = {
       start: newWindow ? stamp : record.window_start,
       attempts: newWindow ? 0 : record.window_attempts,
@@ -353,7 +354,7 @@ export class NativeWakeDispatcher extends Outbox {
   }
   /**
    * Leases the row for one attempt, only if it is still due, unleased, enabled and on the same
-   * target revision. Null when closing, or when another worker or change won.
+   * target revision. Null when another worker or change won.
    * @param {QueueRow} record
    * @param {{ principal: string, batchSeq: number, window: Window }} batch
    * @param {number} stamp
@@ -365,7 +366,6 @@ export class NativeWakeDispatcher extends Outbox {
     const eventId = narrowed
       ? 'wake_' + randomUUID()
       : (record.event_id ?? 'wake_' + principal + '_' + record.revision + '_' + batchSeq);
-    if (this.stopped) return null;
     const lease = randomUUID();
     const claimed = this.db
       .prepare(`UPDATE native_wake_queue SET state='sending',batch_seq=?,event_id=?,attempts=attempts+1,

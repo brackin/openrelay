@@ -137,15 +137,13 @@ export const nativeWakeOperations: Operation[] = [
   disconnect,
   retry,
 ];
-/** Any other method on a native wake path, once the Agent is found. */
-export function otherNativeWakeMethods({ env, path: requested }: SignedIn, agentId: string): never {
-  wakeAgent(env, agentId);
-  fail(
-    405,
-    'method_not_allowed',
-    requested.endsWith('/retry') ? 'Use POST.' : 'Use GET, PUT, or DELETE.',
-  );
-}
+/** Refuses any other method on a wake settings path, once the Agent is found. */
+export const otherWakeMethods =
+  (allowed: string) =>
+  ({ env, path }: SignedIn, agentId: string): never => {
+    wakeAgent(env, agentId);
+    fail(405, 'method_not_allowed', path.endsWith('/retry') ? 'Use POST.' : `Use ${allowed}.`);
+  };
 
 export const agentWakeStatus = operation({
   client: 'read_wake_status',

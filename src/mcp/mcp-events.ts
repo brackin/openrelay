@@ -142,12 +142,3 @@ const retryEvents = operation({
   },
 });
 export const eventWakeOperations: Operation[] = [readEvents, disconnectEvents, retryEvents];
-/** Any other method on an event wake path, once the Agent is found. */
-export function otherEventWakeMethods({ env, path: requested }: SignedIn, agentId: string): never {
-  wakeAgent(env, agentId);
-  fail(
-    405,
-    'method_not_allowed',
-    requested.endsWith('/retry') ? 'Use POST.' : 'Use GET or DELETE.',
-  );
-}
