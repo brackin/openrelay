@@ -149,7 +149,16 @@ test('agent access opens scoped keys, owner profile editing and a reusable recon
   assert.equal(await page.inputValue('#setup-agent'), muse.principal.id);
   assert.match(await page.innerText('#mcp-reach'), /this computer only/);
   await page.click('#connect-close');
+  // Connection options must remain accessible even after the agent has checked its inbox
+  // (e.g. if the owner removed the plugin from ChatGPT and wants to reinstall it).
+  await f.api('/inbox', muse.token.token);
+  await page.reload();
   await row(f, muse).click();
+  await page.waitForFunction(
+    () => document.querySelector('#agent-last-check').textContent !== 'Never',
+  );
+  assert.equal(await page.locator('#agent-reconnect').isVisible(), true);
+  assert.equal(await page.innerText('#agent-reconnect'), 'Connection options');
   await page.click('#agent-advanced summary');
   await page.click('#agent-keys');
   await page.locator('#token-list tr').first().waitFor();

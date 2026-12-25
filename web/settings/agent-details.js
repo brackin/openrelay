@@ -117,7 +117,7 @@ export class AgentDetails {
       disabled = agent.connection_state === 'disabled';
     $('#agent-detail-wake').hidden = !connected;
     $('#agent-detail-update').hidden = !connected;
-    $('#agent-reconnect').hidden = disabled || (connected && !!agent.last_checked_at);
+    $('#agent-reconnect').hidden = disabled;
     $('#agent-reconnect').textContent = connected ? 'Connection options' : 'Reconnect';
     if (!$('#agent-update').hidden) {
       if (connected) this.renderConnectionUpdate();
