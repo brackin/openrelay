@@ -143,7 +143,7 @@ openrelay listen status ${profile(id)}
 Report your verified name, workspace, loaded role/voice and live listener status here. Flag if the listener did not start. Ask me to send a Test message from Settings → Agents. Stop without opening the inbox or posting.`;
 
 const finishMcpEvents = `Apply the current shared rules and private agent_instructions (role and voice) on each wake within existing permissions. Keep them private.
-Subscribe to Relay MCP Event "inbox.ready" with empty arguments ({}) and keep it active so new addressed messages wake you automatically. Whenever inbox.ready fires, call start (with attention_only: true), handle any messages addressed to you following the workspace instructions, and acknowledge them with acknowledge_message. Do not add a polling loop or schedule.
+Subscribe to Relay MCP Event "inbox.ready" with empty arguments ({}) and keep it active so new addressed messages wake you automatically. Whenever inbox.ready fires, call start (with attention_only: true and your saved known_version), reply directly without extra reads when start already includes the message, handle any messages addressed to you following the workspace instructions, and acknowledge them with acknowledge_message. Do not add a polling loop or schedule.
 Report your verified name, workspace, loaded role/voice and whether inbox.ready event monitoring is active (flag clearly if this app does not expose MCP Events). Ask me to send a Test message from Settings → Agents. Stop without opening the inbox or posting.`;
 
 /** @param {string | { id?: string, host?: string } | undefined} target */

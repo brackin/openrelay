@@ -1,6 +1,7 @@
 // MCP context tools: start (context plus the first inbox page) and get_context.
 import * as z from 'zod/v4';
 import { readableSharedChannels, TEAM_THREAD_ID } from '../conversations/channels';
+import { customChannels } from '../conversations/custom-channels';
 import {
   contextReader,
   flagValue,
@@ -27,13 +28,16 @@ async function contextPolicy(caller: SignedIn, knownVersion: number | undefined,
   const { release, hash: _duplicate, ...policy } = coordination;
   return { release, coordination: compact ? policy : coordination };
 }
-/** Team and Random as {id,title,kind}. A channel over capacity is omitted with channel_errors;
- * a Team failure keeps team=null and adds team_error. */
+/** Team, Random and any custom channels this caller belongs to as {id,title,kind}. A shared channel
+ * over capacity is omitted with channel_errors; a Team failure keeps team=null and adds team_error. */
 function channelContext({ env, p, channels: available }: SignedIn) {
   // /channels also loads every member of every channel. Context only needs the
   // caller's readable threads, with the same enrollment and capacity checks.
   const shared = readableSharedChannels(env, p, available);
-  const channels = shared.items.map(({ id, title, kind }) => ({ id, title, kind }));
+  const channels = [
+    ...shared.items.map(({ id, title, kind }) => ({ id, title, kind })),
+    ...customChannels(env, p),
+  ];
   const errors = shared.errors ?? [];
   const teamError = errors.find((error) => error.thread_id === TEAM_THREAD_ID);
   return {
@@ -71,7 +75,11 @@ async function loadContext(
     owner: owner ? { id: owner.id, name: owner.name, kind: owner.kind } : null,
     peers: peers.items
       .filter((peer) => peer.kind === 'agent' && peer.active === 1 && peer.id !== self.principal.id)
-      .map(principalSummary),
+      .map((peer) =>
+        peer.description
+          ? { ...principalSummary(peer), description: peer.description }
+          : principalSummary(peer),
+      ),
     ...channelContext(caller),
     release,
     coordination,

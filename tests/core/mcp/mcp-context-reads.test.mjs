@@ -144,3 +144,62 @@ test('MCP setup verifies context without reads and the manual test handles one o
   assert.equal((await receipt(pending)).read_at, null);
   assert.equal((await receipt(pending)).acked_at, null);
 });
+
+test('get_context and start include readable custom channels and peer descriptions, and MCP instructions cover core features concisely', async (t) => {
+  const f = await conversationFixture(t);
+  const included = await f.call('/channels', {
+    key: f.owner.key,
+    headers: { 'Idempotency-Key': 'custom-ch-included' },
+    body: { title: 'Design', members: [f.a.id] },
+  });
+  assert.equal(included.status, 201);
+  const hidden = await f.call('/channels', {
+    key: f.owner.key,
+    headers: { 'Idempotency-Key': 'custom-ch-hidden' },
+    body: { title: 'Secret', members: [f.b.id] },
+  });
+  assert.equal(hidden.status, 201);
+  f.db
+    .prepare('UPDATE principals SET description = ? WHERE id = ?')
+    .run('Research and synthesis specialist', f.b.id);
+
+  for (const name of ['get_context', 'start']) {
+    const context = await tool(f, name);
+    const titles = context.channels.map((c) => c.title);
+    assert.ok(titles.includes('Team') && titles.includes('Random'));
+    assert.ok(titles.includes('Design'), `${name} should include readable custom channels`);
+    assert.equal(titles.includes('Secret'), false, `${name} must not leak unreadable channels`);
+    const peerB = context.peers.find((peer) => peer.id === f.b.id);
+    assert.equal(peerB.description, 'Research and synthesis specialist');
+  }
+
+  const init = await worker.fetch(
+    new Request(origin + '/mcp', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + f.a.key,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        'MCP-Protocol-Version': '2026-07-28',
+        'Mcp-Method': 'server/discover',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'server/discover',
+        params: {
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientCapabilities': {},
+          },
+        },
+      }),
+    }),
+    f.env,
+  );
+  assert.equal(init.status, 200);
+  const text = (await init.json()).result.instructions;
+  assert.ok(text.length <= 1700, `MCP instructions should stay concise (got ${text.length})`);
+  for (const feature of ['search_messages', 'ask_owner', 'set_working_status', 'add_reaction'])
+    assert.ok(text.includes(feature), `MCP instructions should mention ${feature}`);
+});
