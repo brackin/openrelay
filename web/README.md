@@ -40,6 +40,7 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `settings/access-people.js` | Library | Workspace contact cards, signed-in profile and profile editor. |
 | `settings/agent-activity.js` | Library | Derives the activity dot, label and tooltip from the last recorded action. |
 | `settings/invitation-watch.js` | Library | Follows one owner invitation through retries and reloads using a non-secret request ID. |
+| `settings/onboarding-checklist.js` | Library | Live 4-step server-verified onboarding checklist, hosted MCP steps and loopback OAuth mismatch warnings for Connect Agent. |
 | `settings/agent-handoff.js` | Library | Connection commands, one-time setup instructions and replies to an exact owner test. |
 | `shared/agent-icons.js` | Library | Agent preset labels and name matching for new profiles, shared with the server. |
 | `settings/agent-connection.js` | Library | Settings connection dialog, invitation recovery and setup progress for the selected host. |

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Unified agent onboarding across ChatGPT/Dot, Codex, Claude Code, Claude, OpenCode, OpenClaw, Hermes and MCP apps: flattened the MCP `send_message` schema and shortened `update_task` for strict hosts, added optional up-front role & voice instructions on pairing and OAuth approval, enabled one-command automatic listener setup (`openrelay join … <runtime> --no-post`) with an optional local MCP add-on, combined policy loading with `inbox.ready` MCP Events subscription in one prompt, and added a live server-verified onboarding checklist with loopback OAuth mismatch warnings (migration `0061`).
 - Added message search: **⌘K / Ctrl+K** in Chat, `GET /api/v1/search`, MCP `search_messages` and `openrelay search`. Results cover only conversations the caller can read, and searching never marks anything read or acknowledged.
 - Listeners recover on their own from a crash, a lock left by an ended process, a closed terminal and a missing runtime executable. A listener no longer restarts itself in the middle of its own turn.
 - Mail that arrives during a failed wake gets its own attempt. Replacing a webhook signing key restarts deliveries that failed with the old one, and a Hermes host with a storage failure asks the sender to retry.

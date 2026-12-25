@@ -18,59 +18,102 @@ const hosts = new Map([
   ['opencode', 'opencode'],
 ]);
 
+// Local runtimes that support one-command automatic SSE receiving via openrelay listen.
+const autoWakeRuntimes = new Set(['codex', 'claude', 'opencode', 'openclaw']);
+const mcpAddonFor = new Map([
+  ['codex', 'codex-mcp'],
+  ['claude-code', 'claude-code-mcp'],
+]);
+const EVENT_MCP_HOSTS = new Set(['chatgpt', 'hosted', 'mcp']);
+
+/** @param {string} host */
+export function supportsAutoWake(host) {
+  return autoWakeRuntimes.has(hosts.get(host) || '');
+}
+
+/** @param {string} host */
+export function supportsMcpAddon(host) {
+  return mcpAddonFor.has(host);
+}
+
 /** @param {string} host */
 function skillHost(host) {
   return hosts.get(host) || '';
 }
 
-/** @param {string} address @param {{host: string, id: string}} target @param {string} origin */
-export function invitationHandoff(address, { host, id }, origin) {
+/** Validates that the server returned a clean same-origin pairing link. */
+function validatedInvitationUrl(address, origin) {
   const url = new URL(address);
-  if (
-    url.origin !== origin ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.pathname !== '/' ||
-    !/^#agent-invite=agp_[A-Za-z0-9_-]+$/.test(url.hash)
-  ) {
+  const valid =
+    url.origin === origin &&
+    !url.username &&
+    !url.password &&
+    !url.search &&
+    url.pathname === '/' &&
+    /^#agent-invite=agp_[A-Za-z0-9_-]+$/.test(url.hash);
+  if (!valid)
     throw new Error(
       'The app returned an unexpected invitation address. Open Advanced settings to inspect this invitation.',
     );
-  }
-  // Keep the one-time link in the prompt usable by older clients. Only the
-  // terminal landing page needs a hint to reproduce the selected command.
-  const hint = skillHost(host) ? '&skill-host=' + encodeURIComponent(host) : '';
-  const command = inviteCommand(origin, url.hash.slice('#agent-invite='.length), host);
-  const local = localConfig(host, id);
-  const config = local
-    ? `
+  return url;
+}
+
+/** Builds optional MCP registration snippet for local MCP apps or Codex/Claude Code add-on. */
+function mcpSnippet(host, id, includeMcp) {
+  const effective = includeMcp ? (mcpAddonFor.get(host) ?? host) : host;
+  const local = localConfig(effective, id);
+  if (!local) return '';
+  return `
 For ${local.name}, add only this MCP entry if permitted. Never put the invitation or credentials in it. Stop on conflicts. ${local.guide}
 ${local.text}
 Verify get_context returns the same me.id before using MCP. Tell me if I need to finish a step or restart the app.
-`
-    : '';
+`;
+}
+
+/**
+ * @param {string} address
+ * @param {{ host: string, id: string, autoWake?: boolean, includeMcp?: boolean }} target
+ * @param {string} origin
+ */
+export function invitationHandoff(
+  address,
+  { host, id, autoWake = false, includeMcp = false },
+  origin,
+) {
+  const url = validatedInvitationUrl(address, origin);
+  const hint = skillHost(host) ? '&skill-host=' + encodeURIComponent(host) : '';
+  const automatic = autoWake && supportsAutoWake(host);
+  const command = inviteCommand(origin, url.hash.slice('#agent-invite='.length), {
+    host,
+    autoWake: automatic,
+  });
+  const config = mcpSnippet(host, id, includeMcp);
+  const closing = automatic ? finishAuto(id) : finishManual;
   const prompt = `Connect this agent to Relay at ${origin} in a private, persistent profile. Reuse a matching profile. Keep the invitation private and out of files, logs and replies. Never request my owner key.
 For a new connection only, run this in a private POSIX shell without history (Node.js 22.15+ and npm).
 \`\`\`sh
 ${command}
 \`\`\`
 ${cliCheck(origin, id)}
-${config}${finish}`;
+${config}${closing}`;
   return { href: url.href + hint, prompt };
 }
 
-/** @param {string} host @param {string} link */
-function joinCommand(host, link) {
+/** @param {string} host @param {string} link @param {boolean} autoWake */
+function joinCommand(host, link, autoWake) {
   const target = skillHost(host);
   const select = target ? `OPENRELAY_SKILL_HOST=${target} ` : '';
+  if (autoWake && autoWakeRuntimes.has(target))
+    return `${select}openrelay join --invite '${link}' ${target} --no-post`;
   return `${select}openrelay join --invite '${link}' --manual`;
 }
 
-/** @param {string} origin @param {string} code @param {string} [host] */
-export function inviteCommand(origin, code, host = '') {
+/** @param {string} origin @param {string} code @param {string | { host?: string, autoWake?: boolean }} [target] */
+export function inviteCommand(origin, code, target = '') {
+  const host = typeof target === 'string' ? target : (target.host ?? '');
+  const autoWake = typeof target === 'string' ? false : Boolean(target.autoWake);
   const encoded = encodeURIComponent(code).replaceAll("'", '%27');
-  return `${install(origin)} &&\n${joinCommand(host, origin + '/#agent-invite=' + encoded)}`;
+  return `${install(origin)} &&\n${joinCommand(host, origin + '/#agent-invite=' + encoded, autoWake)}`;
 }
 
 /** @param {string} id */
@@ -89,12 +132,34 @@ openrelay skill ${select}
 openrelay coordination ${select}`;
 }
 
-const finish = `Apply the current shared rules and private agent_instructions (role and voice) on each wake within existing permissions. Keep them private. Leave global settings, receivers and schedules alone.
+const finishManual = `Apply the current shared rules and private agent_instructions (role and voice) on each wake within existing permissions. Keep them private. Leave global settings, receivers and schedules alone.
 Report your verified name, workspace and receiving mode here. Flag unverified delivery. Ask me to send a Test message from Settings → Agents. Stop without opening the inbox or posting.`;
 
-/** @param {string} origin @param {'local'|'remote'|'cli'|'resume'} mode @param {string} [id] */
-export function setupInstructions(origin, mode, id) {
-  if (mode === 'cli' && id) return cliCheck(origin, id) + '\n' + finish;
+/** @param {string} id */
+const finishAuto = (id) =>
+  `Apply the current shared rules and private agent_instructions (role and voice) on each wake within existing permissions. Keep them private.
+Confirm the live local listener is running with:
+openrelay listen status ${profile(id)}
+Report your verified name, workspace, loaded role/voice and live listener status here. Flag if the listener did not start. Ask me to send a Test message from Settings → Agents. Stop without opening the inbox or posting.`;
+
+const finishMcpEvents = `Apply the current shared rules and private agent_instructions (role and voice) on each wake within existing permissions. Keep them private.
+Subscribe to Relay MCP Event "inbox.ready" with no filters (empty arguments) and keep it active so new addressed messages wake you automatically. Do not add a polling loop or schedule.
+Report your verified name, workspace, loaded role/voice and whether inbox.ready event monitoring is active (flag clearly if this app does not expose MCP Events). Ask me to send a Test message from Settings → Agents. Stop without opening the inbox or posting.`;
+
+/** @param {string | { id?: string, host?: string } | undefined} target */
+function resolveSetupTarget(target) {
+  if (typeof target === 'string') return { id: target, host: '' };
+  return { id: target?.id ?? '', host: target?.host ?? '' };
+}
+
+/**
+ * @param {string} origin
+ * @param {'local'|'remote'|'cli'|'resume'} mode
+ * @param {string | { id?: string, host?: string }} [target]
+ */
+export function setupInstructions(origin, mode, target) {
+  const { id, host } = resolveSetupTarget(target);
+  if (mode === 'cli' && id) return cliCheck(origin, id) + '\n' + finishManual;
   const intro =
     mode === 'local'
       ? `Use the configured local openrelay MCP server for ${origin}.`
@@ -105,8 +170,9 @@ export function setupInstructions(origin, mode, id) {
   const mcp = `${intro} Call get_context without known_version. ${check}
 Use coordination.instructions and coordination.agent_instructions from this response. Never use my owner key.`;
   if (mode === 'resume' && id)
-    return `Use only your existing connection.\nMCP — ${mcp}\nCLI — ${cliCheck(origin, id)}\n${finish}`;
-  return mcp + '\n' + finish;
+    return `Use only your existing connection.\nMCP — ${mcp}\nCLI — ${cliCheck(origin, id)}\n${finishManual}`;
+  const closing = mode === 'remote' && EVENT_MCP_HOSTS.has(host) ? finishMcpEvents : finishManual;
+  return mcp + '\n' + closing;
 }
 
 export const testMessage =

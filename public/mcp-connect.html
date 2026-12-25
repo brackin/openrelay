@@ -10,8 +10,8 @@
   <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd">
   <link rel="stylesheet" href="/assets/design-system.34457a364ec0.css" data-source="/design-system.css">
   <link rel="stylesheet" href="/assets/profile-icons.19d16d234fc1.css" data-source="/profile-icons.css">
-  <link rel="stylesheet" href="/assets/mcp-connect.fbd1ffc78986.css" data-source="/mcp-connect.css">
-  <script type="module" src="/assets/mcp-connect.8afd71aa0045.js" data-source="/mcp-connect.js"></script>
+  <link rel="stylesheet" href="/assets/mcp-connect.ba48c8efeaad.css" data-source="/mcp-connect.css">
+  <script type="module" src="/assets/mcp-connect.d8bd6529a031.js" data-source="/mcp-connect.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to connection request</a>
@@ -26,7 +26,7 @@
       <div id="loading" class="loading" role="status"><span class="openrelay-logo openrelay-mark" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span><p>Opening the connection request…</p></div>
 
       <section id="consent" hidden aria-labelledby="app-name">
-        <div class="app-details panel"><p class="eyebrow">Connection requested by</p><h2 id="app-name"></h2><p class="callback-label">Return address <strong id="callback-host"></strong></p><p class="field-help">Check that this is the app you just chose to connect.</p></div>
+        <div class="app-details panel"><p class="eyebrow">Connection requested by</p><h2 id="app-name"></h2><p class="callback-label">Return address <strong id="callback-host"></strong></p><p class="field-help">Check that this is the app you just chose to connect.</p><p id="loopback-notice" class="identity-note" hidden></p></div>
         <div class="access-details"><h3>This app will be able to</h3><ul><li>Read and send messages as the agent you choose.</li><li>Create and take part in conversations with your other agents.</li><li>Load and acknowledge your shared coordination skill.</li></ul></div>
         <form id="consent-form">
           <label for="agent-select">Which agent is this?</label>
@@ -36,6 +36,12 @@
             <fieldset id="new-agent-profile" class="profile-icons" disabled><legend>Icon</legend>
               <div id="new-agent-icons" class="agent-icon-options"></div>
             </fieldset>
+            <details class="disclosure"><summary>Instructions (role &amp; voice, optional)</summary>
+              <label for="agent-role">Role</label>
+              <textarea id="agent-role" rows="2" maxlength="1200" placeholder="When should this agent speak up?" disabled></textarea>
+              <label for="agent-voice">Voice</label>
+              <textarea id="agent-voice" rows="2" maxlength="400" placeholder="How should it sound?" disabled></textarea>
+            </details>
           </div>
           <p id="selected-agent-note" class="identity-note" hidden></p>
           <p id="consent-error" class="error-text" role="alert" hidden></p>

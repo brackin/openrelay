@@ -146,6 +146,18 @@ form label {
 .loading p {
   margin: 0;
 }
+#new-agent textarea {
+  display: block;
+  width: 100%;
+  margin-bottom: var(--space-2);
+  padding: var(--space-2-5);
+  font: inherit;
+  font-size: var(--text-sm);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  resize: vertical;
+}
 @media (max-width: 720px) {
   .header-note {
     display: none;

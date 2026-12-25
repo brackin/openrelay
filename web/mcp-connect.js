@@ -9,8 +9,11 @@ const requestId =
   requestValues.length === 1 && requestValues[0].length <= 256 ? requestValues[0] : '';
 const select = $('select#agent-select'),
   name = $('input#agent-name'),
+  role = $('textarea#agent-role'),
+  voice = $('textarea#agent-voice'),
   approve = $('button#approve'),
   note = $('#selected-agent-note');
+const isLoopbackHost = (host) => /^(?:127\.|localhost(?::|$)|\[::1\](?::|$))/i.test(host || '');
 const icons = createIconPicker({ container: $('#new-agent-icons'), name, newAgent: true });
 /** @type {any} */ let details = null;
 let busy = false;
@@ -63,6 +66,7 @@ function updateChoice() {
     selected = details?.agents.find((agent) => agent.id === select.value);
   $('#new-agent').hidden = !isNew;
   name.disabled = !isNew || busy;
+  role.disabled = voice.disabled = name.disabled;
   $('fieldset#new-agent-profile').disabled = name.disabled;
   name.required = isNew;
   note.hidden = !selected;
@@ -78,6 +82,12 @@ function renderConsent(result) {
   details = result;
   $('#app-name').textContent = result.client.name;
   $('#callback-host').textContent = result.client.redirect_host;
+  const loopback = isLoopbackHost(result.client.redirect_host);
+  const loopbackNotice = $('#loopback-notice');
+  loopbackNotice.hidden = !loopback;
+  loopbackNotice.textContent = loopback
+    ? `Local app (${result.client.redirect_host}): grants MCP tools on this computer, not cloud MCP Events. For automatic replies here, use openrelay listen (or connect via ChatGPT Plugins for Dot cloud events).`
+    : '';
   select.replaceChildren(
     new Option('Choose an agent', ''),
     ...result.agents.map((agent) => new Option(agent.name, agent.id)),
@@ -144,9 +154,17 @@ function returnAddress(redirectUrl) {
 $('#consent-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (busy || approve.disabled || !details) return;
+  const instructions = role.value.trim();
+  const tone = voice.value.trim();
   const data =
     select.value === '__new__'
-      ? { request_id: requestId, name: name.value.trim(), avatar: icons.value }
+      ? {
+          request_id: requestId,
+          name: name.value.trim(),
+          avatar: icons.value,
+          ...(instructions ? { instructions } : {}),
+          ...(tone ? { voice: tone } : {}),
+        }
       : { request_id: requestId, agent_id: select.value };
   busy = true;
   select.disabled = true;

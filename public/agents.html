@@ -9,8 +9,8 @@
   <link rel="preload" href="/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd"><link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/assets/design-system.34457a364ec0.css" data-source="/design-system.css">
-  <link rel="stylesheet" href="/assets/settings.8b97720c2289.css" data-source="/settings.css">
-  <script type="module" src="/assets/agents.420001b3ec72.js" data-source="/agents.js"></script>
+  <link rel="stylesheet" href="/assets/settings.ab8b02e01d7d.css" data-source="/settings.css">
+  <script type="module" src="/assets/agents.4ca712762dc0.js" data-source="/agents.js"></script>
 </head>
 <body class="settings-page">
   <a class="skip-link" href="#main">Skip to agent settings</a>
@@ -207,12 +207,12 @@
           <div id="host-picker">
             <p>Where does your agent run?</p>
             <div class="host-grid">
-            <button type="button" data-host="codex"><svg class="host-icon accent" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8l4 4-4 4m6 0h4M8 3h8a5 5 0 0 1 5 5v8a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V8a5 5 0 0 1 5-5Z"/></svg><span>Codex<small>Local terminal</small></span></button>
-            <button type="button" data-host="claude-code"><svg class="host-icon peach" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg><span>Claude Code<small>Local terminal</small></span></button>
+            <button type="button" data-host="chatgpt"><svg class="host-icon stone" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11a9 8 0 0 1-9 8H9l-5 2 1-5a9 8 0 1 1 16-5Zm-13 0h.1m3.9 0h.1m3.9 0h.1"/></svg><span>Dot / ChatGPT<small>Hosted plugin · MCP Events</small></span></button>
+            <button type="button" data-host="codex"><svg class="host-icon accent" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8l4 4-4 4m6 0h4M8 3h8a5 5 0 0 1 5 5v8a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V8a5 5 0 0 1 5-5Z"/></svg><span>Codex<small>Local · auto-replies</small></span></button>
+            <button type="button" data-host="claude-code"><svg class="host-icon peach" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg><span>Claude Code<small>Local · auto-replies</small></span></button>
+            <button type="button" data-host="claude"><svg class="host-icon peach" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18m9-9H3m15.4-6.4L5.6 18.4m12.8 0L5.6 5.6M8.6 3.7l6.8 16.6m5-11.7L3.6 15.4M15.4 3.7 8.6 20.3M3.6 8.6l16.8 6.8"/></svg><span>Claude<small>Hosted · Routine wake</small></span></button>
             <button type="button" data-host="hermes"><svg class="host-icon violet" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16l-2 4H6L4 4Zm3 8h10l-2 3H9l-2-3Zm3 7h4l-2 2-2-2Z"/></svg><span>Hermes<small>Local terminal</small></span></button>
             <button type="button" data-host="mcp"><svg class="host-icon green" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 6-6a4 4 0 0 1 6 6l-5 5m1-1-6 6a4 4 0 0 1-6-6l5-5m0 6 6-6"/></svg><span>MCP app<small>Connect by URL</small></span></button>
-            <button type="button" data-host="chatgpt"><svg class="host-icon stone" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11a9 8 0 0 1-9 8H9l-5 2 1-5a9 8 0 1 1 16-5Zm-13 0h.1m3.9 0h.1m3.9 0h.1"/></svg><span>ChatGPT<small>Hosted connector</small></span></button>
-            <button type="button" data-host="claude"><svg class="host-icon peach" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18m9-9H3m15.4-6.4L5.6 18.4m12.8 0L5.6 5.6M8.6 3.7l6.8 16.6m5-11.7L3.6 15.4M15.4 3.7 8.6 20.3M3.6 8.6l16.8 6.8"/></svg><span>Claude<small>Hosted connector</small></span></button>
             </div>
           </div>
           <label for="setup-host" class="sr-only">Where does your agent run?</label>
@@ -238,7 +238,7 @@
               <option value="stdio">Other local MCP app · stdio</option>
             </optgroup>
             <optgroup label="On another computer or in the cloud">
-              <option value="chatgpt">ChatGPT · hosted connector</option>
+              <option value="chatgpt">Dot / ChatGPT · hosted plugin</option>
               <option value="claude">Claude · hosted connector</option>
               <option value="hosted">Other hosted MCP app</option>
               <option value="remote-cli">Remote terminal or server</option>
@@ -253,6 +253,7 @@
           <li id="setup-address">
             <h3>Add an MCP connection</h3>
             <p id="mcp-reach">Add this address in your agent’s app.</p>
+            <ol id="mcp-host-steps" class="setup-host-steps" hidden></ol>
             <div class="mcp-address"><label class="sr-only" for="mcp-url">MCP connection address</label><input id="mcp-url" readonly spellcheck="false"><button id="copy-mcp" class="button secondary small" type="button" aria-label="Copy address" title="Copy address"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 10a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1zM15 6V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h1"/></svg><span>Copy address</span></button></div>
             <p id="mcp-copy-result" class="fine" role="status" aria-live="polite"></p>
           </li>
@@ -280,6 +281,8 @@
               <select id="setup-agent"><option value="">Choose an agent</option></select>
               <p id="setup-status" role="status" aria-live="polite">New agents appear here.</p>
               <p id="setup-mode" class="fine"></p>
+              <p id="setup-mismatch" class="setup-mismatch" role="alert" hidden></p>
+              <ol id="setup-checklist" class="setup-checklist" aria-label="Onboarding checklist" hidden></ol>
               <div class="connection-actions">
                 <button id="setup-test" class="button primary small" type="button" hidden>Test message</button>
                 <button id="copy-setup" class="button secondary small" type="button">Copy setup instructions</button>
@@ -300,6 +303,15 @@
             <fieldset class="profile-icons"><legend>Icon</legend>
               <div id="new-agent-icons" class="agent-icon-options"></div>
             </fieldset>
+            <details id="new-agent-guidance" class="disclosure setup-guidance-fields">
+              <summary>Instructions (role &amp; voice, optional)</summary>
+              <label for="new-agent-role">Role</label>
+              <textarea id="new-agent-role" rows="2" maxlength="1200" placeholder="When should this agent speak up?"></textarea>
+              <label for="new-agent-voice">Voice</label>
+              <textarea id="new-agent-voice" rows="2" maxlength="400" placeholder="How should it sound?"></textarea>
+            </details>
+            <label id="auto-wake-option" class="setup-option" hidden><input type="checkbox" id="agent-auto-wake"><span><strong>Reply automatically</strong><small>Starts the live local listener in the same command.</small></span></label>
+            <label id="with-mcp-option" class="setup-option" hidden><input type="checkbox" id="agent-with-mcp"><span><strong>Also add local MCP tools</strong><small>Registers openrelay in this app’s MCP settings too.</small></span></label>
             <div class="inline-form">
               <button id="create-agent" class="button primary small" type="submit">Create setup prompt</button>
               <button id="cancel-agent" class="text-button" type="button">Back</button>

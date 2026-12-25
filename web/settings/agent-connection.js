@@ -5,6 +5,12 @@ import { createIconPicker, copyField } from './settings-content.js';
 import { connectionPath, showConnectionPath, wireConnectionCopies } from './agent-setup.js';
 import { invitationWatch } from './invitation-watch.js';
 import { invitationHandoff, setupInstructions } from './agent-handoff.js';
+import {
+  readNewAgentGuidance,
+  renderOnboardingChecklist,
+  resetNewAgentFields,
+  syncNewAgentOptions,
+} from './onboarding-checklist.js';
 import { $ } from '../shared/dom.js';
 import {
   activity,
@@ -150,12 +156,17 @@ export class AgentConnection {
       const host = $('select#setup-host'),
         cli = connectionPath(host.value, location).path === 'cli';
       if (this.invitation && !cli) this.clearPrompt();
+      syncNewAgentOptions(host.value);
       $('#new-agent-form').hidden = !cli || !!this.invitation || !!this.setupId;
       $('details#advanced-connections').open = cli;
       $('#mcp-copy-result').textContent = $('#setup-copy-result').textContent = '';
       if (this.invitation && cli) this.renderInvitation(this.invitation);
       this.updateSetupProgress();
     });
+    for (const id of ['#agent-auto-wake', '#agent-with-mcp'])
+      $(id).addEventListener('change', () => {
+        if (this.invitation) this.renderInvitation(this.invitation);
+      });
   }
   wireSelection() {
     $('#setup-replace').addEventListener('click', () => {
@@ -212,9 +223,11 @@ export class AgentConnection {
   renderInvitation(invitation) {
     const { id, name } = invitation.principal;
     const host = $('select#setup-host').value;
+    const autoWake = $('input#agent-auto-wake').checked;
+    const includeMcp = $('input#agent-with-mcp').checked;
     const { href, prompt } = invitationHandoff(
       invitation.pairing.url,
-      { host, id },
+      { host, id, autoWake, includeMcp },
       location.origin,
     );
     $('#invitation').hidden = false;
@@ -238,7 +251,7 @@ export class AgentConnection {
   pairingRequest = (agent, name) =>
     agent
       ? { principal_id: agent.id, ...(agent.active ? {} : { replace_pending: true }) }
-      : { name, avatar: this.newAgentIcon.value };
+      : { name, avatar: this.newAgentIcon.value, ...readNewAgentGuidance() };
   /** The agent's name, or the new name unless an agent already has it. @param {Agent | null} agent */
   invitationName(agent) {
     const name = agent?.name || $('input#agent-name').value.trim();
@@ -283,7 +296,7 @@ export class AgentConnection {
       this.invitation = result;
       this.invitations.schedule();
       $('#new-agent-form').hidden = true;
-      $('input#agent-name').value = '';
+      resetNewAgentFields();
       this.newAgentIcon.set();
       $('#copy-invitation').focus();
     } catch (error) {
@@ -365,10 +378,16 @@ export class AgentConnection {
     $('#new-invitation').textContent = this.invitation
       ? 'Return to setup prompt'
       : 'Create command-line invitation';
+    const host = $('select#setup-host').value;
     const mode = showConnectionPath(setup);
     $('#setup-mode').textContent = this.setupHelp(agent);
+    renderOnboardingChecklist(agent, {
+      host,
+      statusLoaded: state.statusLoaded,
+      hasPacket: setup.hasPacket,
+    });
     const field = $('textarea#setup-instructions');
-    const text = setupInstructions(location.origin, mode, setup.profileId);
+    const text = setupInstructions(location.origin, mode, { id: setup.profileId, host });
     if (field.value !== text) {
       field.value = text;
       $('#setup-copy-result').textContent = '';
@@ -379,7 +398,9 @@ export class AgentConnection {
     if (!isOwner()) return;
     this.clearInvitation();
     $('#new-agent-form').hidden = true;
-    $('input#agent-name').value = '';
+    resetNewAgentFields();
+    $('input#agent-with-mcp').checked = false;
+    syncNewAgentOptions('');
     this.connectionBaseline = state.statusLoaded
       ? new Set(state.agents.map((item) => item.id))
       : null;

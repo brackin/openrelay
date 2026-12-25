@@ -3,6 +3,7 @@
 // Changing this selection only changes guidance. It never creates credentials.
 import { $ } from '../shared/dom.js';
 import { copyField } from './settings-content.js';
+import { renderHostSteps } from './onboarding-checklist.js';
 
 // Local MCP configurations identify a saved CLI profile. Keys stay out of the snippet.
 const localApps = new Map([
@@ -112,7 +113,10 @@ export function connectionPath(host, address) {
   if (hosted.has(host) && (local || address.protocol !== 'https:'))
     return {
       path: 'blocked',
-      help: 'This agent can’t connect to Relay here. Open Relay at an HTTPS address the agent can reach, or choose an agent running on this computer.',
+      help:
+        host === 'chatgpt'
+          ? 'Dot / ChatGPT runs in OpenAI’s cloud and can’t reach Relay on this computer. Open Relay at a public HTTPS address, or choose Codex / Claude Code for local testing.'
+          : 'This agent can’t connect to Relay here. Open Relay at an HTTPS address the agent can reach, or choose an agent running on this computer.',
     };
   if (host === 'unsure')
     return {
@@ -137,6 +141,13 @@ export function connectionPath(host, address) {
   };
 }
 
+/** @param {string} path @param {string} help @param {Setup} state */
+function guidanceText(path, help, state) {
+  if (path === 'mcp') return '';
+  if (path === 'cli' && (state.selected || state.hasPacket)) return '';
+  return help;
+}
+
 /**
  * @typedef {{profileId: string, selected: boolean, returning: boolean, invited: boolean, connected: boolean, hasPacket: boolean, canReplace: boolean}} Setup
  * @param {Setup} state
@@ -148,9 +159,9 @@ export function showConnectionPath(state) {
     mcp = path === 'mcp',
     cli = path === 'cli';
   renderLocal(host, state.profileId, state.hasPacket);
+  renderHostSteps(mcp ? host : '');
   showChoice(host, { resume, path, connected: state.connected });
-  $('#setup-guidance').textContent =
-    mcp || (cli && (state.selected || state.hasPacket)) ? '' : help;
+  $('#setup-guidance').textContent = guidanceText(path, help, state);
   $('#setup-hosting').hidden = path !== 'blocked';
   if (mcp) $('#mcp-reach').textContent = help;
   $('#setup-address').hidden = $('#setup-approval').hidden = !mcp;
