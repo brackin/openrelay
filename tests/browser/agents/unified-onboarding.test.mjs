@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import { browserTest } from '../../helpers/native-browser.mjs';
+
+browserTest(
+  'unified Connect Agent dialog saves up-front role/voice, enables Codex auto-wake + MCP in one prompt, and updates the live checklist',
+  { timeout: 45000 },
+  async (f) => {
+    const { page, base, owner, api } = f;
+    await f.start();
+    await page.goto(base + '/agents.html#connect-agent');
+
+    // Dot / ChatGPT tile is surfaced prominently first.
+    assert.match(await page.innerText('[data-host="chatgpt"]'), /Dot \/ ChatGPT/);
+
+    // Choose Codex: auto-wake is checked by default; optional local MCP add-on is available.
+    await page.click('[data-host="codex"]');
+    await page.waitForSelector('#agent-name');
+    assert.equal(await page.isChecked('#agent-auto-wake'), true);
+    assert.equal(await page.isChecked('#agent-with-mcp'), false);
+
+    // Fill name + up-front Role & Voice + check "Also add local MCP tools".
+    await page.fill('#agent-name', 'Builder');
+    await page.click('#new-agent-guidance summary');
+    await page.fill('#new-agent-role', 'Own backend implementation and tests.');
+    await page.fill('#new-agent-voice', 'Concise and technical.');
+    await page.check('#agent-with-mcp');
+    await page.click('#create-agent');
+    await page.waitForSelector('#invitation');
+
+    const prompt = await page.inputValue('#invitation-packet');
+    assert.match(prompt, /openrelay join --invite '[^']+' codex --no-post/);
+    assert.match(prompt, /codex mcp add openrelay -- openrelay mcp --profile agt_/);
+    assert.match(prompt, /openrelay listen status --profile agt_/);
+
+    // Verify up-front instructions were persisted immediately on creation.
+    const id = await page.inputValue('#setup-agent');
+    const saved = await api(`/agents/${id}/instructions`, owner.access_key);
+    assert.equal(saved.instructions, 'Own backend implementation and tests.');
+    assert.equal(saved.voice, 'Concise and technical.');
+
+    // Switch to existing connected agent Muse and verify the live 4-step checklist renders.
+    await page.click('#close-invitation');
+    await page.selectOption('#setup-host', 'mcp');
+    await page.selectOption('#setup-agent', f.muse.principal.id);
+    await page.waitForSelector('#setup-checklist:not([hidden])');
+    const checklistText = await page.innerText('#setup-checklist');
+    assert.match(checklistText, /Signed in/);
+    assert.match(checklistText, /Instructions loaded/);
+    assert.match(checklistText, /Automatic replies/);
+    assert.match(checklistText, /Test reply/);
+
+    // Remote MCP prompt includes get_context + inbox.ready in a single pass.
+    const remotePrompt = await page.inputValue('#setup-instructions');
+    assert.match(remotePrompt, /get_context/);
+    assert.match(remotePrompt, /inbox\.ready/);
+  },
+);
