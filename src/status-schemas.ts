@@ -235,6 +235,11 @@ export const EventStreamStatus = component('EventStreamStatus', {
   connected: z.boolean(),
   connections: nonnegativeInteger,
 });
+export const OAuthClientStatus = component('OAuthClientStatus', {
+  name: z.string(),
+  redirect_host: z.string(),
+  is_loopback: z.boolean(),
+});
 export const EventWakeStatus = component('EventWakeStatus', {
   supported: z.boolean(),
   configured: z.boolean(),

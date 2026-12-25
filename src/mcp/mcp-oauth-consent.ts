@@ -1,6 +1,7 @@
 // MCP OAuth clients and consent: public client registration, authorization requests, and the
 // owner's browser approval of one agent identity for a request.
 import { newAgentAvatar } from '../agents/avatar';
+import { saveInitialInstructions } from '../agents/coordination';
 import type { Env } from '../types';
 import { authenticate, fail, hash, id, loopback, owner, secret } from '../security';
 import {
@@ -267,6 +268,13 @@ export function requestDetails(env: Env, url: URL) {
     agents,
   });
 }
+/** Optional trimmed instruction text for a newly created OAuth agent. */
+function optionalGuidance(value: unknown, field: string, max: number) {
+  if (value === undefined) return '';
+  if (typeof value !== 'string' || value.includes('\0') || Array.from(value).length > max)
+    bad('invalid_request', `${field} must be at most ${max} characters.`);
+  return value.trim();
+}
 /** The approved identity: an eligible existing agent, or a new active agent with the given name.
  * Call inside tx. */
 function chosenAgent(env: Env, b: Record<string, unknown>) {
@@ -289,6 +297,8 @@ function chosenAgent(env: Env, b: Record<string, unknown>) {
   }
   const name = textParam(b.name, 'name', 80).trim();
   if (!name) bad('invalid_request', 'Provide an agent name.');
+  const instructions = optionalGuidance(b.instructions, 'instructions', 1200);
+  const voice = optionalGuidance(b.voice, 'voice', 400);
   if (count(env.DB, 'SELECT COUNT(*) AS n FROM principals') >= 200)
     bad('invalid_request', 'This workspace has reached its agent limit.');
   const agentId = id('agt');
@@ -299,6 +309,7 @@ function chosenAgent(env: Env, b: Record<string, unknown>) {
     name,
     newAgentAvatar(name, b.avatar),
   );
+  saveInitialInstructions(env.DB, agentId, { instructions, voice });
   return agentId;
 }
 export function approve(env: Env, url: URL, b: Record<string, unknown>) {

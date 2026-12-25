@@ -12,6 +12,7 @@ import {
   EventStreamStatus,
   EventWakeStatus,
   NativeWakeStatus,
+  OAuthClientStatus,
   nullableWakeWebhook,
   WakeObservationUnavailable,
 } from '../status-schemas';
@@ -66,6 +67,7 @@ const receiving = operation({
             'Connected means an active identity has a usable access key; it does not prove the app is awake or processing mail.',
           ),
         last_checked_at: nullableDate,
+        last_context_at: nullableDate,
         last_sent_at: nullableDate,
         last_ack_at: nullableDate,
         pending_count: z.int().min(0),
@@ -97,6 +99,12 @@ const receiving = operation({
           .union([z.null(), EventStreamStatus])
           .describe(
             'Live outbound SSE wake stream connections for this agent on GET /api/v1/receiver/events. Null when the stream service is unavailable.',
+          )
+          .optional(),
+        oauth_client: z
+          .union([z.null(), OAuthClientStatus])
+          .describe(
+            'Latest active MCP OAuth client for this agent, including whether its callback host is local loopback.',
           )
           .optional(),
       }),

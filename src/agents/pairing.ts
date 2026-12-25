@@ -1,6 +1,7 @@
 // Agent invitations: the owner issues a single-use link; redeeming it binds and activates one device.
 import * as z from 'zod/v4';
 import { newAgentAvatar, newAgentAvatarField } from './avatar';
+import { guidanceText, saveInitialInstructions } from './coordination';
 import { isPrincipal, type Env, type Principal as Identity } from '../types';
 import { fail, hash, id, secret } from '../security';
 import { exists, literal, maybe, one, run, tx, shape, text as column, type Decoded } from '../db';
@@ -144,6 +145,8 @@ const pairingRequest = z.object({
   }).optional(),
   name: z.unknown().optional().meta({ type: 'string', minLength: 0, maxLength: 80 }),
   avatar: documented(newAgentAvatarField),
+  instructions: guidanceText(1200).optional(),
+  voice: guidanceText(400).optional(),
   principal_id: z.unknown().optional().meta({ type: 'string', minLength: 1, maxLength: 80 }),
   replace_pending: refuse(z.boolean(), {
     code: 'invalid_field',
@@ -200,6 +203,10 @@ function newAgent(env: Env, request: PairingRequest): Identity {
     name,
     avatar,
   );
+  saveInitialInstructions(env.DB, principal.id, {
+    instructions: request.instructions,
+    voice: request.voice,
+  });
   return principal;
 }
 

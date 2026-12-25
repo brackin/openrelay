@@ -3,8 +3,8 @@ import type { Env } from '../types';
 import type { z } from 'zod/v4';
 import type { WakeWebhookStatus } from '../status-schemas';
 import { WEBHOOK_STATES } from '../../scripts/shared/routes.mjs';
-import { literal, many, run, shape, text, num, maybe } from '../db';
-import { usableToken } from '../security';
+import { literal, many, parseJsonColumn, run, shape, text, num, maybe } from '../db';
+import { loopback, usableToken } from '../security';
 
 const timestamp = (value: unknown) => (typeof value === 'string' ? value : null);
 const knownState = literal(...WEBHOOK_STATES);
@@ -50,6 +50,54 @@ export function recordInboxCheck(env: Env, principal: string) {
   }
 }
 
+/** Records that an agent loaded shared/personal context (coalesced to 30s). */
+export function recordContextRead(env: Env, principal: string) {
+  const now = new Date().toISOString();
+  try {
+    run(
+      env.DB,
+      `INSERT INTO agent_context_activity(principal_id, last_context_at) VALUES (?, ?)
+      ON CONFLICT(principal_id) DO UPDATE SET last_context_at = excluded.last_context_at
+      WHERE agent_context_activity.last_context_at < ?`,
+      principal,
+      now,
+      new Date(Date.now() - 30000).toISOString(),
+    );
+  } catch {
+    console.warn(JSON.stringify({ code: 'context_activity_unavailable' }));
+  }
+}
+
+/** Latest active OAuth client per agent, so Settings can flag local vs hosted MCP mismatches. */
+function activeOAuthClients(env: Env) {
+  const rows = many(
+    env.DB,
+    shape({ principal_id: text, name: text, redirect_uris: text }),
+    `SELECT g.principal_id, c.name, c.redirect_uris
+    FROM mcp_oauth_grants g JOIN mcp_oauth_clients c ON c.id = g.client_id
+    WHERE g.revoked_at IS NULL AND g.expires_at > ?
+    ORDER BY g.created_at DESC`,
+    new Date().toISOString(),
+  );
+  const clients = new Map<string, { name: string; redirect_host: string; is_loopback: boolean }>();
+  for (const row of rows) {
+    if (clients.has(row.principal_id)) continue;
+    const uris = parseJsonColumn(row.redirect_uris);
+    const first = Array.isArray(uris) && typeof uris[0] === 'string' ? uris[0] : '';
+    try {
+      const parsed = new URL(first);
+      clients.set(row.principal_id, {
+        name: row.name,
+        redirect_host: parsed.host,
+        is_loopback: loopback.includes(parsed.hostname),
+      });
+    } catch {
+      clients.set(row.principal_id, { name: row.name, redirect_host: '', is_loopback: false });
+    }
+  }
+  return clients;
+}
+
 // No agent push stream exists on the native server. Installed clients still read
 // this notification envelope, so it reports 'unsupported' (or 'disabled').
 const notificationStatus = (active: number) => ({
@@ -93,16 +141,19 @@ export async function receivingStatus(env: Env) {
       avatar: maybe(text),
       connection_state: literal('connected', 'disabled', 'invited', 'not_connected'),
       last_checked_at: maybe(text),
+      last_context_at: maybe(text),
       pending_count: num,
       last_ack_at: maybe(text),
       last_sent_at: maybe(text),
       oldest_pending_seq: maybe(num),
     }),
-    `SELECT p.id, p.name, p.active, p.avatar, ${CONNECTION_STATE} AS connection_state, a.last_checked_at,
+    `SELECT p.id, p.name, p.active, p.avatar, ${CONNECTION_STATE} AS connection_state, a.last_checked_at, ctx.last_context_at,
     (SELECT COUNT(*) FROM deliveries d WHERE d.recipient_id=p.id AND d.acked_at IS NULL) AS pending_count,
     ${RECENT_ACTIVITY},
     (SELECT d.message_seq FROM deliveries d WHERE d.recipient_id=p.id AND d.acked_at IS NULL ORDER BY d.message_seq LIMIT 1) AS oldest_pending_seq
-    FROM principals p LEFT JOIN agent_receiving_activity a ON a.principal_id=p.id
+    FROM principals p
+    LEFT JOIN agent_receiving_activity a ON a.principal_id=p.id
+    LEFT JOIN agent_context_activity ctx ON ctx.principal_id=p.id
     WHERE p.kind='agent' ORDER BY p.active DESC, p.created_at, p.id LIMIT 200`,
   );
   // Use the sequence already selected per agent. Several agents can share the same oldest message.
@@ -119,6 +170,7 @@ export async function receivingStatus(env: Env) {
       )
     : [];
   const pending = new Map(messages.map((message) => [message.seq, message]));
+  const oauthClients = activeOAuthClients(env);
   const unavailable = () => ({ supported: true, load_error: true, state: 'unavailable' });
   const items = await Promise.all(
     results.map(async ({ oldest_pending_seq, ...p }) => {
@@ -134,6 +186,7 @@ export async function receivingStatus(env: Env) {
         native_wake: native,
         event_wake: events,
         event_stream: eventStreamStatus(env, p.id, p.active),
+        oauth_client: p.active === 1 ? (oauthClients.get(p.id) ?? null) : null,
       };
     }),
   );

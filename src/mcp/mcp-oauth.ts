@@ -323,6 +323,8 @@ const consentApproval = publicOperation({
     agent_id: string(80),
     name: string(80),
     avatar: newAgentAvatarField,
+    instructions: { type: 'string', maxLength: 1200 },
+    voice: { type: 'string', maxLength: 400 },
   }).meta({
     required: ['request_id'],
     oneOf: [

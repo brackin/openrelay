@@ -12,7 +12,8 @@ import {
   type Operation,
   type SignedIn,
 } from '../operations';
-import { exists, num, one, run, shape, text, tx, type Decoded } from '../db';
+import { exists, num, one, run, shape, text, tx, type Db, type Decoded } from '../db';
+import { recordContextRead } from '../delivery/receiving';
 import {
   AgentInstructions,
   CoordinationChanges,
@@ -166,7 +167,30 @@ function personal(env: Env, p: Principal) {
   return role ? { agent_instructions: role } : {};
 }
 export function wakePolicy(env: Env, p: Principal, since?: number) {
+  if (p.kind === 'agent') recordContextRead(env, p.id);
   return { ...sharedPolicy(env, since), ...personal(env, p) };
+}
+
+/** Saves optional initial Role & Voice instructions when a new agent is created. Call inside tx. */
+export function saveInitialInstructions(
+  db: Db,
+  agentId: string,
+  {
+    instructions = '',
+    voice = '',
+  }: { instructions?: string | undefined; voice?: string | undefined },
+) {
+  const role = instructions.trim();
+  const tone = voice.trim();
+  if (!role && !tone) return;
+  run(
+    db,
+    `INSERT INTO agent_instructions(agent_id,version,instructions,voice) VALUES (?,1,?,?)
+    ON CONFLICT(agent_id) DO UPDATE SET version=agent_instructions.version+1,instructions=excluded.instructions,voice=excluded.voice`,
+    agentId,
+    role,
+    tone,
+  );
 }
 
 function editableRole(env: Env, id: string) {
@@ -188,7 +212,7 @@ const readAgentInstructions = operation({
     return reply(editableRole(env, params.id));
   },
 });
-const guidanceText = (max: number) =>
+export const guidanceText = (max: number) =>
   refuse(
     units(0, max)
       .refine((v) => !v.includes('\0'))
@@ -243,6 +267,7 @@ const saveAgentInstructions = operation({
  */
 function policy({ env, request, p }: SignedIn, metadataOnly: boolean, since?: number) {
   if (since !== undefined) return reply(wakePolicy(env, p, since), 200, cache);
+  if (p.kind === 'agent') recordContextRead(env, p.id);
   const role = personal(env, p).agent_instructions;
   const suffix = role ? '-' + hash(JSON.stringify([p.id, role])) : '';
   const extra = role
