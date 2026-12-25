@@ -15,6 +15,9 @@ test('new workspaces start with neutral, immutable instructions and a matching h
   assert.equal(seed.version, 1);
   assert.equal(seed.hash, await hash(seed.instructions));
   assert.match(seed.instructions, /explicit assignments/);
+  assert.match(seed.instructions, /## Using Relay proactively/);
+  assert.match(seed.instructions, /add_reaction/);
+  assert.match(seed.instructions, /giphy\.com\/gifs/);
   assert.match(seed.instructions, /## Discussion/);
   assert.match(seed.instructions, /notify:reply/);
   assert.match(seed.instructions, /one recommendation on the original request/);
@@ -42,6 +45,7 @@ test('upgrades preserve the original and all owner-published instructions', asyn
     '0051_collaboration_defaults',
     '0053_discussion_defaults',
     '0055_reply_guidance',
+    '0063_proactive_workspace_defaults',
   ]
     .map((name) => readFileSync('migrations/' + name + '.sql', 'utf8'))
     .join('\n');
