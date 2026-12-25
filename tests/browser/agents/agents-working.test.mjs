@@ -609,3 +609,36 @@ browserTest(
     assert.equal(await spoken(page), 'Muse is working');
   },
 );
+
+browserTest(
+  'acknowledging without replying or reacting with an emoji clears the Working line live',
+  { timeout: 60000 },
+  async (f) => {
+    const { page, owner, muse } = f;
+    const first = await f.send(owner, 'Thanks, all set here.', {
+      mentions: [muse.principal.id],
+    });
+    await f.start();
+    await pickUp(f, muse, first);
+    await line(page).waitFor();
+    assert.equal(await names(page), 'Muse');
+    await f.api('/messages/' + first.id + '/ack', muse.token.token, {});
+    await line(page).waitFor({ state: 'detached' });
+
+    const second = await f.send(owner, 'Sounds good!', {
+      mentions: [muse.principal.id],
+    });
+    await pickUp(f, muse, second);
+    await line(page).waitFor();
+    const reacted = await fetch(f.base + '/api/v1/messages/' + second.id + '/reactions', {
+      method: 'PUT',
+      headers: {
+        Authorization: 'Bearer ' + muse.token.token,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ emoji: '👍' }),
+    });
+    assert.equal(reacted.status, 200);
+    await line(page).waitFor({ state: 'detached' });
+  },
+);

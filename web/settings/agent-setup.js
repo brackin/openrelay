@@ -4,6 +4,8 @@
 import { $ } from '../shared/dom.js';
 import { copyField } from './settings-content.js';
 import { renderHostSteps } from './onboarding-checklist.js';
+import { invitationHandoff } from './agent-handoff.js';
+import { dateText } from './settings-session.js';
 
 // Local MCP configurations identify a saved CLI profile. Keys stay out of the snippet.
 const localApps = new Map([
@@ -104,6 +106,70 @@ export function wireConnectionCopies() {
 
 const terminal = new Set(['claude-code', 'codex', 'hermes', 'openclaw', 'terminal', 'remote-cli']);
 const hosted = new Set(['chatgpt', 'claude', 'hosted', 'remote-cli']);
+const agentHosts = new Map();
+
+/** @param {string} value */
+const knownHost = (value) =>
+  value && document.querySelector(`select#setup-host option[value="${CSS.escape(value)}"]`)
+    ? value
+    : '';
+
+/** Saves the last connection host chosen for an agent in this browser.
+ * @param {string} id @param {string} host */
+export function rememberHost(id, host) {
+  if (!id || !host) return;
+  const key = 'openrelay-agent-host:' + id;
+  agentHosts.set(key, host);
+  try {
+    localStorage.setItem(key, host);
+  } catch {
+    // Keep the choice in memory where storage is unavailable.
+  }
+}
+
+/** Picks the host to preselect when opening Connect for an agent.
+ * @param {{ id: string, connection_state?: string } | null} agent @param {boolean} returning */
+export function initialSetupHost(agent, returning) {
+  if (!agent || returning) return '';
+  const key = 'openrelay-agent-host:' + agent.id;
+  let stored = agentHosts.get(key) || '';
+  try {
+    stored = localStorage.getItem(key) || stored;
+  } catch {
+    // Storage unavailable; use the in-memory fallback.
+  }
+  return knownHost(stored) || (agent.connection_state === 'invited' ? 'terminal' : 'mcp');
+}
+
+/** Hides and clears the private invitation prompt card. */
+export function clearInvitationPrompt() {
+  $('#invitation').hidden = true;
+  $('#open-invitation').removeAttribute('href');
+  $('details#private-instructions').open = false;
+  $('textarea#invitation-packet').value = '';
+  $('#invitation-feedback').textContent = '';
+}
+
+/** Renders the single-use setup prompt for an invitation under the active host options.
+ * @param {{ principal: { id: string, name: string }, pairing: { url: string, expires_at: string } }} invitation */
+export function renderInvitationPrompt(invitation) {
+  const { id, name } = invitation.principal;
+  const host = $('select#setup-host').value;
+  const autoWake = $('input#agent-auto-wake').checked;
+  const includeMcp = $('input#agent-with-mcp').checked;
+  const { href, prompt } = invitationHandoff(
+    invitation.pairing.url,
+    { host, id, autoWake, includeMcp },
+    location.origin,
+  );
+  $('#invitation').hidden = false;
+  $('a#open-invitation').href = href;
+  $('#invitation-feedback').textContent = '';
+  $('#invitation-title').textContent = `Set up ${name}`;
+  $('#invitation-expiry').textContent =
+    `Single use · Expires ${dateText(invitation.pairing.expires_at)}`;
+  $('textarea#invitation-packet').value = prompt;
+}
 
 /** @param {string} host @param {Location | URL} address */
 export function connectionPath(host, address) {

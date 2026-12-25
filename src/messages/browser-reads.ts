@@ -65,7 +65,7 @@ const changes = operation({
     'Valid owner/human browser session cookie only. Any Authorization header is refused, including a bearer session token. ' +
     'Anonymous/invalid credentials return 401; agent/access-key requests or a supplied mismatched Origin return 403. ' +
     'GET may omit Origin. Except for the opaque closed_topics and tasks values, change cursors are decimal strings; ' +
-    'the thread cursor changes on conversation creation, rename and deletion. The message/read/membership/working-status/owner-question/edit cursors come from maximum message sequence/agent-read row/membership row/agent working-status row/owner-question row/message edit row, or 0 for empty state. ' +
+    'the thread cursor changes on conversation creation, rename and deletion. The message/read/membership/owner-question/edit cursors come from maximum message sequence/agent-read row/membership row/owner-question row/message edit row, or 0 for empty state; working_statuses advances on agent working-status changes and first delivery acknowledgments. ' +
     'tasks covers readable task revisions and permissions; ' +
     'compare it for equality, never numerically. browser_reads tracks only this human identity’s saved seen-message rows. ' +
     'reactions tracks the append-only reaction event sequence: additions and removals advance it, including removal of the last reaction; ' +
@@ -81,7 +81,7 @@ const changes = operation({
     browser_reads: changeCursor,
     reactions: changeCursor,
     working_statuses: changeCursor.describe(
-      'Advances when an agent sets or clears what it says it is doing; read /browser/working again.',
+      'Advances when an agent sets or clears what it says it is doing, or acknowledges a delivery; read /browser/working again.',
     ),
     owner_questions: changeCursor.describe(
       'Advances when someone asks the owner a question about a topic, replaces one or resolves one; read /owner-questions again.',
@@ -127,7 +127,7 @@ const changes = operation({
       CAST(COALESCE((SELECT MAX(rowid) FROM thread_members),0) AS TEXT) AS memberships,
       CAST(COALESCE((SELECT MAX(rowid) FROM browser_message_reads WHERE principal_id=?),0) AS TEXT) AS browser_reads,
       CAST(COALESCE((SELECT MAX(seq) FROM reaction_events),0) AS TEXT) AS reactions,
-      CAST(COALESCE((SELECT MAX(id) FROM agent_working_status),0) AS TEXT) AS working_statuses,
+      CAST((SELECT revision FROM working_revision) AS TEXT) AS working_statuses,
       CAST(COALESCE((SELECT MAX(id) FROM owner_questions),0) AS TEXT) AS owner_questions,
       CAST(COALESCE((SELECT MAX(id) FROM message_edits),0) AS TEXT) AS edits,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(closed_at),'') FROM closed_topics) AS closed_topics`,

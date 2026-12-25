@@ -120,7 +120,7 @@ test('a DM, a group DM and a mention ask an agent; an agent broadcast through th
   assert.ok(!listed.includes(f.a.id) && !listed.includes(f.owner.id));
 });
 
-test('only a post in the same conversation ends working; a later pickup starts it again', async (t) => {
+test('a post, reaction, or acknowledgment ends working in that conversation; a later pickup starts it again', async (t) => {
   const f = await workingFixture(t);
   const first = await f.post({ to: [f.b.id], content: 'First question' }, f.owner);
   await f.pickUp(f.b);
@@ -130,15 +130,108 @@ test('only a post in the same conversation ends working; a later pickup starts i
     { [first.thread_id]: [f.b.id] },
     'a post elsewhere is not a reply',
   );
-  // Acknowledging is handling bookkeeping, not a reply, and never restarts the line.
-  await expectStatus(200, f.call(`/messages/${first.id}/ack`, { key: f.b.key, body: {} }));
-  assert.deepEqual(await f.who(), { [first.thread_id]: [f.b.id] });
   await f.post({ thread_id: first.thread_id, content: 'Answer', reply_to: first.id }, f.b);
   assert.deepEqual(await f.who(), {}, 'the reply ends it');
-  await f.post({ thread_id: first.thread_id, content: 'Follow-up' }, f.owner);
+  const second = await f.post({ thread_id: first.thread_id, content: 'Follow-up' }, f.owner);
   assert.deepEqual(await f.who(), {}, 'an unread follow-up is not picked up yet');
   await f.pickUp(f.b);
   assert.deepEqual(await f.who(), { [first.thread_id]: [f.b.id] });
+  const cursor = async () =>
+    (await f.call('/browser/changes', { key: null, headers: { Cookie: f.cookie } })).data
+      .working_statuses;
+  const beforeAck = await cursor();
+  await expectStatus(200, f.call(`/messages/${second.id}/ack`, { key: f.b.key, body: {} }));
+  assert.deepEqual(await f.who(), {}, 'acknowledging without replying ends working');
+  const afterAck = await cursor();
+  assert.ok(BigInt(afterAck) > BigInt(beforeAck), 'first ACK advances working_statuses');
+  await expectStatus(200, f.call(`/messages/${second.id}/ack`, { key: f.b.key, body: {} }));
+  assert.equal(await cursor(), afterAck, 'repeat ACK does not advance working_statuses');
+});
+
+test('acknowledging one of several picked-up messages keeps working until all are handled, and a post-ACK status keeps long work showing', async (t) => {
+  const f = await workingFixture(t);
+  const say = (body) => f.call('/me/working', { method: 'PUT', key: f.b.key, body });
+  const one = await f.post({ thread_id: 'thr_team', content: 'First item' }, f.owner);
+  const two = await f.post({ thread_id: 'thr_team', content: 'Second item' }, f.owner);
+  await f.pickUp(f.b);
+  await expectStatus(200, f.call(`/messages/${one.id}/ack`, { key: f.b.key, body: {} }));
+  assert.deepEqual(await f.who(), { thr_team: [f.b.id] }, 'second item is still unacknowledged');
+  await expectStatus(200, f.call(`/messages/${two.id}/ack`, { key: f.b.key, body: {} }));
+  assert.deepEqual(await f.who(), {}, 'acknowledging the remaining item ends working');
+  // An explicit conversation-scoped status after ACK revives the working entry for long work.
+  const earlierAck = new Date(Date.now() - 2000).toISOString();
+  f.db
+    .prepare('UPDATE deliveries SET acked_at=? WHERE recipient_id=? AND message_seq=?')
+    .run(earlierAck, f.b.id, two.seq);
+  await expectStatus(200, say({ text: 'Running benchmark', thread_id: 'thr_team' }));
+  assert.deepEqual(await f.who(), { thr_team: [f.b.id] });
+  await f.post({ thread_id: 'thr_team', content: 'Results are in.' }, f.b);
+  assert.deepEqual(await f.who(), {});
+});
+
+test('adding a reaction in the same conversation ends working, while reacting elsewhere or removing does not', async (t) => {
+  const f = await workingFixture(t);
+  const other = await f.post({ thread_id: 'thr_random', content: 'Elsewhere' }, f.owner);
+  const asked = await f.post({ thread_id: 'thr_team', content: 'Got it?' }, f.owner);
+  await f.pickUp(f.b);
+  await expectStatus(
+    200,
+    f.call(`/messages/${other.id}/reactions`, {
+      method: 'PUT',
+      key: f.b.key,
+      body: { emoji: '👍' },
+    }),
+  );
+  assert.deepEqual(
+    await f.who(),
+    { thr_team: [f.b.id] },
+    'a reaction in another conversation only ends that conversation',
+  );
+  await expectStatus(
+    200,
+    f.call(`/messages/${asked.id}/reactions`, {
+      method: 'PUT',
+      key: f.b.key,
+      body: { emoji: '👍' },
+    }),
+  );
+  assert.deepEqual(await f.who(), {}, 'reacting in the conversation ends working');
+  // Removing an old reaction does not clear a later pickup.
+  const next = await f.post({ thread_id: 'thr_team', content: 'One more thing' }, f.owner);
+  await f.pickUp(f.b);
+  await expectStatus(
+    200,
+    f.call(`/messages/${asked.id}/reactions`, {
+      method: 'DELETE',
+      key: f.b.key,
+      body: { emoji: '👍' },
+    }),
+  );
+  assert.deepEqual(
+    await f.who(),
+    { thr_team: [f.b.id] },
+    'removing a reaction does not end working',
+  );
+  // A conversation-scoped status after an interim reaction (e.g. 👀) keeps working alive.
+  await expectStatus(
+    200,
+    f.call(`/messages/${next.id}/reactions`, {
+      method: 'PUT',
+      key: f.b.key,
+      body: { emoji: '👀' },
+    }),
+  );
+  assert.deepEqual(await f.who(), {});
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await expectStatus(
+    200,
+    f.call('/me/working', {
+      method: 'PUT',
+      key: f.b.key,
+      body: { text: 'Investigating', thread_id: 'thr_team' },
+    }),
+  );
+  assert.deepEqual(await f.who(), { thr_team: [f.b.id] });
 });
 
 test('a pickup older than 180 seconds no longer shows, and since is the latest pickup', async (t) => {
@@ -368,7 +461,7 @@ test('migration 0038 indexes existing reads unchanged, and the working query nev
     for (const step of plan)
       assert.doesNotMatch(
         step,
-        /^SCAN (r|m|d|s|a|x|tm)\b/,
+        /^SCAN (r|m|d|s|a|x|tm|re|rm|ws)\b/,
         'only the small CTE and JSON lists are scanned',
       );
   }

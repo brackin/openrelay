@@ -2,9 +2,17 @@
 // Own the private invitation only while its connection dialog is open.
 import { rejected } from '../shared/api-client.js';
 import { createIconPicker, copyField } from './settings-content.js';
-import { connectionPath, showConnectionPath, wireConnectionCopies } from './agent-setup.js';
+import {
+  clearInvitationPrompt,
+  connectionPath,
+  initialSetupHost,
+  rememberHost,
+  renderInvitationPrompt,
+  showConnectionPath,
+  wireConnectionCopies,
+} from './agent-setup.js';
 import { invitationWatch } from './invitation-watch.js';
-import { invitationHandoff, setupInstructions } from './agent-handoff.js';
+import { setupInstructions } from './agent-handoff.js';
 import {
   readNewAgentGuidance,
   renderOnboardingChecklist,
@@ -19,7 +27,6 @@ import {
   state,
   api,
   isOwner,
-  dateText,
   agentStatus,
 } from './settings-session.js';
 /** @typedef {import('./settings-session.js').Agent} Agent */
@@ -155,17 +162,18 @@ export class AgentConnection {
     $('#setup-host').addEventListener('change', () => {
       const host = $('select#setup-host'),
         cli = connectionPath(host.value, location).path === 'cli';
-      if (this.invitation && !cli) this.clearPrompt();
+      if (this.setupId && host.value) rememberHost(this.setupId, host.value);
+      if (this.invitation && !cli) clearInvitationPrompt();
       syncNewAgentOptions(host.value);
       $('#new-agent-form').hidden = !cli || !!this.invitation || !!this.setupId;
       $('details#advanced-connections').open = cli;
       $('#mcp-copy-result').textContent = $('#setup-copy-result').textContent = '';
-      if (this.invitation && cli) this.renderInvitation(this.invitation);
+      if (this.invitation && cli) renderInvitationPrompt(this.invitation);
       this.updateSetupProgress();
     });
     for (const id of ['#agent-auto-wake', '#agent-with-mcp'])
       $(id).addEventListener('change', () => {
-        if (this.invitation) this.renderInvitation(this.invitation);
+        if (this.invitation) renderInvitationPrompt(this.invitation);
       });
   }
   wireSelection() {
@@ -210,33 +218,7 @@ export class AgentConnection {
   }
   clearInvitation() {
     this.invitation = null;
-    this.clearPrompt();
-  }
-  clearPrompt() {
-    $('#invitation').hidden = true;
-    $('#open-invitation').removeAttribute('href');
-    $('details#private-instructions').open = false;
-    $('textarea#invitation-packet').value = '';
-    $('#invitation-feedback').textContent = '';
-  }
-  /** @param {Invitation} invitation */
-  renderInvitation(invitation) {
-    const { id, name } = invitation.principal;
-    const host = $('select#setup-host').value;
-    const autoWake = $('input#agent-auto-wake').checked;
-    const includeMcp = $('input#agent-with-mcp').checked;
-    const { href, prompt } = invitationHandoff(
-      invitation.pairing.url,
-      { host, id, autoWake, includeMcp },
-      location.origin,
-    );
-    $('#invitation').hidden = false;
-    $('a#open-invitation').href = href;
-    $('#invitation-feedback').textContent = '';
-    $('#invitation-title').textContent = `Set up ${name}`;
-    $('#invitation-expiry').textContent =
-      `Single use · Expires ${dateText(invitation.pairing.expires_at)}`;
-    $('textarea#invitation-packet').value = prompt;
+    clearInvitationPrompt();
   }
   /** @param {string} name */
   nameTaken = (name) =>
@@ -292,7 +274,8 @@ export class AgentConnection {
       });
       if (!current()) return;
       this.setupId = result.principal.id;
-      this.renderInvitation(result);
+      rememberHost(result.principal.id, $('select#setup-host').value);
+      renderInvitationPrompt(result);
       this.invitation = result;
       this.invitations.schedule();
       $('#new-agent-form').hidden = true;
@@ -338,7 +321,9 @@ export class AgentConnection {
             (agent) => !baseline.has(agent.id) && agent.connection_state === 'connected',
           )
         : [];
-    select.value = this.setupId || (added.length === 1 ? added[0].id : '');
+    const detected = !this.setupId && added.length === 1 ? added[0].id : '';
+    rememberHost(detected, $('select#setup-host').value);
+    select.value = this.setupId || detected;
     return this.selectedAgent();
   }
   /** @param {Agent | undefined} agent */
@@ -400,7 +385,6 @@ export class AgentConnection {
     $('#new-agent-form').hidden = true;
     resetNewAgentFields();
     $('input#agent-with-mcp').checked = false;
-    syncNewAgentOptions('');
     this.connectionBaseline = state.statusLoaded
       ? new Set(state.agents.map((item) => item.id))
       : null;
@@ -410,7 +394,9 @@ export class AgentConnection {
     this.newAgentIcon.set();
     const returning = location.hash === '#first-agent';
     if (returning) this.invitations.resume();
-    $('select#setup-host').value = agent && !returning ? 'mcp' : '';
+    const initialHost = initialSetupHost(agent, returning);
+    $('select#setup-host').value = initialHost;
+    syncNewAgentOptions(initialHost);
     $('#mcp-copy-result').textContent = '';
     $('#setup-copy-result').textContent = '';
     $('details#advanced-connections').open = false;

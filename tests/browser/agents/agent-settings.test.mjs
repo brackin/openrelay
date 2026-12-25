@@ -194,6 +194,33 @@ test('agent access opens scoped keys, owner profile editing and a reusable recon
   assert.equal(await page.innerText('#agent-reconnect'), 'Reconnect');
 });
 
+test('reconnecting an invited Hermes agent keeps Hermes selected instead of switching to MCP URL', async (t) => {
+  const f = await settings(t),
+    { page } = f;
+  await page.click('#add-agent');
+  await page.click('#host-picker [data-host="hermes"]');
+  await page.fill('#agent-name', 'Bud');
+  await page.click('#create-agent');
+  await page.locator('#invitation').waitFor();
+  await page.click('#connect-close');
+  await page.reload();
+  await page.locator('#agent-list .agent-name-button', { hasText: 'Bud' }).click();
+  await page.click('#agent-reconnect');
+  assert.equal(await page.inputValue('#setup-host'), 'hermes');
+  assert.equal(await page.locator('#setup-address').isVisible(), false);
+  assert.equal(await page.locator('#setup-replace').isVisible(), true);
+  assert.equal(await page.innerText('#setup-replace'), 'Replace invitation');
+  await page.click('#connect-close');
+  // Even without browser storage (e.g. another device), an invited agent opens on terminal, not MCP URL.
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await page.locator('#agent-list .agent-name-button', { hasText: 'Bud' }).click();
+  await page.click('#agent-reconnect');
+  assert.equal(await page.inputValue('#setup-host'), 'terminal');
+  assert.equal(await page.locator('#setup-address').isVisible(), false);
+  assert.equal(await page.locator('#setup-replace').isVisible(), true);
+});
+
 test(
   'an earlier status refresh cannot undo a saved profile change',
   { timeout: 20000 },

@@ -25,24 +25,26 @@ const isWorkingRow = shape({
   status_at: maybe(text),
 });
 
-// An agent is working in a conversation while its latest qualifying pickup there is under
-// WORKING_MS old and it has posted nothing there since. A pickup is the agent's first retrieval
-// of a message delivered to it (message_reads.read_at): agents ACK after handling, often after
-// replying, so an ACK cannot mark the start. A message qualifies when a human sent it, when the
-// conversation is a DM or group DM rather than a shared channel, or when it mentions the agent;
-// an agent's message that reached it only as a channel-wide default does not.
+// An agent is working in a conversation while its latest qualifying unacknowledged pickup there is
+// under WORKING_MS old and it has neither posted nor reacted there since. A pickup is the agent's
+// first retrieval of a message delivered to it (message_reads.read_at): agents ACK after handling,
+// often after replying, so an ACK marks the end of handling rather than its start. A message
+// qualifies when a human sent it, when the conversation is a DM or group DM rather than a shared
+// channel, or when it mentions the agent; an agent's message that reached it only as a
+// channel-wide default does not.
 // A status (set_working_status) is a heartbeat: while it is under WORKING_MS old it keeps the
 // entry of the conversation it names alive for up to HEARTBEAT_MS after the pickup, so long work
 // stays shown when the agent says again what it is doing. A status that names no conversation
 // keeps the agent's latest pickup alive. A status naming the conversation also outlasts an
-// interim post made before it ("On it"), while any post after it ends the entry.
+// interim post, reaction, or ACK made before it ("On it"), while any post or reaction after it
+// ends the entry.
 // Cost: the recent reads, plus the heartbeat conversations' reads (a few, one status row per
 // agent), are the outer loop through migration 0038's index on read_at, so the query never scans
-// history; every other step is a key lookup. The seq floor bounds the post check to the agent's
-// own later sends. topic_root_id is the reply thread of the latest pickup, so a browser can show
-// the agent working in that thread; its lookup is one read_at key, as the reads picked up at one
-// instant are few. status is what the agent said it is doing after that pickup, for this
-// conversation or for any.
+// history; every other step is a key or index lookup (including reaction_events_principal_created).
+// The seq floor bounds the post check to the agent's own later sends. topic_root_id is the reply
+// thread of the latest pickup, so a browser can show the agent working in that thread; its lookup
+// is one read_at key, as the reads picked up at one instant are few. status is what the agent
+// said it is doing after that pickup, for this conversation or for any.
 const workingSql = (readable: string) => `
   WITH beat AS (
     SELECT ws.principal_id, COALESCE(ws.thread_id, (SELECT bm.thread_id FROM message_reads br
@@ -62,6 +64,9 @@ const workingSql = (readable: string) => `
     JOIN deliveries d ON d.recipient_id=rr.principal_id AND d.message_seq=rr.message_seq
     JOIN principals s ON s.id=m.sender_id
     WHERE m.sender_id<>rr.principal_id AND ${readable}
+      AND (d.acked_at IS NULL OR EXISTS(SELECT 1 FROM agent_working_status ws
+        WHERE ws.principal_id=rr.principal_id AND ws.thread_id=m.thread_id
+          AND ws.text<>'' AND ws.updated_at>d.acked_at AND ws.updated_at>=?))
       AND (s.kind IN ('owner','human')
         OR m.thread_id NOT IN (SELECT value FROM json_each(?))
         OR (m.audience IS NOT 'inherited' AND EXISTS(SELECT 1 FROM json_each(m.mentions) j WHERE j.value=rr.principal_id)))
@@ -79,6 +84,10 @@ const workingSql = (readable: string) => `
   WHERE MAX(w.since, COALESCE(w.status_at, w.since))>=?
     AND NOT EXISTS(SELECT 1 FROM messages x
       WHERE x.sender_id=w.principal_id AND x.seq>w.floor_seq AND x.thread_id=w.thread_id AND x.created_at>=w.posts_from)
+    AND NOT EXISTS(SELECT 1 FROM reaction_events re
+      JOIN messages rm ON rm.seq=re.message_seq
+      WHERE re.principal_id=w.principal_id AND re.created_at>=w.posts_from
+        AND re.action='added' AND rm.thread_id=w.thread_id)
   ORDER BY w.thread_id, w.since, a.id`;
 
 /** The agents working in conversations `viewer` may read at `now`, grouped by conversation. */
@@ -95,6 +104,7 @@ export function agentsWorking(env: Env, viewer: Principal, now: Date) {
     cutoff,
     lookback,
     ...params,
+    cutoff,
     channelIds,
     cutoff,
   );
@@ -123,14 +133,14 @@ const working = operation({
   description:
     'Owner/human browser-session cookie only; any Authorization header is refused. GET may omit Origin; a supplied Origin must match. ' +
     'Lists, for conversations this human may read, the active agents that picked up a message asking them for something in the last 180 seconds ' +
-    'and have not posted there since. A pickup is the agent’s first retrieval of a message delivered to it. A message asks when a human sent it, ' +
+    'and have not posted, reacted, or acknowledged it since. A pickup is the agent’s first retrieval of a message delivered to it. A message asks when a human sent it, ' +
     'when the conversation is a DM or group DM, or when it mentions the agent; another agent’s Team or Random message that reached the agent only by default does not. ' +
     'since is the latest such pickup and expires_at is 180 seconds after the later of since and the agent’s status, both on the server clock with server_time for comparison. ' +
     'A status the agent sets again keeps a longer request showing, up to an hour after its pickup. ' +
-    'topic_root_id is the reply thread that pickup was in, or null for the conversation itself; any post in the conversation still ends the entry. ' +
+    'topic_root_id is the reply thread that pickup was in, or null for the conversation itself; any post or reaction in the conversation still ends the entry. ' +
     'Only working entries are returned, never message content. Reading records nothing and invokes no model. ' +
     'status is what the agent said it is doing (set_working_status) since that pickup, or null. ' +
-    'A pickup advances the reads cursor of /browser/changes, a post its messages cursor and a status its working_statuses cursor; expiry produces no event, so drop each entry at expires_at.',
+    'A pickup advances the reads cursor of /browser/changes, a post its messages cursor, a reaction its reactions cursor, and a status or delivery acknowledgment its working_statuses cursor; expiry produces no event, so drop each entry at expires_at.',
   responses: z.object({
     threads: z.array(BrowserWorkingThread),
     server_time: date.describe('The server clock when this was read.'),

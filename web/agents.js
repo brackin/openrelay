@@ -15,6 +15,7 @@ import {
 } from './settings/settings-session.js';
 import { badge, resetPreferences } from './settings/settings-preferences.js';
 import { AgentConnection } from './settings/agent-connection.js';
+import { connectionPath } from './settings/agent-setup.js';
 import { AgentDetails } from './settings/agent-details.js';
 /** @typedef {import('./settings/settings-session.js').Agent} Agent */
 import * as access from './settings/access.js';
@@ -69,7 +70,8 @@ const details = new AgentDetails({
       host.dispatchEvent(new Event('change'));
       host.focus();
     } else if (mode === 'invite' && agent) {
-      $('select#setup-host').value = 'terminal';
+      const host = $('select#setup-host');
+      if (connectionPath(host.value, location).path !== 'cli') host.value = 'terminal';
       void connection.invite(agent);
     }
   },

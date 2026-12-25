@@ -284,13 +284,13 @@ function commitSync(chat, snapshot, { same, forced, complete, metadataFresh }) {
 }
 // The Working line has its own lane, so a pickup or status never waits behind slower details. It
 // starts once the transcript has loaded, so an agent's reply shows before its line goes. An
-// agent's pickup advances the reads counter, its post the messages counter and its status the
-// working_statuses counter.
+// agent's pickup advances the reads counter, its post the messages counter, its reaction the
+// reactions counter, and its status or delivery acknowledgment the working_statuses counter.
 /** @param {Chat} chat @param {Changes} snapshot @param {boolean} forced */
 function refreshWorkingLane(chat, snapshot, forced) {
   const working = chat.state.working;
   const changed = changesSince(working.changes, snapshot, forced);
-  if (!changed('messages', 'memberships', 'reads', 'working_statuses')) return;
+  if (!changed('messages', 'memberships', 'reads', 'reactions', 'working_statuses')) return;
   void refreshWorking(chat).then((done) => {
     if (done) working.changes = snapshot;
   });

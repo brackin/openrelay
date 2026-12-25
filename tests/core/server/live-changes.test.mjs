@@ -87,13 +87,21 @@ test('compact browser checks do not enroll Team or change activity, and notice m
   assert.equal(read.reads, '1');
   assert.equal(read.messages, sent.messages);
   await f.call('/messages/' + root.id, { key: f.b.key });
-  await f.call('/messages/' + root.id + '/ack', { key: f.b.key, body: {} });
   await f.call('/topics/' + root.id + '/read', { key: f.b.key, body: { through_seq: root.seq } });
   assert.deepEqual(
     await check(),
     read,
-    'repeat reads, ACKs and context markers are distinct from first reads',
+    'repeat reads and context markers are distinct from first reads',
   );
+  await f.call('/messages/' + root.id + '/ack', { key: f.b.key, body: {} });
+  const acked = await check();
+  assert.equal(acked.reads, read.reads, 'ACKs are distinct from first reads');
+  assert.ok(
+    BigInt(acked.working_statuses) > BigInt(read.working_statuses),
+    'first ACK advances working_statuses so browsers clear Working',
+  );
+  await f.call('/messages/' + root.id + '/ack', { key: f.b.key, body: {} });
+  assert.deepEqual(await check(), acked, 'repeat ACKs do not advance cursors');
   const newAgent = await f.identity('new_agent');
   const beforeCheck = await changes();
   await check();
