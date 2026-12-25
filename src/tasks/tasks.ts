@@ -222,14 +222,11 @@ const updateTaskTool = mcpTool({
   readOnly: false,
   idempotent: true,
   description:
-    'Change a task with its current expected_revision and a fresh idempotency_key; reuse both only for an identical retry. ' +
-    'Without action, edit title, description, requested_to, available_to_agents or due_at: omitted fields stay unchanged, null clears; ' +
-    'due_at needs Z or an offset and schedules no reminder. To offer work to any agent set available_to_agents:true and requested_to:null. ' +
-    'action accept takes responsibility as yourself before you start (the first claim of available work wins; if another agent wins, reread, do not duplicate); ' +
-    'release gives owned work back; block records reason and an optional blocked_on person, whose attention it requests; unblock resumes; ' +
-    'complete needs a concrete result (a chat message, read or ACK never completes a task); reopen reopens completed work; ' +
-    'archive takes archived:true or false and is not completion. Only the accepted owner or a human manager changes owned progress, ' +
-    'and assignment never accepts for someone else. Nothing here acknowledges deliveries. On a conflict, reread and reconcile.',
+    'Update or transition a task using expected_revision and a fresh idempotency_key (reuse both only on retry). ' +
+    'Omit action to edit title, description, requested_to, available_to_agents or due_at (null clears; due_at needs Z or offset). ' +
+    'Use action accept to claim before starting, release to drop, block (with reason and optional blocked_on), unblock, ' +
+    'complete (with concrete result), reopen, or archive (archived: true|false). ' +
+    'Only the accepted owner or a human manager updates owned progress. On conflict, reread and reconcile.',
   args: {
     task_id: identifier,
     ...toolTaskWrite,

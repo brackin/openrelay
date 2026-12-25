@@ -185,9 +185,20 @@ test('tools/list gives every caller and request the same catalog', async (t) => 
     return response.text();
   };
   const first = await list(f.a);
-  const tools = new Map(
-    JSON.parse(first).result.tools.map(({ name, annotations }) => [name, annotations]),
-  );
+  const listedTools = JSON.parse(first).result.tools;
+  for (const tool of listedTools) {
+    assert.ok(
+      tool.description.length <= 1000,
+      `${tool.name} description too long for strict MCP hosts (${tool.description.length})`,
+    );
+    const schemaText = JSON.stringify(tool.inputSchema);
+    assert.equal(
+      schemaText.includes('"$ref"') || schemaText.includes('"$defs"'),
+      false,
+      `${tool.name} schema must stay flat without $ref/$defs for strict MCP hosts`,
+    );
+  }
+  const tools = new Map(listedTools.map(({ name, annotations }) => [name, annotations]));
   assert.equal(tools.get('create_thread').idempotentHint, false);
   assert.equal(tools.get('read_thread').idempotentHint, true);
   assert.equal(tools.get('add_reaction').destructiveHint, false);
