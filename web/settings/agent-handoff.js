@@ -10,9 +10,7 @@ const install = (origin) =>
 // The owner may run several hosts. Only fixed values can reach the shell.
 const hosts = new Map([
   ['codex', 'codex'],
-  ['codex-mcp', 'codex'],
   ['claude-code', 'claude'],
-  ['claude-code-mcp', 'claude'],
   ['hermes', 'hermes'],
   ['openclaw', 'openclaw'],
   ['opencode', 'opencode'],
@@ -24,7 +22,7 @@ const mcpAddonFor = new Map([
   ['codex', 'codex-mcp'],
   ['claude-code', 'claude-code-mcp'],
 ]);
-const EVENT_MCP_HOSTS = new Set(['chatgpt', 'hosted', 'mcp']);
+const EVENT_MCP_HOSTS = new Set(['chatgpt', 'mcp']);
 
 /** @param {string} host */
 export function supportsAutoWake(host) {

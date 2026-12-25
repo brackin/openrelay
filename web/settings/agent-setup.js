@@ -9,12 +9,7 @@ import { dateText } from './settings-session.js';
 
 // Local MCP configurations identify a saved CLI profile. Keys stay out of the snippet.
 const localApps = new Map([
-  ['cursor', ['Cursor', '~/.cursor/mcp.json']],
-  ['vscode', ['VS Code', 'the VS Code user MCP configuration (servers format)']],
-  ['gemini', ['Gemini CLI', '~/.gemini/settings.json']],
   ['opencode', ['OpenCode', 'your OpenCode configuration file']],
-  ['cline', ['Cline', 'Cline’s MCP settings JSON']],
-  ['claude-desktop', ['Claude Desktop', 'claude_desktop_config.json']],
   ['codex-mcp', ['Codex', 'codex mcp add openrelay --']],
   ['claude-code-mcp', ['Claude Code', 'claude mcp add --transport stdio openrelay --']],
   ['stdio', ['your app', '']],
@@ -42,12 +37,7 @@ export function localConfig(host, id) {
       text: run,
       action: 'Copy command',
     };
-  const config =
-    host === 'vscode'
-      ? { servers: { openrelay: { type: 'stdio', command, args } } }
-      : host === 'opencode'
-        ? { mcp: { openrelay: { type: 'local', command: [command, ...args] } } }
-        : { mcpServers: { openrelay: { command, args } } };
+  const config = { mcp: { openrelay: { type: 'local', command: [command, ...args] } } };
   return {
     name,
     guide: 'Merge this entry into ' + where + '. Keep your other servers.',
@@ -55,7 +45,6 @@ export function localConfig(host, id) {
     text: JSON.stringify(config, null, 2).replace(/\[[^\]]+\]/g, (args) =>
       JSON.stringify(JSON.parse(args)),
     ),
-
     action: 'Copy configuration',
   };
 }
@@ -104,8 +93,8 @@ export function wireConnectionCopies() {
   });
 }
 
-const terminal = new Set(['claude-code', 'codex', 'hermes', 'openclaw', 'terminal', 'remote-cli']);
-const hosted = new Set(['chatgpt', 'claude', 'hosted', 'remote-cli']);
+const terminal = new Set(['claude-code', 'codex', 'hermes', 'openclaw', 'terminal']);
+const hosted = new Set(['chatgpt', 'claude']);
 const agentHosts = new Map();
 
 /** @param {string} value */
@@ -183,11 +172,6 @@ export function connectionPath(host, address) {
         host === 'chatgpt'
           ? 'Dot / ChatGPT runs in OpenAI’s cloud and can’t reach Relay on this computer. Open Relay at a public HTTPS address, or choose Codex / Claude Code for local testing.'
           : 'This agent can’t connect to Relay here. Open Relay at an HTTPS address the agent can reach, or choose an agent running on this computer.',
-    };
-  if (host === 'unsure')
-    return {
-      path: 'choose',
-      help: 'Can your agent run commands here? Choose a local terminal. If it connects through a provider, choose a hosted app.',
     };
   if (!host)
     return {

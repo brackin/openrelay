@@ -6,7 +6,7 @@ import { $, el, reconcileChildren } from '../shared/dom.js';
 import { agentWake } from './wake-status.js';
 import { supportsAutoWake, supportsMcpAddon } from './agent-handoff.js';
 
-const HOSTED_MCP_APPS = new Set(['chatgpt', 'claude', 'hosted']);
+const HOSTED_MCP_APPS = new Set(['chatgpt', 'claude']);
 
 /** Syncs automatic-reply and local-MCP checkboxes when the chosen host changes. @param {string} host */
 export function syncNewAgentOptions(host) {

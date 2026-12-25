@@ -8,9 +8,6 @@ test('local MCP recipes keep credentials out of every supported host format', ()
     args = ['mcp', '--profile', id],
     command = 'openrelay';
   const json = (host) => JSON.parse(localConfig(host, id).text);
-  for (const host of ['cursor', 'gemini', 'cline', 'claude-desktop'])
-    assert.deepEqual(json(host), { mcpServers: { openrelay: { command, args } } });
-  assert.deepEqual(json('vscode'), { servers: { openrelay: { type: 'stdio', command, args } } });
   assert.deepEqual(json('opencode'), {
     mcp: { openrelay: { type: 'local', command: [command, ...args] } },
   });
@@ -21,7 +18,8 @@ test('local MCP recipes keep credentials out of every supported host format', ()
     localConfig('claude-code-mcp', id).text,
     'claude mcp add --transport stdio openrelay -- ' + run,
   );
-  assert.equal(localConfig('mcp', id), null);
+  for (const removed of ['cursor', 'vscode', 'gemini', 'cline', 'claude-desktop', 'mcp'])
+    assert.equal(localConfig(removed, id), null);
   assert.equal(localConfig('codex-mcp', id + '; echo'), null);
 });
 
@@ -43,16 +41,7 @@ test('switching local MCP apps and profiles never reuses a stale config or creat
     await page.inputValue('#local-config'),
     'openrelay mcp --profile ' + muse.principal.id,
   );
-  for (const host of [
-    'cursor',
-    'vscode',
-    'gemini',
-    'opencode',
-    'cline',
-    'claude-desktop',
-    'claude-code-mcp',
-    'codex-mcp',
-  ]) {
+  for (const host of ['opencode', 'stdio']) {
     await page.selectOption('#setup-host', host);
     assert.equal(await page.inputValue('#local-config'), localConfig(host, muse.principal.id).text);
     const setup = await page.inputValue('#setup-instructions');
@@ -69,7 +58,7 @@ test('switching local MCP apps and profiles never reuses a stale config or creat
   await page.selectOption('#setup-agent', grok.principal.id);
   assert.equal(
     await page.inputValue('#local-config'),
-    localConfig('codex-mcp', grok.principal.id).text,
+    localConfig('stdio', grok.principal.id).text,
   );
   const next = await page.inputValue('#setup-instructions');
   assert.ok(next.includes(grok.principal.id) && !next.includes(muse.principal.id));
@@ -86,7 +75,7 @@ test('new local MCP invitation separates the executable config from the private 
   page.setDefaultTimeout(7500);
   await f.start();
   await page.goto(base + '/agents.html#connect-agent');
-  await page.selectOption('#setup-host', 'cursor');
+  await page.selectOption('#setup-host', 'opencode');
   await page.waitForSelector('#agent-name');
   assert.equal(await page.isVisible('#local-config'), false);
   await page.fill('#agent-name', 'Desk');
@@ -101,9 +90,9 @@ test('new local MCP invitation separates the executable config from the private 
   await page.waitForFunction(() => document.querySelector('#setup-agent').value !== '');
   const id = await page.inputValue('#setup-agent');
   const config = await page.inputValue('#local-config');
-  assert.equal(config, localConfig('cursor', id).text);
+  assert.equal(config, localConfig('opencode', id).text);
   assert.ok(packet.includes(config));
-  assert.ok(packet.includes('~/.cursor/mcp.json'));
+  assert.ok(packet.includes('your OpenCode configuration file'));
   assert.ok(!config.includes('#agent-invite'));
   await page.evaluate(() =>
     Object.defineProperty(navigator, 'clipboard', {
@@ -115,12 +104,12 @@ test('new local MCP invitation separates the executable config from the private 
     () => document.querySelector('#local-result').textContent === 'Copied',
   );
   assert.equal(await page.evaluate(() => window.copied), config);
-  await page.selectOption('#setup-host', 'vscode');
+  await page.selectOption('#setup-host', 'stdio');
   assert.equal(await page.innerText('#local-result'), '');
   const updated = await page.inputValue('#invitation-packet');
   assert.ok(updated.includes(packet.match(/#agent-invite=agp_[\w-]+/)[0]));
-  assert.ok(updated.includes(localConfig('vscode', id).text));
-  assert.ok(!updated.includes('~/.cursor'));
+  assert.ok(updated.includes(localConfig('stdio', id).text));
+  assert.ok(!updated.includes('OpenCode configuration file'));
   assert.equal(await page.isVisible('#local-config'), false);
-  assert.equal(await page.inputValue('#local-config'), localConfig('vscode', id).text);
+  assert.equal(await page.inputValue('#local-config'), localConfig('stdio', id).text);
 });

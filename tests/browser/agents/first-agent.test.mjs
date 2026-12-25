@@ -30,12 +30,12 @@ test('location guidance allows remote HTTPS and catches loopback even over HTTPS
     'https://[::1]',
     'http://relay.example',
   ]) {
-    for (const host of ['chatgpt', 'claude', 'hosted', 'remote-cli'])
+    for (const host of ['chatgpt', 'claude'])
       assert.equal(connectionPath(host, new URL(url)).path, 'blocked');
   }
   const url = new URL('https://relay.example');
-  assert.equal(connectionPath('hosted', url).path, 'mcp');
-  assert.equal(connectionPath('remote-cli', url).path, 'cli');
+  assert.equal(connectionPath('chatgpt', url).path, 'mcp');
+  assert.equal(connectionPath('terminal', url).path, 'cli');
 });
 
 test('the Team prompt survives a solo post, dismisses locally, and the empty DM action still connects', async (t) => {
@@ -56,15 +56,12 @@ test('the Team prompt survives a solo post, dismisses locally, and the empty DM 
   await page.waitForSelector('#setup-host');
   assert.equal(await page.isVisible('#mcp-url'), false);
   await page.setViewportSize({ width: 360, height: 760 });
-  for (const host of ['unsure', 'chatgpt', 'claude', 'remote-cli']) {
+  for (const host of ['chatgpt', 'claude']) {
     await page.selectOption('#setup-host', host);
     assert.equal(await page.isVisible('#mcp-url'), false);
     assert.equal(await page.isVisible('#new-agent-form'), false);
-    assert.equal(await page.isVisible('#setup-hosting'), host !== 'unsure');
-    assert.match(
-      await page.innerText('#setup-guidance'),
-      host === 'unsure' ? /local terminal/ : /HTTPS/,
-    );
+    assert.equal(await page.isVisible('#setup-hosting'), true);
+    assert.match(await page.innerText('#setup-guidance'), /HTTPS/);
   }
   await page.selectOption('#setup-host', 'mcp');
   assert.equal(await page.inputValue('#mcp-url'), base + '/mcp');
@@ -131,7 +128,7 @@ test('one prompt fits on a phone, survives host changes and keeps a late copy ou
   const { page, api, key } = await workspace(t);
   await page.setViewportSize({ width: 375, height: 750 });
   await page.click('#first-agent-connect');
-  await page.selectOption('#setup-host', 'cursor');
+  await page.selectOption('#setup-host', 'opencode');
   await page.fill('#agent-name', 'Mira');
   await page.click('#create-agent');
   await page.waitForSelector('#invitation');
@@ -162,7 +159,7 @@ test('one prompt fits on a phone, survives host changes and keeps a late copy ou
   assert.equal(await page.inputValue('#invitation-packet'), '');
   assert.equal(await page.isVisible('#copy-invitation'), false);
   assert.equal(await page.textContent('#invitation-feedback'), '');
-  await page.selectOption('#setup-host', 'cursor');
+  await page.selectOption('#setup-host', 'opencode');
   assert.ok((await page.inputValue('#invitation-packet')) === prompt);
   await page.evaluate(() => {
     navigator.clipboard.writeText = async () => {

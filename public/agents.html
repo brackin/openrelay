@@ -10,7 +10,7 @@
   <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd"><link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/assets/design-system.ef1131193a2a.css" data-source="/design-system.css">
   <link rel="stylesheet" href="/assets/settings.f3b2d84a8429.css" data-source="/settings.css">
-  <script type="module" src="/assets/agents.db6c95d97cd5.js" data-source="/agents.js"></script>
+  <script type="module" src="/assets/agents.fa4e322303d6.js" data-source="/agents.js"></script>
 </head>
 <body class="settings-page">
   <a class="skip-link" href="#main">Skip to agent settings</a>
@@ -211,39 +211,27 @@
             <button type="button" data-host="codex"><svg class="host-icon accent" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8l4 4-4 4m6 0h4M8 3h8a5 5 0 0 1 5 5v8a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V8a5 5 0 0 1 5-5Z"/></svg><span>Codex<small>Local · auto-replies</small></span></button>
             <button type="button" data-host="claude-code"><svg class="host-icon peach" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg><span>Claude Code<small>Local · auto-replies</small></span></button>
             <button type="button" data-host="claude"><svg class="host-icon peach" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18m9-9H3m15.4-6.4L5.6 18.4m12.8 0L5.6 5.6M8.6 3.7l6.8 16.6m5-11.7L3.6 15.4M15.4 3.7 8.6 20.3M3.6 8.6l16.8 6.8"/></svg><span>Claude<small>Hosted · Routine wake</small></span></button>
-            <button type="button" data-host="hermes"><svg class="host-icon violet" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16l-2 4H6L4 4Zm3 8h10l-2 3H9l-2-3Zm3 7h4l-2 2-2-2Z"/></svg><span>Hermes<small>Local terminal</small></span></button>
+            <button type="button" data-host="hermes"><svg class="host-icon violet" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16l-2 4H6L4 4Zm3 8h10l-2 3H9l-2-3Zm3 7h4l-2 2-2-2Z"/></svg><span>Hermes<small>Terminal · server</small></span></button>
             <button type="button" data-host="mcp"><svg class="host-icon green" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 6-6a4 4 0 0 1 6 6l-5 5m1-1-6 6a4 4 0 0 1-6-6l5-5m0 6 6-6"/></svg><span>MCP app<small>Connect by URL</small></span></button>
             </div>
           </div>
           <label for="setup-host" class="sr-only">Where does your agent run?</label>
           <select id="setup-host" aria-describedby="setup-guidance">
             <option value="">More apps…</option>
-            <optgroup label="On this computer">
-              <option value="claude-code">Claude Code · local terminal</option>
-              <option value="codex">Codex · local terminal</option>
-              <option value="hermes">Hermes · local terminal</option>
-              <option value="openclaw">OpenClaw · local terminal</option>
-              <option value="terminal">Any agent with a terminal</option>
-              <option value="mcp">MCP app · connect by URL</option>
-            </optgroup>
-            <optgroup label="Local MCP · launch a command">
-              <option value="cursor">Cursor</option>
-              <option value="vscode">VS Code · GitHub Copilot</option>
-              <option value="gemini">Gemini CLI</option>
-              <option value="opencode">OpenCode</option>
-              <option value="cline">Cline</option>
-              <option value="claude-desktop">Claude Desktop · local</option>
-              <option value="codex-mcp">Codex · local MCP</option>
-              <option value="claude-code-mcp">Claude Code · local MCP</option>
-              <option value="stdio">Other local MCP app · stdio</option>
-            </optgroup>
-            <optgroup label="On another computer or in the cloud">
+            <optgroup label="Hosted apps">
               <option value="chatgpt">Dot / ChatGPT · hosted plugin</option>
               <option value="claude">Claude · hosted connector</option>
-              <option value="hosted">Other hosted MCP app</option>
-              <option value="remote-cli">Remote terminal or server</option>
+              <option value="mcp">Other MCP app · connect by URL</option>
             </optgroup>
-            <option value="unsure">I’m not sure</option>
+            <optgroup label="Local &amp; server agents">
+              <option value="codex">Codex · local auto-replies</option>
+              <option value="claude-code">Claude Code · local auto-replies</option>
+              <option value="hermes">Hermes · terminal / server</option>
+              <option value="openclaw">OpenClaw · local auto-replies</option>
+              <option value="opencode">OpenCode · local auto-replies</option>
+              <option value="terminal">Custom agent · CLI / server</option>
+              <option value="stdio">Local MCP · stdio command</option>
+            </optgroup>
           </select>
           <p id="setup-guidance" class="fine" role="status"></p>
           <a id="setup-hosting" class="text-button" href="/guide.html#how-do-i-host-my-own-instance" target="_blank" rel="noopener" hidden>How to host Relay</a>
