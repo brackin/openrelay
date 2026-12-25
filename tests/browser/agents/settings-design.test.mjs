@@ -71,7 +71,7 @@ browserTest(
     await page.locator(`[data-agent-id="${muse.principal.id}"]`).click();
     await page.locator('#agent-edit summary').click();
     await page.locator('#agent-profile-name').fill('Muse personal');
-    await page.getByRole('button', { name: 'Dot icon', exact: true }).click();
+    await page.getByRole('button', { name: 'Initials icon', exact: true }).click();
     assert.equal(
       await page.locator('.agent-permissions').count(),
       0,
@@ -84,7 +84,7 @@ browserTest(
     const people = await api('/principals', owner.access_key),
       changed = people.items.find((item) => item.id === muse.principal.id);
     assert.equal(changed.name, 'Muse personal');
-    assert.equal(changed.avatar, 'preset:dots');
+    assert.equal(changed.avatar, null);
     assert.equal(
       (await api('/me', muse.token.token)).principal.id,
       muse.principal.id,

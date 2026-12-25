@@ -88,6 +88,8 @@
   padding-inline: var(--space-2-5);
 }
 .text-button {
+  display: inline-flex;
+  align-items: center;
   min-height: 40px;
   padding: var(--space-2) 0;
   border: 0;
@@ -95,6 +97,7 @@
   color: var(--accent);
   font-size: var(--text-sm);
   font-weight: 500;
+  line-height: var(--leading-tight);
 }
 .text-button:hover {
   text-decoration: underline;

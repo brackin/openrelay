@@ -81,11 +81,12 @@ test(
         await page.selectOption('#agent-select', '__new__');
         await page.fill('#agent-name', 'Grok Bot');
         const picker = page.locator('#new-agent-icons');
+        assert.equal(await picker.locator('button').count(), 2);
         assert.equal(
           await picker.locator('[aria-pressed="true"] img').getAttribute('src'),
           '/avatars/grok.svg',
         );
-        await picker.getByRole('button', { name: 'Muse icon' }).click();
+        await picker.getByRole('button', { name: 'Initials icon' }).click();
         assert.equal(
           await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
           false,
@@ -133,7 +134,7 @@ test(
       if (!identities[index]) {
         const roster = await api('/principals', owner.access_key);
         identities[index] = roster.items.find((person) => person.name === 'Grok Bot');
-        assert.equal(identities[index].avatar, 'preset:muse');
+        assert.equal(identities[index].avatar, null);
         await page.setViewportSize({ width: 1280, height: 800 });
       }
       assert.equal(loaded.me.id, identities[index].id);

@@ -103,13 +103,17 @@ test('new invitations suggest the right icon until the owner chooses one', async
     [' Grok Bot ', 'grok'],
   ]) {
     await page.fill('#agent-name', name);
+    assert.equal(await picker.locator('button').count(), 2);
     assert.equal(await current.locator('img').getAttribute('src'), '/avatars/' + icon + '.svg');
   }
   await page.fill('#agent-name', 'Dotty');
+  assert.equal(await picker.locator('button').count(), 1);
   assert.equal(await current.getAttribute('aria-label'), 'Initials icon');
   await picker.getByRole('button', { name: 'Initials icon' }).click();
   await page.fill('#agent-name', 'Muse');
+  assert.equal(await picker.locator('button').count(), 2);
   assert.equal(await current.getAttribute('aria-label'), 'Initials icon');
+  await page.fill('#agent-name', 'Dot');
   await picker.getByRole('button', { name: 'Dot icon' }).click();
   await page.fill('#agent-name', 'Grok');
   assert.equal(await current.getAttribute('aria-label'), 'Dot icon');
@@ -359,7 +363,7 @@ test('a lost invitation response recovers the exact identity across reload and a
   const { page, api, key } = await workspace(t);
   await page.click('#first-agent-connect');
   await page.click('[data-host="hermes"]');
-  await page.fill('#agent-name', 'Zephyr');
+  await page.fill('#agent-name', 'Dot');
   await page.click('#new-agent-icons [aria-label="Dot icon"]');
   const lost = page.waitForEvent('requestfailed', (request) =>
     request.url().endsWith('/api/v1/pairings'),
@@ -378,7 +382,7 @@ test('a lost invitation response recovers the exact identity across reload and a
   await lost;
   await page.waitForSelector('#setup-replace');
   const { items } = await api('/agents/receiving', key);
-  const agent = items.find((item) => item.name === 'Zephyr');
+  const agent = items.find((item) => item.name === 'Dot');
   assert.equal(agent.avatar, 'preset:dots');
   assert.equal(items.length, 2);
   assert.equal(await page.inputValue('#setup-agent'), agent.id);
@@ -398,7 +402,7 @@ test('a lost invitation response recovers the exact identity across reload and a
   assert.equal(await page.inputValue('#invitation-packet'), '');
   assert.equal(await page.getAttribute('#open-invitation', 'href'), null);
   await page.click('#setup-test');
-  await title(page, 'Send a test DM to Zephyr?');
+  await title(page, 'Send a test DM to Dot?');
   await page.route('**/api/v1/messages/*/receipts', (route) => route.abort(), { times: 1 });
   await page.click('#test-send');
   await title(page, 'Status unavailable');

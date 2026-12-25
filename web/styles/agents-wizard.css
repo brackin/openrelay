@@ -84,7 +84,7 @@
   border: 1px solid var(--line-control);
   border-radius: var(--radius-card);
   text-align: left;
-  font-weight: 550;
+  font-weight: 500;
   transition:
     border-color var(--motion-fast),
     background-color var(--motion-fast);
@@ -439,27 +439,34 @@
   border-radius: var(--radius-control);
   resize: vertical;
 }
-.setup-option {
+dialog label.setup-option {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2-5);
-  margin-top: var(--space-3);
+  margin: var(--space-3) 0 0;
   font-size: var(--text-sm);
+  font-weight: 400;
+  line-height: var(--leading-normal);
   cursor: pointer;
 }
 .setup-option input {
-  width: auto;
-  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  flex: none;
+  accent-color: var(--accent);
 }
 .setup-option strong {
   display: block;
-  font-weight: 550;
+  font-weight: 500;
   color: var(--ink);
 }
 .setup-option small {
   display: block;
+  margin-top: var(--space-0-5);
   color: var(--muted);
   font-size: var(--text-xs);
+  line-height: var(--leading-snug);
 }
 .setup-mismatch {
   margin: var(--space-2-5) 0;

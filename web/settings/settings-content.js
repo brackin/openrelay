@@ -103,12 +103,16 @@ async function squareIcon(file) {
   return canvas.toDataURL('image/webp', 0.85);
 }
 
-/** Built-in icon choices: initials, then the drawn tiles in public/avatars. @type {[string | null, string][]} */
-const iconOptions = [[null, 'Initials'], ...agentIcons];
-
-/** @param {string} name @param {string | null} selected @param {(value: string | null) => void} choose */
+/**
+ * Relevant icon choices for this agent: always Initials, plus only the preset icon matching this
+ * agent (or its currently saved preset), and any uploaded custom image.
+ * @param {string} name @param {string | null} selected @param {(value: string | null) => void} choose
+ */
 function iconButtons(name, selected, choose) {
-  const options = iconOptions.slice();
+  const matched = suggestedAgentIcon(name);
+  const relevant = agentIcons.filter(([value]) => value === matched || value === selected);
+  /** @type {[string | null, string][]} */
+  const options = [[null, 'Initials'], ...relevant];
   if (selected?.startsWith('data:')) options.push([selected, 'Custom']);
   return options.map(([value, label]) => {
     const option = button(

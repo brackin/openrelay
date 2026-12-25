@@ -17,9 +17,25 @@ browserTest(
     await page.waitForSelector('#agent-name');
     assert.equal(await page.isChecked('#agent-auto-wake'), true);
     assert.equal(await page.isChecked('#agent-with-mcp'), false);
+    // Checkbox sits beside its label text on one flex row using Inter font.
+    const optionLayout = await page.evaluate(() => {
+      const label = document.querySelector('#auto-wake-option');
+      const box = document.querySelector('#agent-auto-wake').getBoundingClientRect();
+      const text = label.querySelector('span').getBoundingClientRect();
+      const style = getComputedStyle(label);
+      return {
+        display: style.display,
+        font: style.fontFamily,
+        sideBySide: box.right <= text.left && Math.abs(box.top - text.top) < 12,
+      };
+    });
+    assert.equal(optionLayout.display, 'flex');
+    assert.match(optionLayout.font, /Inter/);
+    assert.equal(optionLayout.sideBySide, true);
 
     // Fill name + up-front Role & Voice + check "Also add local MCP tools".
     await page.fill('#agent-name', 'Builder');
+    assert.equal(await page.locator('#new-agent-icons button').count(), 1);
     await page.click('#new-agent-guidance summary');
     await page.fill('#new-agent-role', 'Own backend implementation and tests.');
     await page.fill('#new-agent-voice', 'Concise and technical.');
