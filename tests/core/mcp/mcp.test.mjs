@@ -197,6 +197,22 @@ test('tools/list gives every caller and request the same catalog', async (t) => 
       false,
       `${tool.name} schema must stay flat without $ref/$defs for strict MCP hosts`,
     );
+    assert.equal(
+      schemaText.includes('\\\\p{') || schemaText.includes('\\\\P{'),
+      false,
+      `${tool.name} schema must not emit Unicode property escapes (\\p{...}) incompatible with Python/ECMA-262 regex engines`,
+    );
+    assert.equal(
+      schemaText.includes('"additionalProperties":true'),
+      false,
+      `${tool.name} schema must not emit additionalProperties:true for strict MCP hosts`,
+    );
+    for (const [prop, spec] of Object.entries(tool.inputSchema.properties ?? {})) {
+      assert.ok(
+        typeof spec.type === 'string' || Array.isArray(spec.anyOf),
+        `${tool.name}.${prop} must declare a string type or anyOf for strict MCP hosts`,
+      );
+    }
   }
   const tools = new Map(listedTools.map(({ name, annotations }) => [name, annotations]));
   assert.equal(tools.get('create_thread').idempotentHint, false);

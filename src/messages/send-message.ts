@@ -206,7 +206,10 @@ export const sendMessage = operation({
         .optional()
         .describe('A conversation ID, such as thr_team or thr_random.'),
       type: z.enum(['text', 'json', 'url', 'artifact']).default('text'),
-      content: z.unknown().describe('Markdown text, or a JSON value when type is json.'),
+      content: z
+        .unknown()
+        .meta({ type: 'string' })
+        .describe('Markdown text, or a JSON string/value when type is json.'),
       reply_to: identifier.optional().describe('The message you are replying to.'),
       mentions: z
         .array(identifier)

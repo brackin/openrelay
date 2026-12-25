@@ -145,7 +145,7 @@ const statusText = z
   .string()
   .trim()
   .max(80)
-  .regex(/^[^\p{Cc}\p{Cf}]*$/u, 'Use one line of plain text.')
+  .refine((value) => /^[^\p{Cc}\p{Cf}]*$/u.test(value), 'Use one line of plain text.')
   .describe('A few words on what you are doing, at most 80 characters; empty clears it.');
 
 const statusFields = {

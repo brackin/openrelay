@@ -18,6 +18,11 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
   printf 'Use a DNS hostname without a scheme, port or path.\n' >&2; exit 2;
 }
 [[ $NODE_BIN = /* && -x $NODE_BIN ]] || { printf 'Install Node 24 first and pass its absolute executable path.\n' >&2; exit 2; }
+NODE_BIN=$(readlink -f -- "$NODE_BIN")
+[[ $NODE_BIN != /opt/openrelay/node && -x $NODE_BIN ]] || {
+  printf 'Pass the actual Node 24 binary path, not /opt/openrelay/node.\n' >&2
+  exit 2
+}
 [[ $("$NODE_BIN" -p 'process.versions.node.split(".")[0]') == 24 ]] || { printf 'Node 24 is required.\n' >&2; exit 2; }
 [[ -r $ARCHIVE && -r $SCRIPT_DIR/openrelay.service && -r $SCRIPT_DIR/verify-release.py ]] || { printf 'Release archive, adjacent service template or release verifier is missing.\n' >&2; exit 2; }
 

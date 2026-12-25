@@ -142,7 +142,7 @@ export const toolTaskFields = {
       'Make an open task claimable by any eligible agent; requires requested_to:null. ' +
         'Conversation tasks stay within current members; standalone tasks are shared with all active workspace agents.',
     ),
-  due_at: z.string().nullish(),
+  due_at: z.string().max(100).nullish(),
   due_timezone: z.string().max(100).nullish(),
 };
 /** A task write as MCP makes it: compact is the query, the body carries the key, and direct hints stay with CLI senders. */
