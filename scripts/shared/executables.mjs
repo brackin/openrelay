@@ -4,7 +4,7 @@ import { constants } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { delimiter, join, resolve } from 'node:path';
 
-export const nativeHosts = ['codex', 'claude', 'opencode', 'openclaw'];
+export const nativeHosts = ['codex', 'claude', 'hermes', 'opencode', 'openclaw'];
 export const setupRuntimes = ['current', ...nativeHosts];
 
 /** @type {(value: string) => string} */

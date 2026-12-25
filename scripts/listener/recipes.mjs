@@ -45,7 +45,7 @@ function openclawAgent(executable, { cwd, workspace, env }) {
 export async function runtimeRecipe(runtime, workspace, env = process.env) {
   if (!nativeHosts.includes(runtime))
     throw new Error(
-      'Use --runtime codex, claude, opencode or openclaw, or provide your runtime with --runner-file.',
+      'Use --runtime codex, claude, hermes, opencode or openclaw, or provide your runtime with --runner-file.',
     );
   let cwd = resolve(workspace || process.cwd());
   await access(cwd);
@@ -74,7 +74,7 @@ export function validateInputProtocol(runner) {
 function checkRunnerFlags(f) {
   if (Boolean(f['runner-file']) === Boolean(f.runtime))
     throw new Error(
-      'Choose --runtime codex|claude (no recipe needed), or --runner-file FILE for another runtime.',
+      'Choose --runtime codex|claude|hermes|opencode|openclaw (no recipe needed), or --runner-file FILE for another runtime.',
     );
 }
 /** @param {any} runner */

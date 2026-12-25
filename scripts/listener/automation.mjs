@@ -32,7 +32,7 @@ export function parseAutomationFlags(args) {
   return result;
 }
 const listenUsage =
-  'Use listen install --runtime codex|claude|opencode|openclaw [--workspace DIRECTORY] [--every 30m] [--manager auto|systemd|process] [--system], --runner-file FILE for other runtimes, status, run, foreground, or remove.';
+  'Use listen install --runtime codex|claude|hermes|opencode|openclaw [--workspace DIRECTORY] [--every 30m] [--manager auto|systemd|process] [--system], --runner-file FILE for other runtimes, status, run, foreground, or remove.';
 
 /**
  * The listen command.

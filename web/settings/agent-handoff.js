@@ -17,7 +17,7 @@ const hosts = new Map([
 ]);
 
 // Local runtimes that support one-command automatic SSE receiving via openrelay listen.
-const autoWakeRuntimes = new Set(['codex', 'claude', 'opencode', 'openclaw']);
+const autoWakeRuntimes = new Set(['codex', 'claude', 'hermes', 'opencode', 'openclaw']);
 const mcpAddonFor = new Map([
   ['codex', 'codex-mcp'],
   ['claude-code', 'claude-code-mcp'],

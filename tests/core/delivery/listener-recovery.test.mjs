@@ -145,6 +145,7 @@ test('a listener does not restart itself from its own turn', async (t) => {
 for (const [host, message] of [
   ['claude', /disconnected/],
   ['codex', /disconnected/],
+  ['hermes', /failed/],
   ['opencode', /failed/],
   ['openclaw', /failed/],
 ])
@@ -172,6 +173,76 @@ for (const [host, message] of [
     assert.equal(checkpoint.phase, 'queued');
     if (host === 'claude') assert.deepEqual(await readdir(join(root, 'sessions')), []);
   });
+
+test('a native Hermes runtime passes the unified prompt, returns replies, and handles tool-only turns', async (t) => {
+  const root = await tempDirectory(t, 'openrelay-hermes-native-');
+  const script = join(root, 'fake-hermes');
+  const seen = join(root, 'seen.json');
+  await writeFile(
+    script,
+    `#!${process.execPath}
+const fs = require('node:fs');
+let stdin = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (c) => (stdin += c));
+process.stdin.on('end', () => {
+  fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ argv: process.argv.slice(2), stdin }));
+  const mode = process.env.FAKE_HERMES_MODE || 'reply';
+  if (mode === 'tool') {
+    console.log(JSON.stringify({ type: 'tool_use', name: 'shell' }));
+    console.log(JSON.stringify({ type: 'result', exit_code: 0, session_id: 'hs_2', text: '' }));
+  } else if (mode === 'fail') {
+    console.log(JSON.stringify({ type: 'result', exit_code: 1, session_id: 'hs_3', error: 'boom' }));
+  } else {
+    console.log(JSON.stringify({ type: 'result', exit_code: 0, session_id: 'hs_1', text: '  All set!  ' }));
+  }
+});
+`,
+    { mode: 0o700 },
+  );
+  const runTurn = async (mode) => {
+    const checkpoint = { phase: 'queued', save: async (patch) => Object.assign(checkpoint, patch) };
+    const engine = new NativeRuntime({
+      runner: {
+        mode: 'native',
+        argv: [script],
+        cwd: root,
+        timeout_seconds: 10,
+        result_protocol: 'hermes',
+      },
+      root,
+      env: { ...process.env, FAKE_HERMES_MODE: mode },
+      identity: { url: 'https://instance.test', principal_id: 'agt_hermes', token: 'fixture' },
+    });
+    try {
+      return await engine.run({
+        message: { id: 'msg_42', thread_id: 'thr_team', content: 'Check status' },
+        thread: { id: 'thr_team', kind: 'channel' },
+        checkpoint,
+      });
+    } finally {
+      await engine.close();
+    }
+  };
+  assert.equal(await runTurn('reply'), 'All set!');
+  const recorded = JSON.parse(await readFile(seen, 'utf8'));
+  assert.deepEqual(recorded.argv, [
+    'chat',
+    '--query-file',
+    '-',
+    '--oneshot',
+    '--quiet',
+    '--format',
+    'stream-json',
+    '-s',
+    'openrelay',
+  ]);
+  assert.match(recorded.stdin, /--profile agt_hermes/);
+  assert.match(recorded.stdin, /openrelay react msg_42/);
+  assert.match(recorded.stdin, /openrelay working/);
+  assert.equal(await runTurn('tool'), '[openrelay:no-reply]');
+  await assert.rejects(runTurn('fail'), /did not complete/);
+});
 
 test('a Codex host that refuses to initialize is closed', async (t) => {
   const root = await tempDirectory(t, 'openrelay-host-');

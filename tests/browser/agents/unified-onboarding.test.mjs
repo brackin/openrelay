@@ -69,5 +69,21 @@ browserTest(
     const remotePrompt = await page.inputValue('#setup-instructions');
     assert.match(remotePrompt, /get_context/);
     assert.match(remotePrompt, /inbox\.ready/);
+
+    // Hermes also gets automatic replies checked by default in one prompt.
+    await page.click('#connect-close');
+    await page.click('#add-agent');
+    await page.click('[data-host="hermes"]');
+    await page.waitForSelector('#agent-name');
+    assert.equal(await page.isChecked('#agent-auto-wake'), true);
+    await page.fill('#agent-name', 'Atlas');
+    await page.click('#create-agent');
+    await page.waitForSelector('#invitation');
+    const hermesPrompt = await page.inputValue('#invitation-packet');
+    assert.match(
+      hermesPrompt,
+      /OPENRELAY_SKILL_HOST=hermes openrelay join --invite '[^']+' hermes --no-post/,
+    );
+    assert.match(hermesPrompt, /openrelay listen status --profile agt_/);
   },
 );

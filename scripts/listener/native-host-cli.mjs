@@ -83,6 +83,32 @@ function openClawAnswer(output, binding) {
   if (!text) throw Error('OpenClaw returned no answer.');
   return text;
 }
+function hermesEvent(line) {
+  try {
+    const event = JSON.parse(line);
+    if (event && typeof event === 'object' && !Array.isArray(event)) return event;
+  } catch {}
+  throw Error('Hermes returned invalid output.');
+}
+function hermesCompleted(result, usedTool, text) {
+  if (!result || result.exit_code !== 0 || result.error || result.replay_gap) return false;
+  return typeof result.session_id === 'string' && result.session_id !== '' && (usedTool || !!text);
+}
+function hermesAnswer(output) {
+  let result;
+  let usedTool = false;
+  for (const line of output.split('\n')) {
+    if (!line.trim()) continue;
+    const event = hermesEvent(line);
+    if (result) throw Error('Hermes returned trailing output after result.');
+    if (event.type === 'tool_use') usedTool = true;
+    if (event.type === 'result') result = event;
+  }
+  const text = typeof result?.text === 'string' ? result.text.trim() : '';
+  if (!hermesCompleted(result, usedTool, text))
+    throw Error('Hermes did not complete this native turn.');
+  return { session_id: result.session_id, text: text || '[openrelay:no-reply]' };
+}
 
 /** @returns {Promise<string>} */
 function runHost({ runner, env, signal }, argv, { stdin, stream }) {
@@ -180,11 +206,32 @@ async function openClawTurn(options) {
     await rm(inputFile, { force: true });
   }
 }
+async function hermesTurn(options) {
+  const { checkpoint, prompt, save } = options;
+  const argv = [
+    'chat',
+    '--query-file',
+    '-',
+    '--oneshot',
+    '--quiet',
+    '--format',
+    'stream-json',
+    '-s',
+    'openrelay',
+  ];
+  if (checkpoint?.save) await checkpoint.save({ phase: 'running' });
+  const output = await runHost(options, argv, { stdin: prompt, stream: null });
+  const { session_id, text } = hermesAnswer(output);
+  await save({ native_id: session_id, runtime: 'hermes' });
+  return text;
+}
+const cliTurns = { opencode: openCodeTurn, openclaw: openClawTurn, hermes: hermesTurn };
 /** @returns {Promise<string>} */
 export async function hostCliTurn(options) {
   const { checkpoint } = options;
   if (checkpoint?.phase === 'running') throw new InterruptedTurn();
-  const turn = options.runner.result_protocol === 'opencode' ? openCodeTurn : openClawTurn;
+  const turn = cliTurns[options.runner.result_protocol];
+  if (!turn) throw Error('Unsupported native host runtime.');
   try {
     return await turn(options);
   } catch (error) {
