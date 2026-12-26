@@ -395,8 +395,9 @@ browserTest(
             }),
           { times: 1 },
         );
-        await page.goto(base + entry.path);
+        await page.goto(base + entry.path, { waitUntil: 'domcontentloaded' });
         // A signed-out person always lands on the one sign-in page; an outage stays on the page with Retry.
+        if (status === 401) await page.waitForURL(/\/manage\.html/);
         await page
           .locator(status === 401 ? '#onboarding' : entry.auth)
           .waitFor({ state: 'visible' });
@@ -408,6 +409,7 @@ browserTest(
           true,
           entry.name + ' restores the normal sign-in navigation',
         );
+        await page.unrouteAll({ behavior: 'ignoreErrors' });
       }
     }
   },

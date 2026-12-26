@@ -68,6 +68,7 @@ function leave(chat, { discardDrafts = false } = {}) {
     '#custom-channels',
     '#group-list',
     '#agent-list',
+    '#archived-list',
   ])
     $(list).replaceChildren();
   for (const prefix of PANE_NAMES) {

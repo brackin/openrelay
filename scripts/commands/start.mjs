@@ -70,6 +70,13 @@ function startOptions(values) {
     knownVersion: options.get('--known-version'),
   };
 }
+function startContext(context) {
+  return {
+    me: { principal: compactPrincipal(context.principal) },
+    ...(Array.isArray(context.channels) ? { channels: context.channels } : {}),
+    ...(Array.isArray(context.peers) ? { peers: context.peers } : {}),
+  };
+}
 async function startResult(
   session,
   { context, ...inbox },
@@ -82,9 +89,7 @@ async function startResult(
   confirmedPrincipal(context, principalId);
   const result = {
     inbox,
-    me: { principal: compactPrincipal(context.principal) },
-    ...(Array.isArray(context.channels) ? { channels: context.channels } : {}),
-    ...(Array.isArray(context.peers) ? { peers: context.peers } : {}),
+    ...startContext(context),
     coordination: await withClient(session, context.coordination, knownVersion),
   };
   const notice = await noticeFor();
