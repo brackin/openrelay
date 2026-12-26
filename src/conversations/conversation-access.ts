@@ -162,5 +162,16 @@ export function threadMetadata(
   const thread = viewerTitle(current, members, p.id);
   return compact
     ? { id: thread.id, title: thread.title, kind: thread.kind }
-    : { ...thread, members };
+    : {
+        ...thread,
+        members,
+        ...(current.id.startsWith('thr_channel_')
+          ? one(
+              env.DB,
+              shape({ revision: num }),
+              'SELECT revision FROM custom_channels WHERE thread_id=?',
+              current.id,
+            )
+          : {}),
+      };
 }

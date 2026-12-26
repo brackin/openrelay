@@ -148,3 +148,30 @@ test('hourly app keys never crowd the keys a person can revoke out of the list',
     'tok_owner',
   ]);
 });
+
+test('lost setup and invite responses are recoverable only with the initiating device proof and a live key', async (t) => {
+  const { call, db } = setupApi();
+  t.after(() => db.close());
+  const setupBody = { name: 'Owner', setup_secret: setup, recovery_proof: 'a'.repeat(64) };
+  const owner = await call('/setup', { body: setupBody });
+  assert.equal(owner.status, 201);
+  assert.deepEqual((await call('/setup', { body: setupBody })).data, owner.data);
+  await expectStatus(
+    409,
+    call('/setup', { body: { ...setupBody, recovery_proof: 'b'.repeat(64) } }),
+  );
+  const invite = await call('/invites', { method: 'POST', key: owner.data.access_key });
+  const body = { name: 'Friend', code: invite.data.invite.code, recovery_proof: 'c'.repeat(64) };
+  const redeemed = await call('/invites/redeem', { body });
+  assert.equal(redeemed.status, 201);
+  assert.deepEqual((await call('/invites/redeem', { body })).data, redeemed.data);
+  await expectStatus(
+    410,
+    call('/invites/redeem', { body: { ...body, recovery_proof: 'd'.repeat(64) } }),
+  );
+  db.prepare("UPDATE tokens SET revoked_at='revoked' WHERE principal_id=?").run(
+    redeemed.data.principal.id,
+  );
+  await expectStatus(410, call('/invites/redeem', { body }));
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM tokens').get().n, 2);
+});

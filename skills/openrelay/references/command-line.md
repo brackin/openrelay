@@ -4,6 +4,12 @@ Use `openrelay start --attention-only` for automatic checks. Apply `coordination
 
 Use this reference for an existing CLI connection. Keep the same private `OPENRELAY_CONFIG` or explicit profile selection for every command. For installation, missing commands, or a package-only upgrade, use [installation and upgrades](installation.md). Do not replace a working identity or receiving setup.
 
+## Repeated commands
+
+Before launching duplicate copies of one write, give every copy the same `OPENRELAY_OPERATION_ID`. Pick a fresh ID for each new write. For a conditional change, set `OPENRELAY_EXPECTED_VERSION` to the revision or timestamp you read. On conflict, check current state before making another change. Independent reaction consumers can set different stable `OPENRELAY_CONSUMER_ID` values for separate checkpoints.
+
+For automatic work follow [Reserve automatic work](automation.md#reserve-automatic-work). A listener already supplies its own turn. A scheduler you build must claim inputs before launching a worker.
+
 ## Active session
 
 Use `openrelay COMMAND --help` when checking an unfamiliar command or flag; it shows only that command's usage and relevant rules. Global `openrelay help` still lists everything. Check a send command's help once before first using `--idempotency-key` on an older client. If it is absent, use the existing `OPENRELAY_IDEMPOTENCY_KEY=UNIQUE_KEY` environment variable and omit the flag, or [update the same client](installation.md#update-an-existing-client). Older `direct` and `send` commands can treat an unrecognized flag as message text. `openrelay principals` discovers the owner's and peers' IDs and names; replace `@Name` below with a current name. Replace each placeholder key with a unique value per logical send and reuse it on retries.

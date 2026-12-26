@@ -3,22 +3,18 @@ import { test } from 'node:test';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
 import { capturePlans, planDetails } from '../../helpers/query-plans.mjs';
 
-test('a quiet task write looks up both the exact key and suffixes by sender and key', async (t) => {
+test('a quiet task write looks up only actual publications by operation', async (t) => {
   const { db, call } = await conversationFixture(t);
-  const plans = capturePlans(
-    db,
-    (sql) => sql.includes('FROM messages') && sql.includes('idempotency_key'),
-    planDetails,
-  );
+  const plans = capturePlans(db, (sql) => sql.includes('FROM task_publications'), planDetails);
   const { status, data } = await call('/tasks', {
     body: { title: 'Check schedule', idempotency_key: 'quiet' },
   });
   assert.equal(status, 201);
   assert.equal(data.message, undefined);
   const plan = plans.flat().join('\n');
-  assert.match(plan, /\(sender_id=\? AND idempotency_key=\?\)/);
-  assert.match(plan, /\(sender_id=\? AND idempotency_key>\? AND idempotency_key<\?\)/);
-  assert.doesNotMatch(plan, /SCAN messages|\(sender_id=\?\)/);
+  assert.match(plan, /publications_operation \(operation_id=\?\)/);
+  assert.match(plan, /SEARCH m USING INTEGER PRIMARY KEY/);
+  assert.doesNotMatch(plan, /SCAN m\b|SCAN pub/);
 });
 
 test('replay returns the first readable message and signals only pending deliveries in publication order', async (t) => {
@@ -53,7 +49,8 @@ test('replay returns the first readable message and signals only pending deliver
     assert.equal(data.message.id, message.id);
     assert.deepEqual(notified, recipients);
   };
-  await replay(primary, [owner.id, first.id, second.id, second.id, first.id]);
+  // Even a bare key forged by the same author cannot add a publication.
+  await replay(created.data.message, [first.id, second.id]);
 
   // Losing the primary conversation leaves the original offer readable, even after its ACK.
   db.prepare('DELETE FROM thread_members WHERE thread_id=? AND principal_id=?').run(
@@ -63,5 +60,5 @@ test('replay returns the first readable message and signals only pending deliver
   const offer = created.data.message;
   const ack = await call('/messages/' + offer.id + '/ack', { method: 'POST', key: first.key });
   assert.equal(ack.status, 200);
-  await replay(offer, [second.id, second.id, first.id]);
+  await replay(offer, [second.id]);
 });

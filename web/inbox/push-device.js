@@ -188,7 +188,7 @@ export class PushDevice {
     const current = this.owner();
     return current?.principal_id === id && current?.endpoint === endpoint;
   }
-  saveOwner(id, endpoint) {
-    this.#write(OWNER_KEY, JSON.stringify({ principal_id: id, endpoint }));
+  saveOwner(id, endpoint, generation) {
+    this.#write(OWNER_KEY, JSON.stringify({ principal_id: id, endpoint, generation }));
   }
 }

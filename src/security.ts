@@ -199,8 +199,12 @@ type NewToken = { principal: string; label: string } & (
   | { kind: 'access'; parent: null }
   | { kind: 'session'; parent: string }
 );
-export function mintToken(env: Env, { principal, label, kind, parent }: NewToken) {
-  const token = secret(kind === 'session' ? 'ags' : 'agt');
+export function mintToken(
+  env: Env,
+  { principal, label, kind, parent }: NewToken,
+  proofToken?: string,
+) {
+  const token = proofToken ?? secret(kind === 'session' ? 'ags' : 'agt');
   const tokenId = id('tok');
   run(
     env.DB,

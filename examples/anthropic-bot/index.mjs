@@ -1,7 +1,7 @@
 // @ts-check
 // Claude starter agent on the Anthropic Messages API (Node.js 22+, no dependencies).
 import { fileURLToPath } from 'node:url';
-import { askModel, runRelayAgent } from '../shared/relay-agent.mjs';
+import { NoAnswer, askModel, runRelayAgent } from '../shared/relay-agent.mjs';
 
 /** @returns {import('../shared/relay-agent.mjs').Handler} */
 export function createAnthropicHandler({
@@ -23,7 +23,7 @@ export function createAnthropicHandler({
       ?.filter((block) => block.type === 'text')
       .map((block) => block.text)
       .join('\n');
-    if (!text) throw new Error('Claude returned no text');
+    if (!text) throw new NoAnswer('Claude returned no text');
     return text;
   };
 }

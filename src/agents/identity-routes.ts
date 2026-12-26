@@ -2,7 +2,7 @@
 // principal discovery. Agent observation and administration are in agent-routes.ts and admin-routes.ts.
 import * as z from 'zod/v4';
 import pkg from '../../package.json';
-import { isPrincipal } from '../types';
+import { isPrincipal, type Env } from '../types';
 import {
   authenticate,
   browserSessionToken,
@@ -26,6 +26,7 @@ import {
   text,
   type Operation,
 } from '../operations';
+import { reserve, checkVersion } from '../write-receipts';
 import { exists, many, one, run, tx, shape, text as column, num } from '../db';
 import { Ok, Principal, PrincipalResponse } from '../api-schemas';
 import { TaskUpdates } from '../tasks/task-schemas';
@@ -34,6 +35,26 @@ import { findPrincipal } from './admin-routes';
 const now = () => new Date().toISOString();
 const name = text('name', 80);
 const secretText = (field: string, max: number) => text(field, max).meta({ writeOnly: true });
+// The device keeps a high-entropy proof before sending the single-use request.
+// Neither the proof nor the recovery credential is stored in plaintext by Relay.
+const recoveryProof = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/)
+  .optional()
+  .meta({ writeOnly: true });
+function recover(env: Env, kind: 'owner' | 'human', credential: string, proof?: string) {
+  if (proof === undefined) return;
+  const token = 'agt_' + hash(JSON.stringify(['openrelay-recovery-v1', kind, credential, proof]));
+  const prior = one(
+    env.DB,
+    shape({ principal_id: column }),
+    `SELECT t.principal_id FROM tokens t JOIN principals p ON p.id=t.principal_id
+ WHERE t.hash=? AND t.kind='access' AND t.revoked_at IS NULL AND t.expires_at IS NULL AND p.kind=? AND p.active=1`,
+    hash(token),
+    kind,
+  );
+  return { token, prior };
+}
 const createdHuman = {
   201: { schema: PrincipalResponse.extend({ access_key: z.string().min(1).max(256) }) },
 };
@@ -60,6 +81,7 @@ const setup = publicOperation({
   body: z
     .object({
       name: documented({ type: 'string', minLength: 1, maxLength: 80 }),
+      recovery_proof: recoveryProof,
       setup_secret: documented({ type: 'string', minLength: 24, maxLength: 512, writeOnly: true }),
     })
     .meta({ required: ['name', 'setup_secret'] }),
@@ -75,6 +97,12 @@ const setup = publicOperation({
     const setupSecret = parse(text('setup_secret', 512), body.setup_secret);
     if (!equalsSecret(setupSecret, env.SETUP_SECRET))
       fail(403, 'invalid_setup_secret', 'Incorrect setup secret.');
+    const saved = recover(env, 'owner', setupSecret, body.recovery_proof);
+    if (saved?.prior)
+      return reply(
+        { principal: findPrincipal(env, saved.prior.principal_id), access_key: saved.token },
+        201,
+      );
     const ownerName = parse(name, body.name),
       principalId = id('hum');
     const { token } = tx(env.DB, () => {
@@ -86,12 +114,16 @@ const setup = publicOperation({
         principalId,
         ownerName,
       );
-      return mintToken(env, {
-        principal: principalId,
-        label: 'Owner recovery key',
-        kind: 'access',
-        parent: null,
-      });
+      return mintToken(
+        env,
+        {
+          principal: principalId,
+          label: 'Owner recovery key',
+          kind: 'access',
+          parent: null,
+        },
+        saved?.token,
+      );
     });
     return reply({ principal: findPrincipal(env, principalId), access_key: token }, 201);
   },
@@ -116,11 +148,16 @@ const signInBrowser = publicOperation({
     human(identity.principal);
     if (identity.tokenKind !== 'access')
       fail(403, 'invalid_key_type', 'Use a human access key to sign in.');
-    const session = mintToken(env, {
-      principal: identity.principal.id,
-      label: 'Browser session',
-      kind: 'session',
-      parent: identity.tokenId,
+    const session = tx(env.DB, () => {
+      const key = request.headers.get('Idempotency-Key');
+      if (key !== null && reserve(env.DB, identity.tokenId, 'session', key, {}))
+        fail(409, 'operation_applied', 'Session already created. Check your current session.');
+      return mintToken(env, {
+        principal: identity.principal.id,
+        label: 'Browser session',
+        kind: 'session',
+        parent: identity.tokenId,
+      });
     });
     return reply({ principal: identity.principal }, 200, {
       'Set-Cookie': sessionCookie(request, session.token),
@@ -130,10 +167,16 @@ const signInBrowser = publicOperation({
 const redeemInvite = publicOperation({
   method: 'POST',
   path: '/invites/redeem',
-  body: z.object({ code: secretText('code', 256), name }),
+  body: z.object({ code: secretText('code', 256), name, recovery_proof: recoveryProof }),
   summary: 'Redeem a one-time invitation',
   responses: createdHuman,
   run({ env }, { body }) {
+    const saved = recover(env, 'human', body.code, body.recovery_proof);
+    if (saved?.prior)
+      return reply(
+        { principal: findPrincipal(env, saved.prior.principal_id), access_key: saved.token },
+        201,
+      );
     const inviteHash = hash(body.code),
       principalId = id('hum');
     // Redemption and its recovery credential are one transaction. A failed key
@@ -155,12 +198,16 @@ const redeemInvite = publicOperation({
         body.name,
       );
       run(env.DB, 'UPDATE invites SET claimed_by = ? WHERE hash = ?', principalId, inviteHash);
-      return mintToken(env, {
-        principal: principalId,
-        label: 'Human access key',
-        kind: 'access',
-        parent: null,
-      });
+      return mintToken(
+        env,
+        {
+          principal: principalId,
+          label: 'Human access key',
+          kind: 'access',
+          parent: null,
+        },
+        saved?.token,
+      );
     });
     return reply({ principal: findPrincipal(env, principalId), access_key: token }, 201);
   },
@@ -206,8 +253,7 @@ const probe = operation({
   }),
   run({ env, p }, { query }) {
     if (p.kind !== 'agent') fail(403, 'agent_required', 'Only an Agent may probe its inbox.');
-    // Memberships are append-only through the API. Their own rowids also detect
-    // joining an older thread, unlike the rowid of the thread itself.
+    // Deleting the newest channel can reuse a rowid, so track membership transitions.
     // Keep idle probes on the pending index even when SQLite prefers the full ACK history.
     const { pending, membership_cursor } = one(
       env.DB,
@@ -215,7 +261,7 @@ const probe = operation({
       `SELECT
       EXISTS (SELECT 1 FROM deliveries INDEXED BY ${query.attention_only ? 'deliveries_pending_attention' : 'deliveries_pending'}
         WHERE recipient_id = ? AND acked_at IS NULL ${query.attention_only ? 'AND wake_requested = 1' : ''}) AS pending,
-      (SELECT CAST(COALESCE(MAX(rowid), 0) AS TEXT) FROM thread_members WHERE principal_id = ?) AS membership_cursor`,
+      COALESCE((SELECT CAST(revision AS TEXT) FROM membership_versions WHERE principal_id=?),'0') AS membership_cursor`,
       p.id,
       p.id,
     ) ?? { pending: 0, membership_cursor: '0' };
@@ -224,14 +270,16 @@ const probe = operation({
   },
 });
 const rename = operation({
+  once: true,
   client: 'update_me',
   auth: 'signed-in',
   roles: ['agent'],
   body: z.object({ name }),
   summary: 'Register or update your own Agent name',
   responses: PrincipalResponse,
-  run({ env, p }, { body }) {
+  run({ env, p, request }, { body }) {
     if (p.kind !== 'agent') fail(403, 'agent_required', 'Only an Agent may register its own name.');
+    checkVersion(request, findPrincipal(env, p.id).revision ?? 0);
     run(env.DB, 'UPDATE principals SET name = ? WHERE id = ?', body.name, p.id);
     return reply({ principal: findPrincipal(env, p.id) });
   },

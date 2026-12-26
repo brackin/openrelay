@@ -162,5 +162,5 @@ test('closing settles deliveries without counting as agent activity, and open ta
   assert.deepEqual(await lastAck(), [null, null, null]);
   assert.notEqual(await cursor(), open);
   await close(false);
-  assert.equal(await cursor(), open);
+  assert.notEqual(await cursor(), open);
 });

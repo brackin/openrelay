@@ -89,6 +89,7 @@ $('#auth-switch').addEventListener('click', () => {
 /** @param {import('./shared/api-client.js').ApiError} error */
 function showSignInError(error) {
   if (state.authMode === 'setup' && error.code === 'already_initialized') {
+    sessionStorage.removeItem('openrelay.recovery.setup');
     authMode('login');
     $('#auth-error').textContent =
       'This workspace already has an owner. Use the access key saved during setup.';
@@ -115,12 +116,21 @@ $('#auth-form').addEventListener('submit', async (event) => {
     const named = state.authMode !== 'login';
     if (named) {
       const name = $('input#auth-name').value.trim();
+      // Keep only a random device proof in this tab. Recovery also requires
+      // the original invitation or setup secret, which is never stored.
+      const slot = 'openrelay.recovery.' + state.authMode;
+      const recovery_proof =
+        sessionStorage.getItem(slot) ??
+        Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) =>
+          b.toString(16).padStart(2, '0'),
+        ).join('');
+      sessionStorage.setItem(slot, recovery_proof);
       const result = await api(state.authMode === 'setup' ? '/setup' : '/invites/redeem', {
         method: 'POST',
         data:
           state.authMode === 'setup'
-            ? { name, setup_secret: accessKey }
-            : { name, code: accessKey },
+            ? { name, setup_secret: accessKey, recovery_proof }
+            : { name, code: accessKey, recovery_proof },
       });
       accessKey = result.access_key;
       await showSecret({
@@ -129,6 +139,7 @@ $('#auth-form').addEventListener('submit', async (event) => {
         label: 'Access key',
         value: accessKey,
       });
+      sessionStorage.removeItem(slot);
       // Setup and invitations are single-use. A failed session needs the saved key.
       authMode('login');
       state.destination ||= '/';
@@ -260,7 +271,11 @@ async function boot() {
     await startUnlinked(current);
   } catch (error) {
     if (current()) {
-      authMode('login');
+      let resume = false;
+      try {
+        resume = Boolean(sessionStorage.getItem('openrelay.recovery.setup'));
+      } catch {}
+      authMode(resume ? 'setup' : 'login');
       if (error.status !== 401) $('#auth-error').textContent = error.message;
     }
   } finally {

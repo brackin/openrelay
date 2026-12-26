@@ -2,6 +2,7 @@
 import { ProtocolError, type McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 import { fail, secureOrLocal } from '../security';
+import { beginWrite } from '../write-receipts';
 import { record } from '../db';
 import { operation, refuse, reply, type Operation, type SignedIn } from '../operations';
 import { agentPath, wakeAgent } from '../delivery/native-wake';
@@ -10,6 +11,8 @@ import { EventWakeStatus } from '../status-schemas';
 interface McpEventContext {
   principalId: string;
   tokenId: string;
+  requestKey?: string | null;
+  expected?: string | null;
   origin: string;
 }
 export interface McpEventsService {
@@ -18,8 +21,16 @@ export interface McpEventsService {
   subscribe(context: McpEventContext, params: unknown): Promise<Record<string, unknown>>;
   unsubscribe(context: McpEventContext, params: unknown): Promise<Record<string, unknown>>;
   status(principal: string): Promise<Record<string, unknown>>;
-  disconnect(principal: string, subscriptionId?: string): Promise<Record<string, unknown>>;
-  retry(principal: string, subscriptionId?: string): Promise<Record<string, unknown>>;
+  disconnect(
+    principal: string,
+    subscriptionId?: string,
+    approve?: () => void,
+  ): Promise<Record<string, unknown>>;
+  retry(
+    principal: string,
+    subscriptionId?: string,
+    approve?: () => void,
+  ): Promise<Record<string, unknown>>;
 }
 
 /** Protocol metadata is not subscription identity or a caller-selected owner. */
@@ -125,7 +136,7 @@ const disconnectEvents = operation({
     'Stops selected callbacks and deletes their credentials without changing the inbox, agent identity, or Grok Routine. Browser writes require same-origin. An already sent callback cannot be recalled.',
   admit: eventService,
   run: async (_c, { body }, { agent, service }) =>
-    reply(await service.disconnect(agent.id, body?.subscription_id)),
+    reply(await service.disconnect(agent.id, body?.subscription_id, () => beginWrite(_c, body))),
 });
 const retryEvents = operation({
   method: 'POST',
@@ -138,7 +149,7 @@ const retryEvents = operation({
   admit: eventService,
   async run(_c, { body }, { agent, service }) {
     if (!agent.active) fail(400, 'invalid_agent', 'Choose an enabled agent.');
-    return reply(await service.retry(agent.id, body?.subscription_id));
+    return reply(await service.retry(agent.id, body?.subscription_id, () => beginWrite(_c, body)));
   },
 });
 export const eventWakeOperations: Operation[] = [readEvents, disconnectEvents, retryEvents];

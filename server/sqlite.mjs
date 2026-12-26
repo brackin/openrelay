@@ -22,13 +22,14 @@ export function openDatabase(/** @type {string} */ path) {
  * @returns {T}
  */
 export function tx(database, fn) {
-  database.exec('BEGIN IMMEDIATE');
+  const nested = database.isTransaction;
+  database.exec(nested ? 'SAVEPOINT nested_write' : 'BEGIN IMMEDIATE');
   try {
     const result = fn();
-    database.exec('COMMIT');
+    database.exec(nested ? 'RELEASE nested_write' : 'COMMIT');
     return result;
   } catch (error) {
-    database.exec('ROLLBACK');
+    database.exec(nested ? 'ROLLBACK TO nested_write; RELEASE nested_write' : 'ROLLBACK');
     throw error;
   }
 }

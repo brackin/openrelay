@@ -4,7 +4,7 @@
 // paths it calls; tests/core/release/standalone-copies.test.mjs checks them against the registry.
 import { readFile, open, lstat, mkdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, createHash } from 'node:crypto';
 
 /**
  * The instance origin: HTTPS, or HTTP only on this host, with no credentials, query or fragment.
@@ -110,7 +110,16 @@ export async function initializeOwner({ url, name = 'Owner', setupSecret, direct
   const origin = ownerOrigin(url);
   const api = ownerApi(origin);
   const file = join(directory, 'owner-access.json');
-  if ((await api('/status')).initialized) return savedOwner(api, file, origin);
+  const pending = join(
+    directory,
+    '.owner-proof-' + createHash('sha256').update(origin).digest('hex'),
+  );
+  const initialized = (await api('/status')).initialized;
+  const proof = await readFile(pending, 'utf8').catch((error) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+    throw error;
+  });
+  if (initialized && !proof) return savedOwner(api, file, origin);
   if (typeof setupSecret !== 'string' || setupSecret.length < 24)
     throw new Error('A valid deployment setup secret is required.');
   // Setup returns the owner's key once, so make sure there is a place to save it first.
@@ -121,11 +130,25 @@ export async function initializeOwner({ url, name = 'Owner', setupSecret, direct
   });
   if (target && !target.isFile())
     throw new Error('Owner access destination must be a regular file.');
+  const recovery = proof ?? randomBytes(32).toString('hex');
+  if (!proof) {
+    const handle = await open(pending, 'wx', 0o600);
+    try {
+      await handle.writeFile(recovery);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  }
   const temporary = file + '.' + randomUUID() + '.tmp';
   const output = await open(temporary, 'wx', 0o600);
   let created = false;
   try {
-    const result = await api('/setup', { name, setup_secret: setupSecret });
+    const result = await api('/setup', {
+      name,
+      setup_secret: setupSecret,
+      recovery_proof: recovery,
+    });
     created = true;
     const access = {
       url: origin,
@@ -147,5 +170,6 @@ export async function initializeOwner({ url, name = 'Owner', setupSecret, direct
       { cause: error },
     );
   }
+  await rm(pending, { force: true });
   return { initialized: true, reused: false, file };
 }

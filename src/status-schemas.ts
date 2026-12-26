@@ -201,6 +201,7 @@ const wakeLimits = {
   accepted_means: z.string().min(1).optional(),
 };
 export const NativeWakeStatus = component('NativeWakeStatus', {
+  revision: z.string().optional(),
   supported: z.boolean(),
   configured: z.boolean(),
   available_providers: z.array(z.enum(['grokbot', 'claude', 'webhook'])),
@@ -279,6 +280,7 @@ export const EventWakeStatus = component('EventWakeStatus', {
   ...wakeLimits,
 });
 export const InboxPage = component('InboxPage', {
+  claims: z.literal(true).optional(),
   context: z
     .object({
       principal: Principal,

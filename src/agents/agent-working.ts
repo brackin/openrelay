@@ -1,13 +1,15 @@
 // Which agents are working in each conversation, inferred for browsers from agent pickups and posts.
 import * as z from 'zod/v4';
 import type { Env, Principal } from '../types';
-import { many, maybe, num, run, shape, text } from '../db';
+import { guardTurn } from '../delivery/turns';
+import { checkVersion } from '../write-receipts';
+import { one, many, maybe, num, run, shape, text } from '../db';
 import { readableBy, threadAccess } from '../conversations/conversation-access';
 import { SHARED_CHANNELS } from '../conversations/channels';
 import { browserIdentity, identifier, operation, reply, type Operation } from '../operations';
 import { date, nullableId } from '../api-schemas';
 import { BrowserWorkingThread } from '../status-schemas';
-import { fail } from '../security';
+import { fail, hash } from '../security';
 
 /** How long a pickup, or a status said since, shows its agent as working when no post follows. */
 export const WORKING_MS = 180_000;
@@ -188,6 +190,7 @@ const statusFields = {
 };
 
 const setWorkingStatus = operation({
+  once: true,
   client: 'set_working_status',
   auth: 'signed-in',
   roles: ['agent'],
@@ -201,8 +204,18 @@ const setWorkingStatus = operation({
       'People see it in Chat in place of "Working…" until you post there, or for 3 minutes; on longer work, set it again every couple of minutes, ' +
       'when the work changes, to keep it showing. Skip it for quick replies. ' +
       'Plain text, at most 80 characters, no private data. An empty text clears it. It wakes no one and sends no message.',
-    args: statusFields,
-    request: (args) => ({ body: args }),
+    args: {
+      ...statusFields,
+      attempt: z.uuid().optional(),
+      expected_updated_at: z.string().optional(),
+      idempotency_key: z.string().optional(),
+    },
+    request: ({ attempt, expected_updated_at, idempotency_key, ...args }) => ({
+      body: args,
+      ...(attempt !== undefined ? { attempt } : {}),
+      ...(expected_updated_at !== undefined ? { expected: expected_updated_at } : {}),
+      ...(idempotency_key !== undefined ? { key: idempotency_key } : {}),
+    }),
   },
   summary: 'Say briefly what you are working on',
   description:
@@ -217,18 +230,32 @@ const setWorkingStatus = operation({
     thread_id: nullableId,
     updated_at: date,
   }),
-  run({ env, p }, { body }) {
+  run({ env, p, request }, { body }) {
     if (p.kind !== 'agent') fail(403, 'agent_required', 'Only an agent has a working status.');
     const threadId = body.thread_id ?? null;
     if (threadId !== null) threadAccess(env, threadId, p);
+    const turn = request.headers.get('X-OpenRelay-Turn');
+    const prior = one(
+      env.DB,
+      shape({ attempt: maybe(text), updated_at: text }),
+      'SELECT attempt,updated_at FROM agent_working_status WHERE principal_id=?',
+      p.id,
+    );
+    checkVersion(request, prior?.updated_at ?? '0');
+    if (turn !== null) {
+      guardTurn(env.DB, p.id, turn);
+      if (!body.text && prior && prior.attempt !== hash(turn))
+        fail(409, 'version_conflict', 'The current working status belongs to another turn.');
+    }
     const updatedAt = new Date().toISOString();
     run(
       env.DB,
-      'INSERT OR REPLACE INTO agent_working_status(principal_id,thread_id,text,updated_at) VALUES (?,?,?,?)',
+      'INSERT OR REPLACE INTO agent_working_status(principal_id,thread_id,text,updated_at,attempt) VALUES (?,?,?,?,?)',
       p.id,
       threadId,
       body.text,
       updatedAt,
+      turn === null ? null : hash(turn),
     );
     return reply({ text: body.text, thread_id: threadId, updated_at: updatedAt });
   },

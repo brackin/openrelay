@@ -13,9 +13,17 @@ import { recipientsIn } from './reply-audience';
 import { requireRoom } from '../conversations/channels';
 import { broadcastSequences } from './message-metadata';
 import { signalMessage } from './message-delivery';
-import { identifier, toolMembers, operation, reply, type SignedIn } from '../operations';
+import {
+  receiverWrite,
+  identifier,
+  toolMembers,
+  operation,
+  reply,
+  type SignedIn,
+} from '../operations';
 import { sendBody, type Send } from './message-input';
-import { both, exists, one, shape, text as column, tx } from '../db';
+import { both, exists, one, shape, text as column } from '../db';
+import { guardDelivery, guardTurn } from '../delivery/turns';
 import { refuseClosed } from '../conversations/closed-topics';
 import { Message } from '../api-schemas';
 
@@ -144,26 +152,31 @@ export const sendMessage = operation({
     const requestHash = sendHash(send);
     // Compare before resolving participants so retries remain valid after an agent is disabled.
     // Retries retain their original deliveries, including historical quiet flags.
-    const existing = one(
-      env.DB,
-      both(isMessageRow, shape({ request_hash: column })),
-      'SELECT * FROM messages WHERE sender_id = ? AND idempotency_key = ?',
-      p.id,
-      key,
-    );
-    if (existing !== null) {
-      sameRequest(existing, requestHash, 'This key was already used for a different request.');
-      return resend(c, decodeMessage(existing));
-    }
-    if (send.nullParent)
-      fail(
-        400,
-        'invalid_field',
-        'Provide a message ID for reply_to or omit it to start a conversation.',
+    const committed = receiverWrite(c, () => {
+      const existing = one(
+        env.DB,
+        both(isMessageRow, shape({ request_hash: column })),
+        'SELECT * FROM messages WHERE sender_id = ? AND idempotency_key = ?',
+        p.id,
+        key,
       );
-    const { sent, plan } = tx(env.DB, () => {
+      if (existing !== null) {
+        sameRequest(existing, requestHash, 'This key was already used for a different request.');
+        const input = c.request.headers.get('X-OpenRelay-Input') ?? send.replyTo;
+        if (input != null && c.request.headers.has('X-OpenRelay-Turn'))
+          guardDelivery(c, input, existing.id, true);
+        return { existing: decodeMessage(existing) };
+      }
+      if (send.nullParent)
+        fail(
+          400,
+          'invalid_field',
+          'Provide a message ID for reply_to or omit it to start a conversation.',
+        );
       if (!exists(env.DB, 'SELECT 1 FROM principals WHERE id=? AND active=1', p.id))
         fail(403, 'inactive_sender', 'The sender is no longer active.');
+      const attempt = c.request.headers.get('X-OpenRelay-Turn');
+      if (attempt !== null) guardTurn(env.DB, p.id, attempt);
       const plan = planMessage(c, send);
       const sent = putMessage(env.DB, {
         ...send.message,
@@ -173,8 +186,12 @@ export const sendMessage = operation({
         idempotency_key: key,
         request_hash: requestHash,
       });
+      const input = c.request.headers.get('X-OpenRelay-Input') ?? send.replyTo;
+      if (input != null && attempt !== null) guardDelivery(c, input, sent.id);
       return { sent, plan };
     });
+    if (committed.existing !== undefined) return resend(c, committed.existing);
+    const { sent, plan } = committed;
     await signalMessage(c, {
       message: sent,
       recipients: plan.recipients,
@@ -233,9 +250,11 @@ export const sendMessage = operation({
       expected_recipients: toolMembers
         .optional()
         .describe('Optional reply guard. Reject a changed recipient set.'),
+      attempt: z.uuid().optional(),
       idempotency_key: z.string().min(1).max(128),
     },
-    request: ({ idempotency_key, ...body }) => ({
+    request: ({ idempotency_key, attempt, ...body }) => ({
+      ...(attempt !== undefined ? { attempt } : {}),
       body,
       key: idempotency_key,
     }),

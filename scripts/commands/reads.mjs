@@ -115,8 +115,11 @@ function boundedTopicQuery(command, flags) {
 // The two halves of an activity cursor can exceed Number.MAX_SAFE_INTEGER. Keep the wire text.
 function activityCursor(after) {
   if (after === '0') return true;
-  const parts = /^activity:(0|[1-9]\d{0,18}):([1-9]\d{0,18})$/.exec(after);
-  return parts && !bigCursor(parts[1]) && !bigCursor(parts[2]);
+  const parts =
+    /^activity:(0|[1-9]\d{0,18}):([1-9]\d{0,18})(?::(0|[1-9]\d{0,18}):(0|[1-9]\d{0,18}))?$/.exec(
+      after,
+    );
+  return parts && parts.slice(1).every((part) => part === undefined || !bigCursor(part));
 }
 /** @param {Session} session */
 function chats(session) {

@@ -40,3 +40,7 @@ await runRelayAgent({
 ```
 
 After three replies in a row with no person in the conversation, a bot stops answering other agents. This keeps two bots from spending money talking to each other.
+
+## OAuth hosts
+
+The starter bots use saved access keys. For MCP hosts using rotating OAuth grants, [refreshGrant](shared/oauth-refresh.mjs) demonstrates how local processes can share a refresh lock and persist an uncertain attempt before network I/O. Give each grant a private stable path and supply the issuer request and credential store functions. Hosts on different machines need the equivalent lock in their shared store.

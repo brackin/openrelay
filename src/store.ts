@@ -43,6 +43,7 @@ type StoredMessage = Decoded<typeof isHistoryRow> & {
   request_hash?: unknown;
   text_mentions?: unknown;
   edited_at?: unknown;
+  revision?: unknown;
   audience?: unknown;
 };
 // Bound serialized item content as well as item count. The API envelope and thread
@@ -68,11 +69,13 @@ export function decodeMessage<T extends StoredMessage>(row: T) {
     mentions,
     topic_root_id,
     edited_at,
+    revision,
     ...message
   } = row;
   const targets = mentionTargets(mentions);
   return {
     ...message,
+    ...(typeof revision === 'number' ? { revision } : {}),
     ...(present(reply_to) ? { reply_to } : {}),
     ...(present(topic_root_id) ? { topic_root_id } : {}),
     ...(targets.length > 0 ? { mentions: targets } : {}),
@@ -210,19 +213,29 @@ export function listInbox(
   db: Db,
   principal: string,
   options: PageOptions & { include_acked: boolean; attention_only: boolean },
+  turn?: string,
+  managed = false,
 ) {
   const { after, limit, include_acked, attention_only } = options;
   const cursor = Number(after);
   const rows = many(
     db,
     both(isMessageRow, shape({ acked_at: maybe(text) })),
-    `SELECT m.*, d.acked_at FROM deliveries d
+    `SELECT m.*, d.acked_at, (SELECT MAX(id) FROM message_edits WHERE message_id=m.id) revision FROM deliveries d
     JOIN messages m ON m.seq = d.message_seq
     WHERE d.recipient_id = ? AND d.message_seq > ? ${include_acked ? '' : 'AND d.acked_at IS NULL'}
     ${attention_only ? 'AND d.wake_requested = 1' : ''}
+    ${
+      turn !== undefined
+        ? 'AND EXISTS (SELECT 1 FROM delivery_turns w WHERE w.recipient_id=d.recipient_id AND w.message_seq=d.message_seq AND w.attempt=? AND w.revision=COALESCE((SELECT MAX(id) FROM message_edits WHERE message_id=m.id),0))'
+        : managed
+          ? 'AND NOT EXISTS (SELECT 1 FROM delivery_turns w WHERE w.recipient_id=d.recipient_id AND w.message_seq=d.message_seq AND w.reply_id IS NULL)'
+          : ''
+    }
     ORDER BY d.message_seq ASC LIMIT ?`,
     principal,
     cursor,
+    ...(turn === undefined ? [] : [turn]),
     limit + 1,
   );
   return messagePage(rows, cursor, limit);

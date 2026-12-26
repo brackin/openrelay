@@ -1243,3 +1243,17 @@ test('agent feedback: one-line receipts, --compact anywhere, newest-first thread
   assert.match(sentReceipt.message.id, /^msg_/);
   assert.equal(sentReceipt.message.content, undefined);
 });
+
+test('concurrent CLI copies of one job share message, group and task keys', async (t) => {
+  const f = await fixture(t);
+  const copy = async (args, operationId) =>
+    Promise.all([1, 2].map(() => f.success(0, args, { operationId })));
+  const [left, right] = await copy(['send', 'thr_team', 'Status'], 'job-1');
+  assert.equal(left.message.id, right.message.id);
+  const [a, b] = await copy(['group', 'Planning', f.agents[1].principal.id], 'job-2');
+  assert.equal(a.thread.id, b.thread.id);
+  const [one, two] = await copy(['task-create', 'Check the schedule'], 'job-3');
+  assert.equal(one.task.id, two.task.id);
+  const fresh = await f.success(0, ['send', 'thr_team', 'Status'], { operationId: 'new-job' });
+  assert.notEqual(fresh.message.id, left.message.id);
+});

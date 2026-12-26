@@ -14,6 +14,7 @@ export interface Person {
   name: string;
   kind: PrincipalKind;
   avatar?: string | null;
+  revision?: number;
   active?: number | boolean;
 }
 
@@ -26,6 +27,7 @@ export interface Thread {
   participants?: Person[];
   last_message?: Message | null;
   message_count?: number;
+  revision?: number;
   last_message_seq?: number | null;
 }
 
@@ -51,6 +53,7 @@ export interface Message {
   unread_count?: number;
   /** Present while the owner has this reply thread closed as complete. */
   closed_at?: string;
+  topic_revision?: number;
   reply_participant_ids?: string[];
   /** When the thread last changed: its latest reply, else the message itself. */
   last_activity?: string;

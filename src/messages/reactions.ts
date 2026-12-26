@@ -1,6 +1,7 @@
 // Emoji reactions: catalog validation, identity-scoped mutations, summaries and quiet updates.
 import * as z from 'zod/v4';
 import { principalKind, type Env, type Principal } from '../types';
+import { checkVersion, beginWrite } from '../write-receipts';
 import { fail } from '../security';
 import { bySequence, messageIds } from './read-receipts';
 import {
@@ -266,7 +267,8 @@ const writes =
   'Returns 200 and current counts even when already present or absent. Accepts one official Unicode 17 emoji, including supported skin tones, ZWJ sequences, flags and keycaps; optional variation selectors are canonicalized. ' +
   'Unknown fields or invalid emoji return 400. Maximum 20 different emoji per person per message and 50 distinct emoji per message; a new reaction above a limit returns 409 reaction_limit. ' +
   'No Idempotency-Key needed.';
-function react({ env, p, request }: SignedIn, id: string, emoji: string) {
+function react(c: SignedIn, id: string, emoji: string) {
+  const { env, p, request } = c;
   const message = messageReference(env, p, id);
   tx(env.DB, () => {
     // Reading is not enough: a human may watch an agents-only DM, and membership or the
@@ -283,6 +285,9 @@ function react({ env, p, request }: SignedIn, id: string, emoji: string) {
       if (p.kind === 'agent') fail(404, 'not_found', 'Message not found.');
       fail(403, 'reaction_member_required', 'Only conversation participants can react.');
     }
+    // A retry returns current counts, even when a later action removed the emoji.
+    if (beginWrite(c, { emoji }, id)) return;
+    if (request.headers.has('If-Match')) checkVersion(request, reactionRevision(env, message.seq));
     if (request.method === 'DELETE')
       run(
         env.DB,
@@ -313,6 +318,14 @@ function react({ env, p, request }: SignedIn, id: string, emoji: string) {
   return reply(messageReactions(env, [message], p)[0]);
 }
 
+const reactionRevision = (env: Env, seq: number) =>
+  one(
+    env.DB,
+    shape({ revision: text }),
+    'SELECT CAST(COALESCE(MAX(seq),0) AS TEXT) revision FROM reaction_events WHERE message_seq=?',
+    seq,
+  )?.revision ?? '0';
+
 const readMessageReactions = operation({
   client: 'get_message_reactions',
   auth: 'signed-in',
@@ -330,8 +343,12 @@ const readMessageReactions = operation({
     access +
     'reacted is scoped to the authenticated caller. Empty reactions is an empty array.',
   responses: MessageReactionsSchema,
-  run: ({ env, p }, { params }) =>
-    reply(messageReactions(env, [messageReference(env, p, params.id)], p)[0]),
+  run: ({ env, p }, { params }) => {
+    const message = messageReference(env, p, params.id);
+    return reply(messageReactions(env, [message], p)[0], 200, {
+      ETag: '"' + reactionRevision(env, message.seq) + '"',
+    });
+  },
 });
 
 function reactionWrite(
@@ -349,8 +366,18 @@ function reactionWrite(
       idempotent: true,
       destructive: name === 'remove_reaction',
       description,
-      args: { message_id: identifier, emoji: z.string().min(1).max(64) },
-      request: (args) => ({ params: { id: args.message_id }, body: { emoji: args.emoji } }),
+      args: {
+        message_id: identifier,
+        emoji: z.string().min(1).max(64),
+        expected_revision: z.string().optional(),
+        idempotency_key: z.string().optional(),
+      },
+      request: (args) => ({
+        ...(args.expected_revision !== undefined ? { expected: args.expected_revision } : {}),
+        ...(args.idempotency_key !== undefined ? { key: args.idempotency_key } : {}),
+        params: { id: args.message_id },
+        body: { emoji: args.emoji },
+      }),
     },
     summary,
     description: quiet + access + writes,

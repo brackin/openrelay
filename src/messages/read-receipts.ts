@@ -134,8 +134,8 @@ export function messageReceipts(env: Env, messages: MessageReference[]): Message
   );
   const recipients = many(
     env.DB,
-    both(isRecipient, shape({ message_seq: num })),
-    `SELECT d.message_seq, d.recipient_id, p.name, p.kind, r.read_at, d.acked_at
+    both(isRecipient, shape({ message_seq: num, settled: num })),
+    `SELECT d.message_seq, d.recipient_id, p.name, p.kind, r.read_at, d.acked_at,d.settled
     FROM deliveries d JOIN principals p ON p.id=d.recipient_id
     LEFT JOIN message_reads r ON r.message_seq=d.message_seq AND r.principal_id=d.recipient_id
     WHERE d.message_seq IN (SELECT value FROM json_each(?))
@@ -143,7 +143,9 @@ export function messageReceipts(env: Env, messages: MessageReference[]): Message
     sequences,
   );
   const readersOf = bySequence(readers);
-  const recipientsOf = bySequence(recipients);
+  const recipientsOf = bySequence(
+    recipients.map(({ settled, ...row }) => (settled ? { ...row, settled: true } : row)),
+  );
   return messages.map((message) => ({
     message_id: message.id,
     readers: readersOf.get(message.seq) ?? [],

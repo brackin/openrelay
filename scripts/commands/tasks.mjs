@@ -1,6 +1,6 @@
 // @ts-check
 // Translate task commands into one request, validating edits before sending.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { route } from '../shared/routes.mjs';
 import {
   decimalCursor,
@@ -363,9 +363,21 @@ function checkTaskOutcome(input, action) {
  * @param {Record<string, any>} input
  * @param {Map<string, any>} options
  */
-function taskKey(input, options) {
+function taskKey(input, options, operation) {
   const explicit = options.get('--idempotency-key') ?? process.env.OPENRELAY_IDEMPOTENCY_KEY;
-  const key = sendKey(explicit ?? input.idempotency_key ?? randomUUID(), 160);
+  const intent = process.env.OPENRELAY_OPERATION_ID ?? process.env.OPENRELAY_TURN;
+  const generated = intent
+    ? createHash('sha256')
+        .update(
+          JSON.stringify([
+            intent,
+            operation,
+            process.env.OPENRELAY_OPERATION_ID === undefined ? input : null,
+          ]),
+        )
+        .digest('hex')
+    : randomUUID();
+  const key = sendKey(explicit ?? input.idempotency_key ?? generated, 160);
   if (
     explicit !== undefined &&
     input.idempotency_key !== undefined &&
@@ -398,7 +410,7 @@ async function taskWrite(command, args, request) {
       throw new Error('JSON expected_revision differs from --revision.');
     input.expected_revision = revision;
   }
-  const key = taskKey(input, options);
+  const key = taskKey(input, options, [write.route, id]);
   const result = await request(route(write.route, ...(id === undefined ? [] : [id])), {
     query: compactSuffix(options),
     body: input,

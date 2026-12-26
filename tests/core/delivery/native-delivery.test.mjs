@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile, mkdir } from 'node:fs/promises';
+import { writeFile, readFile, mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { deliveryFixture } from '../../helpers/native-server.mjs';
@@ -109,6 +109,75 @@ test('a listener renews working only for the native turn, never during ACK or id
     [undefined, fence, fence],
   ]);
   assert.equal(f.app.database.prepare('SELECT count(*) n FROM receiver_leases').get().n, 0);
+});
+
+test('independent recipes recover a lost reservation but never restart an unacknowledged tool', async (t) => {
+  const f = await fixture(t);
+  const profile = join(f.root, 'profile.json'),
+    state = profile + '.automation';
+  const runner = join(state, 'runner.json');
+  const output = join(f.root, 'executions');
+  await writeState(profile, f.identity);
+  await writeState(runner, {
+    argv: [
+      process.execPath,
+      '-e',
+      "require('node:fs').appendFileSync('executions',process.env.OPENRELAY_TURN+'\\n')",
+    ],
+    cwd: f.root,
+    timeout_seconds: 10,
+  });
+  await writeState(join(state, 'listener.json'), { runner_file: runner });
+  const { message } = await f.send();
+  const run = () =>
+    automation(['run'], { cli: resolve('cli/openrelay.mjs'), env: { OPENRELAY_CONFIG: profile } });
+  const realFetch = globalThis.fetch;
+  const dropped = t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const result = await realFetch(input, init);
+    if (String(input).endsWith('/receiver/claim')) {
+      await result.text();
+      throw Error('Lost reservation response');
+    }
+    return result;
+  });
+  await assert.rejects(run());
+  dropped.mock.restore();
+  const started = await run();
+  assert.equal(started.model_started, true);
+  assert.equal(started.acknowledged, 0);
+  const waiting = await run();
+  assert.equal(waiting.model_started, false);
+  assert.equal(waiting.pending_after, true);
+  const attempts = (await readFile(output, 'utf8')).trim().split('\n');
+  assert.equal(attempts.length, 1);
+  const journal = await readState(join(state, 'turn-' + attempts[0] + '.json'));
+  assert.deepEqual(journal.messages, [{ message_id: message.id, revision: 0 }]);
+  assert.equal(journal.started, true);
+  assert.equal(JSON.stringify(journal).includes(f.identity.token), false);
+});
+
+test('a lost delivery reservation response survives a receiver restart without losing the input', async (t) => {
+  const f = await fixture(t);
+  const { message } = await f.send();
+  let runs = 0;
+  const engine = {
+    run: async () => {
+      runs++;
+      return 'Finished once';
+    },
+    close: async () => {},
+  };
+  const request = async (url, options) => {
+    const response = await requestJSON(url, options);
+    if (url.endsWith('/receiver/claim')) throw Error('Lost reservation response');
+    return response;
+  };
+  await assert.rejects(drainNative({ ...f, engine, request }), /Lost reservation response/);
+  assert.equal(runs, 0);
+  assert.equal((await drainNative({ ...f, engine })).acknowledged, 1);
+  assert.equal(runs, 1);
+  assert.equal((await readState(join(f.root, 'receipts', message.id + '.json'))).phase, 'acked');
+  assert.equal((await f.call('/inbox', f.a.token.token)).items.length, 1);
 });
 
 test('uncertain reply commit and ACK are recovered from durable output, never rerun tools', async (t) => {

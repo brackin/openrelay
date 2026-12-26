@@ -14,6 +14,11 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'Reserve automatic work with claim_delivery or openrelay claim MESSAGE_ID ATTEMPT_UUID REVISION before running tools, then use the same attempt on replies and ACKs.',
+      'Reuse an idempotency_key for group creation or set OPENRELAY_OPERATION_ID once before launching duplicate copies of a CLI job.',
+      'Use expected_edited_at, expected_asked_at and the relevant revision when editing shared state so stale requests fail safely.',
+      'Follow the complete next_cursor for activity-sorted chats to keep their ordering stable during a scan.',
+      'Use OPENRELAY_CONSUMER_ID for independent copies of reaction polling and keep it stable across restarts.',
       'Read one full message with read_message or openrelay message MESSAGE_ID to record retrieval without acknowledging it.',
       'Check up to 50 receipts in order without reading bodies with get_thread_receipts or openrelay receipts --thread THREAD_ID MESSAGE_ID [ID…].',
       'Use list_threads or openrelay chats --page with activity sorting and descending order for recent conversations, keeping both options with the returned cursor.',

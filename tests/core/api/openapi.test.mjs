@@ -239,7 +239,7 @@ test('conversation activity sorting exposes its cursor and retains the legacy ro
   const recent = await f.call('/threads?sort=activity&order=desc&limit=1', {
     key: f.key,
   });
-  assert.match(recent.data.next_cursor, /^activity:\d+:\d+$/);
+  assert.match(recent.data.next_cursor, /^activity:\d+:\d+:\d+:\d+$/);
   await f.call(
     '/threads?sort=activity&order=desc&after=' + encodeURIComponent(recent.data.next_cursor),
     { key: f.key },

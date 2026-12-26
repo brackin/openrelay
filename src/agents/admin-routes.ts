@@ -2,6 +2,7 @@
 // manage their access keys.
 import * as z from 'zod/v4';
 import { isPrincipal, type Env, type Principal as Identity } from '../types';
+import { checkVersion } from '../write-receipts';
 import { rejectPendingPairings } from './pairing';
 import { fail, hash, id, mintToken, owner, secret, usableToken } from '../security';
 import { avatarValue, newAgentAvatar, newAgentAvatarField } from './avatar';
@@ -27,6 +28,7 @@ export function findPrincipal(env: Env, principalId: string) {
 /** Empty text means none. */
 const blank = (value: unknown) => value === undefined || value === '';
 const createAgent = operation({
+  once: true,
   method: 'POST',
   path: '/agents',
   auth: 'owner',
@@ -112,6 +114,7 @@ function revokePrincipalAccess(db: Env['DB'], principalId: string): void {
 }
 
 const updatePrincipal = operation({
+  once: true,
   method: 'PATCH',
   path: '/principals/{id}',
   auth: 'owner',
@@ -127,8 +130,12 @@ const updatePrincipal = operation({
   description:
     'Disabling or archiving an identity revokes its keys and closes its unresolved invitations. Archiving an agent hides it from active lists and frees its display name while preserving message history. Re-enabling or restoring brings the identity back without minting a key.',
   responses: PrincipalResponse,
-  run({ env }, { params, body }) {
+  admit: ({ env }, { id }) => findPrincipal(env, id).revision,
+  run({ env, request }, { params, body }, observed) {
     const target = findPrincipal(env, params.id);
+    checkVersion(request, target.revision ?? 0);
+    if (observed !== target.revision)
+      fail(409, 'version_conflict', 'This account changed. Refresh it before saving.');
     // Only assign columns explicitly requested or implied by a state change.
     const patch: PrincipalPatch = {};
     if (body.archived !== undefined) {
@@ -151,7 +158,8 @@ const updatePrincipal = operation({
         ...Object.values(patch),
         target.id,
       );
-      if (patch.active === 0) revokePrincipalAccess(env.DB, target.id);
+      if (patch.active === 0 && (target.active === 1 || body.archived === true))
+        revokePrincipalAccess(env.DB, target.id);
     });
     return reply({ principal: findPrincipal(env, target.id) });
   },
@@ -188,6 +196,7 @@ const listTokens = operation({
     }),
 });
 const createToken = operation({
+  once: true,
   method: 'POST',
   path: '/tokens',
   auth: 'human',
@@ -282,6 +291,7 @@ const listInvites = operation({
     }),
 });
 const createInvite = operation({
+  once: true,
   method: 'POST',
   path: '/invites',
   auth: 'owner',
@@ -344,6 +354,7 @@ const agentHasHistory = (env: Env, agentId: string) =>
     agentId,
   );
 const deleteUnusedAgent = operation({
+  once: true,
   method: 'DELETE',
   path: '/agents/{id}',
   auth: 'owner',

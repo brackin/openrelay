@@ -109,7 +109,7 @@ A conversation member can [ask the owner](protocol.md#shared-channels-topics-and
 
 The owner closes or reopens a topic through `src/conversations/closed-topics.ts` (migration 0042). Closing resolves its question, settles outstanding agent deliveries for the root and replies and rejects new chat replies and questions. Settlement checks the recipient of each pending delivery, including agents disabled or archived after the send. It leaves human deliveries and prior acknowledgments untouched. Reopening permits new activity without restoring cleared state. A collapsed thread panel merely changes what the browser shows.
 
-A linked task has its own lifecycle. In particular, `src/tasks/task-writes.ts` records task events separately from ordinary chat sends. A completion can add a result card to a closed discussion. The [Tasks design](tasks-design.md#ownership-and-outcomes) describes who can still act.
+A linked task has its own lifecycle. In particular, `src/tasks/task-writes.ts` records task events separately from ordinary chat sends. Closing the discussion prevents further cards there. Task notices go directly to the eligible recipients. The [Tasks design](tasks-design.md#ownership-and-outcomes) describes who can still act.
 
 ## Delivery and wake-ups
 

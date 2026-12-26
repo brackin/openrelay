@@ -3,7 +3,7 @@
 
 /**
  * @typedef {Error & { status?: number, code?: string }} ApiError
- * @typedef {{ method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', data?: unknown, key?: string, signal?: AbortSignal, onResponse?: (response: Response) => void }} RequestOptions
+ * @typedef {{ method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', data?: unknown, key?: string, expected?: string | number, signal?: AbortSignal, onResponse?: (response: Response) => void }} RequestOptions
  * @typedef {(path: string, options?: RequestOptions) => Promise<any>} Api
  */
 const session = new EventTarget();
@@ -34,8 +34,16 @@ export const rejected = (error) =>
  * @param {RequestOptions} options
  * @returns {RequestInit}
  */
-function requestInit({ method = 'GET', data, key, signal }) {
+function requestInit({ method = 'GET', data, key, expected, signal }) {
   const timeout = AbortSignal.timeout(15000);
+  if (
+    !key &&
+    data &&
+    typeof data === 'object' &&
+    'idempotency_key' in data &&
+    typeof data.idempotency_key === 'string'
+  )
+    key = data.idempotency_key;
   return {
     method,
     credentials: 'same-origin',
@@ -44,7 +52,8 @@ function requestInit({ method = 'GET', data, key, signal }) {
     signal: signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : timeout,
     headers: {
       ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
-      ...(key ? { 'Idempotency-Key': key } : {}),
+      ...(key || method !== 'GET' ? { 'Idempotency-Key': key ?? crypto.randomUUID() } : {}),
+      ...(expected === undefined ? {} : { 'If-Match': String(expected) }),
     },
     ...(data === undefined ? {} : { body: JSON.stringify(data) }),
   };

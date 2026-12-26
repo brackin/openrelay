@@ -1039,3 +1039,29 @@ test('a replacement OAuth grant can reclaim a revoked callback but cannot replac
   await f.events.runOnce();
   assert.equal(f.calls.length, 3);
 });
+
+test('late unsubscribe and key rotation cannot remove a replacement callback', async (t) => {
+  const f = await fixture(t);
+  const sub = await f.events.subscribe({ ...f.context(), requestKey: 'first' }, input());
+  const before = sub._meta['openrelay/revision'];
+  const stale = { ...f.context(), requestKey: 'disconnect', expected: before };
+  await f.events.unsubscribe(stale, unsubscribe());
+  const next = await f.events.subscribe({ ...f.context(), requestKey: 'second' }, input());
+  assert.notEqual(next._meta['openrelay/revision'], before);
+  await assert.rejects(
+    f.events.unsubscribe(stale, unsubscribe()),
+    error(-32000, 'version_conflict'),
+  );
+  await assert.rejects(
+    f.events.unsubscribe({ ...stale, expected: null }, unsubscribe()),
+    error(-32000, 'operation_applied'),
+  );
+  await assert.rejects(
+    f.events.subscribe({ ...stale, requestKey: 'rotation' }, input(callback, replacement)),
+    error(-32000, 'version_conflict'),
+  );
+  assert.equal(
+    f.db.prepare('SELECT revision FROM mcp_event_subscriptions').get().revision,
+    next._meta['openrelay/revision'],
+  );
+});

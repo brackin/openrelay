@@ -657,7 +657,7 @@ test('start confirms a key from the environment before its inbox read and refuse
   await f.privateStateUnchanged();
 });
 
-test('concurrent reaction checks may repeat output but a late older commit cannot regress progress', async (t) => {
+test('concurrent reaction checks publish each event once and a late commit cannot regress progress', async (t) => {
   const f = await fixture(t),
     message = await f.send(0);
   await f.run(0, ['reaction-updates']);
@@ -678,7 +678,7 @@ test('concurrent reaction checks may repeat output but a late older commit canno
   const fast = await f.run(0, ['inbox', '--page']);
   assert.equal(fast.reaction_updates.items.length, 3);
   release();
-  assert.equal((await slow).items.length, 1);
+  assert.equal((await slow).items.length, 0);
   assert.equal((await f.saved(0)).next_cursor, fast.reaction_updates.next_cursor);
   f.override(null);
   assert.equal((await f.run(0, ['reaction-updates'])).items.length, 0);

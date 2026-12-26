@@ -75,7 +75,13 @@ function prepareAttempt({ state }, prefix, { value, thread }) {
   else if (attention.everyone) data.notify = 'all';
   else data.mentions = attention.selected;
   value.attempt = { key: crypto.randomUUID(), data };
-  saveDrafts(state, PANES[prefix].key(state));
+  if (!saveDrafts(state, PANES[prefix].key(state))) {
+    value.attempt = null;
+    const status = part(prefix, 'send-error');
+    status.hidden = false;
+    status.textContent = 'Couldn’t save the retry key. Free some browser storage and send again.';
+    return false;
+  }
   return true;
 }
 // The server saved the message: the draft empties, and its composer says so while it shows.

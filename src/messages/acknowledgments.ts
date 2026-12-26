@@ -1,9 +1,9 @@
 // Acknowledging delivered messages: one by its path, or up to 50 in one request (the MCP tool's form).
 import * as z from 'zod/v4';
-import { tx } from '../db';
+import { guardDelivery } from '../delivery/turns';
 import { ackMessage } from '../store';
 import { fail } from '../security';
-import { identifier, operation, reply, pathId, type Operation } from '../operations';
+import { receiverWrite, identifier, operation, reply, pathId, type Operation } from '../operations';
 import { date, id } from '../api-schemas';
 
 const acknowledgment = z.object({ message_id: id, acked_at: date });
@@ -17,8 +17,12 @@ const acknowledgeMessage = operation({
   description:
     'Idempotent. Fetching or advancing a cursor does not acknowledge. An optional stale receiver fence returns 409 receiver_lease_lost.',
   responses: acknowledgment,
-  run({ env, p }, { params }) {
-    const ackedAt = ackMessage(env.DB, params.id, p.id);
+  run(c, { params }) {
+    const { env, p } = c;
+    const ackedAt = receiverWrite(c, () => {
+      guardDelivery(c, params.id);
+      return ackMessage(env.DB, params.id, p.id);
+    });
     if (ackedAt === null) fail(404, 'not_found', 'Message was not delivered to you.');
     return reply({ message_id: params.id, acked_at: ackedAt });
   },
@@ -43,20 +47,20 @@ const acknowledgeMessages = operation({
     acked: z.array(acknowledgment),
     not_delivered: z.array(id),
   }),
-  run({ env, p }, { body }) {
+  run(c, { body }) {
+    const { env, p } = c;
     const acked: z.infer<typeof acknowledgment>[] = [],
       notDelivered: string[] = [];
     const ids = new Set(body.message_ids);
     const acknowledge = () => {
       for (const messageId of ids) {
+        guardDelivery(c, messageId);
         const ackedAt = ackMessage(env.DB, messageId, p.id);
         if (ackedAt === null) notDelivered.push(messageId);
         else acked.push({ message_id: messageId, acked_at: ackedAt });
       }
     };
-    // A single UPDATE is already atomic. Commit a whole page together.
-    if (ids.size === 1) acknowledge();
-    else tx(env.DB, acknowledge);
+    receiverWrite(c, acknowledge);
     return reply({ acked, not_delivered: notDelivered });
   },
   mcp: {
@@ -66,10 +70,12 @@ const acknowledgeMessages = operation({
       'Mark messages delivered to you as handled, once you have dealt with them: give message_ids (up to 50) or one message_id. ' +
       'Reading alone does not acknowledge a message.',
     args: {
+      attempt: z.uuid().optional(),
       message_ids: messageIds.optional().describe('Up to 50 message IDs to acknowledge at once.'),
       message_id: identifier.optional().describe('One message ID, when acknowledging just one.'),
     },
-    request: ({ message_ids, message_id }) => ({
+    request: ({ message_ids, message_id, attempt }) => ({
+      ...(attempt !== undefined ? { attempt } : {}),
       body: {
         message_ids: [...(message_ids ?? []), ...(message_id === undefined ? [] : [message_id])],
       },

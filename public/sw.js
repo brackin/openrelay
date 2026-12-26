@@ -113,27 +113,52 @@ async function announceMailboxChange(principal) {
   }
 }
 
+// WebKit requires a visible update even on a duplicate. Reuse the existing
+// notification tag silently and send each message hint to open tabs only once.
+const announced = new Set();
+let pushQueue = Promise.resolve();
 sw.addEventListener('push', (event) =>
   event.waitUntil(
-    (async () => {
-      const data = pushData(event);
-      const target = notificationTarget(data);
-      const candidate = notificationPresentation(data, target);
-      // A queued alert can outlive sign-out or an account switch. Only the current
-      // matching human session may reveal the encrypted preview on this device.
-      const presentation =
-        candidate && (await notificationIdentityMatches(target)) ? candidate : null;
-      // WebKit requires every push to produce a visible notification. A foreground
-      // chat is not a silent-push exemption; tags coalesce updates per conversation.
-      await sw.registration.showNotification(presentation?.title || 'Relay', {
-        body: presentation?.body || 'New message. Tap to open the conversation.',
-        tag: target.thread_id || 'openrelay',
-        icon: '/icon-192.png',
-        badge: '/notification-badge.png',
-        data: target,
-      });
-      await announceMailboxChange(target.principal_id);
-    })(),
+    (pushQueue = pushQueue
+      .catch(() => {})
+      .then(async () => {
+        const data = pushData(event);
+        const target = notificationTarget(data);
+        const candidate = notificationPresentation(data, target);
+        // A queued alert can outlive sign-out or an account switch. Only the current
+        // matching human session may reveal the encrypted preview on this device.
+        const presentation =
+          candidate && (await notificationIdentityMatches(target)) ? candidate : null;
+        // WebKit requires every push to produce a visible notification. A foreground
+        // chat is not a silent-push exemption; tags coalesce updates per conversation.
+        const id =
+          target.message_id && target.principal_id
+            ? target.principal_id + ':' + target.message_id
+            : null;
+        const tag = target.thread_id || 'openrelay';
+        const visible = await sw.registration.getNotifications?.({ tag }).catch(() => []);
+        const repeated =
+          id &&
+          (announced.has(id) ||
+            visible?.some(
+              (n) =>
+                n.data?.message_id === target.message_id &&
+                n.data?.principal_id === target.principal_id,
+            ));
+        await sw.registration.showNotification(presentation?.title || 'Relay', {
+          body: presentation?.body || 'New message. Tap to open the conversation.',
+          tag,
+          ...(repeated ? { silent: true } : {}),
+          icon: '/icon-192.png',
+          badge: '/notification-badge.png',
+          data: target,
+        });
+        if (!repeated) await announceMailboxChange(target.principal_id);
+        if (id) {
+          announced.add(id);
+          if (announced.size > 256) announced.delete(announced.values().next().value);
+        }
+      })),
   ),
 );
 

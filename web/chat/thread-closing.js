@@ -48,11 +48,17 @@ async function setClosed(chat, closed) {
   try {
     const result = await chat.api(`/topics/${encodeURIComponent(rootId)}/closed`, {
       method: 'PUT',
+      expected: chat.state.branch?.root.topic_revision,
       data: { closed },
     });
     // Focus follows only while the reader is still at the button of this thread.
     const focused = document.activeElement,
       waiting = focused === button || focused === document.body;
+    if (
+      chat.state.branch?.root.id === rootId &&
+      chat.state.branch.root.topic_revision !== undefined
+    )
+      chat.state.branch.root.topic_revision++;
     remember(chat, rootId, result.closed_at);
     if (waiting && chat.state.branch?.root.id === rootId)
       $(closed ? '#topic-reopen' : '#topic-message').focus({ preventScroll: true });

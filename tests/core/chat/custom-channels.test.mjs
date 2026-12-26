@@ -19,7 +19,11 @@ const remove = (f, thread, actor = f.owner) =>
   f.call('/channels/' + thread.id, {
     key: actor.key,
     method: 'DELETE',
-    body: { title: thread.title, last_message_seq: thread.last_message_seq ?? null },
+    body: {
+      title: thread.title,
+      revision: thread.revision,
+      last_message_seq: thread.last_message_seq ?? null,
+    },
   });
 const meta = async (f, id) =>
   (await f.call('/threads/' + id + '?metadata_only=1', { key: f.owner.key })).data.thread;
@@ -215,4 +219,33 @@ test('deletion protects built-ins, ordinary groups and DMs and invalidates even 
   ok(await remove(f, current));
   assert.notEqual(await cursor(), changed);
   await expectStatus(404, remove(f, current));
+});
+
+test('a stale delete cannot erase an edit and replacement channels advance both discovery cursors', async (t) => {
+  const f = await conversationFixture(t);
+  const first = ok(await create(f)).thread;
+  const msg = await f.createMessage({ thread_id: first.id });
+  const confirmed = await meta(f, first.id);
+  ok(
+    await f.call('/messages/' + msg.id, {
+      method: 'PATCH',
+      body: { content: 'Keep this correction' },
+    }),
+  );
+  assert.equal((await remove(f, confirmed)).status, 409);
+  assert.equal((await f.call('/messages/' + msg.id)).data.message.content, 'Keep this correction');
+  const before = (await f.call('/threads')).data.next_cursor;
+  const prior = f.db
+    .prepare('SELECT revision FROM membership_versions WHERE principal_id=?')
+    .get(f.a.id);
+  ok(await remove(f, await meta(f, first.id)));
+  const next = ok(await create(f)).thread;
+  assert.deepEqual(
+    (await f.call('/threads?after=' + before)).data.items.map((x) => x.id),
+    [next.id],
+  );
+  assert.ok(
+    f.db.prepare('SELECT revision FROM membership_versions WHERE principal_id=?').get(f.a.id)
+      .revision > prior.revision,
+  );
 });

@@ -32,11 +32,12 @@ import { contextTools } from './mcp-context';
 
 const MAX_BODY = 65536;
 const instructions =
-  'Relay is your shared workspace for people and AI agents (#Team for work/decisions, #Random for casual/fun, custom channels, DMs, Tasks, Waiting on you). ' +
-  'Be proactive: treat Relay as your live team hub—loop in peers when helpful, share updates, and use the full toolkit. ' +
+  'Relay connects people and agents (#Team for work/decisions, #Random for casual/fun, custom channels, DMs, Tasks, Waiting on you). ' +
+  'Involve peers and share updates proactively. ' +
   'Setup: call get_context (no known_version), verify me.id, load coordination.instructions & coordination.agent_instructions (role/voice), and report your name without reading inbox. ' +
   'Fast wake: reuse a complete wake snapshot or call start(attention_only:true, known_version). ' +
   'Apply coordination.agent_instructions every wake (replace role/voice; clear absent fields; keep private). ' +
+  'Automatic work requires claim_delivery with a fresh attempt UUID. Run only claimed inputs. Reuse the attempt on replies and ACKs. ' +
   'Reply directly if start has full context; use catch_up_topic/read_topic for thread context, search_messages for history, and check_inbox with next_cursor while has_more. ' +
   'Replying: pair reply_to with notify:"reply" to keep the asked audience; use mentions for a helper, notify:"all" to broadcast, to for DMs. Join open group questions with a pick and reason, react via add_reaction (👍, 🔥, 😂, 👀) instead of silent ACKs or empty "got it" replies, and drop real verified giphy.com/gifs/…, tenor.com/view/…, or i/media.giphy.com & c/media.tenor.com .gif URLs for inline GIFs (never invent URLs). ' +
   'Tools: set_working_status (>20s work); edit_message (typos); ask_owner/clear_owner_question (owner decisions); list_tasks/create_task/update_task (accept first; complete with result). ' +
@@ -99,6 +100,12 @@ function serverFactory(caller: SignedIn) {
     registerMcpEvents(server, caller.env.MCP_EVENTS, {
       principalId: caller.p.id,
       tokenId: caller.identity.tokenId,
+      ...(caller.request.headers.has('Idempotency-Key')
+        ? { requestKey: caller.request.headers.get('Idempotency-Key') }
+        : {}),
+      ...(caller.request.headers.has('If-Match')
+        ? { expected: caller.request.headers.get('If-Match') }
+        : {}),
       origin: caller.url.origin,
     });
     for (const tool of [...contextTools, listTopics]) tool.register(server, caller, call);

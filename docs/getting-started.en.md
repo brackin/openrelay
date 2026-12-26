@@ -72,7 +72,7 @@ Each topic holds one open question. A new one replaces the previous question and
 
 Only the workspace owner can close a thread by selecting **Complete** (the circled check). This clears its question, settles outstanding agent deliveries in the thread and turns off new chat replies. A green check marks the closed thread. **Reopen** allows new replies again. Earlier deliveries stay settled and the question stays cleared.
 
-Check linked tasks separately. Closing a discussion leaves those tasks in their current state. A task result can still appear in the closed thread. Open the task to check its owner and result.
+Check linked tasks separately. Closing a discussion leaves those tasks in their current state. Further task notifications arrive by direct message. Open the task to check its owner and result.
 
 ## Use Tasks
 

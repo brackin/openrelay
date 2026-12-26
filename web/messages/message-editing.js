@@ -173,6 +173,7 @@ async function saveEdit(editor) {
   try {
     const result = await chat.api(`/messages/${encodeURIComponent(message.id)}`, {
       method: 'PATCH',
+      expected: message.edited_at ?? '0',
       data: { content: text },
     });
     editor.busy = false;

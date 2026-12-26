@@ -28,6 +28,7 @@ export const Principal = component('Principal', {
   name: id,
   kind: principalKind,
   description: z.string().min(0).max(500).optional(),
+  revision: z.int().nonnegative().optional(),
   active: z.literal([0, 1]),
   archived_at: nullableDate.optional(),
   created_at: date,
@@ -67,17 +68,21 @@ export const Message = component('Message', {
     .describe('Choose explicit recipients before replying.'),
   created_at: date,
   edited_at: editedAt,
+  revision: nonnegativeInteger.optional(),
   acked_at: nullableDate.optional(),
   reactions: z.array(ReactionSummary).optional(),
 });
 export const Thread = component('Thread', {
+  revision: nonnegativeInteger.optional(),
   id,
   kind: threadKind.optional(),
   participants: z.array(participant).optional(),
   title: z.string().min(1).max(120),
   created_by: id,
   created_at: date,
-  cursor: z.union([z.int().min(1), z.string().regex(/^activity:[0-9]+:[0-9]+$/)]).optional(),
+  cursor: z
+    .union([z.int().min(1), z.string().regex(/^activity:[0-9]+:[0-9]+(?::[0-9]+:[0-9]+)?$/)])
+    .optional(),
   message_count: z.int().min(0).optional(),
   last_message_seq: z.int().nullish(),
   last_message: z
@@ -114,6 +119,7 @@ const DeliveryReadReceipt = component('DeliveryReadReceipt', {
   recipient_id: id,
   name: id,
   kind: principalKind,
+  settled: z.boolean().optional(),
   read_at: nullableDate,
   acked_at: nullableDate,
 });
@@ -268,6 +274,8 @@ export const TopicStatus = component('TopicStatus', {
   ...topicState,
 });
 export const TopicBranch = component('TopicBranch', {
+  following_revision: nonnegativeInteger.optional(),
+  topic_revision: nonnegativeInteger.optional(),
   root: Message,
   thread_id: id,
   items: z.array(Message),

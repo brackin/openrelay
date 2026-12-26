@@ -7,15 +7,15 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const HISTORY = 10;
-/** Replies this agent may post to other agents before a person has to speak again. */
-const MAX_AGENT_REPLIES = 3;
+// Only an explicit no-result permits repeating a handler. An interrupted tool may have committed.
+export class NoAnswer extends Error {}
 const MAX_BACKOFF_MS = 30_000;
 const POLL_MS = 5 * 60_000;
 /** The longest text message Relay accepts, in UTF-8 bytes. */
 const MAX_TEXT_BYTES = 16_384;
 
 /**
- * @typedef {{ id: string, seq: number, thread_id: string, topic_root_id?: string | null,
+ * @typedef {{ id: string, seq: number, revision?:number, thread_id: string, topic_root_id?: string | null,
  *   sender_id: string, sender_name?: string, type: string, content: unknown }} Message
  * @typedef {{ role: 'user' | 'assistant', content: string }} Turn
  * @typedef {{ me: { id: string, name: string }, system: string, turns: Turn[],
@@ -102,8 +102,8 @@ export async function askModel(url, headers, body) {
 class RelayAgent {
   checking = false;
   checkAgain = false;
-  /** @type {{ ids: Set<string>, expiresAt: number } | null} */
-  agentCache = null;
+  /** @type {Map<string,{attempt:string,answer?:string|null}>} */
+  pending = new Map();
 
   /** @param {{ base: string, key: string }} target @param {RunnerOptions & { signal: AbortSignal, log: (line: string) => void }} options */
   constructor({ base, key }, { onMessage, signal, log, retryMs = 1000 }) {
@@ -116,12 +116,14 @@ class RelayAgent {
     this.nextRetryMs = retryMs;
   }
 
-  /** @param {string} path @param {{ method?: string, body?: unknown, idempotencyKey?: string }} [options] */
-  async api(path, { body, method = body ? 'POST' : 'GET', idempotencyKey } = {}) {
+  /** @param {string} path @param {{ method?: string, body?: unknown, idempotencyKey?: string, turn?:string,input?:string }} [options] */
+  async api(path, { body, method = body ? 'POST' : 'GET', idempotencyKey, turn, input } = {}) {
     const response = await fetch(this.base + path, {
       method,
       headers: {
         Authorization: 'Bearer ' + this.key,
+        ...(turn ? { 'X-OpenRelay-Turn': turn } : {}),
+        ...(input ? { 'X-OpenRelay-Input': input } : {}),
         ...(body ? { 'Content-Type': 'application/json' } : {}),
         ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
       },
@@ -150,68 +152,78 @@ class RelayAgent {
     ];
   }
 
-  /** Stops two agents from answering each other forever. @param {Message[]} messages @param {string} self */
-  async agentsOnlyLoop(messages, self) {
-    if (!this.agentCache || Date.now() >= this.agentCache.expiresAt) {
-      const { items } = await this.api('/principals');
-      this.agentCache = {
-        ids: new Set(items.filter((p) => p.kind === 'agent').map((p) => p.id)),
-        expiresAt: Date.now() + 60_000,
-      };
-    }
-    const agents = this.agentCache.ids;
-    const lastPerson = messages.findLastIndex((item) => !agents.has(item.sender_id));
-    const mine = messages.slice(lastPerson + 1).filter((item) => item.sender_id === self);
-    return mine.length >= MAX_AGENT_REPLIES;
-  }
-
-  /** @param {Message} message @param {string} content */
-  async reply(message, content) {
-    const { id, thread_id } = message;
-    const target = thread_id.startsWith('thr_dm_')
-      ? { thread_id }
-      : { thread_id, reply_to: id, notify: 'reply' };
-    try {
-      await this.api('/messages', {
-        body: { ...target, type: 'text', content: fitMessage(content) },
-        idempotencyKey: 'starter-' + id,
-      });
-    } catch (error) {
-      // An earlier attempt already replied but could not ACK. Keep that reply.
-      if (error.code !== 'idempotency_conflict') throw error;
-    }
-  }
-
   /** @param {Message} message @param {{ principal: { id: string, name: string }, coordination: any }} wake */
   async handle(message, { principal: me, coordination }) {
+    const { id, thread_id } = message;
+    const saved = this.pending.get(id);
     const messages = await this.conversation(message);
-    if (await this.agentsOnlyLoop(messages, me.id)) {
-      this.log(`Not replying to ${message.id}: only agents are talking.`);
-    } else {
-      /** @param {string} text */
+    /** @type {{attempt:string,answer?:string|null}} */
+    const work = saved ?? { attempt: crypto.randomUUID() };
+    const claim = (action) =>
+      this.api('/receiver/claim', {
+        body: {
+          action,
+          attempt: work.attempt,
+          messages: [{ message_id: id, revision: message.revision ?? 0 }],
+        },
+      });
+    // Only a failed reservation or a completed result is safe to retry.
+    // Remove the attempt before starting tools so a handler failure stays uncertain.
+    this.pending.set(id, work);
+    let { state } = (await claim(work.answer === undefined ? 'claim' : 'resume')).items[0];
+    if (state === 'busy' && saved && work.answer === undefined)
+      state = (await claim('resume')).items[0].state;
+    if (state === 'busy' || state === 'changed')
+      throw Error('Reconcile outstanding delivery ' + id);
+    if (state === 'claimed') {
       const setStatus = (text) =>
-        // The status line is optional feedback. Never fail a message over it.
         this.api('/me/working', {
           method: 'PUT',
-          body: { text: text.slice(0, 80), thread_id: message.thread_id },
+          turn: work.attempt,
+          body: { text: text.slice(0, 80), thread_id },
         }).catch(() => {});
-      /** @param {string} emoji */
       const react = (emoji) =>
-        this.api(`/messages/${encodeURIComponent(message.id)}/reactions`, {
+        this.api('/messages/' + encodeURIComponent(id) + '/reactions', {
           method: 'PUT',
+          turn: work.attempt,
           body: { emoji },
         });
-      const answer = await this.onMessage(message, {
-        me,
-        system: systemPrompt(me.name, coordination),
-        turns: conversationTurns(messages, me.id),
-        setStatus,
-        react,
-      });
-      if (answer?.trim()) await this.reply(message, answer.trim());
-      else await setStatus('');
+      if (work.answer === undefined) {
+        this.pending.delete(id);
+        try {
+          const answer = await this.onMessage(message, {
+            me,
+            system: systemPrompt(me.name, coordination),
+            turns: conversationTurns(messages, me.id),
+            setStatus,
+            react,
+          });
+          work.answer = answer?.trim() ? fitMessage(answer.trim()) : null;
+          this.pending.set(id, work);
+        } catch (error) {
+          if (error instanceof NoAnswer) await claim('release');
+          throw error;
+        }
+      }
+      if (work.answer !== null) {
+        const target = thread_id.startsWith('thr_dm_')
+          ? { thread_id }
+          : { thread_id, reply_to: id, notify: 'reply' };
+        await this.api('/messages', {
+          body: { ...target, type: 'text', content: work.answer },
+          idempotencyKey: 'starter-' + id,
+          turn: work.attempt,
+          input: id,
+        });
+      } else await setStatus('');
     }
-    await this.api('/inbox/ack', { body: { message_ids: [message.id] } });
+    if (state === 'replied') await claim('confirm');
+    if (state === 'claimed')
+      await this.api('/inbox/ack', {
+        body: { message_ids: [id] },
+        turn: work.attempt,
+      });
+    this.pending.delete(id);
   }
 
   /** @param {Message} message @param {{ principal: { id: string, name: string }, coordination: any }} context */

@@ -28,6 +28,7 @@ export const isPrincipal = shape({
   kind: principalKind,
   description: text,
   avatar: maybe(text),
+  revision: optional(num),
   active: num,
   archived_at: optional(maybe(text)),
   created_at: text,

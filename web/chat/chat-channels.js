@@ -253,7 +253,11 @@ class ChannelDialog {
     }
 
     if (mode !== 'delete') throw new Error('Choose a channel action.');
-    const data = { title: channel.title, last_message_seq: channel.last_message_seq ?? null };
+    const data = {
+      title: channel.title,
+      revision: channel.revision ?? 0,
+      last_message_seq: channel.last_message_seq ?? null,
+    };
     await api('/channels/' + encodeURIComponent(channel.id), { method: 'DELETE', data });
     return null;
   }

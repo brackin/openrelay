@@ -350,6 +350,7 @@ export class WakeDialog {
       const retry = action === 'retry';
       const response = await this.options.api(state.base + path + (retry ? '/retry' : ''), {
         method: retry ? 'POST' : 'DELETE',
+        expected: kind === 'events' ? undefined : state.native?.revision,
         data: subscriptionId ? { subscription_id: subscriptionId } : {},
       });
       if (state !== this.session) return;
@@ -372,6 +373,7 @@ export class WakeDialog {
       const { agent, base } = state;
       const response = await this.options.api(base + 'native-wake', {
         method: 'PUT',
+        expected: state.native?.revision,
         data,
       });
       if (state !== this.session) return;

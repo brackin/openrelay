@@ -66,7 +66,11 @@ function edit(person) {
 function toggle(person) {
   if (person.active && !confirm(`Disable ${person.name} and revoke its access keys?`)) return;
   void attempt(async () => {
-    await api(`/principals/${person.id}`, { method: 'PATCH', data: { active: !person.active } });
+    await api(`/principals/${person.id}`, {
+      method: 'PATCH',
+      expected: person.revision,
+      data: { active: !person.active },
+    });
     await refreshAfterSave();
     // A disabled person's card is hidden unless the page is set to show them.
     returnFocus($(`[data-person="${CSS.escape(person.id)}"] summary`), $('#show-disabled'));

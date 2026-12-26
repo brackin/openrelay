@@ -54,6 +54,7 @@ export function editPrincipal(p, saved) {
     const epoch = state.epoch;
     const { principal } = await api(`/principals/${p.id}`, {
       method: 'PATCH',
+      expected: p.revision,
       data: { name: data.get('name'), avatar: avatar() },
     });
     if (epoch !== state.epoch) return;

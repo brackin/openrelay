@@ -73,6 +73,7 @@ export async function loadBranch(chat, mode = 'latest') {
     accept: (result) => {
       if (result.thread_id !== state.selected)
         throw Object.assign(new Error('This thread is in another conversation.'), { status: 404 });
+      result.root.topic_revision = result.topic_revision;
       branch.root = result.closed_at
         ? { ...result.root, closed_at: result.closed_at }
         : result.root;

@@ -1,5 +1,6 @@
 // @ts-check
 // Resolve one invocation only after help/version handling. Never load a saved credential for connect.
+import { createHash } from 'node:crypto';
 import { requestJSON, instanceAddress } from '../shared/transport.mjs';
 import { connectionInput, readProfile } from '../shared/private-profile.mjs';
 import { pagedReads } from './help.mjs';
@@ -105,13 +106,31 @@ export async function openSession(command, args, entry) {
    */
   async function request({ method, path }, { query = '', body, send = false, key, signal } = {}) {
     checkSavedAddress(config, instance);
+    const turn = process.env.OPENRELAY_TURN;
+    const fence = process.env.OPENRELAY_RECEIVER;
+    const operationId = process.env.OPENRELAY_OPERATION_ID;
+    const intent = operationId ?? turn;
+    const scoped = intent
+      ? createHash('sha256')
+          .update(JSON.stringify([intent, method, path, operationId === undefined ? body : null]))
+          .digest('hex')
+      : undefined;
+    const selected = key ?? process.env.OPENRELAY_IDEMPOTENCY_KEY ?? scoped;
     const data = await requestJSON(base + path + query, {
+      headers: {
+        ...(turn ? { 'X-OpenRelay-Turn': turn } : {}),
+        ...(method !== 'GET' && process.env.OPENRELAY_EXPECTED_VERSION
+          ? { 'If-Match': process.env.OPENRELAY_EXPECTED_VERSION }
+          : {}),
+        ...(fence ? { 'X-OpenRelay-Receiver': fence } : {}),
+        ...(!send && method !== 'GET' && selected ? { 'Idempotency-Key': selected } : {}),
+      },
       method,
       token,
       body,
       send,
       signal,
-      idempotencyKey: key ?? process.env.OPENRELAY_IDEMPOTENCY_KEY,
+      idempotencyKey: selected,
     });
     if (
       (command === 'start' || pagedReads.includes(command)) &&

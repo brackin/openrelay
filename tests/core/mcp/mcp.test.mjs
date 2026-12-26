@@ -343,6 +343,7 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
         'add_reaction',
         'remove_reaction',
         'get_reaction_updates',
+        'claim_delivery',
         'acknowledge_message',
         'set_working_status',
         'ask_owner',
@@ -1357,7 +1358,12 @@ test('MCP edit_message fixes the sender’s own text without notifying anyone ag
   const tool = (await a.client.listTools()).tools.find((tool) => tool.name === 'edit_message');
   assert.equal(tool.annotations.readOnlyHint, false);
   assert.equal(tool.annotations.idempotentHint, true);
-  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ['content', 'message_id']);
+  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), [
+    'content',
+    'expected_edited_at',
+    'idempotency_key',
+    'message_id',
+  ]);
   const sent = await a.call('send_message', {
     thread_id: 'thr_team',
     content: 'Budget: $',

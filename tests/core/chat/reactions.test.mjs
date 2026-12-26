@@ -470,6 +470,7 @@ test('reaction migration preserves existing messages and delivery state without 
     edited_at: null,
     audience: null,
   }));
+  before.native_wake_queue = before.native_wake_queue.map((row) => ({ ...row, event_body: null }));
   before.deliveries = before.deliveries.map((delivery) => ({ ...delivery, settled: 0 }));
   assert.deepEqual(await unchangedState(f), before);
   assert.deepEqual((await get(f, message)).data, { message_id: message.id, reactions: [] });

@@ -32,6 +32,8 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | File | Kind | Responsibility |
 | --- | --- | --- |
 | `index.ts` | Entry point | Root routes, HTTP dispatch, lazy authentication, error and security responses. |
+| `write-receipts.ts` | Library | Actor-scoped operation receipts and conditional writes. |
+| `delivery/turns.ts` | HTTP routes | Automatic turn claims, input revisions and reply budgets. |
 | `validation.ts` | Library | Schema rules, query readers and mapping validation failures to public API errors. |
 | `operations.ts` | Library | Defines an operation once. HTTP and MCP share validation and execution. |
 | `operation-mcp.ts` | Library | MCP tool registration, strict schema conversion caching and loopback request construction. Import these through `operations.ts`. |

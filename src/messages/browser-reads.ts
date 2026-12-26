@@ -2,7 +2,20 @@
 import * as z from 'zod/v4';
 import { fail } from '../security';
 import { taskChangeToken } from '../tasks/task-records';
-import { type Db, count, lastSummary, many, maybe, num, one, rows, run, shape, text } from '../db';
+import {
+  type Db,
+  exists,
+  count,
+  lastSummary,
+  many,
+  maybe,
+  num,
+  one,
+  rows,
+  run,
+  shape,
+  text,
+} from '../db';
 import {
   documented,
   operation,
@@ -56,7 +69,7 @@ const changes = operation({
     'Valid owner/human browser session cookie only. Any Authorization header is refused, including a bearer session token. ' +
     'Anonymous/invalid credentials return 401; agent/access-key requests or a supplied mismatched Origin return 403. ' +
     'GET may omit Origin. Except for the opaque closed_topics and tasks values, change cursors are decimal strings; ' +
-    'the thread cursor changes on conversation creation, rename and deletion. The message/read/membership/owner-question/edit cursors come from maximum message sequence/agent-read row/membership row/owner-question row/message edit row, or 0 for empty state; working_statuses advances on agent working-status changes, native turn renewals and first delivery acknowledgments. ' +
+    'the thread cursor changes on conversation creation, rename and deletion. The membership revision advances on joins and departures. The message/read/owner-question/edit cursors come from maximum message sequence/agent-read row/owner-question row/message edit row, or 0 for empty state; working_statuses advances on agent working-status changes, native turn renewals and first delivery acknowledgments. ' +
     'tasks covers readable task revisions and permissions; ' +
     'compare it for equality, never numerically. browser_reads tracks only this human identity’s saved seen-message rows. ' +
     'reactions tracks the append-only reaction event sequence: additions and removals advance it, including removal of the last reaction; ' +
@@ -102,8 +115,12 @@ const changes = operation({
 
 // Keep the counters in one snapshot and skip the closed_topics scan on idle polls.
 // Cast in SQL so counters remain exact beyond JavaScript's safe integers.
-const changeSummary = lastSummary(
-  (db: Db, viewer: string) =>
+const changeSummary = lastSummary((db: Db, viewer: string) => {
+  const migrated = exists(
+    db,
+    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='discovery_version'",
+  );
+  return (
     one(
       db,
       shape({
@@ -122,16 +139,17 @@ const changeSummary = lastSummary(
       CAST(COALESCE((SELECT MAX(seq) FROM messages),0) AS TEXT) AS messages,
       CAST(COALESCE((SELECT MAX(rowid) FROM message_reads),0) AS TEXT) AS reads,
       CAST((SELECT revision FROM channel_revision) AS TEXT) AS threads,
-      CAST(COALESCE((SELECT MAX(rowid) FROM thread_members),0) AS TEXT) AS memberships,
+      CAST(${migrated ? '(SELECT revision FROM discovery_version)' : 'COALESCE((SELECT MAX(rowid) FROM thread_members),0)'} AS TEXT) AS memberships,
       ${readCursor} AS browser_reads,
       CAST(COALESCE((SELECT MAX(seq) FROM reaction_events),0) AS TEXT) AS reactions,
       CAST((SELECT revision FROM working_revision) AS TEXT) AS working_statuses,
       CAST(COALESCE((SELECT MAX(id) FROM owner_questions),0) AS TEXT) AS owner_questions,
       CAST(COALESCE((SELECT MAX(id) FROM message_edits),0) AS TEXT) AS edits,
-      (SELECT COUNT(*) || ':' || COALESCE(MAX(closed_at),'') FROM closed_topics) AS closed_topics`,
+      ${migrated ? "(SELECT topics || ':' FROM discovery_version)" : "(SELECT COUNT(*) || ':' || COALESCE(MAX(closed_at),'') FROM closed_topics)"} AS closed_topics`,
       viewer,
-    ) ?? fail(503, 'unavailable', 'Conversation changes are temporarily unavailable.'),
-);
+    ) ?? fail(503, 'unavailable', 'Conversation changes are temporarily unavailable.')
+  );
+});
 
 const unreadConversations = lastSummary((db: Db, viewer: string) => {
   const range = unreadRange(db, viewer);

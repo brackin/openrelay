@@ -66,15 +66,21 @@ export async function configuration(env: Env): Promise<PushConfiguration> {
 }
 
 type PushMessage = Pick<Message, 'id' | 'topic_root_id'>;
-type Subscription = { endpoint_hash: string; principal_id: string; token_id: string };
+type Subscription = {
+  generation: string;
+  endpoint_hash: string;
+  principal_id: string;
+  token_id: string;
+};
 const retryable = (status: number) => status === 408 || status === 429 || status >= 500;
 const deferred = () => console.warn(JSON.stringify({ code: 'browser_push_deferred' }));
 const forget = (env: Env, row: Subscription) =>
   run(
     env.DB,
-    'DELETE FROM push_subscriptions WHERE endpoint_hash=? AND token_id=?',
+    'DELETE FROM push_subscriptions WHERE endpoint_hash=? AND token_id=? AND generation=?',
     row.endpoint_hash,
     row.token_id,
+    row.generation,
   );
 
 /** POSTs one push, returning the provider's status, or null when it could not be reached. */
@@ -113,9 +119,10 @@ function wanted(env: Env, { row, message }: Push) {
   if (
     !exists(
       env.DB,
-      'SELECT 1 FROM push_subscriptions WHERE endpoint_hash=? AND token_id=?',
+      'SELECT 1 FROM push_subscriptions WHERE endpoint_hash=? AND token_id=? AND generation=?',
       row.endpoint_hash,
       row.token_id,
+      row.generation,
     )
   )
     return false;
@@ -153,6 +160,7 @@ async function deliver(env: Env, push: Push, send: typeof fetch) {
 }
 
 const isPushSubscription = shape({
+  generation: text,
   endpoint_hash: text,
   principal_id: text,
   token_id: text,

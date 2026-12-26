@@ -1,0 +1,251 @@
+// A claim is the right to start a managed turn. Reading mail never claims it.
+// Do not recycle an uncertain claim on timeout: its worker may have used a tool.
+import * as z from 'zod/v4';
+import { exists, maybe, num, one, run, shape, text, type Db } from '../db';
+import { fail, hash } from '../security';
+import { receiverWrite, identifier, operation, reply, type SignedIn } from '../operations';
+
+const input = z.object({ message_id: identifier, revision: z.int().nonnegative() });
+const fields = {
+  attempt: z.uuid(),
+  messages: z.array(input).min(1).max(100),
+  action: z.enum(['claim', 'resume', 'release', 'quiet', 'confirm']).default('claim'),
+};
+const result = z.enum(['claimed', 'handled', 'busy', 'limited', 'changed', 'replied', 'released']);
+const version = 'COALESCE((SELECT MAX(id) FROM message_edits WHERE message_id=m.id),0)';
+const changed = () =>
+  fail(
+    409,
+    'delivery_changed',
+    'The input changed or was handled. Review the delivery before continuing.',
+  );
+
+function claim(
+  c: SignedIn,
+  item: z.output<typeof input>,
+  attempt: string,
+  action: string,
+): z.output<typeof result> {
+  const db = c.env.DB,
+    recipient = c.p.id;
+  const message = one(
+    db,
+    shape({
+      seq: num,
+      thread_id: text,
+      root: text,
+      kind: text,
+      revision: num,
+      acked_at: maybe(text),
+      attempt: maybe(text),
+      prior: maybe(num),
+      reply_id: maybe(text),
+    }),
+    `SELECT m.seq,m.thread_id,COALESCE(m.topic_root_id,m.id) root,t.kind,${version} revision,d.acked_at,
+  w.attempt,w.revision prior,w.reply_id
+  FROM messages m JOIN threads t ON t.id=m.thread_id JOIN deliveries d ON d.message_seq=m.seq
+  LEFT JOIN delivery_turns w USING(recipient_id,message_seq)
+  WHERE m.id=? AND d.recipient_id=? AND d.wake_requested=1`,
+    item.message_id,
+    recipient,
+  );
+  if (!message || message.acked_at !== null) return 'handled';
+  if (
+    !exists(
+      db,
+      'SELECT 1 FROM thread_members WHERE thread_id=? AND principal_id=?',
+      message.thread_id,
+      recipient,
+    )
+  )
+    return 'changed';
+  // An operator can reconcile an interrupted turn after reading the new input.
+  if (
+    action === 'release' &&
+    message.attempt === attempt &&
+    message.reply_id === null &&
+    item.revision === message.revision
+  ) {
+    run(
+      db,
+      'DELETE FROM delivery_turns WHERE recipient_id=? AND message_seq=? AND attempt=? AND reply_id IS NULL',
+      recipient,
+      message.seq,
+      attempt,
+    );
+    return 'released';
+  }
+  if (
+    message.revision !== item.revision ||
+    (message.prior !== null && message.prior !== item.revision)
+  )
+    return 'changed';
+  if (message.reply_id !== null) {
+    if (action !== 'confirm') return 'replied';
+    run(
+      db,
+      `UPDATE deliveries SET acked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE recipient_id=? AND message_seq=? AND acked_at IS NULL`,
+      recipient,
+      message.seq,
+    );
+    return 'handled';
+  }
+  if (action === 'confirm') return 'changed';
+  if (message.attempt !== null) {
+    if (message.attempt !== attempt || action === 'claim') return 'busy';
+    if (action === 'resume') return 'claimed';
+    if (action === 'quiet') {
+      run(
+        db,
+        `UPDATE deliveries SET acked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE recipient_id=? AND message_seq=? AND acked_at IS NULL`,
+        recipient,
+        message.seq,
+      );
+      return 'handled';
+    }
+  }
+  if (action !== 'claim') return 'busy';
+  const direct = message.kind === 'direct';
+  const conversation = direct ? message.thread_id : message.root;
+  // Bound the epoch by the input, not the newest message in a busy mailbox.
+  // Independent DM requests have no thread root. Propagate the seed through
+  // automatic replies so a burst of unrelated requests never shares a budget.
+  const parent = direct
+    ? one(
+        db,
+        shape({ human_seq: num }),
+        'SELECT human_seq FROM delivery_turns WHERE reply_id=?',
+        item.message_id,
+      )
+    : null;
+  const epoch = direct
+    ? (parent?.human_seq ?? message.seq)
+    : (one(
+        db,
+        shape({ seq: num }),
+        `SELECT m.seq FROM messages m JOIN principals p ON p.id=m.sender_id
+   WHERE m.thread_id=? AND m.seq<=? AND p.kind<>'agent'
+   AND (m.id=? OR m.topic_root_id=?) ORDER BY m.seq DESC LIMIT 1`,
+        message.thread_id,
+        message.seq,
+        conversation,
+        conversation,
+      )?.seq ?? 0);
+  if (
+    exists(
+      db,
+      'SELECT 1 FROM delivery_turns WHERE recipient_id=? AND conversation=? AND human_seq=? LIMIT 1 OFFSET 2',
+      recipient,
+      conversation,
+      epoch,
+    )
+  ) {
+    run(
+      db,
+      `UPDATE deliveries SET settled=1,acked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE recipient_id=? AND message_seq=? AND acked_at IS NULL`,
+      recipient,
+      message.seq,
+    );
+    return 'limited';
+  }
+  run(
+    db,
+    'INSERT INTO delivery_turns(recipient_id,message_seq,attempt,revision,conversation,human_seq) VALUES(?,?,?,?,?,?)',
+    recipient,
+    message.seq,
+    attempt,
+    item.revision,
+    conversation,
+    epoch,
+  );
+  return 'claimed';
+}
+export const claimDelivery = operation({
+  client: 'claim_delivery',
+  auth: 'signed-in',
+  roles: ['agent'],
+  fence: true,
+  body: z.object(fields),
+  summary: 'Reserve pending agent deliveries before automatic work',
+  description:
+    'Use a new attempt UUID per worker. Only claimed inputs may start. Reconcile uncertain work before releasing it. A confirmed reply needs only ACK.',
+  responses: z.object({ items: z.array(z.object({ message_id: identifier, state: result })) }),
+  run(c, { body }) {
+    if (c.p.kind !== 'agent') fail(403, 'agent_required', 'Only agents claim deliveries.');
+    const attempt = hash(body.attempt);
+    if (new Set(body.messages.map((item) => item.message_id)).size !== body.messages.length)
+      fail(400, 'duplicate_message', 'Provide each message only once per claim.');
+    const items = receiverWrite(c, () =>
+      body.messages.map((item) => ({
+        message_id: item.message_id,
+        state: claim(c, item, attempt, body.action),
+      })),
+    );
+    return reply({ items });
+  },
+  mcp: {
+    readOnly: false,
+    description:
+      'Before automatic work reserve pending inputs using a fresh attempt UUID and each inbox message_id and revision (0 if unedited). Only claimed inputs may start. ACK replied inputs without running tools. Do not resume or release uncertain work without reconciliation.',
+    args: fields,
+    request: (body) => ({ body }),
+  },
+});
+
+// Run inside the reply or acknowledgment transaction, before the protected write.
+export function guardDelivery(c: SignedIn, id: string, answer?: string, replay = false) {
+  const attempt = c.request.headers.get('X-OpenRelay-Turn');
+  if (attempt === null) return;
+  const db = c.env.DB;
+  const delivery = one(
+    db,
+    shape({ seq: num, revision: num, prior: num, acked_at: maybe(text), reply_id: maybe(text) }),
+    `SELECT m.seq,${version} revision,w.revision prior,d.acked_at,w.reply_id FROM messages m
+ JOIN deliveries d ON d.message_seq=m.seq JOIN delivery_turns w USING(recipient_id,message_seq)
+ WHERE m.id=? AND d.recipient_id=? AND w.attempt=?`,
+    id,
+    c.p.id,
+    hash(attempt),
+  );
+  if (!delivery || delivery.revision !== delivery.prior) return changed();
+  if (replay) {
+    if (delivery.reply_id === answer) return;
+    // Adopt an exact pre-upgrade native reply only after send-message verified
+    // its request digest. A matching key alone is never evidence of a reply.
+    if (
+      delivery.revision !== 0 ||
+      answer === undefined ||
+      !exists(
+        db,
+        'SELECT 1 FROM messages WHERE id=? AND sender_id=? AND reply_to=? AND idempotency_key=?',
+        answer,
+        c.p.id,
+        id,
+        'native-reply-' + id,
+      )
+    )
+      changed();
+  }
+  if (answer !== undefined) {
+    if (delivery.acked_at !== null || delivery.reply_id !== null) return changed();
+    run(
+      db,
+      'UPDATE delivery_turns SET reply_id=? WHERE recipient_id=? AND message_seq=?',
+      answer,
+      c.p.id,
+      delivery.seq,
+    );
+  }
+}
+export function guardTurn(db: Db, principal: string, attempt: string) {
+  if (
+    !exists(
+      db,
+      `SELECT 1 FROM delivery_turns w JOIN deliveries d USING(recipient_id,message_seq)
+ JOIN messages m ON m.seq=w.message_seq WHERE w.recipient_id=? AND w.attempt=? AND d.acked_at IS NULL AND w.revision=${version}`,
+      principal,
+      hash(attempt),
+    )
+  )
+    changed();
+}

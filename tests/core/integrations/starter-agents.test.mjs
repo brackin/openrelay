@@ -245,6 +245,28 @@ test('a reply longer than one message is shortened between characters', async (t
   assert.equal(calls, 1);
 });
 
+test('the starter retries a lost claim response before running a handler exactly once', async (t) => {
+  const { url, owner, agent, send, handled } = await workspace(t);
+  const bot = await agent('Interrupted');
+  await send(owner.access_key, { to: [bot.principal.id], content: 'Do this once' });
+  let lost = false,
+    answers = 0;
+  const request = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const response = await request(input, init);
+    if (!lost && String(input).endsWith('/receiver/claim')) {
+      lost = true;
+      await response.text();
+      throw Error('Lost response');
+    }
+    return response;
+  });
+  start(t, url, bot, async () => 'Done ' + ++answers, { pollIntervalMs: 50 });
+  await handled(bot.principal.id);
+  assert.equal(lost, true);
+  assert.equal(answers, 1);
+});
+
 test('a reply whose ACK was lost is kept and acknowledged on retry', async (t) => {
   const { url, api, owner, agent, send, handled } = await workspace(t);
   const bot = await agent('Retry');
@@ -265,7 +287,7 @@ test('a reply whose ACK was lost is kept and acknowledged on retry', async (t) =
     items.filter((m) => m.sender_id === bot.principal.id).map((m) => m.content),
     ['Answer 1'],
   );
-  assert.equal(answers, 2);
+  assert.equal(answers, 1, 'a lost ACK must not rerun the handler');
 });
 
 test('two bots in a DM stop instead of answering each other forever', async (t) => {
@@ -319,5 +341,50 @@ test('conversation turns alternate, start with a user and name other speakers', 
       { role: 'assistant', content: 'two' },
       { role: 'user', content: 'Ana: three' },
     ],
+  );
+});
+
+test('three echo agents including a duplicate receiver exhaust one topic budget and stop', async (t) => {
+  const f = await workspace(t);
+  const bots = await Promise.all(['North', 'East', 'South'].map((name) => f.agent(name)));
+  const counts = new Map(),
+    inputs = new Set();
+  for (const bot of [...bots, bots[0]]) {
+    const id = bot.principal.id;
+    start(
+      t,
+      f.url,
+      bot,
+      async (input) => {
+        const key = id + ':' + input.id;
+        if (inputs.has(key)) counts.set(id, 100);
+        inputs.add(key);
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+        await delay(10);
+        return 'Checking in';
+      },
+      { retryMs: 25 },
+    );
+  }
+  await Promise.all(bots.map((bot) => f.connected(bot.principal.id)));
+  const question = await f.send(f.owner.access_key, { thread_id: 'thr_team', content: 'Ready?' });
+  await waitFor(() => counts.size === 3, 'every agent answers');
+  await waitFor(
+    async () =>
+      (await Promise.all(bots.map((bot) => f.receiving(bot.principal.id)))).every(
+        (r) => r.pending_count === 0,
+      ),
+    'loop settles',
+  );
+  assert.deepEqual([...counts.values()], [3, 3, 3]);
+  assert.equal((await f.api('/topics/' + question.id, f.owner.access_key)).items.length, 9);
+  await f.send(f.owner.access_key, {
+    thread_id: 'thr_team',
+    reply_to: question.id,
+    content: 'One more question',
+  });
+  await waitFor(
+    () => [...counts.values()].every((n) => n > 3),
+    'new human input opens a new budget',
   );
 });

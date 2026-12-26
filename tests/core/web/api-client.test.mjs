@@ -48,7 +48,11 @@ test('browser API serializes JSON values and retains the caller’s retry key wi
   for (const data of [null, false, 0, '']) {
     await api('/fixture', { method: 'PUT', data });
     const options = fetch.mock.calls.at(-1).arguments[1];
-    assert.deepEqual(options.headers, { 'Content-Type': 'application/json' });
+    assert.match(options.headers['Idempotency-Key'], /^[0-9a-f-]{36}$/);
+    assert.deepEqual(options.headers, {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': options.headers['Idempotency-Key'],
+    });
     assert.equal(options.body, JSON.stringify(data));
   }
 });

@@ -3,8 +3,9 @@
 // its messages are let go, so no one carries on its work.
 import * as z from 'zod/v4';
 import type { Env } from '../types';
+import { checkVersion } from '../write-receipts';
 import { fail } from '../security';
-import { exists, one, run, shape, text, tx } from '../db';
+import { exists, num, one, run, shape, text, tx } from '../db';
 import { operation, refuse, reply, pathId, type Operation } from '../operations';
 import { id, nullableDate } from '../api-schemas';
 import { rootAccess } from './topics';
@@ -56,6 +57,7 @@ function close(env: Env, rootId: string, ownerId: string) {
 }
 
 const closeTopic = operation({
+  once: true,
   method: 'PUT',
   path: '/topics/{id}/closed',
   auth: 'owner',
@@ -73,9 +75,18 @@ const closeTopic = operation({
     closed: z.boolean(),
     closed_at: nullableDate,
   }),
-  run({ env, p }, { params, body: { closed } }) {
+  run({ env, p, request }, { params, body: { closed } }) {
     const root = rootAccess(env, params.id, p);
     tx(env.DB, () => {
+      checkVersion(
+        request,
+        one(
+          env.DB,
+          shape({ revision: num }),
+          'SELECT revision FROM topic_versions WHERE root=?',
+          root.id,
+        )?.revision ?? 0,
+      );
       if (closed) close(env, root.id, p.id);
       else run(env.DB, 'DELETE FROM closed_topics WHERE topic_root_id=?', root.id);
     });

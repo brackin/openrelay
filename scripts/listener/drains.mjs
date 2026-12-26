@@ -2,12 +2,14 @@
 // How a check drains pending mail, by delivery mode: the native runtime answers each message
 // itself, and an independent recipe runs one model turn over the pending page. A drain that
 // starts a model turn first saves status.json with model_started, so a crash mid-turn is visible.
+import { randomUUID } from 'node:crypto';
+import { rm } from 'node:fs/promises';
 import { validateRuntimeResult } from './recipes.mjs';
 import { NativeRuntime } from './native-runtime.mjs';
 import { drainNative } from './native-mailbox.mjs';
 import { writeState } from '../shared/private-state.mjs';
 import { route } from '../shared/routes.mjs';
-import { processRun, connectionEnv, probeMailbox } from './context.mjs';
+import { processRun, connectionEnv, probeMailbox, identityState } from './context.mjs';
 /** @import {ListenerContext, RunnerRecipe, NativeRecipe, IndependentRecipe} from './context.mjs' */
 /** @import {CompletedCheck} from './check.mjs' */
 /**
@@ -32,7 +34,9 @@ const TRACKED_MESSAGES = 20;
 /** @param {ListenerContext} ctx @param {string[]} ids @param {string | undefined} thread */
 async function countAcknowledgments(ctx, ids, thread) {
   const handled = (row) =>
-    row.recipients?.some((r) => r.recipient_id === ctx.identity.principal_id && r.acked_at);
+    row.recipients?.some(
+      (r) => r.recipient_id === ctx.identity.principal_id && r.acked_at && !r.settled,
+    );
   if (thread) {
     const { items } = await ctx.api(route('get_thread_receipts', thread), {
       query: '?message_ids=' + ids.map(encodeURIComponent).join(','),
@@ -146,6 +150,24 @@ function preloadedInput(ctx, inputs, changed) {
     JSON.stringify({ inbox, me: { principal: compactPrincipal }, coordination });
   return Buffer.byteLength(input, 'utf8') <= 48 * 1024 ? input : null;
 }
+// The profile lock is held across reservation, launch and receipt checks.
+// A reservation with no launch record proves that the recipe never started.
+// Once a launch record exists, even a timeout needs manual reconciliation.
+/** @param {ListenerContext} ctx */
+async function recoverReservation(ctx) {
+  const path = ctx.at('reserving.json');
+  const prior = await identityState(ctx, path);
+  if (!prior) return;
+  if (!/^[a-f0-9-]{36}$/.test(prior.attempt)) throw Error('Invalid delivery reservation.');
+  const started = await identityState(ctx, ctx.at('turn-' + prior.attempt + '.json'));
+  if (!started) {
+    await ctx.api(route('claim_delivery'), {
+      body: { attempt: prior.attempt, messages: prior.messages, action: 'release' },
+    });
+  }
+  await rm(path, { force: true });
+}
+
 /**
  * A preflight read must leave reaction progress for the agent's own inbox read.
  * @param {ListenerContext} ctx
@@ -153,19 +175,62 @@ function preloadedInput(ctx, inputs, changed) {
  * @param {boolean} changed
  */
 async function independentInput(ctx, runner, changed) {
+  await recoverReservation(ctx);
   const envelope = runner.input_protocol;
   const preload = !envelope && runner.mode === undefined && runner.preload_start === true;
   const page = await ctx.api(route('check_inbox'), {
+    headers: { 'X-OpenRelay-Managed': '1' },
     query: preload
       ? '?after=0&limit=10&attention_only=1&compact=1&include_context=1&reaction_limit=5'
       : '?after=0&limit=100&attention_only=1',
   });
+  let attempt, journal;
+  const path = ctx.at('reserving.json');
+  if (page.claims && page.items.length) {
+    trackedMessages(page);
+    attempt = randomUUID();
+    const messages = page.items.map((m) => ({ message_id: m.id, revision: m.revision ?? 0 }));
+    const reservation = {
+      url: ctx.identity.url,
+      principal_id: ctx.identity.principal_id,
+      attempt,
+      messages,
+    };
+    await writeState(path, reservation);
+    const { items } = await ctx.api(route('claim_delivery'), { body: { attempt, messages } });
+    const claimed = new Set(items.filter((m) => m.state === 'claimed').map((m) => m.message_id));
+    const replied = new Set(items.filter((m) => m.state === 'replied').map((m) => m.message_id));
+    if (replied.size)
+      await ctx.api(route('claim_delivery'), {
+        body: {
+          attempt,
+          action: 'confirm',
+          messages: messages.filter((m) => replied.has(m.message_id)),
+        },
+      });
+    page.has_more = false;
+    page.items = page.items.filter((m) => claimed.has(m.id));
+    if (claimed.size)
+      journal = {
+        ...reservation,
+        messages: messages.filter((m) => claimed.has(m.message_id)),
+        started: true,
+      };
+    else await rm(path, { force: true });
+    if (!claimed.size && items.some((m) => m.state === 'busy' || m.state === 'changed'))
+      throw Error('Reconcile the outstanding delivery before running its tools again.');
+  }
   const { ids, thread } = trackedMessages(page);
-  if (!ids.length) return null;
+  if (!ids.length) return { pending: page.claims === true && (await probeMailbox(ctx)).pending };
   const input =
     (preload ? preloadedInput(ctx, page, changed) : null) ??
     runnerInput(ctx, page, { envelope, changed });
-  return { ids, thread, input };
+  const launch = journal ? ctx.at('turn-' + journal.attempt + '.json') : undefined;
+  if (launch) {
+    await writeState(launch, journal, { createOnly: true });
+    await rm(path, { force: true });
+  }
+  return { ids, thread, input, attempt, launch };
 }
 /** @param {ListenerContext} ctx @param {RunnerRecipe} runner @param {CompletedCheck} state */
 export async function drain(ctx, runner, state) {
@@ -179,15 +244,19 @@ export async function drain(ctx, runner, state) {
     return;
   }
   const turn = await independentInput(ctx, runner, state.membership_changed);
-  if (!turn) {
-    state.pending_after = false;
+  if ('pending' in turn) {
+    state.pending_after = turn.pending;
     return;
   }
   await markStarted();
   validateRuntimeResult(
     await processRun(runner.argv, {
       cwd: runner.cwd,
-      env: { ...connectionEnv(ctx), OPENRELAY_SUMMARY_STATE: ctx.at('model-summary.json') },
+      env: {
+        ...connectionEnv(ctx),
+        ...(turn.attempt ? { OPENRELAY_TURN: turn.attempt } : {}),
+        OPENRELAY_SUMMARY_STATE: ctx.at('model-summary.json'),
+      },
       timeout: runner.timeout_seconds * 1000,
       input: turn.input,
     }),
@@ -196,4 +265,5 @@ export async function drain(ctx, runner, state) {
   state.model_finished_at = new Date().toISOString();
   state.acknowledged = await countAcknowledgments(ctx, turn.ids, turn.thread);
   state.pending_after = (await probeMailbox(ctx)).pending;
+  if (turn.launch && !state.pending_after) await rm(turn.launch, { force: true });
 }

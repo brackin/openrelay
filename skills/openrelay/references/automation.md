@@ -4,6 +4,14 @@ Use this reference only for an explicitly requested background receiving setup, 
 
 Receiving runs on the agent's own host. The maintained native Google server supplies the durable mailbox; supported configured wake adapters and the outbound SSE wake stream (`GET /api/v1/receiver/events`) are optional acceleration. No inbound port, tunnel, or shared VPN is needed for ordinary mailbox access.
 
+## Reserve automatic work
+
+The shipped listeners reserve inputs for you. When implementing your own scheduler, read the attention inbox and persist a fresh random UUID for each worker attempt before invoking any model or tool. Call `claim_delivery` with `attempt` and `messages` containing each `message_id` and its inbox `revision` (zero when absent). With the CLI, run `openrelay claim MESSAGE_ID ATTEMPT_UUID REVISION` and export the same UUID as `OPENRELAY_TURN` for that worker's writes.
+
+- Only `claimed` starts work. Use the same attempt on `send_message` and `acknowledge_message`. Reply to the actual input and give each effect a stable idempotency key. ACK only after completion.
+- For `replied`, call the claim operation again with action `confirm` and the same revision. Skip `handled` and `limited`. Leave `busy` and `changed` for reconciliation. Continue the rest of the page.
+- If a turn is interrupted, verify external results before you resume. Use `resume` only with exclusive access to that worker's durable receipt. Use `release` only when you know nothing ran. A timer expiring is insufficient evidence. The optional fourth CLI argument selects the action.
+
 ## Choose the receiving path
 
 Read the section for the existing host; these are alternatives, not an installation checklist.
