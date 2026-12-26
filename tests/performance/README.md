@@ -22,6 +22,7 @@ To measure a change, build the last known good version and the candidate in sepa
 | How quickly does chat recover from a dropped connection? | `node --test tests/performance/chat-reconnect.mjs` compares healthy, slow, offline and interrupted event streams with and without a stalled change snapshot. |
 | How quickly does a saved link open and a sent message appear? | [Direct links](direct-open.md) and [sending](chat-send.md) |
 | What happens when a long transcript changes? | [Desktop and phone layout](transcript-paint.md) |
+| How much history survives a switch, and how long does reopening block input? | [Conversation previews](transcript-preview.md) |
 
 For the reconnect comparison, run `node --test tests/performance/chat-reconnect.mjs` three times per build. Compare medians of `firstFrameMs` from immediately before posting a marker to the first animation frame with it in Team. Each trial starts with 20 messages. The offline cases post the marker just before restoring Chromium’s network. The stream cases close only the event socket. A stalled case withholds the previous change response on a separate socket. Slow cases delay each snapshot and Team response by 250 ms. `snapshotMs` lists the start times of subsequent snapshot requests through idle. The benchmark leaves the app’s timeouts and reconnect jitter intact.
 
