@@ -245,7 +245,7 @@ test(
     await page.click('#agent-edit summary');
     await page.fill('#agent-profile-name', 'Muse personal');
     await waitForAppIdle(page);
-    const snapshot = await holdRequest(page, '**/api/v1/agents/receiving', { afterFetch: true });
+    const snapshot = await holdRequest(page, '**/api/v1/agents/receiving*', { afterFetch: true });
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     try {
       await snapshot.requested;
