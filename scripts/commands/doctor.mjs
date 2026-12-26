@@ -34,7 +34,7 @@ function wakeEvidence(data) {
  *   server: { version: string | null }, features: object, checks: { id: string, status: string, message: string }[], next: string[],
  *   agent?: { id: string, name: string }, pending?: boolean, wake?: WakeEvidence,
  *   receiving?: { mode: string, verified: boolean, [detail: string]: unknown } }} DoctorReport
- * @typedef {(target: import('../shared/routes.mjs').Target) => Promise<any>} Request
+ * @typedef {import('./session.mjs').Session['request']} Request
  */
 /**
  * A report under way: each check records its outcome, and may advise a next step.
@@ -72,15 +72,17 @@ const withoutSlash = (value) => value.replace(/\/$/, '');
 // causes an early return before the remaining answers are needed.
 /** @param {Request} request */
 function sendReads(request) {
+  const controller = new AbortController();
   /** @param {import('../shared/routes.mjs').RouteName} name */
   const read = async (name) => {
     try {
-      return await request(route(name));
+      return await request(route(name), { signal: controller.signal });
     } catch {
       return null;
     }
   };
   return {
+    cancel: () => controller.abort(),
     me: read('read_me'),
     status: read('read_status'),
     probe: read('probe'),
@@ -369,7 +371,10 @@ export async function doctor({
   if (!selectedConnection(report, { config, token, url })) return result;
   const reads = sendReads(request);
   const principal = (await reads.me)?.principal;
-  if (!checkIdentity(report, principal, config.principal_id)) return result;
+  if (!checkIdentity(report, principal, config.principal_id)) {
+    reads.cancel();
+    return result;
+  }
   await checkVersions(report, reads.status, metadata.version);
   report.check(
     'mcp_host',

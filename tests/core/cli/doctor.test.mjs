@@ -31,8 +31,9 @@ test('doctor is read-only and distinguishes connection from native/manual receiv
   const settings = options();
   const report = await doctor({
     ...settings,
-    request: async (target, ...args) => {
-      assert.deepEqual(args, []);
+    request: async (target, { signal, ...rest }) => {
+      assert.deepEqual(rest, {});
+      assert.equal(signal.aborted, false);
       assert.equal(target.method, 'GET');
       calls.push(target.path);
       return settings.request(target);
@@ -52,6 +53,25 @@ test('doctor is read-only and distinguishes connection from native/manual receiv
     tool_catalog: 'not_inspected',
     event_subscription: 'not_inspected',
   });
+});
+test('a rejected identity cancels the other doctor reads without starting listener checks', async () => {
+  const cancelled = [];
+  const result = await doctor(
+    options({
+      request: async ({ path }, { signal }) => {
+        if (path === '/me') return { principal: { id: 'agt_other', kind: 'agent' } };
+        return new Promise((_, reject) =>
+          signal.addEventListener('abort', () => {
+            cancelled.push(path);
+            reject(signal.reason);
+          }),
+        );
+      },
+      listenerStatus: () => assert.fail('Do not check a different identity'),
+    }),
+  );
+  assert.equal(result.connected, false);
+  assert.deepEqual(cancelled, ['/status', '/probe', '/receiver/wake']);
 });
 test('doctor sends its four reads together and reports them in the usual order', async () => {
   const settings = options();
@@ -206,7 +226,7 @@ test('update guidance names the update command without inventing paths or perfor
       calls.map((call) => call[0].path),
       ['/me', '/status', '/probe', '/receiver/wake'],
     );
-    assert.ok(calls.every((call) => call.length === 1));
+    assert.ok(calls.every(([route]) => route.method === 'GET'));
   }
   assert.deepEqual(
     await clientMetadata({

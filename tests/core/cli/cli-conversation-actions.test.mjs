@@ -7,6 +7,133 @@ import { cliApi as fixture, distributions } from '../../helpers/cli-api.mjs';
 
 const ids = (items) => items.map((item) => item.id);
 
+for (const distribution of distributions)
+  test(`send-message sends a typed group artifact, replays it and replies in one request (${distribution})`, async (t) => {
+    const f = await fixture(t, { distribution });
+    const [a, b, c] = f.agents.map(({ principal }) => principal.id);
+    const body = {
+      to: [b, c],
+      type: 'artifact',
+      content: {
+        url: 'https://files.example.test/report',
+        title: 'Report',
+        caption: 'x'.repeat(33000),
+      },
+    };
+    const input = JSON.stringify(body);
+    const retry = ['--idempotency-key', 'artifact-key'];
+    await writeFile(join(f.directory, '--compact'), input);
+    const first = await f.success(0, ['send-message', './--compact', ...retry], {
+      cwd: f.directory,
+    });
+    assert.equal(first.replayed, false);
+    assert.equal(first.message.type, 'artifact');
+    assert.deepEqual(first.message.content, body.content);
+    const again = await f.success(0, ['send-message', ...retry, '-', '--compact'], { input });
+    assert.equal(again.replayed, true);
+    assert.equal(again.message.id, first.message.id);
+    assert.equal('content' in again.message, false);
+    const reply = {
+      reply_to: first.message.id,
+      type: 'url',
+      content: 'https://files.example.test/review',
+      notify: 'reply',
+      expected_recipients: [a, c],
+    };
+    const result = await f.success(1, ['send-message', '-'], { input: JSON.stringify(reply) });
+    assert.equal(result.message.reply_to, first.message.id);
+    assert.equal(result.message.thread_id, first.message.thread_id);
+    const calls = await f.requests();
+    assert.deepEqual(
+      calls.map(({ body }) => body),
+      [body, body, reply],
+    );
+    assert.ok(calls.every(({ method, path }) => method === 'POST' && path === '/api/v1/messages'));
+    assert.equal(calls[0].key, 'artifact-key');
+    assert.equal(calls[1].key, 'artifact-key');
+    const changed = await f.run(0, ['send-message', '-', ...retry], {
+      input: JSON.stringify({ ...body, to: [b] }),
+    });
+    assert.equal(changed.code, 1);
+    assert.match(changed.stderr, /409/);
+    assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n, 2);
+    assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM message_reads').get().n, 0);
+  });
+
+test('batch receipts preserve order, while only message reads a body and neither ACKs', async (t) => {
+  const f = await fixture(t);
+  const recipient = f.agents[1].principal.id;
+  const first = await f.send(0, { to: [recipient], content: 'A private note' });
+  const second = await f.send(0, { thread_id: first.thread_id });
+  const args = [
+    'receipts',
+    '--thread',
+    first.thread_id,
+    second.id,
+    first.id,
+    second.id,
+    '--compact',
+  ];
+  const batch = await f.success(1, args);
+  assert.equal((await f.requests()).length, 1);
+  assert.deepEqual(
+    batch.items.map((row) => row.message_id),
+    [second.id, first.id],
+  );
+  assert.deepEqual(batch.items[1], await f.success(1, ['receipts', first.id]));
+  assert.ok(batch.items.every((row) => !row.readers.length && !('content' in row)));
+  const other = await f.send(0, { thread_id: 'thr_team' });
+  for (const [who, invalid] of [
+    [2, args],
+    [2, ['message', first.id]],
+    [1, [...args, other.id]],
+  ]) {
+    const denied = await f.run(who, invalid);
+    assert.equal(denied.code, 1);
+    assert.equal(denied.stdout, '');
+    assert.match(denied.stderr, /404/);
+  }
+  const read = await f.success(1, ['message', first.id]);
+  assert.equal(read.message.content, first.content);
+  const after = await f.success(0, args);
+  assert.deepEqual(after.items[0], batch.items[0]);
+  assert.ok(after.items[1].recipients[0].read_at);
+  assert.equal(after.items[1].recipients[0].acked_at, null);
+});
+
+test('chats keeps existing views and pages recent brief conversations without message bodies', async (t) => {
+  const f = await fixture(t);
+  await f.send(0, { thread_id: 'thr_random' });
+  await f.send(0, { thread_id: 'thr_team', content: 'Latest body' });
+  const chats = await f.success(1, ['chats', '--compact']);
+  assert.equal(chats[0].last_message.content, 'Latest body');
+  assert.equal(
+    (await f.success(1, ['chats', '--page', '--sort', 'created', '--order', 'desc'])).items[0].id,
+    'thr_random',
+  );
+  const args = [
+    'chats',
+    '--brief',
+    '--page',
+    '--order',
+    'desc',
+    '--sort',
+    'activity',
+    '--limit',
+    '1',
+  ];
+  const first = await f.success(1, args);
+  assert.equal(first.items[0].id, 'thr_team');
+  assert.equal(first.items[0].message_count, 1);
+  assert.equal('last_message' in first.items[0], false);
+  assert.ok(first.items[0].members.some((member) => member.id === f.agents[1].principal.id));
+  assert.match(first.next_cursor, /^activity:/);
+  const second = await f.success(1, [...args, '--after', first.next_cursor, '--compact']);
+  assert.deepEqual(ids(second.items), ['thr_random']);
+  assert.deepEqual(await f.success(1, ['chats', '--brief']), [...first.items, ...second.items]);
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM message_reads').get().n, 0);
+});
+
 test('topic-reply accepts roots or nested reply IDs, preserves recipients and leaves legacy reply targets unchanged', async (t) => {
   const f = await fixture(t);
   for (const destination of [
@@ -1076,6 +1203,10 @@ test('agent feedback: one-line receipts, --compact anywhere, newest-first thread
     { entry },
   );
   assert.equal(newer.instructions, policy.instructions);
+  const maximum = await f.success(1, ['coordination', '--known-version', '9007199254740991']);
+  assert.equal(maximum.instructions, policy.instructions);
+  assert.equal((await f.requests()).at(-1).query, '?since=9007199254740991');
+  assert.equal((await f.run(1, ['coordination', '--known-version', '9007199254740992'])).code, 1);
   const refused = await f.run(1, ['coordination', '--known-version', 'latest'], { entry });
   assert.match(refused.stderr, /^Use coordination or coordination check/);
 

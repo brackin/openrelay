@@ -59,6 +59,27 @@ test('supplied occurrence key is retained and Retry-After is honored', async () 
   assert.deepEqual(h.delays, [2000]);
   assert.ok(h.requests.every((r) => r.headers['Idempotency-Key'] === 'scheduled-fixture'));
 });
+test(
+  'caller cancellation interrupts a long Retry-After without making another request',
+  { timeout: 3000 },
+  async () => {
+    const controller = new AbortController();
+    let requests = 0;
+    const pending = requestJSON(
+      url,
+      { signal: controller.signal },
+      {
+        fetchImpl: async () => {
+          requests++;
+          setImmediate(() => controller.abort());
+          return json({}, 503, { 'Retry-After': '10' });
+        },
+      },
+    );
+    await assert.rejects(pending, { name: 'AbortError' });
+    assert.equal(requests, 1);
+  },
+);
 test('reads and acknowledgments retry, but unrelated mutations never do', async () => {
   for (const [method, path, count] of [
     ['GET', '/inbox', 2],

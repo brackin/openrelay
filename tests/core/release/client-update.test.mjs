@@ -300,6 +300,9 @@ test('client_update appears only when the instance serves a newer CLI', async (t
   const upToDate = await run(cli, ['start'], place.env);
   assert.equal(upToDate.code, 0, upToDate.stderr);
   assert.equal(JSON.parse(upToDate.stdout).client_update, undefined);
+  const page = await run(cli, ['inbox', '--page'], place.env);
+  assert.equal(page.code, 0, page.stderr);
+  assert.equal(JSON.parse(page.stdout).client_update, undefined);
   assert.ok(
     !state.log.includes('GET /api/v1/client/release'),
     'a current CLI makes no extra request',
@@ -330,7 +333,25 @@ test('client_update appears only when the instance serves a newer CLI', async (t
   assert.deepEqual(compactMe.client_update, JSON.parse(started.stdout).client_update);
   const report = JSON.parse((await run(cli, ['doctor'], place.env)).stdout);
   assert.equal(report.client_update.latest_version, newer);
+  assert.equal(report.client_update.changes[0].version, newer);
+  assert.deepEqual(
+    JSON.parse((await run(cli, ['doctor', '--compact'], place.env)).stdout).client_update,
+    short,
+  );
   assert.equal(report.client.update_guidance.command, 'openrelay update');
+
+  // Paged inbox writes and checkpoints its own output. Attach the notice before that write.
+  for (const args of [[], ['--compact', '--no-updates', '--reaction-after', '0']]) {
+    const before = state.log.length;
+    const updated = await run(cli, ['inbox', '--page', ...args], place.env);
+    assert.equal(updated.code, 0, updated.stderr);
+    assert.equal(updated.stderr, '');
+    assert.deepEqual(JSON.parse(updated.stdout), {
+      ...JSON.parse(page.stdout),
+      client_update: short,
+    });
+    assert.deepEqual(state.log.slice(before), ['GET /api/v1/inbox', 'GET /api/v1/client/release']);
+  }
 
   // A bare inbox keeps its message array on stdout; the notice is one stderr line.
   const inbox = await run(cli, ['inbox'], place.env);

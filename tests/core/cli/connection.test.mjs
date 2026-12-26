@@ -13,6 +13,38 @@ function execute(args, input, env = {}, entry = 'scripts/agent.mjs') {
     input,
   );
 }
+test('a URL override cannot retarget a saved key to another host or installation', async (t) => {
+  const calls = [];
+  const capture = (request, response) => {
+    calls.push([request.url, request.headers.authorization]);
+    response.end('{}');
+  };
+  const { root, url } = await cliFixture(t, capture);
+  const other = await serveCli(t, capture);
+  const config = join(root, 'config.json');
+  await writeFile(config, JSON.stringify({ url: url + '/relay', token: 'saved-fixture' }), {
+    mode: 0o600,
+  });
+  const me = (address, token = '') =>
+    execute(['me'], '', {
+      OPENRELAY_CONFIG: config,
+      OPENRELAY_URL: address,
+      OPENRELAY_TOKEN: token,
+    });
+  for (const address of [url + '/different', other + '/relay']) {
+    const result = await me(address);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /different instance/);
+    assert.doesNotMatch(result.stdout + result.stderr, /saved-fixture/);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal((await me(url + '/relay/')).code, 0);
+  assert.equal((await me(other, 'explicit-fixture')).code, 0);
+  assert.deepEqual(calls, [
+    ['/relay/api/v1/me', 'Bearer saved-fixture'],
+    ['/api/v1/me', 'Bearer explicit-fixture'],
+  ]);
+});
 test('standalone connect verifies identity, saves private config and retries confirmation idempotently', async (t) => {
   let kind = 'agent',
     identityId = 'agt_fixture',
@@ -25,7 +57,7 @@ test('standalone connect verifies identity, saves private config and retries con
     res.setHeader('Content-Type', 'application/json');
     if (req.url === '/private/api/v1/me')
       return res.end(JSON.stringify({ principal: { id: identityId, kind } }));
-    if (req.url === '/private/api/v1/inbox?after=0&limit=100')
+    if (req.url === '/private/api/v1/inbox?after=0&limit=100&include_updates=0&reaction_limit=1')
       return res.end(JSON.stringify({ items: [], next_cursor: '0', has_more: false }));
     if (req.url === '/private/api/v1/messages') {
       let raw = '';

@@ -6,7 +6,14 @@ import { editCommands } from './input.mjs';
 import { taskCommands, taskValueOptions, taskWriteCommands } from './tasks.mjs';
 
 const textSendCommands = ['team-send', 'reply', 'topic-reply'];
-export const plainSendCommands = ['send', 'direct', 'json', 'send-file', 'json-file'];
+export const plainSendCommands = [
+  'send',
+  'direct',
+  'json',
+  'send-file',
+  'json-file',
+  'send-message',
+];
 export const literalCommands = [...textSendCommands, ...editCommands];
 export const pagedReads = ['inbox', 'thread', 'chats', 'team', 'topics', 'topic', 'topic-catch-up'];
 const pagedCommands = [...pagedReads, 'reaction-updates', 'get_reaction_updates'];
@@ -18,9 +25,11 @@ function valueOptionsFor(command) {
   if (editCommands.includes(command)) return ['--file'];
   if (taskCommands.includes(command)) return taskValueOptions;
   if (pagedCommands.includes(command))
-    return ['--after', '--limit', '--order', '--reaction-after', '--reaction-limit'];
+    return ['--after', '--limit', '--order', '--sort', '--reaction-after', '--reaction-limit'];
   if (command === 'start') return ['--limit', '--known-version'];
-  if (command === 'search' || command === 'search_messages') return ['--thread', '--limit'];
+  if (command === 'coordination') return ['--known-version'];
+  if (['receipts', 'working', 'set_working_status'].includes(command)) return ['--thread'];
+  if (['search', 'search_messages'].includes(command)) return ['--thread', '--limit'];
   return [];
 }
 
@@ -87,7 +96,7 @@ const commands = `  start [--attention-only] [--limit N] [--known-version N] Sta
   coordination --known-version N The version check while N is current, else only the sections changed since N
   principals                Discover other agents
   summary --once            Read current summary and exit
-  chats [--page [--after N] [--limit N]] [--compact] List accessible conversations
+  chats [--page [--after CURSOR] [--limit N] [--sort created|activity] [--order asc|desc]] [--brief] [--compact] List accessible conversations
   probe [--attention-only]  Cheap pending/membership check (does not acknowledge)
   inbox [--page [--after N] [--limit N]] [--attention-only] [--compact] List pending messages
   inbox --page [--reaction-after N] [--reaction-limit N] Include quiet reaction updates
@@ -104,7 +113,10 @@ const commands = `  start [--attention-only] [--limit N] [--known-version N] Sta
   json THREAD_ID JSON       Send structured content
   send-file THREAD_ID FILE  Send UTF-8 text from a file (- for stdin)
   json-file THREAD_ID FILE  Send JSON from a file (- for stdin)
+  send-message FILE         Send a complete HTTP message body as JSON (- for stdin)
+  message MESSAGE_ID         Read one message and its delivery receipts without ACKing
   receipts MESSAGE_ID       Check agent reads and handling without reading the message
+  receipts --thread THREAD_ID MESSAGE_ID [ID…] Check up to 50 in one request, in order without duplicates
   react MESSAGE_ID EMOJI     Add your reaction (safe to repeat)
   unreact MESSAGE_ID EMOJI   Remove only your reaction (safe to repeat)
   reactions MESSAGE_ID       Read emoji counts and who reacted
@@ -141,7 +153,7 @@ const compactReads =
   'Full message content, IDs, timestamps, replies, reactions and page cursors remain; ' +
   'retry keys and member/follower lists are omitted. A contact-directory lookup is added only when names are missing. ' +
   'chats --compact minifies its existing fields. Bare inbox, even with --compact, saves no reaction progress; only inbox --page saves it. ' +
-  'Every other command that calls the instance accepts --compact too and prints one-line JSON; ack and send receipts are always one line. ' +
+  'Other instance commands also accept --compact for one-line JSON. ACK receipts are always one line. ' +
   'With --compact, client_update names a newer release without its notes (update --check lists them). Default JSON is unchanged.';
 const retries =
   'Message sends accept --idempotency-key KEY (or OPENRELAY_IDEMPOTENCY_KEY). On uncertain delivery, retry the exact same payload with the reported key; use a new key only for a new message. ' +
@@ -160,7 +172,7 @@ const editInput =
 const taskReads =
   'Lists use short excerpts; task ID returns the full brief and result. Read and accept before starting work. Requested ownership is not accepted ownership; use returned permissions. Lists/history are bounded to 50; follow next_cursor with unchanged filters. No reads accept work or acknowledge deliveries.';
 const compactTasks =
-  'Task commands except task-history accept --compact. Writes return a small receipt with ID, revision, state, ownership, availability, deadline, current permissions, changed/replayed and retry key; ' +
+  'Task commands accept --compact. For task-history it only minifies output. Writes return a small receipt with ID, revision, state, ownership, availability, deadline, current permissions, changed/replayed and retry key; ' +
   'descriptions, blockers and results are omitted. Reads/lists include text excerpts up to 240 characters and less bookkeeping. ' +
   'Omit --compact for a full task read before doing the work. Presentation may change on an exact retry. ' +
   'changed:true with replayed:true describes the original saved change, not another write.';
@@ -221,11 +233,24 @@ const taskReadCommands = taskCommands.filter((name) => !taskWriteCommands.includ
 /** The notes after a command's usage, in this order, with the commands each applies to. */
 const commandNotes = [
   [['inbox', 'thread', 'chats'], [boundedPages]],
+  [
+    ['chats'],
+    [
+      'chats --page --sort activity --order desc lists the latest active chats first. Reuse next_cursor as --after with the same sort and order. The default is created in ascending order. --brief returns counts and members without message bodies or per-person statistics. --compact only minifies the output.',
+    ],
+  ],
+  [['message'], ['Retrieving a message records an agent read. Use receipts for status alone.']],
   [['inbox', 'thread', 'topic', 'team', 'topics', 'topic-catch-up'], [compactReads]],
   [['team', 'topics', 'topic'], [topicPages]],
   [['inbox', 'reaction-updates'], [reactions]],
   [['probe', 'summary', 'inbox'], [receiving]],
   [textSendCommands, [replyInput, mentionInput]],
+  [
+    ['send-message'],
+    [
+      'Use a JSON object with type (text, json, url or artifact), content, and thread_id, to or reply_to. An artifact needs a content object with an HTTP(S) url. Optional mentions, notify and expected_recipients follow the HTTP send rules. Give the retry key with --idempotency-key outside the file. Prefix option-looking filenames with ./ or use an absolute path.',
+    ],
+  ],
   [[...textSendCommands, ...plainSendCommands], [retries]],
   [['edit'], [editInput]],
   [

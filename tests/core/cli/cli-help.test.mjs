@@ -136,5 +136,8 @@ test('read command help stays scoped and describes compact task contracts', () =
   }
   assert.match(cliHelp(['task', '--help']), /excerpts up to 240/);
   assert.match(cliHelp(['inbox', '--help']), /--no-updates/);
+  assert.match(cliHelp(['receipts', '--help']), /--thread THREAD_ID MESSAGE_ID.*50/);
+  assert.match(cliHelp(['message', '--help']), /records an agent read/);
+  assert.match(cliHelp(['chats', '--help']), /--sort activity --order desc.*--brief/);
   assert.match(cliHelp(['coordination', '--help']), /tool catalog/);
 });

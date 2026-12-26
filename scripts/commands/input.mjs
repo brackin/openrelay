@@ -124,7 +124,7 @@ function parseInput(text) {
 }
 /**
  * Reads a message or Task input from a file or stdin (-).
- * @param {'text' | 'task-text' | 'json' | 'task'} type
+ * @param {'text' | 'task-text' | 'json' | 'message' | 'task'} type
  * @param {string} path
  */
 export async function fileContent(type, path) {
@@ -144,7 +144,7 @@ export async function fileContent(type, path) {
     return text;
   }
   const value = parseInput(text);
-  if (type !== 'task' && Buffer.byteLength(JSON.stringify(value), 'utf8') > 32768)
+  if (type === 'json' && Buffer.byteLength(JSON.stringify(value), 'utf8') > 32768)
     throw new Error('JSON content must fit in 32 KiB.');
   return value;
 }

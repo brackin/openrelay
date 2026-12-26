@@ -10,10 +10,10 @@ import { clientUpdateNotice, updateCommand } from './update/update.mjs';
 import { jsonObject, nearestCommand, sendKey } from './commands/input.mjs';
 import { openSession } from './commands/session.mjs';
 import { connectionCommands } from './commands/connection.mjs';
-import { readCommands, mailboxOptions } from './commands/reads.mjs';
+import { readCommands, inbox, mailboxOptions } from './commands/reads.mjs';
 import { messageCommands } from './commands/messages.mjs';
 import { summary } from './commands/summary.mjs';
-import { start, compactPrincipal, withClient } from './commands/start.mjs';
+import { start, compactPrincipal, policyVersion, withClient } from './commands/start.mjs';
 import { automation } from './listener/automation.mjs';
 import {
   cliHelp,
@@ -56,7 +56,7 @@ const updateNotice = async () =>
  * @param {any} notice A client_update object, or null
  */
 function shortNotice(notice) {
-  if (!notice || command === 'doctor') return notice;
+  if (!notice || (command === 'doctor' && !session.compactOutput)) return notice;
   const { changes, ...short } = notice;
   return changes.length ? { ...short, notes: 'openrelay update --check' } : short;
 }
@@ -66,13 +66,14 @@ const commands = new Map(
   Object.entries({
     ...connectionCommands,
     ...readCommands,
+    inbox: () => inbox(session, withUpdateNotice),
     ...messageCommands,
     async coordination() {
       const known = args[0] === '--known-version' ? args[1] : undefined;
       if (
         known === undefined
           ? args.length > 1 || (args.length === 1 && args[0] !== 'check')
-          : args.length !== 2 || !/^[1-9]\d{0,8}$/.test(known)
+          : args.length !== 2 || !policyVersion(known)
       )
         throw new Error(
           'Use coordination or coordination check; coordination --known-version N prints only what changed since version N.',
@@ -166,17 +167,6 @@ function takeSendKey() {
   session.sendKey = sendKey(args[keyAt + 1]);
   args.splice(keyAt, 2);
 }
-// Reads have no literal-text delimiter. Other commands leave everything after -- alone.
-/** @param {boolean} read */
-function takeCompactSwitch(read) {
-  const end = read ? -1 : args.indexOf('--');
-  const options = end === -1 ? args : args.slice(0, end);
-  const at = options.indexOf('--compact');
-  if (at === -1) return false;
-  if (options.lastIndexOf('--compact') !== at) throw new Error('Use --compact once.');
-  args.splice(at, 1);
-  return true;
-}
 /**
  * A send's result without the content the sender just wrote.
  * @param {any} result
@@ -197,11 +187,14 @@ function unknownCommand() {
 
 const task = taskCommands.includes(command);
 const read = command === 'me' || pagedReads.includes(command);
+// Never consume option values (especially a filename or retry key) or literal text after --.
+const compactFlags = cliOptionTokens(args, command).filter(({ value }) => value === '--compact');
 async function run() {
   if (task) return runTask(command, args, request);
-  const compact = takeCompactSwitch(read);
+  if (compactFlags.length > 1) throw new Error('Use --compact once.');
+  const compact = compactFlags.length === 1;
+  if (compact) args.splice(compactFlags[0].index, 1);
   if (read) session.compact = compact;
-  else if (compact) session.compactOutput = true;
   takeSendKey();
   const handler = commands.get(command) ?? unknownCommand;
   const result = await handler(session);
@@ -235,9 +228,7 @@ async function withUpdateNotice(result) {
 }
 try {
   // Set the error format before validating flags. Tasks parse their own arguments.
-  session.compactOutput =
-    command === 'start' ||
-    ((read || task) && cliOptionTokens(args, command).some(({ value }) => value === '--compact'));
+  session.compactOutput = command === 'start' || compactFlags.length > 0;
   const result = await withUpdateNotice(await run());
   if (result !== undefined)
     console.log(JSON.stringify(result, null, session.compactOutput ? undefined : 2));

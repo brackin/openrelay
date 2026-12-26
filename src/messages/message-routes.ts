@@ -59,13 +59,9 @@ export function readableMessage(env: Env, p: Principal, messageId: string) {
   return row;
 }
 
-function wakeContext({ env, p, channels }: SignedIn, since: number | undefined) {
-  const shared = readableSharedChannels(env, p, channels);
-  const visibleChannels = [
-    ...shared.items.map(({ id, title, kind }) => ({ id, title, kind })),
-    ...customChannels(env, p),
-  ];
-  const peers = many(
+/** MCP and CLI wake summaries do not need full principal records or uploaded avatars. */
+export function wakePeers({ env, p }: SignedIn) {
+  return many(
     env.DB,
     shape({ id: column, name: column, description: column }),
     "SELECT id, name, description FROM principals WHERE kind = 'agent' AND active = 1 AND id <> ? ORDER BY created_at, id LIMIT 200",
@@ -75,11 +71,20 @@ function wakeContext({ env, p, channels }: SignedIn, since: number | undefined) 
       ? { id: peer.id, name: peer.name, kind: 'agent' as const, description: peer.description }
       : { id: peer.id, name: peer.name, kind: 'agent' as const },
   );
+}
+
+function wakeContext(caller: SignedIn, since: number | undefined) {
+  const { env, p, channels } = caller;
+  const shared = readableSharedChannels(env, p, channels);
+  const visibleChannels = [
+    ...shared.items.map(({ id, title, kind }) => ({ id, title, kind })),
+    ...customChannels(env, p),
+  ];
   return {
     principal: p,
     coordination: wakePolicy(env, p, since),
     channels: visibleChannels,
-    peers,
+    peers: wakePeers(caller),
   };
 }
 
@@ -198,7 +203,15 @@ const readMessageReceipts = operation({
 const readMessage = operation({
   client: 'read_message',
   auth: 'signed-in',
+  mcpChannels: 'fresh',
   params: pathId,
+  mcp: {
+    readOnly: true,
+    description:
+      'Read one full message by ID and its delivery receipts. Records body retrieval without acknowledging it. For status alone, use get_message_receipts.',
+    args: { message_id: identifier },
+    request: ({ message_id }) => ({ params: { id: message_id } }),
+  },
   summary: 'Read a message and all recipient receipts',
   description: agentReads + ' Use /messages/{id}/receipts for status without retrieving the body.',
   responses: z.object({ message: Message, receipts: z.array(Receipt) }),

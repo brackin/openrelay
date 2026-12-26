@@ -9,6 +9,7 @@ import {
   recordId,
   readOptions,
   fileContent,
+  jsonObject,
   looksLikeOption,
   unexpected,
 } from './input.mjs';
@@ -126,7 +127,7 @@ function workingStatus(session) {
     allowed: ['--thread'],
     misuse,
     check: (_flag, value) => {
-      if (!recordId(value)) throw misuse();
+      if (!recordId(value) || value?.startsWith('--')) throw misuse();
       return value;
     },
   });
@@ -171,6 +172,19 @@ async function sendFile(session, type) {
     type,
     content: await fileContent(type, args[1]),
   });
+}
+// Unlike json-file, the input is the whole HTTP request. Leave routing and content
+// validation to the same operation that handles every send.
+/** @param {Session} session */
+async function sendEnvelope(session) {
+  const [path] = session.args;
+  if (session.args.length !== 1 || !path || looksLikeOption(path))
+    throw new Error('Use send-message FILE (- for stdin). Prefix option-looking filenames with ./');
+  const body = await fileContent('message', path);
+  if (!jsonObject(body)) throw new Error('The message body must be a JSON object.');
+  if (Object.hasOwn(body, 'idempotency_key'))
+    throw new Error('Remove idempotency_key from the message body and use --idempotency-key KEY.');
+  return sendMessage(session, body);
 }
 /** @param {Session} session */
 function react({ command, args, request }) {
@@ -268,6 +282,7 @@ export const messageCommands = {
   edit_message: editMessage,
   'send-file': (session) => sendFile(session, 'text'),
   'json-file': (session) => sendFile(session, 'json'),
+  'send-message': sendEnvelope,
   send: threadSend,
   json: threadSend,
   async direct(session) {
@@ -279,7 +294,16 @@ export const messageCommands = {
     });
   },
   receipts({ args, request }) {
-    if (args.length !== 1 || !recordId(args[0])) throw new Error('Use receipts MESSAGE_ID.');
+    const valid = (id) => recordId(id) && !id.startsWith('--');
+    if (args[0] === '--thread') {
+      const [, thread, ...ids] = args;
+      if (!valid(thread) || !ids.length || ids.length > 50 || !ids.every(valid))
+        throw new Error('Use receipts --thread THREAD_ID MESSAGE_ID [ID…] with up to 50 IDs.');
+      return request(route('get_thread_receipts', thread), {
+        query: '?message_ids=' + ids.join(','),
+      });
+    }
+    if (args.length !== 1 || !valid(args[0])) throw new Error('Use receipts MESSAGE_ID.');
     return request(route('get_message_receipts', args[0]));
   },
 

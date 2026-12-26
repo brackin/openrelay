@@ -39,6 +39,9 @@ function scheduleAgentUpdate({ config, profileIdentity, instance, entry }, princ
     principal_id: principalId,
   });
 }
+/** @param {string | undefined} value */
+export const policyVersion = (value) =>
+  /^[1-9]\d{0,15}$/.test(value ?? '') && Number.isSafeInteger(Number(value));
 /**
  * start's inbox query, as inbox --page --limit N --compact [--attention-only] sends it, and the
  * policy version the caller already has loaded.
@@ -54,10 +57,7 @@ function startOptions(values) {
     switches: ['--attention-only', '--compact'],
     misuse,
     check: (flag, value) => {
-      const valid =
-        flag === '--limit'
-          ? between(value, 100)
-          : /^[1-9]\d*$/.test(value ?? '') && Number.isSafeInteger(Number(value));
+      const valid = flag === '--limit' ? between(value, 100) : policyVersion(value);
       if (!valid) throw misuse();
       return Number(value);
     },

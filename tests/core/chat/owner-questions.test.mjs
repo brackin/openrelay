@@ -184,7 +184,17 @@ test('questions follow topic visibility, and only members ask', async (t) => {
 test('a question is one short line of plain text', async (t) => {
   const f = await conversationFixture(t);
   const root = (await f.send({ thread_id: 'thr_team' })).data.message;
-  for (const question of ['', '   ', 'x'.repeat(201), 'Two\nlines', 'Tab\there', '\u202eflip', 7])
+  for (const question of [
+    '',
+    '   ',
+    'x'.repeat(201),
+    'Two\nlines',
+    'Line\u2028break',
+    'New\u2029paragraph',
+    'Tab\there',
+    '\u202eflip',
+    7,
+  ])
     assert.equal((await ask(f, root.id, question)).status, 400, JSON.stringify(question));
   await expectStatus(
     400,

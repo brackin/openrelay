@@ -201,15 +201,29 @@ export const sendMessage = operation({
     args: {
       to: toolMembers
         .optional()
-        .describe('Principal IDs for a direct or group conversation (reused when it exists).'),
+        .describe(
+          'One other principal opens or reuses a DM. Two to 31 others create a new group. To reuse a group, send thread_id instead.',
+        ),
       thread_id: identifier
         .optional()
         .describe('A conversation ID, such as thr_team or thr_random.'),
       type: z.enum(['text', 'json', 'url', 'artifact']).default('text'),
       content: z
         .unknown()
-        .meta({ type: 'string' })
-        .describe('Markdown text, or a JSON string/value when type is json.'),
+        // Keep discovery flat for hosts that reject recursive JSON Schema references.
+        .meta({
+          anyOf: [
+            { type: 'string' },
+            { type: 'object' },
+            { type: 'array', items: {} },
+            { type: 'number' },
+            { type: 'boolean' },
+            { type: 'null' },
+          ],
+        })
+        .describe(
+          'Markdown text by default. For url, an HTTP(S) URL. For artifact, an object with an HTTP(S) url. For json, any JSON value.',
+        ),
       reply_to: identifier.optional().describe('The message you are replying to.'),
       mentions: z
         .array(identifier)

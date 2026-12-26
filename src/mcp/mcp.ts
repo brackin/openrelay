@@ -151,12 +151,13 @@ export const mcpEndpoint = publicOperation({
     'Reaction tools use the authenticated identity, mutate idempotently, and never send/wake/ACK. ' +
     'Normal body tools carry compact current reactions. check_inbox includes reaction_updates and agent task_updates, and accepts reaction_after/reaction_limit and include_updates:false to omit repeated task hints; ' +
     'get_reaction_updates independently pages the same quiet feed using after/limit. Save reaction cursors separately from message cursors. ' +
-    'get_message_receipts inspects reads and handling without fetching the body or recording a read. ' +
+    'get_message_receipts and get_thread_receipts inspect reads and handling without fetching bodies or recording reads. read_message returns one full body and its delivery receipts. ' +
     'Content-reading tools record first agent retrieval, independently of topic markers and ACKs. ' +
     'Tools inherit HTTP access/ACK/idempotency rules. get_context includes quiet top-level task_updates and channels:[{id,title,kind}] for Team and Random and preserves the legacy team object. ' +
     'Capacity-unavailable channels are omitted with channel_errors; Team failure retains team=null and team_error while preserving identity and policy. ' +
     'known_version suppresses unchanged policy text. start returns compact context and the first compact inbox page in one call. ' +
-    'Reads are compact unless compact:false. Total request limit 64 KiB; default pages 20 (10 for start, check_inbox and list_topics), maximum 100. ' +
+    'Message pages are compact unless compact:false. Total request limit 64 KiB. Default pages 20 (10 for start, check_inbox, list_topics and catch_up_topic, 30 for list_tasks). ' +
+    'Maximum 100 for inbox, thread and topic pages, 50 for catch-up, search, task and reaction pages. ' +
     'No caller-selected HTTP paths or wake/admin configuration are exposed.',
   responses: {
     200: {

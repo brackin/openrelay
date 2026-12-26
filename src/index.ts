@@ -107,12 +107,14 @@ function failure(error: unknown, requestId: string): Response {
     { 'Retry-After': '60' },
   );
 }
+const apiPath = (path: string) => path === '/api/v1' || path.startsWith('/api/v1/');
+
 /** The OAuth and MCP root endpoints, the API under /api/v1, or the app's static assets. */
 async function serve(c: Context, requestId: string): Promise<Response> {
   const { request, env, url } = c;
   const root = await dispatch(rootRoutes, c, true);
   if (root) return root;
-  if (url.pathname === '/api/v1' || url.pathname.startsWith('/api/v1/')) {
+  if (apiPath(url.pathname)) {
     const path = url.pathname.slice('/api/v1'.length).replace(/\/$/, '') || '/';
     // Only a signed-in caller reaches the end of the table; any other path is unknown.
     return (
@@ -146,7 +148,7 @@ export default {
     const added = {
       'X-Request-Id': requestId,
       // Every API response names the CLI release, so an outdated client notices without asking.
-      ...(url.pathname.startsWith('/api/v1/') ? { [cliVersionHeader]: cliVersion } : {}),
+      ...(apiPath(url.pathname) ? { [cliVersionHeader]: cliVersion } : {}),
       ...securityHeaders,
       ...(url.pathname === '/sw.js' ? serviceWorkerHeaders : {}),
     };
