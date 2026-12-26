@@ -3,7 +3,16 @@ import * as z from 'zod/v4';
 import type { Principal } from '../types';
 import { body, fail, secret, validKey } from '../security';
 import { num, one, run, shape, text as column } from '../db';
-import { issue, operation, parse, reply, text, type Operation, type SignedIn } from '../operations';
+import {
+  identifier,
+  issue,
+  operation,
+  parse,
+  reply,
+  text,
+  type Operation,
+  type SignedIn,
+} from '../operations';
 
 export const agentOnly = ({ p }: { p: Principal }) => {
   if (p.kind !== 'agent') fail(403, 'agent_required', 'Use an Agent identity.');
@@ -19,11 +28,12 @@ const acquireLease = operation({
   client: 'take_receiver_lease',
   auth: 'signed-in',
   roles: ['agent'],
-  body: z.object({ holder }),
+  fence: true,
+  body: z.object({ holder, working_message_id: identifier.optional() }),
   summary: 'Acquire or renew a compatibility receiver lease',
   description:
     'Agent only. A lease lasts 90 seconds. The same holder renews an unexpired lease with the same fence; another holder receives acquired=false until expiry or release. ' +
-    'Pass the returned fence on sends and ACKs to reject stale receivers. This coordinates receiver instances, not individual message claims or completed handling.',
+    'Pass the returned fence on renewals, sends and ACKs to reject stale receivers. On renewal, working_message_id keeps the active pickup visible until lease expiry without changing its status or acknowledging it. This coordinates receiver instances, not individual message claims or completed handling.',
   responses: z.union([
     z.object({
       acquired: z.literal(true),
@@ -41,12 +51,15 @@ const acquireLease = operation({
       `INSERT INTO receiver_leases(principal_id,holder,fence,expires_at) VALUES (?,?,?,?)
       ON CONFLICT(principal_id) DO UPDATE SET holder=excluded.holder,
       fence=CASE WHEN receiver_leases.holder=excluded.holder AND receiver_leases.expires_at>? THEN receiver_leases.fence ELSE excluded.fence END,
+      working_message_id=CASE WHEN receiver_leases.expires_at>? THEN ? END,
       expires_at=excluded.expires_at WHERE receiver_leases.expires_at<=? OR receiver_leases.holder=excluded.holder RETURNING fence,expires_at`,
       p.id,
       body.holder,
       secret('rcv'),
       now + 90000,
       now,
+      now,
+      body.working_message_id ?? null,
       now,
     );
     return reply(row ? { acquired: true as const, ...row } : { acquired: false as const });

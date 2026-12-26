@@ -44,6 +44,7 @@ console.log(JSON.stringify({ batch: 10000, ms: median(runs), transforms }));
 
 const root = await mkdtemp(join(tmpdir(), 'openrelay-start-bench-'));
 const times = [];
+let cold = false;
 let active = 0,
   peak = 0,
   started = 0;
@@ -54,10 +55,13 @@ const peer = {
   async close() {},
   async request(method) {
     if (method === 'initialize') return {};
-    if (method === 'thread/start') return { thread: { id: 'test_thread' } };
+    if (method === 'thread/start') {
+      await wait(25);
+      return { thread: { id: 'test_thread' } };
+    }
     if (method === 'thread/read' || method === 'skills/list') {
       peak = Math.max(peak, ++active);
-      await wait(25);
+      await wait(cold ? (method === 'skills/list' ? 40 : 5) : 25);
       active--;
       return method === 'thread/read'
         ? { thread: { turns: [] } }
@@ -95,6 +99,19 @@ try {
   console.log(
     JSON.stringify({ preflightMs: median(times.slice(1)), overlap: peak, turns: times.length }),
   );
+  // On a new conversation the host opens a session before history is available.
+  cold = true;
+  times.length = 0;
+  for (let i = 0; i < 9; i++) {
+    started = performance.now();
+    const thread = { id: 'thr_new_' + i };
+    await runtime.run({
+      message: { id: 'msg_new_' + i, thread_id: thread.id },
+      thread,
+      checkpoint: { phase: 'queued', save: async () => {} },
+    });
+  }
+  console.log(JSON.stringify({ newConversationMs: median(times), turns: times.length }));
 } finally {
   await runtime.close();
   await rm(root, { recursive: true, force: true });

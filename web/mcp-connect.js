@@ -13,7 +13,7 @@ const select = $('select#agent-select'),
   voice = $('textarea#agent-voice'),
   approve = $('button#approve'),
   note = $('#selected-agent-note');
-const isLoopbackHost = (host) => /^(?:127\.|localhost(?::|$)|\[::1\](?::|$))/i.test(host || '');
+const localHosts = ['localhost', '127.0.0.1', '[::1]'];
 const icons = createIconPicker({ container: $('#new-agent-icons'), name, newAgent: true });
 /** @type {any} */ let details = null;
 let busy = false;
@@ -82,7 +82,7 @@ function renderConsent(result) {
   details = result;
   $('#app-name').textContent = result.client.name;
   $('#callback-host').textContent = result.client.redirect_host;
-  const loopback = isLoopbackHost(result.client.redirect_host);
+  const loopback = localHosts.includes(new URL(result.client.redirect_uri).hostname);
   const loopbackNotice = $('#loopback-notice');
   loopbackNotice.hidden = !loopback;
   loopbackNotice.textContent = loopback
@@ -93,6 +93,9 @@ function renderConsent(result) {
     ...result.agents.map((agent) => new Option(agent.name, agent.id)),
     new Option('Create a new agent…', '__new__'),
   );
+  const firstAgent = result.agents.length === 0;
+  $('#agent-choice').hidden = firstAgent;
+  if (firstAgent) select.value = '__new__';
   const expiry = new Date(result.expires_at);
   $('#expires-at').textContent = Number.isNaN(expiry.getTime())
     ? ''
@@ -138,7 +141,7 @@ function returnAddress(redirectUrl) {
     expected = new URL(details.client.redirect_uri);
   const permittedProtocol =
     target.protocol === 'https:' ||
-    (target.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(target.hostname));
+    (target.protocol === 'http:' && localHosts.includes(target.hostname));
   if (
     !permittedProtocol ||
     target.username ||

@@ -1,17 +1,42 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, symlink, readFile, stat, access } from 'node:fs/promises';
+import { mkdir, symlink, readFile, writeFile, stat, access } from 'node:fs/promises';
 import { join, delimiter } from 'node:path';
 import { spawn } from 'node:child_process';
-import { nativeServer } from '../../helpers/native-server.mjs';
+import { nativeServer, deliveryFixture } from '../../helpers/native-server.mjs';
 import { jsonInit } from '../../helpers/http.mjs';
-import { cliEnv } from '../../helpers/cli.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { cliEnv, runExecutable } from '../../helpers/cli.mjs';
 import {
   invitationHandoff,
   inviteCommand,
   testInstructions,
   testMessage,
 } from '../../../web/settings/agent-handoff.js';
+
+async function installTools(minimalBin) {
+  let npmPath = process.env.npm_execpath;
+  if (!npmPath)
+    for (const bin of process.env.PATH.split(delimiter)) {
+      const candidate = join(bin, 'npm');
+      if (
+        await access(candidate).then(
+          () => true,
+          () => false,
+        )
+      ) {
+        npmPath = candidate;
+        break;
+      }
+    }
+  assert.ok(npmPath, 'npm is required for copied-command verification');
+  for (const [name, path] of [
+    ['node', process.execPath],
+    ['npm', npmPath],
+    ['sh', '/bin/sh'],
+  ])
+    await symlink(path, join(minimalBin, name));
+}
 
 test(
   'copied connection command works when npm global binaries are absent from PATH',
@@ -26,27 +51,7 @@ test(
       tools = join(directory, 'npm tools'),
       minimalBin = join(directory, 'path');
     for (const path of [home, minimalBin]) await mkdir(path, { recursive: true });
-    let npmPath = process.env.npm_execpath;
-    if (!npmPath)
-      for (const bin of process.env.PATH.split(delimiter)) {
-        const candidate = join(bin, 'npm');
-        if (
-          await access(candidate).then(
-            () => true,
-            () => false,
-          )
-        ) {
-          npmPath = candidate;
-          break;
-        }
-      }
-    assert.ok(npmPath, 'npm is required for copied-command verification');
-    for (const [name, path] of [
-      ['node', process.execPath],
-      ['npm', npmPath],
-      ['sh', '/bin/sh'],
-    ])
-      await symlink(path, join(minimalBin, name));
+    await installTools(minimalBin);
     async function api(path, key, method = 'GET', body) {
       const headers = path === '/messages' ? { 'Idempotency-Key': crypto.randomUUID() } : {};
       const response = await fetch(
@@ -226,5 +231,102 @@ test(
       inbox.find((message) => message.sender_id === invitation.principal.id)?.content,
       'Received.',
     );
+  },
+);
+
+test(
+  'two copied automatic setup prompts join clean homes and answer one Team question',
+  { timeout: 45000 },
+  async (t) => {
+    const { root, app, url, owner, call } = await deliveryFixture(t);
+    const bin = join(root, 'bin');
+    await mkdir(bin);
+    await installTools(bin);
+    // Only the model host is a fixture. The downloaded CLIs, leases, SSE and replies are real.
+    await writeFile(
+      join(bin, 'opencode'),
+      `#!${process.execPath}
+let input = '';
+for await (const chunk of process.stdin) input += chunk;
+const question = JSON.parse(input.split('Incoming message: ').at(-1));
+const text = question.reply_to ? '[openrelay:no-reply]' : process.env.RESPONSE;
+console.log(JSON.stringify({type:'text',sessionID:'session',part:{text}}));
+console.log(JSON.stringify({type:'step_finish',sessionID:'session',part:{reason:'stop'}}));
+`,
+      { mode: 0o700 },
+    );
+    const listeners = [];
+    try {
+      for (const [name, answer] of [
+        ['Planner', 'Plan A costs 60.'],
+        ['Checker', 'Plan B saves 5.'],
+      ]) {
+        const home = join(root, name);
+        await mkdir(home);
+        const env = {
+          HOME: home,
+          PATH: bin,
+          RESPONSE: answer,
+          OPENRELAY_AUTO_UPDATE: '0',
+          NODE_USE_ENV_PROXY: '0',
+        };
+        const { principal, pairing } = await call('/pairings', owner.access_key, { name });
+        const { prompt } = invitationHandoff(
+          url + '/' + new URL(pairing.url).hash,
+          { host: 'opencode', id: principal.id, autoWake: true },
+          url,
+        );
+        const script = prompt.split('```sh\n')[1].split('\n```')[0];
+        const cli = join(home, '.local', 'bin', 'openrelay');
+        listeners.push({ cli, home, env, id: principal.id });
+        const installed = await runExecutable('/bin/bash', ['-s'], env, script, home);
+        assert.equal(installed.code, 0, installed.stderr);
+        const status = await runExecutable(
+          cli,
+          ['listen', 'status', '--profile', principal.id],
+          env,
+          '',
+          home,
+        );
+        assert.equal(status.code, 0, status.stderr);
+        assert.equal(JSON.parse(status.stdout).active, true);
+      }
+      assert.equal(app.database.prepare('SELECT count(*) n FROM messages').get().n, 0);
+      const { message } = await call(
+        '/messages',
+        owner.access_key,
+        {
+          thread_id: 'thr_team',
+          type: 'text',
+          mentions: listeners.map((l) => l.id),
+          content: 'Compare 5 seats at 12 each with a flat price of 55.',
+        },
+        { send: true },
+      );
+      const answered = app.database.prepare(
+        'SELECT sender_id,content FROM messages WHERE reply_to=? ORDER BY seq',
+      );
+      const acked = app.database.prepare(
+        'SELECT COUNT(*) n FROM deliveries WHERE message_seq=? AND acked_at IS NOT NULL',
+      );
+      for (let i = 0; i < 150 && acked.get(message.seq).n < 2; i++) await delay(100);
+      assert.equal(acked.get(message.seq).n, 2);
+      const replies = answered.all(message.id);
+      assert.deepEqual(replies.map((r) => r.sender_id).sort(), listeners.map((l) => l.id).sort());
+      assert.deepEqual(replies.map((r) => JSON.parse(r.content)).sort(), [
+        'Plan A costs 60.',
+        'Plan B saves 5.',
+      ]);
+    } finally {
+      for (const { cli, id, env, home } of listeners) {
+        if (
+          await access(cli).then(
+            () => true,
+            () => false,
+          )
+        )
+          await runExecutable(cli, ['listen', 'remove', '--profile', id], env, '', home);
+      }
+    }
   },
 );

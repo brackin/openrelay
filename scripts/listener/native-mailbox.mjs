@@ -23,9 +23,14 @@ async function holdLease(call, engine) {
   /** @type {any} */
   let held;
   let lost = false;
+  /** @type {string | undefined} */
+  let working;
   /** @type {Promise<void> | null | undefined} */ let renewal;
   const renew = async () => {
-    const value = await call(route('take_receiver_lease'), { body: { holder } });
+    const value = await call(route('take_receiver_lease'), {
+      body: { holder, working_message_id: working },
+      headers: held ? { 'X-OpenRelay-Receiver': held.fence } : {},
+    });
     if (!value.acquired || (held && held.fence !== value.fence))
       throw Error('Another receiver owns this identity.');
     return value;
@@ -44,6 +49,10 @@ async function holdLease(call, engine) {
     /** @type {string} */
     fence: held.fence,
     lost: () => lost,
+    /** @param {string | undefined} id */
+    setWorking: (id) => {
+      working = id;
+    },
     /** Stops renewing, waits for a renewal under way, then releases the lease. */
     async release() {
       clearInterval(timer);
@@ -58,6 +67,7 @@ async function holdLease(call, engine) {
  * A drain under a lease: the instance, where results are saved, the engine, the lease fence
  * header, and whether the receiver stopped or lost its lease.
  * @typedef {{ call: InstanceCall, identity: import('./native-runtime.mjs').Identity, root: string,
+ *   setWorking: (id: string | undefined) => void,
  *   engine: import('./native-runtime.mjs').NativeRuntime, headers: Record<string, string>, signal: AbortSignal | undefined, stopped: () => boolean }} Drain
  */
 /** @type {(root: string, message: any) => string} */
@@ -92,7 +102,11 @@ function nativeReply(text) {
  * @param {any} message
  * @param {{saved:any,context:any}} input An unfinished receipt and the verified wake context.
  */
-async function runMessage({ root, identity, call, engine }, message, { saved, context }) {
+async function runMessage(
+  { root, identity, call, engine, setWorking },
+  message,
+  { saved, context },
+) {
   const path = receiptPath(root, message);
   const receipt = saved ?? {
     message_id: message.id,
@@ -112,12 +126,13 @@ async function runMessage({ root, identity, call, engine }, message, { saved, co
   const { thread } = await call(route('read_thread', message.thread_id), {
     query: '?metadata_only=1',
   });
-  const text = await engine.run({
-    message,
-    thread,
-    checkpoint,
-    ...context,
-  });
+  setWorking(message.id);
+  let text;
+  try {
+    text = await engine.run({ message, thread, checkpoint, ...context });
+  } finally {
+    setWorking(undefined);
+  }
   if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 16384)
     throw Error('Native task must return a nonempty answer within 16384 UTF-8 bytes.');
   const completed = {
@@ -246,6 +261,7 @@ export async function drainNative({ identity, root, engine, request = requestJSO
       root,
       engine,
       headers: { 'X-OpenRelay-Receiver': lease.fence },
+      setWorking: lease.setWorking,
       signal,
       stopped: () => Boolean(signal?.aborted) || lease.lost(),
     });

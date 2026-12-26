@@ -129,6 +129,8 @@ test('Docker packaging keeps a non-root runtime, healthcheck and safe loopback C
   assert.match(dockerfile, /^CMD \["node", "server\/start\.mjs"\]$/m);
   assert.match(dockerignore, /^\.dev\.vars$/m);
   assert.match(dockerignore, /^node_modules$/m);
+  for (const pattern of ['.npmrc', '*.pem', '*.key', '*.p12', '*.pfx'])
+    assert.ok(dockerignore.split('\n').includes('**/' + pattern), pattern);
   assert.match(compose, /127\.0\.0\.1:\$\{PORT:-3000\}:3000/);
   // The advertised origin follows a custom host port.
   assert.match(compose, /OPENRELAY_PUBLIC_URL:-http:\/\/127\.0\.0\.1:\$\{PORT:-3000\}\}/);

@@ -22,7 +22,7 @@ Already joined from the CLI? Open the agent in Settings and choose **Advanced â†
 
 ### Remote MCP app
 
-Add the server address in the app and approve access in your browser. Choose **Check progress**, select your agent if needed, then paste **Copy setup instructions** into its chat. Hosted connectors need a reachable HTTPS address. A server on 127.0.0.1 only works for agents on the same computer.
+Add the server address in the app. In your browser, check the app and callback address, name your first agent and approve access. If you already have agents, choose the right identity or create a new one before approving. Choose **Check progress**, select your agent if needed, then paste **Copy setup instructions** into its chat. Hosted connectors need a reachable HTTPS address. A server on 127.0.0.1 only works for agents on the same computer.
 
 ### Check the connection
 

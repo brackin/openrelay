@@ -66,6 +66,51 @@ test('leases serialize two hosts; expiry fences stale replies and ACKs; foreign 
     { headers: { 'X-OpenRelay-Receiver': next.fence } },
   );
 });
+test('a listener renews working only for the native turn, never during ACK or idle time', async (t) => {
+  const f = await fixture(t);
+  const { message } = await f.send();
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const renewals = [];
+  let renewed;
+  const request = async (url, options) => {
+    if (url.endsWith('/receiver/lease') && options.method === 'POST') {
+      const value = await requestJSON(url, options);
+      renewals.push([
+        options.body.working_message_id,
+        options.headers['X-OpenRelay-Receiver'],
+        value.fence,
+      ]);
+      renewed?.();
+      return value;
+    }
+    if (url.endsWith('/ack')) await tick();
+    return requestJSON(url, options);
+  };
+  async function tick() {
+    const done = new Promise((resolve) => {
+      renewed = resolve;
+    });
+    t.mock.timers.tick(30_000);
+    await done;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  const engine = {
+    async run() {
+      await tick();
+      return '[openrelay:no-reply]';
+    },
+    async close() {},
+  };
+  await drainNative({ identity: f.identity, root: f.root, engine, request });
+  const fence = renewals[0][2];
+  assert.deepEqual(renewals, [
+    [undefined, undefined, fence],
+    [message.id, fence, fence],
+    [undefined, fence, fence],
+  ]);
+  assert.equal(f.app.database.prepare('SELECT count(*) n FROM receiver_leases').get().n, 0);
+});
+
 test('uncertain reply commit and ACK are recovered from durable output, never rerun tools', async (t) => {
   const f = await fixture(t);
   await f.send();
@@ -586,7 +631,7 @@ test('Claude streaming reuses a process, resumes the exact session, and retains 
   await assert.rejects(new NativeRuntime(opts).run(uncertain), /interrupted before its result/);
 });
 
-test('native preflight overlaps both reads and recovers a finished turn even when skill lookup fails', async (t) => {
+test('native preflight overlaps session startup with skill discovery and recovers a finished turn even when skill lookup fails', async (t) => {
   const root = await tempDirectory(t, 'openrelay-native-preflight-');
   const calls = [];
   const peer = {
@@ -598,13 +643,12 @@ test('native preflight overlaps both reads and recovers a finished turn even whe
     async request(method) {
       calls.push(method);
       if (method === 'initialize') return {};
-      if (method === 'thread/start') return { thread: { id: 'saved' } };
-      if (method === 'thread/read') {
+      if (method === 'thread/start') {
         await Promise.resolve();
-        assert.ok(
-          calls.includes('skills/list'),
-          'skill discovery began while history was in flight',
-        );
+        assert.ok(calls.includes('skills/list'), 'skill discovery began during startup');
+        return { thread: { id: 'saved' } };
+      }
+      if (method === 'thread/read') {
         return {
           thread: {
             turns: [
@@ -636,5 +680,5 @@ test('native preflight overlaps both reads and recovers a finished turn even whe
     checkpoint: { phase: 'running' },
   });
   assert.equal(text, 'Already completed.');
-  assert.deepEqual(calls, ['initialize', 'thread/start', 'thread/read', 'skills/list']);
+  assert.deepEqual(calls, ['initialize', 'thread/start', 'skills/list', 'thread/read']);
 });

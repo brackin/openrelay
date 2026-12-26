@@ -271,28 +271,25 @@ function shutdown({
   });
 }
 
-// Receiver lease/direct renewals never alter browser-visible state.
-const INTERNAL_AGENT_ROUTES = new Set(['/api/v1/receiver/lease']);
 /**
  * Runs the shared worker for one HTTP request and writes its reply.
  * @param {{ worker: Worker, environment: any, context: unknown, origin: URL, streams: Set<Outgoing> }} parts
  */
 function requestHandler({ worker, environment, context, origin, streams }) {
   const writeCount = environment.DB.prepare('SELECT total_changes() AS count');
+  const working = environment.DB.prepare('SELECT revision AS count FROM working_revision');
   // Includes writes made by MCP tools and first agent-read receipts. Idle
-  // browser reads, unchanged INSERT OR IGNORE statements and receiver lease
+  // browser reads, unchanged INSERT OR IGNORE statements and idle receiver lease
   // renewals produce no browser hint.
   /** @param {Request} request */
   async function respond(request) {
-    const before = writeCount.get().count;
+    const changes =
+      new URL(request.url).pathname === '/api/v1/receiver/lease' ? working : writeCount;
+    const before = changes.get().count;
     try {
       return await worker.fetch(request, environment, context);
     } finally {
-      if (
-        writeCount.get().count !== before &&
-        !INTERNAL_AGENT_ROUTES.has(new URL(request.url).pathname)
-      )
-        environment.BROWSER_EVENTS.invalidate();
+      if (changes.get().count !== before) environment.BROWSER_EVENTS.invalidate();
     }
   }
   /** @param {import('node:http').IncomingMessage} incoming @param {Outgoing} outgoing */

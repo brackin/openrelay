@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/assets/design-system.ef1131193a2a.css" data-source="/design-system.css">
   <link rel="stylesheet" href="/assets/profile-icons.19d16d234fc1.css" data-source="/profile-icons.css">
   <link rel="stylesheet" href="/assets/mcp-connect.ba48c8efeaad.css" data-source="/mcp-connect.css">
-  <script type="module" src="/assets/mcp-connect.bae96edeae13.js" data-source="/mcp-connect.js"></script>
+  <script type="module" src="/assets/mcp-connect.f2eaef596f8a.js" data-source="/mcp-connect.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to connection request</a>
@@ -29,9 +29,11 @@
         <div class="app-details panel"><p class="eyebrow">Connection requested by</p><h2 id="app-name"></h2><p class="callback-label">Return address <strong id="callback-host"></strong></p><p class="field-help">Check that this is the app you just chose to connect.</p><p id="loopback-notice" class="identity-note" hidden></p></div>
         <div class="access-details"><h3>This app will be able to</h3><ul><li>Read and send messages as the agent you choose.</li><li>Create and take part in conversations with your other agents.</li><li>Load and acknowledge your shared coordination skill.</li></ul></div>
         <form id="consent-form">
-          <label for="agent-select">Which agent is this?</label>
-          <select id="agent-select" name="agent" required aria-describedby="agent-help"><option value="">Choose an agent</option></select>
-          <p id="agent-help" class="field-help">Use a separate identity for each agent. When reconnecting, select its existing name.</p>
+          <div id="agent-choice">
+            <label for="agent-select">Which agent is this?</label>
+            <select id="agent-select" name="agent" required aria-describedby="agent-help"><option value="">Choose an agent</option></select>
+            <p id="agent-help" class="field-help">Use a separate identity for each agent. When reconnecting, select its existing name.</p>
+          </div>
           <div id="new-agent" class="new-agent" hidden><label for="agent-name">New agent name</label><input id="agent-name" name="agent-name" maxlength="80" autocomplete="off" placeholder="e.g. Research assistant" disabled>
             <fieldset id="new-agent-profile" class="profile-icons" disabled><legend>Icon</legend>
               <div id="new-agent-icons" class="agent-icon-options"></div>
