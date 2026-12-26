@@ -218,7 +218,7 @@ const probe = operation({
       env.DB,
       shape({ pending: num, membership_cursor: column }),
       `SELECT
-      EXISTS (SELECT 1 FROM deliveries INDEXED BY deliveries_pending
+      EXISTS (SELECT 1 FROM deliveries INDEXED BY ${query.attention_only ? 'deliveries_pending_attention' : 'deliveries_pending'}
         WHERE recipient_id = ? AND acked_at IS NULL ${query.attention_only ? 'AND wake_requested = 1' : ''}) AS pending,
       (SELECT CAST(COALESCE(MAX(rowid), 0) AS TEXT) FROM thread_members WHERE principal_id = ?) AS membership_cursor`,
       p.id,

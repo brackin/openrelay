@@ -175,7 +175,10 @@ export async function readBody(request: Request, limit: BodyLimit): Promise<stri
 }
 /** The JSON object body of an API request, at most 64 KiB. */
 export async function body(request: Request): Promise<Record<string, unknown>> {
-  if (!(request.headers.get('Content-Type') ?? '').toLowerCase().startsWith('application/json'))
+  if (
+    request.headers.get('Content-Type')?.split(';', 1)[0]?.trim().toLowerCase() !==
+    'application/json'
+  )
     fail(415, 'content_type', 'Use Content-Type: application/json.');
   const text = await readBody(request, {
     bytes: 65536,

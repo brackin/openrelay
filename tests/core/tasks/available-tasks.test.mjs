@@ -389,3 +389,26 @@ test('availability migration keeps legacy unassigned tasks private and normalize
   );
   assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(), []);
 });
+
+test('a claim settles only the original offers, leaving forwarded JSON cards pending', async (t) => {
+  const f = await conversationFixture(t);
+  const offer = await create(f, { available_to_agents: true });
+  const task = okay(offer);
+  const { id } = f.db
+    .prepare('SELECT id FROM workspace_task_operations WHERE task_id=?')
+    .get(task.id);
+  const forwarded = await f.send(
+    { to: [f.c.id], type: 'json', content: offer.data.message.content },
+    { idempotencyKey: 'task:' + id + ':available:copy' },
+  );
+  assert.equal(forwarded.status, 201);
+  const winner = okay(await change(f, task, 'accept', {}, f.b));
+  assert.equal(winner.accepted_by, f.b.id);
+  const alerts = (await deliveries(f, task)).filter((row) => row.recipient_id === f.c.id);
+  assert.equal(alerts.length, 2);
+  assert.equal(alerts[0].settled, 1);
+  assert.ok(alerts[0].acked_at);
+  assert.equal(alerts[1].message_seq, forwarded.data.message.seq);
+  assert.equal(alerts[1].settled, 0);
+  assert.equal(alerts[1].acked_at, null);
+});

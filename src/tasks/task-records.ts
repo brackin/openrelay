@@ -88,7 +88,7 @@ export function canonical(value: unknown): string {
 }
 export function bounded(task: Task) {
   if (Buffer.byteLength(JSON.stringify(task)) > 60000)
-    fail(400, 'task_too_large', 'Task text must fit within 60 KiB.');
+    fail(400, 'task_too_large', 'The saved task must fit within 60,000 UTF-8 bytes.');
 }
 export function optionalId(value: unknown, field: string): string | null {
   if (value == null) return null;
@@ -299,7 +299,22 @@ export function taskChangeToken(db: Db, principal: string) {
   return token;
 }
 
+// Each role is already ordered by rowid in its active index. UNION merges
+// overlapping roles without losing task order. Apply access before LIMIT.
+const assignmentRoles = ['requested_to', 'accepted_by', 'blocked_on'];
+const assignmentRows = assignmentRoles
+  .map(
+    (role) => `SELECT rowid AS position FROM workspace_tasks
+    WHERE archived=0 AND status<>'done' AND ${role}=? AND rowid>CAST(? AS INTEGER)`,
+  )
+  .join(' UNION ');
+
+export function activeAssignments(principal: string, after = '0') {
+  return { sql: assignmentRows, values: assignmentRoles.flatMap(() => [principal, after]) };
+}
+
 export function taskUpdates(env: Env, principal: Principal) {
+  const assignments = activeAssignments(principal.id);
   const rows = many(
     env.DB,
     shape({
@@ -314,15 +329,15 @@ export function taskUpdates(env: Env, principal: Principal) {
       revision: num,
     }),
     `SELECT t.id,t.title,t.status,t.requested_to,t.available_to_agents,t.accepted_by,t.blocked_on,t.due_at,t.revision
-    FROM workspace_tasks t WHERE ${access('t')} AND t.archived=0 AND t.status<>'done'
-    AND (t.requested_to=? OR t.accepted_by=? OR t.blocked_on=? OR (?='agent' AND t.available_to_agents=1 AND t.status='open'
-      AND (t.thread_id IS NULL OR ${memberOf('t.thread_id')})))
-    ORDER BY t.rowid LIMIT 6`,
-    principal.id,
-    principal.id,
-    principal.id,
-    principal.id,
+    FROM (${assignments.sql}
+      UNION SELECT rowid FROM workspace_tasks WHERE available_to_agents=1 AND status='open' AND archived=0
+        AND ?='agent' AND (thread_id IS NULL OR ${memberOf('workspace_tasks.thread_id')})
+      ORDER BY position) candidates
+    CROSS JOIN workspace_tasks t ON t.rowid=candidates.position
+    WHERE ${access('t')} ORDER BY candidates.position LIMIT 6`,
+    ...assignments.values,
     principal.kind,
+    principal.id,
     principal.id,
   );
   return {

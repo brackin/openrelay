@@ -20,7 +20,16 @@ import {
   taskDescriptions,
 } from './task-schemas';
 import { both, many, num, one, shape, text } from '../db';
-import { access, columns, isTask, present, project, snapshot, statuses } from './task-records';
+import {
+  access,
+  activeAssignments,
+  columns,
+  isTask,
+  present,
+  project,
+  snapshot,
+  statuses,
+} from './task-records';
 import {
   admitTask,
   taskCompact,
@@ -76,8 +85,22 @@ function statusFilter(status: string | undefined): Filter[] {
   if (status === 'active') return [["t.status<>'done'"]];
   return status === undefined || status === '' ? [] : [['t.status=?', status]];
 }
+function indexedAssignments({
+  status,
+  archived,
+  assigned_to = '',
+  after,
+}: z.output<typeof listQuery>) {
+  if (status !== 'active' || archived !== '0' || assigned_to === '') return;
+  return activeAssignments(assigned_to, after);
+}
+
 /** The tasks a list reads: readable ones after its cursor, narrowed by each filter the query sets. */
-function taskFilters(principal: Principal, query: z.output<typeof listQuery>) {
+function taskFilters(
+  principal: Principal,
+  query: z.output<typeof listQuery>,
+  indexedAssignment: boolean,
+) {
   const { available, archived, assigned_to: assigned, thread_id: thread } = query;
   const filters: Filter[] = [
     [access('t'), principal.id],
@@ -87,7 +110,7 @@ function taskFilters(principal: Principal, query: z.output<typeof listQuery>) {
     filters.push(["t.available_to_agents=1 AND t.status='open' AND t.archived=0"]);
   filters.push(...statusFilter(query.status));
   if (archived !== 'all') filters.push(['t.archived=?', Number(archived)]);
-  if (assigned !== undefined && assigned !== '')
+  if (!indexedAssignment && assigned !== undefined && assigned !== '')
     filters.push([
       '(t.requested_to=? OR t.accepted_by=? OR t.blocked_on=?)',
       assigned,
@@ -135,12 +158,17 @@ export const listTasks = operation({
     'Source links never grant access to their targets. Listing neither accepts work nor acknowledges an inbox notification. Keep filters unchanged with next_cursor.',
   responses: TaskPage,
   run(c, { query }) {
-    const filters = taskFilters(c.p, query);
+    const assigned = indexedAssignments(query);
+    const filters = taskFilters(c.p, query, !!assigned);
+    const source = assigned
+      ? `(${assigned.sql} ORDER BY position) candidates CROSS JOIN workspace_tasks t ON t.rowid=candidates.position`
+      : 'workspace_tasks t';
     const rows = many(
       c.env.DB,
       both(isTask, shape({ task_cursor: text })),
-      `SELECT ${columns},CAST(t.rowid AS TEXT) AS task_cursor FROM workspace_tasks t
-      WHERE ${filters.map(([condition]) => condition).join(' AND ')} ORDER BY t.rowid LIMIT ?`,
+      `SELECT ${columns},CAST(t.rowid AS TEXT) AS task_cursor FROM ${source}
+      WHERE ${filters.map(([condition]) => condition).join(' AND ')} ORDER BY ${assigned ? 'candidates.position' : 't.rowid'} LIMIT ?`,
+      ...(assigned?.values ?? []),
       ...filters.flatMap(([, ...values]) => values),
       query.limit + 1,
     );
@@ -236,7 +264,7 @@ export const readRevision = operation({
       'Read a saved task snapshot, including an earlier result, under current task and linked-context access. Historical state is not current ownership or permission.',
     args: {
       task_id: identifier,
-      revision: z.int().min(1).max(Number.MAX_SAFE_INTEGER),
+      revision: z.int().min(1).max(9007199254740990),
       ...toolTaskCompact,
     },
     request: (args) => ({
@@ -256,12 +284,8 @@ export const readRevision = operation({
   admit: admitTask,
   run(c, { params, query }, task) {
     const selected = Number(params.revision);
-    if (!Number.isSafeInteger(selected) || selected >= 9007199254740990)
-      fail(
-        400,
-        'invalid_field',
-        'expected_revision must be the positive revision returned by a task read.',
-      );
+    if (!Number.isSafeInteger(selected) || selected > 9007199254740990)
+      fail(400, 'invalid_field', 'Use a positive revision returned by a task read.');
     const saved = one(
       c.env.DB,
       shape({ snapshot: text }),
