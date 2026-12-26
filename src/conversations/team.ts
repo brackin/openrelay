@@ -3,7 +3,7 @@ import * as z from 'zod/v4';
 import type { Env, Principal } from '../types';
 import { conversationAccess, threadMetadata } from './conversation-access';
 import { fail } from '../security';
-import { isMessageRow, messagePage } from '../store';
+import { historyRange, isMessageRow, messagePage } from '../store';
 import { messageIds, metadataOnly, recordMessageReads } from '../messages/read-receipts';
 import { withPageMetadata } from '../messages/message-metadata';
 import { requireRoom, sharedChannelMetadata, TEAM_THREAD_ID } from './channels';
@@ -60,8 +60,8 @@ type TopicQuery = { after: string; limit: number; order: 'asc' | 'desc'; compact
 /** A page of a conversation's topic roots with reply and unread status, as `p` may read it. */
 function listTopics({ env, p }: Pick<SignedIn, 'env' | 'p'>, threadId: string, query: TopicQuery) {
   const after = Number(query.after),
-    count = query.limit,
-    descending = query.order === 'desc';
+    count = query.limit;
+  const [range, params] = historyRange('root.seq', query.order, after);
   const results = many(
     env.DB,
     both(
@@ -80,14 +80,13 @@ function listTopics({ env, p }: Pick<SignedIn, 'env' | 'p'>, threadId: string, q
     COALESCE((SELECT following FROM topic_followers f WHERE f.topic_root_id=root.id AND f.principal_id=?),0) AS following,
     COALESCE((SELECT read_seq FROM topic_read_state r WHERE r.topic_root_id=root.id AND r.principal_id=?),0) AS read_seq
     FROM messages root WHERE root.thread_id=? AND root.topic_root_id IS NULL AND root.reply_to IS NULL
-    AND ${descending ? '(?=0 OR root.seq<?)' : 'root.seq>?'} ORDER BY root.seq ${descending ? 'DESC' : 'ASC'} LIMIT ?`,
+    ${range} LIMIT ?`,
     p.id,
     p.id,
     p.id,
     p.id,
     threadId,
-    after,
-    ...(descending ? [after] : []),
+    ...params,
     count + 1,
   );
   // Reuse the byte bound from normal history, then keep the stable root-seq cursor.

@@ -228,24 +228,34 @@ export function listInbox(
   return messagePage(rows, cursor, limit);
 }
 
+// Keep the newest page separate. An OR for cursor zero prevents SQLite from
+// seeking to the sequence bound in the thread and topic indexes on later pages.
+export function historyRange(
+  column: 'seq' | 'root.seq',
+  order: MessageOrder,
+  cursor: number,
+): [string, number[]] {
+  if (order === 'asc') return [`AND ${column}>? ORDER BY ${column} ASC`, [cursor]];
+  if (cursor === 0) return [`ORDER BY ${column} DESC`, []];
+  return [`AND ${column}<? ORDER BY ${column} DESC`, [cursor]];
+}
+
 // The caller checks access. A thread contains all messages, a topic only its replies.
 export function messageHistory(
   db: Db,
   scope: { thread: string } | { topic: string },
   { after, limit, order }: PageOptions & { order: MessageOrder },
 ) {
-  const descending = order === 'desc',
-    cursor = Number(after);
+  const cursor = Number(after);
+  const [range, params] = historyRange('seq', order, cursor);
   const [column, id] =
     'thread' in scope ? ['thread_id', scope.thread] : ['topic_root_id', scope.topic];
   const rows = many(
     db,
     isMessageRow,
-    `SELECT * FROM messages WHERE ${column} = ?
-    AND ${descending ? '(?=0 OR seq<?)' : 'seq>?'} ORDER BY seq ${descending ? 'DESC' : 'ASC'} LIMIT ?`,
+    `SELECT * FROM messages WHERE ${column} = ? ${range} LIMIT ?`,
     id,
-    cursor,
-    ...(descending ? [cursor] : []),
+    ...params,
     limit + 1,
   );
   return messagePage(rows, cursor, limit);
