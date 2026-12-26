@@ -10,17 +10,19 @@ const statusCondition = {
   all: '',
 };
 /** Totals cover every delivery, independent of the current page and filters. */
-const mailboxTotals = lastSummary((db: Db, _viewer: string, agentId: string) =>
-  one(
+const mailboxTotals = lastSummary((db: Db, _viewer: string, agentId: string) => {
+  // Count index entries. The pending index excludes both ACKs and settled deliveries.
+  const totals = one(
     db,
-    shape({ total: num, pending: num, acked: num }),
-    `SELECT COUNT(*) AS total,
-    COALESCE(SUM(CASE WHEN acked_at IS NULL THEN 1 ELSE 0 END), 0) AS pending,
-    COALESCE(SUM(CASE WHEN acked_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS acked
-    FROM deliveries WHERE recipient_id = ?`,
+    shape({ total: num, pending: num }),
+    `SELECT (SELECT COUNT(*) FROM deliveries WHERE recipient_id=?) AS total,
+      (SELECT COUNT(*) FROM deliveries INDEXED BY deliveries_pending
+        WHERE recipient_id=? AND acked_at IS NULL) AS pending`,
     agentId,
-  ),
-);
+    agentId,
+  );
+  return totals && { ...totals, acked: totals.total - totals.pending };
+});
 // Owner observation is deliberately separate from /inbox: it never records an
 // Agent check, acquires a receiver lease, or acknowledges a delivery.
 export function agentMailbox(

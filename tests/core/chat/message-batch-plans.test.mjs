@@ -11,13 +11,14 @@ for (const route of ['receipts', 'reactions', 'topics/status']) {
     const other = (await send({ thread_id: 'thr_random' })).data.message.id;
     const prepare = db.prepare.bind(db);
     const plans = [];
+    const participants = [];
     db.prepare = (sql) => {
       if (sql.includes('json_each')) {
-        const plan = prepare('EXPLAIN QUERY PLAN ' + sql)
-          .all()
-          .filter((row) => row.parent === 0)
-          .map((row) => row.detail);
-        if (plan.some((step) => step.includes('VIRTUAL TABLE'))) plans.push(plan);
+        const steps = prepare('EXPLAIN QUERY PLAN ' + sql).all();
+        const plan = steps.filter((row) => row.parent === 0).map((row) => row.detail);
+        if (sql.includes('AS sender_id') && sql.includes('AS topic_root_id'))
+          participants.push(steps.map((row) => row.detail).join('\n'));
+        else if (plan.some((step) => step.includes('VIRTUAL TABLE'))) plans.push(plan);
       }
       return prepare(sql);
     };
@@ -29,6 +30,14 @@ for (const route of ['receipts', 'reactions', 'topics/status']) {
       data.items.map((row) => row.message_id ?? row.id),
       [second, first],
     );
+    if (route === 'topics/status') {
+      assert.equal(participants.length, 1);
+      assert.match(
+        participants[0],
+        /SEARCH messages USING INDEX messages_topic \(topic_root_id=\?\)/,
+      );
+      assert.doesNotMatch(participants[0], /SCAN messages/);
+    }
     assert.equal(plans.length, 1);
     const [plan] = plans;
     assert.match(plan[0], /^SCAN .* VIRTUAL TABLE/, plan.join('\n'));

@@ -4,6 +4,7 @@ import type { Env, Principal } from '../types';
 import { conversationAccess, threadMetadata } from './conversation-access';
 import { fail } from '../security';
 import { historyRange, isMessageRow, messagePage, decodedMessagePage } from '../store';
+import { unreadRange } from '../messages/unread-range';
 import { messageIds, metadataOnly, recordMessageReads } from '../messages/read-receipts';
 import { withMessageMetadata } from '../messages/message-metadata';
 import { requireRoom, sharedChannelMetadata, TEAM_THREAD_ID } from './channels';
@@ -27,12 +28,13 @@ function withReplyParticipants<T extends { id: string }>(
   const results = many(
     env.DB,
     shape({ topic_root_id: text, sender_id: text }),
-    `WITH participants AS (
-    SELECT topic_root_id, sender_id, MIN(seq) AS first_seq FROM messages
-    WHERE topic_root_id IN (SELECT value FROM json_each(?)) GROUP BY topic_root_id,sender_id
-  ), ranked AS (
-    SELECT topic_root_id,sender_id,ROW_NUMBER() OVER (PARTITION BY topic_root_id ORDER BY first_seq,sender_id) AS position FROM participants
-  ) SELECT topic_root_id,sender_id FROM ranked WHERE position<=3 ORDER BY topic_root_id,position`,
+    // Read replies in sequence order and stop at the third distinct sender per root.
+    `SELECT root.value AS topic_root_id, sender.value AS sender_id
+    FROM json_each(?) root CROSS JOIN json_each((
+      SELECT json_group_array(sender_id) FROM (
+        SELECT DISTINCT sender_id FROM messages WHERE topic_root_id=root.value ORDER BY seq LIMIT 3
+      )
+    )) sender ORDER BY root.key,sender.key`,
     JSON.stringify(roots.map((root) => root.id)),
   );
   const participants = new Map<string, string[]>();
@@ -44,7 +46,9 @@ function withReplyParticipants<T extends { id: string }>(
   return roots.map((root) => ({ ...root, reply_participant_ids: participants.get(root.id) ?? [] }));
 }
 // Reused by full root pages and the body-free refresh for already loaded roots.
-// Both principal placeholders refer to the authenticated viewer.
+function unreadParams(env: Env, p: Principal) {
+  return p.kind === 'agent' ? [p.id, p.id] : [p.id, unreadRange(env.DB, p.id)?.first ?? '0', p.id];
+}
 const topicStatusColumns = (p: Principal) => `
   (SELECT COUNT(*) FROM messages reply WHERE reply.topic_root_id=root.id) AS reply_count,
   COALESCE((SELECT MAX(seq) FROM messages reply WHERE reply.topic_root_id=root.id),root.seq) AS last_seq,
@@ -53,7 +57,7 @@ const topicStatusColumns = (p: Principal) => `
     AND unread.sender_id<>? AND ${
       p.kind === 'agent'
         ? 'unread.seq>COALESCE((SELECT read_seq FROM topic_read_state r WHERE r.topic_root_id=root.id AND r.principal_id=?),0)'
-        : 'NOT EXISTS(SELECT 1 FROM browser_message_reads r WHERE r.message_seq=unread.seq AND r.principal_id=?)'
+        : 'unread.seq>=? AND NOT EXISTS(SELECT 1 FROM browser_message_reads r WHERE r.message_seq=unread.seq AND r.principal_id=?)'
     }) AS unread_count,
   (SELECT closed_at FROM closed_topics closed WHERE closed.topic_root_id=root.id) AS closed_at`;
 type TopicQuery = { after: string; limit: number; order: 'asc' | 'desc'; compact: boolean };
@@ -81,8 +85,7 @@ function listTopics({ env, p }: Pick<SignedIn, 'env' | 'p'>, threadId: string, q
     COALESCE((SELECT read_seq FROM topic_read_state r WHERE r.topic_root_id=root.id AND r.principal_id=?),0) AS read_seq
     FROM messages root WHERE root.thread_id=? AND root.topic_root_id IS NULL AND root.reply_to IS NULL
     ${range} LIMIT ?`,
-    p.id,
-    p.id,
+    ...unreadParams(env, p),
     p.id,
     p.id,
     threadId,
@@ -222,8 +225,7 @@ const readTopicStatus = operation({
       `SELECT root.id, ${topicStatusColumns(p)}
       FROM json_each(?) j CROSS JOIN messages root ON root.id=j.value WHERE root.thread_id=?
         AND root.topic_root_id IS NULL AND root.reply_to IS NULL ORDER BY j.key`,
-      p.id,
-      p.id,
+      ...unreadParams(env, p),
       JSON.stringify(ids),
       params.id,
     );

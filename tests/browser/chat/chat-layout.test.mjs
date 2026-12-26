@@ -84,7 +84,8 @@ browserTest(
       Date.now = () => current() + window.clockOffset;
     });
     await start();
-    const row = page.locator(`[data-action="thread"][data-id="${direct.thread_id}"]`);
+    const rowSelector = `[data-action="thread"][data-id="${direct.thread_id}"]`;
+    const row = page.locator(rowSelector);
     const dot = row.locator('.presence-dot');
     await dot.and(page.locator('.is-active')).waitFor();
     assert.equal(await row.locator('.thread-activity').innerText(), 'Active now');
@@ -110,12 +111,16 @@ browserTest(
       1,
       'the row is named by its name and full activity',
     );
-    // The focus refresh can replace the row. Measure all three boxes in one layout.
-    const [height, teamHeight, labelWidth] = await row.evaluate((item) => [
-      item.getBoundingClientRect().height,
-      document.querySelector('#team-link').getBoundingClientRect().height,
-      item.querySelector('.thread-activity').getBoundingClientRect().width,
-    ]);
+    // Focus can replace the row between locator resolution and measurement.
+    // Look it up and read all three boxes in the same browser task.
+    const [height, teamHeight, labelWidth] = await page.evaluate((selector) => {
+      const item = document.querySelector(selector);
+      return [
+        item.getBoundingClientRect().height,
+        document.querySelector('#team-link').getBoundingClientRect().height,
+        item.querySelector('.thread-activity').getBoundingClientRect().width,
+      ];
+    }, rowSelector);
     assert.ok(height > 0, 'the DM row is visible');
     assert.equal(height, teamHeight);
     assert.ok(labelWidth <= 1, 'the full activity text is visually hidden');

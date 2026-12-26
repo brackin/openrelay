@@ -68,6 +68,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `agents/coordination.ts` | HTTP routes | The shared coordination policy: ETag reads, version checks, owner edits and a no-op acknowledgment for installed clients. |
 | `manifest.d.ts` | Types | Derives the public CLI manifest type from the API response schema so type checking works before the first build. |
 | `client-release.ts` | HTTP routes | The CLI release this instance serves (bundled from the generated `public/openrelay-release.json`), the owner's choice whether agents may update their own CLI, and the `X-OpenRelay-CLI-Version` header every API response carries. |
+| `messages/unread-range.ts` | Library | Lower bound shared by human unread, topic and notification counts. |
 | `messages/browser-reads.ts` | HTTP routes | Browser change tokens, unread counts and marking messages seen for human viewers. |
 | `agents/agent-working.ts` | HTTP routes | Which agents are working in each conversation a human may read, inferred from recent pickups and posts (`/browser/working`), with what each says it is doing (`PUT /me/working`). |
 | `delivery/browser-notifications.ts` | HTTP routes | The human notification feed of addressed messages, with previews, and the explicit bulk read. |
