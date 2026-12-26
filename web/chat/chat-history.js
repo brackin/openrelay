@@ -10,7 +10,7 @@ import { metadataIds } from '../messages/message-metadata.js';
 import { loadPages } from './paged-feed.js';
 import { $$, $ } from '../shared/dom.js';
 import { PAGE_SIZE, stillOpen, viewingChat } from './chat-state.js';
-import { absorbPeople, members } from './chat-people.js';
+import { absorbThread } from './chat-people.js';
 import { setHistoryStatus } from './chat-dom.js';
 import { updateTopicActions } from './chat-messages.js';
 import { isClosed, setClosedAt } from './thread-closing.js';
@@ -47,10 +47,7 @@ export async function loadFeed(chat, mode = 'latest') {
       // Only Team and DM history include a current roster. The independent sidebar
       // request can overwrite state.threads with a different snapshot.
       feed.members = result.thread?.members;
-      if (result.thread) {
-        state.threads.set(result.thread.id, result.thread);
-        absorbPeople(state, members(result.thread));
-      }
+      if (result.thread) absorbThread(state, result.thread);
       return result.topics || result;
     },
     finish: (mode, added) => {

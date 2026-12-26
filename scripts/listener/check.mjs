@@ -7,17 +7,13 @@
 //      last-model.json when a model turn started, and status.json. Failures are recorded and thrown.
 import { isDeepStrictEqual } from 'node:util';
 import { forwardCheck } from './process.mjs';
-import { writeState as privateWrite } from '../shared/private-state.mjs';
-import { readJSON, locked, probeMailbox, recordFailure } from './context.mjs';
+import { writeState } from '../shared/private-state.mjs';
+import { readJSON, locked, probeMailbox } from './context.mjs';
 import { validateInputProtocol } from './recipes.mjs';
-import { drains } from './drains.mjs';
+import { drain } from './drains.mjs';
 
 /** @typedef {import('./context.mjs').ListenerContext} ListenerContext */
 /** @typedef {import('./context.mjs').RunnerRecipe} RunnerRecipe */
-/**
- * @typedef {{ url: string, principal_id: string, membership_cursor: string }} ProbeCursor
- * @typedef {{ pending: boolean, changed: boolean, next: ProbeCursor, dirty: boolean }} Mailbox
- */
 /**
  * The result of one `listen run` check.
  * @typedef {import('./context.mjs').SkippedCheck} SkippedCheck
@@ -33,12 +29,10 @@ import { drains } from './drains.mjs';
  * @param {ListenerContext} ctx
  * @param {boolean} native
  * @param {string} probePath
- * @returns {Promise<Mailbox>}
  */
 async function observe(ctx, native, probePath) {
   const answer = await probeMailbox(ctx, native);
   const previous = await readJSON(probePath).catch(() => null);
-  /** @type {ProbeCursor} */
   const next = {
     url: ctx.identity.url,
     principal_id: ctx.identity.principal_id,
@@ -55,30 +49,6 @@ async function observe(ctx, native, probePath) {
     changed: dirty && Boolean(previous || next.membership_cursor !== '0'),
   };
 }
-/**
- * The check's starting state, before any model turn.
- * @param {ListenerContext} ctx
- * @param {Mailbox} mailbox
- * @param {string} checkedAt
- * @returns {CompletedCheck}
- */
-function startingState(ctx, mailbox, checkedAt) {
-  const { pending, changed } = mailbox;
-  return {
-    principal_id: ctx.identity.principal_id,
-    url: ctx.identity.url,
-    checked_at: checkedAt,
-    pending_count: Number(pending),
-    pending_count_is_lower_bound: pending,
-    new_chats: Number(changed),
-    new_chats_is_lower_bound: changed,
-    membership_changed: changed,
-    model_started: false,
-    success: false,
-  };
-}
-/** @param {any} runner */
-const drainMode = (runner) => (runner?.mode === 'native' ? 'native' : 'independent');
 function checkResident({ nativeEngine: engine, identity }, runner) {
   // Watch reloads settings on every check, but a resident peer keeps its original
   // credentials, workspace and model configuration until the listener restarts.
@@ -97,24 +67,42 @@ function checkResident({ nativeEngine: engine, identity }, runner) {
  * @param {string} runnerFile
  */
 async function checkMailbox(ctx, runnerFile) {
-  const checkedAt = new Date().toISOString(),
-    probePath = ctx.at('probe.json');
+  const probePath = ctx.at('probe.json');
+  const initial = {
+    principal_id: ctx.identity.principal_id,
+    url: ctx.identity.url,
+    checked_at: new Date().toISOString(),
+  };
   try {
     /** @type {RunnerRecipe} */
     const runner = await readJSON(runnerFile);
     checkResident(ctx, runner);
-    const mailbox = await observe(ctx, runner?.mode === 'native', probePath);
-    const state = startingState(ctx, mailbox, checkedAt);
+    const { pending, changed, dirty, next } = await observe(
+      ctx,
+      runner?.mode === 'native',
+      probePath,
+    );
+    /** @type {CompletedCheck} */
+    const state = {
+      ...initial,
+      pending_count: Number(pending),
+      pending_count_is_lower_bound: pending,
+      new_chats: Number(changed),
+      new_chats_is_lower_bound: changed,
+      membership_changed: changed,
+      model_started: false,
+      success: false,
+    };
     validateInputProtocol(runner);
-    await drains[drainMode(runner)](ctx, { runner, mailbox, state });
+    if (pending) await drain(ctx, runner, state);
     // Commit discovery only after successful processing; no pending-message cursor is persisted.
-    if (mailbox.dirty) await privateWrite(probePath, mailbox.next);
+    if (dirty) await writeState(probePath, next);
     state.success = true;
-    if (state.model_started) await privateWrite(ctx.at('last-model.json'), state);
-    await privateWrite(ctx.paths.status, state);
+    if (state.model_started) await writeState(ctx.at('last-model.json'), state);
+    await writeState(ctx.paths.status, state);
     return state;
   } catch (error) {
-    await recordFailure(ctx, checkedAt, error);
+    await writeState(ctx.paths.status, { ...initial, success: false, error: error.message });
     throw error;
   }
 }

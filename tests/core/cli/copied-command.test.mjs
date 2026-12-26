@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, symlink, readFile, writeFile, stat, access } from 'node:fs/promises';
 import { join, delimiter } from 'node:path';
-import { spawn } from 'node:child_process';
 import { nativeServer, deliveryFixture } from '../../helpers/native-server.mjs';
 import { jsonInit } from '../../helpers/http.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -42,10 +41,6 @@ test(
   'copied connection command works when npm global binaries are absent from PATH',
   { timeout: 30000 },
   async (t) => {
-    let child;
-    t.after(() => {
-      child?.kill('SIGTERM');
-    });
     const { root: directory, secret, url } = await nativeServer(t);
     const home = join(directory, 'home'),
       tools = join(directory, 'npm tools'),
@@ -76,17 +71,8 @@ test(
       if (/^(https?|all)_proxy$/i.test(key) || /^npm_config_/i.test(key)) delete env[key];
     // Isolate the inner npm from the outer `npm test` process so its global prefix and cache are local.
     env.NPM_CONFIG_PREFIX = tools;
-    async function runShell(source) {
-      return new Promise((done) => {
-        child = spawn('/bin/bash', ['-s'], { env });
-        let stdout = '',
-          stderr = '';
-        child.stdout.on('data', (data) => (stdout += data));
-        child.stderr.on('data', (data) => (stderr += data));
-        child.on('exit', (code) => done({ code, stdout, stderr }));
-        child.stdin.end(source);
-      });
-    }
+    const run = (file, args, input) => runExecutable(file, args, env, input, undefined, t.signal);
+    const runShell = (source) => run('/bin/bash', ['-s'], source);
     // A new invitation connects in one bounded command, with no human approval round trip.
     const first = await runShell(script);
     assert.equal(first.code, 0, first.stderr);
@@ -139,15 +125,9 @@ test(
     assert.ok(executable);
     // A later tool shell has its original PATH again. The installer provides a working absolute CLI.
     async function nextTool(args) {
-      child = spawn(process.execPath, [executable, ...args], { env });
-      let text = '',
-        error = '';
-      child.stdout.on('data', (data) => (text += data));
-      child.stderr.on('data', (data) => (error += data));
-      child.stdin.end();
-      const code = await new Promise((done) => child.on('exit', done));
-      assert.equal(code, 0, error);
-      return text;
+      const { code, stdout, stderr } = await run(process.execPath, [executable, ...args]);
+      assert.equal(code, 0, stderr);
+      return stdout;
     }
     assert.equal(
       await nextTool(['skill']),

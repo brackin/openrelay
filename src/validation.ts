@@ -30,36 +30,35 @@ export function issue(ctx: z.core.$RefinementCtx, { status, code, message }: Ref
   });
   return undefined;
 }
-/** A schema reached while following an issue's path, and how much of the path that used. */
-type Step = { schema: z.core.$ZodType | undefined; depth: number };
 /** An object schema's fields. */
 const fieldsOf = (schema: z.ZodObject): z.core.$ZodShape => schema.shape;
-/** One step inside `schema` toward `path[depth]`: through a wrapper or a pipe's input, or into an
- * object's field or an array's element, which uses one segment of the path. */
-function inward(schema: z.core.$ZodType, path: PropertyKey[], depth: number): Step | undefined {
+function wrapped(schema: z.core.$ZodType): z.core.$ZodType | undefined {
   if (
     schema instanceof z.ZodOptional ||
     schema instanceof z.ZodNullable ||
     schema instanceof z.ZodDefault ||
     schema instanceof z.ZodPrefault
   )
-    return { schema: schema.unwrap(), depth };
-  if (schema instanceof z.ZodPipe) return { schema: schema.in, depth };
-  if (depth >= path.length) return undefined;
-  if (schema instanceof z.ZodObject)
-    return { schema: fieldsOf(schema)[String(path[depth])], depth: depth + 1 };
-  if (schema instanceof z.ZodArray) return { schema: schema.element, depth: depth + 1 };
-  return undefined;
+    return schema.unwrap();
+  if (schema instanceof z.ZodPipe) return schema.in;
 }
-/** The rule for an issue at `path`: the outermost one at that depth, else the nearest one above it. */
-function ruleAt(schema: z.core.$ZodType, path: PropertyKey[]): Rule | undefined {
+/** Follow wrappers and pipe inputs without consuming a path segment. Keep the nearest
+ * enclosing rule until the first rule at the issue's own depth. */
+function ruleAt(schema: z.core.$ZodType | undefined, path: PropertyKey[]): Rule | undefined {
   let found: Rule | undefined;
-  let step: Step | undefined = { schema, depth: 0 };
-  while (step?.schema !== undefined) {
-    const rule = rules.get(step.schema);
-    if (rule !== undefined && step.depth === path.length) return rule;
+  let depth = 0;
+  while (schema !== undefined) {
+    const rule = rules.get(schema);
+    if (rule !== undefined && depth === path.length) return rule;
     found = rule ?? found;
-    step = inward(step.schema, path, step.depth);
+    const inner = wrapped(schema);
+    if (inner) schema = inner;
+    else if (depth >= path.length) break;
+    else if (schema instanceof z.ZodObject) schema = fieldsOf(schema)[String(path[depth++])];
+    else if (schema instanceof z.ZodArray) {
+      schema = schema.element;
+      depth++;
+    } else break;
   }
   return found;
 }
@@ -102,31 +101,21 @@ export function queryReader<T extends z.ZodObject>(schema: T) {
     once: ruleAt(field, [])?.once,
   }));
   const unique = fields.filter((field) => field.once !== undefined);
-  function rejectDuplicates(params: URLSearchParams) {
-    for (const { name, once } of unique)
-      if (once && params.getAll(name).length > 1) refuseWith(once);
-  }
-
-  function rejectInvalid(
-    params: URLSearchParams,
-    error: z.ZodError,
-    checkedDuplicates: boolean,
-  ): never {
-    // Other reads report the first malformed or repeated field in declaration order.
-    for (const { name, once } of fields) {
-      if (!checkedDuplicates && once && params.getAll(name).length > 1) refuseWith(once);
-      const problem = error.issues.find((item) => item.path[0] === name);
+  function rejectInvalid(error: z.ZodError, duplicate?: (typeof fields)[number]): never {
+    for (const field of fields) {
+      if (field === duplicate && field.once) refuseWith(field.once);
+      const problem = error.issues.find((item) => item.path[0] === field.name);
       if (problem) refuseWith(refusalOf(schema, problem));
     }
     return invalid(schema, error);
   }
 
   return (params: URLSearchParams, checkIdentity?: () => void): z.output<T> => {
-    // An identity-fenced read rejects duplicates before it checks the caller.
-    if (checkIdentity) {
-      rejectDuplicates(params);
-      checkIdentity();
-    }
+    // Identity-fenced reads reject duplicates first. Otherwise a malformed
+    // earlier field takes priority over a later duplicate.
+    const duplicate = unique.find(({ name }) => params.getAll(name).length > 1);
+    if (checkIdentity && duplicate?.once) refuseWith(duplicate.once);
+    checkIdentity?.();
 
     const raw: Record<string, string> = {};
     for (const { name } of fields) {
@@ -134,10 +123,8 @@ export function queryReader<T extends z.ZodObject>(schema: T) {
       if (value !== null) raw[name] = value;
     }
     const result = schema.safeParse(raw);
-    if (result.success) {
-      if (!checkIdentity) rejectDuplicates(params);
-      return result.data;
-    }
-    return rejectInvalid(params, result.error, Boolean(checkIdentity));
+    if (!result.success) return rejectInvalid(result.error, duplicate);
+    if (duplicate?.once) refuseWith(duplicate.once);
+    return result.data;
   };
 }

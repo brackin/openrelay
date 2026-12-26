@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { expectStatus, jsonRequest } from '../../helpers/http.mjs';
-import { createHash } from 'node:crypto';
-import { worker } from '../../helpers/worker.mjs';
+import { expectStatus, expectStatusFor, jsonRequest } from '../../helpers/http.mjs';
+import { hash, worker } from '../../helpers/worker.mjs';
 import { migrate, openDatabase } from '../../../server/sqlite.mjs';
 
 const origin = 'https://events.example.test';
@@ -24,13 +23,7 @@ async function fixture(t) {
     db.prepare('INSERT INTO principals(id,name,kind) VALUES(?,?,?)').run(id, id, kind);
     db.prepare(
       "INSERT INTO tokens(id,principal_id,hash,label,kind) VALUES(?,?,?,'Fixture','access')",
-    ).run(
-      'token-' + id,
-      id,
-      createHash('sha256')
-        .update('key-' + id)
-        .digest('hex'),
-    );
+    ).run('token-' + id, id, hash('key-' + id));
   }
   const calls = [];
   const events = {
@@ -116,7 +109,7 @@ async function fixture(t) {
       headers: cookie ? { Cookie: cookie, Origin: site } : {},
     });
   }
-  return { db, env, events, calls, rpc, api };
+  return { db, env, events, calls, rpc, api, expectApi: expectStatusFor(api) };
 }
 
 for (const modern of [false, true])
@@ -199,43 +192,37 @@ test('event protocol errors are categorized without leaking callback credentials
 
 test('event settings and manual inbox requests require the owner and validate their scope', async (t) => {
   const f = await fixture(t);
-  await expectStatus(403, f.api('/agents/a/event-wake', { key: 'key-a' }));
-  await expectStatus(404, f.api('/agents/missing/event-wake'));
+  await f.expectApi(403, '/agents/a/event-wake', { key: 'key-a' });
+  await f.expectApi(404, '/agents/missing/event-wake');
   assert.equal((await f.api('/agents/a/event-wake')).data.subscriptions.length, 1);
-  await expectStatus(
-    200,
-    f.api('/agents/a/event-wake/retry', {
-      method: 'POST',
-      body: { subscription_id: 'sub_fixture' },
-    }),
-  );
+  await f.expectApi(200, '/agents/a/event-wake/retry', {
+    method: 'POST',
+    body: { subscription_id: 'sub_fixture' },
+  });
   assert.deepEqual(f.calls.at(-1), { method: 'retry', principal: 'a', id: 'sub_fixture' });
   assert.equal(
     (await f.api('/agents/a/event-wake/retry', { method: 'POST', body: { principal_id: 'b' } }))
       .status,
     400,
   );
-  await expectStatus(405, f.api('/agents/a/event-wake/retry'));
-  await expectStatus(200, f.api('/agents/a/event-wake', { method: 'DELETE', body: {} }));
+  await f.expectApi(405, '/agents/a/event-wake/retry');
+  await f.expectApi(200, '/agents/a/event-wake', { method: 'DELETE', body: {} });
   assert.deepEqual(f.calls.at(-1), { method: 'disconnect', principal: 'a', id: undefined });
   f.db.prepare("UPDATE principals SET active=0 WHERE id='a'").run();
-  await expectStatus(400, f.api('/agents/a/event-wake/retry', { method: 'POST', body: {} }));
-  await expectStatus(200, f.api('/agents/a/event-wake', { method: 'DELETE' }));
+  await f.expectApi(400, '/agents/a/event-wake/retry', { method: 'POST', body: {} });
+  await f.expectApi(200, '/agents/a/event-wake', { method: 'DELETE' });
   f.db
     .prepare(
       "INSERT INTO tokens(id,principal_id,hash,label,kind) VALUES('owner-session','owner',?,'Fixture','session')",
     )
-    .run(createHash('sha256').update('session-owner').digest('hex'));
-  await expectStatus(
-    403,
-    f.api('/agents/a/event-wake', {
-      method: 'DELETE',
-      key: null,
-      cookie: 'ag_session=session-owner',
-      site: 'https://hostile.test',
-    }),
-  );
+    .run(hash('session-owner'));
+  await f.expectApi(403, '/agents/a/event-wake', {
+    method: 'DELETE',
+    key: null,
+    cookie: 'ag_session=session-owner',
+    site: 'https://hostile.test',
+  });
   f.env.MCP_EVENTS = undefined;
   assert.equal((await f.api('/agents/a/event-wake')).data.supported, false);
-  await expectStatus(501, f.api('/agents/a/event-wake', { method: 'DELETE' }));
+  await f.expectApi(501, '/agents/a/event-wake', { method: 'DELETE' });
 });

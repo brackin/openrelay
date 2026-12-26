@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { nativeBrowserFixture } from '../../helpers/native-browser.mjs';
+import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 async function fixture(t) {
   const f = await nativeBrowserFixture(t);
@@ -109,7 +110,7 @@ for (const width of [1440, 390])
           .evaluate((element) => getComputedStyle(element).transitionDuration),
         '0s',
       );
-      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await assertNoHorizontalOverflow(page);
     },
   );
 

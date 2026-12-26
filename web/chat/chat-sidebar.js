@@ -6,6 +6,7 @@
 /** @import { Chat, ChatState } from './chat-state.js' */
 import { renderFirstAgent, wireFirstAgent } from '../settings/first-agent.js';
 import { unauthorized } from '../shared/api-client.js';
+import { showBadgeCount } from '../inbox/inbox-badge.js';
 import { $$, $, el, reconcileChildren } from '../shared/dom.js';
 import {
   CHANGE_INTERVAL,
@@ -16,11 +17,11 @@ import {
   viewingChat,
 } from './chat-state.js';
 import {
-  absorbPeople,
+  absorbThread,
   avatar,
   contentPreview,
   isMember,
-  members,
+  otherMembers,
   plural,
   title,
 } from './chat-people.js';
@@ -97,8 +98,7 @@ function renderUnreadTotal({ unread }, summary) {
   $('#missed-messages').hidden = !unread.enabled || !total;
   $('#missed-count').textContent = String(total);
   $('#missed-messages').setAttribute('aria-label', `Jump to unread: ${total} unread messages`);
-  $('#nav-unread').hidden = !unread.enabled || !total;
-  $('#nav-unread').textContent = total > 99 ? '99+' : String(total);
+  showBadgeCount($('#nav-unread'), total, unread.enabled);
   $('#open-nav').setAttribute(
     'aria-label',
     total
@@ -152,8 +152,7 @@ function listFor(state, thread, { observer, participants }) {
  * @param {{ summary: UnreadSummary, shown: Map<string, boolean>, arriving: boolean }} dots
  */
 function threadButton(chat, thread, { summary, shown, arriving }) {
-  const { state } = chat,
-    me = /** @type {Person} The sidebar shows a signed-in identity. */ (state.me);
+  const { state } = chat;
   const selected = viewingChat(state) && state.selected === thread.id,
     observer = thread.kind === 'direct' && !isMember(state, thread);
   const label = title(state, thread),
@@ -173,7 +172,7 @@ function threadButton(chat, thread, { summary, shown, arriving }) {
   copy.append(el('strong', '', label));
   const preview = threadPreview(thread, observer);
   button.title = preview;
-  const participants = members(thread).filter((person) => observer || person.id !== me.id),
+  const participants = otherMembers(state, thread),
     [only] = participants;
   // A conversation with one agent shows its activity in place of the preview.
   if (participants.length === 1 && only.kind === 'agent') {
@@ -296,33 +295,23 @@ export function renderSidebar(chat) {
   restoreFocus($('#sidebar'), focused);
   renderDirectPicker(state);
 }
-/**
- * Whether a page of the conversation list can load now, and from which cursor. A first page asked
- * for while another loads is queued; a page after the last one is not loaded.
- * @typedef {{ load: false, result: false | undefined } | { load: true, after: string }} ThreadPageStart
- * @param {ChatState} state @param {number} index @returns {ThreadPageStart}
- */
-function threadPageStart(state, index) {
-  if (!state.me) return { load: false, result: false };
-  if (state.threadBusy) {
-    if (index === 0) state.threadRefreshQueued = true;
-    return { load: false, result: false };
-  }
-  const after = index === 0 ? '0' : state.threadPages[index - 1]?.next;
-  if (after === undefined) return { load: false, result: undefined };
-  return { load: true, after };
-}
 /** @param {ChatState} state @param {number} index @param {any} result */
 function absorbThreadPage(state, index, result) {
   for (const thread of result.items) {
     // The custom directory owns these rows. Late activity pages cannot put
     // back a deleted channel or replace the open channel's full membership.
     if (customChannel(thread.id)) continue;
-    state.threads.set(thread.id, thread);
-    absorbPeople(state, members(thread));
+    absorbThread(state, thread);
   }
   state.threadPages[index] = { next: result.next_cursor, hasMore: result.has_more };
   if (index === 0) state.threadListDirty = false;
+}
+// Only the first page queues a refresh behind a pending load.
+/** @param {ChatState} state @param {number} index */
+function canLoadThreadPage(state, index) {
+  if (!state.me) return false;
+  if (state.threadBusy && index === 0) state.threadRefreshQueued = true;
+  return !state.threadBusy;
 }
 // The list is free again; a first page asked for meanwhile loads now.
 /** @param {Chat} chat */
@@ -340,14 +329,15 @@ function releaseThreadList(chat) {
 /** @param {Chat} chat */
 export async function loadThreadPage(chat, index = 0) {
   const { state, api } = chat;
-  const start = threadPageStart(state, index);
-  if (!start.load) return start.result;
+  if (!canLoadThreadPage(state, index)) return false;
+  const after = index === 0 ? '0' : state.threadPages[index - 1]?.next;
+  if (after === undefined) return;
   const epoch = state.epoch;
   state.threadBusy = true;
   $('button#more-threads').disabled = true;
   try {
     const result = await api(
-      `/threads?sort=activity&order=desc&after=${encodeURIComponent(start.after)}&limit=${PAGE_SIZE}&sidebar=1`,
+      `/threads?sort=activity&order=desc&after=${encodeURIComponent(after)}&limit=${PAGE_SIZE}&sidebar=1`,
     );
     if (epoch !== state.epoch) return;
     absorbThreadPage(state, index, result);
@@ -386,8 +376,7 @@ async function startDirect(chat, event) {
       data: { kind: 'direct', members: [id] },
     });
     if (epoch !== state.epoch) return;
-    state.threads.set(thread.id, thread);
-    absorbPeople(state, members(thread));
+    absorbThread(state, thread);
     $('#new-dm-form').hidden = true;
     $('#new-dm').setAttribute('aria-expanded', 'false');
     const opened = chat.actions.selectConversation(thread.id);

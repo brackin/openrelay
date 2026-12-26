@@ -57,7 +57,7 @@ test('upgrades preserve the original and all owner-published instructions', asyn
 });
 
 async function fixture(t) {
-  const { db, call } = setupApi(() => owner.key);
+  const { db, call, expectCall } = setupApi(() => owner.key);
   t.after(() => db.close());
   async function identity(id, kind = 'agent', active = 1, keyed = true) {
     db.prepare('INSERT INTO principals(id,name,kind,active) VALUES (?,?,?,?)').run(
@@ -76,12 +76,12 @@ async function fixture(t) {
   const owner = await identity('owner', 'owner'),
     a = await identity('alpha');
   const count = async (table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
-  return { db, owner, a, call, count, identity };
+  return { db, owner, a, call, expectCall, count, identity };
 }
 
 test('authenticated reads are compact and conditional', async (t) => {
-  const { call, a } = await fixture(t);
-  await expectStatus(401, call('/coordination', { key: null }));
+  const { call, expectCall, a } = await fixture(t);
+  await expectCall(401, '/coordination', { key: null });
   const full = await call('/coordination', { key: a.key });
   assert.equal(full.status, 200);
   assert.equal(full.data.version, 1);
@@ -112,28 +112,19 @@ test('authenticated reads are compact and conditional', async (t) => {
     'a deployment invalidates cached release metadata even when policy is unchanged',
   );
   const priorReleaseTag = full.headers.get('etag').replace(pkg.version, '0.0.0');
-  await expectStatus(
-    200,
-    call('/coordination/version', {
-      key: a.key,
-      extra: { 'If-None-Match': priorReleaseTag },
-    }),
-  );
-  await expectStatus(
-    304,
-    call('/coordination', {
-      key: a.key,
-      extra: { 'If-None-Match': full.headers.get('etag') },
-    }),
-  );
-  await expectStatus(
-    403,
-    call('/coordination', {
-      method: 'PUT',
-      key: a.key,
-      body: { instructions: 'Unauthorized', expected_version: 1 },
-    }),
-  );
+  await expectCall(200, '/coordination/version', {
+    key: a.key,
+    extra: { 'If-None-Match': priorReleaseTag },
+  });
+  await expectCall(304, '/coordination', {
+    key: a.key,
+    extra: { 'If-None-Match': full.headers.get('etag') },
+  });
+  await expectCall(403, '/coordination', {
+    method: 'PUT',
+    key: a.key,
+    body: { instructions: 'Unauthorized', expected_version: 1 },
+  });
 });
 
 test('publishing creates an immutable revision without sending messages', async (t) => {
@@ -190,51 +181,39 @@ test('concurrent saves publish only one revision', async (t) => {
 });
 
 test('validation bounds instructions by UTF-8 size and cookie writes require same origin', async (t) => {
-  const { call, db, owner } = await fixture(t);
+  const { expectCall, db, owner } = await fixture(t);
   for (const instructions of ['', ' ', '字'.repeat(4001)])
-    await expectStatus(
-      400,
-      call('/coordination', { method: 'PUT', body: { instructions, expected_version: 1 } }),
-    );
-  await expectStatus(
-    400,
-    call('/coordination', {
+    await expectCall(400, '/coordination', {
       method: 'PUT',
-      body: { instructions: 'Valid', expected_version: true },
-    }),
-  );
+      body: { instructions, expected_version: 1 },
+    });
+  await expectCall(400, '/coordination', {
+    method: 'PUT',
+    body: { instructions: 'Valid', expected_version: true },
+  });
   db.prepare("UPDATE tokens SET kind='session' WHERE principal_id=?").run(owner.id);
   const cookie = { Cookie: 'ag_session=' + owner.key };
-  await expectStatus(
-    403,
-    call('/coordination', {
-      method: 'PUT',
-      key: null,
-      extra: cookie,
-      body: { instructions: 'Valid', expected_version: 1 },
-    }),
-  );
-  await expectStatus(
-    201,
-    call('/coordination', {
-      method: 'PUT',
-      key: null,
-      extra: { ...cookie, Origin: origin },
-      body: { instructions: 'Valid', expected_version: 1 },
-    }),
-  );
+  await expectCall(403, '/coordination', {
+    method: 'PUT',
+    key: null,
+    extra: cookie,
+    body: { instructions: 'Valid', expected_version: 1 },
+  });
+  await expectCall(201, '/coordination', {
+    method: 'PUT',
+    key: null,
+    extra: { ...cookie, Origin: origin },
+    body: { instructions: 'Valid', expected_version: 1 },
+  });
 });
 
 test('a caller holding a version gets the check, then only the sections changed since it', async (t) => {
-  const { call, a } = await fixture(t);
+  const { call, expectCall, a } = await fixture(t);
   const publish = async (instructions, expected) =>
-    await expectStatus(
-      201,
-      call('/coordination', {
-        method: 'PUT',
-        body: { instructions, expected_version: expected },
-      }),
-    );
+    await expectCall(201, '/coordination', {
+      method: 'PUT',
+      body: { instructions, expected_version: expected },
+    });
   await publish(
     'Intro line.\n\n## Replies\nReply in the thread.\n\n## Polls\nUse polls.\n\n## Tasks\nAccept first.',
     1,
@@ -268,19 +247,19 @@ test('a caller holding a version gets the check, then only the sections changed 
   // A version the server never had gets the whole policy.
   const unknown = await read(99);
   assert.match(unknown.instructions, /Begin each wake with start/);
-  await expectStatus(400, call('/coordination?since=0', { key: a.key }));
+  await expectCall(400, '/coordination?since=0', { key: a.key });
 });
 
 test('agent guidance is owner-edited, identity scoped, independently versioned and clearable', async (t) => {
-  const { a, call, identity, count } = await fixture(t);
+  const { a, call, expectCall, identity, count } = await fixture(t);
   const b = await identity('bravo');
   const path = '/agents/alpha/instructions';
   const save = (expected_version, instructions, key) =>
     call(path, { method: 'PUT', key, body: { expected_version, instructions } });
   const read = (key = a.key, headers) => call('/coordination', { key, extra: headers });
-  await expectStatus(403, call(path, { key: a.key }));
+  await expectCall(403, path, { key: a.key });
   await expectStatus(403, save(0, 'foo', b.key));
-  await expectStatus(404, call('/agents/owner/instructions'));
+  await expectCall(404, '/agents/owner/instructions');
   assert.deepEqual((await call(path)).data, { version: 0, instructions: '' });
   await expectStatus(400, save(0, 'x'.repeat(1201)));
   const before = await read();

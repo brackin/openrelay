@@ -2,7 +2,8 @@ import { row, open, feed, refresh, untilFeed, holdMarkRead } from '../../helpers
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomChannelFixture as fixture } from '../../helpers/chat-browser.mjs';
-import { waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { waitForAppIdle, dispatchOnline } from '../../helpers/native-browser.mjs';
+import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 test(
   'Inbox shares addressed notifications, keeps previews unread and opens exact replies and DMs without losing drafts',
@@ -207,10 +208,7 @@ test(
     await row(page, message).waitFor();
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 720 });
-      assert.equal(
-        await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-        false,
-      );
+      await assertNoHorizontalOverflow(page);
       for (const selector of [
         '#inbox-open-nav',
         '.inbox-mark',
@@ -242,7 +240,7 @@ test(
       await route.fulfill({ response });
     });
     try {
-      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await dispatchOnline(page);
       await waiting;
       await page.locator('#logout').click();
       await page.locator('#auth-form').waitFor({ state: 'visible' });
@@ -323,7 +321,7 @@ test(
       completeOld();
     });
     try {
-      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await dispatchOnline(page);
       await waitingOld;
       await page.locator('.inbox-mark').click();
       await page.locator('.inbox-empty').waitFor({ state: 'visible' });

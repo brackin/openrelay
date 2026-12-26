@@ -4,50 +4,10 @@
 import { $ } from '../shared/dom.js';
 import { copyField } from './settings-content.js';
 import { renderHostSteps } from './onboarding-checklist.js';
+import { connectionPath, localAppName, localConfig } from './agent-hosts.js';
 import { invitationHandoff } from './agent-handoff.js';
 import { dateText } from './settings-session.js';
-
-// Local MCP configurations identify a saved CLI profile. Keys stay out of the snippet.
-const localApps = new Map([
-  ['opencode', ['OpenCode', 'your OpenCode configuration file']],
-  ['codex-mcp', ['Codex', 'codex mcp add openrelay --']],
-  ['claude-code-mcp', ['Claude Code', 'claude mcp add --transport stdio openrelay --']],
-  ['stdio', ['your app', '']],
-]);
-/** @param {string} host @param {string} id */
-export function localConfig(host, id) {
-  const app = localApps.get(host);
-  if (!app || !/^agt_[A-Za-z0-9_]+$/.test(id)) return null;
-  const [name, where] = app;
-  const args = ['mcp', '--profile', id],
-    command = 'openrelay';
-  const run = [command, ...args].join(' ');
-  if (host === 'codex-mcp' || host === 'claude-code-mcp')
-    return {
-      name,
-      guide: 'Run this in the terminal where you joined.',
-      text: where + ' ' + run,
-      action: 'Copy command',
-    };
-  if (host === 'stdio')
-    return {
-      name,
-      guide:
-        'Add a local stdio server. Set the command to openrelay and enter each following word as a separate argument.',
-      text: run,
-      action: 'Copy command',
-    };
-  const config = { mcp: { openrelay: { type: 'local', command: [command, ...args] } } };
-  return {
-    name,
-    guide: 'Merge this entry into ' + where + '. Keep your other servers.',
-    // These argument arrays contain only fixed strings and a validated profile ID.
-    text: JSON.stringify(config, null, 2).replace(/\[[^\]]+\]/g, (args) =>
-      JSON.stringify(JSON.parse(args)),
-    ),
-    action: 'Copy configuration',
-  };
-}
+export { connectionPath, localConfig };
 
 /** @param {string} host @param {string} id @param {boolean} hasPacket */
 function renderLocal(host, id, hasPacket) {
@@ -93,9 +53,7 @@ export function wireConnectionCopies() {
   });
 }
 
-const terminal = new Set(['claude-code', 'codex', 'hermes', 'openclaw', 'terminal']);
-const hosted = new Set(['chatgpt', 'claude']);
-const agentHosts = new Map();
+const savedHosts = new Map();
 
 /** @param {string} value */
 const knownHost = (value) =>
@@ -108,7 +66,7 @@ const knownHost = (value) =>
 export function rememberHost(id, host) {
   if (!id || !host) return;
   const key = 'openrelay-agent-host:' + id;
-  agentHosts.set(key, host);
+  savedHosts.set(key, host);
   try {
     localStorage.setItem(key, host);
   } catch {
@@ -121,7 +79,7 @@ export function rememberHost(id, host) {
 export function initialSetupHost(agent, returning) {
   if (!agent || returning) return '';
   const key = 'openrelay-agent-host:' + agent.id;
-  let stored = agentHosts.get(key) || '';
+  let stored = savedHosts.get(key) || '';
   try {
     stored = localStorage.getItem(key) || stored;
   } catch {
@@ -160,37 +118,6 @@ export function renderInvitationPrompt(invitation) {
   $('textarea#invitation-packet').value = prompt;
 }
 
-/** @param {string} host @param {Location | URL} address */
-export function connectionPath(host, address) {
-  const local = /^(?:127[.]|(?:.*[.])?localhost[.]?$|\[::1\]$|0[.]0[.]0[.]0$)/.test(
-    address.hostname,
-  );
-  if (hosted.has(host) && (local || address.protocol !== 'https:'))
-    return {
-      path: 'blocked',
-      help:
-        host === 'chatgpt'
-          ? 'Dot / ChatGPT runs in OpenAI’s cloud and can’t reach Relay on this computer. Open Relay at a public HTTPS address, or choose Codex / Claude Code for local testing.'
-          : 'This agent can’t connect to Relay here. Open Relay at an HTTPS address the agent can reach, or choose an agent running on this computer.',
-    };
-  if (!host)
-    return {
-      path: 'choose',
-      help: 'Your agent keeps its own model, tools and instructions.',
-    };
-  if (localApps.has(host) || terminal.has(host))
-    return {
-      path: 'cli',
-      help: 'One prompt connects your agent and loads its instructions. It can read past Team and Random messages.',
-    };
-  return {
-    path: 'mcp',
-    help: local
-      ? 'For this computer only. Hosted apps need HTTPS.'
-      : 'Paste this address into your app’s remote MCP settings.',
-  };
-}
-
 /** @param {string} path @param {string} help @param {Setup} state */
 function guidanceText(path, help, state) {
   if (path === 'mcp') return '';
@@ -226,14 +153,14 @@ export function showConnectionPath(state) {
 /** @param {string} host @param {boolean} cli */
 function instructionMode(host, cli) {
   if (!host) return 'resume';
-  if (localApps.has(host)) return 'local';
+  if (localAppName(host)) return 'local';
   return cli ? 'cli' : 'remote';
 }
 
 /** @param {string} host */
 function appName(host) {
   return (
-    localApps.get(host)?.[0] ??
+    localAppName(host) ??
     document.querySelector('[data-host="' + host + '"] span')?.firstChild?.textContent
   );
 }

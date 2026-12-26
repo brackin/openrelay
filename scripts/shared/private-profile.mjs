@@ -42,6 +42,32 @@ export const hasCredentials = (identity) =>
     (key) => typeof identity?.[key] === 'string' && identity[key].trim() !== '',
   );
 
+/**
+ * Commands pinned to a particular profile accept only matching environment overrides.
+ * @param {{ url: string, token: string }} profile
+ * @param {NodeJS.ProcessEnv} [env]
+ */
+export function conflictingOverrides(profile, env = process.env) {
+  const { OPENRELAY_URL: url, OPENRELAY_TOKEN: token } = env;
+  const instance = profile.url.replace(/\/$/, '');
+  return Boolean(
+    (url && url.replace(/\/$/, '') !== instance) || (token && token !== profile.token),
+  );
+}
+
+/**
+ * Start a child with the selected profile. Strip retired credentials too, since an older
+ * client may still recognize them.
+ * @param {string} profile
+ * @param {NodeJS.ProcessEnv} [env]
+ */
+export function profileEnvironment(profile, env = process.env) {
+  const child = { ...env, OPENRELAY_CONFIG: profile };
+  for (const prefix of ['OPENRELAY_', 'AGENTPEERCHAT_', 'AGENTGRAM_', 'AGENTPENPAL_'])
+    for (const key of ['TOKEN', 'URL']) delete child[prefix + key];
+  return child;
+}
+
 // Search supported profile homes in priority order. OPENRELAY_CONFIG can point anywhere.
 export const profileHomes = ['openrelay', 'agentpenpal', 'agentgram'];
 /** @param {string} directory */

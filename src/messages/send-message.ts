@@ -15,7 +15,7 @@ import { broadcastSequences } from './message-metadata';
 import { signalMessage } from './message-delivery';
 import { identifier, toolMembers, operation, reply, type SignedIn } from '../operations';
 import { sendBody, type Send } from './message-input';
-import { both, exists, many, one, shape, text as column, tx } from '../db';
+import { both, exists, one, shape, text as column, tx } from '../db';
 import { refuseClosed } from '../conversations/closed-topics';
 import { Message } from '../api-schemas';
 
@@ -113,13 +113,7 @@ function sendHash({
 }
 /** Replays an earlier send: the stored message, signalled again to recipients who have not acknowledged it. */
 async function resend(c: SignedIn, message: Stored) {
-  const recipients = many(
-    c.env.DB,
-    shape({ recipient_id: column }),
-    'SELECT recipient_id FROM deliveries WHERE message_seq=? AND acked_at IS NULL AND wake_requested=1',
-    message.seq,
-  ).map((r) => r.recipient_id);
-  await signalMessage(c, { message, recipients, replayed: true });
+  await signalMessage(c, { message, replayed: true });
   const saved = broadcastSequences(c.env, [message]).has(message.seq)
     ? { ...message, notify: 'all' as const }
     : message;

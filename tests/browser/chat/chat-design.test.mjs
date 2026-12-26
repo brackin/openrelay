@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { browserTest } from '../../helpers/native-browser.mjs';
+import { browserTest, topicButton } from '../../helpers/native-browser.mjs';
+import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 async function waitForUnread(f, predicate) {
   const until = Date.now() + 8000;
@@ -15,7 +16,6 @@ async function waitForUnread(f, predicate) {
 
 browserTest(
   'skip navigation focuses the workspace without a full-pane outline and preserves control focus rings',
-  { timeout: 45000 },
   async ({ page, send, muse, start }) => {
     await send(muse, 'Keep keyboard navigation clear.');
     await start();
@@ -85,7 +85,7 @@ browserTest(
     assert.match(await page.locator('#missed-messages').innerText(), /Jump to unread/);
     await page.locator('#close-nav').click();
     assert.equal(await page.locator('#open-nav').getAttribute('aria-expanded'), 'false');
-    await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+    await topicButton(page, root).click();
     await page.locator(`#topic-messages .message[data-message="${nested.id}"]`).waitFor();
     assert.equal(await page.locator('#topic-back-label').innerText(), 'Back to Team');
     assert.equal(await page.locator('#topic-context-name').innerText(), 'Muse');
@@ -113,9 +113,9 @@ browserTest(
     );
     assert.equal(await page.locator('#topic-send-note').innerText(), 'Visible to Team');
     assert.equal(await page.locator('#topic-send-note').isVisible(), true);
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await assertNoHorizontalOverflow(page);
     await page.setViewportSize({ width: 320, height: 720 });
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await assertNoHorizontalOverflow(page);
     await page.locator('#close-topic').click();
     assert.equal(
       await page.evaluate(() => document.activeElement?.dataset.id),

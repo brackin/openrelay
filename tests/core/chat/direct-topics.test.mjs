@@ -4,10 +4,8 @@ import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture, hash } from '../../helpers/conversation-api.mjs';
 import { migrate } from '../../../server/sqlite.mjs';
 
-async function direct(f) {
-  const result = await f.send({ to: [f.b.id], content: 'Private question' });
-  assert.equal(result.status, 201);
-  return result.data.message;
+function direct(f) {
+  return f.createMessage({ to: [f.b.id], content: 'Private question' });
 }
 
 test('existing DM clients gain nested topics while flat history, reply parents, deliveries and retries stay compatible', async (t) => {
@@ -18,11 +16,16 @@ test('existing DM clients gain nested topics while flat history, reply parents, 
   const first = await f.send(replyBody, { key: f.b.key, idempotencyKey: 'unchanged-client' });
   assert.equal(first.status, 201);
   const reply = first.data.message;
-  const nested = (await f.send({ thread_id: thread, reply_to: reply.id, content: 'Follow-up' }))
-    .data.message;
-  const ownReply = (
-    await f.send({ thread_id: thread, reply_to: nested.id, content: 'More context' })
-  ).data.message;
+  const nested = await f.createMessage({
+    thread_id: thread,
+    reply_to: reply.id,
+    content: 'Follow-up',
+  });
+  const ownReply = await f.createMessage({
+    thread_id: thread,
+    reply_to: nested.id,
+    content: 'More context',
+  });
   for (const item of [reply, nested, ownReply]) assert.equal(item.topic_root_id, root.id);
   assert.equal(nested.reply_to, reply.id);
   assert.equal(ownReply.reply_to, nested.id);
@@ -77,13 +80,16 @@ test('existing DM clients gain nested topics while flat history, reply parents, 
     [reply.id],
   );
   assert.equal(older.data.has_more, false);
-  const newest = (await f.send({ thread_id: thread, reply_to: root.id, content: 'Latest reply' }))
-    .data.message;
+  const newest = await f.createMessage({
+    thread_id: thread,
+    reply_to: root.id,
+    content: 'Latest reply',
+  });
   assert.deepEqual(
     (await f.call('/topics/' + root.id + '?after=' + ownReply.seq)).data.items.map((m) => m.id),
     [newest.id],
   );
-  await expectStatus(400, f.call('/topics/' + root.id + '?order=sideways'));
+  await f.expectCall(400, '/topics/' + root.id + '?order=sideways');
 });
 
 test('DM topics preserve private access and human observers cannot send or enroll themselves', async (t) => {
@@ -119,13 +125,12 @@ test('DM topics preserve private access and human observers cannot send or enrol
       .map((m) => m.principal_id),
     [f.b.id, f.a.id].sort(),
   );
-  const different = (await f.send({ thread_id: 'thr_team', content: 'A separate root' })).data
-    .message;
+  const different = await f.createMessage({ thread_id: 'thr_team', content: 'A separate root' });
   await expectStatus(404, f.send({ thread_id: thread, reply_to: different.id }));
-  await expectStatus(
-    404,
-    f.call('/topics/' + root.id + '/follow', { key: f.c.key, body: { following: true } }),
-  );
+  await f.expectCall(404, '/topics/' + root.id + '/follow', {
+    key: f.c.key,
+    body: { following: true },
+  });
   const follow = await f.call('/topics/' + root.id + '/follow', {
     key: f.b.key,
     body: { following: true },
@@ -138,10 +143,12 @@ test('root status refreshes old branches without bodies or read receipts and val
   const f = await conversationFixture(t),
     root = await direct(f),
     thread = root.thread_id;
-  const second = (await f.send({ thread_id: thread, content: 'New root' })).data.message;
-  const reply = (
-    await f.send({ thread_id: thread, reply_to: root.id, content: 'Reply to older root' })
-  ).data.message;
+  const second = await f.createMessage({ thread_id: thread, content: 'New root' });
+  const reply = await f.createMessage({
+    thread_id: thread,
+    reply_to: root.id,
+    content: 'Reply to older root',
+  });
   const check = (query) =>
     f.call('/threads/' + thread + '/topics/status' + query, { key: f.b.key });
   const status = await check('?message_ids=' + [second.id, root.id, second.id].join(','));
@@ -174,7 +181,7 @@ test('root status refreshes old branches without bodies or read receipts and val
     assert.equal((await check(query)).status, 400, query);
   for (const id of ['missing', reply.id])
     await expectStatus(404, check('?message_ids=' + root.id + ',' + id));
-  const outside = (await f.send({ thread_id: 'thr_team', content: 'Other thread' })).data.message;
+  const outside = await f.createMessage({ thread_id: 'thr_team', content: 'Other thread' });
   await expectStatus(404, check('?message_ids=' + outside.id));
   await f.call('/topics/' + root.id + '/read', { key: f.b.key, body: { through_seq: root.seq } });
   assert.equal((await check('?message_ids=' + root.id)).data.items[0].unread_count, 1);
@@ -185,8 +192,8 @@ test('newest thread/root pages and bounded reply pages support both live tails a
   const f = await conversationFixture(t),
     root = await direct(f),
     thread = root.thread_id;
-  const second = (await f.send({ thread_id: thread, content: 'Second root' })).data.message;
-  const third = (await f.send({ thread_id: thread, content: 'Third root' })).data.message;
+  const second = await f.createMessage({ thread_id: thread, content: 'Second root' });
+  const third = await f.createMessage({ thread_id: thread, content: 'Third root' });
   const newestRoots = await f.call('/threads/' + thread + '/topics?order=desc&limit=2', {
     key: f.owner.key,
   });
@@ -228,7 +235,7 @@ test('newest thread/root pages and bounded reply pages support both live tails a
   assert.ok(
     !(await f.call('/threads?order=desc')).data.items.some((item) => item.id === hidden.id),
   );
-  await expectStatus(400, f.call('/threads?order=invalid'));
+  await f.expectCall(400, '/threads?order=invalid');
   const replies = [];
   for (let n = 0; n < 6; n++) {
     const sent = await f.send({
@@ -362,7 +369,7 @@ test('0025 backfills nested private replies without changing delivery, hashes, r
     [reply.id, nested.id],
   );
   assert.equal((await f.call('/threads/legacy_dm')).data.items.length, 3);
-  await expectStatus(404, f.call('/topics/' + root.id, { key: f.c.key }));
+  await f.expectCall(404, '/topics/' + root.id, { key: f.c.key });
   const newNested = await f.send(
     { thread_id: 'legacy_dm', reply_to: nested.id, content: 'New reply to old nested reply' },
     { key: f.b.key },

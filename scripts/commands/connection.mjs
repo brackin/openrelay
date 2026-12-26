@@ -1,7 +1,11 @@
 // @ts-check
 // Agent identity, explicit connection confirmation and read-only notification diagnostics.
 import { instanceAddress } from '../shared/transport.mjs';
-import { assertProfileTarget, saveProfile } from '../shared/private-profile.mjs';
+import {
+  assertProfileTarget,
+  conflictingOverrides,
+  saveProfile,
+} from '../shared/private-profile.mjs';
 import { looksLikeOption, requireArgs, unexpected } from './input.mjs';
 import { route, WEBHOOK_PROVIDERS, WEBHOOK_STATES } from '../shared/routes.mjs';
 /** @typedef {import('./session.mjs').Session} Session */
@@ -95,17 +99,6 @@ async function wakeStatus(session) {
       : 'Webhook setup is unavailable through this connection. Open Settings → this agent’s Message notifications to check Grok Routine, Claude Routine, custom webhook, or MCP Events options. Keep the existing receiving preference; a connection alone does not authorize a schedule.',
   };
 }
-/** @param {import('../shared/private-profile.mjs').Profile} joining */
-function checkConnectOverrides(joining) {
-  const wrongUrl =
-    process.env.OPENRELAY_URL &&
-    process.env.OPENRELAY_URL.replace(/\/$/, '') !== joining.url.replace(/\/$/, '');
-  const wrongToken = process.env.OPENRELAY_TOKEN && process.env.OPENRELAY_TOKEN !== joining.token;
-  if (wrongUrl || wrongToken)
-    throw new Error(
-      'Clear conflicting OPENRELAY_URL / OPENRELAY_TOKEN overrides before connecting.',
-    );
-}
 /** @param {Session} session */
 async function connect({ args, config, request }) {
   if (args.length > 1 || (args.length === 1 && args[0] !== '--no-post'))
@@ -115,7 +108,10 @@ async function connect({ args, config, request }) {
   // connection input and OPENRELAY_CONFIG were both validated when the input was read.
   const joining = /** @type {import('../shared/private-profile.mjs').Profile} */ (config),
     path = /** @type {string} */ (process.env.OPENRELAY_CONFIG);
-  checkConnectOverrides(joining);
+  if (conflictingOverrides(joining))
+    throw new Error(
+      'Clear conflicting OPENRELAY_URL / OPENRELAY_TOKEN overrides before connecting.',
+    );
   await assertProfileTarget(path, joining);
   const identity = (await request(route('read_me'))).principal;
   if (identity.kind !== 'agent' || identity.id !== joining.principal_id)
@@ -154,12 +150,8 @@ export const connectionCommands = {
   async web({ args, rawInstance }) {
     if (args.length > 1 || args.some((arg) => !/^thr_[A-Za-z0-9_]{1,76}$/.test(arg)))
       throw new Error('Use web [THREAD_ID].');
-    let url;
-    try {
-      url = new URL(rawInstance);
-    } catch {
-      throw new Error('Use a valid HTTPS instance URL.');
-    }
+    const url = URL.parse(rawInstance);
+    if (!url) throw new Error('Use a valid HTTPS instance URL.');
     if (!instanceAddress(url))
       throw new Error(
         'Use an HTTPS instance URL without credentials, query or fragment (HTTP is allowed only for local development).',

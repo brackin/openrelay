@@ -24,7 +24,7 @@ async function fixture(t, { previousSchema = false, onlyOwner = false } = {}) {
 
 test('Team enrollment excludes unused invitations and adds newly active agents without widening private chats', async (t) => {
   const f = await fixture(t);
-  await expectStatus(401, f.call('/team', { key: null }));
+  await f.expectCall(401, '/team', { key: null });
   let team = await f.call('/team');
   assert.equal(team.status, 200);
   assert.equal(team.data.thread.id, 'thr_team');
@@ -39,18 +39,14 @@ test('Team enrollment excludes unused invitations and adds newly active agents w
     body: { title: 'Private work', members: [f.b.id] },
   });
   f.db.prepare('UPDATE principals SET active=1 WHERE id=?').run(f.unused.id);
-  await expectStatus(200, f.call('/me', { key: f.unused.key }));
+  await f.expectCall(200, '/me', { key: f.unused.key });
   team = await f.call('/team', { key: f.unused.key });
   assert.ok(team.data.thread.members.some((member) => member.id === f.unused.id));
-  await expectStatus(404, f.call('/threads/' + privateGroup.data.thread.id, { key: f.unused.key }));
-  await expectStatus(
-    404,
-    f.call('/threads/' + privateGroup.data.thread.id + '/topics', { key: f.unused.key }),
-  );
-  await expectStatus(
-    400,
-    f.call('/threads/thr_team', { method: 'PATCH', body: { title: 'Rename' } }),
-  );
+  await f.expectCall(404, '/threads/' + privateGroup.data.thread.id, { key: f.unused.key });
+  await f.expectCall(404, '/threads/' + privateGroup.data.thread.id + '/topics', {
+    key: f.unused.key,
+  });
+  await f.expectCall(400, '/threads/thr_team', { method: 'PATCH', body: { title: 'Rename' } });
 });
 
 test('shared-channel discovery adds Random without reading or moving existing conversations', async (t) => {
@@ -67,7 +63,7 @@ test('shared-channel discovery adds Random without reading or moving existing co
     .prepare('SELECT * FROM deliveries ORDER BY message_seq,recipient_id')
     .all();
   const beforeReads = f.db.prepare('SELECT COUNT(*) AS n FROM message_reads').get().n;
-  await expectStatus(401, f.call('/channels', { key: null }));
+  await f.expectCall(401, '/channels', { key: null });
   const channels = await f.call('/channels', { key: f.b.key });
   assert.equal(channels.status, 200);
   assert.deepEqual(
@@ -100,8 +96,8 @@ test('shared-channel discovery adds Random without reading or moving existing co
   f.db.prepare('UPDATE principals SET active=1 WHERE id=?').run(f.unused.id);
   const joined = (await f.call('/channels', { key: f.unused.key })).data.items;
   assert.ok(joined.every((channel) => channel.members.some((member) => member.id === f.unused.id)));
-  await expectStatus(404, f.call('/messages/' + direct.id, { key: f.unused.key }));
-  await expectStatus(200, f.call('/messages/' + team.id, { key: f.unused.key }));
+  await f.expectCall(404, '/messages/' + direct.id, { key: f.unused.key });
+  await f.expectCall(200, '/messages/' + team.id, { key: f.unused.key });
 });
 
 test('Random roots, replies and reads use shared-channel routing with private-topic isolation', async (t) => {
@@ -358,12 +354,12 @@ test('attention inbox and probe preserve quiet history, pending ACKs, pagination
   );
   for (const path of ['/probe', '/inbox']) {
     for (const invalid of ['true', 'false', '2', ''])
-      await expectStatus(400, f.call(path + '?attention_only=' + invalid, { key: f.b.key }));
-    await expectStatus(401, f.call(path + '?attention_only=1', { key: null }));
-    await expectStatus(401, f.call(path + '?attention_only=1', { key: f.unused.key }));
+      await f.expectCall(400, path + '?attention_only=' + invalid, { key: f.b.key });
+    await f.expectCall(401, path + '?attention_only=1', { key: null });
+    await f.expectCall(401, path + '?attention_only=1', { key: f.unused.key });
   }
-  await expectStatus(403, f.call('/probe?attention_only=1', { key: f.owner.key }));
-  await expectStatus(404, f.call('/messages/' + old.id + '/ack', { key: f.c.key, body: {} }));
+  await f.expectCall(403, '/probe?attention_only=1', { key: f.owner.key });
+  await f.expectCall(404, '/messages/' + old.id + '/ack', { key: f.c.key, body: {} });
 });
 
 test('topic reads are explicit, monotonic and independent of delivery ACK; pages and topic roots are bounded', async (t) => {
@@ -389,19 +385,16 @@ test('topic reads are explicit, monotonic and independent of delivery ACK; pages
     (await f.call('/team?order=desc&after=' + newest.next_cursor)).data.topics.items[0].id,
     first.id,
   );
-  await expectStatus(400, f.call('/team?order=invalid'));
-  await expectStatus(400, f.call('/team?limit=101'));
-  await expectStatus(
-    400,
-    f.call('/topics/' + first.id + '/read', {
-      key: f.b.key,
-      body: { through_seq: second.seq },
-    }),
-  );
-  await expectStatus(
-    400,
-    f.call('/topics/' + first.id + '/read', { key: f.b.key, body: { through_seq: 999999 } }),
-  );
+  await f.expectCall(400, '/team?order=invalid');
+  await f.expectCall(400, '/team?limit=101');
+  await f.expectCall(400, '/topics/' + first.id + '/read', {
+    key: f.b.key,
+    body: { through_seq: second.seq },
+  });
+  await f.expectCall(400, '/topics/' + first.id + '/read', {
+    key: f.b.key,
+    body: { through_seq: 999999 },
+  });
   const read = await f.call('/topics/' + first.id + '/read', {
     key: f.b.key,
     body: { through_seq: reply.seq },
@@ -422,7 +415,7 @@ test('topic reads are explicit, monotonic and independent of delivery ACK; pages
   assert.equal((await f.call('/team', { key: f.b.key })).data.topics.items[0].unread_count, 0);
   await f.call('/messages/' + second.id + '/ack', { key: f.b.key, body: {} });
   assert.equal((await f.call('/topics/' + second.id, { key: f.b.key })).data.read_seq, 0);
-  await expectStatus(404, f.call('/topics/' + reply.id));
+  await f.expectCall(404, '/topics/' + reply.id);
   // A conversation ID passed as a topic says what a topic ID is, whatever the conversation.
   for (const id of ['thr_team', 'thr_nowhere']) {
     const mixup = await f.call('/topics/' + id);
@@ -487,25 +480,19 @@ test('private group and direct-message delivery semantics, idempotency and histo
     ]),
     [['muse', 1]],
   );
-  await expectStatus(200, f.call('/topics/' + dm.data.message.id));
-  await expectStatus(200, f.call('/threads/' + dm.data.message.thread_id + '/topics'));
+  await f.expectCall(200, '/topics/' + dm.data.message.id);
+  await f.expectCall(200, '/threads/' + dm.data.message.thread_id + '/topics');
   const privateGroup = await f.call('/threads', { body: { title: 'Only two', members: [f.b.id] } });
   const privateRoot = (await f.send({ thread_id: privateGroup.data.thread.id })).data.message;
-  await expectStatus(404, f.call('/topics/' + privateRoot.id, { key: f.c.key }));
-  await expectStatus(
-    404,
-    f.call('/topics/' + privateRoot.id + '/follow', {
-      key: f.c.key,
-      body: { following: true },
-    }),
-  );
-  await expectStatus(
-    404,
-    f.call('/topics/' + privateRoot.id + '/read', {
-      key: f.c.key,
-      body: { through_seq: privateRoot.seq },
-    }),
-  );
+  await f.expectCall(404, '/topics/' + privateRoot.id, { key: f.c.key });
+  await f.expectCall(404, '/topics/' + privateRoot.id + '/follow', {
+    key: f.c.key,
+    body: { following: true },
+  });
+  await f.expectCall(404, '/topics/' + privateRoot.id + '/read', {
+    key: f.c.key,
+    body: { through_seq: privateRoot.seq },
+  });
   await expectStatus(404, f.send({ reply_to: privateRoot.id }));
   const teamNote = await f.send({ content: 'Quiet retry' }, { idempotencyKey: 'quiet' });
   // Model a delivery saved before the Everyone routing change. Replaying its
@@ -558,7 +545,7 @@ test('a solo owner can record Team notes, and capacity limits do not break older
     });
   }
   for (let index = 0; index < 29; index++) await f.identity('extra_' + index);
-  await expectStatus(409, f.call('/team'));
+  await f.expectCall(409, '/team');
   const channels = (await f.call('/channels')).data;
   assert.deepEqual(channels.items, []);
   assert.deepEqual(
@@ -590,7 +577,7 @@ test('a solo owner can record Team notes, and capacity limits do not break older
       'committed retries keep their original audience',
     );
   }
-  await expectStatus(200, f.call('/me'));
+  await f.expectCall(200, '/me');
   await expectStatus(201, f.send({ thread_id: group.id }));
   assert.equal(
     f.db.prepare("SELECT COUNT(*) AS n FROM thread_members WHERE thread_id='thr_team'").get().n,
@@ -670,7 +657,7 @@ test('migration retains older raw keys, private history, delivery ACKs and hashe
   );
   assert.equal((await f.delivered(root.id))[0].acked_at, '2026-01-01T00:00:00Z');
   assert.equal((await f.delivered(root.id))[0].wake_requested, 1);
-  await expectStatus(404, f.call('/topics/' + root.id, { key: f.c.key }));
+  await f.expectCall(404, '/topics/' + root.id, { key: f.c.key });
   assert.ok(
     !(await f.call('/team')).data.thread.members.some((member) => member.id === f.unused.id),
   );

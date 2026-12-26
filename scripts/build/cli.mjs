@@ -52,7 +52,7 @@ await writeFile(
 await cp('skills/openrelay/references', directory + '/references', { recursive: true });
 
 // npm names its output after the manifest. Always publish under a stable download name.
-async function pack(cwd, filename) {
+async function publish(cwd, filename) {
   // Use npm's own entry point when launched by npm, including on Windows where npm is a .cmd shim.
   const npm = process.env.npm_execpath;
   const args = ['pack', '--json', '--pack-destination', resolve('dist')];
@@ -64,11 +64,7 @@ async function pack(cwd, filename) {
   if (result.status !== 0)
     throw new Error(result.stderr || 'npm pack failed (' + (result.signal ?? result.status) + ').');
   await rename('dist/' + JSON.parse(result.stdout)[0].filename, 'dist/' + filename);
-}
-
-async function publish(cwd, archive) {
-  await pack(cwd, archive);
-  await copyFile('dist/' + archive, 'public/' + archive);
+  await copyFile('dist/' + filename, 'public/' + filename);
 }
 
 const client = {

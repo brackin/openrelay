@@ -54,10 +54,11 @@ export function refreshActivity(state, { force = false } = {}) {
 }
 /** @param {ChatState} state @param {string} id */
 export function personAvatar(state, id, { activity = false } = {}) {
-  const element = el('span', 'person-avatar');
+  const element = el('span', 'person-avatar'),
+    name = personName(state, id);
   element.dataset.personId = id;
-  element.title = personName(state, id);
-  element.append(avatar(state, personName(state, id), id));
+  element.title = name;
+  element.append(avatar(state, name, id));
   if (activity && state.people.get(id)?.kind === 'agent') {
     element.dataset.activityId = id;
     const dot = el('span', 'presence-dot');
@@ -69,7 +70,8 @@ export function personAvatar(state, id, { activity = false } = {}) {
 }
 /** @param {ChatState} state */
 export function resetPresence(state) {
-  state.presenceGeneration++;
+  // Keep the single request slot occupied until the old request settles.
+  if (state.presencePending) state.presencePending.stale = true;
   state.presence.clear();
   state.presenceAvailable = false;
   state.presenceObservedAt = null;
@@ -97,24 +99,21 @@ function absorbPresence(state, presence) {
 /** @param {Chat} chat */
 export async function refreshPresence({ state, api }, { force = false } = {}) {
   if (!presenceDue(state, force)) return;
-  const generation = state.presenceGeneration,
-    token = {};
-  state.presencePending = token;
+  const request = { stale: false };
+  state.presencePending = request;
   state.presenceRequestedAt = Date.now();
-  // Signing in or out, or going offline, resets presence and its generation.
-  const valid = () => generation === state.presenceGeneration;
   try {
     const presence = await api('/agents/presence');
-    if (!valid()) return;
+    if (request.stale) return;
     absorbPresence(state, presence);
     refreshActivity(state, { force: true });
   } catch (error) {
-    if (!valid() || unauthorized(error)) return;
+    if (request.stale || unauthorized(error)) return;
     // Activity is optional metadata. A failed lookup must neither imply that
     // an agent is offline nor interrupt loading the conversation itself.
     state.presenceAvailable = false;
     refreshActivity(state, { force: true });
   } finally {
-    if (state.presencePending === token) state.presencePending = null;
+    if (state.presencePending === request) state.presencePending = null;
   }
 }

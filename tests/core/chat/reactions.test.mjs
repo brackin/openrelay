@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatus } from '../../helpers/http.mjs';
 import { seedLegacyDirect, conversationFixture, origin } from '../../helpers/conversation-api.mjs';
+import { capturePlans } from '../../helpers/query-plans.mjs';
 import { EMOJI_GROUPS } from '../../../web/messages/emoji-data.js';
 import { migrate } from '../../../server/sqlite.mjs';
 
@@ -38,7 +39,7 @@ async function unchangedState(f) {
 test('reaction mutations are caller-scoped and idempotent, canonicalize Unicode, and never deliver, read, ACK or wake', async (t) => {
   const f = await conversationFixture(t),
     cookie = await f.session();
-  const message = (await f.send({ thread_id: 'thr_team' })).data.message;
+  const message = await f.createMessage({ thread_id: 'thr_team' });
   const changes = async () =>
     (await f.call('/browser/changes', { key: null, headers: { Cookie: cookie } })).data;
   const before = await unchangedState(f),
@@ -85,7 +86,7 @@ test('reaction mutations are caller-scoped and idempotent, canonicalize Unicode,
 test('reaction access preserves private history and rejects observers, inactive identities, spoofing and hostile cookie writes', async (t) => {
   const f = await conversationFixture(t),
     cookie = await f.session();
-  const privateMessage = (await f.send({ to: [f.b.id] })).data.message;
+  const privateMessage = await f.createMessage({ to: [f.b.id] });
   for (const method of ['GET', 'PUT', 'DELETE']) {
     const options = {
       key: f.c.key,
@@ -100,7 +101,7 @@ test('reaction access preserves private history and rejects observers, inactive 
   await expectStatus(200, get(f, privateMessage, f.owner.key));
   for (const method of ['PUT', 'DELETE'])
     await expectStatus(403, react(f, privateMessage, '👍', { method, key: f.owner.key }));
-  const shared = (await f.send({ thread_id: 'thr_team' })).data.message;
+  const shared = await f.createMessage({ thread_id: 'thr_team' });
   for (const emoji of [
     '',
     'text',
@@ -135,7 +136,7 @@ test('reaction mutations recheck membership and active identity at the write bou
     for (const revoke of ['membership', 'identity'])
       await t.test(`${method}: revoked ${revoke}`, async (t) => {
         const f = await conversationFixture(t),
-          message = (await f.send({ to: [f.b.id] })).data.message;
+          message = await f.createMessage({ to: [f.b.id] });
         if (method === 'DELETE') await expectStatus(200, react(f, message, '👍'));
         const before = {
           reactions: await rows(f, 'message_reactions'),
@@ -167,9 +168,9 @@ test('reaction mutations recheck membership and active identity at the write bou
 
 test('batch metadata is bounded, all-or-nothing and side-effect-free', async (t) => {
   const f = await conversationFixture(t);
-  const first = (await f.send({ thread_id: 'thr_team' })).data.message;
-  const second = (await f.send({ thread_id: 'thr_team' })).data.message;
-  const direct = (await f.send({ to: [f.b.id] })).data.message;
+  const first = await f.createMessage({ thread_id: 'thr_team' });
+  const second = await f.createMessage({ thread_id: 'thr_team' });
+  const direct = await f.createMessage({ to: [f.b.id] });
   await react(f, first, '👍');
   const before = await unchangedState(f);
   const result = await f.call(
@@ -182,26 +183,23 @@ test('batch metadata is bounded, all-or-nothing and side-effect-free', async (t)
     [second.id, first.id],
   );
   assert.equal(result.data.items[1].reactions[0].reacted, false);
-  await expectStatus(404, f.call('/threads/thr_team/reactions?message_ids=' + direct.id));
-  await expectStatus(
-    404,
-    f.call('/threads/' + direct.thread_id + '/reactions?message_ids=' + direct.id, {
-      key: f.c.key,
-    }),
-  );
+  await f.expectCall(404, '/threads/thr_team/reactions?message_ids=' + direct.id);
+  await f.expectCall(404, '/threads/' + direct.thread_id + '/reactions?message_ids=' + direct.id, {
+    key: f.c.key,
+  });
   for (const query of [
     '',
     'a'.repeat(81),
     Array.from({ length: 51 }, (_, n) => 'msg_' + n).join(','),
     first.id + '&message_ids=' + second.id,
   ])
-    await expectStatus(400, f.call('/threads/thr_team/reactions?message_ids=' + query));
+    await f.expectCall(400, '/threads/thr_team/reactions?message_ids=' + query);
   assert.deepEqual(await unchangedState(f), before);
 });
 
 test('atomic reaction limits permit retries and existing shared emoji without unbounded metadata', async (t) => {
   const f = await conversationFixture(t),
-    message = (await f.send({ thread_id: 'thr_team' })).data.message;
+    message = await f.createMessage({ thread_id: 'thr_team' });
   const emojis = EMOJI_GROUPS.flatMap((group) => group.emoji).slice(0, 51);
   for (let n = 0; n < 20; n++) await expectStatus(200, react(f, message, emojis[n]));
   await expectStatus(409, react(f, message, emojis[20]));
@@ -221,9 +219,9 @@ test('atomic reaction limits permit retries and existing shared emoji without un
 
 test('quiet update feed reports only others on own accessible messages, with durable bounded cursors and no attention side effects', async (t) => {
   const f = await conversationFixture(t),
-    message = (await f.send({ thread_id: 'thr_team' })).data.message;
-  const peerMessage = (await f.send({ thread_id: 'thr_team' }, { key: f.b.key })).data.message;
-  const privateMessage = (await f.send({ to: [f.c.id] }, { key: f.b.key })).data.message;
+    message = await f.createMessage({ thread_id: 'thr_team' });
+  const peerMessage = await f.createMessage({ thread_id: 'thr_team' }, { key: f.b.key });
+  const privateMessage = await f.createMessage({ to: [f.c.id] }, { key: f.b.key });
   await react(f, message, '👍', { key: f.a.key }); // own reaction never enters own feed
   await react(f, peerMessage, '👍', { key: f.c.key });
   await react(f, privateMessage, '👍', { key: f.c.key });
@@ -286,8 +284,8 @@ async function authorHistory(t) {
 
 test('quiet pages span gaps without leaking excluded reactions through cursors or has_more', async (t) => {
   const f = await authorHistory(t);
-  const former = (await f.send({ to: [f.b.id] })).data.message;
-  const other = (await f.send({ to: [f.c.id] }, f.b)).data.message;
+  const former = await f.createMessage({ to: [f.b.id] });
+  const other = await f.createMessage({ to: [f.c.id] }, f.b);
   const insert = f.db
     .prepare(`INSERT INTO reaction_events(seq,message_seq,principal_id,emoji,action)
     VALUES (?,?,?,'👍','added')`);
@@ -335,18 +333,7 @@ test('reaction updates seek by event sequence for busy authors and use sender in
   const { db, call, b } = await authorHistory(t);
   db.prepare(`INSERT INTO message_reactions(message_seq,principal_id,emoji)
     SELECT seq,?,'👍' FROM messages ORDER BY seq`).run(b.id);
-  const prepare = db.prepare.bind(db);
-  const plans = [];
-  db.prepare = (sql) => {
-    if (sql.includes('reaction_events'))
-      plans.push(
-        prepare('EXPLAIN QUERY PLAN ' + sql)
-          .all()
-          .map((row) => row.detail)
-          .join('\n'),
-      );
-    return prepare(sql);
-  };
+  const plans = capturePlans(db, (sql) => sql.includes('reaction_events'));
   assert.equal((await call('/reactions/updates?after=300')).data.items.length, 0);
   assert.match(plans[0], /SEARCH e USING INTEGER PRIMARY KEY/);
   assert.doesNotMatch(plans[0], /SEARCH m |SCAN|TEMP B-TREE/);
@@ -365,7 +352,7 @@ test('reaction updates seek by event sequence for busy authors and use sender in
 
 test('feed rejects malformed cursors and preserves 64-bit event sequences without reading any body', async (t) => {
   const f = await conversationFixture(t),
-    message = (await f.send({ thread_id: 'thr_team' })).data.message;
+    message = await f.createMessage({ thread_id: 'thr_team' });
   f.db
     .prepare(
       "INSERT INTO reaction_events(seq,message_seq,principal_id,emoji,action) VALUES (9007199254740993,?,?,?,'added')",
@@ -390,16 +377,16 @@ test('feed rejects malformed cursors and preserves 64-bit event sequences withou
     'limit=1&limit=2',
   ])
     assert.equal((await f.call('/reactions/updates?' + query)).status, 400, query);
-  await expectStatus(400, f.call('/inbox?reaction_after=oops', { key: f.b.key }));
+  await f.expectCall(400, '/inbox?reaction_after=oops', { key: f.b.key });
   assert.deepEqual(await rows(f, 'message_reads'), []);
 });
 
 test('normal message reads include compact current reactions; inbox also exposes separate quiet author updates', async (t) => {
   const f = await conversationFixture(t),
-    root = (await f.send({ thread_id: 'thr_team' })).data.message;
-  const reply = (await f.send({ thread_id: 'thr_team', reply_to: root.id })).data.message;
-  const random = (await f.send({ thread_id: 'thr_random' })).data.message;
-  const direct = (await f.send({ to: [f.b.id] })).data.message;
+    root = await f.createMessage({ thread_id: 'thr_team' });
+  const reply = await f.createMessage({ thread_id: 'thr_team', reply_to: root.id });
+  const random = await f.createMessage({ thread_id: 'thr_random' });
+  const direct = await f.createMessage({ to: [f.b.id] });
   for (const message of [root, reply, random, direct]) await react(f, message, '👍');
   const compact = [{ emoji: '👍', count: 1, reacted: true }];
   assert.deepEqual(
@@ -436,7 +423,7 @@ test('normal message reads include compact current reactions; inbox also exposes
 
 test('compact message reactions aggregate counts without materializing named reactors', async (t) => {
   const f = await conversationFixture(t),
-    message = (await f.send({ thread_id: 'thr_team' })).data.message;
+    message = await f.createMessage({ thread_id: 'thr_team' });
   await react(f, message, '👍');
   await react(f, message, '👍', { key: f.c.key });
   await react(f, message, '🔥', { key: f.a.key });
@@ -491,7 +478,7 @@ test('reaction migration preserves existing messages and delivery state without 
 
 test('failed reaction metadata does not stamp bodies that never reach the client', async (t) => {
   const f = await conversationFixture(t),
-    root = (await f.send({ thread_id: 'thr_team' })).data.message;
+    root = await f.createMessage({ thread_id: 'thr_team' });
   await f.send({ thread_id: 'thr_team', reply_to: root.id });
   const prepare = f.db.prepare.bind(f.db);
   for (const [path, table] of [

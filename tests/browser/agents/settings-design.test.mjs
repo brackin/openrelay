@@ -5,6 +5,7 @@ import {
   nativeBrowserFixture,
   waitForAppIdle,
 } from '../../helpers/native-browser.mjs';
+import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 test('Settings follows the chat typography and navigation layout', async (t) => {
   const f = await nativeBrowserFixture(t);
@@ -104,10 +105,7 @@ browserTest(
     await page.locator('#wake-close').click();
     await page.locator('#agent-detail-close').click();
     await page.setViewportSize({ width: 390, height: 844 });
-    assert.equal(
-      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-      false,
-    );
+    await assertNoHorizontalOverflow(page);
     assert.ok(
       (await page.evaluate(() => document.documentElement.scrollHeight)) < 1500,
       'three-agent overview stays compact',
@@ -198,134 +196,129 @@ browserTest(
   },
 );
 
-browserTest(
-  'Chat and Settings share default, saved and fallback avatars',
-  { timeout: 45000 },
-  async (f) => {
-    const { page, muse, grok, codex } = f;
-    await f.start();
-    const headerIcon = (person) =>
-      page.locator(`#thread-avatars [data-person-id="${person.id}"] .avatar`);
-    const settingsIcon = (person) =>
-      page
-        .locator('.agent-card')
-        .filter({ has: page.locator(`[data-agent-id="${person.id}"]`) })
-        .locator('.avatar')
-        .first();
-    const fallback = (icon) =>
-      icon.evaluate((node) => ({
-        text: node.textContent,
-        background: getComputedStyle(node).backgroundColor,
-        color: getComputedStyle(node).color,
-        hidden: node.getAttribute('aria-hidden'),
-      }));
-    for (const [person, preset] of [
-      [muse.principal, 'muse'],
-      [grok.principal, 'grok'],
-    ]) {
-      assert.equal(
-        await headerIcon(person).locator('img').getAttribute('src'),
-        '/avatars/' + preset + '.svg',
-      );
-    }
-    assert.equal(await headerIcon(codex.principal).locator('img').count(), 0);
-    assert.equal(await headerIcon(codex.principal).innerText(), 'C');
-    const codexAppearance = await fallback(headerIcon(codex.principal));
-    await page.goto(f.base + '/agents.html');
-    await page.locator('.agent-card').first().waitFor();
-    assert.deepEqual(await fallback(settingsIcon(codex.principal)), codexAppearance);
+browserTest('Chat and Settings share default, saved and fallback avatars', async (f) => {
+  const { page, muse, grok, codex } = f;
+  await f.start();
+  const headerIcon = (person) =>
+    page.locator(`#thread-avatars [data-person-id="${person.id}"] .avatar`);
+  const settingsIcon = (person) =>
+    page
+      .locator('.agent-card')
+      .filter({ has: page.locator(`[data-agent-id="${person.id}"]`) })
+      .locator('.avatar')
+      .first();
+  const fallback = (icon) =>
+    icon.evaluate((node) => ({
+      text: node.textContent,
+      background: getComputedStyle(node).backgroundColor,
+      color: getComputedStyle(node).color,
+      hidden: node.getAttribute('aria-hidden'),
+    }));
+  for (const [person, preset] of [
+    [muse.principal, 'muse'],
+    [grok.principal, 'grok'],
+  ]) {
     assert.equal(
-      await settingsIcon(muse.principal).locator('img').getAttribute('src'),
-      '/avatars/muse.svg',
+      await headerIcon(person).locator('img').getAttribute('src'),
+      '/avatars/' + preset + '.svg',
     );
-    const upload =
-      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBc8AAAAASUVORK5CYII=';
-    for (const [person, avatar] of [
-      [muse.principal, 'preset:dots'],
-      [grok.principal, upload],
-    ]) {
-      const response = await page.request.patch(`${f.base}/api/v1/principals/${person.id}`, {
-        headers: { Origin: f.base },
-        data: { avatar },
-      });
-      assert.equal(response.ok(), true);
-    }
-    const sent = await f.send(muse, 'The same saved icon follows this message.', {
-      notify: 'all',
+  }
+  assert.equal(await headerIcon(codex.principal).locator('img').count(), 0);
+  assert.equal(await headerIcon(codex.principal).innerText(), 'C');
+  const codexAppearance = await fallback(headerIcon(codex.principal));
+  await page.goto(f.base + '/agents.html');
+  await page.locator('.agent-card').first().waitFor();
+  assert.deepEqual(await fallback(settingsIcon(codex.principal)), codexAppearance);
+  assert.equal(
+    await settingsIcon(muse.principal).locator('img').getAttribute('src'),
+    '/avatars/muse.svg',
+  );
+  const upload =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBc8AAAAASUVORK5CYII=';
+  for (const [person, avatar] of [
+    [muse.principal, 'preset:dots'],
+    [grok.principal, upload],
+  ]) {
+    const response = await page.request.patch(`${f.base}/api/v1/principals/${person.id}`, {
+      headers: { Origin: f.base },
+      data: { avatar },
     });
-    await page.reload();
-    await page.locator('.agent-card').first().waitFor();
-    assert.equal(
-      await settingsIcon(muse.principal).locator('img').getAttribute('src'),
-      '/avatars/dots.svg',
-      'saved preset is available without opening details',
-    );
-    assert.equal(await settingsIcon(grok.principal).locator('img').getAttribute('src'), upload);
-    await page.goto(f.base + '/');
-    await page.locator('#workspace').waitFor();
-    await waitForAppIdle(page);
-    assert.equal(
-      await headerIcon(muse.principal).locator('img').getAttribute('src'),
-      '/avatars/dots.svg',
-    );
-    assert.equal(await headerIcon(grok.principal).locator('img').getAttribute('src'), upload);
-    assert.equal(
-      await page
-        .locator(`.message[data-message="${sent.id}"] > .person-avatar img`)
-        .getAttribute('src'),
-      '/avatars/dots.svg',
-    );
-    assert.deepEqual(await fallback(headerIcon(codex.principal)), codexAppearance);
+    assert.equal(response.ok(), true);
+  }
+  const sent = await f.send(muse, 'The same saved icon follows this message.', {
+    notify: 'all',
+  });
+  await page.reload();
+  await page.locator('.agent-card').first().waitFor();
+  assert.equal(
+    await settingsIcon(muse.principal).locator('img').getAttribute('src'),
+    '/avatars/dots.svg',
+    'saved preset is available without opening details',
+  );
+  assert.equal(await settingsIcon(grok.principal).locator('img').getAttribute('src'), upload);
+  await page.goto(f.base + '/');
+  await page.locator('#workspace').waitFor();
+  await waitForAppIdle(page);
+  assert.equal(
+    await headerIcon(muse.principal).locator('img').getAttribute('src'),
+    '/avatars/dots.svg',
+  );
+  assert.equal(await headerIcon(grok.principal).locator('img').getAttribute('src'), upload);
+  assert.equal(
+    await page
+      .locator(`.message[data-message="${sent.id}"] > .person-avatar img`)
+      .getAttribute('src'),
+    '/avatars/dots.svg',
+  );
+  assert.deepEqual(await fallback(headerIcon(codex.principal)), codexAppearance);
 
-    await page.goto(f.base + '/agents.html');
-    await page.locator('.agent-card').first().waitFor();
-    await page.locator(`[data-agent-id="${muse.principal.id}"]`).click();
-    await page.locator('#agent-edit summary').click();
-    await page.getByRole('button', { name: 'Initials icon', exact: true }).click();
-    await page.locator('#agent-profile-save').click();
-    await page.waitForFunction(
-      () => document.querySelector('#agent-profile-result').textContent === 'Changes saved.',
-    );
-    assert.equal(
-      (await f.api('/me', muse.token.token)).principal.avatar,
-      null,
-      'resetting the icon persists an explicit null',
-    );
-    await page.locator('#agent-detail-close').click();
-    await page.locator(`[data-agent-id="${codex.principal.id}"]`).click();
-    await page.locator('#agent-edit summary').click();
-    await page.locator('#agent-profile-name').fill('Dot');
-    await page.locator('#agent-profile-save').click();
-    await page.waitForFunction(
-      () => document.querySelector('#agent-profile-result').textContent === 'Changes saved.',
-    );
-    const renamed = (await f.api('/me', codex.token.token)).principal;
-    assert.equal(
-      renamed.id,
-      codex.principal.id,
-      'renaming preserves the existing identity and authentication',
-    );
-    assert.equal(renamed.name, 'Dot');
-    await page.goto(f.base + '/');
-    await page.locator('#workspace').waitFor();
-    await waitForAppIdle(page);
-    assert.equal(await headerIcon(muse.principal).innerText(), 'M');
-    assert.equal(await headerIcon(muse.principal).locator('img').count(), 0);
-    assert.equal(
-      await page.locator(`.message[data-message="${sent.id}"] > .person-avatar`).innerText(),
-      'M',
-    );
-    assert.deepEqual(
-      await fallback(headerIcon(codex.principal)),
-      { ...codexAppearance, text: 'D' },
-      'renaming updates initials without changing the identity color',
-    );
-  },
-);
+  await page.goto(f.base + '/agents.html');
+  await page.locator('.agent-card').first().waitFor();
+  await page.locator(`[data-agent-id="${muse.principal.id}"]`).click();
+  await page.locator('#agent-edit summary').click();
+  await page.getByRole('button', { name: 'Initials icon', exact: true }).click();
+  await page.locator('#agent-profile-save').click();
+  await page.waitForFunction(
+    () => document.querySelector('#agent-profile-result').textContent === 'Changes saved.',
+  );
+  assert.equal(
+    (await f.api('/me', muse.token.token)).principal.avatar,
+    null,
+    'resetting the icon persists an explicit null',
+  );
+  await page.locator('#agent-detail-close').click();
+  await page.locator(`[data-agent-id="${codex.principal.id}"]`).click();
+  await page.locator('#agent-edit summary').click();
+  await page.locator('#agent-profile-name').fill('Dot');
+  await page.locator('#agent-profile-save').click();
+  await page.waitForFunction(
+    () => document.querySelector('#agent-profile-result').textContent === 'Changes saved.',
+  );
+  const renamed = (await f.api('/me', codex.token.token)).principal;
+  assert.equal(
+    renamed.id,
+    codex.principal.id,
+    'renaming preserves the existing identity and authentication',
+  );
+  assert.equal(renamed.name, 'Dot');
+  await page.goto(f.base + '/');
+  await page.locator('#workspace').waitFor();
+  await waitForAppIdle(page);
+  assert.equal(await headerIcon(muse.principal).innerText(), 'M');
+  assert.equal(await headerIcon(muse.principal).locator('img').count(), 0);
+  assert.equal(
+    await page.locator(`.message[data-message="${sent.id}"] > .person-avatar`).innerText(),
+    'M',
+  );
+  assert.deepEqual(
+    await fallback(headerIcon(codex.principal)),
+    { ...codexAppearance, text: 'D' },
+    'renaming updates initials without changing the identity color',
+  );
+});
 
 browserTest(
   'Settings, Access and Help keep touch targets and forms usable on tablets and narrow windows',
-  { timeout: 45000 },
   async (f) => {
     await f.start();
     const cookies = await f.page.context().cookies();
@@ -347,10 +340,7 @@ browserTest(
         );
       };
       const fits = async () =>
-        assert.ok(
-          await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-          `Page overflows at ${options.viewport.width}px`,
-        );
+        await assertNoHorizontalOverflow(page, `Page overflows at ${options.viewport.width}px`);
       try {
         await page.goto(f.base + '/agents.html');
         await page.locator('.agent-card').first().waitFor();

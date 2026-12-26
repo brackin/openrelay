@@ -64,8 +64,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `listener/native-peer.mjs` | Manages the resident agent process, correlates JSON-lines requests and waits for a turn to finish or time out. |
 | `listener/native-runtime.mjs` | Native runtime that talks line protocols to host agents, one durable session per mailbox conversation. |
 | `listener/process.mjs` | Local supervisor and private control sockets. The watch starts immediately. Periodic checks wait one interval before the first run and after each exit. |
-| `listener/recipes.mjs` | Runner recipes: built-in native runtimes (`runtimeRecipe`) and custom recipe files, and the checks each passes before install saves it. |
-| `listener/runtime-result.mjs` | Validates host runtime output events and keeps only generic diagnostics, never provider output. |
+| `listener/recipes.mjs` | Defines native and custom runners, checks their configuration before install and validates runtime events. Only generic diagnostics survive validation. |
 | `listener/status.mjs` | `listen status`, the process listener's `start`, `stop` and `restart`, `listen remove`, and the restart of a running listener after `update`. |
 | `listener/units.mjs` | The systemd host scheduler: unit files, `systemctl` calls to start, stop and delete them, and the timer state status reports. |
 | `listener/watch.mjs` | `listen foreground` (the supervisor in the foreground) and `listen watch`, the delivery loop that opens the outbound SSE wake stream and runs requested checks with backoff. |

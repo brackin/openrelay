@@ -10,6 +10,7 @@ import { prepareTransport } from '../scripts/shared/transport.mjs';
 import {
   onboard,
   installSkill,
+  recordedSkillDirectories,
   detectRuntime,
   setupOptions,
 } from '../scripts/commands/onboarding.mjs';
@@ -17,7 +18,7 @@ import { validateInstallFlags } from '../scripts/listener/install.mjs';
 import { automation, parseAutomationFlags } from '../scripts/listener/automation.mjs';
 import { cliHelp, cliOptionTokens } from '../scripts/commands/help.mjs';
 import { serveStdio } from './mcp-stdio.mjs';
-import { readState, writeState } from '../scripts/shared/private-state.mjs';
+import { writeState } from '../scripts/shared/private-state.mjs';
 
 const bundled = typeof __OPENRELAY_CLIENT_VERSION__ === 'string';
 
@@ -106,18 +107,17 @@ const printJSON = (value) => console.log(JSON.stringify(value, null, 2));
 function skillInstallOptions(args) {
   if (args[1] !== '--install') throw Error('Use openrelay skill --install [DIRECTORY].');
   const target = args[2] && !args[2].startsWith('--') ? args[2] : undefined;
-  const installArgs = args.slice(target ? 3 : 2),
-    listen = installArgs.includes('--listen');
-  if (!listen && installArgs.length) throw Error('Extra skill options require --listen.');
-  if (installArgs.filter((value) => value === '--listen').length > 1)
-    throw Error('Use --listen once.');
-  const listenerArgs = installArgs.filter((value) => value !== '--listen');
-  if (listen) {
+  const listenerArgs = args.slice(target ? 3 : 2);
+  const index = listenerArgs.indexOf('--listen');
+  if (index === -1 && listenerArgs.length) throw Error('Extra skill options require --listen.');
+  if (index !== -1) {
+    if (listenerArgs.lastIndexOf('--listen') !== index) throw Error('Use --listen once.');
+    listenerArgs.splice(index, 1);
     const flags = parseAutomationFlags(listenerArgs);
     if (flags.positionals.length) throw Error('Unexpected positional value after --listen.');
     validateInstallFlags(flags);
   }
-  return { target, listen, listenerArgs };
+  return { target, listen: index !== -1, listenerArgs };
 }
 /**
  * The saved receiving preference, read before any installed file is replaced. Parser errors
@@ -125,10 +125,11 @@ function skillInstallOptions(args) {
  */
 async function savedReceiving() {
   const profile = process.env.OPENRELAY_CONFIG;
-  const identity = profile ? await readProfile(profile) : null;
+  if (!profile) return null;
+  const identity = await readProfile(profile);
   let previous;
   try {
-    previous = profile ? await readProfile(profile + '.onboarding.json') : null;
+    previous = await readProfile(profile + '.onboarding.json');
   } catch {
     throw new Error(
       'The saved receiving information is unreadable or invalid. Restore it before updating the skill; nothing was changed.',
@@ -144,13 +145,11 @@ async function savedReceiving() {
 async function recordSkillDirectory(directory) {
   const profile = process.env.OPENRELAY_CONFIG;
   if (!profile || !(await readProfile(profile))) return;
-  const path = profile + '.skills.json';
-  const saved = await readState(path, null).catch(() => null);
-  const directories = Array.isArray(saved?.directories)
-    ? saved.directories.filter((/** @type {unknown} */ value) => typeof value === 'string')
-    : [];
+  const directories = await recordedSkillDirectories(profile);
   if (!directories.includes(directory))
-    await writeState(path, { directories: [...directories, directory].slice(-8) });
+    await writeState(profile + '.skills.json', {
+      directories: [...directories, directory].slice(-8),
+    });
 }
 /**
  * skill prints the skill; skill --install installs it, and with --listen a listener too.

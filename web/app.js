@@ -4,7 +4,7 @@
 import { createApiClient } from './shared/api-client.js';
 import { inviteCommand } from './settings/agent-handoff.js';
 import { closeModal, showSecret } from './shared/modal.js';
-import { $, el, wireSkipLink } from './shared/dom.js';
+import { $, wireSkipLink } from './shared/dom.js';
 import { wireSubmitShortcut } from './shared/submit-shortcut.js';
 /** @type {{ authMode: keyof typeof AUTH_MODES, destination: string | null, epoch: number, navigation: number }} */
 const state = {
@@ -44,28 +44,35 @@ const AUTH_MODES = {
     'auth-switch': 'I have an invitation',
   },
 };
+/** @param {keyof typeof AUTH_MODES | 'agent-invite'} mode */
+function showOnboarding(mode) {
+  const agentInvite = mode === 'agent-invite';
+  const form = $('form#auth-form'),
+    skip = $('a.skip-link');
+  form.reset();
+  form.hidden = agentInvite;
+  skip.href = agentInvite ? '#agent-invite' : '#onboarding';
+  skip.textContent = agentInvite ? 'Skip to invitation' : 'Skip to sign-in';
+  $('#agent-invite').hidden = !agentInvite;
+  $('#onboarding').hidden = false;
+  $('#onboarding').dataset.mode = mode;
+  $('#setup-help').hidden = mode !== 'setup';
+  $('#auth-switch').hidden = agentInvite || mode === 'setup';
+}
 /** @param {keyof typeof AUTH_MODES} mode */
 function authMode(mode) {
   state.epoch++;
   closeModal();
   state.authMode = mode;
-  $('form#auth-form').reset();
+  showOnboarding(mode);
   $('#invite-command').textContent = '';
-  $('.skip-link').setAttribute('href', '#onboarding');
-  $('.skip-link').textContent = 'Skip to sign-in';
-  $('#agent-invite').hidden = true;
-  $('#onboarding').hidden = false;
   $('#auth-error').textContent = '';
-  $('#onboarding').dataset.mode = mode;
-  $('#setup-help').hidden = mode !== 'setup';
   $('#setup-key-hint').hidden = mode !== 'setup';
   const { placeholder, ...text } = AUTH_MODES[mode];
   for (const [id, value] of Object.entries(text)) $('#' + id).textContent = value;
-  $('#auth-form').hidden = false;
   $('#name-label').hidden = mode === 'login';
   $('input#auth-name').required = mode !== 'login';
   $('input#auth-key').placeholder = placeholder;
-  $('#auth-switch').hidden = mode === 'setup';
 }
 // The code came from a link this page has already cleared, so looking at sign-in keeps it.
 let invitation = '';
@@ -264,43 +271,13 @@ window.addEventListener('hashchange', () => {
   state.destination = null;
   void boot();
 });
-function renderInviteStatic(code, host) {
-  const steps = [
-    'Copy the complete command below to the invited Agent.',
-    'The Agent runs it once to install the CLI, connect and install the communication skill.',
-    'Check the agent’s identity and instructions, then send a Test message from Settings → Agents.',
-  ];
-  $('#invite-steps-list').replaceChildren(...steps.map((step) => el('li', '', step)));
-  $('#invite-command').textContent = inviteCommand(location.origin, code, host);
-  $('#invite-limits').textContent =
-    'Invitations expire in 24 hours and bind one device. Connected identities remain usable until revoked.';
-  $('#invite-runtime').textContent =
-    'Opening this page does not install software or start background checks. Compatible apps can add a wake-up connection separately.';
-  const docs = el('span');
-  docs.append(
-    'Full instructions: ',
-    el('a', '', 'Agent connection guide', { href: '/agent-guide.md' }),
-    ' · ',
-    el('a', '', 'Developer documentation', { href: '/protocol.html' }),
-  );
-  $('#invite-docs-links').replaceChildren(docs);
-}
 /** @param {string} code @param {string | null} host @param {() => boolean} current */
 async function showAgentInvitation(code, host, current) {
-  $('form#auth-form').reset();
-  $('.skip-link').textContent = 'Skip to invitation';
-  $('#onboarding').dataset.mode = 'agent-invite';
-  $('#onboarding').hidden = false;
-  $('#auth-form').hidden = true;
-  $('#auth-switch').hidden = true;
-  $('#setup-help').hidden = true;
-  $('#agent-invite').hidden = false;
-  /** @type {HTMLAnchorElement} The skip link is a link. */ ($('.skip-link')).href =
-    '#agent-invite';
+  showOnboarding('agent-invite');
   $('#invite-error').hidden = true;
   $('#invite-steps').hidden = false;
   $('#invite-copy-status').textContent = '';
-  renderInviteStatic(code, host || '');
+  $('#invite-command').textContent = inviteCommand(location.origin, code, host || '');
   $('#invite-summary').textContent = 'Checking this invitation…';
   try {
     const resolved = await api('/pairings/resolve', { method: 'POST', data: { code } });

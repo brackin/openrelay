@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
+import { capturePlans, planDetails } from '../../helpers/query-plans.mjs';
 
 test('the latest eligible notification stays exact through later self, quiet and other-recipient deliveries', async (t) => {
   const { db, call, identity, owner, session } = await conversationFixture(t);
@@ -72,17 +73,7 @@ test('the latest eligible notification stays exact through later self, quiet and
 test('the badge bounds the recipient scan and checks seen rows before fetching message senders', async (t) => {
   const { db, call, session } = await conversationFixture(t);
   const browser = { key: null, headers: { Cookie: await session() } };
-  const prepare = db.prepare.bind(db);
-  const plans = [];
-  db.prepare = (sql) => {
-    if (sql.includes('AS latest_seq'))
-      plans.push(
-        prepare('EXPLAIN QUERY PLAN ' + sql)
-          .all()
-          .map((row) => row.detail),
-      );
-    return prepare(sql);
-  };
+  const plans = capturePlans(db, (sql) => sql.includes('AS latest_seq'), planDetails);
   assert.equal((await call('/browser/notifications?limit=1', browser)).status, 200);
   assert.equal(plans.length, 1);
   const [plan] = plans;

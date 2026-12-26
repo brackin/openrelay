@@ -9,7 +9,7 @@ import { Writable } from 'node:stream';
 import { promisify } from 'node:util';
 import { worker } from '../../helpers/worker.mjs';
 import { fixtureApi } from '../../helpers/http.mjs';
-import { cliEnv, runCli } from '../../helpers/cli.mjs';
+import { cliEnv, cliProfiles, runCli } from '../../helpers/cli.mjs';
 import { nativeServer } from '../../helpers/native-server.mjs';
 import { emitReactionUpdates } from '../../../scripts/commands/reaction-cursor.mjs';
 
@@ -55,34 +55,16 @@ async function fixture(t) {
   const agents = [];
   for (const name of ['Muse', 'Grok Bot', 'Claude'])
     agents.push(await api('/agents', owner.access_key, { name }));
-  const profiles = [],
-    originals = [];
-  for (const [index, identity] of [
-    ...agents,
-    { principal: owner.principal, token: { token: owner.access_key } },
-  ].entries()) {
-    const path = join(scratch, 'profile-' + index + '.json');
-    const source =
-      JSON.stringify({
-        url,
-        token: identity.token.token,
-        principal_id: identity.principal.id,
-        receiving: { mode: 'manual' },
-        fixture_state: 'preserve this byte for byte',
-      }) + '\n';
-    await writeFile(path, source, { mode: 0o600 });
-    await writeFile(path + '.onboarding.json', '{"mode":"manual","fixture":"unchanged"}\n', {
-      mode: 0o600,
-    });
-    profiles.push(path);
-    originals.push(source);
-  }
+  const profiles = await cliProfiles(scratch, url, [...agents, owner], {
+    fields: { fixture_state: 'preserve this byte for byte' },
+    onboarding: '{"mode":"manual","fixture":"unchanged"}\n',
+  });
   function environment(index, { envOnly = false, extraEnv = {} } = {}) {
     const env = cliEnv(scratch);
     if (envOnly) {
       env.OPENRELAY_URL = url;
       env.OPENRELAY_TOKEN = agents[index].token.token;
-    } else env.OPENRELAY_CONFIG = profiles[index];
+    } else env.OPENRELAY_CONFIG = profiles.paths[index];
     return { ...env, ...extraEnv };
   }
   async function run(index, args, { fails = false, help = false, entry = cli, ...options } = {}) {
@@ -121,15 +103,6 @@ async function fixture(t) {
     );
     return values.sort((a, b) => (BigInt(a.next_cursor) < BigInt(b.next_cursor) ? 1 : -1))[0];
   }
-  async function privateStateUnchanged() {
-    for (let index = 0; index < profiles.length; index++) {
-      assert.equal(await readFile(profiles[index], 'utf8'), originals[index]);
-      assert.equal(
-        await readFile(profiles[index] + '.onboarding.json', 'utf8'),
-        '{"mode":"manual","fixture":"unchanged"}\n',
-      );
-    }
-  }
   async function state() {
     const value = {};
     for (const table of [
@@ -161,9 +134,9 @@ async function fixture(t) {
     run,
     send,
     state,
-    privateStateUnchanged,
+    privateStateUnchanged: profiles.assertUnchanged,
     scratch,
-    profiles,
+    profiles: profiles.paths,
     url,
     environment,
     saved,

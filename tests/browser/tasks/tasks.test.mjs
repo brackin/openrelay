@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
 const dialogButton = (page, name) => button(page.locator('.task-dialog'), name);
@@ -12,6 +13,7 @@ async function fixture(t) {
   await f.start();
   return f;
 }
+
 async function capture(page, name) {
   if (!process.env.OPENRELAY_CAPTURE_DIR) return;
   await mkdir(process.env.OPENRELAY_CAPTURE_DIR, { recursive: true });
@@ -140,11 +142,7 @@ test(
     );
     assert.equal(await page.locator('.tasks-tab').count(), 2, 'Open and Done are the only tabs');
     await page.setViewportSize({ width: 320, height: 844 });
-    assert.equal(
-      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-      false,
-      'the heading and rows fit a narrow screen',
-    );
+    await assertNoHorizontalOverflow(page, 'the heading and rows fit a narrow screen');
     await capture(page, 'tasks-available-mobile');
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.locator(`[data-task-row="${id}"]`).click();
@@ -639,11 +637,7 @@ test(
     for (const width of [1280, 960, 736, 390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
-      assert.equal(
-        await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-        false,
-        'no horizontal overflow at ' + width,
-      );
+      await assertNoHorizontalOverflow(page, 'no horizontal overflow at ' + width);
       if (width === 390 || width === 320) await capture(page, 'tasks-' + width);
     }
     await capture(page, 'tasks-mobile');
@@ -1024,4 +1018,11 @@ test('a failed filter change clears rows and pagination from the previous filter
   await page.click('.tasks-tab[data-filter="done"]');
   await page.locator('.tasks-status.is-error').waitFor();
   assert.equal(await page.locator('[data-task-row], .task-load-more').count(), 0);
+});
+
+test('a Tasks response with no items field reports a load error', async (t) => {
+  const { page } = await fixture(t);
+  await page.route('**/api/v1/tasks?*', (route) => route.fulfill({ json: { has_more: false } }));
+  await tasks(page);
+  assert.equal(await page.locator('.tasks-status.is-error').isVisible(), true);
 });

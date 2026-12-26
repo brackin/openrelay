@@ -4,14 +4,12 @@ import {
   nativeBrowserFixture as fixture,
   holdRequest,
   waitForAppIdle,
+  dispatchOnline,
 } from '../../helpers/native-browser.mjs';
+import { settleLayout } from '../../helpers/browser.mjs';
 
 const reply = (route, status, body) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
-const settle = (page) =>
-  page.evaluate(
-    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-  );
 async function contactPage(t) {
   const f = await fixture(t);
   const invitation = await f.api('/invites', f.owner.access_key, {});
@@ -28,7 +26,7 @@ test('a directory refresh started before a profile save cannot restore the old a
   await page.goto(f.base + '/agents.html#access');
   await waitForAppIdle(page);
   const snapshot = await holdRequest(page, '**/api/v1/principals', { afterFetch: true });
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await dispatchOnline(page);
   await snapshot.requested;
   try {
     await page.click('#edit-account');
@@ -102,7 +100,7 @@ test('a pending contact request cannot redirect or sign out a later page state',
   await page.locator('#onboarding[data-mode="login"]').waitFor();
   release();
   await page.waitForLoadState('networkidle');
-  await settle(page);
+  await settleLayout(page);
   assert.equal(new URL(page.url()).pathname, '/manage.html');
   assert.equal(await page.locator('#onboarding[data-mode="login"]').isVisible(), true);
 });
@@ -133,7 +131,7 @@ test('switching to diagnostics and back invalidates a pending contact redirect',
   );
   release();
   await response;
-  await settle(page);
+  await settleLayout(page);
   assert.equal(new URL(page.url()).pathname, '/agents.html');
   assert.equal(await page.locator('#access').isVisible(), true);
   assert.equal(await page.locator('[data-start-thread]').isDisabled(), false);
@@ -159,7 +157,9 @@ test('invitation navigation and Back ignore old resolutions and clear the active
       thirdEntered.resolve();
       await thirdRelease.promise;
     }
-    await reply(route, 200, { invitation: { status: 'open', expires_at: '2030-01-01T00:00:00Z' } });
+    await reply(route, 200, {
+      invitation: { status: 'open', expires_at: '2030-01-01T00:00:00Z' },
+    });
   });
   await page.goto(f.base + '/manage.html#agent-invite=agp_first', {
     waitUntil: 'domcontentloaded',
@@ -174,7 +174,7 @@ test('invitation navigation and Back ignore old resolutions and clear the active
   const response = page.waitForResponse((r) => r.request().postData()?.includes('agp_first'));
   firstRelease.resolve();
   await response;
-  await settle(page);
+  await settleLayout(page);
   assert.match(await page.locator('#invite-summary').textContent(), /is open until/);
   assert.equal(await page.locator('#invite-steps').isVisible(), true);
   assert.equal(await page.locator('#invite-error').isVisible(), false);
@@ -187,7 +187,7 @@ test('invitation navigation and Back ignore old resolutions and clear the active
   const thirdResponse = page.waitForResponse((r) => r.request().postData()?.includes('agp_third'));
   thirdRelease.resolve();
   await thirdResponse;
-  await settle(page);
+  await settleLayout(page);
   assert.equal(await page.locator('#onboarding[data-mode="login"]').isVisible(), true);
   assert.equal(await page.locator('#agent-invite').isVisible(), false);
   assert.deepEqual(calls, ['agp_first', 'agp_second', 'agp_third']);
@@ -222,7 +222,7 @@ test('closing or switching wake dialogs fences old status and authorization resp
   const response = page.waitForResponse((r) => new URL(r.url()).pathname === heldPath);
   released.resolve();
   await response;
-  await settle(page);
+  await settleLayout(page);
   assert.equal(await page.locator('#workspace').isVisible(), true);
   assert.equal(await page.locator('#wake-agent-name').textContent(), 'Grok Bot');
   assert.equal(await page.locator('#wake-error').isVisible(), false);
@@ -258,7 +258,7 @@ test('session expiry closes a pending wake edit and opens sign-in with a return 
     (await page.request.delete(f.base + '/api/v1/session', { headers: { Origin: f.base } })).ok(),
     true,
   );
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await dispatchOnline(page);
   await page.locator('#auth-form').waitFor();
   released.resolve();
   assert.equal(

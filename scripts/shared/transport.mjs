@@ -278,10 +278,8 @@ function uncertainFailure(error, key) {
 async function attempts(request, { fetchImpl, wait, now, random }) {
   // Share one deadline across requests and waits; do not multiply the old 30s bound.
   const deadline = now() + 30000;
-  // Every attempt replaces this before it can be thrown.
-  /** @type {RequestError} */
-  let lastError = new Error('Request failed');
-  for (let attempt = 0; attempt < 3; attempt++) {
+  let lastError;
+  for (let attempt = 0; ; attempt++) {
     request.signal?.throwIfAborted();
     const outcome = await attemptRequest(request, deadline, { fetchImpl, now });
     if ('data' in outcome) return outcome.data;

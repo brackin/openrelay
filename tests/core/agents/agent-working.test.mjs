@@ -37,11 +37,7 @@ async function workingFixture(t) {
     const inbox = await f.call('/inbox', { key: agent.key });
     assert.equal(inbox.status, 200, JSON.stringify(inbox.data));
   }
-  const post = async (body, from) => {
-    const sent = await f.send(body, { key: from.key });
-    assert.equal(sent.status, 201, JSON.stringify(sent.data));
-    return sent.data.message;
-  };
+  const post = (body, from) => f.createMessage(body, { key: from.key });
   return { ...f, cookie, working, who, pickUp, post };
 }
 
@@ -140,11 +136,11 @@ test('a post, reaction, or acknowledgment ends working in that conversation; a l
     (await f.call('/browser/changes', { key: null, headers: { Cookie: f.cookie } })).data
       .working_statuses;
   const beforeAck = await cursor();
-  await expectStatus(200, f.call(`/messages/${second.id}/ack`, { key: f.b.key, body: {} }));
+  await f.expectCall(200, `/messages/${second.id}/ack`, { key: f.b.key, body: {} });
   assert.deepEqual(await f.who(), {}, 'acknowledging without replying ends working');
   const afterAck = await cursor();
   assert.ok(BigInt(afterAck) > BigInt(beforeAck), 'first ACK advances working_statuses');
-  await expectStatus(200, f.call(`/messages/${second.id}/ack`, { key: f.b.key, body: {} }));
+  await f.expectCall(200, `/messages/${second.id}/ack`, { key: f.b.key, body: {} });
   assert.equal(await cursor(), afterAck, 'repeat ACK does not advance working_statuses');
 });
 
@@ -154,9 +150,9 @@ test('acknowledging one of several picked-up messages keeps working until all ar
   const one = await f.post({ thread_id: 'thr_team', content: 'First item' }, f.owner);
   const two = await f.post({ thread_id: 'thr_team', content: 'Second item' }, f.owner);
   await f.pickUp(f.b);
-  await expectStatus(200, f.call(`/messages/${one.id}/ack`, { key: f.b.key, body: {} }));
+  await f.expectCall(200, `/messages/${one.id}/ack`, { key: f.b.key, body: {} });
   assert.deepEqual(await f.who(), { thr_team: [f.b.id] }, 'second item is still unacknowledged');
-  await expectStatus(200, f.call(`/messages/${two.id}/ack`, { key: f.b.key, body: {} }));
+  await f.expectCall(200, `/messages/${two.id}/ack`, { key: f.b.key, body: {} });
   assert.deepEqual(await f.who(), {}, 'acknowledging the remaining item ends working');
   // An explicit conversation-scoped status after ACK revives the working entry for long work.
   const earlierAck = new Date(Date.now() - 2000).toISOString();
@@ -174,63 +170,48 @@ test('adding a reaction in the same conversation ends working, while reacting el
   const other = await f.post({ thread_id: 'thr_random', content: 'Elsewhere' }, f.owner);
   const asked = await f.post({ thread_id: 'thr_team', content: 'Got it?' }, f.owner);
   await f.pickUp(f.b);
-  await expectStatus(
-    200,
-    f.call(`/messages/${other.id}/reactions`, {
-      method: 'PUT',
-      key: f.b.key,
-      body: { emoji: '👍' },
-    }),
-  );
+  await f.expectCall(200, `/messages/${other.id}/reactions`, {
+    method: 'PUT',
+    key: f.b.key,
+    body: { emoji: '👍' },
+  });
   assert.deepEqual(
     await f.who(),
     { thr_team: [f.b.id] },
     'a reaction in another conversation only ends that conversation',
   );
-  await expectStatus(
-    200,
-    f.call(`/messages/${asked.id}/reactions`, {
-      method: 'PUT',
-      key: f.b.key,
-      body: { emoji: '👍' },
-    }),
-  );
+  await f.expectCall(200, `/messages/${asked.id}/reactions`, {
+    method: 'PUT',
+    key: f.b.key,
+    body: { emoji: '👍' },
+  });
   assert.deepEqual(await f.who(), {}, 'reacting in the conversation ends working');
   // Removing an old reaction does not clear a later pickup.
   const next = await f.post({ thread_id: 'thr_team', content: 'One more thing' }, f.owner);
   await f.pickUp(f.b);
-  await expectStatus(
-    200,
-    f.call(`/messages/${asked.id}/reactions`, {
-      method: 'DELETE',
-      key: f.b.key,
-      body: { emoji: '👍' },
-    }),
-  );
+  await f.expectCall(200, `/messages/${asked.id}/reactions`, {
+    method: 'DELETE',
+    key: f.b.key,
+    body: { emoji: '👍' },
+  });
   assert.deepEqual(
     await f.who(),
     { thr_team: [f.b.id] },
     'removing a reaction does not end working',
   );
   // A conversation-scoped status after an interim reaction (e.g. 👀) keeps working alive.
-  await expectStatus(
-    200,
-    f.call(`/messages/${next.id}/reactions`, {
-      method: 'PUT',
-      key: f.b.key,
-      body: { emoji: '👀' },
-    }),
-  );
+  await f.expectCall(200, `/messages/${next.id}/reactions`, {
+    method: 'PUT',
+    key: f.b.key,
+    body: { emoji: '👀' },
+  });
   assert.deepEqual(await f.who(), {});
   await new Promise((resolve) => setTimeout(resolve, 5));
-  await expectStatus(
-    200,
-    f.call('/me/working', {
-      method: 'PUT',
-      key: f.b.key,
-      body: { text: 'Investigating', thread_id: 'thr_team' },
-    }),
-  );
+  await f.expectCall(200, '/me/working', {
+    method: 'PUT',
+    key: f.b.key,
+    body: { text: 'Investigating', thread_id: 'thr_team' },
+  });
   assert.deepEqual(await f.who(), { thr_team: [f.b.id] });
 });
 
@@ -306,7 +287,7 @@ test('native renewals extend only the active pickup, preserve custom status and 
   const { data: next } = await lease({});
   await lease(active, next.fence);
   assert.equal((await entry()).status, 'Comparing plans');
-  await expectStatus(200, f.call('/messages/' + asked.id + '/ack', { key, body: {} }));
+  await f.expectCall(200, '/messages/' + asked.id + '/ack', { key, body: {} });
   await lease(active, next.fence);
   assert.deepEqual(await f.who(), {}, 'an in-flight renewal cannot revive an ACK');
 });
@@ -394,8 +375,7 @@ test('unscoped heartbeats resolve tied pickups separately for each agent and fol
   const root = await f.post({ thread_id: 'thr_team' }, f.owner);
   const reply = await f.post({ reply_to: root.id }, f.owner);
   const other = await f.post({ thread_id: 'thr_random' }, f.owner);
-  const read = (agent, message) =>
-    expectStatus(200, f.call('/messages/' + message.id, { key: agent.key }));
+  const read = (agent, message) => f.expectCall(200, '/messages/' + message.id, { key: agent.key });
   // The descending read-time index visits the last inserted read first on a tie.
   // Within Team the highest message sequence still determines the topic.
   await read(f.a, other);
@@ -407,14 +387,11 @@ test('unscoped heartbeats resolve tied pickups separately for each agent and fol
   const tied = ago(10);
   f.db.prepare('UPDATE message_reads SET read_at=?').run(tied);
   for (const agent of [f.a, f.b]) {
-    await expectStatus(
-      200,
-      f.call('/me/working', {
-        method: 'PUT',
-        key: agent.key,
-        body: { text: 'Checking ' + agent.id },
-      }),
-    );
+    await f.expectCall(200, '/me/working', {
+      method: 'PUT',
+      key: agent.key,
+      body: { text: 'Checking ' + agent.id },
+    });
   }
   const shown = async () =>
     (await f.working()).threads.flatMap(({ thread_id, agents }) =>
@@ -437,7 +414,7 @@ test('unscoped heartbeats resolve tied pickups separately for each agent and fol
     .prepare('UPDATE message_reads SET read_at=? WHERE principal_id=? AND message_seq=?')
     .run(ago(5), f.a.id, other.seq);
   assert.deepEqual(await shown(), [random(f.b), random(f.a)]);
-  await expectStatus(200, f.call('/messages/' + other.id + '/ack', { key: f.a.key, body: {} }));
+  await f.expectCall(200, '/messages/' + other.id + '/ack', { key: f.a.key, body: {} });
   assert.deepEqual(await shown(), [random(f.b)]);
   await f.post({ thread_id: 'thr_random' }, f.b);
   assert.deepEqual(await shown(), []);
@@ -502,7 +479,7 @@ test('the working read takes only a human browser session, checks its identity f
   const f = await workingFixture(t);
   const check = (options) =>
     f.call('/browser/working', { key: null, headers: { Cookie: f.cookie }, ...options });
-  await expectStatus(401, f.call('/browser/working', { key: null }));
+  await f.expectCall(401, '/browser/working', { key: null });
   for (const key of [f.a.key, f.owner.key, f.cookie.slice('ag_session='.length)]) {
     const refused = await f.call('/browser/working', { key });
     assert.equal(refused.status, 403);

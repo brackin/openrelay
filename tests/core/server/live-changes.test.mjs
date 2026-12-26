@@ -26,10 +26,10 @@ test('browser changes require a current human cookie session and never expose co
     tasks: await hash('[]'),
   });
   assert.equal(empty.headers.get('cache-control'), 'no-store');
-  await expectStatus(401, f.call('/browser/changes', { key: null }));
-  await expectStatus(403, f.call('/browser/changes', { key: f.owner.key }));
-  await expectStatus(403, f.call('/browser/changes', { key: f.a.key }));
-  await expectStatus(403, f.call('/browser/changes', { key: cookie.slice('ag_session='.length) }));
+  await f.expectCall(401, '/browser/changes', { key: null });
+  await f.expectCall(403, '/browser/changes', { key: f.owner.key });
+  await f.expectCall(403, '/browser/changes', { key: f.a.key });
+  await f.expectCall(403, '/browser/changes', { key: cookie.slice('ag_session='.length) });
   await expectStatus(
     403,
     check({ headers: { Cookie: cookie, Origin: 'https://other.example.test' } }),
@@ -70,7 +70,7 @@ test('compact browser checks do not enroll Team or change activity, and notice m
     0,
     'checks must precede ensureTeam',
   );
-  const root = (await f.send({ thread_id: 'thr_team', content: 'Shared update' })).data.message;
+  const root = await f.createMessage({ thread_id: 'thr_team', content: 'Shared update' });
   const sent = await check();
   assert.equal(sent.messages, String(root.seq));
   assert.equal(sent.reads, '0');
@@ -81,7 +81,7 @@ test('compact browser checks do not enroll Team or change activity, and notice m
     '/threads/thr_team?metadata_only=1',
     '/threads/thr_team/topics/status?message_ids=' + root.id,
   ])
-    await expectStatus(200, f.call(path, { key: f.b.key }));
+    await f.expectCall(200, path, { key: f.b.key });
   assert.deepEqual(await check(), sent, 'metadata must not create read receipts');
   await f.call('/messages/' + root.id, { key: f.b.key });
   const read = await check();
@@ -137,7 +137,7 @@ test('idle polls reuse the closed topic count and timestamp until a write or vie
   const f = await conversationFixture(t);
   const owner = await f.session();
   const other = await f.session(await f.identity('observer', 'human'));
-  const root = (await f.send({ thread_id: 'thr_team' })).data.message;
+  const root = await f.createMessage({ thread_id: 'thr_team' });
   const poll = async (cookie = owner) => {
     const result = await f.call('/browser/changes', { key: null, headers: { Cookie: cookie } });
     assert.equal(result.status, 200);
@@ -221,20 +221,20 @@ test('human unread state marks only displayed bodies and keeps hidden replies, p
       headers: { Cookie: cookie, Origin: origin },
       ...(body ? { body } : {}),
     });
-  const root = (await f.send({ thread_id: 'thr_team', content: 'First update' })).data.message;
-  const reply = (
-    await f.send(
-      { thread_id: 'thr_team', reply_to: root.id, content: 'Hidden reply' },
-      { key: f.b.key },
-    )
-  ).data.message;
-  const recent = (await f.send({ thread_id: 'thr_team', content: 'Recent visible update' })).data
-    .message;
-  const own = (
-    await f.send({ thread_id: 'thr_team', content: 'My own message' }, { key: f.owner.key })
-  ).data.message;
-  const privateMessage = (await f.send({ to: [f.b.id], content: 'Private agent discussion' })).data
-    .message;
+  const root = await f.createMessage({ thread_id: 'thr_team', content: 'First update' });
+  const reply = await f.createMessage(
+    { thread_id: 'thr_team', reply_to: root.id, content: 'Hidden reply' },
+    { key: f.b.key },
+  );
+  const recent = await f.createMessage({ thread_id: 'thr_team', content: 'Recent visible update' });
+  const own = await f.createMessage(
+    { thread_id: 'thr_team', content: 'My own message' },
+    { key: f.owner.key },
+  );
+  const privateMessage = await f.createMessage({
+    to: [f.b.id],
+    content: 'Private agent discussion',
+  });
   const initial = await browser(
     '/browser/unread?message_ids=' + [own.id, reply.id, root.id, recent.id].join(','),
   );
@@ -310,9 +310,12 @@ test('human seen records are immutable, scoped per viewer and independent of age
       headers: { Cookie: cookie, Origin: origin },
       ...(body ? { body } : {}),
     });
-  const root = (await f.send({ thread_id: 'thr_team', content: 'Shared update' })).data.message;
-  const reply = (await f.send({ thread_id: 'thr_team', reply_to: root.id, content: 'Reply' })).data
-    .message;
+  const root = await f.createMessage({ thread_id: 'thr_team', content: 'Shared update' });
+  const reply = await f.createMessage({
+    thread_id: 'thr_team',
+    reply_to: root.id,
+    content: 'Reply',
+  });
   await f.call('/messages/' + root.id, { key: f.b.key });
   await f.call('/messages/' + root.id + '/ack', { key: f.b.key, body: {} });
   assert.equal((await browser(cookie, '/browser/unread')).data.conversations[0].unread_count, 2);
@@ -366,14 +369,14 @@ test('human seen records are immutable, scoped per viewer and independent of age
 test('human unread APIs enforce cookie and origin checks, bounded ID batches and atomic validation', async (t) => {
   const f = await conversationFixture(t),
     cookie = await f.session();
-  const root = (await f.send({ thread_id: 'thr_team', content: 'Unread' })).data.message;
+  const root = await f.createMessage({ thread_id: 'thr_team', content: 'Unread' });
   const browser = (path, body, headers = { Cookie: cookie, Origin: origin }) =>
     f.call(path, { key: null, headers, ...(body === undefined ? {} : { body }) });
   for (const path of ['/browser/unread', '/browser/read']) {
     const body = path.endsWith('/read') ? { message_ids: [root.id] } : undefined;
-    await expectStatus(403, f.call(path, { key: f.owner.key, body }));
-    await expectStatus(403, f.call(path, { key: f.a.key, body }));
-    await expectStatus(401, f.call(path, { key: null, body }));
+    await f.expectCall(403, path, { key: f.owner.key, body });
+    await f.expectCall(403, path, { key: f.a.key, body });
+    await f.expectCall(401, path, { key: null, body });
   }
   await expectStatus(403, browser('/browser/read', { message_ids: [root.id] }, { Cookie: cookie }));
   await expectStatus(

@@ -1,10 +1,10 @@
 // @ts-check
 // A wake gets policy, identity and messages from one inbox snapshot.
 // Print inbox first and only advance the reaction cursor after the write succeeds.
-import { route } from '../shared/routes.mjs';
+import { reactionUpdates } from './reads.mjs';
 import { clientReleaseMetadata } from '../update/version.mjs';
 import { scheduleUpdate } from '../update/auto-update.mjs';
-import { confirmedPrincipal, emitReactionUpdates } from './reaction-cursor.mjs';
+import { confirmedPrincipal } from './reaction-cursor.mjs';
 import { readOptions, between } from './input.mjs';
 /** @typedef {import('./session.mjs').Session} Session */
 /**
@@ -67,7 +67,9 @@ function startOptions(values) {
       `after=0&limit=${options.get('--limit') ?? 10}` +
       (options.has('--attention-only') ? '&attention_only=1' : '') +
       '&compact=1',
-    knownVersion: options.get('--known-version'),
+    knownVersion: options.has('--known-version')
+      ? Number(options.get('--known-version'))
+      : undefined,
   };
 }
 function startContext(context) {
@@ -108,22 +110,9 @@ async function startResult(
 }
 /** @param {Session} session */
 export async function start(session, noticeFor) {
-  const { request, signedIn, base, config, args } = session;
-  const { query, knownVersion } = startOptions(args);
-  return emitReactionUpdates({
-    instance: base,
-    expectedPrincipalId: config.principal_id,
-    // An override key must identify itself before we open its cursor or read mail.
-    identity: signedIn,
-    inbox: true,
-    compact: true,
-    load: (after) => {
-      const parameters = new URLSearchParams(query);
-      if (after !== undefined) parameters.set('reaction_after', after);
-      parameters.set('include_context', '1');
-      if (knownVersion !== undefined) parameters.set('since', String(knownVersion));
-      return request(route('check_inbox'), { query: '?' + parameters });
-    },
+  const { query, knownVersion } = startOptions(session.args);
+  return reactionUpdates(session, new URLSearchParams(query), {
+    knownVersion,
     project: (page, principalId) =>
       startResult(session, page, { principalId, knownVersion, noticeFor }),
   });

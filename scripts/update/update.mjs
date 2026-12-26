@@ -11,14 +11,19 @@ import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:
 import { compareVersions, version as validVersion } from './version.mjs';
 import { route } from '../shared/routes.mjs';
 import { advertisedCliVersion, instanceAddress } from '../shared/transport.mjs';
-import { detectRuntime, installSkill, skillDirectory } from '../commands/onboarding.mjs';
+import {
+  detectRuntime,
+  installSkill,
+  recordedSkillDirectories,
+  skillDirectory,
+} from '../commands/onboarding.mjs';
 import { readState } from '../shared/private-state.mjs';
 import { locked } from '../listener/context.mjs';
 import { verifyAutomaticUpdate, managedSkills } from './auto-update.mjs';
 import { restartListener } from '../listener/automation.mjs';
 import { download, packageFiles, replace, stage } from './files.mjs';
 import { checkedRelease, changesSince, belowMinimum } from './manifest.mjs';
-/** @import {Release,Artifact} from './manifest.mjs' */
+/** @import {Release} from './manifest.mjs' */
 const PACKAGE_NAME = 'openrelay-cli';
 const SOURCE_NAME = 'openrelay';
 const command = 'openrelay update';
@@ -39,15 +44,6 @@ const nextStep = (allowed, required) =>
         : 'A newer CLI is available. ') +
       'Run openrelay update with this same executable and profile; it keeps your identity, profile and receiving setup.';
 
-/** @param {Request} request */
-async function optionalRelease(request) {
-  try {
-    return checkedRelease(await request(route('read_client_release')));
-  } catch {
-    // The notice still names the advertised version. update --check reports the details.
-    return null;
-  }
-}
 /**
  * client_update for an outdated CLI, or null when the instance advertised no newer release.
  * @param {{ request: Request, current: string | null }} options
@@ -55,7 +51,8 @@ async function optionalRelease(request) {
 export async function clientUpdateNotice({ request, current }) {
   const latest = advertisedCliVersion();
   if (!latest || compareVersions(current, latest) !== -1) return null;
-  const release = await optionalRelease(request);
+  // The notice still names the advertised version. update --check reports the details.
+  const release = await readRelease(request).catch(() => null);
   const required = release ? belowMinimum(release, current) : null;
   const allowed = release?.allowed ?? null;
   return {
@@ -93,10 +90,10 @@ async function installation(entry, distribution) {
       : name !== SOURCE_NAME
         ? 'The source installation’s package.json was not found beside this client; follow the installation guide to update it.'
         : null;
-    return { kind: /** @type {const} */ ('source'), name, file, root, blocked };
+    return { kind: /** @type {const} */ ('source'), file, root, blocked };
   }
   if (basename(file) === 'client.mjs' && name === PACKAGE_NAME)
-    return { kind: /** @type {const} */ ('package'), name, file, root, blocked: null };
+    return { kind: /** @type {const} */ ('package'), file, root, blocked: null };
   return { kind: /** @type {const} */ ('standalone'), file, root, blocked: null };
 }
 
@@ -105,22 +102,21 @@ const wrong = () =>
     'The downloaded release does not match the instance’s description. Nothing was changed.',
   );
 /** @typedef {Awaited<ReturnType<typeof installation>>} Installation
- * @typedef {(artifact:Artifact)=>Promise<Buffer>} FetchArtifact
  * @typedef {Map<string,{bytes:Buffer,mode?:number}>} Targets */
-/** @param {Installation} install @param {Release} release @param {FetchArtifact} fetchArtifact */
-async function releaseArchive(install, release, fetchArtifact) {
+/** @param {Installation} install @param {Release} release @param {string} origin */
+async function releaseArchive(install, release, origin) {
   const expected = install.kind === 'source' ? SOURCE_NAME : PACKAGE_NAME;
   const artifact = release.artifacts[install.kind === 'source' ? 'source' : 'package'];
   if (!artifact) throw wrong();
-  const files = packageFiles(await fetchArtifact(artifact));
+  const files = packageFiles(await download(origin, artifact));
   const manifest = JSON.parse(files.get('package.json')?.bytes.toString('utf8') ?? 'null');
   if (manifest?.name !== expected || manifest.version !== release.version) throw wrong();
   return files;
 }
-/** @param {Installation} install @param {Release} release @param {FetchArtifact} fetchArtifact */
-async function standaloneFiles(install, release, fetchArtifact) {
+/** @param {Installation} install @param {Release} release @param {string} origin */
+async function standaloneFiles(install, release, origin) {
   /** @type {Targets} */ const targets = new Map();
-  const bytes = await fetchArtifact(release.artifacts.standalone);
+  const bytes = await download(origin, release.artifacts.standalone);
   if (!bytes.includes(JSON.stringify(release.version))) throw wrong();
   targets.set(install.file, { bytes });
   // A copy that install.mjs made keeps its version metadata beside it.
@@ -135,18 +131,18 @@ async function standaloneFiles(install, release, fetchArtifact) {
  * The files this installation receives, by absolute path, and the skill (SKILL.md and
  * references/) the release carries. Package and source archives must name this release.
  * `needSkill` asks a standalone update for the package archive, which carries the skill.
- * @param {Awaited<ReturnType<typeof installation>>} install
+ * @param {Installation} install
  * @param {Release} release
- * @param {{ fetchArtifact: (artifact: Artifact) => Promise<Buffer>, needSkill: boolean }} options
+ * @param {{ origin: string, needSkill: boolean }} options
  */
-async function releaseFiles(install, release, { fetchArtifact, needSkill }) {
+async function releaseFiles(install, release, { origin, needSkill }) {
   const standalone = install.kind === 'standalone';
   /** @type {Targets} */
-  const targets = standalone ? await standaloneFiles(install, release, fetchArtifact) : new Map();
+  const targets = standalone ? await standaloneFiles(install, release, origin) : new Map();
   /** @type {Map<string, Buffer>} */
   const skill = new Map();
   if (standalone && !needSkill) return { targets, skill };
-  const files = await releaseArchive(install, release, fetchArtifact);
+  const files = await releaseArchive(install, release, origin);
   const skillPrefix = install.kind === 'source' ? 'skills/openrelay/' : '';
   for (const [path, file] of files) {
     if (path === skillPrefix + 'SKILL.md' || path.startsWith(skillPrefix + 'references/'))
@@ -169,7 +165,7 @@ async function hasOpenRelaySkill(directory) {
 /**
  * The openrelay skill copies the CLI installed: setup's and skill --install's recorded
  * directories, the runtime's default skill directory, and a SKILL.md beside a standalone file.
- * @param {{ profile: string | undefined, env: NodeJS.ProcessEnv, install: Awaited<ReturnType<typeof installation>> }} options
+ * @param {{ profile: string | undefined, env: NodeJS.ProcessEnv, install: Installation }} options
  */
 async function installedSkills({ profile, env, install }) {
   const candidates = [];
@@ -177,11 +173,7 @@ async function installedSkills({ profile, env, install }) {
     const onboarding = await optionalJSON(profile + '.onboarding.json');
     if (typeof onboarding?.skill_directory === 'string')
       candidates.push(onboarding.skill_directory);
-    const recorded = await optionalJSON(profile + '.skills.json');
-    if (Array.isArray(recorded?.directories))
-      candidates.push(
-        ...recorded.directories.filter((/** @type {unknown} */ d) => typeof d === 'string'),
-      );
+    candidates.push(...(await recordedSkillDirectories(profile)));
   }
   candidates.push(skillDirectory({ env, runtime: await detectRuntime(env) }));
   if (install.kind === 'standalone') candidates.push(install.root);
@@ -264,12 +256,7 @@ function followUp({ executable, env, principalId, expected }) {
  */
 function savedOrigin(instance, savedUrl) {
   const origin = instance.replace(/\/+$/, '');
-  let address = /** @type {URL | null} */ (null);
-  try {
-    address = new URL(origin);
-  } catch {
-    /* Refused below. */
-  }
+  const address = URL.parse(origin);
   if (!savedUrl || !address || !instanceAddress(address) || savedUrl.replace(/\/+$/, '') !== origin)
     throw new Error(
       'update downloads only from the instance saved in your private profile. Select that profile (OPENRELAY_CONFIG or --profile) without an OPENRELAY_URL override.',
@@ -310,7 +297,7 @@ async function finishing(work) {
 /**
  * Downloads and checks everything, then replaces the files, refreshes the installed skills,
  * restarts a running listener and runs the follow-up checks.
- * @param {Awaited<ReturnType<typeof installation>>} install
+ * @param {Installation} install
  * @param {Release} release
  * @param {{ origin: string, executable: string, principalId: string | undefined, env: NodeJS.ProcessEnv, automatic?:boolean }} options
  */
@@ -318,7 +305,7 @@ async function applyUpdate(install, release, { origin, executable, principalId, 
   let skills = await installedSkills({ profile: env.OPENRELAY_CONFIG, env, install });
   if (automatic) skills = await managedSkills(skills);
   const { targets, skill } = await releaseFiles(install, release, {
-    fetchArtifact: (artifact) => download(origin, artifact),
+    origin,
     needSkill: skills.length > 0,
   });
   const staged = await stage(targets, install.file);
@@ -355,26 +342,6 @@ async function installedVersion(install) {
   });
   return disk.status === 0 ? disk.stdout.trim() : null;
 }
-/**
- * @param {Installation} install
- * @param {Release} release
- * @param {Parameters<typeof updateCommand>[1] & {origin:string}} options
- */
-function installRelease(install, release, options) {
-  const { origin, executable, current } = options;
-  return locked(install.file + '.update.lock', async () => {
-    // Another worker can have replaced this executable since Node loaded it.
-    if (!current || (await installedVersion(install)) !== current)
-      throw new Error('The installed CLI changed. Check the current version before retrying.');
-    return applyUpdate(install, release, {
-      origin,
-      executable,
-      principalId: options.principalId,
-      env: options.env ?? process.env,
-      automatic: options.automatic,
-    });
-  });
-}
 
 /** @param {string|null} current @param {Release} release @param {string} distribution */
 function updateReport(current, release, distribution) {
@@ -407,9 +374,9 @@ async function updatePlan(args, options) {
     throw new Error('The advertised release changed. Retry on the next check.');
   return { install, release, origin, report: updateReport(current, release, install.kind) };
 }
-/** @param {ReturnType<typeof followUp>} checks */
+/** Doctor can report optional setup problems even after a successful update.
+ * @param {ReturnType<typeof followUp>} checks */
 function passedChecks(checks) {
-  // Doctor can report optional setup problems even after a successful update.
   return checks.version.ok && checks.me.ok;
 }
 /**
@@ -427,7 +394,12 @@ export async function updateCommand(args, options) {
     return { ...report, next: install.blocked ?? nextStep(release.allowed, required) };
   if (release.allowed !== true) throw new Error(ownerOff);
   if (install.blocked) throw new Error(install.blocked);
-  const applied = await installRelease(install, release, { ...options, origin });
+  const applied = await locked(install.file + '.update.lock', async () => {
+    // Another worker can have replaced this executable since Node loaded it.
+    if (!current || (await installedVersion(install)) !== current)
+      throw new Error('The installed CLI changed. Check the current version before retrying.');
+    return applyUpdate(install, release, { ...options, origin, env: options.env ?? process.env });
+  });
   if ('skipped' in applied)
     return {
       ...report,

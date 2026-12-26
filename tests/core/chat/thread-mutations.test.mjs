@@ -14,7 +14,7 @@ test('human observation does not permit adding members or renaming a conversatio
     thread = await group(f),
     viewer = await f.identity('observer', 'human');
   for (const who of [f.owner, viewer]) {
-    await expectStatus(200, f.call('/threads/' + thread, { key: who.key }));
+    await f.expectCall(200, '/threads/' + thread, { key: who.key });
     for (const [path, method, body] of [
       ['/threads/' + thread, 'PATCH', { title: 'Changed by observer' }],
       ['/threads/' + thread + '/members', 'POST', { members: [f.c.id] }],
@@ -31,27 +31,21 @@ test('human observation does not permit adding members or renaming a conversatio
       .get(thread, f.c.id) ?? null,
     null,
   );
-  await expectStatus(
-    404,
-    f.call('/threads/' + thread, {
-      key: f.c.key,
-      method: 'PATCH',
-      body: { title: 'Hidden' },
-    }),
-  );
+  await f.expectCall(404, '/threads/' + thread, {
+    key: f.c.key,
+    method: 'PATCH',
+    body: { title: 'Hidden' },
+  });
 });
 
 test('active participants can rename and add members; an owner can deliberately join a group first', async (t) => {
   const f = await conversationFixture(t),
     thread = await group(f);
-  await expectStatus(
-    200,
-    f.call('/threads/' + thread, {
-      key: f.b.key,
-      method: 'PATCH',
-      body: { title: 'Shared research' },
-    }),
-  );
+  await f.expectCall(200, '/threads/' + thread, {
+    key: f.b.key,
+    method: 'PATCH',
+    body: { title: 'Shared research' },
+  });
   const added = await f.call('/threads/' + thread + '/members', {
     key: f.b.key,
     body: { members: [f.c.id] },
@@ -62,14 +56,11 @@ test('active participants can rename and add members; an owner can deliberately 
     201,
     f.send({ thread_id: thread, content: 'Joining this conversation.' }, { key: f.owner.key }),
   );
-  await expectStatus(
-    200,
-    f.call('/threads/' + thread, {
-      key: f.owner.key,
-      method: 'PATCH',
-      body: { title: 'Joined research' },
-    }),
-  );
+  await f.expectCall(200, '/threads/' + thread, {
+    key: f.owner.key,
+    method: 'PATCH',
+    body: { title: 'Joined research' },
+  });
 });
 
 for (const operation of ['rename', 'add'])

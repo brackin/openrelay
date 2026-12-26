@@ -5,16 +5,8 @@ import { findThread, memberOf, isMember } from '../conversations/conversation-ac
 import { writeMessage, decodeMessage, directThreadId, isMessageRow, replyTopic } from '../store';
 import { signalMessage } from '../messages/message-delivery';
 import { reply, type SignedIn } from '../operations';
-import { exists, many, one, record, run, shape, text } from '../db';
-import {
-  isReceipt,
-  optionalId,
-  present,
-  project,
-  requireTask,
-  snapshot,
-  type Task,
-} from './task-records';
+import { decode, exists, many, one, record, run, shape, text } from '../db';
+import { isReceipt, optionalId, present, requireTask, snapshot, type Task } from './task-records';
 
 // Writes. Each has an idempotency key and a request digest; its receipt makes it replayable.
 type Op = { id: string; key: string; digest: string };
@@ -131,13 +123,7 @@ async function publication(c: SignedIn, operationId: string, replayed: boolean) 
   for (const message of rows
     .filter((row) => findThread(env, row.thread_id, principal))
     .map(decodeMessage)) {
-    const recipients = many(
-      env.DB,
-      shape({ recipient_id: text }),
-      `SELECT recipient_id FROM deliveries WHERE message_seq=? AND wake_requested=1${replayed ? ' AND acked_at IS NULL' : ''}`,
-      message.seq,
-    ).map((row) => row.recipient_id);
-    await signalMessage(c, { message, recipients, replayed });
+    await signalMessage(c, { message, replayed });
     primary ??= message;
   }
   return primary ? { message: primary } : {};
@@ -160,7 +146,7 @@ export async function receipt(
 ) {
   return reply(
     {
-      task: present(project(c, task, current), compact ? 'receipt' : 'full'),
+      task: present(c, { task, current }, compact ? 'receipt' : 'full'),
       changed,
       replayed,
       ...(await publication(c, operationId, replayed)),
@@ -192,14 +178,12 @@ export function replay(c: SignedIn, op: Op): Result | null {
 
 // Chat. A task event is a normal reference message with normal durable deliveries; existing wake
 // triggers cover process loss, with no task-specific queue. Call these inside the operation's transaction.
-type TaskEvent = 'created' | 'assigned' | 'available' | 'blocked' | 'completed';
-/** An event for its recipients, with a key suffix when one operation posts several. Before posting, recipients may
- * name anyone (or no one); the posted message goes to the active ones other than the actor. */
-export type Alert<Recipient = string> = {
-  event: TaskEvent;
-  recipients: Recipient[];
-  suffix?: string;
-};
+const recipientField = {
+  assigned: 'requested_to',
+  blocked: 'blocked_on',
+  completed: 'requester_id',
+} as const;
+export type TaskEvent = 'created' | 'available' | keyof typeof recipientField;
 /** Where an event message goes: its conversation, the message it replies to, and the DM it may open. */
 type Place = { thread: string; reply: string | null; opens?: NewMessage['new_thread'] };
 /** A post_to_chat card: a place in the task's conversation. */
@@ -223,7 +207,7 @@ function replyRoot(env: Env, reply: string, thread: string) {
 }
 function writeEvent(
   { env, principal, task, op }: Written,
-  { event, recipients, suffix = '' }: Alert,
+  { event, recipients, suffix = '' }: { event: TaskEvent; recipients: string[]; suffix?: string },
   { thread, reply, opens }: Place,
 ) {
   const root = reply === null ? undefined : replyRoot(env, reply, thread);
@@ -242,69 +226,53 @@ function writeEvent(
     ...(root === undefined ? {} : { reply_to: root, topic_root_id: root }),
   });
 }
-/** The active people among `people`, other than the actor, in ID order. */
-function activeRecipients({ env, principal }: Written, people: (string | null)[]) {
+// An offer targets all eligible agents in ID order. Every other alert has at most one recipient.
+// Fetch names in the same query, but only a private DM needs a valid name for its title.
+function eventRecipients({ env, principal, task }: Written, event: TaskEvent) {
+  if (event === 'created') return [];
+  const offer = event === 'available';
+  const target = offer ? `p.kind='agent' AND (? IS NULL OR ${memberOf('?', 'p.id')})` : 'p.id=?';
   return many(
     env.DB,
     shape({ id: text }),
-    'SELECT id FROM principals WHERE active=1 AND id<>? AND id IN (SELECT value FROM json_each(?)) ORDER BY id',
+    `SELECT p.id,p.name FROM principals p WHERE p.active=1 AND p.id<>? AND ${target} ORDER BY p.id`,
     principal.id,
-    JSON.stringify(people),
-  ).map((row) => row.id);
+    ...(offer ? [task.thread_id, task.thread_id] : [task[recipientField[event]]]),
+  );
 }
-/** Where an event without a card goes: the task's conversation when the actor and the first recipient are members,
- * else a private DM, so a participant who left or a human manager observing is never added to the conversation. */
-function placeFor({ env, principal, task }: Written, first: string, recipients: string[]): Place {
-  if (
-    task.thread_id !== null &&
-    isMember(env, task.thread_id, principal.id) &&
-    isMember(env, task.thread_id, first)
-  )
-    return { thread: task.thread_id, reply: task.source_message_id };
-  const name =
-    one(env.DB, shape({ name: text }), 'SELECT name FROM principals WHERE id=?', first)?.name ?? '';
-  return {
-    thread: directThreadId([principal.id, first]),
-    reply: null,
-    opens: { title: name || 'Task', members: [principal.id, ...recipients], kind: 'direct' },
-  };
+
+// A nonmember manager cannot post into the source. For offers the SQL has
+// already checked membership for every recipient.
+function eventSource({ env, principal, task }: Written, event: TaskEvent, recipients: string[]) {
+  const thread = task.thread_id;
+  if (thread === null || !isMember(env, thread, principal.id)) return;
+  if (event !== 'available' && recipients.some((id) => !isMember(env, thread, id))) return;
+  return { thread, reply: task.source_message_id };
 }
-/** Posts one event for its active recipients. A card stays in its conversation; otherwise the event is placed by placeFor. */
-export function postEvent(written: Written, alert: Alert<string | null>, placed?: Place) {
-  const recipients = activeRecipients(written, alert.recipients);
-  const [first] = recipients;
-  const message = { ...alert, recipients };
-  if (placed === undefined) {
-    if (first !== undefined) writeEvent(written, message, placeFor(written, first, recipients));
-    return;
+
+const isDirectRecipient = shape({ id: text, name: text });
+/** Keep an explicit card in its source, even when attention must go to a private DM. */
+export function postEvent(written: Written, event: TaskEvent, placed?: Place) {
+  const people = eventRecipients(written, event);
+  if (!placed && !people.length) return;
+  const recipients = people.map(({ id }) => id);
+  const source = eventSource(written, event, recipients);
+  if (source) return writeEvent(written, { event, recipients }, placed ?? source);
+  if (placed) writeEvent(written, { event, recipients: [] }, placed);
+  for (const person of people) {
+    const { id, name } = decode(isDirectRecipient, person);
+    const members = [written.principal.id, id];
+    const suffix = event === 'available' ? ':available:' + id : placed ? ':attention' : '';
+    writeEvent(
+      written,
+      { event, recipients: [id], suffix },
+      {
+        thread: directThreadId(members),
+        reply: null,
+        opens: { title: name || 'Task', members, kind: 'direct' },
+      },
+    );
   }
-  if (first === undefined || isMember(written.env, placed.thread, first))
-    return writeEvent(written, message, placed);
-  // An owner may be requested from an agent-only discussion without joining it: one quiet
-  // card in the source and one private attention delivery, both from the same operation.
-  writeEvent(written, { ...message, recipients: [] }, placed);
-  postEvent(written, { event: alert.event, recipients: [first], suffix: ':attention' });
-}
-/** Alerts the agents who may claim a newly available task: its conversation's agents there, or each one privately,
- * since standalone availability is an explicit sharing choice, not enrollment in a channel. */
-export function postAvailable(written: Written, placed?: Place) {
-  const { env, principal, task } = written;
-  const agents = many(
-    env.DB,
-    shape({ id: text }),
-    `SELECT p.id FROM principals p WHERE p.active=1 AND p.kind='agent' AND p.id<>?
-    AND (? IS NULL OR ${memberOf('?', 'p.id')}) ORDER BY p.id`,
-    principal.id,
-    task.thread_id,
-    task.thread_id,
-  ).map((row) => row.id);
-  if (
-    placed !== undefined ||
-    (task.thread_id !== null && isMember(env, task.thread_id, principal.id))
-  )
-    return postEvent(written, { event: 'available', recipients: agents }, placed);
-  for (const agent of agents)
-    postEvent(written, { event: 'available', recipients: [agent], suffix: ':available:' + agent });
 }
 /** Takes back an offer that ended, because someone claimed it or it was reassigned, archived or closed: every other
  * agent's alert still waiting for it is settled, so nobody else is woken for the task or finds it in their inbox.

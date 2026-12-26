@@ -1,5 +1,6 @@
 // Human notification feed: addressed deliveries with plain previews and the explicit bulk read.
 import * as z from 'zod/v4';
+import { directTitleSql } from '../conversations/conversation-access';
 import { unreadRange } from '../messages/unread-range';
 import { fail } from '../security';
 import { storedNotificationPreview } from './notification-preview';
@@ -87,8 +88,7 @@ function addressedPage(db: Db, principal: string, page: FeedPage) {
     isNotificationRow,
     `SELECT m.id,CAST(m.seq AS TEXT) AS seq,m.thread_id,m.topic_root_id,m.created_at,m.type,m.content,
       p.id AS sender_id,p.name AS sender_name,p.kind AS sender_kind,t.kind AS conversation_kind,
-      CASE WHEN t.kind='direct' THEN COALESCE((SELECT peer.name FROM thread_members tm JOIN principals peer ON peer.id=tm.principal_id
-        WHERE tm.thread_id=t.id AND tm.principal_id<>? ORDER BY peer.created_at,peer.id LIMIT 1),t.title) ELSE t.title END AS conversation_title,
+      CASE WHEN t.kind='direct' THEN ${directTitleSql} ELSE t.title END AS conversation_title,
       r.seen_at AS read_at
       FROM deliveries d
       LEFT JOIN browser_message_reads r ON r.message_seq=d.message_seq AND r.principal_id=d.recipient_id

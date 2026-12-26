@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomChannelFixture as fixture } from '../../helpers/chat-browser.mjs';
-import { waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { waitForAppIdle, dispatchOnline } from '../../helpers/native-browser.mjs';
+import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 const inboxRow = (page, message) => page.locator(`[data-inbox-message="${message.id}"]`);
 async function refresh(page) {
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await dispatchOnline(page);
   await waitForAppIdle(page);
 }
 
@@ -98,10 +99,7 @@ test(
         .evaluate((el) => el.offsetWidth),
       28,
     );
-    assert.equal(
-      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-      false,
-    );
+    await assertNoHorizontalOverflow(page);
     await touch.close();
   },
 );

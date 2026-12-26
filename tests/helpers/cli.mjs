@@ -1,9 +1,10 @@
 // A disposable CLI home and loopback instance. Each test supplies its own HTTP responses.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { readFile, writeFile } from 'node:fs/promises';
 import { tempDirectory } from './temp-directory.mjs';
 import { createServer } from 'node:http';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
@@ -22,11 +23,36 @@ export function cliEnv(root) {
   return env;
 }
 
+// Retain the original bytes so callers can check both files after each command or workflow.
+export async function cliProfiles(directory, url, identities, { fields, onboarding }) {
+  const paths = [];
+  const originals = new Map();
+  for (const [index, identity] of identities.entries()) {
+    const path = join(directory, 'profile-' + index + '.json');
+    paths.push(path);
+    const profile = {
+      url,
+      token: identity.access_key ?? identity.token.token,
+      principal_id: identity.principal.id,
+      receiving: { mode: 'manual' },
+      ...fields,
+    };
+    originals.set(path, JSON.stringify(profile) + '\n');
+    originals.set(path + '.onboarding.json', onboarding);
+  }
+  for (const [path, text] of originals) await writeFile(path, text, { mode: 0o600 });
+  async function assertUnchanged() {
+    for (const [path, text] of originals) assert.equal(await readFile(path, 'utf8'), text);
+  }
+  return { paths, assertUnchanged };
+}
+
 // A non-zero exit is a CLI result. A signal, timeout or spawn error is a test failure.
-export async function runExecutable(file, args, env, input = '', cwd) {
+export async function runExecutable(file, args, env, input = '', cwd, signal) {
   const pending = execute(file, args, {
     env,
     cwd,
+    signal,
     timeout: input === null ? 4000 : 120000,
     maxBuffer: 2 * 1024 * 1024,
   });

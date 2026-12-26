@@ -17,10 +17,14 @@ const traces = (f) =>
 
 test('a member asks the owner about a topic; asking again replaces it and the asker or owner resolves it', async (t) => {
   const f = await conversationFixture(t);
-  const root = (await f.send({ to: [f.b.id, f.c.id], content: 'Which hotel for the offsite?' }))
-    .data.message;
-  const reply = (await f.send({ reply_to: root.id, content: 'Both are free' }, { key: f.b.key }))
-    .data.message;
+  const root = await f.createMessage({
+    to: [f.b.id, f.c.id],
+    content: 'Which hotel for the offsite?',
+  });
+  const reply = await f.createMessage(
+    { reply_to: root.id, content: 'Both are free' },
+    { key: f.b.key },
+  );
   const before = traces(f);
 
   const asked = await ask(f, reply.id, '  Book the Hilton or the Marriott?  ');
@@ -98,9 +102,8 @@ test('a member asks the owner about a topic; asking again replaces it and the as
 
 test('topic reads, lists and status carry an open question; open topics read as before', async (t) => {
   const f = await conversationFixture(t);
-  const root = (await f.send({ thread_id: 'thr_team', content: 'Budget for the trip?' })).data
-    .message;
-  const other = (await f.send({ thread_id: 'thr_team', content: 'Unrelated' })).data.message;
+  const root = await f.createMessage({ thread_id: 'thr_team', content: 'Budget for the trip?' });
+  const other = await f.createMessage({ thread_id: 'thr_team', content: 'Unrelated' });
   const question = (await ask(f, root.id, 'Approve a $2k budget?')).data.owner_question;
 
   const topic = (await f.call('/topics/' + root.id, { key: f.c.key })).data;
@@ -131,7 +134,7 @@ test('topic reads, lists and status carry an open question; open topics read as 
 
 test('closing a thread resolves its question, and a closed thread takes no new one', async (t) => {
   const f = await conversationFixture(t);
-  const root = (await f.send({ to: [f.b.id], content: 'Ship it?' })).data.message;
+  const root = await f.createMessage({ to: [f.b.id], content: 'Ship it?' });
   await ask(f, root.id, 'OK to ship on Friday?');
   const closed = await f.call('/topics/' + root.id + '/closed', {
     key: f.owner.key,
@@ -157,7 +160,7 @@ test('questions follow topic visibility, and only members ask', async (t) => {
   const f = await conversationFixture(t),
     outsider = await f.identity('outsider'),
     viewer = await f.identity('viewer', 'human');
-  const root = (await f.send({ to: [f.b.id], content: 'Private plan' })).data.message;
+  const root = await f.createMessage({ to: [f.b.id], content: 'Private plan' });
   await ask(f, root.id, 'Can we spend this?');
   for (const response of [
     await ask(f, root.id, 'Me too', outsider),
@@ -171,7 +174,7 @@ test('questions follow topic visibility, and only members ask', async (t) => {
   assert.equal(observer.status, 403, 'a person who only observes cannot ask');
   assert.equal(observer.data.error.code, 'thread_membership_required');
   for (const agent of [f.a, outsider])
-    await expectStatus(403, f.call('/owner-questions', { key: agent.key }));
+    await f.expectCall(403, '/owner-questions', { key: agent.key });
   assert.equal((await listed(f, viewer)).total, 1, 'people can read every conversation');
   assert.equal((await listed(f, viewer)).items[0].conversation.kind, 'direct');
   assert.equal(
@@ -183,7 +186,7 @@ test('questions follow topic visibility, and only members ask', async (t) => {
 
 test('a question is one short line of plain text', async (t) => {
   const f = await conversationFixture(t);
-  const root = (await f.send({ thread_id: 'thr_team' })).data.message;
+  const root = await f.createMessage({ thread_id: 'thr_team' });
   for (const question of [
     '',
     '   ',
@@ -196,20 +199,17 @@ test('a question is one short line of plain text', async (t) => {
     7,
   ])
     assert.equal((await ask(f, root.id, question)).status, 400, JSON.stringify(question));
-  await expectStatus(
-    400,
-    f.call('/topics/' + root.id + '/owner-question', {
-      key: f.a.key,
-      method: 'PUT',
-      body: {},
-    }),
-  );
+  await f.expectCall(400, '/topics/' + root.id + '/owner-question', {
+    key: f.a.key,
+    method: 'PUT',
+    body: {},
+  });
   await expectStatus(200, ask(f, root.id, 'y'.repeat(200)));
   assert.equal((await ask(f, root.id, 'Ship 🚀 or 👩‍💻 more?')).status, 200, 'emoji are fine');
-  await expectStatus(
-    404,
-    f.call('/topics/' + root.id + '/owner-question', { key: f.a.key, method: 'POST' }),
-  );
+  await f.expectCall(404, '/topics/' + root.id + '/owner-question', {
+    key: f.a.key,
+    method: 'POST',
+  });
 });
 
 test('the browser change cursor moves when a question is asked, replaced or resolved', async (t) => {
@@ -218,7 +218,7 @@ test('the browser change cursor moves when a question is asked, replaced or reso
   const cursor = async () =>
     (await f.call('/browser/changes', { key: null, headers: { Cookie: cookie } })).data
       .owner_questions;
-  const root = (await f.send({ thread_id: 'thr_team' })).data.message;
+  const root = await f.createMessage({ thread_id: 'thr_team' });
   const seen = [await cursor()];
   await ask(f, root.id, 'First?');
   seen.push(await cursor());

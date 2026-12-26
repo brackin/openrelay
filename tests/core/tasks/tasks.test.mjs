@@ -48,7 +48,7 @@ test('unsupported task methods check compact, path and task access in order', as
   for (const suffix of ['/unknown', '/update', '/accept/1', '/history/0', '/history/01'])
     assert.equal(await wrongMethod(suffix), 404, suffix);
   assert.equal(await wrongMethod('/unknown?compact=bad'), 400);
-  await expectStatus(404, f.call('/tasks', { method: 'DELETE' }));
+  await f.expectCall(404, '/tasks', { method: 'DELETE' });
 });
 
 test('task creation is private by default, explicit assignments remain unaccepted and use one durable directed inbox delivery', async (t) => {
@@ -60,8 +60,8 @@ test('task creation is private by default, explicit assignments remain unaccepte
   assert.equal(task.requester_id, f.a.id);
   assert.equal(task.accepted_by, null);
   assert.equal(task.thread_id, null);
-  await expectStatus(404, f.call('/tasks/' + task.id, { key: f.b.key }));
-  await expectStatus(200, f.call('/tasks/' + task.id, { key: f.owner.key }));
+  await f.expectCall(404, '/tasks/' + task.id, { key: f.b.key });
+  await f.expectCall(200, '/tasks/' + task.id, { key: f.owner.key });
   assert.deepEqual((await f.call('/tasks', { key: f.b.key })).data.items, []);
   assert.equal(
     (await rows(f, 'messages')).length,
@@ -239,7 +239,7 @@ test('explicit acceptance has one revision winner; progress is owner-controlled,
 test('task scope cannot grant source conversation access', async (t) => {
   const f = await conversationFixture(t),
     human = await f.identity('observer', 'human');
-  const source = (await f.send({ to: [f.b.id] })).data.message;
+  const source = await f.createMessage({ to: [f.b.id] });
   const task = okay(
     await create(f, {
       thread_id: source.thread_id,
@@ -253,7 +253,7 @@ test('task scope cannot grant source conversation access', async (t) => {
     404,
     'chat observer is not task member',
   );
-  await expectStatus(404, f.call('/tasks/' + task.id, { key: f.c.key }));
+  await f.expectCall(404, '/tasks/' + task.id, { key: f.c.key });
   assert.equal(
     (await f.call('/tasks/' + task.id, { key: f.b.key })).data.task.conversation.id,
     source.thread_id,
@@ -264,7 +264,7 @@ test('task scope cannot grant source conversation access', async (t) => {
     .prepare('DELETE FROM thread_members WHERE thread_id=? AND principal_id=?')
     .run(source.thread_id, f.b.id);
   for (const suffix of ['', '/history', '/history/1'])
-    await expectStatus(404, f.call('/tasks/' + task.id + suffix, { key: f.b.key }));
+    await f.expectCall(404, '/tasks/' + task.id + suffix, { key: f.b.key });
 });
 
 test('standalone responsibility can be released without losing response access; inactive owners remain recoverable by human manager', async (t) => {
@@ -275,7 +275,7 @@ test('standalone responsibility can be released without losing response access; 
   assert.equal(task.status, 'open');
   assert.equal(task.requested_to, null);
   assert.equal(task.accepted_by, null);
-  await expectStatus(200, f.call('/tasks/' + task.id, { key: f.b.key }));
+  await f.expectCall(200, '/tasks/' + task.id, { key: f.b.key });
   task = okay(await change(f, task, '', { requested_to: f.c.id }));
   task = okay(await change(f, task, 'accept', {}, f.c.key));
   f.db.prepare('UPDATE principals SET active=0 WHERE id=?').run(f.c.id);
@@ -285,7 +285,7 @@ test('standalone responsibility can be released without losing response access; 
   assert.equal(task.status, 'accepted');
   task = okay(await change(f, task, 'release', {}, f.owner.key));
   assert.equal(task.accepted_by, null);
-  const dm = (await f.send({ to: [f.b.id] })).data.message;
+  const dm = await f.createMessage({ to: [f.b.id] });
   task = okay(await create(f, { thread_id: dm.thread_id, requested_to: f.b.id }));
   task = okay(await change(f, task, 'accept', {}, f.b.key));
   const completed = await change(
@@ -324,7 +324,7 @@ function failStatement(f, prefix, nth = 1) {
 
 test('membership/recipient changes while the body is read and failure rollback leave no partial task, receipt, card or delivery', async (t) => {
   const f = await conversationFixture(t);
-  const dm = (await f.send({ to: [f.b.id] })).data.message;
+  const dm = await f.createMessage({ to: [f.b.id] });
   const input = { thread_id: dm.thread_id, requested_to: f.b.id, post_to_chat: {} };
   const createDuringBody = (change) =>
     f.callDuringBody(
@@ -493,7 +493,7 @@ test('a retried request keeps one durable attention event', async (t) => {
 
 test('agent-only discussions can request or block on workspace owner without adding them to source chat', async (t) => {
   const f = await conversationFixture(t),
-    source = (await f.send({ to: [f.b.id], content: 'Agent planning discussion' })).data.message;
+    source = await f.createMessage({ to: [f.b.id], content: 'Agent planning discussion' });
   const input = {
     requested_to: f.owner.id,
     thread_id: source.thread_id,
@@ -573,7 +573,7 @@ test('agent-only discussions can request or block on workspace owner without add
 
 test('two-destination task publication rolls back together and receipt replay hides revoked source metadata', async (t) => {
   const f = await conversationFixture(t),
-    source = (await f.send({ to: [f.b.id] })).data.message;
+    source = await f.createMessage({ to: [f.b.id] });
   const input = {
     requested_to: f.owner.id,
     thread_id: source.thread_id,
@@ -651,7 +651,7 @@ test('text with a NUL character and UTC dates outside years 1000–9999 are refu
 
 test('an old message nested too deep for SQLite does not block claiming a shared task', async (t) => {
   const f = await conversationFixture(t);
-  const { thread_id } = (await f.send({ to: [f.b.id] })).data.message;
+  const { thread_id } = await f.createMessage({ to: [f.b.id] });
   f.db
     .prepare(
       "INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash) VALUES('msg_deep',?,?,'json',?,'deep','deep')",

@@ -143,17 +143,26 @@ const pairingRequest = z.object({
     code: 'invalid_field',
     message: 'Use a fresh UUID for each invitation.',
   }).optional(),
-  name: z.unknown().optional().meta({ type: 'string', minLength: 0, maxLength: 80 }),
+  name: documented({ type: 'string', minLength: 0, maxLength: 80 }),
   avatar: documented(newAgentAvatarField),
   instructions: guidanceText(1200).optional(),
   voice: guidanceText(400).optional(),
-  principal_id: z.unknown().optional().meta({ type: 'string', minLength: 1, maxLength: 80 }),
+  principal_id: documented({ type: 'string', minLength: 1, maxLength: 80 }),
   replace_pending: refuse(z.boolean(), {
     code: 'invalid_field',
     message: 'replace_pending must be a boolean.',
   }).optional(),
 });
 type PairingRequest = z.output<typeof pairingRequest>;
+/** Close outstanding invitations in the same transaction as the identity change. */
+export function rejectPendingPairings(db: Env['DB'], principalId: string) {
+  run(
+    db,
+    "UPDATE pairings SET status='rejected' WHERE principal_id=? AND status IN ('invited','pending')",
+    principalId,
+  );
+}
+
 /** An existing Agent to invite: an active one, or a never-connected one whose unused invitation is replaced. Call inside tx. */
 function invitedAgent(env: Env, request: PairingRequest): Identity {
   const principal = one(
@@ -173,11 +182,7 @@ function invitedAgent(env: Env, request: PairingRequest): Identity {
       'invalid_principal',
       'Only a never-connected Agent can have an unused invitation replaced. Previously connected disabled Agents must be explicitly re-enabled.',
     );
-  run(
-    env.DB,
-    "UPDATE pairings SET status='rejected' WHERE principal_id=? AND status IN ('invited','pending')",
-    principal.id,
-  );
+  rejectPendingPairings(env.DB, principal.id);
   return principal;
 }
 /** A new, inactive Agent for the invitation. Call inside tx. */

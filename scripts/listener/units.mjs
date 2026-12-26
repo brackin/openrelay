@@ -92,19 +92,9 @@ export const timerState = (ctx) =>
 export const unitDirectory = (env, system) =>
   system ? '/etc/systemd/system' : join(env.HOME || homedir(), '.config', 'systemd', 'user');
 
-/**
- * The oneshot service the timer starts: one listen run check.
- * @param {ListenerContext} ctx
- * @param {number} timeout The runner's timeout in seconds.
- */
-function checkService({ cli, env, profile, hostPath }, timeout) {
+/** @param {ListenerContext} ctx */
+function serviceEnvironment({ env, profile, hostPath }) {
   const lines = [
-    '[Unit]',
-    'Description=OpenRelay mailbox listener',
-    '[Service]',
-    'Type=oneshot',
-    execStart(process.execPath, cli, 'listen', 'run'),
-    'TimeoutStartSec=' + (timeout + 180) + 's',
     'Environment=' + quoteUnit('OPENRELAY_CONFIG=' + profile),
     'Environment=' + quoteUnit('HOME=' + (env.HOME || homedir())),
     'Environment=' + quoteUnit('PATH=' + hostPath),
@@ -114,52 +104,45 @@ function checkService({ cli, env, profile, hostPath }, timeout) {
   return lines;
 }
 /**
- * The resident listen watch service, derived from the check service.
- * @param {string} cli
- * @param {string[]} service
- * @param {boolean} system
- */
-function watchService(cli, service, system) {
-  const lines = service
-    .map((line) =>
-      line === 'Type=oneshot'
-        ? 'Type=simple'
-        : line.startsWith('ExecStart=')
-          ? execStart(process.execPath, cli, 'listen', 'watch')
-          : line,
-    )
-    .filter((line) => !line.startsWith('TimeoutStartSec='));
-  lines.push(
-    'Restart=always',
-    'RestartSec=10s',
-    '[Install]',
-    'WantedBy=' + (system ? 'multi-user.target' : 'default.target'),
-  );
-  return lines;
-}
-/**
  * Writes the check service, the watch service and the timer, in that order.
  * @param {ListenerContext} ctx
  * @param {{ directory: string, system: boolean, timeout: number, seconds: number }} plan
  */
 export async function writeUnits(ctx, { directory, system, timeout, seconds }) {
-  const { units } = ctx,
-    service = checkService(ctx, timeout);
-  await writeFile(join(directory, units.service), service.join('\n') + '\n', { mode: 0o644 });
-  await writeFile(
-    join(directory, units.watch),
-    watchService(ctx.cli, service, system).join('\n') + '\n',
-    { mode: 0o644 },
-  );
-  await writeFile(
-    join(directory, units.timer),
-    '[Unit]\nDescription=OpenRelay recurring mailbox check\n[Timer]\nOnActiveSec=2s\nOnUnitInactiveSec=' +
-      seconds +
-      's\nAccuracySec=1s\nUnit=' +
-      units.service +
-      '\n[Install]\nWantedBy=timers.target\n',
-    { mode: 0o644 },
-  );
+  const { units, cli } = ctx;
+  const header = ['[Unit]', 'Description=OpenRelay mailbox listener', '[Service]'];
+  const environment = serviceEnvironment(ctx);
+  /** @param {string} name @param {string[]} lines */
+  const write = (name, lines) =>
+    writeFile(join(directory, name), lines.join('\n') + '\n', { mode: 0o644 });
+  await write(units.service, [
+    ...header,
+    'Type=oneshot',
+    execStart(process.execPath, cli, 'listen', 'run'),
+    'TimeoutStartSec=' + (timeout + 180) + 's',
+    ...environment,
+  ]);
+  await write(units.watch, [
+    ...header,
+    'Type=simple',
+    execStart(process.execPath, cli, 'listen', 'watch'),
+    ...environment,
+    'Restart=always',
+    'RestartSec=10s',
+    '[Install]',
+    'WantedBy=' + (system ? 'multi-user.target' : 'default.target'),
+  ]);
+  await write(units.timer, [
+    '[Unit]',
+    'Description=OpenRelay recurring mailbox check',
+    '[Timer]',
+    'OnActiveSec=2s',
+    'OnUnitInactiveSec=' + seconds + 's',
+    'AccuracySec=1s',
+    'Unit=' + units.service,
+    '[Install]',
+    'WantedBy=timers.target',
+  ]);
 }
 /**
  * Loads the written units, enables and restarts the timer and then the watch, and checks that

@@ -3,7 +3,7 @@
 // the viewer's permissions, so a title or result cannot outlive revoked access.
 import { keepMessagePosition } from '../chat/chat-scroll.js';
 import { ago } from '../shared/time.js';
-import { el, icon } from '../shared/dom.js';
+import { $$, el, icon } from '../shared/dom.js';
 import { createTaskRefresh } from './task-refresh.js';
 const TASK_ID = /^tsk_[A-Za-z0-9_-]{1,76}$/;
 const TASK_ICONS = {
@@ -251,9 +251,7 @@ function sharedTask(message) {
 /** The one agent a private task offer went to, or '' for an offer shared in a conversation. @param {any} message */
 function offeredOnlyTo(message) {
   const mentions = Array.isArray(message.mentions) ? message.mentions : [];
-  return sharedTask(message) && message.content.event === 'available' && mentions.length === 1
-    ? String(mentions[0])
-    : '';
+  return message.content.event === 'available' && mentions.length === 1 ? String(mentions[0]) : '';
 }
 /**
  * Whether a message's own content shows above its task cards: not for a shared task, nor for a
@@ -266,11 +264,10 @@ function showsContent(message, reference) {
 /** @param {HTMLElement} rendered @param {string|null} reference */
 function taskLinks(rendered, reference) {
   const ids = new Set(reference ? [reference] : []);
-  for (const link of /** @type {Iterable<HTMLAnchorElement>} */ (
-    rendered.querySelectorAll?.('a[href]') || []
-  )) {
+  for (const link of $$('a[href]', rendered)) {
+    if (ids.size === 4) break;
     const id = taskURL(link.href);
-    if (id && ids.size < 4) ids.add(id);
+    if (id) ids.add(id);
   }
   return ids;
 }
@@ -312,7 +309,7 @@ export function createTaskCards({ api, onOpen, name = () => '', face = () => nul
     if (!ids.size) return rendered;
     const group = el('div', 'task-card-content');
     if (showsContent(message, reference)) group.append(rendered);
-    const offeredTo = offeredOnlyTo(message);
+    const offeredTo = reference ? offeredOnlyTo(message) : '';
     for (const id of ids) {
       const link = card(id, offeredTo);
       if (id === reference && message.content.event === 'completed')

@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
-import { captureProof } from '../../helpers/browser.mjs';
-import { browserTest, holdRequest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { captureProof, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
+import {
+  browserTest,
+  holdRequest,
+  waitForAppIdle,
+  topicButton,
+} from '../../helpers/native-browser.mjs';
 
 async function sent(page, prefix) {
   await page.waitForFunction(
@@ -66,7 +71,7 @@ browserTest(
     await start();
     for (const prefix of ['main', 'topic']) {
       if (prefix === 'topic') {
-        await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+        await topicButton(page, root).click();
         await page.locator('#topic-root .message').waitFor();
       }
       await page.locator(`#${prefix}-message`).fill('A short reply');
@@ -90,7 +95,6 @@ browserTest(
 
 browserTest(
   'a slow send does not steal focus from another control or a conversation visited afterward',
-  { timeout: 45000 },
   async ({ page, start }) => {
     await start();
     let request = await holdRequest(page, '**/api/v1/messages');
@@ -145,13 +149,12 @@ browserTest(
 
 browserTest(
   'keyboard opening a mobile thread moves focus into it; pointer, hash and live updates do not autofocus',
-  { timeout: 45000 },
   async ({ page, send, muse, start, grok }) => {
     const root = await send(muse, 'A focused discussion');
     await page.setViewportSize({ width: 390, height: 844 });
     await start();
     await page.locator('#main-message').fill('Preserve the channel draft');
-    const trigger = page.locator(`[data-action="open-topic"][data-id="${root.id}"]`);
+    const trigger = topicButton(page, root);
     await trigger.focus();
     await trigger.press('Enter');
     await page.locator('#topic-root .message').waitFor();
@@ -201,7 +204,6 @@ browserTest(
 
 browserTest(
   'mobile navigation keeps Settings and Help accessible without the desktop header',
-  { timeout: 45000 },
   async ({ page, api, owner, send, start }) => {
     for (let index = 0; index < 10; index++) {
       const agent = await api('/agents', owner.access_key, {
@@ -287,7 +289,6 @@ const workspaceEntryPoints = [
 for (const reducedMotion of ['no-preference', 'reduce'])
   browserTest(
     `workspace opening stays calm and hides incomplete content (${reducedMotion})`,
-    { timeout: 45000 },
     async ({ page, base, signIn }, t) => {
       const compact = reducedMotion === 'reduce';
       const viewport = compact ? { width: 320, height: 640 } : { width: 1280, height: 900 };
@@ -327,10 +328,7 @@ for (const reducedMotion of ['no-preference', 'reduce'])
           (el) => el.getAnimations({ subtree: true }).length > 0,
         );
         assert.equal(moving, !compact, 'loader respects reduced motion');
-        assert.equal(
-          await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-          false,
-        );
+        await assertNoHorizontalOverflow(page);
         await captureProof(
           page,
           `${entry.name}-loader-${compact ? 'mobile-reduced-motion' : 'desktop'}.png`,
@@ -352,7 +350,6 @@ for (const reducedMotion of ['no-preference', 'reduce'])
 
 browserTest(
   'opening restores navigation when authentication or the service needs attention',
-  { timeout: 45000 },
   async ({ page, base }) => {
     for (const entry of workspaceEntryPoints) {
       for (const status of [401, 503]) {

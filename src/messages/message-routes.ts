@@ -6,15 +6,15 @@ import { decodeMessage, isHistoryRow, isMessageRow, listInbox } from '../store';
 import { fail } from '../security';
 import { readableBy } from '../conversations/conversation-access';
 import { readableSharedChannels } from '../conversations/channels';
+import { principalSummary } from '../conversations/thread-list';
 import { customChannels } from '../conversations/custom-channels';
 import { recordInboxCheck } from '../delivery/receiving';
 import { messageReceipts, recordMessageReads } from './read-receipts';
 import { withMessageMetadata, withPageMetadata } from './message-metadata';
 import { reactionCursor, reactionUpdates, updates } from './reactions';
 import { heldVersion, wakePolicy } from '../agents/coordination';
-import { agentRead } from '../agents/agent-output';
 import { sendMessage } from './send-message';
-import { agentReads, messagePaging } from './message-pages';
+import { projectMessagePage, agentReads, attentionOnly, messagePaging } from './message-pages';
 import {
   compact,
   flag,
@@ -36,15 +36,6 @@ import { many, maybe, one, shape, text as column } from '../db';
 import { Message, MessagePage, MessageReceipts, Receipt } from '../api-schemas';
 import { InboxPage } from '../status-schemas';
 
-/** Agents that keep no reaction cursor would see the same recent reactions on every read, so
- * MCP shows 5 of them, not the API's 20, unless the call pages from a cursor or sets a limit. */
-export const mcpReactionLimit = ({
-  reaction_after,
-  reaction_limit,
-}: {
-  reaction_after?: string | undefined;
-  reaction_limit?: number | undefined;
-}) => String(reaction_limit ?? (reaction_after === undefined ? 5 : 20));
 /** A message the caller may read: an agent reads only its conversations, and private and unknown IDs look the same. */
 export function readableMessage(env: Env, p: Principal, messageId: string) {
   const [readable, params] = readableBy('m.thread_id', p);
@@ -66,25 +57,56 @@ export function wakePeers({ env, p }: SignedIn) {
     shape({ id: column, name: column, description: column }),
     "SELECT id, name, description FROM principals WHERE kind = 'agent' AND active = 1 AND id <> ? ORDER BY created_at, id LIMIT 200",
     p.id,
-  ).map((peer) =>
-    peer.description
-      ? { id: peer.id, name: peer.name, kind: 'agent' as const, description: peer.description }
-      : { id: peer.id, name: peer.name, kind: 'agent' as const },
-  );
+  ).map((peer) => principalSummary({ ...peer, kind: 'agent' }));
+}
+
+/** Wake reads omit rosters. MCP also reports capacity errors for unavailable shared channels. */
+export function wakeChannels({ env, p, channels: available }: SignedIn) {
+  const { items, errors = [] } = readableSharedChannels(env, p, available);
+  const channels = [
+    ...items.map(({ id, title, kind }) => ({ id, title, kind })),
+    ...customChannels(env, p),
+  ];
+  return { channels, errors };
 }
 
 function wakeContext(caller: SignedIn, since: number | undefined) {
-  const { env, p, channels } = caller;
-  const shared = readableSharedChannels(env, p, channels);
-  const visibleChannels = [
-    ...shared.items.map(({ id, title, kind }) => ({ id, title, kind })),
-    ...customChannels(env, p),
-  ];
+  const { env, p } = caller;
+  const { channels } = wakeChannels(caller);
   return {
     principal: p,
     coordination: wakePolicy(env, p, since),
-    channels: visibleChannels,
+    channels,
     peers: wakePeers(caller),
+  };
+}
+
+const inboxArgs = {
+  ...toolPage,
+  ...toolCompact,
+  include_updates: z
+    .boolean()
+    .optional()
+    .describe(
+      'Include quiet task hints (default true). Use false on subsequent pages of one inbox scan; reactions are unchanged.',
+    ),
+  attention_only: z.boolean().optional(),
+  reaction_after: toolWideCursor.optional(),
+  reaction_limit: z.int().min(1).max(50).optional(),
+};
+// start and check_inbox read the same page. Show five recent reactions without a
+// cursor so agents that keep none don't see the API's full twenty on every read.
+export function inboxRequest(args: z.output<z.ZodObject<typeof inboxArgs>>) {
+  return {
+    query: {
+      ...pageQuery(args, 10),
+      include_acked: '0',
+      include_updates: flagValue(args.include_updates),
+      attention_only: flagValue(args.attention_only),
+      reaction_after: args.reaction_after,
+      reaction_limit: String(args.reaction_limit ?? (args.reaction_after === undefined ? 5 : 20)),
+      compact: flagValue(args.compact),
+    },
   };
 }
 
@@ -99,30 +121,8 @@ export const readInbox = operation({
       'Restart each message scan at after:0; ' +
       'page with next_cursor and the same attention filter. Save reaction_updates.next_cursor as reaction_after separately; ' +
       'omitted shows the 5 most recent (reaction_limit for more), 0 starts at history. Task hints require no ACK and are not acceptance.',
-    args: {
-      ...toolPage,
-      ...toolCompact,
-      include_updates: z
-        .boolean()
-        .optional()
-        .describe(
-          'Include quiet task hints (default true). Use false on subsequent pages of one inbox scan; reactions are unchanged.',
-        ),
-      attention_only: z.boolean().optional(),
-      reaction_after: toolWideCursor.optional(),
-      reaction_limit: z.int().min(1).max(50).optional(),
-    },
-    request: (args) => ({
-      query: {
-        ...pageQuery(args, 10),
-        include_acked: '0',
-        include_updates: flagValue(args.include_updates),
-        attention_only: flagValue(args.attention_only),
-        reaction_after: args.reaction_after,
-        reaction_limit: mcpReactionLimit(args),
-        compact: flagValue(args.compact),
-      },
-    }),
+    args: inboxArgs,
+    request: inboxRequest,
   },
   query: z.object({
     compact,
@@ -135,9 +135,7 @@ export const readInbox = operation({
     ),
     ...messagePaging,
     include_acked: flag('include_acked must be 0 or 1.'),
-    attention_only: flag('attention_only must be 0 or 1.').describe(
-      'Use 1 for automatic receivers: only deliveries requesting this recipient’s attention. Omitted or 0 preserves the full inbox, including historical quiet updates.',
-    ),
+    attention_only: attentionOnly,
     reaction_after: wideCursor('reaction_after must be a nonnegative decimal cursor.')
       .optional()
       .describe(reactionCursor),
@@ -159,7 +157,7 @@ export const readInbox = operation({
       after: query.reaction_after ?? null,
       limit: query.reaction_limit,
     });
-    const output = agentRead(
+    const output = projectMessagePage(
       env,
       {
         ...inbox,

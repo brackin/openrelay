@@ -19,7 +19,7 @@ import {
   stillOpen,
   viewingChat,
 } from './chat-state.js';
-import { absorbPeople, members } from './chat-people.js';
+import { absorbPeople, absorbThread, threadMetadataPath } from './chat-people.js';
 import { refreshActivity, refreshPresence } from './chat-presence.js';
 import { clearError, showLoadFailure } from './chat-dom.js';
 import { farFromEnd, nearBottom, rememberChannel, scrollToEnd } from './chat-scroll.js';
@@ -51,9 +51,7 @@ export function scheduleLive(chat, delay) {
   const { state } = chat;
   stopLive(state);
   if (!state.me || paused()) return;
-  state.liveTimer = setTimeout(() => {
-    void refresh(chat);
-  }, delay);
+  state.liveTimer = setTimeout(() => void refresh(chat), delay);
 }
 // Keeps the shared channels, their errors and the roster; with no conversation chosen yet, the
 // chat opens Team.
@@ -63,10 +61,7 @@ function absorbDirectory(state, { discovery, people }) {
   state.channelErrors = new Map((discovery.errors || []).map((error) => [error.thread_id, error]));
   state.channels = new Map(channels.map((thread) => [thread.id, thread]));
   absorbPeople(state, people.items);
-  for (const thread of channels) {
-    state.threads.set(thread.id, thread);
-    absorbPeople(state, members(thread));
-  }
+  for (const thread of channels) absorbThread(state, thread);
   if (!state.selected) {
     state.selected = 'thr_team';
     state.feed = emptyFeed(state.selected);
@@ -103,14 +98,12 @@ async function refreshMetadata(chat, { includeThreads = true } = {}) {
   const selected = /** @type {string} Chosen above. */ (state.selected);
   const includesMembership = openingDirect(state, selected, includeThreads && Boolean(listed));
   if (!state.channels.has(selected) && !includesMembership) {
-    const path = `/threads/${encodeURIComponent(selected)}?metadata_only=1`;
-    const current = await api(path).catch((error) => {
+    const current = await api(threadMetadataPath(selected)).catch((error) => {
       if (error.status === 404 && !stale()) forgetConversation(chat, selected);
       throw error;
     });
     if (stale()) return false;
-    state.threads.set(current.thread.id, current.thread);
-    absorbPeople(state, members(current.thread));
+    absorbThread(state, current.thread);
   }
   state.metadataAt = Date.now();
   chat.tasks.refreshPeople();

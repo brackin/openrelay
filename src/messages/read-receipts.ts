@@ -1,6 +1,6 @@
 // Agent retrieval receipts: message readers and recipients; separate from human unread state.
 import * as z from 'zod/v4';
-import { principalKind, type Env, type Message, type Principal } from '../types';
+import { principalKind, type Env, type Principal } from '../types';
 import { flag, refuse, type Refusal } from '../operations';
 import {
   both,
@@ -14,9 +14,8 @@ import {
   type Db,
   type Decoded,
 } from '../db';
-import { memberOf } from '../conversations/conversation-access';
+import { memberOf, type MessageReference } from '../conversations/conversation-access';
 
-type MessageReference = Pick<Message, 'id' | 'seq'>;
 const isReader = shape({ principal_id: text, name: text, read_at: text });
 const isRecipient = shape({
   recipient_id: text,

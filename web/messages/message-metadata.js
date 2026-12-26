@@ -67,8 +67,8 @@ export function messageMetadataBatches(elements, prefix, rotation) {
   });
 }
 
-/** @param {(item:any, previous:any) => any} merge @param {(id:string) => boolean} skip */
-function metadataCache(merge, skip) {
+/** @param {BatchOptions} options @param {(id:string) => boolean} skip */
+function metadataCache({ merge, rows, prefix }, skip) {
   const cache = new Map();
   /** @type {Set<string>} */
   const failed = new Set();
@@ -114,7 +114,19 @@ function metadataCache(merge, skip) {
       .map(({ threadId, ids }) => ({ threadId, ids: ids.filter(missing) }))
       .filter((batch) => batch.ids.length);
   }
-  return { cache, failed, applyBatch, needed };
+  // Only measure rows that need a retry. Reactions also load uncached controls.
+  function needsRefresh({ includeMissing = false } = {}) {
+    if (!includeMissing && !failed.size) return false;
+    return rows().some((row) => {
+      const id = row.dataset[prefix + 'Message'];
+      return (
+        id &&
+        (failed.has(id) || (includeMissing && !cache.has(id))) &&
+        row.closest('.message')?.getClientRects().length
+      );
+    });
+  }
+  return { cache, failed, applyBatch, needed, needsRefresh };
 }
 
 /** @typedef {{ revision: string, ids: Set<string> }} Coverage */
@@ -127,17 +139,19 @@ function metadataUrl(kind, { threadId, ids }) {
 /**
  * One bounded read per conversation. A missing or malformed item leaves the last
  * good value in place. Only changed values and availability changes need paint.
- * @param {{ api: import('../shared/api-client.js').Api, kind: string, prefix: string, rows: () => HTMLElement[],
- *   merge: (item:any, previous:any) => any, busy?: (id:string) => boolean, paint: (ids:Set<string>) => void }} options
+ * @typedef {{ api: import('../shared/api-client.js').Api, kind: string, prefix: string, rows: () => HTMLElement[],
+ *   merge: (item:any, previous:any) => any, busy?: (id:string) => boolean, paint: (ids:Set<string>) => void }} BatchOptions
+ * @param {BatchOptions} options
  */
-export function createMetadataBatcher({ api, kind, prefix, rows, merge, busy, paint }) {
+export function createMetadataBatcher(options) {
+  const { api, kind, prefix, rows, busy, paint } = options;
   // Each in-flight read owns a set of IDs superseded by a local write.
   /** @type {Set<string> | null} */
   let pending = null;
   let rotation = 0;
   /** @type {Coverage | null} */
   let previous = null;
-  const { cache, failed, applyBatch, needed } = metadataCache(merge, (id) =>
+  const { cache, failed, applyBatch, needed, needsRefresh } = metadataCache(options, (id) =>
     Boolean(pending?.has(id) || busy?.(id)),
   );
   /** @param {{ids: string[]}[]} batches @param {PromiseSettledResult<any>[]} responses */
@@ -179,6 +193,7 @@ export function createMetadataBatcher({ api, kind, prefix, rows, merge, busy, pa
     cache,
     failed,
     refresh,
+    needsRefresh,
     /** @param {string} id */
     supersede(id) {
       pending?.add(id);

@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 
-import { browserTest, holdRequest, waitForAppIdle } from '../../helpers/native-browser.mjs';
-import { captureProof } from '../../helpers/browser.mjs';
+import {
+  browserTest,
+  holdRequest,
+  waitForAppIdle,
+  topicButton,
+} from '../../helpers/native-browser.mjs';
+import { captureProof, settleLayout, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 const messageRow = (page, message, scope = '#messages') =>
   page.locator(`${scope} .message[data-message="${message.id}"]`);
@@ -10,14 +15,13 @@ const savedCount = async (f, content) =>
     .prepare('SELECT COUNT(*) AS n FROM messages WHERE content=?')
     .get(JSON.stringify(content)).n;
 async function openTopic(f, root) {
-  await f.page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+  await topicButton(f.page, root).click();
   await f.page.locator(`#topic-root .message[data-message="${root.id}"]`).waitFor();
   await f.page.waitForFunction(() => !document.querySelector('#topic-message').readOnly);
 }
 
 browserTest(
   'Team, direct messages and reply threads group consecutive authors but retain every timestamp',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     const root = await f.send(f.codex, 'A discussion with compact replies');
@@ -77,7 +81,6 @@ browserTest(
 
 browserTest(
   'pending channel and thread messages are local previews until the held request actually commits',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     const root = await f.send(f.muse, 'Reply here too');
@@ -236,7 +239,6 @@ browserTest(
 for (const prefix of ['main', 'topic'])
   browserTest(
     `${prefix} arrival count preserves the reading anchor and selected text until jumping to latest`,
-    { timeout: 45000 },
     async (f) => {
       const { page } = f;
       await page.setViewportSize({ width: prefix === 'main' ? 320 : 390, height: 720 });
@@ -327,9 +329,7 @@ for (const prefix of ['main', 'topic'])
 
       await captureProof(page, `design-details/${prefix}-arrivals-mobile.png`);
       await page.setViewportSize({ width: prefix === 'main' ? 320 : 390, height: 360 });
-      await page.evaluate(
-        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-      );
+      await settleLayout(page);
       const [shortPane, shortPill, shortComposer] = await Promise.all([
         page.locator(pane).boundingBox(),
         page.locator(pill).boundingBox(),
@@ -399,7 +399,6 @@ browserTest(
 
 browserTest(
   'mobile continuation footers and reaction targets stay compact, separate and usable',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     const root = await f.send(f.grok, 'Discuss the launch here');
@@ -492,7 +491,7 @@ browserTest(
               targets[b].bottom <= targets[a].y,
             'reaction hit targets do not overlap',
           );
-      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await assertNoHorizontalOverflow(page);
 
       await captureProof(
         page,
@@ -504,7 +503,6 @@ browserTest(
 
 browserTest(
   'narrow composer keeps locked recipients and visibility clear while sending and retrying',
-  { timeout: 45000 },
   async ({ page, start, muse }) => {
     await page.setViewportSize({ width: 320, height: 720 });
     await start();
@@ -554,7 +552,7 @@ browserTest(
             note.y >= send.y + send.height - 1,
           'visibility stays beside, above or below Send without overlap',
         );
-        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await assertNoHorizontalOverflow(page);
       };
       await verifyFooter();
       held.resolve();

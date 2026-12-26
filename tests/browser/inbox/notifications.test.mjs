@@ -1,6 +1,7 @@
 import { row, open, feed, refresh, untilFeed, holdMarkRead } from '../../helpers/inbox.mjs';
 import assert from 'node:assert/strict';
 import { browserTest } from '../../helpers/native-browser.mjs';
+import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 async function settings(f) {
   await f.start();
@@ -38,7 +39,6 @@ async function addressed(f) {
 }
 browserTest(
   'the Inbox includes only addressed messages and opening it does not record reads',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     await random(f);
@@ -87,7 +87,6 @@ browserTest(
 
 browserTest(
   'Mark all read uses its snapshot, preserves later messages and does not acknowledge agent work',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     await random(f);
@@ -170,7 +169,6 @@ browserTest(
 
 browserTest(
   'the mobile conversation header shows the Inbox badge, which opens the Inbox',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     await random(f);
@@ -199,10 +197,7 @@ browserTest(
         box.height >= 44 && box.width >= 44,
         'the badge has a 44px touch target: ' + JSON.stringify(box),
       );
-      assert.equal(
-        await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-        false,
-      );
+      await assertNoHorizontalOverflow(page);
     }
     await badge.click();
     await page.locator('#inbox-panel').waitFor({ state: 'visible' });
@@ -212,42 +207,38 @@ browserTest(
   },
 );
 
-browserTest(
-  'Settings and Help show the Inbox badge, which opens the Inbox in Chat',
-  { timeout: 45000 },
-  async (f) => {
-    const { page } = f;
-    await random(f);
-    const message = await f.send(f.muse, 'A message waiting while I read another page', {
-      to: [f.owner.principal.id],
-    });
-    const label = (count) =>
-      page.waitForFunction(
-        (count) =>
-          document.querySelector('.topbar [data-inbox-badge]')?.getAttribute('aria-label') ===
-          `Inbox, ${count} unread`,
-        count,
-      );
-    for (const path of ['/agents.html#access', '/guide.html']) {
-      await page.goto(f.base + path);
-      await label(1);
-      assert.equal(
-        await page.locator('.topbar [data-inbox-badge]').isVisible(),
-        true,
-        path + ' shows the badge',
-      );
-      assert.equal(await page.locator('.topbar [data-inbox-count]').textContent(), '1');
-    }
-    await f.send(f.grok, 'Another message for me', { to: [f.owner.principal.id] });
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await label(2);
-    await page.locator('.topbar [data-inbox-badge]').click();
-    await page.waitForURL(f.base + '/#view=inbox');
-    await page.locator('#inbox-panel').waitFor({ state: 'visible' });
-    await row(page, message).waitFor();
-    assert.equal((await feed(f)).unread_count, 2, 'showing the count records no reads');
-  },
-);
+browserTest('Settings and Help show the Inbox badge, which opens the Inbox in Chat', async (f) => {
+  const { page } = f;
+  await random(f);
+  const message = await f.send(f.muse, 'A message waiting while I read another page', {
+    to: [f.owner.principal.id],
+  });
+  const label = (count) =>
+    page.waitForFunction(
+      (count) =>
+        document.querySelector('.topbar [data-inbox-badge]')?.getAttribute('aria-label') ===
+        `Inbox, ${count} unread`,
+      count,
+    );
+  for (const path of ['/agents.html#access', '/guide.html']) {
+    await page.goto(f.base + path);
+    await label(1);
+    assert.equal(
+      await page.locator('.topbar [data-inbox-badge]').isVisible(),
+      true,
+      path + ' shows the badge',
+    );
+    assert.equal(await page.locator('.topbar [data-inbox-count]').textContent(), '1');
+  }
+  await f.send(f.grok, 'Another message for me', { to: [f.owner.principal.id] });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await label(2);
+  await page.locator('.topbar [data-inbox-badge]').click();
+  await page.waitForURL(f.base + '/#view=inbox');
+  await page.locator('#inbox-panel').waitFor({ state: 'visible' });
+  await row(page, message).waitFor();
+  assert.equal((await feed(f)).unread_count, 2, 'showing the count records no reads');
+});
 
 browserTest(
   'opening an Inbox message marks it seen, even in an embedded host without document focus',
@@ -277,7 +268,6 @@ browserTest(
 
 browserTest(
   'loading earlier Inbox messages preserves keyboard context through live refresh and clearing unread',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     await random(f);
@@ -423,7 +413,6 @@ async function browserPushFixture(page, origin, permission = 'prompt') {
 
 browserTest(
   'Enable in Settings uses a user gesture, real worker and API binding; live browser permission changes update it',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     const setPermission = await browserPushFixture(page, f.base);
@@ -474,10 +463,7 @@ browserTest(
     );
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok((await button.boundingBox()).height >= 44);
-    assert.equal(
-      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-      false,
-    );
+    await assertNoHorizontalOverflow(page);
     await page.reload();
     await page.locator('#browser-push').waitFor({ state: 'visible' });
     await page.waitForFunction(
@@ -494,7 +480,6 @@ browserTest(
 
 browserTest(
   'browser setup exposes worker, key, provider and server-binding failures and recovers with Retry',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     await browserPushFixture(page, f.base, 'granted');

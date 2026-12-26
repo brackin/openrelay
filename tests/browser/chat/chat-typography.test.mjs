@@ -1,7 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { browserTest, nativeBrowserFixture as fixture } from '../../helpers/native-browser.mjs';
-import { captureProof } from '../../helpers/browser.mjs';
+import {
+  browserTest,
+  nativeBrowserFixture as fixture,
+  topicButton,
+} from '../../helpers/native-browser.mjs';
+import { captureProof, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 import { waitForTopicEntrance } from '../../helpers/chat-browser.mjs';
 
 const dates = {
@@ -41,7 +45,6 @@ async function assertTime(page, scope, message, date) {
 
 browserTest(
   'Team, Random and DM roots and replies show time of day for both historical and same-day messages',
-  { timeout: 45000 },
   async ({ page, muse, owner, app, api, send, start }) => {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'America/Los_Angeles' });
@@ -101,7 +104,7 @@ browserTest(
         assert.equal(await page.locator('#topic-panel').isHidden(), true);
         continue;
       }
-      await page.locator(`[data-action="open-topic"][data-id="${historical.id}"]`).click();
+      await topicButton(page, historical).click();
       await assertTime(page, '#topic-root', historical, dates.old);
       await assertTime(page, '#topic-messages', oldReply, dates.old);
       await assertTime(page, '#topic-messages', newReply, dates.today);
@@ -177,7 +180,7 @@ test('sign-in, app connections, Help and Settings render the same bundled type a
       await assertInter(page, '#create-agent');
       await assertInter(page, '#new-agent-form label');
     }
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), path);
+    await assertNoHorizontalOverflow(page, path);
   }
 });
 
@@ -240,7 +243,7 @@ browserTest(
         if (prefix === 'topic') {
           // On a phone, a tap on the message shows its Reply.
           await page.locator(`#messages .message[data-message="${root.id}"] .message-text`).click();
-          await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+          await topicButton(page, root).click();
           await page.locator('#topic-root .message').waitFor();
           await waitForTopicEntrance(page);
         }

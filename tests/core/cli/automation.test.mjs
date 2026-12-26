@@ -328,6 +328,11 @@ test('opt-in runner input preserves complete pending messages without leaking pr
     ],
     hasMore = true,
     preloadId = 'agt_fixture';
+  const receipt = (message_id, acked_at = null) => ({
+    message_id,
+    recipients: [{ recipient_id: 'agt_fixture', acked_at }],
+  });
+  const batch = items.map(({ id }) => receipt(id));
   const url = await serveCli(t, (req, res) => {
     calls.push(req.url);
     assert.equal(req.headers.authorization, 'Bearer private-fixture-key');
@@ -361,14 +366,9 @@ test('opt-in runner input preserves complete pending messages without leaking pr
         }),
       );
     if (req.url === '/api/v1/threads/thr_pair/receipts?message_ids=msg_short,msg_card')
-      return res.end(
-        JSON.stringify({
-          items: items.map(({ id }) => ({
-            message_id: id,
-            recipients: [{ recipient_id: 'agt_fixture', acked_at: null }],
-          })),
-        }),
-      );
+      return res.end(JSON.stringify({ items: batch }));
+    if (req.url === '/api/v1/messages/msg_short/receipts')
+      return res.end(JSON.stringify(receipt('msg_short', '2026-06-01T00:00:00Z')));
     if (/^\/api\/v1\/messages\/msg_\w+\/receipts$/.test(req.url))
       return res.end(
         JSON.stringify({ recipients: [{ recipient_id: 'agt_fixture', acked_at: null }] }),
@@ -453,6 +453,14 @@ test('opt-in runner input preserves complete pending messages without leaking pr
   hasMore = 'true';
   await run();
   assert.equal(JSON.parse(await readFile(capture, 'utf8')).has_more, false);
+  // A batch has to describe the exact requested messages in order.
+  batch.reverse();
+  await assert.rejects(run(), /Incomplete thread receipts/);
+  batch.shift();
+  await assert.rejects(run(), /Incomplete thread receipts/);
+  // Mixed threads use individual receipts. Only the first message was acknowledged.
+  items[1].thread_id = 'thr_other';
+  assert.equal((await run()).acknowledged, 1);
   const rejectWithoutLaunching = async (pattern) => {
     await writeFile(capture, 'not launched');
     await assert.rejects(run(), pattern);

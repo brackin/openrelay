@@ -10,7 +10,7 @@ const { peerReads } = await importSource(
 );
 
 test('check-in inserts, coalesced checks and updates reuse the same peer summary', async (t) => {
-  const { db, call, send, a, b, owner } = await conversationFixture(t);
+  const { db, call, expectCall, send, a, b, owner } = await conversationFixture(t);
   const sent = await send({ thread_id: 'thr_team' }, b);
   assert.equal(sent.status, 201);
   const { message } = sent.data;
@@ -28,7 +28,7 @@ test('check-in inserts, coalesced checks and updates reuse the same peer summary
     t.mock.timers.tick(advance);
     for (const path of ['/probe?attention_only=1', '/coordination']) {
       const before = changes.get().n;
-      await expectStatus(200, call(path, a));
+      await expectCall(200, path, a);
       assert.equal(changes.get().n - before, writes, path);
       assert.strictEqual(peers(), initial, path);
     }
@@ -41,7 +41,7 @@ test('check-in inserts, coalesced checks and updates reuse the same peer summary
 
   // This request writes both diagnostics and a real first-read receipt.
   t.mock.timers.tick(31000);
-  await expectStatus(200, call('/inbox?include_context=1', a));
+  await expectCall(200, '/inbox?include_context=1', a);
   const read = peers();
   assert.deepEqual(
     read.map((p) => p.principal_id),
@@ -52,7 +52,7 @@ test('check-in inserts, coalesced checks and updates reuse the same peer summary
       (p) => p.recipient_id === a.id,
     );
   assert.equal((await receipt()).acked_at, null);
-  await expectStatus(200, call('/messages/' + message.id + '/ack', { key: a.key, body: {} }));
+  await expectCall(200, '/messages/' + message.id + '/ack', { key: a.key, body: {} });
   assert.notStrictEqual(peers(), read, 'an ACK invalidates summary reuse');
   const handled = await receipt();
   assert.ok(handled.acked_at);
@@ -64,7 +64,7 @@ for (const [path, table] of [
   ['/coordination', 'agent_context_activity'],
 ]) {
   test(path + ' trigger writes invalidate owner unread and notification summaries', async (t) => {
-    const { db, call, send, session } = await conversationFixture(t);
+    const { db, call, expectCall, send, session } = await conversationFixture(t);
     const browser = { key: null, headers: { Cookie: await session() } };
     await expectStatus(201, send({ thread_id: 'thr_team' }));
     db.exec(`CREATE TRIGGER mark_seen AFTER INSERT ON ${table} BEGIN
@@ -76,7 +76,7 @@ for (const [path, table] of [
       return [unread.data.conversations.length, badge.data.unread_count];
     };
     assert.deepEqual(await counts(), [1, 1]);
-    await expectStatus(200, call(path));
+    await expectCall(200, path);
     assert.deepEqual(await counts(), [0, 0]);
   });
 }

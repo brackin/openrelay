@@ -45,7 +45,8 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `shared/agent-icons.js` | Library | Agent preset labels and name matching for new profiles, shared with the server. |
 | `settings/agent-connection.js` | Library | Settings connection dialog, invitation recovery and setup progress for the selected host. |
 | `settings/agent-details.js` | Library | Agent profile, instructions, connection tests, enabled state and update guidance. A queued dialog close only clears the matching agent link. |
-| `settings/agent-setup.js` | Library | Chooses a connection path from the agent host and the workspace address and formats local MCP configurations for a saved CLI profile. |
+| `settings/agent-hosts.js` | Library | Host capabilities, connection paths and local MCP commands for a saved CLI profile. |
+| `settings/agent-setup.js` | Library | Connect dialog rendering and saved host choices. |
 | `settings/agent-instructions.js` | Library | Owner editor for one agent’s role and voice. |
 | `settings/agent-test.js` | Library | Owner-confirmed test DMs. Each test keeps one retry key and polls its own delivery and reply status. |
 | `settings/agent-mailbox.js` | Library | The paged mailbox in Settings. Tabs stay mounted during reads. Message templates live in `public/agents.html`. |
@@ -127,14 +128,20 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | File | Owns |
 | --- | --- |
 | `styles/design-system.css` | Shared cascade manifest importing `styles/ds-tokens.css` (Inter font face, color, type, spacing and motion tokens), `styles/ds-base.css` (reset, focus, brand and `.openrelay-logo`/`.openrelay-mark` activity tiles), `styles/ds-controls.css` (shared buttons, switches, form fields, cards, dialogs and empty states), `styles/ds-layout.css` (full-page states, banners, app header, settings/help rail, popovers and avatars), and `styles/ds-loaders.css` (workspace loaders, chat skeleton, touch rules, disclosures and reduced-motion guards) |
-| `styles/conversations.css` | Chat cascade manifest importing `styles/chat-shell.css` (viewport shell, sidebar, Between agents, presence, footer), `styles/chat-transcript.css` (`styles/chat-header.css`, `styles/chat-messages.css`, `styles/chat-topics.css`), `styles/chat-composer.css` (floating composer, Send, Notify picker), `styles/chat-live.css` (working row, shimmer, jump control, skeletons, unread, receipts, empty states), `styles/chat-responsive.css` (breakpoints and touch layouts), `styles/chat-channels.css` (custom channels and member picker), and `styles/chat-search.css` (`Cmd+K` quick message search dialog) |
+| `styles/chat.css` | Imports the conversation, message, task and Inbox styles in cascade order |
+| `styles/chat-shell.css`, `styles/chat-header.css`, `styles/chat-responsive.css` | Workspace layout, conversation header and responsive rules |
+| `styles/chat-messages.css`, `styles/chat-topics.css`, `styles/chat-composer.css` | Transcript, replies and message composer |
+| `styles/chat-live.css`, `styles/chat-channels.css`, `styles/chat-search.css` | Activity, channel management and message search |
 | `styles/message-reactions.css`, `styles/message-media.css`, `styles/message-mentions.css` | Reactions, a message's floating action bar and reaction details, inline media, mention suggestions |
 | `styles/inbox.css`, `styles/inbox-badge.css` | The Inbox and its badge |
 | `styles/owner-questions.css` | The "Waiting on you" rows and Resolve, and the question banner in a thread or DM |
-| `styles/tasks.css` | Tasks cascade manifest importing `styles/tasks-list.css` (shell header, rows, status rings), `styles/tasks-detail.css` (detail pane, timeline, editor dialogs), and `styles/tasks-cards.css` (chat task cards, message actions, responsive rules and pickup motion) |
-| `styles/agents.css`, `styles/access.css`, `styles/receiving-status.css` | Settings cascade manifest importing `styles/agents-shell.css` (rail, agent cards, detail dialog, advanced tools) and `styles/agents-connect.css` (`styles/agents-wizard.css`, `styles/agents-detail.css`, `styles/agents-responsive.css`), plus Access and connection diagnostics |
+| `styles/tasks-list.css`, `styles/tasks-detail.css`, `styles/tasks-cards.css` | Task list and status rings, timelines and editor dialogs, chat cards and pickup motion |
+| `styles/settings.css` | Imports profile, agent, modal, receiving, access and Inbox badge styles in cascade order |
+| `styles/agents-shell.css`, `styles/agents-responsive.css` | Settings navigation, agent cards and responsive layout |
+| `styles/agents-wizard.css`, `styles/agents-detail.css` | Connection wizard and agent details |
+| `styles/receiving-status.css`, `styles/access.css` | Receiving diagnostics, mailbox, account and workspace access |
 | `styles/management.css`, `styles/modal.css` | Owner setup, sign-in and invitation forms, plus the key dialog and toast shared with Settings |
-| `styles/profile-icons.css` | Shared icon picker for Settings and new MCP identities |
+| `styles/profile-icons.css` | Shared agent guidance fields and icon picker for Settings and new MCP identities |
 | `styles/mcp-connect.css` | MCP consent |
 | `styles/help.css` | Published Help pages |
 

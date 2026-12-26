@@ -60,9 +60,9 @@ test('browser sidebar omits only custom rows and consumes the same pages as full
     }
   }
   for (const value of ['true', '1&sidebar=0'])
-    await expectStatus(400, f.call('/threads?sidebar=' + value, browser));
+    await f.expectCall(400, '/threads?sidebar=' + value, browser);
   for (const who of [f.a, f.owner]) {
-    await expectStatus(403, f.call('/threads?sidebar=1', who));
+    await f.expectCall(403, '/threads?sidebar=1', who);
     assert.ok(ok(await f.call('/threads', who)).items.some((item) => item.id === channel.id));
   }
   assert.ok(!ok(await f.call('/threads', f.b)).items.some((item) => item.id === channel.id));
@@ -85,7 +85,7 @@ test('owner channels reuse group conversations, scope agent access and retry a l
   await expectStatus(409, create(f, 'Research', [f.b.id], key));
   await expectStatus(409, create(f, 'research'));
   await expectStatus(400, create(f, 'Other', ['invalid']));
-  await expectStatus(404, f.call('/threads/' + thread.id, { key: f.b.key }));
+  await f.expectCall(404, '/threads/' + thread.id, { key: f.b.key });
   const list = async (actor) => ok(await f.call('/channels', { key: actor.key }));
   assert.deepEqual(
     (await list(f.a)).items.map((i) => i.id),
@@ -175,10 +175,10 @@ test('deleting a channel is atomic, removes history, deliveries and open questio
     'closed_topics',
   ])
     assert.equal(f.db.prepare('SELECT COUNT(*) n FROM ' + table).get().n, 0, table);
-  await expectStatus(404, f.call('/threads/' + thread.id, { key: f.owner.key }));
-  await expectStatus(404, f.call('/messages/' + root.id, { key: f.owner.key }));
+  await f.expectCall(404, '/threads/' + thread.id, { key: f.owner.key });
+  await f.expectCall(404, '/messages/' + root.id, { key: f.owner.key });
   await expectStatus(404, f.send({ thread_id: thread.id }));
-  await expectStatus(200, f.call('/messages/' + other.id));
+  await f.expectCall(200, '/messages/' + other.id);
   assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(), []);
   assert.equal(
     f.db.prepare('SELECT 1 FROM deliveries WHERE message_seq=?').get(last.seq),
@@ -189,7 +189,7 @@ test('deleting a channel is atomic, removes history, deliveries and open questio
   assert.equal(saved.source_message_id, null);
   assert.equal(saved.revision, task.revision + 1);
   assert.equal(saved.available_to_agents, false);
-  await expectStatus(404, f.call('/tasks/' + task.id, { key: f.b.key }));
+  await f.expectCall(404, '/tasks/' + task.id, { key: f.b.key });
 });
 
 test('deletion protects built-ins, ordinary groups and DMs and invalidates even an older inactive channel', async (t) => {

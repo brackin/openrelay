@@ -1,9 +1,8 @@
 // Browser change polling and human seen/unread state: /browser/changes, /unread, /read.
 import * as z from 'zod/v4';
-import type { Env } from '../types';
 import { fail } from '../security';
 import { taskChangeToken } from '../tasks/task-records';
-import { type Db, lastSummary, many, maybe, num, one, rows, run, shape, text } from '../db';
+import { type Db, count, lastSummary, many, maybe, num, one, rows, run, shape, text } from '../db';
 import {
   documented,
   operation,
@@ -15,7 +14,7 @@ import {
 } from '../operations';
 import { unreadRange } from './unread-range';
 import { messageId, messageIdList, messageIdsDocs } from './read-receipts';
-import { id, Ok } from '../api-schemas';
+import { decimal, id, Ok } from '../api-schemas';
 import { BrowserUnreadConversation } from '../status-schemas';
 
 const listRefusal = {
@@ -40,22 +39,13 @@ const openedTopic = refuse(
   }),
   { code: 'invalid_field', message: 'Provide a topic_id and positive safe through_seq.' },
 );
-const changeCursor = z
-  .string()
-  .regex(/^\d+$/)
-  .describe('Opaque change cursor; compare for equality rather than interpreting it as a count.');
-
-function requireMessages(env: Env, ids: string[]) {
-  // Every signed-in human can observe every conversation, matching threadAccess.
-  // Reject the whole request before recording anything when one ID is unknown.
-  const found = one(
-    env.DB,
-    shape({ n: num }),
-    'SELECT COUNT(*) AS n FROM messages WHERE id IN (SELECT value FROM json_each(?))',
-    JSON.stringify(ids),
-  );
-  if (found?.n !== ids.length) fail(404, 'not_found', 'Message not found.');
-}
+const changeCursor = decimal.describe(
+  'Opaque change cursor; compare for equality rather than interpreting it as a count.',
+);
+const readCursor =
+  'CAST(COALESCE((SELECT MAX(rowid) FROM browser_message_reads WHERE principal_id=?),0) AS TEXT)';
+const isUnread = `m.sender_id<>? AND NOT EXISTS(
+  SELECT 1 FROM browser_message_reads r WHERE r.message_seq=m.seq AND r.principal_id=?)`;
 
 const changes = operation({
   method: 'GET',
@@ -133,7 +123,7 @@ const changeSummary = lastSummary(
       CAST(COALESCE((SELECT MAX(rowid) FROM message_reads),0) AS TEXT) AS reads,
       CAST((SELECT revision FROM channel_revision) AS TEXT) AS threads,
       CAST(COALESCE((SELECT MAX(rowid) FROM thread_members),0) AS TEXT) AS memberships,
-      CAST(COALESCE((SELECT MAX(rowid) FROM browser_message_reads WHERE principal_id=?),0) AS TEXT) AS browser_reads,
+      ${readCursor} AS browser_reads,
       CAST(COALESCE((SELECT MAX(seq) FROM reaction_events),0) AS TEXT) AS reactions,
       CAST((SELECT revision FROM working_revision) AS TEXT) AS working_statuses,
       CAST(COALESCE((SELECT MAX(id) FROM owner_questions),0) AS TEXT) AS owner_questions,
@@ -152,7 +142,7 @@ const unreadConversations = lastSummary((db: Db, viewer: string) => {
     db,
     `WITH unread AS (
       SELECT m.thread_id, COUNT(*) AS unread_count, MIN(m.seq) AS first_seq, MAX(m.seq) AS latest_seq FROM messages m ${tail ? 'NOT INDEXED' : ''}
-      WHERE ${tail ? 'm.seq>=? AND' : ''} m.sender_id<>? AND NOT EXISTS(SELECT 1 FROM browser_message_reads r WHERE r.message_seq=m.seq AND r.principal_id=?)
+      WHERE ${tail ? 'm.seq>=? AND' : ''} ${isUnread}
       GROUP BY m.thread_id)
       SELECT u.thread_id,u.unread_count,m.id AS first_unread_message_id,
         COALESCE(m.topic_root_id,m.id) AS first_unread_topic_id,m.seq AS first_unread_seq,u.latest_seq AS latest_unread_seq
@@ -189,32 +179,25 @@ const unread = operation({
     unread_message_ids: z.array(id).optional(),
   }),
   run({ env, p }, { query: { message_ids: ids } }) {
-    if (ids) requireMessages(env, ids);
-    const conversations = unreadConversations(env.DB, p.id);
-    if (!ids) return reply({ conversations });
-    const results = many(
+    if (!ids) return reply({ conversations: unreadConversations(env.DB, p.id) });
+    // Resolve the whole batch once in request order. Keep seen and own rows for
+    // the existence check, then return only the unread IDs.
+    const messages = many(
       env.DB,
-      shape({ id: text }),
-      `SELECT m.id FROM messages m WHERE m.id IN (SELECT value FROM json_each(?))
-      AND m.sender_id<>? AND NOT EXISTS(SELECT 1 FROM browser_message_reads r WHERE r.message_seq=m.seq AND r.principal_id=?)`,
+      shape({ id: text, unread: num }),
+      `SELECT m.id, ${isUnread} AS unread FROM json_each(?) j
+       CROSS JOIN messages m ON m.id=j.value ORDER BY j.key`,
+      p.id,
+      p.id,
       JSON.stringify(ids),
-      p.id,
-      p.id,
     );
-    const unseen = new Set(results.map((row) => row.id));
-    return reply({ conversations, unread_message_ids: ids.filter((id) => unseen.has(id)) });
+    if (messages.length !== ids.length) fail(404, 'not_found', 'Message not found.');
+    return reply({
+      conversations: unreadConversations(env.DB, p.id),
+      unread_message_ids: messages.filter((row) => row.unread).map((row) => row.id),
+    });
   },
 });
-function browserReadCursor(db: Db, principalId: string) {
-  return (
-    one(
-      db,
-      shape({ cursor: text }),
-      'SELECT CAST(COALESCE(MAX(rowid),0) AS TEXT) AS cursor FROM browser_message_reads WHERE principal_id=?',
-      principalId,
-    )?.cursor ?? '0'
-  );
-}
 const markSeen = operation({
   method: 'POST',
   path: '/browser/read',
@@ -244,7 +227,7 @@ const markSeen = operation({
         'SELECT topic_root_id FROM messages WHERE id=?',
         topic.topic_id,
       );
-      if (root === null || root.topic_root_id !== null) fail(404, 'not_found', 'Topic not found.');
+      if (root?.topic_root_id !== null) fail(404, 'not_found', 'Topic not found.');
       // Opening one topic clears its reply snapshot, never other topics or later arrivals.
       // The root can be a collapsed, offscreen preview; it is seen only when actually shown.
       run(
@@ -256,22 +239,27 @@ const markSeen = operation({
         topic.through_seq,
         p.id,
       );
-      return reply({ ok: true as const }, 200, {
-        'X-OpenRelay-Browser-Reads': browserReadCursor(env.DB, p.id),
-      });
+    } else {
+      const ids = parse(shownIds, body.message_ids);
+      const list = JSON.stringify(ids);
+      const selected = 'id IN (SELECT value FROM json_each(?))';
+      // Reject the entire batch before recording any human seen state.
+      if (
+        count(env.DB, `SELECT COUNT(*) AS n FROM messages WHERE ${selected}`, list) !== ids.length
+      )
+        fail(404, 'not_found', 'Message not found.');
+      run(
+        env.DB,
+        `INSERT OR IGNORE INTO browser_message_reads(message_seq,principal_id)
+        SELECT seq,? FROM messages WHERE ${selected} AND sender_id<>?`,
+        p.id,
+        list,
+        p.id,
+      );
     }
-    const ids = parse(shownIds, body.message_ids);
-    requireMessages(env, ids);
-    run(
-      env.DB,
-      `INSERT OR IGNORE INTO browser_message_reads(message_seq,principal_id)
-      SELECT m.seq,? FROM messages m WHERE m.id IN (SELECT value FROM json_each(?)) AND m.sender_id<>?`,
-      p.id,
-      JSON.stringify(ids),
-      p.id,
-    );
+    const saved = one(env.DB, shape({ cursor: text }), `SELECT ${readCursor} AS cursor`, p.id);
     return reply({ ok: true as const }, 200, {
-      'X-OpenRelay-Browser-Reads': browserReadCursor(env.DB, p.id),
+      'X-OpenRelay-Browser-Reads': saved?.cursor ?? '0',
     });
   },
 });

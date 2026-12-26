@@ -72,19 +72,19 @@ export async function summary(session, query = '') {
       ? previous.thread_ids
       : [],
   );
-  const chat = (thread) => ({
+  const chats = threads.map((thread) => ({
     id: thread.id,
     title: thread.title,
     kind: thread.kind,
     participants: thread.participants,
-  });
+  }));
   const result = {
     checked_at: new Date().toISOString(),
     agent: { id: identity.principal.id, name: identity.principal.name },
     pending_count: messages.length,
     messages,
-    new_chats: threads.filter((thread) => !seen.has(thread.id)).map(chat),
-    chats: threads.map(chat),
+    new_chats: chats.filter((chat) => !seen.has(chat.id)),
+    chats,
   };
   if (collision)
     result.summary_state = {
@@ -99,7 +99,7 @@ export async function summary(session, query = '') {
       {
         url: base,
         principal_id: identity.principal.id,
-        thread_ids: threads.map((thread) => thread.id),
+        thread_ids: chats.map((chat) => chat.id),
       },
       reason,
     );

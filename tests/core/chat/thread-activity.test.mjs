@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture, mcpCall } from '../../helpers/conversation-api.mjs';
+import { capturePlans } from '../../helpers/query-plans.mjs';
 
 async function group(f, title, actor = f.a, member = f.b) {
   const response = await f.call('/threads', {
@@ -19,7 +20,7 @@ async function list(f, query = '', key = f.a.key) {
 
 test('activity discovery brings an older DM with a new message into the bounded first page', async (t) => {
   const f = await conversationFixture(t);
-  const first = (await f.send({ to: [f.b.id], content: 'Old conversation' })).data.message;
+  const first = await f.createMessage({ to: [f.b.id], content: 'Old conversation' });
   for (let n = 0; n < 32; n++) {
     const created = await group(f, 'Newer ' + n);
     await expectStatus(201, f.send({ thread_id: created.id, content: 'Newer conversation ' + n }));
@@ -28,12 +29,10 @@ test('activity discovery brings an older DM with a new message into the bounded 
     (await list(f, '&limit=30')).items.some((item) => item.id === first.thread_id),
     false,
   );
-  const newest = (
-    await f.send(
-      { thread_id: first.thread_id, content: 'Back to this conversation' },
-      { key: f.b.key },
-    )
-  ).data.message;
+  const newest = await f.createMessage(
+    { thread_id: first.thread_id, content: 'Back to this conversation' },
+    { key: f.b.key },
+  );
   const page = await list(f, '&limit=30');
   assert.equal(page.items[0].id, first.thread_id);
   assert.equal(page.items[0].last_message_seq, newest.seq);
@@ -202,12 +201,11 @@ test('every activity page matches the visible summaries, including empty ties an
 
 test('activity summaries use row lookups for the selected page only', async (t) => {
   const f = await conversationFixture(t);
-  const prepare = f.db.prepare.bind(f.db);
-  const plans = [];
-  f.db.prepare = (sql) => {
-    if (sql.includes('AS participants')) plans.push(prepare('EXPLAIN QUERY PLAN ' + sql).all());
-    return prepare(sql);
-  };
+  const plans = capturePlans(
+    f.db,
+    (sql) => sql.includes('AS participants'),
+    (rows) => rows,
+  );
   for (const who of [f.a, f.owner]) {
     const first = await list(f, '&limit=1', who.key);
     await list(f, '&limit=1&after=' + first.next_cursor, who.key);
@@ -251,8 +249,8 @@ test('deeply nested content is refused on send and never breaks a conversation l
 
 test('MCP and brief HTTP listings keep visibility, DM titles and page cursors in both orders', async (t) => {
   const f = await conversationFixture(t);
-  const dm = (await f.send({ to: [f.b.id] })).data.message;
-  const hidden = (await f.send({ to: [f.c.id] })).data.message;
+  const dm = await f.createMessage({ to: [f.b.id] });
+  const hidden = await f.createMessage({ to: [f.c.id] });
   const empty = await group(f, 'No messages');
   const access = { key: f.b.key };
   for (const sort of ['created', 'activity'])
@@ -288,7 +286,7 @@ test('MCP and brief HTTP listings keep visibility, DM titles and page cursors in
       assert.ok(seen.some((row) => row.id === empty.id));
       assert.equal(new Set(seen.map((row) => row.id)).size, seen.length);
     }
-  await expectStatus(400, f.call('/threads?compact=1&compact=0'));
+  await f.expectCall(400, '/threads?compact=1&compact=0');
   const mismatch = await mcpCall(f, f.b.key, 'list_threads', { sort: 'activity', after: '12' });
   assert.equal(mismatch.isError, true);
   assert.equal(mismatch.structuredContent.error.code, 'invalid_cursor');

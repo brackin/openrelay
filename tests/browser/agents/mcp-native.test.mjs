@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { nativeBrowserFixture } from '../../helpers/native-browser.mjs';
-import { captureProof } from '../../helpers/browser.mjs';
+import { captureProof, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 
 test(
@@ -99,19 +99,13 @@ test(
           '/avatars/grok.svg',
         );
         await picker.getByRole('button', { name: 'Initials icon' }).click();
-        assert.equal(
-          await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-          false,
-        );
+        await assertNoHorizontalOverflow(page);
       }
       if (index === 0) {
         await captureProof(page, 'mcp/consent-desktop.png');
         for (const width of [320, 390]) {
           await page.setViewportSize({ width, height: 844 });
-          assert.equal(
-            await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-            false,
-          );
+          await assertNoHorizontalOverflow(page);
         }
         await captureProof(page, 'mcp/consent-mobile.png');
         await page.setViewportSize({ width: 1280, height: 800 });
@@ -216,10 +210,7 @@ test(
     assert.equal(await page.locator('#agent-list .agent-card').count(), 3);
     await captureProof(page, 'mcp/agents-desktop.png');
     await page.setViewportSize({ width: 390, height: 844 });
-    assert.equal(
-      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-      false,
-    );
+    await assertNoHorizontalOverflow(page);
     await captureProof(page, 'mcp/agents-mobile.png');
   },
 );

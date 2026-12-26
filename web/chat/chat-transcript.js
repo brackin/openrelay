@@ -91,7 +91,9 @@ export function renderHeading(chat, { loading = false } = {}) {
   const thread = selectedThread(state);
   if (!thread) return;
   const channel = sharedChannel(thread.id) || customChannel(thread.id),
-    label = title(state, thread);
+    label = title(state, thread),
+    kind = kindLabel(thread),
+    writable = canCompose(state, thread);
   const participants = members(thread),
     names = participants.map((p) => p.name),
     count = plural(participants.length, 'member', 'members');
@@ -99,17 +101,17 @@ export function renderHeading(chat, { loading = false } = {}) {
   $('#thread-title').textContent = label;
   $('#thread-title').classList.toggle('is-channel', Boolean(channel));
   $('#thread-members').textContent = names.join(' · ');
-  $('#thread-kind').textContent = kindLabel(thread);
+  $('#thread-kind').textContent = kind;
   // A phone shows "4 members · Shared channel" under the title in place of the chip and stack.
-  $('#thread-summary').textContent = count + ' · ' + kindLabel(thread);
+  $('#thread-summary').textContent = count + ' · ' + kind;
   $('#thread-avatars').replaceChildren(
     ...participants.slice(0, 4).map((person) => personAvatar(state, person.id)),
   );
   $('#thread-people').title = names.join(', ');
   $('#thread-member-count').textContent = String(participants.length);
   $('#thread-member-count').setAttribute('aria-label', count);
-  $('#main-composer').hidden = !canCompose(state, thread);
-  $('#observer-note').hidden = loading || canCompose(state, thread);
+  $('#main-composer').hidden = !writable;
+  $('#observer-note').hidden = loading || writable;
   $('#main-message-label').textContent = channel ? 'Message ' + label : 'Send a message';
   $('textarea#main-message').placeholder = channel ? 'Message #' + label : 'Write a message…';
   paintWorkingHeading(chat);
@@ -158,13 +160,15 @@ function sendPreview(chat, prefix, { attempt, message, previous, existing }) {
   const { state } = chat,
     me = /** @type {import('../types.js').Person} pendingSend checked it. */ (state.me);
   part(prefix, 'send-error').hidden = true;
-  const head = [el('strong', '', me.name), timeElement(message.created_at)];
   return pendingMessage({
     attempt,
     busy: state.sending.has(PANES[prefix].key(state)),
-    head,
-    avatar: personAvatar(state, me.id),
-    content: renderMessageMedia(message, contentText(message)),
+    // A retry reuses its row. Only build media and avatars for a new preview.
+    render: () => ({
+      head: [el('strong', '', me.name), timeElement(message.created_at)],
+      avatar: personAvatar(state, me.id),
+      content: renderMessageMedia(message, contentText(message)),
+    }),
     existing,
     entry: prefix === 'main',
     grouping: messageGrouping(message, previous),

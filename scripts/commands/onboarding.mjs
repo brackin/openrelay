@@ -9,7 +9,7 @@ import { listenerContext } from '../listener/context.mjs';
 import { install } from '../listener/install.mjs';
 import { status, control } from '../listener/status.mjs';
 import { hasCredentials, readProfile } from '../shared/private-profile.mjs';
-import { writeState as save } from '../shared/private-state.mjs';
+import { writeState } from '../shared/private-state.mjs';
 
 const usage =
   'Use setup [--runtime ' + setupRuntimes.join('|') + '] [--workspace PATH] [--every 30m].';
@@ -101,6 +101,16 @@ function runtimeDirectory(runtime, env) {
     default:
       return join(home, '.agents');
   }
+}
+
+/** Additional copies recorded by skill --install and refreshed by update.
+ * @param {string} profile @returns {Promise<string[]>}
+ */
+export async function recordedSkillDirectories(profile) {
+  const saved = await readProfile(profile + '.skills.json').catch(() => null);
+  return Array.isArray(saved?.directories)
+    ? saved.directories.filter((value) => typeof value === 'string')
+    : [];
 }
 
 /**
@@ -210,10 +220,6 @@ async function applyReceiving(setup, context) {
 function recordedReceiving(receiving, choice, saved) {
   return receiving.listener?.installed && choice.mode === 'manual' && saved ? saved : choice;
 }
-function selectedRuntime(runtime, env) {
-  return runtime && runtime !== 'current' ? runtime : detectRuntime(env);
-}
-
 /**
  * @param {{ profile: string, cli: string, skillSource: string, preference?: ReceivingChoice, env?: NodeJS.ProcessEnv, runtime?: string, preserveExistingSkill?: boolean }} options
  */
@@ -225,7 +231,8 @@ export async function onboard(options) {
   if (!hasCredentials(identity))
     throw Error('Setup requires a saved connection. Restore the private profile or join first.');
   const choice = receivingChoice(options.preference, previous?.receiving, identity?.receiving);
-  const selected = await selectedRuntime(options.runtime, env);
+  const selected =
+    options.runtime && options.runtime !== 'current' ? options.runtime : await detectRuntime(env);
   const skill = await installSkill({
     source: options.skillSource,
     runtime: selected,
@@ -244,7 +251,7 @@ export async function onboard(options) {
     configured_at: configuredAt,
     ...receiving,
   };
-  await save(statePath, report);
+  await writeState(statePath, report);
   return report;
 }
 

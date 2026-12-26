@@ -21,7 +21,6 @@ async function setClosed(f, rootId, closed) {
 
 browserTest(
   'a message of nothing but quote marks shows as text and leaves the chat working',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     const deep = await f.send(f.muse, '>'.repeat(16000));
@@ -70,7 +69,6 @@ browserTest(
 
 browserTest(
   'an edit that saves after its conversation was left shows as saved on return',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     const mine = await f.send(f.owner, 'Before');
@@ -99,51 +97,74 @@ browserTest(
 );
 
 browserTest(
-  'an Inbox message whose conversation fails to load stays unread',
-  { timeout: 45000 },
+  'a reply save finishing after a same-page sign-in link leaves Team messages editable',
   async (f) => {
     const { page } = f;
-    const mail = await f.send(f.muse, 'Please read me', { to: [f.owner.principal.id] });
-    await f.start();
-    await page.locator('#inbox-link').click();
-    const item = page.locator(`.inbox-item[data-inbox-message="${mail.id}"]`);
-    await item.waitFor();
-    await page.route(`**/threads/${mail.thread_id}?*`, (route) =>
-      route.fulfill({ status: 500, json: { error: { message: 'Down for a moment' } } }),
-    );
-    const marked = [];
-    page.on('request', (request) => {
-      if (request.method() === 'POST' && request.url().includes('/browser/read'))
-        marked.push(request.postData());
+    const root = await f.send(f.owner, 'A discussion');
+    await f.send(f.owner, 'Before', { reply_to: root.id });
+    await f.start('thread=' + f.team.id + '&topic=' + root.id);
+    const row = page.locator('#topic-messages .message');
+    await row.hover();
+    await row.locator('.message-edit-desktop').click();
+    const field = row.locator('.message-editor-field');
+    await field.fill('After');
+    const save = await holdFirst(page, (request) => request.method() === 'PATCH');
+    await field.press('Enter');
+    const held = await save.reached;
+    // An empty key reopens the current session and hides the reply panel.
+    await page.evaluate(() => {
+      location.hash = 'key=';
     });
-    await item.getByText('Please read me').click();
-    await page.getByText('Down for a moment').first().waitFor();
-    await page.waitForTimeout(500);
-    assert.deepEqual(marked, []);
+    await page.locator('#topic-panel').waitFor({ state: 'hidden' });
+    await waitForAppIdle(page, held);
+    await save.release();
+    assert.equal((await held.response()).status(), 200);
+    await waitForAppIdle(page);
+
+    const parent = message(page, root.id);
+    await parent.hover();
+    await parent.locator('.message-edit-desktop').click();
+    assert.ok(await parent.locator('.message-editor-field').isVisible());
   },
 );
 
-browserTest(
-  'signing out forgets drafts even when the session has already ended',
-  { timeout: 45000 },
-  async (f) => {
-    const { page } = f;
-    await f.start();
-    await page.locator('#main-message').fill('A private draft');
-    assert.match(JSON.stringify([...(await savedDrafts(page, f.owner))]), /A private draft/);
-    await page.context().clearCookies();
-    await page.locator('#logout').click();
-    await page.locator('#auth-form').waitFor({ state: 'visible' });
-    assert.doesNotMatch(
-      await page.evaluate(() => JSON.stringify([sessionStorage, localStorage])),
-      /A private draft/,
-    );
-  },
-);
+browserTest('an Inbox message whose conversation fails to load stays unread', async (f) => {
+  const { page } = f;
+  const mail = await f.send(f.muse, 'Please read me', { to: [f.owner.principal.id] });
+  await f.start();
+  await page.locator('#inbox-link').click();
+  const item = page.locator(`.inbox-item[data-inbox-message="${mail.id}"]`);
+  await item.waitFor();
+  await page.route(`**/threads/${mail.thread_id}?*`, (route) =>
+    route.fulfill({ status: 500, json: { error: { message: 'Down for a moment' } } }),
+  );
+  const marked = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().includes('/browser/read'))
+      marked.push(request.postData());
+  });
+  await item.getByText('Please read me').click();
+  await page.getByText('Down for a moment').first().waitFor();
+  await page.waitForTimeout(500);
+  assert.deepEqual(marked, []);
+});
+
+browserTest('signing out forgets drafts even when the session has already ended', async (f) => {
+  const { page } = f;
+  await f.start();
+  await page.locator('#main-message').fill('A private draft');
+  assert.match(JSON.stringify([...(await savedDrafts(page, f.owner))]), /A private draft/);
+  await page.context().clearCookies();
+  await page.locator('#logout').click();
+  await page.locator('#auth-form').waitFor({ state: 'visible' });
+  assert.doesNotMatch(
+    await page.evaluate(() => JSON.stringify([sessionStorage, localStorage])),
+    /A private draft/,
+  );
+});
 
 browserTest(
   'a thread closed or reopened elsewhere updates the open thread and its row',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     const root = await f.send(f.muse, 'A discussion');
@@ -162,20 +183,16 @@ browserTest(
   },
 );
 
-browserTest(
-  'completing a thread does not take focus from a reader who has moved on',
-  { timeout: 45000 },
-  async (f) => {
-    const { page } = f;
-    const root = await f.send(f.muse, 'A discussion');
-    await f.send(f.grok, 'A reply', { reply_to: root.id });
-    await f.start('thread=' + f.team.id + '&topic=' + root.id);
-    const close = await holdFirst(page, (request) => request.url().endsWith('/closed'));
-    await page.locator('#topic-finish').click();
-    await close.reached;
-    await page.locator('#main-message').focus();
-    await close.release();
-    await page.locator('#topic-closed-note').waitFor();
-    assert.equal(await page.evaluate(() => document.activeElement?.id), 'main-message');
-  },
-);
+browserTest('completing a thread does not take focus from a reader who has moved on', async (f) => {
+  const { page } = f;
+  const root = await f.send(f.muse, 'A discussion');
+  await f.send(f.grok, 'A reply', { reply_to: root.id });
+  await f.start('thread=' + f.team.id + '&topic=' + root.id);
+  const close = await holdFirst(page, (request) => request.url().endsWith('/closed'));
+  await page.locator('#topic-finish').click();
+  await close.reached;
+  await page.locator('#main-message').focus();
+  await close.release();
+  await page.locator('#topic-closed-note').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'main-message');
+});

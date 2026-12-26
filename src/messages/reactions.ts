@@ -4,9 +4,9 @@ import { principalKind, type Env, type Principal } from '../types';
 import { fail } from '../security';
 import { bySequence, messageIds } from './read-receipts';
 import {
-  threadAccess,
   memberOf,
-  readableBy,
+  messageReference,
+  type MessageReference,
   threadMessageReferences,
 } from '../conversations/conversation-access';
 import { EMOJI_GROUPS } from '../../web/messages/emoji-data.js';
@@ -26,8 +26,6 @@ import {
 import { MessageReactions as MessageReactionsSchema, ReactionUpdates } from '../api-schemas';
 import { both, exists, literal, many, one, run, tx, shape, text, num, type Decoded } from '../db';
 
-const isReference = shape({ id: text, seq: num });
-type MessageReference = Decoded<typeof isReference>;
 const isReactor = shape({ principal_id: text, name: text, kind: principalKind });
 type Reactor = Decoded<typeof isReactor>;
 type Reaction = { emoji: string; count: number; reacted: boolean; reactors: Reactor[] };
@@ -255,10 +253,9 @@ const readThreadReactions = operation({
     'Same conversation access as history. Accepts 1–50 IDs, deduplicated in requested order. Every ID must exist in that conversation or the entire request returns 404; malformed lists return 400. ' +
     'No message body is returned.',
   responses: z.object({ items: z.array(MessageReactionsSchema) }),
-  run({ env, p }, { params, query: { message_ids: ids } }) {
-    threadAccess(env, params.id, p);
-    const messages = threadMessageReferences(env, params.id, ids);
-    return reply({ items: messageReactions(env, messages, p) });
+  run(c, { params, query: { message_ids: ids } }) {
+    const messages = threadMessageReferences(c, params.id, ids);
+    return reply({ items: messageReactions(c.env, messages, c.p) });
   },
 });
 
@@ -269,21 +266,8 @@ const writes =
   'Returns 200 and current counts even when already present or absent. Accepts one official Unicode 17 emoji, including supported skin tones, ZWJ sequences, flags and keycaps; optional variation selectors are canonicalized. ' +
   'Unknown fields or invalid emoji return 400. Maximum 20 different emoji per person per message and 50 distinct emoji per message; a new reaction above a limit returns 409 reaction_limit. ' +
   'No Idempotency-Key needed.';
-/** The message, if the caller may read it. An agent's inaccessible message and an unknown ID are indistinguishable. */
-function reactionTarget(env: Env, id: string, principal: Principal) {
-  const [readable, params] = readableBy('m.thread_id', principal);
-  const message = one(
-    env.DB,
-    isReference,
-    `SELECT m.id,m.seq FROM messages m WHERE m.id=? AND ${readable}`,
-    id,
-    ...params,
-  );
-  if (!message) fail(404, 'not_found', 'Message not found.');
-  return message;
-}
 function react({ env, p, request }: SignedIn, id: string, emoji: string) {
-  const message = reactionTarget(env, id, p);
+  const message = messageReference(env, p, id);
   tx(env.DB, () => {
     // Reading is not enough: a human may watch an agents-only DM, and membership or the
     // identity may have changed since the request was authenticated.
@@ -347,7 +331,7 @@ const readMessageReactions = operation({
     'reacted is scoped to the authenticated caller. Empty reactions is an empty array.',
   responses: MessageReactionsSchema,
   run: ({ env, p }, { params }) =>
-    reply(messageReactions(env, [reactionTarget(env, params.id, p)], p)[0]),
+    reply(messageReactions(env, [messageReference(env, p, params.id)], p)[0]),
 });
 
 function reactionWrite(

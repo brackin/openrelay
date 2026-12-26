@@ -1,5 +1,6 @@
 // @ts-check
 import { profileIcon } from '../chat/conversation-view.js';
+import { threadMetadataPath } from '../chat/chat-people.js';
 import { taskOwnerSymbol } from './task-cards.js';
 
 function personVersion(p) {
@@ -17,6 +18,11 @@ export function taskDirectory({ directoryReady, getPeople, getThread }, getIdent
   const me = () => getIdentity()?.id;
   const who = (/** @type {string | null} */ id) => (id === me() ? 'you' : name(id));
   /** @param {string | null} id */
+  const personLabel = (id) => {
+    const label = who(id);
+    return label.charAt(0).toUpperCase() + label.slice(1);
+  };
+  /** @param {string | null} id */
   const face = (id, available = false) => {
     if (!id) return taskOwnerSymbol(available);
     const person = getPeople().get(id);
@@ -26,7 +32,7 @@ export function taskDirectory({ directoryReady, getPeople, getThread }, getIdent
     return node;
   };
   const version = () => JSON.stringify([...getPeople().values()].map(personVersion));
-  return { people, name, who, face, getThread, me, version };
+  return { people, name, who, personLabel, face, getThread, me, version };
 }
 
 // A task linked to a conversation can be assigned to its active members or the owner.
@@ -70,9 +76,7 @@ export function editorRoster({
   async function loadRoster() {
     loading = true;
     try {
-      const thread = threadId
-        ? api('/threads/' + encodeURIComponent(threadId) + '?metadata_only=1')
-        : null;
+      const thread = threadId ? api(threadMetadataPath(threadId)) : null;
       const [data, info] = await Promise.all([api('/principals'), thread]);
       if (!isCurrent() || pending()) return;
       populate(data.items, info?.thread);

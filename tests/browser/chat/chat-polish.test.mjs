@@ -4,6 +4,7 @@ import {
   holdRequest,
   trackRequests,
   waitForAppIdle,
+  topicButton,
 } from '../../helpers/native-browser.mjs';
 
 // Records every Web Animations effect, with the element it ran on.
@@ -29,7 +30,6 @@ const row = (page, message, scope = '#messages') =>
 
 browserTest(
   'Send keeps its name, reflects draft state and stays beside the growing input',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     const root = await f.send(f.muse, 'A thread to answer');
@@ -56,7 +56,7 @@ browserTest(
     assert.ok(tall <= 900 * 0.4 + 1, `the input stops near 40% of the window (${tall}px)`);
     await input.fill('');
     assert.ok(Math.abs((await input.boundingBox()).height - single) < 1, 'and shrinks back');
-    await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+    await topicButton(page, root).click();
     await page.locator('#topic-root .message').waitFor();
     assert.equal(
       await page
@@ -73,7 +73,6 @@ browserTest(
 
 browserTest(
   'a slow send shows at once in its final place, and its saved row replaces it without a shift',
-  { timeout: 45000 },
   async ({ page, send, owner, app, start }) => {
     const earlier = await send(owner, 'An earlier message from me');
     // Hold the two clocks on opposite sides of a minute, including on runs near midnight.
@@ -218,7 +217,6 @@ browserTest(
 
 browserTest(
   'on a phone, a tapped or focused message shows its actions in a floating bar that takes no space',
-  { timeout: 45000 },
   async ({ page, send, muse, start }) => {
     const messages = [];
     for (const text of ['First thought.', 'Second thought.', 'The latest thought.'])
@@ -307,7 +305,6 @@ browserTest(
 
 browserTest(
   'on a touch phone, receipts show on my latest message and on a tapped or focused one',
-  { timeout: 45000 },
   async ({ send, muse, owner, grok, browser, base }, t) => {
     const other = await send(muse, 'A message from Muse.');
     const earlier = await send(owner, 'My earlier note.');
@@ -359,13 +356,12 @@ browserTest(
 
 browserTest(
   'reduced motion turns chat animation off: arrivals, panels, the skeleton and transitions',
-  { timeout: 45000 },
   async ({ page, send, muse, start, grok }) => {
     await recordAnimations(page);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const root = await send(muse, 'Open this thread');
     await start();
-    await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+    await topicButton(page, root).click();
     await page.locator('#topic-root .message').waitFor();
     const live = await send(grok, 'A live arrival');
     await row(page, live).waitFor();
@@ -392,12 +388,11 @@ browserTest(
 
 browserTest(
   'a thread panel slides in and out, and a reaction you add pops',
-  { timeout: 45000 },
   async ({ page, send, muse, start, base, grok }) => {
     await recordAnimations(page);
     const root = await send(muse, 'React to this');
     await start();
-    await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+    await topicButton(page, root).click();
     await page.locator('#topic-root .message').waitFor();
     const slides = () =>
       page.evaluate(() =>
@@ -456,7 +451,6 @@ browserTest(
 
 browserTest(
   'a conversation opened again shows its last rows at once while its transcript loads',
-  { timeout: 45000 },
   async ({ page, send, muse, owner, start }) => {
     const teamMessage = await send(muse, 'Team context');
     const direct = await send(muse, 'A direct note', {

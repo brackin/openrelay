@@ -1,7 +1,7 @@
 // Isolated API fixture with a migrated in-memory database and owner and agent identities.
 import assert from 'node:assert/strict';
 import { tempDirectory } from './temp-directory.mjs';
-import { jsonRequest } from './http.mjs';
+import { expectStatusFor, jsonRequest } from './http.mjs';
 import { worker, hash } from './worker.mjs';
 import { readdir, copyFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -79,6 +79,12 @@ export async function conversationFixture(t, { beforeMigration, onlyOwner = fals
       headers: { 'Idempotency-Key': idempotencyKey },
     });
   }
+  // Use send() directly when testing failures, retries or the response envelope.
+  async function createMessage(body, options) {
+    const { status, data } = await send(body, options);
+    assert.equal(status, 201, status === 201 ? undefined : JSON.stringify(data));
+    return data.message;
+  }
   async function session(who = owner) {
     const result = await call('/session', {
       key: null,
@@ -88,7 +94,22 @@ export async function conversationFixture(t, { beforeMigration, onlyOwner = fals
     assert.equal(result.status, 200, JSON.stringify(result.data));
     return result.headers.get('set-cookie').split(';')[0];
   }
-  return { db, env, owner, a, b, c, identity, call, callDuringBody, send, session };
+  const expectCall = expectStatusFor(call);
+  return {
+    db,
+    env,
+    owner,
+    a,
+    b,
+    c,
+    identity,
+    call,
+    expectCall,
+    callDuringBody,
+    send,
+    createMessage,
+    session,
+  };
 }
 
 export function seedLegacyDirect({ db, a, b }, sender = a, recipient = b) {

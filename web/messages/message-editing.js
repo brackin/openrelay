@@ -6,14 +6,12 @@
 // message shows a quiet "edited" beside its time for everyone, with when in its tooltip.
 /** @import { Message } from '../types.js' */
 /** @import { Chat } from '../chat/chat-state.js' */
-import { hasVisibleText } from '../chat/chat-people.js';
+import { hasVisibleText, messageTooLong } from '../chat/chat-people.js';
 import { unauthorized } from '../shared/api-client.js';
-import { actionButton } from '../chat/chat-dom.js';
-import { el, icon } from '../shared/dom.js';
+import { actionButton, actionSelector } from '../chat/chat-dom.js';
+import { $, el, icon } from '../shared/dom.js';
 
 const PENCIL = 'M4 20h4.5L19 9.5a2.1 2.1 0 0 0-3-3L5.5 17 4 20ZM14.5 8l3 3';
-/** The send limit, which an edit keeps. */
-const MAX_BYTES = 16384;
 /** The open editor, at most one per page. @type {Editor | null} */
 let editing = null;
 
@@ -26,8 +24,9 @@ export const isEditing = (row) => Boolean(row?.classList.contains('is-editing'))
 
 /** The quiet "edited" beside a message's time, or nothing while it reads as sent. @param {Message} message */
 export function editedLabel(message) {
-  const date = new Date(/** @type {string} An invalid date shows no label. */ (message.edited_at));
-  if (!message.edited_at || !Number.isFinite(date.getTime())) return [];
+  if (!message.edited_at) return [];
+  const date = new Date(message.edited_at);
+  if (!Number.isFinite(date.getTime())) return [];
   const label = el('span', 'message-edited', 'edited');
   label.title =
     'Edited ' + date.toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'long' });
@@ -49,15 +48,11 @@ export function editButton(chat, message, desktop) {
 
 /** The Edit action of a message that is shown, after a render may have replaced its row. @param {string} action @param {string} id */
 function editAction(action, id) {
-  const selector = `[data-action="${CSS.escape(action)}"][data-id="${CSS.escape(id)}"]`;
-  return [...document.querySelectorAll(selector)].find(
+  return [...document.querySelectorAll(actionSelector(action, id))].find(
     /** @returns {control is HTMLElement} */
     (control) => control instanceof HTMLElement && control.checkVisibility(),
   );
 }
-/** @param {string} text */
-const tooLong = (text) => new TextEncoder().encode(text).length > MAX_BYTES;
-
 /**
  * One open editor: its message and row, the text it hides, its form and controls, and the Edit
  * action that opened it.
@@ -83,9 +78,7 @@ function openEditor(chat, message, opener) {
     }
     cancelEditor(editing);
   }
-  const body = /** @type {HTMLElement} Every row has a body. */ (
-    row.querySelector('.message-body')
-  );
+  const body = $('.message-body', row);
   // The text and its Show more give way to the editor; the sender line and reactions stay.
   const content = /** @type {HTMLElement[]} */ (
     [...body.children].filter(
@@ -173,7 +166,7 @@ async function saveEdit(editor) {
     error.textContent = reason;
     error.hidden = false;
   };
-  if (tooLong(text)) return fail('This message is too long. Shorten it before saving.');
+  if (messageTooLong(text)) return fail('This message is too long. Shorten it before saving.');
   editor.busy = field.readOnly = true;
   save.textContent = 'Saving…';
   syncSave(editor);
@@ -197,8 +190,7 @@ async function saveEdit(editor) {
 
 /** The editor: the text, a hint, an error line, Cancel and Save. @param {Message} message */
 function editorForm(message) {
-  const form = el('form', 'message-editor');
-  form.setAttribute('aria-label', 'Edit message');
+  const form = el('form', 'message-editor', undefined, { 'aria-label': 'Edit message' });
   const hint = el(
     'span',
     'message-editor-hint',
@@ -211,13 +203,12 @@ function editorForm(message) {
     rows: '1',
   });
   field.value = field.defaultValue = typeof message.content === 'string' ? message.content : '';
-  const error = el('p', 'message-editor-error');
-  error.setAttribute('role', 'alert');
+  const error = el('p', 'message-editor-error', undefined, { role: 'alert' });
   error.hidden = true;
-  const cancel = el('button', 'secondary small message-editor-cancel', 'Cancel');
-  cancel.type = 'button';
-  const save = el('button', 'primary small message-editor-save', 'Save');
-  save.type = 'submit';
+  const cancel = el('button', 'secondary small message-editor-cancel', 'Cancel', {
+    type: 'button',
+  });
+  const save = el('button', 'primary small message-editor-save', 'Save', { type: 'submit' });
   const footer = el('div', 'message-editor-footer');
   footer.append(hint, cancel, save);
   form.append(field, error, footer);

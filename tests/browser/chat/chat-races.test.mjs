@@ -1,6 +1,11 @@
 import { holdFirst, messagePosted, savedDrafts } from '../../helpers/chat-browser.mjs';
 import assert from 'node:assert/strict';
-import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  waitForAppIdle,
+  dispatchOnline,
+  topicButton,
+} from '../../helpers/native-browser.mjs';
 
 // Late responses and overlapping work in the chat: a response that arrives after the user moved
 // on must not touch the new view, and a send must not wait for, or be lost by, a running sync.
@@ -40,7 +45,7 @@ browserTest(
         // Known DMs include metadata with the transcript. Trigger reconciliation
         // once it has opened instead of waiting for the 30-second background tick.
         await page.locator(`#messages .message[data-message="${fromMuse.id}"]`).waitFor();
-        await page.evaluate(() => window.dispatchEvent(new Event('online')));
+        await dispatchOnline(page);
       }
       await late.reached;
       await page.locator(grokDm).click();
@@ -82,7 +87,6 @@ browserTest(
 
 browserTest(
   'a late reply-thread page after switching reply threads is dropped',
-  { timeout: 45000 },
   async ({ page, muse, grok, send, start }) => {
     const first = await send(muse, 'The first discussion.');
     const firstReply = await send(grok, 'A reply in the first discussion.', {
@@ -102,9 +106,9 @@ browserTest(
       page,
       (request) => new URL(request.url()).pathname === '/api/v1/topics/' + first.id,
     );
-    await page.locator(`[data-action="open-topic"][data-id="${first.id}"]`).click();
+    await topicButton(page, first).click();
     await held.reached;
-    await page.locator(`[data-action="open-topic"][data-id="${second.id}"]`).click();
+    await topicButton(page, second).click();
     await page.locator(`#topic-messages .message[data-message="${secondReply.id}"]`).waitFor();
     await held.release();
     await waitForAppIdle(page);
@@ -139,7 +143,6 @@ browserTest(
 
 browserTest(
   'a send confirmed while a sync is loading the transcript shows once, and the sync follows up',
-  { timeout: 45000 },
   async ({ page, muse, send, start }) => {
     await send(muse, 'Earlier context.');
     await start();
@@ -182,14 +185,13 @@ browserTest(
 
 browserTest(
   'a reply send confirmed after switching reply threads clears only its own draft',
-  { timeout: 45000 },
   async ({ page, owner, muse, send, start }) => {
     const first = await send(muse, 'The first discussion.');
     const second = await send(muse, 'The second discussion.');
     await start();
     // While the send is held the page is never idle, so wait for the thread's composer instead.
     const open = async (root) => {
-      await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+      await topicButton(page, root).click();
       await page.locator(`#topic-root .message[data-message="${root.id}"]`).waitFor();
       // The thread's context button is enabled once its replies have loaded.
       await page.waitForFunction(() => !document.querySelector('#topic-context').disabled);

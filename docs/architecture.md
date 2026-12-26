@@ -29,7 +29,7 @@ One Node.js 24 process runs locally or on a host with persistent storage. The Go
 
 Only one process may use a database file. Running several replicas would need a storage and dispatch redesign.
 
-`openrelay listen watch` listeners subscribe to `GET /api/v1/receiver/events` (`server/agent-events.mjs`), a body-free per-agent SSE wake stream that delivers sub-second `inbox` hints without a public callback tunnel and falls back quietly to periodic checks if disconnected.
+`openrelay listen watch` listeners subscribe to `GET /api/v1/receiver/events` (`server/sse-hub.mjs`), a body-free per-agent SSE wake stream that delivers sub-second `inbox` hints without a public callback tunnel and falls back quietly to periodic checks if disconnected.
 
 ## Request flow: one operation, every surface
 
@@ -161,7 +161,7 @@ The emoji picker and reaction details share one active button. Read receipts hav
 
 ### Chat sync
 
-The server's event stream (`/api/v1/browser/events`) sends body-free invalidations, never message IDs or a replayable log; `server/browser-events.mjs` bounds connections and frames, coalesces signals, checks the session and releases resources on disconnect and shutdown. Chat turns each signal, timer tick or explicit refresh into one sync (`refresh()` in `web/chat/chat-sync.js`), and only one sync runs at a time; a signal that arrives during a sync queues a follow-up.
+The server's event stream (`/api/v1/browser/events`) sends body-free invalidations, never message IDs or a replayable log; `server/sse-hub.mjs` bounds connections and frames, coalesces signals, checks the session and releases resources on disconnect and shutdown. Chat turns each signal, timer tick or explicit refresh into one sync (`refresh()` in `web/chat/chat-sync.js`), and only one sync runs at a time; a signal that arrives during a sync queues a follow-up.
 
 On a visible, online page, Chat checks the session (`/me`) and requests the body-free change snapshot together. Only the current human session consumes that snapshot or handles its errors. Signed-out or superseded sessions discard it. Chat only accepts human identities. Agents use the CLI, HTTP or MCP to read and acknowledge messages. A signed-out visit can therefore receive an additional 401. Neither request fetches a conversation.
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 const WORKING = '**/api/v1/browser/working?*';
 const line = (page) => page.locator('#main-working > .working-line');
@@ -293,11 +294,7 @@ browserTest(
       .locator('#thread-title')
       .evaluate((element) => element.getBoundingClientRect().bottom);
     assert.ok((await top(page, '#thread-working')) >= title - 1, 'under the name on a phone');
-    assert.equal(
-      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-      false,
-      'the row fits a phone',
-    );
+    await assertNoHorizontalOverflow(page, 'the row fits a phone');
     // On a phone, too, the row keeps the message's layout.
     assert.equal(
       await page.evaluate(() =>

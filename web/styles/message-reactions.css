@@ -57,7 +57,7 @@
   cursor: default;
 }
 /* A message's actions float in a small bar over its top right on hover or focus: quick reactions,
-   add a reaction, make a task and, in a channel, Reply (conversations.css). In a channel the bar
+   add a reaction, make a task and, in a channel, Reply (chat-topics.css). In a channel the bar
    is placed from its entry's --bar-top and --bar-right. */
 .reaction-tools {
   position: absolute;
@@ -85,10 +85,7 @@
 .topic-entry.no-replies .reaction-tools {
   padding-right: calc(var(--tools-pad) + var(--tools-button) + var(--space-0-5));
 }
-.message:hover .reaction-tools,
-.message:focus-within .reaction-tools,
-.topic-entry:hover .reaction-tools,
-.topic-entry:focus-within .reaction-tools,
+:is(.message, .topic-entry):is(:hover, :focus-within) .reaction-tools,
 .reaction-tools:has([aria-expanded='true']) {
   /* Only a shown bar blurs: a blur on every hidden row costs a compositing layer each. */
   backdrop-filter: blur(14px) saturate(1.5);

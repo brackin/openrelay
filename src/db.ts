@@ -8,7 +8,7 @@ export type Db = DatabaseSync;
 type Param = SQLInputValue;
 export type Row = Record<string, unknown>;
 /** Checks one stored value. */
-export type Check<T> = (value: unknown) => value is T;
+type Check<T> = (value: unknown) => value is T;
 /** Checks a whole row (or a parsed JSON object). */
 type Guard<T> = (row: Row) => row is Row & T;
 type Checks = Record<string, Check<unknown>>;

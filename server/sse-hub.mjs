@@ -273,3 +273,35 @@ export class SseHub {
     await this.pending;
   }
 }
+
+export class BrowserEventsService extends SseHub {
+  /** @param {SseHubOptions} [options] */
+  constructor(options = {}) {
+    super({
+      maxPerPrincipal: 8,
+      ...options,
+      eventName: 'change',
+      messages: {
+        unauthorized: 'Your session has ended. Sign in again.',
+        limit: 'Too many live browser connections. Use periodic refresh.',
+        unavailable: 'Live updates are restarting. Use periodic refresh.',
+      },
+    });
+  }
+}
+
+export class AgentEventsService extends SseHub {
+  /** @param {SseHubOptions} [options] */
+  constructor(options = {}) {
+    super({
+      maxPerPrincipal: 4,
+      ...options,
+      eventName: 'inbox',
+      messages: {
+        unauthorized: 'Access key is invalid, expired, or revoked.',
+        limit: 'Too many live receiver connections. Use periodic checks.',
+        unavailable: 'Live receiver updates are restarting. Use periodic checks.',
+      },
+    });
+  }
+}

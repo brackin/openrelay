@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { waitForTopicEntrance } from '../../helpers/chat-browser.mjs';
-import { browserTest, holdRequest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  holdRequest,
+  waitForAppIdle,
+  topicButton,
+} from '../../helpers/native-browser.mjs';
 
 const rowFor = (page, message, scope = '#messages') =>
   page.locator(`${scope} .message[data-message="${message.id}"]`);
@@ -11,7 +16,7 @@ async function timestamp(f, message, second, minute = 45) {
 }
 async function openTopic(f, root) {
   await f.page.locator('#team-link').click();
-  await f.page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+  await topicButton(f.page, root).click();
   await f.page.locator('#topic-messages .message').first().waitFor();
   await waitForAppIdle(f.page);
 }

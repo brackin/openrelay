@@ -9,8 +9,7 @@ import { migrate, openDatabase } from './sqlite.mjs';
 import { serveAsset } from './assets.mjs';
 import { NativeWakeDispatcher } from './wake-dispatcher.mjs';
 import { McpEventsService } from './mcp-events.mjs';
-import { BrowserEventsService } from './browser-events.mjs';
-import { AgentEventsService } from './agent-events.mjs';
+import { AgentEventsService, BrowserEventsService } from './sse-hub.mjs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 /** @param {import('node:http').IncomingMessage} request @returns {Promise<Buffer>} */

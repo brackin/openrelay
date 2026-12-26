@@ -2,9 +2,15 @@
 // Inbox badge: the unread count on every [data-inbox-badge] link to the Inbox, plus browser push
 // restore for the signed-in human.
 /** @import { Person } from '../types.js' */
-import { $$, setUnreadTitleCount } from '../shared/dom.js';
+import { $, $$, setUnreadTitleCount } from '../shared/dom.js';
 import { signedOut } from '../shared/api-client.js';
 import { BrowserPush } from './browser-push.js';
+
+/** @param {HTMLElement} label @param {number} count */
+export function showBadgeCount(label, count, enabled = true) {
+  label.hidden = !enabled || !count;
+  label.textContent = count > 99 ? '99+' : String(count);
+}
 
 /**
  * @param {{ api: import('../shared/api-client.js').Api, onPush?: () => unknown,
@@ -26,11 +32,7 @@ export function createInboxBadge({ api, onPush, onPushChange }) {
     for (const badge of $$('[data-inbox-badge]')) {
       badge.hidden = !identity;
       badge.setAttribute('aria-label', count ? `Inbox, ${count} unread` : 'Inbox');
-      const label = /** @type {HTMLElement} Every badge holds its count. */ (
-        badge.querySelector('[data-inbox-count]')
-      );
-      label.hidden = !count;
-      label.textContent = count > 99 ? '99+' : String(count);
+      showBadgeCount($('[data-inbox-count]', badge), count);
     }
   }
   async function refresh() {

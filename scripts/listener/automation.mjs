@@ -6,6 +6,7 @@ import { loadProfile, createContext, listenerContext } from './context.mjs';
 import { install } from './install.mjs';
 import { status, control, remove, restartRunning } from './status.mjs';
 import { foreground, watch } from './watch.mjs';
+import { nativeHosts } from '../shared/executables.mjs';
 import { advertisedCliVersion } from '../shared/transport.mjs';
 import { scheduleUpdate } from '../update/auto-update.mjs';
 import { check } from './check.mjs';
@@ -31,8 +32,7 @@ export function parseAutomationFlags(args) {
   }
   return result;
 }
-const listenUsage =
-  'Use listen install --runtime codex|claude|hermes|opencode|openclaw [--workspace DIRECTORY] [--every 30m] [--manager auto|systemd|process] [--system], --runner-file FILE for other runtimes, status, run, foreground, or remove.';
+const listenUsage = `Use listen install --runtime ${nativeHosts.join('|')} [--workspace DIRECTORY] [--every 30m] [--manager auto|systemd|process] [--system], --runner-file FILE for other runtimes, status, run, foreground, or remove.`;
 
 /**
  * The listen command.

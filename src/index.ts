@@ -15,7 +15,7 @@ import { oauthGate, oauthOperations, oauthPaths, oauthRefusals } from './mcp/mcp
 import { rejectMcpOAuthApiAccess } from './mcp/mcp-oauth-tokens';
 import { signedIn, type Auth, type Context, type Operation, type SignedIn } from './operations';
 import { routes, type Route, type Table } from './registry';
-import { captures, json } from './http';
+import { json } from './http';
 
 /** OAuth, its consent endpoints and MCP, matched on the whole URL path before /api/v1. */
 export const rootRoutes: Table = [
@@ -48,8 +48,8 @@ function matches(
   if (route.method !== '*' && route.method !== request.method) return null;
   if ('match' in route) return root ? (served(route) === path ? {} : null) : route.match(path);
   if (typeof route.path === 'string') return route.path === path ? {} : null;
-  const id = captures(route.path, path)?.[0];
-  return id === undefined ? null : { id };
+  const match = route.path.exec(path);
+  return match ? { id: match[1] ?? '' } : null;
 }
 function signIn(c: Context): SignedIn {
   const identity = authenticate(c.request, c.env);

@@ -15,9 +15,8 @@ const deliveries = (f) =>
 
 test('the sender edits their own text; the message keeps its place, recipients and deliveries', async (t) => {
   const f = await conversationFixture(t);
-  const sent = (await f.send({ to: [f.b.id, f.c.id], content: 'Fares: $$ $(oops)' })).data.message;
-  const reply = (await f.send({ reply_to: sent.id, content: 'Thanks' }, { key: f.b.key })).data
-    .message;
+  const sent = await f.createMessage({ to: [f.b.id, f.c.id], content: 'Fares: $$ $(oops)' });
+  const reply = await f.createMessage({ reply_to: sent.id, content: 'Thanks' }, { key: f.b.key });
   await f.call('/messages/' + sent.id + '/ack', { key: f.b.key, method: 'POST' });
   assert.equal('edited_at' in sent, false, 'a message reads as sent until it is edited');
   assert.equal(
@@ -113,10 +112,13 @@ test('the sender edits their own text; the message keeps its place, recipients a
 test('only the sender edits, only text, and only with content a send would take', async (t) => {
   const f = await conversationFixture(t),
     human = await f.identity('viewer', 'human');
-  const sent = (await f.send({ to: [f.b.id], content: 'Private plan' })).data.message;
-  const team = (await f.send({ thread_id: 'thr_team', content: 'Team note' })).data.message;
-  const json = (await f.send({ thread_id: 'thr_team', type: 'json', content: { kind: 'note' } }))
-    .data.message;
+  const sent = await f.createMessage({ to: [f.b.id], content: 'Private plan' });
+  const team = await f.createMessage({ thread_id: 'thr_team', content: 'Team note' });
+  const json = await f.createMessage({
+    thread_id: 'thr_team',
+    type: 'json',
+    content: { kind: 'note' },
+  });
 
   const refused = await edit(f, sent, 'Not mine', f.b);
   assert.equal(refused.status, 403);
@@ -163,11 +165,14 @@ test('the owner edits from the browser, and the browser change feed lists edits'
     cookie = await f.session();
   const browser = (path, options = {}) =>
     f.call(path, { key: null, ...options, headers: { Cookie: cookie, Origin: origin } });
-  const mine = (
-    await f.send({ thread_id: 'thr_team', content: 'Owner nite' }, { key: f.owner.key })
-  ).data.message;
-  const topicReply = (await f.send({ reply_to: mine.id, content: 'Muse reply' }, { key: f.a.key }))
-    .data.message;
+  const mine = await f.createMessage(
+    { thread_id: 'thr_team', content: 'Owner nite' },
+    { key: f.owner.key },
+  );
+  const topicReply = await f.createMessage(
+    { reply_to: mine.id, content: 'Muse reply' },
+    { key: f.a.key },
+  );
   const start = (await browser('/browser/changes')).data;
   assert.equal(start.edits, '0');
   assert.deepEqual((await browser('/browser/edits')).data, {
@@ -216,8 +221,8 @@ test('the owner edits from the browser, and the browser change feed lists edits'
   assert.equal(paged.has_more, true);
   assert.equal(paged.next_cursor, '1');
   assert.equal((await browser('/browser/edits?after=3')).data.items.length, 0);
-  await expectStatus(403, f.call('/browser/edits', { key: f.a.key }));
-  await expectStatus(403, f.call('/browser/edits', { key: f.owner.key }));
+  await f.expectCall(403, '/browser/edits', { key: f.a.key });
+  await f.expectCall(403, '/browser/edits', { key: f.owner.key });
   await expectStatus(400, browser('/browser/edits?after=x'));
 });
 

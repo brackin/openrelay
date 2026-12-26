@@ -116,8 +116,7 @@
   background: var(--surface);
   box-shadow: var(--shadow-raised);
 }
-.topic-entry:hover .reply-count:not(.has-replies),
-.topic-entry:focus-within .reply-count:not(.has-replies) {
+.topic-entry:is(:hover, :focus-within) .reply-count:not(.has-replies) {
   opacity: 1;
   transform: none;
 }

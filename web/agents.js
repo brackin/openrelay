@@ -2,7 +2,7 @@
 // Settings page controller (/agents.html): sections for agents (#agent=, #connect-agent, #wake-agent=,
 // owner diagnostics at #receiving), shared instructions (#instructions) and Workspace (#access).
 import { onSignedOut } from './shared/api-client.js';
-import { profileIcon, keepFocus, tree } from './settings/settings-content.js';
+import { disableControls, profileIcon, keepFocus, tree } from './settings/settings-content.js';
 import {
   state,
   api,
@@ -16,7 +16,6 @@ import {
 import { readReceiving } from './settings/receiving-status.js';
 import { badge, resetPreferences } from './settings/settings-preferences.js';
 import { AgentConnection } from './settings/agent-connection.js';
-import { connectionPath } from './settings/agent-setup.js';
 import { AgentDetails } from './settings/agent-details.js';
 /** @typedef {import('./settings/settings-session.js').Agent} Agent */
 import * as access from './settings/access.js';
@@ -28,18 +27,19 @@ import { watchPage } from './shared/pwa.js';
 import { wireSubmitShortcut } from './shared/submit-shortcut.js';
 wireSubmitShortcut();
 onSignedOut(handleError);
+const reload = () => refresh({ force: true });
 const shared = new SharedInstructions({
   setBusy,
   handleError,
   renderSettingsView,
-  onSaved: () => void refresh({ force: true }),
+  onSaved: reload,
 });
 const wakeDialog = new WakeDialog({
   root: $('dialog#wake-dialog'),
   api,
   isOwner,
   getReceiving: (id) => state.agents.find((agent) => agent.id === id),
-  onChange: () => refresh({ force: true }),
+  onChange: reload,
   formatDate: dateText,
 });
 access.init(() => {
@@ -48,7 +48,6 @@ access.init(() => {
   forgetIdentityDrafts(id);
 });
 
-const reload = () => refresh({ force: true });
 /** @param {Agent} agent */
 const notify = (agent) => void wakeDialog.open(agent);
 const connection = new AgentConnection({
@@ -62,20 +61,8 @@ const details = new AgentDetails({
   refresh: reload,
   renderAgents,
   notify,
-  keys: (agent) => access.showAgentKeys(agent),
-  connect(agent, mode) {
-    connection.openConnection(agent);
-    if (mode === 'stdio') {
-      const host = $('select#setup-host');
-      host.value = 'stdio';
-      host.dispatchEvent(new Event('change'));
-      host.focus();
-    } else if (mode === 'invite' && agent) {
-      const host = $('select#setup-host');
-      if (connectionPath(host.value, location).path !== 'cli') host.value = 'terminal';
-      void connection.invite(agent);
-    }
-  },
+  keys: access.showAgentKeys,
+  connect: (agent, mode) => connection.openConnection(agent, mode),
 });
 // Without a message, sends the person to the one sign-in page, which returns here afterwards.
 function showSignedOut(message = '') {
@@ -142,14 +129,15 @@ function agentRow(agent) {
 }
 function renderAgents() {
   const list = $('#agent-list'),
-    archived = state.agents.some((agent) => Boolean(agent.archived_at)),
-    toggle = /** @type {HTMLInputElement} */ ($('#show-archived'));
+    toggle = $('input#show-archived');
+  const all = agentsByName(),
+    active = all.filter((agent) => !agent.archived_at);
+  const archived = all.length !== active.length;
   if (!archived) toggle.checked = false;
   $('.show-archived').hidden = !archived;
-  const visible = agentsByName().filter((agent) => toggle.checked || !agent.archived_at);
+  const visible = toggle.checked ? all : active;
   keepFocus(list, 'data-agent-id', () => list.replaceChildren(...visible.map(agentRow)));
-  const activeCount = state.agents.filter((agent) => !agent.archived_at).length;
-  $('#agent-count').textContent = state.statusLoaded ? String(activeCount) : '–';
+  $('#agent-count').textContent = state.statusLoaded ? String(active.length) : '–';
   $('#no-agents').hidden = !state.statusLoaded || visible.length > 0;
   if ($('dialog#connect-dialog').open) connection.updateSetupProgress();
   details.updateAgentDetail();
@@ -158,12 +146,10 @@ function renderAgents() {
 /** @param {boolean} value */
 function setBusy(value) {
   state.mutationBusy = value;
-  for (const control of /** @type {NodeListOf<HTMLButtonElement>} */ (
-    document.querySelectorAll(
-      '#new-agent-icons button, #connect-close, #add-agent, #create-agent, #agent-name, #close-invitation, #setup-host, #setup-agent, #setup-replace, #setup-test, #cancel-agent',
-    )
-  ))
-    control.disabled = value;
+  disableControls(
+    '#new-agent-icons button, #connect-close, #add-agent, #create-agent, #agent-name, #close-invitation, #setup-host, #setup-agent, #setup-replace, #setup-test, #cancel-agent',
+    value,
+  );
   shared.render();
   renderAgents();
 }
@@ -363,7 +349,7 @@ async function boot() {
     $('#workspace').hidden = false;
     renderSettingsView();
     $('#owner-actions').hidden = !isOwner();
-    await refresh({ force: true });
+    await reload();
     if (!state.me) return;
     if (shared.editing && !location.hash) location.hash = 'instructions';
     await routeSettings();
@@ -374,7 +360,7 @@ async function boot() {
 $('#show-archived').addEventListener('change', () => renderAgents());
 $('#retry-refresh').addEventListener('click', () => {
   setError();
-  void refresh({ force: true });
+  void reload();
 });
 $('#retry-load').addEventListener('click', () => {
   $('#load-error').hidden = true;

@@ -13,11 +13,9 @@ import {
   taskFields,
   timezone,
   type Right,
-  type Status,
   type Task,
 } from './task-records';
 import {
-  postAvailable,
   postEvent,
   withdrawOffer,
   receipt,
@@ -25,7 +23,7 @@ import {
   replay,
   validateContext,
   validateTarget,
-  type Alert,
+  type TaskEvent,
 } from './task-writes';
 import { digest, type Action, type Body } from './task-requests';
 
@@ -38,23 +36,13 @@ type Rule<A extends Action> = {
   apply(task: Task, input: Body<A>, act: Act): Task;
   /** The field naming a person this change asks to take part. */
   names?(input: Body<A>): 'requested_to' | 'blocked_on' | null;
-  /** The event and its recipient, when the change asks for someone's attention. */
-  notify?(task: Task, current: Task): Alert<string | null> | null;
+  /** The event, when the change asks for someone's attention. */
+  notify?(task: Task, current: Task): TaskEvent | null;
 };
-const inStatus = <S extends Status>(
-  task: Task,
-  statuses: readonly S[],
-): task is Task & { status: S } => statuses.some((status) => status === task.status);
-const from =
-  <S extends Status, I>(
-    statuses: readonly S[],
-    refusal: string,
-    apply: (task: Task & { status: S }, input: I, act: Act) => Task,
-  ) =>
-  (task: Task, input: I, act: Act) => {
-    if (!inStatus(task, statuses)) fail(409, 'invalid_task_transition', refusal);
-    return apply(task, input, act);
-  };
+function invalidTransition(message: string): never {
+  fail(409, 'invalid_task_transition', message);
+}
+
 /** A task is offered to any agent or requested from one person, never both. */
 export function requireOneAudience(task: Pick<Task, 'available_to_agents' | 'requested_to'>) {
   if (task.available_to_agents && task.requested_to !== null)
@@ -72,10 +60,7 @@ function assignment(current: Task, input: Body<'update'>) {
       'task_already_accepted',
       'Release the current owner before assigning this task to someone else.',
     );
-  const available_to_agents =
-    input.available_to_agents === undefined
-      ? current.available_to_agents
-      : Number(input.available_to_agents);
+  const available_to_agents = Number(input.available_to_agents ?? current.available_to_agents);
   if (available_to_agents !== current.available_to_agents && current.status !== 'open')
     fail(
       409,
@@ -113,10 +98,7 @@ const lifecycle: { [A in Action]: Rule<A> } = {
     right: 'manage',
     apply: edit,
     names: (input) => (input.requested_to === undefined ? null : 'requested_to'),
-    notify: (task, current) =>
-      task.requested_to === current.requested_to
-        ? null
-        : { event: 'assigned', recipients: [task.requested_to] },
+    notify: (task, current) => (task.requested_to === current.requested_to ? null : 'assigned'),
   },
   accept: {
     right: 'accept',
@@ -129,61 +111,62 @@ const lifecycle: { [A in Action]: Rule<A> } = {
   },
   release: {
     right: 'progress',
-    apply: from(
-      ['accepted', 'blocked'],
-      'Only an accepted or blocked task can be released.',
-      (task) => ({ ...task, ...unowned, requested_to: null, ...unblocked }),
-    ),
+    apply(task) {
+      if (task.status !== 'accepted' && task.status !== 'blocked')
+        invalidTransition('Only an accepted or blocked task can be released.');
+      return { ...task, ...unowned, requested_to: null, ...unblocked };
+    },
   },
   block: {
     right: 'progress',
     names: () => 'blocked_on',
-    notify: (task) => ({ event: 'blocked', recipients: [task.blocked_on] }),
-    apply: from(
-      ['accepted', 'blocked'],
-      'Accept the task before recording a blocker.',
-      (task, input: Body<'block'>) => ({
+    notify: () => 'blocked',
+    apply(task, input) {
+      if (task.status !== 'accepted' && task.status !== 'blocked')
+        invalidTransition('Accept the task before recording a blocker.');
+      return {
         ...task,
         status: 'blocked',
         blocked_reason: input.reason.trim(),
         blocked_on: optionalId(input.blocked_on, 'blocked_on'),
-      }),
-    ),
+      };
+    },
   },
   unblock: {
     right: 'progress',
-    apply: from(['blocked'], 'This task is not blocked.', (task) => ({
-      ...task,
-      status: 'accepted',
-      ...unblocked,
-    })),
+    apply(task) {
+      if (task.status !== 'blocked') invalidTransition('This task is not blocked.');
+      return { ...task, status: 'accepted', ...unblocked };
+    },
   },
   complete: {
     right: 'progress',
-    notify: (task) => ({ event: 'completed', recipients: [task.requester_id] }),
-    apply: from(
-      ['open', 'accepted', 'blocked'],
-      'This task is already complete.',
-      (task, input: Body<'complete'>, { now }) => ({
+    notify: () => 'completed',
+    apply(task, input, { now }) {
+      if (task.status === 'done') invalidTransition('This task is already complete.');
+      return {
         ...task,
         result: input.result.trim(),
         status: 'done',
         completed_at: now,
         ...unblocked,
-      }),
-    ),
+      };
+    },
   },
   // An unaccepted task never recorded accepted_at, so reopening it as open keeps that null.
   reopen: {
     right: 'progress',
-    apply: from(['done'], 'Only a completed task can be reopened.', (task) => ({
-      ...task,
-      ...(task.accepted_by === null
-        ? unowned
-        : ({ status: 'accepted', accepted_by: task.accepted_by } as const)),
-      result: '',
-      completed_at: null,
-    })),
+    apply(task) {
+      if (task.status !== 'done') invalidTransition('Only a completed task can be reopened.');
+      return {
+        ...task,
+        ...(task.accepted_by === null
+          ? unowned
+          : ({ status: 'accepted', accepted_by: task.accepted_by } as const)),
+        result: '',
+        completed_at: null,
+      };
+    },
   },
   archive: {
     right: 'manage',
@@ -256,9 +239,11 @@ export async function change<A extends Action>(
       ...keys.map((key) => task[key]),
       task.id,
     );
-    if (isAvailable(task) && !isAvailable(current)) postAvailable(written);
+    const wasAvailable = isAvailable(current);
+    const available = isAvailable(task);
+    if (available && !wasAvailable) postEvent(written, 'available');
     else if (notice) postEvent(written, notice);
-    if (isAvailable(current) && !isAvailable(task)) withdrawOffer(written);
+    if (wasAvailable && !available) withdrawOffer(written);
   });
   return receipt(c, compact, { operationId: op.id, task, changed, replayed: false });
 }

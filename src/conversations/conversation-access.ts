@@ -1,7 +1,7 @@
 // Conversation read authorization, write-membership checks, member loading and viewer DM titles.
 import { isPrincipal, type Env, type Principal } from '../types';
 import { fail } from '../security';
-import { exists, literal, many, maybe, num, one, shape, text } from '../db';
+import { exists, literal, many, maybe, num, one, shape, text, type Decoded } from '../db';
 
 const isThread = shape({
   id: text,
@@ -48,12 +48,32 @@ export const threadAccess = (env: Env, threadId: string, principal: Principal) =
 export const conversationAccess = (env: Env, threadId: string, principal: Principal) =>
   findThread(env, threadId, principal) ?? fail(404, 'not_found', 'Conversation not found.');
 
-/** Resolve a validated ID batch in request order after threadAccess has authorized the reader. */
-export function threadMessageReferences(env: Env, threadId: string, ids: string[]) {
+const isReference = shape({ id: text, seq: num });
+export type MessageReference = Decoded<typeof isReference>;
+/** Reactions need an authorized message ID and sequence only. */
+export function messageReference(env: Env, principal: Principal, id: string) {
+  const [readable, params] = readableBy('m.thread_id', principal);
+  const message = one(
+    env.DB,
+    isReference,
+    `SELECT m.id,m.seq FROM messages m WHERE m.id=? AND ${readable}`,
+    id,
+    ...params,
+  );
+  if (!message) fail(404, 'not_found', 'Message not found.');
+  return message;
+}
+/** Authorize the thread and resolve a validated ID batch in request order. */
+export function threadMessageReferences(
+  { env, p }: { env: Env; p: Principal },
+  threadId: string,
+  ids: string[],
+) {
+  threadAccess(env, threadId, p);
   // Keep the short JSON list outermost. Otherwise SQLite can scan the conversation for every batch.
   const references = many(
     env.DB,
-    shape({ id: text, seq: num }),
+    isReference,
     `SELECT m.id,m.seq FROM json_each(?) j CROSS JOIN messages m ON m.id=j.value
       WHERE m.thread_id=? ORDER BY j.key`,
     JSON.stringify(ids),
@@ -123,6 +143,13 @@ export function viewerTitle<T extends Record<string, unknown>>(
   const peer = participants.find((participant) => participant.id !== viewerId);
   return peer ? { ...thread, title: peer.name } : thread;
 }
+
+// For a DM member, use the first peer in roster order. Callers join threads as
+// t, check access themselves and bind the viewer ID here.
+export const directTitleSql = `COALESCE((
+  SELECT peer.name FROM thread_members tm JOIN principals peer ON peer.id=tm.principal_id
+  WHERE tm.thread_id=t.id AND tm.principal_id<>? ORDER BY peer.created_at,peer.id LIMIT 1
+),t.title)`;
 
 // Resolve a DM title for this viewer before dropping the roster. Compact group
 // reads never need to load the roster in the first place.

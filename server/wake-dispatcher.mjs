@@ -107,7 +107,7 @@ export class NativeWakeDispatcher extends Outbox {
     const queued = /** @type {QueueRow | undefined} */ (
       this.db.prepare('SELECT * FROM native_wake_queue WHERE principal_id=?').get(principal)
     );
-    const pending = this.pendingWake(principal, 'count');
+    const pending = this.pendingWake(principal, 'count') ?? 0;
     return { agent, target, queued, pending };
   }
   /**
@@ -171,11 +171,11 @@ export class NativeWakeDispatcher extends Outbox {
     // clicks do not replace an active batch, skip its cooldown, or reset quotas.
     this.db
       .prepare(`INSERT INTO native_wake_queue(principal_id,target_seq,batch_seq,event_id,state,next_attempt_at,updated_at)
-      SELECT ?,MAX(d.message_seq),MAX(d.message_seq),?,'queued',?,? FROM deliveries d
+      SELECT ?,d.message_seq,d.message_seq,?,'queued',?,? FROM deliveries d
       WHERE d.recipient_id=? AND d.acked_at IS NULL AND d.wake_requested=1
         AND EXISTS(SELECT 1 FROM principals WHERE id=? AND kind='agent' AND active=1)
         AND EXISTS(SELECT 1 FROM native_wake_targets WHERE principal_id=?)
-      HAVING COUNT(*)>0
+      ORDER BY d.message_seq DESC LIMIT 1
       ON CONFLICT(principal_id) DO UPDATE SET target_seq=excluded.target_seq,batch_seq=excluded.batch_seq,
         event_id=excluded.event_id,state='queued',next_attempt_at=MAX(excluded.next_attempt_at,native_wake_queue.cooldown_until),
         accepted_seq=0,attempts=0,lease_id=NULL,lease_until=NULL,last_http_status=NULL,updated_at=excluded.updated_at
@@ -305,24 +305,19 @@ export class NativeWakeDispatcher extends Outbox {
    * @returns {number | null}
    */
   pendingBatchSeq(record, principal, stamp) {
-    const pending = this.pendingWake(principal, 'latest');
-    if (!pending || pending <= record.accepted_seq) {
-      this.stop(record, 'idle', stamp);
-      return null;
-    }
-    if (record.batch_seq == null) return pending;
-    const batch =
-      pending <= record.batch_seq
-        ? pending
-        : this.pendingWake(principal, 'latest', record.batch_seq);
-    if (!batch || batch <= record.accepted_seq) {
-      this.retire(record, stamp);
-      return null;
-    }
+    const latest = this.latestInBatch(record, stamp, (through) => {
+      const seq = this.pendingWake(principal, 'latest', through);
+      return seq ? { seq } : undefined;
+    });
+    if (!latest) return null;
     // Before the first attempt, or after a single explicit rate-limit rejection,
     // an ACK can safely narrow the batch. Preserve identity on uncertain retries.
-    if (!record.attempts || (record.attempts === 1 && record.last_http_status === 429))
-      return batch;
+    if (
+      record.batch_seq == null ||
+      !record.attempts ||
+      (record.attempts === 1 && record.last_http_status === 429)
+    )
+      return latest.seq;
     return record.batch_seq;
   }
   /**

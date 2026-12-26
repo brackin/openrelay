@@ -1,19 +1,24 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
+import { observeQueries } from '../../helpers/query-plans.mjs';
 
 const ids = (page) => page.items.map((message) => message.id);
 
 test('flat history pages every legacy DM reply by stable sequence in either direction', async (t) => {
   const f = await conversationFixture(t);
-  const root = (await f.send({ to: [f.b.id], content: 'Root' })).data.message;
-  const reply = (await f.send({ thread_id: root.thread_id, reply_to: root.id, content: 'Reply' }))
-    .data.message;
-  const nested = (
-    await f.send({ thread_id: root.thread_id, reply_to: reply.id, content: 'Nested legacy reply' })
-  ).data.message;
-  const latest = (await f.send({ thread_id: root.thread_id, content: 'New main message' })).data
-    .message;
+  const root = await f.createMessage({ to: [f.b.id], content: 'Root' });
+  const reply = await f.createMessage({
+    thread_id: root.thread_id,
+    reply_to: root.id,
+    content: 'Reply',
+  });
+  const nested = await f.createMessage({
+    thread_id: root.thread_id,
+    reply_to: reply.id,
+    content: 'Nested legacy reply',
+  });
+  const latest = await f.createMessage({ thread_id: root.thread_id, content: 'New main message' });
   f.db
     .prepare('UPDATE messages SET created_at=? WHERE thread_id=?')
     .run(root.created_at, root.thread_id);
@@ -31,8 +36,10 @@ test('flat history pages every legacy DM reply by stable sequence in either dire
   assert.deepEqual(ids(desc.data), [latest.id, nested.id]);
   assert.equal(desc.data.next_cursor, String(nested.seq));
   assert.equal(desc.data.has_more, true);
-  const incoming = (await f.send({ thread_id: root.thread_id, content: 'Arrives between pages' }))
-    .data.message;
+  const incoming = await f.createMessage({
+    thread_id: root.thread_id,
+    content: 'Arrives between pages',
+  });
   const older = (await f.call(path + '?order=desc&after=' + desc.data.next_cursor)).data;
   assert.deepEqual(ids(older), [reply.id, root.id]);
   assert.equal(older.has_more, false);
@@ -46,8 +53,8 @@ test('flat history pages every legacy DM reply by stable sequence in either dire
 
 test('flat history order validates before reads and preserves privacy, metadata and ACK boundaries', async (t) => {
   const f = await conversationFixture(t);
-  const root = (await f.send({ to: [f.b.id] })).data.message;
-  const second = (await f.send({ thread_id: root.thread_id, reply_to: root.id })).data.message;
+  const root = await f.createMessage({ to: [f.b.id] });
+  const second = await f.createMessage({ thread_id: root.thread_id, reply_to: root.id });
   const path = '/threads/' + root.thread_id;
   for (const suffix of [
     '?order=nope',
@@ -81,7 +88,7 @@ test('flat history order validates before reads and preserves privacy, metadata 
 
 test('descending history byte bounds do not read omitted lookahead messages', async (t) => {
   const f = await conversationFixture(t);
-  const root = (await f.send({ to: [f.b.id] })).data.message;
+  const root = await f.createMessage({ to: [f.b.id] });
   for (let i = 0; i < 20; i++)
     await f.send({ thread_id: root.thread_id, content: 'x'.repeat(16384) });
   const page = (
@@ -103,7 +110,7 @@ test('descending history byte bounds do not read omitted lookahead messages', as
 test('paging a topic skips interleaved messages without changing flat history', async (t) => {
   const f = await conversationFixture(t);
   const send = async (content, parent) =>
-    (await f.send({ thread_id: 'thr_team', content, reply_to: parent?.id })).data.message;
+    await f.createMessage({ thread_id: 'thr_team', content, reply_to: parent?.id });
   const root = await send('First');
   const other = await send('Second');
   const first = await send('Reply', root);
@@ -149,15 +156,12 @@ for (const scope of ['thread', 'topic root', 'reply']) {
     }[scope];
 
     // Check the outer page lookup, excluding metadata subqueries on the same indexes.
-    const prepare = db.prepare.bind(db);
     const steps = [];
-    db.prepare = (sql) => {
+    const prepare = observeQueries(db, (sql, explain) => {
       if (/ORDER BY (?:root\.)?seq DESC LIMIT \?/i.test(sql)) {
-        for (const row of prepare('EXPLAIN QUERY PLAN ' + sql).all())
-          if (row.parent === 0) steps.push(row.detail);
+        for (const row of explain()) if (row.parent === 0) steps.push(row.detail);
       }
-      return prepare(sql);
-    };
+    });
     const page = await call(path + '?order=desc&limit=1&after=' + cursor.seq, { key: b.key });
     assert.equal(page.status, 200);
     assert.deepEqual(ids(page.data), [expected.id]);

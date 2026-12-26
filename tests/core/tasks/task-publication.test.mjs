@@ -1,33 +1,28 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
+import { capturePlans, planDetails } from '../../helpers/query-plans.mjs';
 
 test('a quiet task write looks up both the exact key and suffixes by sender and key', async (t) => {
   const { db, call } = await conversationFixture(t);
-  const prepare = db.prepare.bind(db);
-  const plans = [];
-  db.prepare = (sql) => {
-    if (sql.includes('FROM messages') && sql.includes('idempotency_key'))
-      plans.push(
-        ...prepare('EXPLAIN QUERY PLAN ' + sql)
-          .all()
-          .map((row) => row.detail),
-      );
-    return prepare(sql);
-  };
+  const plans = capturePlans(
+    db,
+    (sql) => sql.includes('FROM messages') && sql.includes('idempotency_key'),
+    planDetails,
+  );
   const { status, data } = await call('/tasks', {
     body: { title: 'Check schedule', idempotency_key: 'quiet' },
   });
   assert.equal(status, 201);
   assert.equal(data.message, undefined);
-  const plan = plans.join('\n');
+  const plan = plans.flat().join('\n');
   assert.match(plan, /\(sender_id=\? AND idempotency_key=\?\)/);
   assert.match(plan, /\(sender_id=\? AND idempotency_key>\? AND idempotency_key<\?\)/);
   assert.doesNotMatch(plan, /SCAN messages|\(sender_id=\?\)/);
 });
 
 test('replay returns the first readable message and signals only pending deliveries in publication order', async (t) => {
-  const { db, env, call, send, a, b, c, owner } = await conversationFixture(t);
+  const { db, env, call, createMessage, a, b, c, owner } = await conversationFixture(t);
   const body = { title: 'Check schedule', available_to_agents: true, idempotency_key: 'offer' };
   const created = await call('/tasks', { body });
   assert.equal(created.status, 201);
@@ -36,11 +31,8 @@ test('replay returns the first readable message and signals only pending deliver
     .get(created.data.task.id);
   const key = 'task:' + id;
   const [first, second] = [b, c].sort((x, y) => x.id.localeCompare(y.id));
-  const post = async (suffix, to, sender = a) => {
-    const result = await send({ to: [to.id] }, { key: sender.key, idempotencyKey: key + suffix });
-    assert.equal(result.status, 201);
-    return result.data.message;
-  };
+  const post = (suffix, to, sender = a) =>
+    createMessage({ to: [to.id] }, { key: sender.key, idempotencyKey: key + suffix });
   // The other sender's matching keys are in a conversation the requester can read.
   await post('', a, b);
   await post(':attention', a, b);

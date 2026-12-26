@@ -27,7 +27,6 @@ async function savedDraft(page, identity, key) {
 
 browserTest(
   'Team threads keep legacy nested history flat and new replies attached to the root',
-  { timeout: 45000 },
   async (f) => {
     const { page, owner, muse, grok, team } = f;
     const root = await f.send(muse, 'Original discussion');
@@ -138,7 +137,6 @@ browserTest(
 
 browserTest(
   'an uncertain legacy nested send retries its exact payload, then new replies use the root',
-  { timeout: 45000 },
   async (f) => {
     const { page, owner, muse, grok, team } = f;
     const root = await f.send(muse, 'Retry context');

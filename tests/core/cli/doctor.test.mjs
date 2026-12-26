@@ -153,6 +153,20 @@ test('timer installation alone is unverified; verified receiving requires actual
     assert.equal(report.receiving.verified, false);
     assert.ok(!JSON.stringify(report).includes('secret-fixture'));
   }
+  // A new turn can be running while a previous acknowledged turn still proves processing.
+  status.last_check.model_started = true;
+  report = await doctor(options({ listenerStatus: async () => status }));
+  assert.equal(report.receiving.mode, 'checking');
+  assert.equal(report.receiving.verified, true);
+  assert.equal(report.state, 'receiving_verified');
+  assert.deepEqual(
+    report.checks.find((check) => check.id === 'receiving'),
+    {
+      id: 'receiving',
+      status: 'pass',
+      message: 'A model turn is currently checking the mailbox.',
+    },
+  );
 });
 test('missing probe support and corrupt local state are explicit instead of being called healthy', async () => {
   const report = await doctor(

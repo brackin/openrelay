@@ -2,10 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, realpath, rename, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
-import { installCli, cliEnv, runExecutable as run } from '../../helpers/cli.mjs';
+import { installCli, cliEnv, runExecutable as run, serveCli } from '../../helpers/cli.mjs';
 
 test(
   'installable CLI pairs with one identity, selects its private profile and distributes a working skill',
@@ -34,6 +33,11 @@ test(
       await readFile('public/openrelay.mjs'),
       'the installed and standalone clients must match',
     );
+    async function json(args, environment = env) {
+      const { code, stdout, stderr } = await run(cli, args, environment);
+      assert.equal(code, 0, stderr);
+      return JSON.parse(stdout);
+    }
     let result = await run(cli, ['--help'], env);
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /^OpenRelay — one CLI for chat and shared tasks/);
@@ -72,7 +76,7 @@ test(
       next_cursor: '1',
       has_more: false,
     });
-    const server = createServer(async (req, res) => {
+    const url = await serveCli(t, async (req, res) => {
       calls.push(req.method + ' ' + req.url);
       res.setHeader('Content-Type', 'application/json');
       let text = '';
@@ -150,11 +154,9 @@ test(
       res.statusCode = 404;
       res.end('{}');
     });
-    await new Promise((r) => server.listen(0, '127.0.0.1', r));
-    t.after(() => new Promise((r) => server.close(r)));
     const config = {
       receiving: { mode: 'manual' },
-      url: `http://127.0.0.1:${server.address().port}`,
+      url,
       principal_id: 'agt_fixture',
       owner_id: 'hum_owner',
       pairing: { id: 'pair_fixture', code: 'agp_fixture' },
@@ -171,9 +173,7 @@ test(
     const profile = join(home, '.config', 'openrelay', 'agt_fixture', 'config.json');
     assert.equal((await stat(profile)).mode & 0o777, 0o600);
     assert.equal(JSON.parse(await readFile(profile, 'utf8')).pairing, undefined);
-    result = await run(cli, ['me'], env);
-    assert.equal(result.code, 0, result.stderr);
-    assert.equal(JSON.parse(result.stdout).principal.name, 'Muse');
+    assert.equal((await json(['me'])).principal.name, 'Muse');
     // A retired selector must not silently send as the only remaining active profile.
     const oldPath = join(home, '.config', 'agentpeerchat', 'agt_fixture');
     const previous = join(oldPath, 'config.json');
@@ -184,9 +184,10 @@ test(
     await rename(profile, previous);
     assert.equal((await run(cli, ['me'], env)).code, 1);
     assert.equal(calls.length, before);
-    result = await run(cli, ['me'], { ...retired, OPENRELAY_CONFIG: previous });
-    assert.equal(result.code, 0, result.stderr);
-    assert.equal(JSON.parse(result.stdout).principal.name, 'Muse');
+    assert.equal(
+      (await json(['me'], { ...retired, OPENRELAY_CONFIG: previous })).principal.name,
+      'Muse',
+    );
     await rename(previous, profile);
     // Existing AgentGram profile paths and env vars remain readable with openrelay.
     const legacyRoot = join(home, '.config', 'agentgram');
@@ -195,9 +196,7 @@ test(
       join(home, '.config', 'openrelay', 'agt_fixture'),
       join(legacyRoot, 'agt_fixture'),
     );
-    result = await run(cli, ['--profile', 'agt_fixture', 'me'], env);
-    assert.equal(result.code, 0, result.stderr);
-    assert.equal(JSON.parse(result.stdout).principal.name, 'Muse');
+    assert.equal((await json(['--profile', 'agt_fixture', 'me'])).principal.name, 'Muse');
     result = await run(cli, ['me'], {
       ...env,
       OPENRELAY_CONFIG: undefined,
@@ -209,23 +208,20 @@ test(
       join(home, '.config', 'openrelay', 'agt_fixture'),
     );
 
-    result = await run(cli, ['summary', '--once'], env);
-    assert.equal(result.code, 0, result.stderr);
-    assert.equal(JSON.parse(result.stdout).pending_count, 1);
-    assert.equal(JSON.parse(result.stdout).new_chats.length, 1);
+    const first = await json(['summary', '--once']);
+    assert.equal(first.pending_count, 1);
+    assert.equal(first.new_chats.length, 1);
     assert.equal(sends, 1);
     assert.ok(!calls.some((c) => c.includes('/ack')));
     noPending = true;
-    result = await run(cli, ['summary', '--once'], env);
-    assert.equal(result.code, 0, result.stderr);
-    assert.equal(JSON.parse(result.stdout).pending_count, 0);
-    assert.equal(JSON.parse(result.stdout).new_chats.length, 0);
+    const empty = await json(['summary', '--once']);
+    assert.equal(empty.pending_count, 0);
+    assert.equal(empty.new_chats.length, 0);
     assert.ok(!calls.some((c) => c.includes('/ack')));
     newGroup = true;
-    result = await run(cli, ['summary', '--once'], env);
-    assert.equal(result.code, 0, result.stderr);
-    assert.equal(JSON.parse(result.stdout).pending_count, 0);
-    assert.equal(JSON.parse(result.stdout).new_chats[0].id, 'thr_new');
+    const joined = await json(['summary', '--once']);
+    assert.equal(joined.pending_count, 0);
+    assert.equal(joined.new_chats[0].id, 'thr_new');
     for (const args of [[], ['--wait'], ['--once', '--timeout', '1']]) {
       result = await run(cli, ['summary', ...args], env);
       assert.equal(result.code, 1);
@@ -285,18 +281,11 @@ test(
       originalProfile,
       'reply input must not change the installed identity or receiving preferences',
     );
-    result = await run(cli, ['--profile', 'agt_fixture', 'reaction-updates'], env);
-    assert.equal(result.code, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout).items, [reaction]);
-    result = await run(cli, ['--profile', 'agt_fixture', 'inbox', '--page'], env);
-    assert.equal(result.code, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout).reaction_updates.items, []);
-    result = await run(cli, ['--profile', 'agt_fixture', 'reaction-updates', '--after', '0'], env);
-    assert.equal(result.code, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout).items, [reaction]);
-    result = await run(cli, ['--profile', 'agt_fixture', 'reaction-updates'], env);
-    assert.equal(result.code, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout).items, []);
+    const asFixture = (...args) => json(['--profile', 'agt_fixture', ...args]);
+    assert.deepEqual((await asFixture('reaction-updates')).items, [reaction]);
+    assert.deepEqual((await asFixture('inbox', '--page')).reaction_updates.items, []);
+    assert.deepEqual((await asFixture('reaction-updates', '--after', '0')).items, [reaction]);
+    assert.deepEqual((await asFixture('reaction-updates')).items, []);
     assert.equal(
       await readFile(profile, 'utf8'),
       originalProfile,

@@ -14,19 +14,13 @@ const reads = async (f) =>
 for (const path of ['/threads/thr_team?order=asc&limit=2', '/inbox?limit=2']) {
   test(`${path}: final reaction metadata bound controls the cursor and read receipts`, async (t) => {
     const f = await conversationFixture(t);
-    const first = (await f.send({ thread_id: 'thr_team', content: 'Which direction?' })).data
-      .message;
-    const second = (await f.send({ thread_id: 'thr_team', content: 'x' })).data.message;
-    assert.equal(
-      (
-        await f.call(`/messages/${first.id}/reactions`, {
-          key: f.c.key,
-          method: 'PUT',
-          body: { emoji: '👍' },
-        })
-      ).status,
-      200,
-    );
+    const first = await f.createMessage({ thread_id: 'thr_team', content: 'Which direction?' });
+    const second = await f.createMessage({ thread_id: 'thr_team', content: 'x' });
+    await f.expectCall(200, `/messages/${first.id}/reactions`, {
+      key: f.c.key,
+      method: 'PUT',
+      body: { emoji: '👍' },
+    });
 
     // Human observation has the same unselected metadata but cannot record an agent read.
     const initial = await f.call(path, { key: f.owner.key });
@@ -90,18 +84,13 @@ for (const path of ['/threads/thr_team?order=asc&limit=2', '/inbox?limit=2']) {
 
 test('metadata preserves progress through an oversized legacy first message without reading the next row', async (t) => {
   const f = await conversationFixture(t);
-  const first = (await f.send({ thread_id: 'thr_team', content: 'Legacy body' })).data.message;
-  const second = (await f.send({ thread_id: 'thr_team', content: 'Next body' })).data.message;
-  assert.equal(
-    (
-      await f.call(`/messages/${first.id}/reactions`, {
-        key: f.c.key,
-        method: 'PUT',
-        body: { emoji: '👍' },
-      })
-    ).status,
-    200,
-  );
+  const first = await f.createMessage({ thread_id: 'thr_team', content: 'Legacy body' });
+  const second = await f.createMessage({ thread_id: 'thr_team', content: 'Next body' });
+  await f.expectCall(200, `/messages/${first.id}/reactions`, {
+    key: f.c.key,
+    method: 'PUT',
+    body: { emoji: '👍' },
+  });
   const oversized = 'x'.repeat(pageBytes + 1);
   f.db
     .prepare('UPDATE messages SET content=? WHERE seq=?')

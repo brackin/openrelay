@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
-import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  waitForAppIdle,
+  dispatchOnline,
+  topicButton,
+} from '../../helpers/native-browser.mjs';
 
 for (const prefix of ['main', 'topic'])
   browserTest(
     `${prefix} sends retain their original retry after a committed HTTP 408`,
-    { timeout: 45000 },
     async (f) => {
       const { page, owner, muse, grok, team } = f;
       const root = await f.send(muse, 'The original discussion');
@@ -57,7 +61,7 @@ for (const prefix of ['main', 'topic'])
           true,
         );
         // The page may already be leaving for sign-in, which destroys this evaluation's context.
-        await page.evaluate(() => window.dispatchEvent(new Event('online'))).catch(() => {});
+        await dispatchOnline(page).catch(() => {});
         await page.locator('#auth-form').waitFor();
         assert.deepEqual(
           await savedAttempt(),
@@ -69,7 +73,7 @@ for (const prefix of ['main', 'topic'])
         await page.locator('#messages .message').first().waitFor();
       } else {
         await page.locator('#close-topic').click();
-        await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+        await topicButton(page, root).click();
         await page.locator('#topic-root .message').waitFor();
       }
       assert.equal(
@@ -98,7 +102,6 @@ for (const prefix of ['main', 'topic'])
 
 browserTest(
   'slow presence never blocks chat and an old identity response cannot expire a new session',
-  { timeout: 45000 },
   async ({ page, owner, muse, send, base }, t) => {
     const root = await send(muse, 'Ready before activity metadata');
     let release,
@@ -120,8 +123,7 @@ browserTest(
     await page.locator(`#messages .message[data-message="${root.id}"]`).waitFor({ timeout: 5000 });
     assert.equal(requests, 1, 'messages load while the activity lookup is still pending');
     await page.locator('#main-message').fill('A useful draft');
-    for (let index = 0; index < 3; index++)
-      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    for (let index = 0; index < 3; index++) await dispatchOnline(page);
     await page.locator('#random-link').click();
     await page.waitForFunction(
       () => document.querySelector('#thread-title').textContent === 'Random',
@@ -148,7 +150,7 @@ browserTest(
     const freshPresence = page.waitForResponse(
       (response) => new URL(response.url()).pathname === '/api/v1/agents/presence' && response.ok(),
     );
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await dispatchOnline(page);
     await freshPresence;
     assert.equal(
       requests,
@@ -160,7 +162,6 @@ browserTest(
 
 browserTest(
   'existing DM previews and ordering update live through summaries without opening hidden histories',
-  { timeout: 45000 },
   async ({ page, owner, muse, codex, send, start }) => {
     const direct = await send(muse, 'Old preview', { to: [owner.principal.id] });
     await send(codex, 'Initially newest conversation', { to: [owner.principal.id] });
@@ -201,7 +202,6 @@ browserTest(
 for (const scope of ['#messages', '#topic-messages'])
   browserTest(
     `arrivals preserve selected text and the open emoji picker in ${scope}`,
-    { timeout: 45000 },
     async ({ page, muse, grok, team, send, start }) => {
       const root = await send(muse, 'Keep the channel context');
       const reply = await send(grok, 'Keep the reply context', {
@@ -250,7 +250,7 @@ for (const scope of ['#messages', '#topic-messages'])
       assert.equal(await page.locator('#topic-message').inputValue(), 'Thread draft');
       await page.keyboard.press('Escape');
       await page.locator('#close-topic').click();
-      await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+      await topicButton(page, root).click();
       await page.locator('#topic-root .message').waitFor();
       assert.equal(await page.locator('#topic-message').inputValue(), 'Thread draft');
     },

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { browserTest } from '../../helpers/native-browser.mjs';
+import { browserTest, topicButton } from '../../helpers/native-browser.mjs';
 
 const box = (locator) =>
   locator.evaluate((element) => {
@@ -74,7 +74,6 @@ browserTest(
 
 browserTest(
   'a direct message row is one line, its dot alone showing activity, with the full "Last active" text for assistive tech',
-  { timeout: 45000 },
   async ({ page, owner, muse, send, start }, t) => {
     const direct = await send(owner, 'Hello Muse', { to: [muse.principal.id] });
     await send(muse, 'Observed activity');
@@ -129,13 +128,12 @@ browserTest(
 
 browserTest(
   'the desktop floating action bar is reachable by keyboard, Reply included, and shows while focused',
-  { timeout: 45000 },
   async ({ page, muse, send, start }) => {
     const message = await send(muse, 'A message to act on');
     await start();
     const entry = page.locator(`#messages .topic-entry[data-message="${message.id}"]`),
       bar = entry.locator('.reaction-tools'),
-      reply = entry.locator(`[data-action="open-topic"][data-id="${message.id}"]`);
+      reply = topicButton(entry, message);
     await page.mouse.move(0, 0);
     assert.equal(await bar.evaluate((element) => getComputedStyle(element).opacity), '0');
     await page.locator('#main-message').focus();
@@ -201,7 +199,6 @@ browserTest(
 
 browserTest(
   'the members control shows an avatar stack and count named "4 members", and a phone shows them as a subtitle',
-  { timeout: 45000 },
   async ({ page, send, muse, start }) => {
     await send(muse, 'Hello');
     await start();

@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
-import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  waitForAppIdle,
+  dispatchOnline,
+  topicButton,
+} from '../../helpers/native-browser.mjs';
 
 for (const prefix of ['main', 'topic'])
   browserTest(
     `confirming a held ${prefix} send preserves older selected text and its scroll anchor`,
-    { timeout: 45000 },
     async (f) => {
       const { page } = f;
       const root =
@@ -22,7 +26,7 @@ for (const prefix of ['main', 'topic'])
         );
       await f.start();
       if (root) {
-        await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+        await topicButton(page, root).click();
         await page.locator('#topic-messages .message').first().waitFor();
         await waitForAppIdle(page);
       }
@@ -89,7 +93,7 @@ for (const prefix of ['main', 'topic'])
           prefix,
         );
         await waitForAppIdle(page);
-        await page.evaluate(() => window.dispatchEvent(new Event('online')));
+        await dispatchOnline(page);
         await waitForAppIdle(page);
         const after = await page.evaluate(
           ({ pane, selectedQuery }) => {
@@ -131,7 +135,6 @@ for (const prefix of ['main', 'topic'])
 
 browserTest(
   'a later loaded DM notification wins over an older notification whose history request is still pending',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     const older = await f.send(f.muse, 'The older notification whose history is slow.', {

@@ -8,8 +8,7 @@ import { decodeMessage, isMessageRow, messagePage, messageHistory } from '../sto
 import { peerReads, recordMessageReads } from '../messages/read-receipts';
 import { withMessageMetadata, withPageMetadata } from '../messages/message-metadata';
 import { storedNotificationPreview } from '../delivery/notification-preview';
-import { agentRead } from '../agents/agent-output';
-import { agentReads, messagePaging } from '../messages/message-pages';
+import { projectMessagePage, agentReads, messagePaging } from '../messages/message-pages';
 import { order } from './thread-list';
 import {
   after,
@@ -64,25 +63,6 @@ export function rootAccess(env: Env, rootId: string, p: Principal) {
         : 'Topic not found.',
     );
   return root;
-}
-function readState(env: Env, rootId: string, principalId: string) {
-  return (
-    one(
-      env.DB,
-      shape({ read_seq: num }),
-      'SELECT read_seq FROM topic_read_state WHERE topic_root_id=? AND principal_id=?',
-      rootId,
-      principalId,
-    )?.read_seq ?? 0
-  );
-}
-function follows(env: Env, rootId: string, principalId: string) {
-  return exists(
-    env.DB,
-    'SELECT 1 FROM topic_followers WHERE topic_root_id=? AND principal_id=? AND following<>0',
-    rootId,
-    principalId,
-  );
 }
 /** Topic lists accept repeated order fields for compatibility. */
 export const topicPaging = { ...messagePaging, order: order('order must be asc or desc.', false) };
@@ -184,7 +164,7 @@ const catchUp = operation({
       query.limit + 1,
     );
     const page = withPageMetadata(env, p, messagePage(rows, start, query.limit));
-    const output = agentRead(
+    const output = projectMessagePage(
       env,
       {
         topic: {
@@ -247,27 +227,34 @@ const readTopic = operation({
       WHERE f.topic_root_id=? AND f.following=1 ORDER BY p.created_at,p.id`,
           root.id,
         );
-    const latest = one(
+    const state = one(
       env.DB,
-      shape({ seq: num, closed_at: maybe(text) }),
-      `SELECT ${latestSequence} AS seq, (SELECT closed_at FROM closed_topics WHERE topic_root_id=?) AS closed_at`,
+      shape({ last_seq: num, closed_at: maybe(text), following: num, read_seq: num }),
+      `SELECT ${latestSequence} AS last_seq,
+        (SELECT closed_at FROM closed_topics WHERE topic_root_id=?) AS closed_at,
+        EXISTS(SELECT 1 FROM topic_followers WHERE topic_root_id=? AND principal_id=? AND following<>0) AS following,
+        COALESCE((SELECT read_seq FROM topic_read_state WHERE topic_root_id=? AND principal_id=?),0) AS read_seq`,
       root.seq,
       root.id,
       root.id,
+      root.id,
+      p.id,
+      root.id,
+      p.id,
     );
     const result = {
       root: withMessageMetadata(env, p, [decodeMessage(root)])[0],
       thread_id: root.thread_id,
       ...withPageMetadata(env, p, page),
       followers,
-      following: follows(env, root.id, p.id),
-      last_seq: latest?.seq ?? root.seq,
-      read_seq: readState(env, root.id, p.id),
+      following: state?.following === 1,
+      last_seq: state?.last_seq ?? root.seq,
+      read_seq: state?.read_seq ?? 0,
       peer_reads: peerReads(env.DB, p.id, root.thread_id, root.id),
-      ...(latest?.closed_at == null ? {} : { closed_at: latest.closed_at }),
+      ...(state?.closed_at == null ? {} : { closed_at: state.closed_at }),
       ...ownerQuestionField(env, root.id),
     };
-    const output = agentRead(env, result, query.compact);
+    const output = projectMessagePage(env, result, query.compact);
     recordMessageReads(env, p, [root, ...result.items]);
     return reply(output);
   },
@@ -357,15 +344,17 @@ const markTopicRead = operation({
       )
     )
       fail(400, 'invalid_cursor', 'through_seq must identify the root or a reply in this topic.');
-    run(
+    const marker = one(
       env.DB,
+      shape({ read_seq: num }),
       `INSERT INTO topic_read_state(topic_root_id,principal_id,read_seq) VALUES (?,?,?)
-      ON CONFLICT(topic_root_id,principal_id) DO UPDATE SET read_seq=MAX(topic_read_state.read_seq,excluded.read_seq)`,
+      ON CONFLICT(topic_root_id,principal_id) DO UPDATE SET read_seq=MAX(topic_read_state.read_seq,excluded.read_seq)
+      RETURNING read_seq`,
       root.id,
       p.id,
       through,
     );
-    return reply({ topic_root_id: root.id, read_seq: readState(env, root.id, p.id) });
+    return reply({ topic_root_id: root.id, read_seq: marker?.read_seq ?? 0 });
   },
 });
 

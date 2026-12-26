@@ -56,12 +56,11 @@ export function createTaskRefresh(api, paint) {
   let epoch = 0;
   async function refresh({ force = false } = {}) {
     if (!identity) return true;
-    if (running) {
-      const requested = epoch;
-      await running;
-      return requested === epoch && refresh({ force });
-    }
     const generation = epoch;
+    if (running) {
+      await running;
+      return generation === epoch && refresh({ force });
+    }
     const run = refreshTaskGroups(taskGroups(force), {
       api,
       paint,

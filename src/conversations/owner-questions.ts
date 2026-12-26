@@ -5,8 +5,8 @@
 import * as z from 'zod/v4';
 import type { Env, Principal } from '../types';
 import { fail } from '../security';
-import { both, exists, literal, many, num, one, run, shape, text, tx, type Decoded } from '../db';
-import { memberOf, readableBy, requireThreadMember } from './conversation-access';
+import { both, count, exists, literal, many, one, run, shape, text, tx, type Decoded } from '../db';
+import { directTitleSql, memberOf, readableBy, requireThreadMember } from './conversation-access';
 import { storedNotificationPreview } from '../delivery/notification-preview';
 import { identifier, limit, operation, refuse, reply, pathId, type Operation } from '../operations';
 import { OwnerQuestionItem, OwnerQuestionState } from '../api-schemas';
@@ -227,7 +227,7 @@ const isListedQuestion = both(
 );
 /** The open questions in conversations `p` may read, newest first, and how many there are. A DM the
  * viewer is in is titled with the other person's name, as the Inbox titles it. */
-function listQuestions(env: Env, p: Principal, count: number) {
+function listQuestions(env: Env, p: Principal, limit: number) {
   const [readable, params] = readableBy('m.thread_id', p);
   const listed = `FROM owner_questions q JOIN messages m ON m.id=q.topic_root_id
     JOIN principals a ON a.id=q.asked_by JOIN threads t ON t.id=m.thread_id
@@ -237,16 +237,15 @@ function listQuestions(env: Env, p: Principal, count: number) {
     isListedQuestion,
     `SELECT q.topic_root_id, q.question, q.asked_by, a.name AS asked_by_name, q.asked_at,
       m.thread_id, m.type, m.content, t.kind AS conversation_kind,
-      CASE WHEN t.kind='direct' AND ${memberOf('t.id')} THEN COALESCE((SELECT peer.name FROM thread_members tm
-        JOIN principals peer ON peer.id=tm.principal_id WHERE tm.thread_id=t.id AND tm.principal_id<>?
-        ORDER BY peer.created_at,peer.id LIMIT 1),t.title) ELSE t.title END AS conversation_title
+      CASE WHEN t.kind='direct' AND ${memberOf('t.id')} THEN ${directTitleSql}
+        ELSE t.title END AS conversation_title
     ${listed} ORDER BY q.asked_at DESC, q.id DESC LIMIT ?`,
     p.id,
     p.id,
     ...params,
-    count,
+    limit,
   );
-  const total = one(env.DB, shape({ n: num }), `SELECT COUNT(*) AS n ${listed}`, ...params)?.n ?? 0;
+  const total = count(env.DB, `SELECT COUNT(*) AS n ${listed}`, ...params);
   return {
     items: rows.map(({ type, content, conversation_title, conversation_kind, ...row }) => ({
       ...row,

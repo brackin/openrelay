@@ -1,11 +1,6 @@
 import assert from 'node:assert/strict';
-import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
-
-async function settleLayout(page) {
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-  );
-}
+import { browserTest, waitForAppIdle, topicButton } from '../../helpers/native-browser.mjs';
+import { settleLayout } from '../../helpers/browser.mjs';
 
 async function assertAccessibleComposer(page, prefix, viewport) {
   for (const suffix of ['message', 'send']) {
@@ -75,7 +70,7 @@ browserTest(
     await page.setViewportSize({ width: 1440, height: 900 });
     await start();
     await page.locator('#main-message').fill('Keep my channel draft');
-    await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+    await topicButton(page, root).click();
     await page.locator('#topic-messages .message').last().waitFor();
     await page.locator('#topic-message').fill('Keep my thread draft');
 
@@ -179,7 +174,7 @@ browserTest(
       'mobile channel navigation remains accessible after closing the thread',
     );
     await page.locator('#close-nav').click();
-    await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+    await topicButton(page, root).click();
     await page.locator('#topic-message').waitFor();
     assert.equal(
       await page.locator('#topic-message').inputValue(),
@@ -191,7 +186,6 @@ browserTest(
 
 browserTest(
   'quiet metadata refresh preserves a reading position just above the bottom in either pane',
-  { timeout: 45000 },
   async ({ page, send, muse, grok, start, base }) => {
     await page.setViewportSize({ width: 900, height: 900 });
     const root = await send(muse, 'A discussion with independent reading positions.');
@@ -206,7 +200,7 @@ browserTest(
     for (const gap of gaps)
       unseen.push(await send(muse, 'Read in another tab ' + gap, { thread_id: 'thr_random' }));
     await start();
-    await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+    await topicButton(page, root).click();
     await page.locator('#topic-messages .message').last().waitFor();
     await waitForAppIdle(page);
     for (const [index, gap] of gaps.entries()) {
@@ -252,7 +246,6 @@ browserTest(
 for (const width of [1440, 390])
   browserTest(
     `opening and closing a thread preserves the channel reading position at ${width}px`,
-    { timeout: 45000 },
     async ({ page, send, muse, grok, start }) => {
       await page.setViewportSize({ width, height: 900 });
       const roots = [];
@@ -285,7 +278,7 @@ for (const width of [1440, 390])
             document.querySelector('#message-scroll').getBoundingClientRect().top,
         );
       const before = await position();
-      await page.locator(`[data-action="open-topic"][data-id="${selected.id}"]`).click();
+      await topicButton(page, selected).click();
       await page.locator('#topic-messages .message').waitFor();
       await settleLayout(page);
       if (width >= 800)
@@ -306,7 +299,6 @@ for (const width of [1440, 390])
 for (const width of [1024, 800])
   browserTest(
     `opening a thread keeps the latest discussion in view at ${width}px`,
-    { timeout: 45000 },
     async ({ page, send, muse, grok, start }) => {
       await page.setViewportSize({ width, height: 800 });
       let latest;
@@ -322,7 +314,7 @@ for (const width of [1024, 800])
         reply_to: latest.id,
       });
       await start();
-      const trigger = page.locator(`[data-action="open-topic"][data-id="${latest.id}"]`);
+      const trigger = topicButton(page, latest);
       await trigger.scrollIntoViewIfNeeded();
       await settleLayout(page);
       const distanceFromBottom = () =>

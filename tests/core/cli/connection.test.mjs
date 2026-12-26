@@ -271,50 +271,41 @@ test('summary persists membership discovery across restarts, finds an old group 
   });
   const path = join(directory, 'config.json');
   await writeFile(path, JSON.stringify({ url, token: 'agt_fixture' }), { mode: 0o600 });
-  const env = { OPENRELAY_CONFIG: path };
-  let result = await execute(['summary', '--once'], '', env);
-  assert.equal(result.code, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).pending_count, 1);
+  async function summary(state) {
+    const env = { OPENRELAY_CONFIG: path };
+    if (state) env.OPENRELAY_SUMMARY_STATE = state;
+    const result = await execute(['summary', '--once'], '', env);
+    assert.equal(result.code, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  }
+  const first = await summary();
+  assert.equal(first.pending_count, 1);
   assert.deepEqual(
-    JSON.parse(result.stdout).new_chats.map((t) => t.id),
+    first.new_chats.map((t) => t.id),
     ['thr_first'],
   );
-  result = await execute(['summary', '--once'], '', env);
-  assert.deepEqual(JSON.parse(result.stdout).new_chats, []);
-  assert.equal(JSON.parse(result.stdout).pending_count, 1);
+  const repeat = await summary();
+  assert.deepEqual(repeat.new_chats, []);
+  assert.equal(repeat.pending_count, 1);
   joined = true;
   pending = false;
-  result = await execute(['summary', '--once'], '', env);
+  const joinedGroup = await summary();
   assert.deepEqual(
-    JSON.parse(result.stdout).new_chats.map((t) => t.id),
+    joinedGroup.new_chats.map((t) => t.id),
     ['thr_old'],
   );
-  assert.equal(JSON.parse(result.stdout).pending_count, 0);
+  assert.equal(joinedGroup.pending_count, 0);
 
   pending = true;
   const override = join(directory, 'private-state', 'summary.json');
-  result = await execute(['summary', '--once'], '', {
-    ...env,
-    OPENRELAY_SUMMARY_STATE: override,
-  });
-  assert.equal(result.code, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).summary_state.persisted, true);
+  assert.equal((await summary(override)).summary_state.persisted, true);
   assert.equal((await stat(override)).mode & 0o777, 0o600);
-  result = await execute(['summary', '--once'], '', {
-    ...env,
-    OPENRELAY_SUMMARY_STATE: override,
-  });
-  assert.deepEqual(JSON.parse(result.stdout).new_chats, []);
+  assert.deepEqual((await summary(override)).new_chats, []);
   {
     // A regular file cannot be a parent directory, even in containers without /sys.
     const blockedParent = join(directory, 'blocked-parent');
     await writeFile(blockedParent, 'fixture');
-    result = await execute(['summary', '--once'], '', {
-      ...env,
-      OPENRELAY_SUMMARY_STATE: join(blockedParent, 'summary.json'),
-    });
-    assert.equal(result.code, 0, result.stderr);
-    const readonly = JSON.parse(result.stdout);
+    const readonly = await summary(join(blockedParent, 'summary.json'));
     assert.equal(readonly.pending_count, 1);
     assert.equal(readonly.messages[0].id, 'msg_pending');
     assert.equal(readonly.summary_state.persisted, false);
@@ -330,12 +321,7 @@ test('summary persists membership discovery across restarts, finds an old group 
     }),
   ]) {
     await writeFile(override, corrupt);
-    result = await execute(['summary', '--once'], '', {
-      ...env,
-      OPENRELAY_SUMMARY_STATE: override,
-    });
-    assert.equal(result.code, 0, result.stderr);
-    const recovered = JSON.parse(result.stdout);
+    const recovered = await summary(override);
     assert.equal(recovered.pending_count, 1);
     assert.equal(recovered.summary_state.persisted, true);
     assert.equal(recovered.summary_state.recovered, true);
@@ -344,19 +330,14 @@ test('summary persists membership discovery across restarts, finds an old group 
       ['thr_first', 'thr_old'],
     );
   }
-  result = await execute(['summary', '--once'], '', {
-    ...env,
-    OPENRELAY_SUMMARY_STATE: join(path, 'invalid-child.json'),
-  });
-  assert.equal(result.code, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).pending_count, 1);
-  assert.equal(JSON.parse(result.stdout).summary_state.persisted, false);
+  const invalid = await summary(join(path, 'invalid-child.json'));
+  assert.equal(invalid.pending_count, 1);
+  assert.equal(invalid.summary_state.persisted, false);
   const privateProfile = await readFile(path, 'utf8');
-  result = await execute(['summary', '--once'], '', { ...env, OPENRELAY_SUMMARY_STATE: path });
-  assert.equal(result.code, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).summary_state.reason, 'PROFILE_COLLISION');
+  const collision = await summary(path);
+  assert.equal(collision.summary_state.reason, 'PROFILE_COLLISION');
   assert.equal(await readFile(path, 'utf8'), privateProfile);
-  assert.equal(JSON.parse(result.stdout).pending_count, 1);
+  assert.equal(collision.pending_count, 1);
   assert.ok(calls.every((call) => call.startsWith('GET ')));
   assert.equal((await stat(path + '.summary.json')).mode & 0o777, 0o600);
 });

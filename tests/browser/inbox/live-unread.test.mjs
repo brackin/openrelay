@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { captureProof } from '../../helpers/browser.mjs';
-import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { captureProof, settleLayout, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
+import { browserTest, waitForAppIdle, topicButton } from '../../helpers/native-browser.mjs';
 
 async function summary(f) {
   const response = await f.page.request.get(f.base + '/api/v1/browser/unread');
@@ -159,12 +159,10 @@ browserTest(
     );
     assert.equal((await f.status(reply)).readers.length, 0);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(
-      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-    );
+    await settleLayout(page);
 
     await captureProof(page, 'live-unread/mobile-unread-replies.png');
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await assertNoHorizontalOverflow(page);
   },
 );
 
@@ -176,7 +174,7 @@ browserTest(
     const root = await f.send(owner, 'Plan the offsite');
     await f.send(muse, 'First idea', { reply_to: root.id });
     await f.start();
-    await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+    await topicButton(page, root).click();
     await page.locator('#topic-messages .message').first().waitFor();
     await waitUntil(
       () => summary(f),
@@ -328,7 +326,7 @@ browserTest(
       await held;
       await route.continue();
     });
-    await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+    await topicButton(page, root).click();
     await requested;
     const before = checks;
     await new Promise((done) => setTimeout(done, 4500));

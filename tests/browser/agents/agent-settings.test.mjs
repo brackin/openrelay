@@ -1,16 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  nativeBrowserFixture,
+  agentSettingsFixture,
   holdRequest,
   waitForAppIdle,
+  dispatchOnline,
 } from '../../helpers/native-browser.mjs';
 
 async function settings(t) {
-  const f = await nativeBrowserFixture(t);
-  await f.start();
-  await f.page.goto(f.base + '/agents.html');
-  await f.page.locator('.agent-card').first().waitFor();
+  const f = await agentSettingsFixture(t);
   f.page.setDefaultTimeout(6500);
   return f;
 }
@@ -246,7 +244,7 @@ test(
     await page.fill('#agent-profile-name', 'Muse personal');
     await waitForAppIdle(page);
     const snapshot = await holdRequest(page, '**/api/v1/agents/receiving*', { afterFetch: true });
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await dispatchOnline(page);
     try {
       await snapshot.requested;
       await page.click('#agent-profile-save');

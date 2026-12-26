@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { webkit } from 'playwright';
-import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  nativeBrowserFixture,
+  waitForAppIdle,
+  topicButton,
+} from '../../helpers/native-browser.mjs';
+import { settleLayout, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 // Safari's small and large viewports on the cover and inner screens, both orientations.
 // https://webkit.org/blog/18486/webkit-features-for-safari-27-1/
@@ -68,21 +73,16 @@ async function phone(t) {
       assert.equal(response.status, 200);
     },
     async thread() {
-      await page.locator('[data-action="open-topic"][data-id="' + root.id + '"]').tap();
+      await topicButton(page, root).tap();
       await page.locator('#topic-messages .message').last().waitFor();
       await waitForAppIdle(page);
     },
   };
 }
 
-async function settle(page) {
-  await page.evaluate(
-    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-  );
-}
 async function resize(page, [width, height]) {
   await page.setViewportSize({ width, height });
-  await settle(page);
+  await settleLayout(page);
 }
 
 // Playwright touch contexts have no system keyboard. Keep the layout viewport constant
@@ -100,7 +100,7 @@ async function keyboard(page, height, top = 0, scale = 1) {
     },
     { height, top, scale },
   );
-  await settle(page);
+  await settleLayout(page);
 }
 
 async function assertVisible(page, selector) {
@@ -175,7 +175,7 @@ test('Home Screen rotation keeps the status strip, home indicator and keyboard c
       },
       { top, right, bottom, left },
     );
-    await settle(page);
+    await settleLayout(page);
   }
   await resize(page, [669, 951]);
   await insets(84, 0, 34, 0);
@@ -225,7 +225,7 @@ test('folding keeps both drafts, the latest messages and a readable side-by-side
     assert.ok((await distance(page, '#topic-scroll')) <= 2, 'thread stays pinned at ' + size);
     await assertVisible(page, '#topic-send');
     await assertVisible(page, '#close-topic');
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await assertNoHorizontalOverflow(page);
     if (size[0] >= 800) {
       await assertVisible(page, '#team-link');
       assert.ok((await page.locator('#conversation').boundingBox()).width >= 300);
@@ -241,7 +241,7 @@ test('folding keeps both drafts, the latest messages and a readable side-by-side
   await page.locator('#topic-scroll').evaluate((el) => {
     el.scrollTop = 32;
   });
-  await settle(page);
+  await settleLayout(page);
   await resize(page, short);
   assert.ok(
     (await distance(page, '#topic-scroll')) > 100,

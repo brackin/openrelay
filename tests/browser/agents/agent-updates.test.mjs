@@ -1,15 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import pkg from '../../../package.json' with { type: 'json' };
-import { nativeBrowserFixture } from '../../helpers/native-browser.mjs';
+import { agentSettingsFixture as fixture } from '../../helpers/native-browser.mjs';
+import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
-async function fixture(t) {
-  const f = await nativeBrowserFixture(t);
-  await f.start();
-  await f.page.goto(f.base + '/agents.html');
-  await f.page.locator('.agent-card').first().waitFor();
-  return f;
-}
 async function details(f, agent = f.muse) {
   await f.page.locator(`[data-agent-id="${agent.principal.id}"]`).click();
   await f.page.locator('#agent-profile-form').waitFor();
@@ -74,10 +68,7 @@ test(
     assert.equal((await f.api('/me', f.muse.token.token)).principal.id, f.muse.principal.id);
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 640 });
-      assert.equal(
-        await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-        false,
-      );
+      await assertNoHorizontalOverflow(page);
       assert.ok(
         await page
           .locator('#agent-dialog')

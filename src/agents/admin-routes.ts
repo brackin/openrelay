@@ -1,7 +1,8 @@
 // Administration: the owner creates Agents, edits principals and manages human invitations; humans
 // manage their access keys.
 import * as z from 'zod/v4';
-import { isPrincipal, type Env } from '../types';
+import { isPrincipal, type Env, type Principal as Identity } from '../types';
+import { rejectPendingPairings } from './pairing';
 import { fail, hash, id, mintToken, owner, secret, usableToken } from '../security';
 import { avatarValue, newAgentAvatar, newAgentAvatarField } from './avatar';
 import { documented, operation, parse, reply, pathId, text, type Operation } from '../operations';
@@ -71,45 +72,31 @@ const createAgent = operation({
     );
   },
 });
-type PrincipalTarget = ReturnType<typeof findPrincipal>;
-type PrincipalPatch = { active?: unknown; archived?: unknown; name?: unknown; avatar?: unknown };
-type PatchState = { updates: string[]; values: (string | number | null)[]; deactivate: boolean };
+type PrincipalPatch = {
+  active?: 0 | 1;
+  archived_at?: string | null;
+  name?: string;
+  avatar?: string | null;
+};
 
-function applyArchivePatch(target: PrincipalTarget, body: PrincipalPatch, patch: PatchState): void {
-  if (body.archived === undefined) return;
+function archiveTime(target: Identity, archived: unknown, active: unknown) {
   if (target.kind !== 'agent')
     fail(400, 'agent_required', 'Only an agent identity can be archived.');
-  if (typeof body.archived !== 'boolean') fail(400, 'invalid_field', 'archived must be a boolean.');
-  if (body.archived && body.active === true)
+  if (typeof archived !== 'boolean') fail(400, 'invalid_field', 'archived must be a boolean.');
+  if (archived && active === true)
     fail(400, 'invalid_field', 'An archived agent cannot be active.');
-  patch.updates.push('archived_at = ?');
-  patch.values.push(body.archived ? now() : null);
-  if (!body.archived) return;
-  patch.updates.push('active = ?');
-  patch.values.push(0);
-  patch.deactivate = true;
+  return archived ? now() : null;
 }
 
-function applyActivePatch(target: PrincipalTarget, body: PrincipalPatch, patch: PatchState): void {
-  if (body.active === undefined || (body.archived === true && body.active === false)) return;
+function activeFlag(target: Identity, active: unknown): 0 | 1 {
   if (target.kind === 'owner')
     fail(400, 'owner_protected', 'The instance owner cannot be disabled.');
-  if (typeof body.active !== 'boolean') fail(400, 'invalid_field', 'active must be a boolean.');
-  patch.updates.push('active = ?');
-  patch.values.push(body.active ? 1 : 0);
-  if (!body.active) patch.deactivate = true;
-  else if (body.archived === undefined) {
-    patch.updates.push('archived_at = ?');
-    patch.values.push(null);
-  }
+  if (typeof active !== 'boolean') fail(400, 'invalid_field', 'active must be a boolean.');
+  return active ? 1 : 0;
 }
 
 function revokePrincipalAccess(db: Env['DB'], principalId: string): void {
-  run(
-    db,
-    "UPDATE pairings SET status = 'rejected' WHERE principal_id = ? AND status IN ('invited','pending')",
-    principalId,
-  );
+  rejectPendingPairings(db, principalId);
   run(
     db,
     'UPDATE tokens SET revoked_at = ? WHERE principal_id = ? AND revoked_at IS NULL',
@@ -142,27 +129,29 @@ const updatePrincipal = operation({
   responses: PrincipalResponse,
   run({ env }, { params, body }) {
     const target = findPrincipal(env, params.id);
-    const patch: PatchState = { updates: [], values: [], deactivate: false };
-    applyArchivePatch(target, body, patch);
-    applyActivePatch(target, body, patch);
-    if (body.name !== undefined) {
-      patch.updates.push('name = ?');
-      patch.values.push(parse(text('name', 80), body.name));
+    // Only assign columns explicitly requested or implied by a state change.
+    const patch: PrincipalPatch = {};
+    if (body.archived !== undefined) {
+      patch.archived_at = archiveTime(target, body.archived, body.active);
+      if (body.archived === true) patch.active = 0;
     }
-    if (body.avatar !== undefined) {
-      patch.updates.push('avatar = ?');
-      patch.values.push(avatarValue(body.avatar));
+    if (body.active !== undefined) {
+      patch.active = activeFlag(target, body.active);
+      if (patch.active) patch.archived_at = null;
     }
-    if (!patch.updates.length)
+    if (body.name !== undefined) patch.name = parse(text('name', 80), body.name);
+    if (body.avatar !== undefined) patch.avatar = avatarValue(body.avatar);
+    const updates = Object.keys(patch).map((column) => `${column} = ?`);
+    if (!updates.length)
       fail(400, 'invalid_field', 'Provide a name, avatar, active or archived state.');
     tx(env.DB, () => {
       run(
         env.DB,
-        'UPDATE principals SET ' + patch.updates.join(', ') + ' WHERE id = ?',
-        ...patch.values,
+        `UPDATE principals SET ${updates.join(', ')} WHERE id = ?`,
+        ...Object.values(patch),
         target.id,
       );
-      if (patch.deactivate) revokePrincipalAccess(env.DB, target.id);
+      if (patch.active === 0) revokePrincipalAccess(env.DB, target.id);
     });
     return reply({ principal: findPrincipal(env, target.id) });
   },

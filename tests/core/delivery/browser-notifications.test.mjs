@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { expectStatus } from '../../helpers/http.mjs';
+import { expectStatusFor } from '../../helpers/http.mjs';
 import { conversationFixture, hash, origin } from '../../helpers/conversation-api.mjs';
+import { observeQueries } from '../../helpers/query-plans.mjs';
 
 async function fixture(t) {
   const f = await conversationFixture(t),
@@ -12,7 +13,7 @@ async function fixture(t) {
       headers: { Cookie: cookie, ...(options.body ? { Origin: origin } : {}), ...options.headers },
       ...options,
     });
-  return { ...f, cookie, browser: call };
+  return { ...f, cookie, browser: call, expectBrowser: expectStatusFor(call) };
 }
 
 test('notification feeds require a valid human cookie and do not enroll channels or mark content read', async (t) => {
@@ -29,9 +30,9 @@ test('notification feeds require a valid human cookie and do not enroll channels
   });
   assert.equal(empty.headers.get('cache-control'), 'no-store');
   assert.deepEqual(f.db.prepare('SELECT total_changes() AS n').get() ?? null, before);
-  await expectStatus(401, f.call('/browser/notifications', { key: null }));
+  await f.expectCall(401, '/browser/notifications', { key: null });
   for (const key of [f.owner.key, f.a.key, f.cookie.slice('ag_session='.length)])
-    await expectStatus(403, f.call('/browser/notifications', { key }));
+    await f.expectCall(403, '/browser/notifications', { key });
   assert.equal(
     (await f.browser(undefined, { headers: { Cookie: f.cookie, Origin: 'https://foreign.test' } }))
       .status,
@@ -42,18 +43,14 @@ test('notification feeds require a valid human cookie and do not enroll channels
       "INSERT INTO tokens(id,principal_id,hash,label,kind) VALUES ('agent_session',?,?,'Fixture','session')",
     )
     .run(f.a.id, await hash('agent-session'));
-  await expectStatus(
-    403,
-    f.browser(undefined, { headers: { Cookie: 'ag_session=agent-session' } }),
-  );
+  await f.expectBrowser(403, undefined, { headers: { Cookie: 'ag_session=agent-session' } });
   f.db.prepare("UPDATE tokens SET revoked_at='2026-01-01' WHERE id='tok_owner'").run();
-  await expectStatus(401, f.browser());
+  await f.expectBrowser(401);
 });
 
 test('only addressed attention messages appear, with correct direct titles, bounded previews and independent read state', async (t) => {
   const f = await fixture(t);
-  const shared = (await f.send({ thread_id: 'thr_team', content: 'Everyone sees this' })).data
-    .message;
+  const shared = await f.createMessage({ thread_id: 'thr_team', content: 'Everyone sees this' });
   await f.send(
     {
       thread_id: 'thr_team',
@@ -63,16 +60,21 @@ test('only addressed attention messages appear, with correct direct titles, boun
     },
     { key: f.b.key },
   );
-  const mentioned = (
-    await f.send({ thread_id: 'thr_team', mentions: [f.owner.id], content: 'Question for you' })
-  ).data.message;
-  const direct = (
-    await f.send({ to: [f.owner.id], content: '🙂'.repeat(260) + '\n<script>not markup</script>' })
-  ).data.message;
+  const mentioned = await f.createMessage({
+    thread_id: 'thr_team',
+    mentions: [f.owner.id],
+    content: 'Question for you',
+  });
+  const direct = await f.createMessage({
+    to: [f.owner.id],
+    content: '🙂'.repeat(260) + '\n<script>not markup</script>',
+  });
   await f.send({ to: [f.b.id], content: 'An observed bot conversation' });
   await f.send({ thread_id: 'thr_team', content: 'My own message' }, { key: f.owner.key });
-  const quiet = (await f.send({ thread_id: 'thr_team', content: 'Historical quiet delivery' })).data
-    .message;
+  const quiet = await f.createMessage({
+    thread_id: 'thr_team',
+    content: 'Historical quiet delivery',
+  });
   f.db
     .prepare('UPDATE deliveries SET wake_requested=0 WHERE recipient_id=? AND message_seq=?')
     .run(f.owner.id, quiet.seq);
@@ -100,13 +102,17 @@ test('only addressed attention messages appear, with correct direct titles, boun
 
 test('notification pagination retains replies and stable sequence cursors during newer arrivals', async (t) => {
   const f = await fixture(t);
-  const root = (await f.send({ thread_id: 'thr_random', content: 'A root' })).data.message;
-  const reply = (
-    await f.send({ thread_id: 'thr_random', reply_to: root.id, content: 'A reply\n  with spacing' })
-  ).data.message;
-  const third = (
-    await f.send({ thread_id: 'thr_random', reply_to: reply.id, content: 'A nested API reply' })
-  ).data.message;
+  const root = await f.createMessage({ thread_id: 'thr_random', content: 'A root' });
+  const reply = await f.createMessage({
+    thread_id: 'thr_random',
+    reply_to: root.id,
+    content: 'A reply\n  with spacing',
+  });
+  const third = await f.createMessage({
+    thread_id: 'thr_random',
+    reply_to: reply.id,
+    content: 'A nested API reply',
+  });
   const first = await f.browser('/browser/notifications?limit=2');
   assert.deepEqual(
     first.data.items.map((item) => item.id),
@@ -115,7 +121,7 @@ test('notification pagination retains replies and stable sequence cursors during
   assert.equal(first.data.items[0].topic_root_id, root.id);
   assert.equal(first.data.items[1].preview, 'A reply with spacing');
   assert.equal(first.data.has_more, true);
-  const newer = (await f.send({ thread_id: 'thr_team', content: 'A later arrival' })).data.message;
+  const newer = await f.createMessage({ thread_id: 'thr_team', content: 'A later arrival' });
   const second = await f.browser('/browser/notifications?limit=2&before=' + first.data.next_cursor);
   assert.deepEqual(
     second.data.items.map((item) => item.id),
@@ -140,7 +146,7 @@ test('unread pages reach older unread notifications beyond newer read rows witho
   const f = await fixture(t),
     older = [];
   for (let i = 0; i < 3; i++)
-    older.push((await f.send({ thread_id: 'thr_team', content: 'Unread ' + i })).data.message);
+    older.push(await f.createMessage({ thread_id: 'thr_team', content: 'Unread ' + i }));
   // A client-side filter of one all-items page would miss every unread item.
   f.db
     .prepare(`WITH RECURSIVE recent(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM recent WHERE n<105)
@@ -215,8 +221,10 @@ test('unread pages reach older unread notifications beyond newer read rows witho
     'both feed modes leave human seen state, agent retrieval and ACKs unchanged',
   );
 
-  const arrival = (await f.send({ thread_id: 'thr_team', content: 'Arrived after the page' })).data
-    .message;
+  const arrival = await f.createMessage({
+    thread_id: 'thr_team',
+    content: 'Arrived after the page',
+  });
   const continued = await f.browser(
     '/browser/notifications?unread_only=true&before=' + first.data.next_cursor,
   );
@@ -245,7 +253,7 @@ test('unread pages reach older unread notifications beyond newer read rows witho
 
 test('only unread pages cap the SQLite lookahead at the global unread count', async (t) => {
   const f = await fixture(t);
-  const seen = (await f.send({ thread_id: 'thr_team' })).data.message;
+  const seen = await f.createMessage({ thread_id: 'thr_team' });
   await f.browser('/browser/read', { body: { message_ids: [seen.id] } });
   for (let i = 0; i < 3; i++) await f.send({ thread_id: 'thr_team' });
 
@@ -296,9 +304,9 @@ test('unread filtering validates one explicit boolean and preserves the identity
     assert.equal(result.status, 400, query);
     assert.equal(result.data.error.code, 'invalid_field');
   }
-  await expectStatus(
+  await f.expectBrowser(
     409,
-    f.browser('/browser/notifications?unread_only=true&expected_principal_id=another-human'),
+    '/browser/notifications?unread_only=true&expected_principal_id=another-human',
   );
   assert.deepEqual((await f.browser('/browser/notifications?unread_only=true')).data, {
     items: [],
@@ -314,30 +322,29 @@ test('mark notifications read uses a snapshot cutoff and never changes other mes
   const f = await fixture(t),
     human = await f.identity('viewer', 'human'),
     humanCookie = await f.session(human);
-  const root = (await f.send({ to: [f.owner.id, human.id], content: 'Before the menu opened' }))
-    .data.message;
-  const hidden = (await f.send({ to: [f.b.id], content: 'Owner can observe but was not notified' }))
-    .data.message;
+  const root = await f.createMessage({
+    to: [f.owner.id, human.id],
+    content: 'Before the menu opened',
+  });
+  const hidden = await f.createMessage({
+    to: [f.b.id],
+    content: 'Owner can observe but was not notified',
+  });
   const cutoff = (await f.browser()).data.latest_seq;
-  const arrival = (await f.send({ thread_id: root.thread_id, content: 'After the menu opened' }))
-    .data.message;
-  await expectStatus(
-    403,
-    f.browser('/browser/notifications/read', {
-      body: { through_seq: cutoff },
-      headers: { Cookie: f.cookie },
-    }),
-  );
-  await expectStatus(
-    400,
-    f.browser('/browser/notifications/read', {
-      body: { through_seq: String(arrival.seq + 1) },
-    }),
-  );
-  await expectStatus(
-    400,
-    f.browser('/browser/notifications/read', { body: { through_seq: Number(cutoff) } }),
-  );
+  const arrival = await f.createMessage({
+    thread_id: root.thread_id,
+    content: 'After the menu opened',
+  });
+  await f.expectBrowser(403, '/browser/notifications/read', {
+    body: { through_seq: cutoff },
+    headers: { Cookie: f.cookie },
+  });
+  await f.expectBrowser(400, '/browser/notifications/read', {
+    body: { through_seq: String(arrival.seq + 1) },
+  });
+  await f.expectBrowser(400, '/browser/notifications/read', {
+    body: { through_seq: Number(cutoff) },
+  });
   const marked = await f.browser('/browser/notifications/read', { body: { through_seq: cutoff } });
   assert.deepEqual(marked.data, { ok: true, marked_read: 1 });
   assert.deepEqual(
@@ -366,7 +373,7 @@ test('mark notifications read uses a snapshot cutoff and never changes other mes
 
 test('notification cursors stay exact beyond JavaScript safe integers', async (t) => {
   const f = await fixture(t);
-  const root = (await f.send({ thread_id: 'thr_team', content: 'First' })).data.message;
+  const root = await f.createMessage({ thread_id: 'thr_team', content: 'First' });
   f.db.prepare("UPDATE sqlite_sequence SET seq=9007199254740992 WHERE name='messages'").run();
   // Insert without returning the row through the legacy numeric message API.
   f.db
@@ -406,13 +413,15 @@ test('notification cursors stay exact beyond JavaScript safe integers', async (t
 
 test('expected identity fences notification reads and writes across a browser account switch', async (t) => {
   const f = await fixture(t);
-  const root = (await f.send({ thread_id: 'thr_team', content: 'Read only for this identity' }))
-    .data.message;
-  await expectStatus(409, f.browser('/browser/notifications?expected_principal_id=another-human'));
-  await expectStatus(200, f.browser('/browser/notifications?expected_principal_id=' + f.owner.id));
-  await expectStatus(
+  const root = await f.createMessage({
+    thread_id: 'thr_team',
+    content: 'Read only for this identity',
+  });
+  await f.expectBrowser(409, '/browser/notifications?expected_principal_id=another-human');
+  await f.expectBrowser(200, '/browser/notifications?expected_principal_id=' + f.owner.id);
+  await f.expectBrowser(
     400,
-    f.browser('/browser/notifications?expected_principal_id=owner&expected_principal_id=owner'),
+    '/browser/notifications?expected_principal_id=owner&expected_principal_id=owner',
   );
   const denied = await f.browser('/browser/notifications/read', {
     body: { through_seq: String(root.seq), expected_principal_id: 'another-human' },
@@ -427,20 +436,17 @@ test('expected identity fences notification reads and writes across a browser ac
 
 test('notification pages use ordered recipient cursors without sorting the full message history', async (t) => {
   const f = await fixture(t),
-    prepare = f.db.prepare.bind(f.db),
     queries = [];
-  const root = (await f.send({ thread_id: 'thr_team', content: 'An indexed notification' })).data
-    .message;
-  f.db.prepare = (sql) => {
-    if (sql.includes('AS sender_id')) queries.push(sql);
-    return prepare(sql);
-  };
+  const root = await f.createMessage({ thread_id: 'thr_team', content: 'An indexed notification' });
+  observeQueries(f.db, (sql, explain) => {
+    if (sql.includes('AS sender_id')) queries.push({ sql, explain });
+  });
   await f.browser('/browser/notifications?limit=1');
   await f.browser('/browser/notifications?limit=1&before=' + root.seq);
   assert.equal(queries.length, 2);
-  assert.match(queries[1], /AND d\.message_seq<CAST\(\? AS INTEGER\)/);
-  for (const [index, query] of queries.entries()) {
-    const plan = prepare('EXPLAIN QUERY PLAN ' + query).all(
+  assert.match(queries[1].sql, /AND d\.message_seq<CAST\(\? AS INTEGER\)/);
+  for (const [index, { explain }] of queries.entries()) {
+    const plan = explain(
       f.owner.id,
       f.owner.id,
       f.owner.id,
@@ -484,18 +490,23 @@ test('bell previews use the same plain text and useful attachment captions as pu
 
 test('opening a topic marks only its bounded human snapshot and never agent deliveries', async (t) => {
   const f = await fixture(t);
-  const root = (await f.send({ thread_id: 'thr_team', content: 'Read this topic' })).data.message;
-  const first = (
-    await f.send({ thread_id: 'thr_team', reply_to: root.id, content: 'Existing reply' })
-  ).data.message;
-  const later = (await f.send({ thread_id: 'thr_team', reply_to: root.id, content: 'Later reply' }))
-    .data.message;
-  const other = (await f.send({ thread_id: 'thr_team', content: 'Another topic' })).data.message;
+  const root = await f.createMessage({ thread_id: 'thr_team', content: 'Read this topic' });
+  const first = await f.createMessage({
+    thread_id: 'thr_team',
+    reply_to: root.id,
+    content: 'Existing reply',
+  });
+  const later = await f.createMessage({
+    thread_id: 'thr_team',
+    reply_to: root.id,
+    content: 'Later reply',
+  });
+  const other = await f.createMessage({ thread_id: 'thr_team', content: 'Another topic' });
   const body = { topic_id: root.id, through_seq: first.seq };
-  await expectStatus(403, f.call('/browser/read', { key: f.a.key, body }));
-  await expectStatus(400, f.browser('/browser/read', { body: { ...body, through_seq: -1 } }));
-  await expectStatus(404, f.browser('/browser/read', { body: { ...body, topic_id: first.id } }));
-  await expectStatus(200, f.browser('/browser/read', { body }));
+  await f.expectCall(403, '/browser/read', { key: f.a.key, body });
+  await f.expectBrowser(400, '/browser/read', { body: { ...body, through_seq: -1 } });
+  await f.expectBrowser(404, '/browser/read', { body: { ...body, topic_id: first.id } });
+  await f.expectBrowser(200, '/browser/read', { body });
   const feed = (await f.browser()).data;
   assert.ok(
     feed.items.find((item) => item.id === first.id).read_at,

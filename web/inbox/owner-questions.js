@@ -7,7 +7,8 @@
 // /owner-questions when the owner_questions change cursor moves.
 /** @import { Chat, ChatState } from '../chat/chat-state.js' */
 /** @typedef {import('../chat/chat-state.js').OwnerQuestion} OwnerQuestion */
-import { $, button, el, icon, reconcileChildren } from '../shared/dom.js';
+import { $, $$, button, el, icon, reconcileChildren } from '../shared/dom.js';
+import { showBadgeCount } from './inbox-badge.js';
 import { ago } from '../shared/time.js';
 import { avatar } from '../chat/chat-people.js';
 import { unauthorized } from '../shared/api-client.js';
@@ -57,10 +58,8 @@ export async function refreshQuestions(chat) {
 
 /** The sidebar entry: the owner's only, with the open count. @param {ChatState} state */
 function renderLink(state) {
-  const total = state.questions.total;
   $('#waiting-link').hidden = !isOwner(state);
-  $('#waiting-count').hidden = !total;
-  $('#waiting-count').textContent = total > 99 ? '99+' : String(total);
+  showBadgeCount($('#waiting-count'), state.questions.total);
 }
 /** @param {Chat} chat @param {OwnerQuestion} item */
 function rowFor(chat, item) {
@@ -97,10 +96,7 @@ function renderPanel(chat) {
   if (panel.hidden) return;
   const list = $('.waiting-list', panel),
     previous = new Map(
-      [...list.querySelectorAll(':scope > .waiting-item')].map((row) => [
-        /** @type {HTMLElement} */ (row).dataset.ownerQuestion,
-        /** @type {HTMLElement} */ (row),
-      ]),
+      [...$$(':scope > .waiting-item', list)].map((row) => [row.dataset.ownerQuestion, row]),
     );
   reconcileChildren(
     list,

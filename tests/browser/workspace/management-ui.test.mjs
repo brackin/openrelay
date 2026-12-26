@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { captureProof } from '../../helpers/browser.mjs';
+import { captureProof, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 import {
   browserTest,
   holdRequest,
   nativeBrowserFixture as fixture,
   waitForAppIdle,
+  dispatchOnline,
 } from '../../helpers/native-browser.mjs';
 
 browserTest(
@@ -91,7 +92,7 @@ browserTest(
     await page.setViewportSize({ width: 390, height: 844 });
 
     await captureProof(page, 'management/access-mobile.png');
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await assertNoHorizontalOverflow(page);
     await page.goto(base + '/manage.html#agent=' + muse.principal.id);
     await page.locator('#agent-dialog').waitFor();
     assert.equal(new URL(page.url()).pathname, '/agents.html');
@@ -153,7 +154,7 @@ browserTest(
     await page.setViewportSize({ width: 390, height: 844 });
 
     await captureProof(page, 'management/diagnostics-mobile.png');
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await assertNoHorizontalOverflow(page);
     assert.equal(
       await page
         .locator('.receiving-detail')
@@ -309,7 +310,7 @@ browserTest(
       const refreshed = page.waitForResponse(
         (response) => new URL(response.url()).pathname === '/api/v1/agents/receiving',
       );
-      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await dispatchOnline(page);
       await refreshed;
       await waitForAppIdle(page);
       assert.equal(calls - before, 1, 'one status request for both Settings views');

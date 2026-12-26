@@ -53,21 +53,27 @@ test(
       PATH: '/usr/bin:/bin',
     };
 
+    const joinManually = (link, overrides) =>
+      runCli(['join', '--invite', link, '--manual'], 'cli/openrelay.mjs', {
+        ...baseEnv,
+        ...overrides,
+      });
+    const hasMessageActivity = (workspace) =>
+      workspace.requests.some(
+        (r) => r === 'POST /api/v1/messages' || r.startsWith('GET /api/v1/inbox'),
+      );
+
     // 1. Join Workspace A silently; verify zero sends, zero inbox reads, and untouched skills.
     const inviteA = await wsA.api('/pairings', wsA.owner.access_key, 'POST', { name: 'Alpha' });
     const linkA = wsA.url + '/#agent-invite=' + encodeURIComponent(inviteA.pairing.code);
-    const joinA = await runCli(
-      ['join', '--invite', linkA, '--manual'],
-      'cli/openrelay.mjs',
-      baseEnv,
-    );
+    const joinA = await joinManually(linkA);
     assert.equal(joinA.code, 0, joinA.stderr);
     const profileA = join(home, '.config', 'openrelay', inviteA.principal.id, 'config.json');
     assert.equal((await stat(profileA)).mode & 0o777, 0o600);
     assert.equal(await readFile(join(openrelaySkillDir, 'SKILL.md'), 'utf8'), customSkill);
     assert.equal(await readFile(join(legacySkillDir, 'SKILL.md'), 'utf8'), legacySkill);
     assert.equal(
-      wsA.requests.some((r) => r === 'POST /api/v1/messages' || r.startsWith('GET /api/v1/inbox')),
+      hasMessageActivity(wsA),
       false,
       'Silent join on Workspace A must not post or read inbox.',
     );
@@ -90,29 +96,21 @@ test(
     );
 
     // 2. Re-running silent join on the matching profile must preserve the existing listener and preference.
-    const reuseA = await runCli(
-      ['join', '--invite', linkA, '--manual'],
-      'cli/openrelay.mjs',
-      baseEnv,
-    );
+    const reuseA = await joinManually(linkA);
     assert.equal(reuseA.code, 0, reuseA.stderr);
     assert.equal(await readFile(join(listenerDir, 'listener.json'), 'utf8'), listenerConfig);
     assert.deepEqual(JSON.parse(await readFile(profileA + '.onboarding.json', 'utf8')).receiving, {
       mode: 'interval',
       minutes: 10,
     });
-    assert.equal(
-      wsA.requests.some((r) => r === 'POST /api/v1/messages' || r.startsWith('GET /api/v1/inbox')),
-      false,
-    );
+    assert.equal(hasMessageActivity(wsA), false);
 
     // 3. Conflicting OPENRELAY_CONFIG fails BEFORE touching Workspace B or writing a profile.
     const inviteB = await wsB.api('/pairings', wsB.owner.access_key, 'POST', { name: 'Beta' });
     const linkB = wsB.url + '/#agent-invite=' + encodeURIComponent(inviteB.pairing.code);
     const profileB = join(home, '.config', 'openrelay', inviteB.principal.id, 'config.json');
     const beforeB = wsB.requests.length;
-    const failed = await runCli(['join', '--invite', linkB, '--manual'], 'cli/openrelay.mjs', {
-      ...baseEnv,
+    const failed = await joinManually(linkB, {
       OPENRELAY_CONFIG: profileA,
     });
     assert.notEqual(failed.code, 0);
@@ -127,8 +125,7 @@ test(
     // 4. Clean silent join on Workspace B (even with stale AGENTPEERCHAT_URL/TOKEN in env) leaves
     //    Workspace A's listener and both custom/legacy skills intact without sending stale credentials.
     const beforeA = wsA.requests.length;
-    const joinB = await runCli(['join', '--invite', linkB, '--manual'], 'cli/openrelay.mjs', {
-      ...baseEnv,
+    const joinB = await joinManually(linkB, {
       AGENTPEERCHAT_CONFIG: profileA,
       AGENTPEERCHAT_URL: wsA.url,
       AGENTPEERCHAT_TOKEN: 'agt_stale_legacy_token',
@@ -139,7 +136,7 @@ test(
     assert.equal(await readFile(join(openrelaySkillDir, 'SKILL.md'), 'utf8'), customSkill);
     assert.equal(await readFile(join(legacySkillDir, 'SKILL.md'), 'utf8'), legacySkill);
     assert.equal(
-      wsB.requests.some((r) => r === 'POST /api/v1/messages' || r.startsWith('GET /api/v1/inbox')),
+      hasMessageActivity(wsB),
       false,
       'Silent join on Workspace B must not post or read inbox.',
     );
@@ -156,43 +153,28 @@ test(
       message: sentTest.message.id,
     });
     assert.ok(prompt.includes(sentTest.message.id));
-    const catchUp = await runCli(
-      [
-        'topic-catch-up',
-        sentTest.message.id,
-        '--after',
-        '0',
-        '--limit',
-        '1',
-        '--compact',
-        '--profile',
-        inviteB.principal.id,
-      ],
-      'cli/openrelay.mjs',
-      baseEnv,
-    );
-    assert.equal(catchUp.code, 0, catchUp.stderr);
-    assert.equal(JSON.parse(catchUp.stdout).items[0].content, testMessage);
-    const replied = await runCli(
-      [
-        'reply',
-        sentTest.message.id,
-        'Received.',
-        '--idempotency-key',
-        'test-' + sentTest.message.id,
-        '--profile',
-        inviteB.principal.id,
-      ],
-      'cli/openrelay.mjs',
-      baseEnv,
-    );
-    assert.equal(replied.code, 0, replied.stderr);
-    const acked = await runCli(
-      ['ack', sentTest.message.id, '--profile', inviteB.principal.id],
-      'cli/openrelay.mjs',
-      baseEnv,
-    );
-    assert.equal(acked.code, 0, acked.stderr);
+    async function runForBeta(args) {
+      const result = await runCli(
+        [...args, '--profile', inviteB.principal.id],
+        'cli/openrelay.mjs',
+        baseEnv,
+      );
+      assert.equal(result.code, 0, result.stderr);
+      return result.stdout;
+    }
+    const id = sentTest.message.id;
+    const catchUp = await runForBeta([
+      'topic-catch-up',
+      id,
+      '--after',
+      '0',
+      '--limit',
+      '1',
+      '--compact',
+    ]);
+    assert.equal(JSON.parse(catchUp).items[0].content, testMessage);
+    await runForBeta(['reply', id, 'Received.', '--idempotency-key', 'test-' + id]);
+    await runForBeta(['ack', id]);
     const inboxB = (await wsB.api('/inbox', wsB.owner.access_key)).items;
     assert.equal(inboxB.length, 1);
     assert.equal(inboxB[0].content, 'Received.');
@@ -226,7 +208,7 @@ test(
       res.statusCode = 404;
       res.end('{}');
     });
-    const env = { ...cliEnv(root) };
+    const env = cliEnv(root);
     const config = {
       url,
       principal_id: identityId,
@@ -235,14 +217,17 @@ test(
       owner_id: 'hum_owner',
     };
 
+    const connect = (profile, ...args) =>
+      runCli(
+        ['connect', ...args],
+        'scripts/agent.mjs',
+        { ...env, OPENRELAY_CONFIG: profile },
+        JSON.stringify(config),
+      );
+
     // Silent connect (--no-post): zero sends, saves profile, rejects wrong identity before writing.
     const silentProfile = join(root, 'silent', 'config.json');
-    const silentOk = await runCli(
-      ['connect', '--no-post'],
-      'scripts/agent.mjs',
-      { ...env, OPENRELAY_CONFIG: silentProfile },
-      JSON.stringify(config),
-    );
+    const silentOk = await connect(silentProfile, '--no-post');
     assert.equal(silentOk.code, 0, silentOk.stderr);
     assert.equal(JSON.parse(silentOk.stdout).confirmation_message_id, null);
     assert.equal(sends, 0);
@@ -250,24 +235,14 @@ test(
 
     identityId = 'agt_wrong';
     const wrongProfile = join(root, 'wrong', 'config.json');
-    const silentWrong = await runCli(
-      ['connect', '--no-post'],
-      'scripts/agent.mjs',
-      { ...env, OPENRELAY_CONFIG: wrongProfile },
-      JSON.stringify(config),
-    );
+    const silentWrong = await connect(wrongProfile, '--no-post');
     assert.equal(silentWrong.code, 1);
     await assert.rejects(stat(wrongProfile), { code: 'ENOENT' });
 
     kind = 'owner';
     identityId = config.principal_id;
     const ownerProfile = join(root, 'owner', 'config.json');
-    const silentOwner = await runCli(
-      ['connect', '--no-post'],
-      'scripts/agent.mjs',
-      { ...env, OPENRELAY_CONFIG: ownerProfile },
-      JSON.stringify(config),
-    );
+    const silentOwner = await connect(ownerProfile, '--no-post');
     assert.equal(silentOwner.code, 1);
     await assert.rejects(stat(ownerProfile), { code: 'ENOENT' });
     kind = 'agent';
@@ -276,20 +251,10 @@ test(
     identityId = config.principal_id;
     failSend = 3;
     const explicitProfile = join(root, 'explicit', 'config.json');
-    const explicitFail = await runCli(
-      ['connect'],
-      'scripts/agent.mjs',
-      { ...env, OPENRELAY_CONFIG: explicitProfile },
-      JSON.stringify(config),
-    );
+    const explicitFail = await connect(explicitProfile);
     assert.equal(explicitFail.code, 1);
     await assert.rejects(stat(explicitProfile), { code: 'ENOENT' });
-    const explicitOk = await runCli(
-      ['connect'],
-      'scripts/agent.mjs',
-      { ...env, OPENRELAY_CONFIG: explicitProfile },
-      JSON.stringify(config),
-    );
+    const explicitOk = await connect(explicitProfile);
     assert.equal(explicitOk.code, 0, explicitOk.stderr);
     assert.equal(JSON.parse(explicitOk.stdout).confirmation_message_id, 'msg_once');
     assert.equal(sends, 1);

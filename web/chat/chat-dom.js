@@ -55,14 +55,12 @@ export function focusMark(container) {
       })
     : null;
 }
+/** @param {string} action @param {string} id */
+export const actionSelector = (action, id) =>
+  `[data-action="${CSS.escape(action)}"][data-id="${CSS.escape(id)}"]`;
 /** @param {Element} container @param {FocusMark | null} mark */
 export function restoreFocus(container, mark) {
-  if (mark)
-    /** @type {HTMLElement | null} Actions are buttons. */ (
-      container.querySelector(
-        `[data-action="${CSS.escape(mark.action)}"][data-id="${CSS.escape(mark.id)}"]`,
-      )
-    )?.focus({ preventScroll: true });
+  if (mark) $(actionSelector(mark.action, mark.id), container)?.focus({ preventScroll: true });
 }
 // A button for one action on one item, which focusMark can find again after a re-render.
 /**

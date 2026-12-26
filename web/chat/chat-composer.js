@@ -57,7 +57,8 @@ function recipientsChanged(previous, selected) {
 }
 /** @param {ChatState} state @param {PaneName} prefix @param {Draft} value */
 export function attentionChoice(state, prefix, value) {
-  const ids = recipients(state, selectedThread(state, prefix)).map((person) => person.id);
+  const candidates = recipients(state, selectedThread(state, prefix));
+  const ids = candidates.map((person) => person.id);
   const automatic = !value.manual && !value.targets.length;
   const targets = automatic ? defaultTargets(state, value, prefix) : value.targets;
   const everyone = targets.includes('all');
@@ -73,7 +74,7 @@ export function attentionChoice(state, prefix, value) {
     : everyone
       ? 'Everyone'
       : namedLabel(state, selected);
-  return { label, selected, everyone, needsRecipient, automatic, expected };
+  return { label, selected, everyone, needsRecipient, automatic, expected, candidates };
 }
 /** Save only the recipient preview, never the parent message body.
  * @param {Message} message @returns {Draft['anchor']} */
@@ -182,11 +183,10 @@ function targetMeta(state, id, count) {
 }
 // Rebuilds the recipient boxes when the members or the draft key changed. Each row shows who,
 // with their avatar and a second line, and a rounded check at its end.
-/** @param {Chat} chat @param {ComposerView} view */
-function renderTargets(chat, { prefix, key, thread }) {
+/** @param {Chat} chat @param {ComposerView} view @param {import('../types.js').Person[]} candidates */
+function renderTargets(chat, { prefix, key }, candidates) {
   const { state } = chat,
     targets = part(prefix, 'targets'),
-    candidates = recipients(state, thread),
     signature = candidates.map((p) => p.id + ':' + p.name).join('|');
   if (targets.dataset.members === signature && targets.dataset.context === key) return;
   targets.replaceChildren(el('legend', '', 'Who should be notified?'));
@@ -230,9 +230,11 @@ function renderTargets(chat, { prefix, key, thread }) {
   targets.dataset.context = key;
 }
 // Checks the chosen boxes and labels the menu; a DM has no menu.
-/** @param {ChatState} state @param {ComposerView} view */
-function renderAttention(state, { prefix, value, thread }) {
-  const attention = attentionChoice(state, prefix, value);
+/** @param {Chat} chat @param {ComposerView} view */
+function renderAttention(chat, view) {
+  const { prefix, value, thread } = view;
+  const attention = attentionChoice(chat.state, prefix, value);
+  renderTargets(chat, view, attention.candidates);
   for (const check of part(prefix, 'targets').querySelectorAll('input'))
     check.checked =
       check.value === 'all' ? attention.everyone : attention.selected.includes(check.value);
@@ -255,7 +257,8 @@ function lockComposer(chat, { prefix, key, value }) {
   menu.dataset.locked = String(locked);
   summary.setAttribute('aria-disabled', String(locked));
   if (locked) closeAttentionMenu(chat, menu);
-  return { busy, locked };
+  if (prefix === 'topic') $('#return-to-thread').toggleAttribute('disabled', locked);
+  return busy;
 }
 // Who can read what the composer sends.
 /** @param {ChatState} state @param {Thread | null | undefined} thread */
@@ -302,10 +305,6 @@ function showReplyTarget(state, view) {
   $('#reply-target-name').textContent = anchor
     ? 'Replying to ' + personName(state, anchor.sender_id)
     : '';
-  $('#return-to-thread').toggleAttribute(
-    'disabled',
-    Boolean(view.value.attempt || state.sending.has(view.key)),
-  );
 }
 // Shows a pane's draft, recipients and send state. restore puts the draft's text back in the
 // input even when the input already shows this draft.
@@ -318,12 +317,10 @@ export function renderComposer(chat, prefix, { restore = false } = {}) {
   const view = { prefix, key, value: draft(state, prefix), thread: selectedThread(state, prefix) };
   if (prefix === 'topic') showReplyTarget(state, view);
   showDraft(view, restore);
-  renderTargets(chat, view);
-  const attention = renderAttention(state, view);
-  const { busy, locked } = lockComposer(chat, view);
+  const attention = renderAttention(chat, view);
+  const busy = lockComposer(chat, view);
   renderSendControls(state, view, { attention, busy });
   chat.mentionComposers.get(prefix)?.sync();
-  if (locked) chat.mentionComposers.get(prefix)?.close();
   renderUnconfirmed(view, busy);
 }
 /** @param {Chat} chat @param {HTMLDetailsElement} menu */
@@ -353,15 +350,15 @@ function wireComposer(chat, prefix) {
     prefix,
     new MentionComposer({
       input,
-      getCandidates: () =>
-        selectedThread(state, prefix)?.kind === 'direct'
-          ? []
-          : recipients(state, selectedThread(state, prefix)),
+      getCandidates: () => {
+        const thread = selectedThread(state, prefix);
+        return thread?.kind === 'direct' ? [] : recipients(state, thread);
+      },
       onSelect: (person) => {
+        // MentionComposer dispatches the input event for the inserted text.
         setTargets(chat, prefix, (targets) => [
           ...new Set([...targets.filter((id) => id !== 'all'), person.id]),
         ]);
-        edited();
       },
     }),
   );
@@ -418,9 +415,7 @@ export function wireAttentionMenus(chat) {
     if (menu) {
       event.preventDefault();
       closeAttentionMenu(chat, menu);
-      $('summary', menu).focus({
-        preventScroll: true,
-      });
+      $('summary', menu).focus({ preventScroll: true });
     }
   });
 }

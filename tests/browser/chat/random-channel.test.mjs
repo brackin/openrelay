@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import { sendWithEnter, wakeRecipients } from '../../helpers/chat-browser.mjs';
-import { browserTest } from '../../helpers/native-browser.mjs';
+import { browserTest, dispatchOnline, topicButton } from '../../helpers/native-browser.mjs';
 
 browserTest(
   'Random is a shared channel with separate drafts, Everyone delivery, targeted replies and unchanged DMs',
-  { timeout: 45000 },
   async (f) => {
     const { page, muse, grok, codex, owner } = f;
     await f.start();
@@ -50,7 +49,7 @@ browserTest(
     const root = await sendWithEnter(page, '#main-message');
     assert.equal(root.thread_id, 'thr_random');
     assert.deepEqual(wakeRecipients(f, root), all);
-    await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+    await topicButton(page, root).click();
     await page.locator('#topic-root .message').waitFor();
     assert.equal(await page.locator('#topic-channel').innerText(), 'In Random');
     assert.equal(await page.locator('#topic-back-label').innerText(), 'Back to Random');
@@ -99,7 +98,6 @@ browserTest(
 
 browserTest(
   'Random unread dots, thread deep links and new messages update live independently of Team',
-  { timeout: 45000 },
   async (f) => {
     const { page, muse, grok, owner } = f;
     const root = await f.send(muse, 'Unexpected inbox comedy', {
@@ -216,7 +214,7 @@ browserTest(
     assert.equal((await sendWithEnter(page, '#main-message')).thread_id, direct.thread_id);
     assert.equal(await page.locator('#channel-status').innerText(), message);
     unavailable = false;
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await dispatchOnline(page);
     await page.waitForFunction(
       () =>
         document.querySelector('#channel-status').hidden &&

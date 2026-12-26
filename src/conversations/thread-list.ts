@@ -41,7 +41,7 @@ export const principalSummary = ({ id, name, kind, description = '' }: Member) =
   kind,
   ...(description ? { description } : {}),
 });
-export type Conversation = {
+type Conversation = {
   id: string;
   title: string;
   kind: string;

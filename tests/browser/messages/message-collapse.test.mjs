@@ -68,7 +68,6 @@ test('folding measures the batch before writing and leaves unchanged controls al
 
 browserTest(
   'wrapping keeps the reader’s choice and folding reveals the row',
-  { timeout: 45000 },
   async ({ page, send, muse, start }) => {
     const text = Array(12)
       .fill('Review the updated labels and check the narrow layout.')

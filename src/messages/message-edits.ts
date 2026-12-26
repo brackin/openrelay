@@ -5,14 +5,13 @@ import * as z from 'zod/v4';
 import type { Env, Principal } from '../types';
 import { fail } from '../security';
 import { decodeMessage, isMessageRow } from '../store';
+import { messagePaging } from './message-pages';
 import { readableMessage } from './message-routes';
 import { withMessageMetadata } from './message-metadata';
 import { isText, textRefusal } from './message-input';
 import { many, maybe, num, one, parseJsonColumn, run, shape, text, tx } from '../db';
 import {
-  after,
   identifier,
-  limit,
   operation,
   refuse,
   reply,
@@ -20,7 +19,7 @@ import {
   strict,
   type Operation,
 } from '../operations';
-import { Message, date, id } from '../api-schemas';
+import { Message, date, id, pagination } from '../api-schemas';
 
 /** A message the caller may edit: one they can read (else 404), sent by them (else 403), of type text (else 400). */
 function ownText(env: Env, p: Principal, messageId: string) {
@@ -132,10 +131,10 @@ const editFeed = operation({
   path: '/browser/edits',
   auth: 'browser',
   query: z.object({
-    after: after('after must be a nonnegative safe integer cursor.').describe(
+    ...messagePaging,
+    after: messagePaging.after.describe(
       'The edits cursor of /browser/changes last applied, or next_cursor of the previous page.',
     ),
-    limit: limit(100, 50),
   }),
   summary: 'Catch up on messages edited since a cursor',
   description:
@@ -152,8 +151,7 @@ const editFeed = operation({
         edited_at: date,
       }),
     ),
-    next_cursor: z.string().regex(/^\d+$/),
-    has_more: z.boolean(),
+    ...pagination,
   }),
   run({ env }, { query }) {
     const rows = many(

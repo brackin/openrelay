@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { migrate } from '../../../server/sqlite.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
+import { capturePlans } from '../../helpers/query-plans.mjs';
 
 async function presence(f, principal = f.a) {
   const result = await f.call('/agents/presence', { key: f.owner.key });
@@ -76,7 +77,7 @@ test('inbox checks, fetched context and read receipts do not establish activity'
 
 test('sending, acknowledging and adding or removing reactions contribute their latest action time', async (t) => {
   const f = await conversationFixture(t);
-  const incoming = (await f.send({ thread_id: 'thr_team' }, { key: f.b.key })).data.message;
+  const incoming = await f.createMessage({ thread_id: 'thr_team' }, { key: f.b.key });
   assert.equal((await presence(f, f.b)).last_active_at, incoming.created_at);
   assert.equal((await presence(f)).last_active_at, null);
   assert.equal((await f.call('/messages/' + incoming.id + '/ack', { body: {} })).status, 200);
@@ -122,7 +123,7 @@ test('sending, acknowledging and adding or removing reactions contribute their l
     laterAck,
     'choose the latest source, not a preferred action type',
   );
-  const outgoing = (await f.send({ thread_id: 'thr_team', content: 'I handled it' })).data.message;
+  const outgoing = await f.createMessage({ thread_id: 'thr_team', content: 'I handled it' });
   const laterSend = new Date(Date.parse(laterAck) + 1000).toISOString();
   f.db.prepare('UPDATE messages SET created_at=? WHERE id=?').run(laterSend, outgoing.id);
   assert.equal((await presence(f)).last_active_at, laterSend);
@@ -233,18 +234,10 @@ test('upgrading preserves real ACKs behind newer settlements and leaves pending 
 
 test('activity and probe queries seek real ACKs and pending deliveries separately', async (t) => {
   const { db, call, owner } = await conversationFixture(t);
-  const prepare = db.prepare.bind(db);
-  const plans = [];
-  db.prepare = (sql) => {
-    if (sql.includes('AS last_ack_at') || sql.includes('AS membership_cursor'))
-      plans.push(
-        prepare('EXPLAIN QUERY PLAN ' + sql)
-          .all()
-          .map((row) => row.detail)
-          .join('\n'),
-      );
-    return prepare(sql);
-  };
+  const plans = capturePlans(
+    db,
+    (sql) => sql.includes('AS last_ack_at') || sql.includes('AS membership_cursor'),
+  );
   for (const path of ['/agents/presence', '/agents/receiving'])
     assert.equal((await call(path, { key: owner.key })).status, 200);
   assert.equal((await call('/probe')).status, 200);

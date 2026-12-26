@@ -107,7 +107,27 @@ export async function holdRequest(page, matcher, { afterFetch = false } = {}) {
 }
 
 export function browserTest(name, options, run) {
+  if (typeof options === 'function') {
+    run = options;
+    options = { timeout: 45000 };
+  }
   test(name, options, async (t) => run(await nativeBrowserFixture(t), t));
+}
+
+export async function agentSettingsFixture(t) {
+  const f = await nativeBrowserFixture(t);
+  await f.start();
+  await f.page.goto(f.base + '/agents.html');
+  await f.page.locator('.agent-card').first().waitFor();
+  return f;
+}
+
+export function topicButton(scope, root) {
+  return scope.locator(`[data-action="open-topic"][data-id="${root.id}"]`);
+}
+
+export function dispatchOnline(page) {
+  return page.evaluate(() => window.dispatchEvent(new Event('online')));
 }
 
 // The fixture needs its origin before starting SQLite. Another worker can
@@ -198,7 +218,7 @@ export async function nativeBrowserFixture(
     const result = page.waitForResponse((response) =>
       /\/threads\/[^/]+\/receipts$/.test(new URL(response.url()).pathname),
     );
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await dispatchOnline(page);
     await result;
     await waitForAppIdle(page);
   }

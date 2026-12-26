@@ -1,4 +1,4 @@
-import { jsonRequest } from './http.mjs';
+import { expectStatusFor, jsonRequest } from './http.mjs';
 import { worker } from './worker.mjs';
 import { openDatabase, migrate } from '../../server/sqlite.mjs';
 
@@ -27,5 +27,5 @@ export function setupApi(ownerKey = () => null) {
     });
   }
 
-  return { db, call };
+  return { db, call, expectCall: expectStatusFor(call) };
 }
