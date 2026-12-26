@@ -130,6 +130,16 @@ test('search finds text around lone underscores and in either Unicode form, and 
   }
 });
 
+test('underscore-separated words match independent prefixes and snippets keep original offsets', async (t) => {
+  const f = await conversationFixture(t);
+  await f.send({ thread_id: 'thr_team', content: 'Case studies about snakebite' });
+  await f.send({ thread_id: 'thr_team', content: 'İ'.repeat(180) + ' zebra' });
+  const hits = (await f.call('/search?q=snake_case')).data.items;
+  assert.equal(hits.length, 1);
+  const result = await mcpCall(f, f.a.key, 'search_messages', { query: 'zebra' });
+  assert.match(result.structuredContent.items[0].snippet, /zebra/);
+});
+
 test('search matches every word of a long query', async (t) => {
   const f = await conversationFixture(t);
   const words = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima';

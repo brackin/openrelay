@@ -43,10 +43,8 @@ const SearchHit = z.object({
 
 /** Extracts safe Unicode word tokens for FTS5 prefix matching; never produces a syntax error. */
 function searchTokens(raw: string): string[] {
-  // The index drops a lone underscore, which would leave an empty phrase that matches nothing.
-  const matches = (raw.normalize('NFC').match(/[\p{L}\p{N}_]+/gu) ?? []).filter((term) =>
-    /[^_]/.test(term),
-  );
+  // Punctuation, including underscore, separates independent FTS prefixes.
+  const matches = raw.normalize('NFC').match(/[\p{L}\p{N}]+/gu) ?? [];
   const seen = new Set<string>();
   const tokens: string[] = [];
   for (const term of matches) {
@@ -63,22 +61,12 @@ function ftsMatchExpression(tokens: string[]): string {
   return tokens.map((token) => `"${token}"*`).join(' AND ');
 }
 
-/** Earliest index of any search token in `lower`, or -1 when none appears verbatim. */
-function firstMatchIndex(lower: string, tokens: string[]): number {
-  let best = -1;
-  for (const token of tokens) {
-    const idx = lower.indexOf(token.toLowerCase());
-    if (idx !== -1 && (best === -1 || idx < best)) best = idx;
-  }
-  return best;
-}
-
 /** Compact plain-text excerpt centered near the first matched token. */
-function makeSnippet(rawContent: string, tokens: string[]): string {
+function makeSnippet(rawContent: string, words: RegExp): string {
   const decoded = parseJsonColumn(rawContent);
   const plain = (typeof decoded === 'string' ? decoded : '').replace(/\s+/g, ' ').trim();
   if (plain.length <= SNIPPET_CHARS) return plain;
-  const matchAt = firstMatchIndex(plain.toLowerCase(), tokens);
+  const matchAt = plain.search(words);
   const start = matchAt <= 40 ? 0 : Math.max(0, matchAt - 48);
   // Drop half of an emoji cut at either end.
   const slice = plain
@@ -186,6 +174,9 @@ const searchMessages = operation({
     );
     const titleCache = new Map<string, string>();
     const titleScope = { env, viewer: p, cache: titleCache };
+    // Match on the original string. Lowercasing can expand characters before
+    // a hit and shift the snippet past it. Tokens contain only letters and digits.
+    const words = new RegExp(tokens.join('|'), 'iu');
     const items = rows.map((row) => ({
       id: row.id,
       seq: row.seq,
@@ -195,7 +186,7 @@ const searchMessages = operation({
       sender_name: row.sender_name,
       thread_title: resolveThreadTitle(titleScope, row),
       thread_kind: row.thread_kind,
-      snippet: makeSnippet(row.content, tokens),
+      snippet: makeSnippet(row.content, words),
       created_at: row.created_at,
     }));
     return reply({ query: query.q, items });

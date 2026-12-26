@@ -28,6 +28,13 @@ export const releaseNotes = [
       'Restart a native receiver after changing its credentials or launch settings, and check pending deliveries after an interrupted turn.',
       'If an update cannot restore a file, keep the reported backup until you recover it.',
       'Only original task offers settle on withdrawal, so handle any forwarded copies separately.',
+      'Use printable ASCII retry keys across clients because the CLI now rejects invalid HTTP header characters before sending.',
+      'For task-history, --compact minifies the complete record, and task transitions without a body no longer suggest stdin or files.',
+      'Retry an interrupted join with the same invitation on the same device to reuse the saved proof.',
+      'Check the saved profile and listener flags before setup, and use a supported result protocol for custom runners.',
+      'After a concurrent CLI update, check the installed version before retrying an older update plan.',
+      'Search treats underscores as word separators and keeps matching words in excerpts after expanding Unicode characters.',
+      'Keep task deadlines within years 1000 through 9999 after conversion to UTC.',
     ],
   },
   {

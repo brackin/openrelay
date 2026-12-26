@@ -633,13 +633,14 @@ test('two-destination task publication rolls back together and receipt replay hi
   );
 });
 
-test('text with a NUL character and a due date past year 9999 are refused as invalid', async (t) => {
+test('text with a NUL character and UTC dates outside years 1000–9999 are refused as invalid', async (t) => {
   const f = await conversationFixture(t);
   const task = okay(await create(f));
   for (const result of [
     await create(f, { title: '\0a' }),
     await create(f, { idempotency_key: '\0a' }),
     await create(f, { due_at: '9999-12-31T23:59:59-14:00' }),
+    await create(f, { due_at: '1000-01-01T00:00:00+14:00' }),
     await change(f, task, '', { idempotency_key: '\0', title: 'New' }),
     await change(f, task, 'block', { reason: '\0' }),
   ]) {

@@ -108,8 +108,8 @@ export const taskCompact = compact
 export const taskQuery = z.object({ compact: taskCompact });
 export const taskPath = z.object({ id: z.string().regex(/^tsk_[A-Za-z0-9_-]{1,76}$/) });
 export const writes =
-  'The saved UTF-8 task snapshot is bounded to 60,000 bytes. Supply the current expected_revision and an idempotency_key in the JSON body or Idempotency-Key header. ' +
-  'Exact retries keep the original payload, revision and key and return replayed:true without duplicate history or alerts. ' +
+  'The saved UTF-8 task snapshot is bounded to 60,000 bytes. Supply idempotency_key in the JSON body or use the Idempotency-Key header. Include expected_revision in the body only when changing an existing task. ' +
+  'Exact retries keep the original payload, any revision and the same key and return replayed:true without duplicate history or alerts. ' +
   'changed describes the original operation even when replayed:true. Stale revisions return 409 task_conflict with current_revision; reread and reconcile before a new write. ' +
   'A changed payload cannot reuse a key. Access is rechecked on reads, writes and retries. No operation acknowledges a chat delivery or proves the host is running.';
 // MCP arguments. Tasks are one shared record; adapters do not infer ownership from prose.

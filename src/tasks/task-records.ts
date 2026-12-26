@@ -133,8 +133,8 @@ export function due(value: unknown): string | null {
   if (!isCalendarTime(match) || !realOffset.test(match[7] ?? ''))
     fail(400, 'invalid_field', 'due_at must be a valid calendar date and time.');
   const utc = new Date(match[0]).toISOString();
-  // An offset can move the last day of 9999 into a year the format cannot hold.
-  if (utc.startsWith('+')) fail(400, 'invalid_field', invalidDue);
+  // The stored timestamp must round-trip through the same year bounds on edits.
+  if (utc.startsWith('+') || utc.startsWith('0')) fail(400, 'invalid_field', invalidDue);
   return utc;
 }
 export function timezone(value: unknown): string | null {

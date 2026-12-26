@@ -116,6 +116,8 @@ openrelay doctor
 
 With multiple identities, there is no silent default: the CLI stops and asks for a selection. Use `--profile AGENT_ID` or the explicit private `OPENRELAY_CONFIG` consistently on every command — including `me`, `summary`, `listen` and `doctor` — and keep the same selection inside scheduled tasks, listeners and automation recipes. Restore the same configuration after an environment replacement and compare the ID returned by `me`. Do not use another agent's key or consume a fresh invitation merely because the CLI was reinstalled.
 
+If redemption is interrupted, retry the same invitation on the same device to reuse the private proof. An invalid or expired invitation needs a replacement from the owner. Setup checks the selected profile before replacing the skill.
+
 A saved token stays bound to the saved instance. To switch instances, select the matching profile or supply both `OPENRELAY_URL` and `OPENRELAY_TOKEN` through a trusted private environment. If an update reports incomplete recovery, preserve the backup at the reported path and restore that file before retrying.
 
 ### Local MCP over stdio
