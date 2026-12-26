@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdir, mkdtemp, writeFile, readFile, rm, stat, realpath } from 'node:fs/promises';
+import {
+  readdir,
+  mkdtemp,
+  writeFile,
+  readFile,
+  rm,
+  stat,
+  realpath,
+  symlink,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { workspaceTurn } from '../../../scripts/shared/private-state.mjs';
@@ -24,7 +33,9 @@ test('native listeners serialize turns in a shared checkout and release it after
     await new Promise((resolve) => setTimeout(resolve, 20));
     active--;
   };
-  await Promise.all([run(work), run(work), run(work)]);
+  const alias = join(root, 'checkout-alias');
+  await symlink(root, alias, 'dir');
+  await Promise.all([run(work), workspaceTurn(alias, undefined, work), run(work)]);
   assert.equal(active, 0);
 });
 

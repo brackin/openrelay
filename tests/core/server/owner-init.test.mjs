@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdirSync } from 'node:fs';
+import { readFile, stat, writeFile, readdir, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { nativeServer } from '../../helpers/native-server.mjs';
 import { initializeOwner } from '../../../scripts/owner-init.mjs';
@@ -57,4 +58,32 @@ test('agent-assisted deployment creates owner once and saves a private sign-in l
   });
   assert.equal(session.status, 200);
   assert.match(session.headers.get('set-cookie'), /HttpOnly/);
+});
+
+test('owner setup preflights its destination and keeps a private recovery file on a late failure', async (t) => {
+  const { root, secret, url, app } = await nativeServer(t);
+  const file = join(root, 'owner-access.json');
+  const setup = () => initializeOwner({ url, setupSecret: secret, directory: root });
+  mkdirSync(file);
+  await assert.rejects(setup(), /regular file/);
+  const status = async () => (await (await fetch(url + '/api/v1/status')).json()).initialized;
+  assert.equal(await status(), false);
+  await rmdir(file);
+  app.server.prependListener('request', (req) => {
+    if (req.url === '/api/v1/setup') mkdirSync(file);
+  });
+  await assert.rejects(setup(), /Recover the private access file/);
+  assert.equal(await status(), true);
+  const temporary = join(
+    root,
+    (await readdir(root)).find(
+      (name) => name.startsWith('owner-access.json.') && name.endsWith('.tmp'),
+    ),
+  );
+  assert.equal((await stat(temporary)).mode & 0o777, 0o600);
+  const saved = JSON.parse(await readFile(temporary, 'utf8'));
+  const me = await fetch(url + '/api/v1/me', {
+    headers: { Authorization: 'Bearer ' + saved.access_key },
+  });
+  assert.equal((await me.json()).principal.id, saved.principal_id);
 });

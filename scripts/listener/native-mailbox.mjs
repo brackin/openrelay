@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { requestJSON, instanceApi } from '../shared/transport.mjs';
 import { readState, writeState } from '../shared/private-state.mjs';
+import { hasVisibleText } from '../shared/message-text.mjs';
 import { route } from '../shared/routes.mjs';
 import { InterruptedTurn } from './native-peer.mjs';
 
@@ -22,7 +23,7 @@ async function holdLease(call, engine) {
   const holder = randomUUID();
   /** @type {any} */
   let held;
-  let lost = false;
+  const lost = new AbortController();
   /** @type {string | undefined} */
   let working;
   /** @type {Promise<void> | null | undefined} */ let renewal;
@@ -31,7 +32,12 @@ async function holdLease(call, engine) {
       body: { holder, working_message_id: working },
       headers: held ? { 'X-OpenRelay-Receiver': held.fence } : {},
     });
-    if (!value.acquired || (held && held.fence !== value.fence))
+    if (
+      value.acquired !== true ||
+      typeof value.fence !== 'string' ||
+      !value.fence ||
+      (held && held.fence !== value.fence)
+    )
       throw Error('Another receiver owns this identity.');
     return value;
   };
@@ -40,15 +46,16 @@ async function holdLease(call, engine) {
     if (!renewal)
       renewal = renew()
         .catch(() => {
-          lost = true;
-          void engine.close();
+          clearInterval(timer);
+          lost.abort(Error('Receiver lost its lease; inputs remain pending.'));
+          return engine.close();
         })
         .finally(() => (renewal = null));
   }, 30000);
   return {
     /** @type {string} */
     fence: held.fence,
-    lost: () => lost,
+    signal: engine.signal ? AbortSignal.any([engine.signal, lost.signal]) : lost.signal,
     /** @param {string | undefined} id */
     setWorking: (id) => {
       working = id;
@@ -68,7 +75,7 @@ async function holdLease(call, engine) {
  * header, and whether the receiver stopped or lost its lease.
  * @typedef {{ call: InstanceCall, identity: import('./native-runtime.mjs').Identity, root: string,
  *   setWorking: (id: string | undefined) => void,
- *   engine: import('./native-runtime.mjs').NativeRuntime, headers: Record<string, string>, signal: AbortSignal | undefined, stopped: () => boolean }} Drain
+ *   engine: import('./native-runtime.mjs').NativeRuntime, headers: Record<string, string>, signal: AbortSignal }} Drain
  */
 /** @type {(root: string, message: any) => string} */
 const receiptPath = (root, message) => join(root, 'receipts', message.id + '.json');
@@ -83,7 +90,8 @@ async function savedReceipt({ root, identity }, message) {
     receipt &&
     (receipt.principal_id !== identity.principal_id ||
       receipt.url !== identity.url ||
-      receipt.thread_id !== message.thread_id)
+      receipt.thread_id !== message.thread_id ||
+      (receipt.message_id !== undefined && receipt.message_id !== message.id))
   )
     throw Error('Saved result belongs to another connection.');
   return receipt;
@@ -103,7 +111,7 @@ function nativeReply(text) {
  * @param {{saved:any,context:any}} input An unfinished receipt and the verified wake context.
  */
 async function runMessage(
-  { root, identity, call, engine, setWorking },
+  { root, identity, call, engine, setWorking, signal },
   message,
   { saved, context },
 ) {
@@ -115,7 +123,9 @@ async function runMessage(
     principal_id: identity.principal_id,
     phase: 'queued',
   };
-  await writeState(path, receipt);
+  // Only a successful first publication proves that this drain owns a new input.
+  // Existing receipts, even old queued ones, still require crash recovery.
+  if (!saved) await writeState(path, receipt, { createOnly: true });
   const checkpoint = {
     ...receipt,
     save: async (patch) => {
@@ -125,16 +135,17 @@ async function runMessage(
   };
   const { thread } = await call(route('read_thread', message.thread_id), {
     query: '?metadata_only=1',
+    signal,
   });
+  signal.throwIfAborted();
   setWorking(message.id);
   let text;
   try {
-    text = await engine.run({ message, thread, checkpoint, ...context });
+    text = await engine.run({ message, thread, checkpoint, fresh: !saved, signal, ...context });
   } finally {
     setWorking(undefined);
   }
-  if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 16384)
-    throw Error('Native task must return a nonempty answer within 16384 UTF-8 bytes.');
+  if (!validAnswer(text)) throw new InterruptedTurn();
   const completed = {
     ...receipt,
     phase: 'completed',
@@ -145,18 +156,23 @@ async function runMessage(
   await writeState(path, completed);
   return completed;
 }
+const validAnswer = (text) =>
+  typeof text === 'string' && hasVisibleText(text) && Buffer.byteLength(text) <= 16384;
 /**
  * Sends a completed result (unless it is no reply), ACKs the message and records the ACK.
  * @param {Drain} drain
  * @param {any} message
  * @param {any} receipt
  */
-async function deliver({ root, call, headers }, message, receipt) {
+async function deliver({ root, call, headers, signal }, message, receipt) {
+  // Older receivers could save an invisible answer that the server can never send.
+  if (receipt.content !== null && !validAnswer(receipt.content)) throw new InterruptedTurn();
   // Keep the saved audience on retries, including results completed by older clients.
   const mentions = receipt.reply_mentions ?? (message.mentions?.length ? [message.sender_id] : []);
   if (receipt.content !== null)
     await call(route('send_message'), {
       send: true,
+      signal,
       idempotencyKey: 'native-reply-' + message.id,
       headers,
       body: {
@@ -171,7 +187,7 @@ async function deliver({ root, call, headers }, message, receipt) {
             : {}),
       },
     });
-  await call(route('ack_message', message.id), { headers });
+  await call(route('ack_message', message.id), { headers, signal });
   receipt.phase = 'acked';
   await writeState(receiptPath(root, message), receipt);
 }
@@ -186,17 +202,23 @@ const validIdentity = (message) =>
  * @param {any} message
  */
 async function processMessage(drain, message, context) {
-  if (drain.stopped()) throw Error('Receiver stopped or lost its lease; inputs remain pending.');
+  drain.signal.throwIfAborted();
   if (!validIdentity(message)) throw Error('Invalid message identity.');
   const saved = await savedReceipt(drain, message);
   const run = saved?.phase !== 'completed' && saved?.phase !== 'acked';
   const receipt = run ? await runMessage(drain, message, { saved, context }) : saved;
-  if (drain.stopped()) throw Error('Receiver lost its lease; saved result is retained.');
+  drain.signal.throwIfAborted();
   await deliver(drain, message, receipt);
   return run;
 }
-function mailboxContext(page, id) {
-  if (!Array.isArray(page.items)) throw Error('Invalid pending mailbox page.');
+const advanced = (cursor, after) =>
+  typeof cursor === 'string' && /^[0-9]{1,19}$/.test(cursor) && BigInt(cursor) > BigInt(after);
+function mailboxContext(page, id, after) {
+  if (
+    !Array.isArray(page.items) ||
+    (page.items.length ? !advanced(page.next_cursor, after) : page.has_more)
+  )
+    throw Error('Invalid pending mailbox page.');
   if (page.context && page.context.principal?.id !== id)
     throw Error('Mailbox identity changed. Messages remain pending.');
   return { recipientName: page.context?.principal?.name, coordination: page.context?.coordination };
@@ -214,13 +236,15 @@ async function drainMailbox(drain) {
     modelTurns = 0,
     after = '0',
     more = true;
-  while (more && !drain.signal?.aborted) {
+  while (more) {
+    drain.signal.throwIfAborted();
     // Historical quiet FYIs remain readable during active tasks, without starting
     // automatic model turns when a new addressed message wakes this receiver.
     const page = await drain.call(route('check_inbox'), {
       query: `?after=${after}&limit=20&attention_only=1&include_context=1`,
+      signal: drain.signal,
     });
-    const context = mailboxContext(page, drain.identity.principal_id);
+    const context = mailboxContext(page, drain.identity.principal_id, after);
     for (const message of page.items) {
       const ran = await processMessage(drain, message, context).catch((error) => {
         if (error instanceof InterruptedTurn) return null;
@@ -251,8 +275,7 @@ async function drainMailbox(drain) {
  * @returns {Promise<NativeDrain>}
  */
 export async function drainNative({ identity, root, engine, request = requestJSON }) {
-  const call = instanceApi(identity, request),
-    { signal } = engine;
+  const call = instanceApi(identity, request);
   const lease = await holdLease(call, engine);
   try {
     return await drainMailbox({
@@ -262,8 +285,7 @@ export async function drainNative({ identity, root, engine, request = requestJSO
       engine,
       headers: { 'X-OpenRelay-Receiver': lease.fence },
       setWorking: lease.setWorking,
-      signal,
-      stopped: () => Boolean(signal?.aborted) || lease.lost(),
+      signal: lease.signal,
     });
   } finally {
     await lease.release();

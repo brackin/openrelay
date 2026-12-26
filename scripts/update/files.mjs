@@ -131,7 +131,10 @@ export async function stage(targets) {
   const staged = [];
   try {
     for (const [target, { bytes, mode }] of targets) {
-      const existing = await stat(target).catch(() => null);
+      const existing = await stat(target).catch((error) => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      });
       await mkdir(dirname(target), { recursive: true });
       const item = {
         target,
@@ -152,13 +155,38 @@ export async function stage(targets) {
   return staged;
 }
 /**
- * Moves each staged file into place with one rename. If any step fails, every file already
- * replaced is restored from its hard-linked backup.
+ * Restore as much as possible and report every manual recovery step still needed.
+ * @param {Awaited<ReturnType<typeof stage>>} done
+ * @param {Set<string>} keep
+ */
+async function rollback(done, keep) {
+  const actions = [];
+  for (const item of done.reverse()) {
+    try {
+      if (item.existed) await rename(item.backup, item.target);
+      else await rm(item.target, { force: true });
+    } catch {
+      const target = JSON.stringify(item.target);
+      if (item.existed) {
+        keep.add(item.backup);
+        actions.push(`Restore ${target} from ${JSON.stringify(item.backup)}.`);
+      } else actions.push(`Remove the newly installed file ${target}.`);
+    }
+  }
+  return actions.length
+    ? 'Rollback incomplete. ' + actions.join(' ')
+    : 'The previous files were restored.';
+}
+/**
+ * Move each staged file into place with one rename. Roll back in reverse order on failure,
+ * retaining the previous version of any file that could not be restored.
  * @param {Awaited<ReturnType<typeof stage>>} staged
  */
 export async function replace(staged) {
   /** @type {typeof staged} */
   const done = [];
+  const keep = new Set();
+  let failure;
   try {
     for (const item of staged) {
       if (item.existed)
@@ -167,17 +195,17 @@ export async function replace(staged) {
       done.push(item);
     }
   } catch (error) {
-    for (const item of done.reverse())
-      await (
-        item.existed ? rename(item.backup, item.target) : rm(item.target, { force: true })
-      ).catch(() => {});
-    throw new Error(
-      `Replacing the installed files failed (${error.code ?? 'error'}); the previous files were restored.`,
+    const outcome = await rollback(done, keep);
+    failure = new Error(
+      `Replacing the installed files failed (${error.code ?? 'error'}). ${outcome}`,
     );
-  } finally {
-    for (const item of staged) {
-      await rm(item.staged, { force: true });
-      await rm(item.backup, { force: true });
-    }
   }
+  // A cleanup error must not hide the recovery instructions or interrupt other cleanup.
+  for (const item of staged)
+    for (const path of [item.staged, item.backup])
+      if (!keep.has(path))
+        await rm(path, { force: true }).catch((error) => {
+          failure ??= error;
+        });
+  if (failure) throw failure;
 }

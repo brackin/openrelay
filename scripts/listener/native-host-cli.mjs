@@ -112,6 +112,8 @@ function hermesAnswer(output) {
 
 /** @returns {Promise<string>} */
 function runHost({ runner, env, signal }, argv, { stdin, stream }) {
+  if (signal?.aborted)
+    throw Object.assign(Error('Receiver stopped before native acceptance.'), { started: false });
   return new Promise((resolve, reject) => {
     const child = spawn(runner.argv[0], argv, {
       cwd: runner.cwd,
