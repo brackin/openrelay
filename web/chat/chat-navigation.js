@@ -6,11 +6,18 @@
 /** @import { Branch, Chat, ChatState, FeedPosition, Pending, ViewName } from './chat-state.js' */
 import { emptyHistory } from './paged-feed.js';
 import { $, el, setPageTitle } from '../shared/dom.js';
-import { SHARED_CHANNELS, customChannel, emptyFeed, stillOpen, viewingChat } from './chat-state.js';
+import {
+  PAGE_SIZE,
+  SHARED_CHANNELS,
+  customChannel,
+  emptyFeed,
+  stillOpen,
+  viewingChat,
+} from './chat-state.js';
 import { absorbPeople, members, selectedThread, title } from './chat-people.js';
 import { saveDrafts } from './chat-drafts.js';
 import { captureFeedPosition } from './chat-scroll.js';
-import { setError, setHistoryStatus, showLoadFailure } from './chat-dom.js';
+import { dayDividers, setError, setHistoryStatus, showLoadFailure } from './chat-dom.js';
 import { renderComposer } from './chat-composer.js';
 import { renderFeed, renderHeading } from './chat-transcript.js';
 import { renderSidebar } from './chat-sidebar.js';
@@ -103,17 +110,44 @@ function setView({ state, tasks, inbox }, view) {
 }
 // How many conversations left keep their rows to show at once when opened again.
 const KEPT_TRANSCRIPTS = 8;
-// Keeps the loaded transcript's rows, without this page's pending send or unread marks, to show
-// at once if its conversation opens again. They show as a preview until it loads.
+// Older pages are prepended on screen. Walk back from the end, counting only saved messages,
+// so neither a divider nor a pending send takes a place in the preview.
+/** @param {ChatState} state */
+function previewRows({ feed }) {
+  const list = $('#messages'),
+    entries = [];
+  for (
+    let row = list.lastElementChild;
+    row && entries.length < PAGE_SIZE;
+    row = row.previousElementSibling
+  ) {
+    if (
+      !row.matches('.topic-entry[data-message]:not([data-send-key])') ||
+      row.querySelector('[data-send-key]')
+    )
+      continue;
+    const message = feed.items.get(row.getAttribute('data-message') || '');
+    if (message) entries.push({ row, message });
+  }
+  // The page can start halfway through a day and a sender's run. Give it the same
+  // dividers, author and time as the incoming first page.
+  const dividerFor = dayDividers(list);
+  return entries.reverse().flatMap(({ row, message }, index) => {
+    if (index === 0) {
+      row.classList.remove('is-continuation');
+      row.querySelector('.message')?.classList.remove('is-continuation', 'is-same-minute');
+    }
+    const divider = dividerFor(message);
+    return divider ? [divider, row] : [row];
+  });
+}
+// Keep just the latest page without unread marks until the conversation loads again.
 /** @param {ChatState} state */
 function keepTranscript(state) {
-  const id = state.feed.threadId,
-    rows = [...$('#messages').children].filter(
-      (row) =>
-        !row.matches('.new-messages-divider, [data-send-key]') &&
-        !row.querySelector('[data-send-key]'),
-    );
-  if (!id || !state.feed.loaded || !rows.length) return;
+  const id = state.feed.threadId;
+  if (!id || !state.feed.loaded) return;
+  const rows = previewRows(state);
+  if (!rows.length) return;
   for (const row of rows) {
     for (const element of [row, ...row.querySelectorAll('.message')])
       element.classList.remove(
@@ -144,6 +178,8 @@ function leaveTranscript(chat, view, { selected = chat.state.selected, pending =
   const changed = state.view !== view;
   saveDrafts(state);
   keepTranscript(state);
+  // Other views hide chat without rendering a new feed. Release the old rows there too.
+  $('#messages').replaceChildren();
   setView(chat, view);
   state.selection++;
   state.pending = pending;
@@ -166,13 +202,14 @@ function showConversationLoading(chat, id) {
   renderWorking(chat);
   list.inert = cached.length > 0;
   scroll.classList.toggle('is-cached', cached.length > 0);
-  if (cached.length) scroll.scrollTop = scroll.scrollHeight;
-  chat.motion.swap(list);
   $('#message-empty').hidden = true;
   $('#jump-latest').hidden = true;
   setHistoryStatus('Loading messages…', true);
   renderHeading(chat, { loading: true });
   renderSidebar(chat);
+  // Restoring a draft or a retry notice can change how much room the preview has.
+  if (cached.length) scroll.scrollTop = scroll.scrollHeight;
+  chat.motion.swap(list);
 }
 // A conversation's metadata (its kind, title and members), when its first page will not carry
 // it: a DM's page does, and so does the Team channel's once known.

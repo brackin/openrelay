@@ -201,7 +201,21 @@ function backgroundTasks() {
  * @param {Set<Promise<void>>} handlers
  */
 function trackedServer(handleRequest, handlers) {
+  /** @type {Set<Outgoing>} */
+  const responses = new Set();
+  /** @this {Outgoing} */
+  function responseClosed() {
+    responses.delete(this);
+    if (server.listening) return;
+    // server.close() only sweeps connections idle at the start of shutdown.
+    // Node can count end() as idle while a write is still buffered. Wait for
+    // those replies (including pipelined ones) to flush or disconnect first.
+    for (const response of responses) if (response.writableEnded) return;
+    server.closeIdleConnections();
+  }
   const server = createServer((incoming, outgoing) => {
+    responses.add(outgoing);
+    outgoing.on('close', responseClosed);
     // A disconnected socket can close before its asynchronous worker finishes.
     // Track the worker itself so shutdown cannot release its database early.
     const handling = handleRequest(incoming, outgoing);

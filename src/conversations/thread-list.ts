@@ -1,9 +1,9 @@
 // Conversation lists, sorted by creation or latest activity, and the compact summaries MCP returns.
 import * as z from 'zod/v4';
-import { fail } from '../security';
+import { fail, requireBrowserSession } from '../security';
 import { memberOf, viewerTitle } from './conversation-access';
 import { messagePaging } from '../messages/message-pages';
-import { limit, operation, pageQuery, parse, refuse, reply, toolPage } from '../operations';
+import { flag, limit, operation, pageQuery, parse, refuse, reply, toolPage } from '../operations';
 import {
   decode,
   literal,
@@ -141,6 +141,9 @@ export const listThreads = operation({
       .optional()
       .describe('Start at 0, then reuse next_cursor with the same sort and order.'),
     limit: limit(),
+    sidebar: flag('sidebar must be supplied once as 0 or 1.', false, true).describe(
+      'Browser sessions may use 1 to omit custom channels after paging. Follow next_cursor while has_more, even for empty items.',
+    ),
   }),
   summary: 'List accessible conversations',
   description:
@@ -153,7 +156,11 @@ export const listThreads = operation({
     next_cursor: z.string().regex(/^(?:[0-9]+|activity:[0-9]+:[0-9]+)$/),
     has_more: z.boolean(),
   }),
-  run({ env, url, p }, { query: { sort, order: direction, after = '0', limit: count } }) {
+  run(
+    { env, url, p, request, identity },
+    { query: { sort, order: direction, after = '0', limit: count, sidebar } },
+  ) {
+    if (sidebar) requireBrowserSession(request, identity);
     const descending = direction === 'desc';
     const paging =
       sort === 'activity'
@@ -171,14 +178,18 @@ export const listThreads = operation({
       ...(p.kind === 'agent' ? [p.id] : []),
       count + 1,
     );
-    const items = results.slice(0, count).map((row) => {
+    // Match the sidebar's customChannel check after paging. Backfilling the page could pull
+    // much larger groups into every refresh. Even an all-channel page consumes its cursor.
+    const page = results.slice(0, count);
+    const visible = sidebar ? page.filter((row) => !row.id.startsWith('thr_channel_')) : page;
+    const items = visible.map((row) => {
       const participants = participantsOf(row.participants);
       const last_message = lastMessage(row.last_message);
       return viewerTitle({ ...row, last_message, participants }, participants, p.id);
     });
     return reply({
       items,
-      next_cursor: String(items.at(-1)?.cursor ?? paging.start),
+      next_cursor: String(page.at(-1)?.cursor ?? paging.start),
       has_more: results.length > count,
     });
   },
