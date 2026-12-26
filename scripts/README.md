@@ -118,3 +118,4 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `setup-local.mjs` | Creates a private `.dev.vars` once. Loaded by the `--local` launcher in both source and prebuilt installs. |
 | `smoke-server-package.mjs` | Smoke test of the unpacked server release: checksum, verifier and boot with disposable storage. |
 | `verify.mjs` | `npm run verify`: lint, build, tests, package and smoke test for the chosen scope, with a report in `test-results/`. |
+| `benchmark.py` | Optional [benchmark launcher](../tests/performance/README.md) for coordinating timed Node runs across linked Git worktrees on macOS and Linux. |

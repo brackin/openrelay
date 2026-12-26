@@ -56,10 +56,13 @@ async function measure({ db, get }, route) {
   };
 }
 
-console.log({ node: process.version, sqlite: process.versions.sqlite, warmup: 5, samples: 21 });
-for (const messages of [1000, 10000, 50000]) {
+for (const [index, messages] of [1000, 10000, 50000].entries()) {
   const fixture = await seed(messages);
   try {
+    if (index === 0) {
+      const { sqlite } = fixture.db.prepare('SELECT sqlite_version() AS sqlite').get();
+      console.log({ node: process.version, sqlite, warmup: 5, samples: 21 });
+    }
     for (const route of ['receipts', 'reactions', 'topics/status'])
       console.log(JSON.stringify({ messages, ...(await measure(fixture, route)) }));
   } finally {

@@ -80,7 +80,8 @@ try {
   f.env.DB.exec('PRAGMA wal_autocheckpoint=0');
   assert.equal(f.env.DB.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
   assert.equal(f.env.DB.prepare('PRAGMA synchronous').get().synchronous, 2);
-  console.log({ node: process.version, sqlite: process.versions.sqlite, warmup: 2, samples: 5 });
+  const { sqlite } = f.env.DB.prepare('SELECT sqlite_version() AS sqlite').get();
+  console.log({ node: process.version, sqlite, warmup: 2, samples: 5 });
   for (const size of [1, 10, 50]) await measure(f, path, ids.slice(0, size));
 } finally {
   if (f.env.DB !== f.db) f.env.DB.close();

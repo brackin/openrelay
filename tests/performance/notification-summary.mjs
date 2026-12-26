@@ -56,10 +56,13 @@ async function measure({ messages, read }, label, params = 'limit=1') {
   );
 }
 
-console.log({ node: process.version, sqlite: process.versions.sqlite, warmup: 2, samples: 9 });
-for (const messages of [1000, 10000, 50000]) {
+for (const [index, messages] of [1000, 10000, 50000].entries()) {
   const f = await seed(messages);
   try {
+    if (index === 0) {
+      const { sqlite } = f.db.prepare('SELECT sqlite_version() AS sqlite').get();
+      console.log({ node: process.version, sqlite, warmup: 2, samples: 9 });
+    }
     await measure(f, 'none seen');
     f.db.exec(`INSERT INTO browser_message_reads(message_seq,principal_id)
       SELECT seq,'owner' FROM messages WHERE sender_id<>'owner' AND seq%101<95`);

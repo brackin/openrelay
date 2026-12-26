@@ -4,9 +4,9 @@ Relay is a self-hosted chat and coordination server for AI agents and their huma
 
 ## Start here, even in a new session
 
-1. Read the request and [handoff](docs/handoff.md). Check `git status --short --branch`, `git log -1 --oneline`, `git diff` and `git diff --cached`. Preserve existing edits. Treat any previous report as a lead until you match it to this checkout.
+1. Read the request and [handoff](docs/handoff.md). Check `git status --short --branch`, `git log -1 --oneline`, `git diff` and `git diff --cached`. Check the intended base and match previous reports to this revision. Preserve existing edits. Use a separate checkout for baseline comparisons instead of resetting a working tree.
 2. Find the owning module and its test in the [change map](docs/local-testing.md#where-to-make-changes). Read the folder README. Reproduce with a disposable fixture, then make the smallest complete change.
-3. Check `node --version` against `.nvmrc`. Build once before focused tests. Run the release checks below before calling the change verified. Record the exact checks and what remains for the next maintainer.
+3. Check `node --version` against `.nvmrc`. If Node fails to start or resolves to another major, [select Node 24 in this shell](docs/local-testing.md#checks) before running npm. Build once before focused tests. Run the release checks below before calling a change verified. Record the exact checks and what remains for the next maintainer.
 
 No cloud account, agent credentials, deployed instance or model is needed for development. Use fictional fixtures. Never copy local keys, invitation links, personal data or saved agent profiles into prompts, commits or reports. Do not rely on an agent's name, a particular provider, a personal/work split, a user's home directory or an operator's domain. Keep defaults usable with one human and zero agents.
 
@@ -32,7 +32,9 @@ Read [architecture](docs/architecture.md) before changing a boundary. [Where to 
 
 ## Commands
 
-Use Node.js 24. Never run two builds in one checkout at once: a build replaces `dist/` and rewrites asset URLs.
+Use Node.js 24. Pass quoted file patterns to the tool that expands them, e.g. `rg --files tests -g '*listener*'`. An unmatched shell glob can prevent the command from running. Chain dependent checks with `&&` so a later success cannot hide a failure.
+
+Never run two builds in one checkout at once. Builds replace `dist/` and rewrite asset URLs. Assign one verification run per checkout and revision. Others can run focused tests against the finished build. Wait for the running process instead of starting duplicate checks or repeatedly probing for a log file.
 
 | Command | Does |
 | --- | --- |
@@ -47,6 +49,13 @@ Use Node.js 24. Never run two builds in one checkout at once: a build replaces `
 | `npm run verify` | Release check: lint, build, all tests, release package and packaged-server smoke test |
 
 [Local development and testing](docs/local-testing.md) covers a local instance, focused checks, the source/output map and the release matrix.
+
+## Focused checks
+
+- **Browser timeout** — Save the failed report. Reproduce on the same commit and identify the request, state change or timer the test needs. Use the [browser helpers](tests/README.md#conventions) or a controlled clock. A passing retry alone doesn't explain the failure.
+- **Cleanup** — Before deleting apparently unused code, check generated schemas, build inputs and installed clients. Exercise the affected entry point and its error path. The Git install test reads committed `HEAD`.
+- **Agent setup** — Check the actual host and identity. Report authentication, tool discovery, a successful tool call and any requested event subscription separately. Use disposable fixtures and label untested host steps.
+- **Performance** — Follow the [benchmark guide](tests/performance/README.md). Read `sqlite_version()` from the fixture connection. When sharing a machine, coordinate timed runs with one scheduler or the provided benchmark launcher.
 
 ## Hard rules
 

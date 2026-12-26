@@ -77,11 +77,14 @@ async function measure(f, path) {
   return { first_ms: +first.toFixed(3), wall_ms: median(wall), cpu_ms: median(cpu) };
 }
 
-console.log({ node: process.version, sqlite: process.versions.sqlite, warmup: 3, samples: 11 });
-for (const messages of [1000, 10000, 50000]) {
+for (const [index, messages] of [1000, 10000, 50000].entries()) {
   for (const deep of [false, true]) {
     const f = await seed(messages, deep);
     try {
+      if (index === 0 && !deep) {
+        const { sqlite } = f.db.prepare('SELECT sqlite_version() AS sqlite').get();
+        console.log({ node: process.version, sqlite, warmup: 3, samples: 11 });
+      }
       const topic = await measure(f, '/topics/m1');
       const thread = deep ? undefined : await measure(f, '/threads/thr_team');
       const viewer = deep ? await f.identity('late_reader') : null;

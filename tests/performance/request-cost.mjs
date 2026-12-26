@@ -25,6 +25,7 @@ const checks = [
   ['topic', '/topics/' + root.id + '?limit=10&compact=1'],
   ['threads', '/threads?sort=activity&order=desc&limit=30', cookie],
 ];
+const { sqlite } = f.db.prepare('SELECT sqlite_version() AS sqlite').get();
 const prepare = f.db.prepare.bind(f.db);
 let prepares = 0;
 f.db.prepare = (sql) => {
@@ -33,7 +34,7 @@ f.db.prepare = (sql) => {
 };
 console.log({
   node: process.version,
-  sqlite: process.versions.sqlite,
+  sqlite,
   warmup: 10,
   batches: 11,
   reads: 25,
