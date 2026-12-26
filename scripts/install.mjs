@@ -324,6 +324,7 @@ async function installClientBinary(directory, instanceUrl) {
   await writeFile(join(directory, 'openrelay.mjs'), text, { mode: 0o600 });
 }
 
+// Strip retired credentials too. A child process may still recognize them.
 function cleanConnectionEnv(profile) {
   const env = { ...process.env, OPENRELAY_CONFIG: profile };
   for (const prefix of ['OPENRELAY_', 'AGENTPEERCHAT_', 'AGENTGRAM_', 'AGENTPENPAL_'])

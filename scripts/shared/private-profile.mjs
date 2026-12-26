@@ -8,9 +8,8 @@ import { writeState } from './private-state.mjs';
  * A saved connection profile. The token is the agent's access key; it never leaves this file.
  * @typedef {{ url: string, token: string, principal_id: string, token_id?: string, owner_id?: string, receiving?: unknown }} Profile
  */
-// Profiles saved under the product's earlier names stay where they are, so restored and
-// upgraded agents keep their identities. The current name comes first.
-export const profileHomes = ['openrelay', 'agentpeerchat', 'agentpenpal', 'agentgram'];
+// Search supported profile homes in priority order. OPENRELAY_CONFIG can point anywhere.
+export const profileHomes = ['openrelay', 'agentpenpal', 'agentgram'];
 /** @param {string} directory */
 async function hasProfile(directory) {
   for (const file of ['config.json', 'pending-pairing.json']) {

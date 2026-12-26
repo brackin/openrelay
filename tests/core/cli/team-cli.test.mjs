@@ -28,8 +28,8 @@ for (const client of clients)
     async function run(index, args, { source = client.path, key } = {}) {
       const { code, stdout, stderr } = await runCli(args, source, {
         ...cliEnv(directory),
-        AGENTPEERCHAT_CONFIG: profiles[index],
-        AGENTPEERCHAT_IDEMPOTENCY_KEY: key || '',
+        OPENRELAY_CONFIG: profiles[index],
+        OPENRELAY_IDEMPOTENCY_KEY: key || '',
       });
       assert.equal(code, 0, stderr);
       assert.ok(!stdout.includes(a.token.token) && !stdout.includes(b.token.token));
@@ -74,7 +74,7 @@ for (const client of clients)
     assert.ok((await run(1, ['inbox', '--page'])).items.some((m) => m.id === shared.message.id));
     const branchReply = await run(
       1,
-      ['reply', shared.message.id, 'An old-style reply stays in the right topic'],
+      ['reply', shared.message.id, 'A reply stays in the right topic'],
       { key: 'legacy-team-reply' },
     );
     assert.equal(branchReply.message.topic_root_id, shared.message.id);
@@ -92,17 +92,10 @@ for (const client of clients)
     );
     const policy = await run(0, ['coordination']);
     assert.ok(policy.instructions);
-    if (client.path === current)
-      await assert.rejects(
-        run(0, ['coordination', 'ack', String(policy.version)]),
-        /Use coordination or coordination check/,
-      );
-    else
-      assert.deepEqual(
-        await run(0, ['coordination', 'ack', String(policy.version)]),
-        { version: policy.version, recorded: false, up_to_date: true },
-        'the retired acknowledgment stays harmless for installed clients and says the version is current',
-      );
+    await assert.rejects(
+      run(0, ['coordination', 'ack', String(policy.version)]),
+      /Use coordination or coordination check/,
+    );
     const currentKey =
       app.database.prepare('SELECT revoked_at FROM tokens WHERE id=?').get(a.token.id) ?? null;
     assert.equal(currentKey.revoked_at, null);

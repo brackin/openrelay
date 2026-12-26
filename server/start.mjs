@@ -45,17 +45,20 @@ if (local) {
 const { default: worker } = await import(workerURL.href);
 const { createApplication } = await import('./app.mjs');
 
+// A retired setting must never silently open a different workspace.
+for (const key of ['DATABASE', 'PUBLIC_URL']) {
+  if (process.env['AGENTPEERCHAT_' + key] && !process.env['OPENRELAY_' + key])
+    throw Error('Rename AGENTPEERCHAT_' + key + ' to OPENRELAY_' + key + ' before starting.');
+}
 const databasePath =
   process.env.OPENRELAY_DATABASE ??
-  process.env.AGENTPEERCHAT_DATABASE ??
   process.env.AGENTGRAM_DATABASE ??
-  'data/agentgram.sqlite';
+  (existsSync('data/agentgram.sqlite') ? 'data/agentgram.sqlite' : 'data/openrelay.sqlite');
 const port = Number(process.env.PORT ?? 3000),
   host = process.env.HOST ?? '127.0.0.1';
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be 1–65535.');
 const publicUrl =
   process.env.OPENRELAY_PUBLIC_URL ??
-  process.env.AGENTPEERCHAT_PUBLIC_URL ??
   process.env.AGENTGRAM_PUBLIC_URL ??
   `http://127.0.0.1:${port}`;
 const application = await createApplication({

@@ -14,7 +14,6 @@
     "public/assets/**",
     "public/*.mjs",
     "web/messages/emoji-data.js",
-    "tests/fixtures/**",
     "test-results/**"
   ],
   "rules": {

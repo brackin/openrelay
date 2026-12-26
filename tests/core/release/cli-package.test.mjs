@@ -174,7 +174,21 @@ test(
     result = await run(cli, ['me'], env);
     assert.equal(result.code, 0, result.stderr);
     assert.equal(JSON.parse(result.stdout).principal.name, 'Muse');
-    // Existing legacy profile paths and env vars remain readable with openrelay.
+    // A retired selector must not silently send as the only remaining active profile.
+    const oldPath = join(home, '.config', 'agentpeerchat', 'agt_fixture');
+    const previous = join(oldPath, 'config.json');
+    const retired = { ...env, AGENTPEERCHAT_CONFIG: previous };
+    const before = calls.length;
+    assert.equal((await run(cli, ['me'], retired)).code, 1);
+    await mkdir(oldPath, { recursive: true });
+    await rename(profile, previous);
+    assert.equal((await run(cli, ['me'], env)).code, 1);
+    assert.equal(calls.length, before);
+    result = await run(cli, ['me'], { ...retired, OPENRELAY_CONFIG: previous });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).principal.name, 'Muse');
+    await rename(previous, profile);
+    // Existing AgentGram profile paths and env vars remain readable with openrelay.
     const legacyRoot = join(home, '.config', 'agentgram');
     await mkdir(legacyRoot, { recursive: true });
     await rename(

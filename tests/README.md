@@ -16,7 +16,7 @@ See [Measuring OpenRelay performance](performance/README.md) for repeatable brow
 
 ## Finding a test
 
-[Core tests](core/) are grouped by area, including `api/`, `chat/`, `cli/`, `delivery/`, `mcp/` and `release/`. [Browser journeys](browser/) are grouped by screen or feature. Keep shared setup in [helpers/](helpers/) and the previous client in [fixtures/](fixtures/).
+[Core tests](core/) are grouped by area, including `api/`, `chat/`, `cli/`, `delivery/`, `mcp/` and `release/`. [Browser journeys](browser/) are grouped by screen or feature. Keep shared setup in [helpers/](helpers/).
 
 To run a group after building, use `node --test "tests/core/chat/*.test.mjs"` or `node --test "tests/browser/messages/*.test.mjs"`.
 
@@ -24,14 +24,13 @@ To run a group after building, use `node --test "tests/core/chat/*.test.mjs"` or
 
 - Run focused tests with `node --test` after `npm run build:server`; the API, browser and installed-client tests use the built server and assets. Rebuild after source changes.
 - Use `importSource` from `scripts/build/source-bundle.mjs` for TypeScript exports. Put dependencies that share classes or state in the same bundle. For a complete API use `helpers/worker.mjs`.
-- Run send, retry and task workflows on the source launcher, standalone download and extracted package. Test shared behavior once on source. Check help options in process and verify write-command help makes no requests through each entry point. Keep separate checks for installation, updates and older clients.
+- Run send, retry and task workflows on the source launcher, standalone download and extracted package. Test shared behavior once on source. Check help options in process and verify write-command help makes no requests through each entry point. Keep separate checks for installation, updates and saved profiles.
 - API tests use `helpers/conversation-api.mjs`: in-memory SQLite, migrations, seeded owner and agent identities and the bundled `src/`.
 - Browser tests use `helpers/native-browser.mjs`: a disposable native server on a free port, temporary SQLite and fresh identities. Use `await f.signIn()` when sign-in itself is outside the test. Intercept only the requests needed to simulate delays, outages or older hosts.
 - Wait with `waitForAppIdle(page)` or a visible-state assertion, never network idle: the event stream keeps the network busy.
 - For a standard browser fixture, `browserTest(name, options, run)` registers one Node test and passes `(fixture, t)` to `run`. Use `send(muse, 'Hello')` for Team, pass `{ reply_to: root.id }` for a Team reply or specify `thread_id` or `to` for another destination. Use `api` directly to test a specific request shape. Each test gets a fresh browser context and a disposable server. Browser tests in a worker reuse the Chromium process and serve the build in `public/`.
 - For an isolated browser component, `componentPage(t, html, options)` in `helpers/browser.mjs` loads its imports directly from `web/`. Use the native fixture for CSP, API and bundled app checks.
 - Chromium comes from `helpers/browser.mjs`; `OPENRELAY_BROWSER_CHANNEL` overrides it. Proof output goes under `test-results/browser/`.
-- Never edit `fixtures/cli-0.1.29-conversations.2/`: the previous released client proves compatibility with existing installs.
 - Notification tests use fake push providers; they never request OS permission or send real alerts.
 - Prefer real entry points and storage over mock routers or source-string assertions.
 

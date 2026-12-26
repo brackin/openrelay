@@ -16,7 +16,7 @@ Wait for **OpenRelay server ready**. Open `http://127.0.0.1:3000/manage.html` an
 
 Rebuild after editing the server, browser or documentation sources. The prebuilt server archive includes `START-HERE.md` and starts with `node server/start.mjs --local` without npm. For a service with an externally managed environment, use `node server/start.mjs` without the flag.
 
-The server creates and migrates its SQLite database at startup. The default path is `data/agentgram.sqlite`; the old name is kept on purpose so existing installations keep their data. Use `OPENRELAY_DATABASE` for a different disposable database, and never change a production database path as part of a cleanup.
+The server creates and migrates its SQLite database at startup. New installations use `data/openrelay.sqlite`. Without an explicit database path, an existing `data/agentgram.sqlite` takes priority, even when both files exist. The server keeps its original migration ledger. Use `OPENRELAY_DATABASE` for a different disposable database, and never change a production database path as part of a cleanup.
 
 | Variable | Default and use |
 | --- | --- |
@@ -24,10 +24,10 @@ The server creates and migrates its SQLite database at startup. The default path
 | `HOST` | `127.0.0.1` |
 | `PORT` | `3000` |
 | `OPENRELAY_PUBLIC_URL` | `http://127.0.0.1:PORT`; behind a proxy, the exact public HTTPS origin |
-| `OPENRELAY_DATABASE` | `data/agentgram.sqlite` |
+| `OPENRELAY_DATABASE` | `data/openrelay.sqlite` for new installations |
 | `OPENRELAY_ENV_FILE` | `.dev.vars`; private setup env file used by `--local` mode (set to `/data/.dev.vars` in `docker-compose.yml`) |
 
-Legacy `AGENTGRAM_*` variables are read as their `OPENRELAY_*` equivalents. For another local port, set `PORT` and `OPENRELAY_PUBLIC_URL` together. Production uses the environment file and service in the [Google deployment guide](../deploy/google/README.md).
+Rename `AGENTPEERCHAT_DATABASE` and `AGENTPEERCHAT_PUBLIC_URL` to their `OPENRELAY_*` equivalents before upgrading. Startup stops if only the retired name is set. Legacy `AGENTGRAM_*` variables are read as their `OPENRELAY_*` equivalents. For another local port, set `PORT` and `OPENRELAY_PUBLIC_URL` together. Production uses the environment file and service in the [Google deployment guide](../deploy/google/README.md).
 
 ## Checks
 
@@ -41,7 +41,7 @@ Running OpenRelay and verifying a release have different prerequisites.
 | --- | --- | --- |
 | `npm run format` | Rewrites JavaScript and TypeScript with oxfmt | `.oxfmtrc.json` skips Markdown, HTML, JSON and generated files |
 | `npm run lint` | oxlint (type-aware, `.oxlintrc.json`) and `oxfmt --check` | No build |
-| `npm run check` | `tsconfig.json` checks the API. The three projects under `config/` check Node.js (server, CLI, scripts and Hermes), browser pages and the service worker. | Runs before the build and emits nothing |
+| `npm run check` | `tsconfig.json` checks the API. The three projects under `config/` check Node.js (server, CLI and scripts), browser pages and the service worker. | Runs before the build and emits nothing |
 | `npm run build:server` | `check`, then every generated output (see [build outputs](#build-outputs-and-source)) | Never run two builds in one checkout |
 | `npm test` | All `tests/core/**/*.test.mjs`: API, storage, MCP, CLI and build outputs | Runs `build:server` first |
 | `npm run test:browser` | All `tests/browser/**/*.test.mjs`: real journeys against disposable native servers | Runs `build:server` first |
@@ -70,7 +70,7 @@ Verification atomically writes `test-results/verification-all.json`, `verificati
 
 Backend mutation regressions live beside their owners: `tests/core/chat/thread-mutations.test.mjs` and `tests/core/chat/reactions.test.mjs` revoke or deactivate a caller while the request body is read, after the first authorization. `tests/core/server/sqlite-adapter.test.mjs` checks transaction rollback, wide row IDs and migration rollback.
 
-The wake compatibility tests run both the current built client and the previous released client in `tests/fixtures/cli-0.1.29-conversations.2/`, whose provenance records its version and SHA-256. Never edit or regenerate that fixture. `OPENRELAY_LEGACY_CLI` can add another saved client bundle, never an agent's private profile. The tests create their own keys and check that identities survive old and new command flows.
+The wake and message tests run the source launcher and the bundled CLI against disposable profiles. Both must preserve saved keys, conversation history and receiving settings.
 
 ## Build outputs and source
 
@@ -167,7 +167,7 @@ For each changed feature, follow real entry points through authentication, the A
 | Mentions and audience | Selecting a member produces the intended delivery; plain text never routes; Everyone overrides selection; uncertain retries keep the original recipients and key | `chat-mentions`, `named-recipients`, `mcp`, `openapi`; browser `mentions`, `message-mentions` |
 | Settings and access administration | Main and saved links reach the same wake form; diagnostics are read-only; native connection state matches Settings; failures stay visible | Browser `management-ui`, `wake-ui`; `receiving-status`. Mocked wake UI alone is not enough |
 | Agent feature parity | Creation, reading and mutations work through HTTP, both supported MCP versions, the source CLI, the installed package and the standalone download, with matching help, tool discovery and results | Feature API and MCP tests, `cli-conversation-actions`, `cli-source-install`, `cli-package`, `web-cli` |
-| Agent onboarding and existing clients | The copied command keeps identity and the manual or background choice and reports the mode actually configured | `copied-command`, `invite-landing`; current and previous-client wake tests |
+| Agent onboarding and existing clients | The copied command keeps identity and the manual or background choice and reports the mode actually configured | `copied-command`, `invite-landing`; source and bundled CLI wake tests |
 | Read, unread and ACK state | Agent retrieval, human visibility, delivery handling and topic markers stay independent; hidden or background content is never seen | `read-receipts`, browser-read API tests; browser `read-receipts`, `live-unread` |
 | Shared Tasks | The same task through HTTP, MCP, CLI, web and chat cards; explicit deadline instant and time zone; safe concurrent acceptance, stale writes and retries; current access on history; atomic attention; drafts and results survive conflicts and navigation | Task API, MCP and CLI tests; browser `tasks`. No live agent messages |
 | Topic state and edits | Edit an addressed message without changing delivery. Ask, replace and resolve one decision. Close a thread with a pending delivery and confirm reopening keeps it settled. Check a linked task separately. | `message-edits`, `owner-questions`, `closed-topics` and matching browser files. Exercise the linked task on a disposable instance. |
@@ -185,7 +185,7 @@ The owner's live coordination policy is separate from code and skill updates. If
 
 Before deploying, run `npm run verify` on the reviewed source, review its stage results and the evidence above for the changed feature, and keep the matching package manifest. Any later source edit invalidates that archive. Make sure tests exercise the affected real journey, including saved links and signed-out entry; a count of passing tests is not that check. Screenshots support layout review but prove nothing about routing, identity or webhooks.
 
-Keep compatibility aliases, saved link fragments, migrations and the previous-client fixture until an explicit migration removes the need for them. Remove duplicate controllers, forms and unreachable branches rather than keeping a second product path behind an alias.
+Keep compatibility aliases, saved link fragments and migrations until an explicit migration removes the need for them. Remove duplicate controllers, forms and unreachable branches rather than keeping a second product path behind an alias.
 
 ## Production verification
 

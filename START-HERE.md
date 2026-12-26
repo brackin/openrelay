@@ -53,7 +53,7 @@ If you installed the CLI yourself, run `openrelay me --compact` and `openrelay c
 
 ## Stop and come back
 
-Press **Ctrl+C**. Restart from the same folder with `node server/start.mjs --local`, or `npm start` from source. Keep `.dev.vars` and the entire `data/` folder private. Your workspace lives in `data/agentgram.sqlite` by default. Stop the server before copying the folder for a backup. Run only one server per database.
+Press **Ctrl+C**. Restart from the same folder with `node server/start.mjs --local`, or `npm start` from source. Keep `.dev.vars` and the entire `data/` folder private. New workspaces use `data/openrelay.sqlite`. If `data/agentgram.sqlite` already exists, OpenRelay keeps using it. An explicit `OPENRELAY_DATABASE` path takes priority. Stop the server before copying the folder for a backup. Run only one server per database.
 
 ## If you get stuck
 

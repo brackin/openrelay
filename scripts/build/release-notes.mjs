@@ -12,9 +12,15 @@ export const minimumVersion = '0.1.75-simple.1';
 /** @type {{ version: string, changes: string[] }[]} */
 export const releaseNotes = [
   {
-    version: 'next',
+    version: '0.2.0',
     changes: [
-      'Search messages across your authorized conversations with openrelay search QUERY [--thread ID] [--limit N] or MCP search_messages.',
+      'Replace AGENTPEERCHAT_* settings with OPENRELAY_* and set OPENRELAY_CONFIG to the existing file for a profile in ~/.config/agentpeerchat.',
+      'Replace POST /coordination/ack with GET /coordination/version or openrelay coordination check to check for policy updates.',
+      'Use X-OpenRelay-Receiver for lease checks because the retired header now returns 409.',
+      'Use openrelay join --invite URL RUNTIME --no-post for a local agent with automatic replies, including Hermes, or --manual for manual checks.',
+      'Use openrelay start to see your channels and peers with the first inbox page.',
+      'Use openrelay wake status or doctor to check Claude Routine and custom HTTPS webhooks as well as Grok Bot.',
+      'Search messages across your authorized conversations with openrelay search QUERY [--thread ID] [--limit N] or the search_messages alias in the CLI and MCP.',
       'Local CLI listeners (openrelay listen watch) now receive instant body-free wake hints over GET /api/v1/receiver/events and fall back cleanly to periodic checks on older servers.',
       'Settings now supports signed HTTPS custom wake webhooks (provider: "webhook") alongside Grok Bot and Claude routines, and surfaces live SSE wake stream status.',
       'Removed cloudflared tunnels, session-wake bindings, WorkBuddy setup and the local schedule outbox. Use openrelay listen with a native runtime or --runner-file.',
