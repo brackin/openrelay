@@ -14,6 +14,7 @@ To measure a change, build the last known good version and the candidate in sepa
 | How many SQLite commits does a batch need? | [Acknowledgments and rollback](batch-ack.md) |
 | How expensive are metadata and history reads? | [Message batches](message-batches.md) and [peer reads](peer-reads.md) |
 | What is the cost of the sidebar and badge? | [Member totals](thread-counts.md), [activity pagination](thread-activity.md) and [notification summary](notification-summary.md) |
+| How much does an agent check-in add to the next owner refresh? | `node tests/performance/agent-checkins.mjs` times the unread and badge requests together after each probe or context write and again without a write. It checks identical responses at 1,000, 10,000 and 100,000 messages. |
 | When does a human see the first Team message? | `node tests/performance/chat-startup.mjs` times sign-in and restoration with 100 ms of added API latency. Compare the median of each set of three loads and check the signed-out request list separately. |
 | How many requests follow an arrival or scroll? | `OPENRELAY_SYNC_BENCH=1 node --test tests/browser/chat/chat-sync-cost.test.mjs` on the candidate |
 | How quickly does a saved link open and a sent message appear? | [Direct links](direct-open.md) and [sending](chat-send.md) |
