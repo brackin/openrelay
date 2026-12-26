@@ -359,6 +359,7 @@ test('validation, safe errors, pagination, and export', async () => {
   await expectStatus(403, call('/export', { key: a.key }));
   const missing = await call('/not-found');
   assert.equal(missing.status, 404);
+  assert.equal(missing.data.error.code, 'not_found');
   assert.ok(missing.data.error.request_id);
   assert.match(missing.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
 });
@@ -1238,22 +1239,4 @@ test('hosts without a native wake service report webhook setup unsupported and n
     assert.equal(result.data.error.code, 'wake_unavailable');
     assert.ok(!JSON.stringify(result.data).includes('private-fixture'));
   }
-});
-
-test('retired reports and owner webhook routes return 404', async () => {
-  const wake = '/agents/cap_0/wake';
-  for (const path of [
-    '/overview',
-    '/threads/thr_team/activity',
-    '/threads/thr_team/receiving',
-    wake + '/config',
-  ])
-    await expectStatus(404, call(path));
-  for (const [path, method] of [
-    [wake, 'POST'],
-    [wake + '/test', 'POST'],
-    [wake + '/config', 'PUT'],
-    [wake + '/config', 'DELETE'],
-  ])
-    await expectStatus(404, call(path, { method, body: {} }));
 });

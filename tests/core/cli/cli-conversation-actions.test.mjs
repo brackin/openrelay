@@ -434,26 +434,25 @@ test('invalid reply input fails safely before target reads, and global help rema
     ['--idempotency-key', '--file', '-'],
     ['--'],
   ];
-  for (const command of ['reply', 'topic-reply']) {
-    for (const flags of invalid) {
-      const result = await f.run(1, [command, root.id, ...flags], { input: 'valid input' });
-      assert.equal(result.code, 1, JSON.stringify(flags));
-      assert.doesNotMatch(
-        result.stderr + result.stdout,
-        /private-filename-not-for-errors|may already be saved/,
-      );
-    }
-    for (const input of ['', ' \n', '汉'.repeat(5462), Buffer.from([0xff]), '\0'.repeat(16384)]) {
-      const result = await f.run(1, [command, root.id, '--file', '-'], { input });
-      assert.equal(result.code, 1);
-      assert.doesNotMatch(result.stderr, /may already be saved/);
-    }
+  // Both aliases call sendText. Exercise every invalid input once, then
+  // verify that each entry point rejects an unknown option before a read.
+  for (const flags of invalid) {
+    const result = await f.run(1, ['reply', root.id, ...flags], { input: 'valid input' });
+    assert.equal(result.code, 1, JSON.stringify(flags));
+    assert.doesNotMatch(
+      result.stderr + result.stdout,
+      /private-filename-not-for-errors|may already be saved/,
+    );
   }
-  for (const command of ['reply', 'topic-reply'])
-    for (const flag of ['--unknown', '-x']) {
-      const result = await f.run(1, [command, root.id, flag], { entry: 'scripts/agent.mjs' });
-      assert.equal(result.code, 1, command + ' ' + flag);
-    }
+  for (const input of ['', ' \n', '汉'.repeat(5462), Buffer.from([0xff]), '\0'.repeat(16384)]) {
+    const result = await f.run(1, ['topic-reply', root.id, '--file', '-'], { input });
+    assert.equal(result.code, 1);
+    assert.doesNotMatch(result.stderr, /may already be saved/);
+  }
+  for (const command of ['reply', 'topic-reply']) {
+    const result = await f.run(1, [command, root.id, '--unknown'], { entry: 'scripts/agent.mjs' });
+    assert.equal(result.code, 1, command);
+  }
   // send, direct and json once posted a mistyped option as the message's text.
   for (const args of [
     ['send', 'thr_team', 'Done', '--reply-to', root.id],
@@ -699,7 +698,7 @@ test('compact reads keep complete messages, human names, cursors and quiet updat
 });
 
 for (const distribution of distributions)
-  test(`Team file sends preserve literal input, recipient choices and safe retries; ACK requires message IDs (${distribution})`, async (t) => {
+  test(`Team file sends preserve literal input, recipient choices and safe retries (${distribution})`, async (t) => {
     const f = await fixture(t, { distribution });
     const content =
       '\uFEFF@Beta, $HOME $(literal) `backticks` "quotes" 👋\n--help --profile --idempotency-key --file\n';
@@ -730,6 +729,8 @@ for (const distribution of distributions)
       [f.agents[1].principal.id],
     );
     assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n, 1);
+    // Every launcher has exercised the lost response, replay, literal text and delivery.
+    if (distribution !== 'source') return;
     const changed = await f.run(
       0,
       ['team-send', '--file', '-', '--mention', '@Beta', '--idempotency-key', key],
@@ -793,27 +794,16 @@ for (const distribution of distributions)
 test('invalid Team input and mixed ACK identifiers are rejected without requests', async (t) => {
   const f = await fixture(t);
   const message = await f.send(0, { thread_id: 'thr_team' });
-  const content = 'Valid text';
+  // Shared file, stdin and option validation is covered by the reply cases.
   for (const args of [
     [],
-    ['--file'],
-    ['--file', '--help'],
-    ['--file', '--profile', f.agents[0].principal.id],
-    ['text', '--file', '-'],
-    ['--file', '-', 'text'],
-    ['--file', '-', '--file', '-'],
     ['unquoted', 'words'],
     ['--unknown'],
-    ['--file', '-', '--unknown'],
     ['--file', '-', '--all', '--mention', '@Beta'],
-    ['--file', '-', '--idempotency-key', 'a', '--idempotency-key', 'b'],
-    ['--'],
   ]) {
-    const invalid = await f.run(0, ['team-send', ...args], { input: content });
+    const invalid = await f.run(0, ['team-send', ...args], { input: 'Valid text' });
     assert.equal(invalid.code, 1, args.join(' '));
   }
-  for (const input of ['', ' ', Buffer.from([0xc3, 0x28]), 'x'.repeat(16385)])
-    assert.equal((await f.run(0, ['team-send', '--file', '-'], { input })).code, 1);
   for (const args of [
     [],
     ['341'],

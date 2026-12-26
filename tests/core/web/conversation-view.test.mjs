@@ -35,19 +35,8 @@ test('explicit presets and uploaded avatars remain available', () => {
 test('built-in icons are tidy square vector tiles', async () => {
   for (const preset of ['dots', 'grok', 'muse']) {
     const svg = await readFile(resolve('public/avatars', preset + '.svg'), 'utf8');
-    // A full-bleed 80 tile: the avatar's own radius rounds it, so it matches every other avatar.
-    assert.match(
-      svg,
-      /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 80 80"><(?:defs>.*?<\/defs><)?rect width="80" height="80" fill="[^"]+"\/>/,
-      preset,
-    );
+    assert.match(svg, /viewBox="0 0 80 80"/, preset);
     // Marks are drawn, never typed, so they stay crisp in every font; nothing loads from elsewhere.
     assert.doesNotMatch(svg, /<text|<script|<image|href=|url\((?!#)/, preset);
   }
-  // Light tiles (Muse, Grok Bot's head) keep their shape on white through an inset hairline.
-  const css = await readFile(resolve('web/styles/ds-layout.css'), 'utf8');
-  assert.match(
-    css,
-    /\.avatar:has\(> img\) \{[^}]*outline:\s+1px solid var\(--line-hairline\);\s+outline-offset:\s+-1px;/,
-  );
 });

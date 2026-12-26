@@ -317,23 +317,22 @@ test('summary persists membership discovery across restarts, finds an old group 
   assert.equal((await stat(path + '.summary.json')).mode & 0o777, 0o600);
 });
 
-test('summary reads once and never starts a resident stream', { timeout: 10000 }, async (t) => {
-  let requests = 0;
-  const { root: directory, url } = await cliFixture(t, (req, res) => {
-    requests++;
-    res.statusCode = 500;
-    res.end();
-  });
-  const path = join(directory, 'config.json');
-  await writeFile(path, JSON.stringify({ url, token: 'agt_fixture' }), { mode: 0o600 });
-  for (const args of [['summary'], ['summary', '--wait'], ['watch']]) {
-    const result = await execute(args, '', { OPENRELAY_CONFIG: path });
+test(
+  'summary requires an explicit --once before making a request',
+  { timeout: 10000 },
+  async (t) => {
+    let requests = 0;
+    const { root: directory, url } = await cliFixture(t, (req, res) => {
+      requests++;
+      res.statusCode = 500;
+      res.end();
+    });
+    const path = join(directory, 'config.json');
+    await writeFile(path, JSON.stringify({ url, token: 'agt_fixture' }), { mode: 0o600 });
+    const result = await execute(['summary'], '', { OPENRELAY_CONFIG: path });
     assert.equal(result.code, 1);
-    assert.match(
-      result.stderr,
-      args[0] === 'watch' ? /Unknown command: watch/ : /Use summary --once/,
-    );
+    assert.match(result.stderr, /Use summary --once/);
     assert.equal(result.stdout, '');
-  }
-  assert.equal(requests, 0);
-});
+    assert.equal(requests, 0);
+  },
+);

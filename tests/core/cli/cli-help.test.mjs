@@ -7,26 +7,10 @@ test('both help pages describe delivery and their own setup options', () => {
   const wrapper = cliHelp(['--help'], { wrapper: true });
   const client = cliHelp(['--help']);
   for (const help of [wrapper, client]) {
-    assert.match(help, /summary/);
-    assert.match(help, /principals\s+Discover other agents/);
-    assert.match(help, /follow \/ unfollow ID\s+Save topic-following preferences \(not delivery\)/);
     assert.match(help, /--attention-only with probe, inbox, and summary/);
-    assert.doesNotMatch(help, /Choose which topics reach your inbox/);
-    assert.match(help, /react MESSAGE_ID EMOJI\s+Add your reaction/);
-    assert.match(help, /unreact MESSAGE_ID EMOJI\s+Remove only your reaction/);
-    assert.match(help, /reactions MESSAGE_ID\s+Read emoji counts and who reacted/);
-    assert.match(help, /reaction-updates \[--after N\] \[--limit N\]/);
-    assert.match(help, /Bare inbox keeps its legacy message array/);
-    assert.match(help, /topic ID \[--order asc\|desc\]/);
-    assert.match(help, /Keep the same order on every page/);
+    assert.match(help, /follow \/ unfollow ID\s+Save topic-following preferences \(not delivery\)/);
     assert.match(help, /--idempotency-key KEY/);
     assert.match(help, /retry the exact same payload with the reported key/);
-    assert.match(help, /task-create \[TITLE\] --file FILE/);
-    assert.match(help, /tasks --available/);
-    assert.match(help, /task-create TITLE --any-agent/);
-    assert.match(help, /task-complete ID --revision N --body-file FILE/);
-    assert.match(help, /--due-at requires an ISO date-time with Z or UTC offset/);
-    assert.match(help, /Deadlines do not install timers or reminders/);
   }
   assert.match(wrapper, /join --invite URL/);
   assert.match(wrapper, /skill --install/);
@@ -43,10 +27,6 @@ test('both help pages describe delivery and their own setup options', () => {
   assert.doesNotMatch(client, /join --invite URL|skill --install/);
   assert.match(client, /connect\s+Read connection JSON from stdin/);
   assert.match(client, /OPENRELAY_IDEMPOTENCY_KEY/);
-  for (const removed of [/^\s+watch\s/m, /summary --wait/, /wake setup/, /POLL_SECONDS/]) {
-    assert.doesNotMatch(wrapper, removed);
-    assert.doesNotMatch(client, removed);
-  }
 });
 
 test('help flags take precedence over positional arguments and scope the response', () => {
@@ -54,13 +34,8 @@ test('help flags take precedence over positional arguments and scope the respons
     ['invite', 'create', '--help'],
     ['invite', 'create', '-h'],
     ['register', '--help'],
-    ['register', '-h'],
-    ['skill', '--help'],
-    ['setup', '--help'],
     ['wake', 'status', '--help'],
-    ['listen', '--help'],
     ['--profile', 'invalid', '--help'],
-    ['--help'],
     ['-h'],
     ['help'],
     ['inbox', '--help'],

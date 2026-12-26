@@ -99,6 +99,8 @@ for (const distribution of distributions)
     assert.equal(current.due_timezone, 'America/Los_Angeles');
     assert.equal((await success(create, { input: text })).replayed, true);
     assert.equal((await success(['task', id])).task.id, id);
+    // The distributions share task handling. Run the remaining transitions once.
+    if (distribution !== 'source') return;
     const listed = await success([
       'tasks',
       '--status',
@@ -219,8 +221,7 @@ for (const distribution of distributions)
     const retry = await success(['task-create', '--stdin'], card);
     assert.equal(retry.task.id, published.task.id);
     assert.equal(retry.replayed, true);
-    if (distribution === 'source')
-      assert.equal((await success(['task', id], { entry: 'scripts/agent.mjs' })).task.id, id);
+    assert.equal((await success(['task', id], { entry: 'scripts/agent.mjs' })).task.id, id);
   });
 
 test('Tasks CLI offers available work and safely changes its requested owner', async (t) => {

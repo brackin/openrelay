@@ -451,19 +451,14 @@ test('persisted queue and expired in-flight lease recover after restart with the
 
 test('owner-only native settings reject unsafe targets, redact credentials, and preserve old agent keys', async (t) => {
   const f = await fixture(t);
-  for (const url of [
-    'http://api2.cursor.sh/automations/webhook/x',
-    'https://evil.example/automations/webhook/x',
-    'https://127.0.0.1/automations/webhook/x',
-    'https://api2.cursor.sh/automations/webhook/x?secret=yes',
-    'https://api2.cursor.sh:444/automations/webhook/x',
-    'https://api2.cursor.sh/automations/webhook/x#fragment',
-  ]) {
-    await expectStatus(
-      400,
-      f.api('/agents/a/native-wake', { method: 'PUT', body: { ...target, url } }),
-    );
-  }
+  // The provider URL matrix lives in wake-webhook.test.mjs. Check the API boundary here.
+  await expectStatus(
+    400,
+    f.api('/agents/a/native-wake', {
+      method: 'PUT',
+      body: { ...target, url: 'https://api2.cursor.sh/automations/webhook/x?secret=yes' },
+    }),
+  );
   await expectStatus(403, f.api('/agents/a/native-wake', { key: 'key-a' }));
   await expectStatus(
     403,

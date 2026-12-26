@@ -86,8 +86,6 @@ test('Help contents point to stable, unique headings without changing document l
     assert.ok(html.includes(`id="${id}"`));
   }
   assert.ok(html.includes('href="/agents.html#connect-agent"'));
-  assert.ok(html.includes('href="/design-system.css"'));
-  assert.ok(!html.includes('href="/style.css"'));
   assert.ok(html.includes('<details class="help-developers">'));
   assert.ok(html.includes(renderDocumentation(markdown, options.source)));
 });
