@@ -19,7 +19,9 @@ The fixture seeds an in-memory SQLite database with interleaved deliveries for t
 
 ## Counts per phase
 
-Both 20 and 50,000 pending deliveries per recipient gave the same statement counts on Node 24.23.0 and SQLite 3.54.1. The benchmark records `COUNT(*)` statements prepared against `deliveries` inside `runOnce()`.
+The original runs used Homebrew Node 24.23.0 with SQLite 3.55.0. The benchmark reads `sqlite_version()` from the fixture connection because a dynamically linked library can differ from the version in Node’s build metadata.
+
+Both 20 and 50,000 pending deliveries per recipient gave the same statement counts. The benchmark records `COUNT(*)` statements prepared against `deliveries` inside `runOnce()`.
 
 | Phase | Polls | `d7639ac` | Deferred counts |
 | --- | ---: | ---: | ---: |

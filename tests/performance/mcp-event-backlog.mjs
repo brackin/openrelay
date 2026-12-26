@@ -72,6 +72,7 @@ function measure(db, events, advance) {
 for (const size of [20, 50000]) {
   test(`MCP dispatch with ${size} pending deliveries`, async (t) => {
     const { db, principalId, send } = await backlog(t, size);
+    const sqlite = db.prepare('SELECT sqlite_version() AS version').get().version;
     let stamp = Date.now() + 60000,
       phase = 'first';
     const calls = [];
@@ -112,7 +113,18 @@ for (const size of [20, 50000]) {
       assert.equal(queue.get().accepted_seq, batch);
       assert.equal(queue.get().target_seq, next);
       assert.equal(queue.get().state, 'queued');
-      t.diagnostic(JSON.stringify({ size, first, held, dropped, retries, slowRetry }));
+      t.diagnostic(
+        JSON.stringify({
+          size,
+          node: process.version,
+          sqlite,
+          first,
+          held,
+          dropped,
+          retries,
+          slowRetry,
+        }),
+      );
     } finally {
       await events.close();
     }
