@@ -2,6 +2,13 @@ import assert from 'node:assert/strict';
 import { draftGroupPrefix } from '../../web/chat/draft-store.js';
 import { nativeBrowserFixture } from './native-browser.mjs';
 
+// The thread can finish loading while its panel is still sliding into place.
+export async function waitForTopicEntrance(page) {
+  await page
+    .locator('#topic-panel')
+    .evaluate((panel) => Promise.all(panel.getAnimations().map((animation) => animation.finished)));
+}
+
 export async function randomChannelFixture(t) {
   const f = await nativeBrowserFixture(t);
   await f.start();

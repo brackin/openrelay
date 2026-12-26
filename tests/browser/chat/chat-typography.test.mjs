@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { browserTest, nativeBrowserFixture as fixture } from '../../helpers/native-browser.mjs';
 import { captureProof } from '../../helpers/browser.mjs';
+import { waitForTopicEntrance } from '../../helpers/chat-browser.mjs';
 
 const dates = {
   old: {
@@ -241,6 +242,7 @@ browserTest(
           await page.locator(`#messages .message[data-message="${root.id}"] .message-text`).click();
           await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
           await page.locator('#topic-root .message').waitFor();
+          await waitForTopicEntrance(page);
         }
         const input = page.locator('#' + prefix + '-message');
         await input.fill('');
