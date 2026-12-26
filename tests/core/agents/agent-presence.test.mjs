@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { migrate } from '../../../server/sqlite.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
 
 async function presence(f, principal = f.a) {
@@ -174,4 +175,89 @@ test('agents can share the same oldest pending message and acknowledge it indepe
   const after = await read();
   assert.equal(after.get(f.a.id), undefined);
   assert.equal(after.get(f.b.id), id);
+});
+
+test('upgrading preserves real ACKs behind newer settlements and leaves pending work intact', async (t) => {
+  const { db, call, owner, a, b, c } = await conversationFixture(t, { beforeMigration: '0066' });
+  db.exec(`
+    INSERT INTO threads(id,title,created_by,message_count,last_message_seq)
+      VALUES ('thr_team','Team','owner',4,4);
+    INSERT INTO thread_members SELECT 'thr_team',id FROM principals;
+    INSERT INTO messages(seq,id,thread_id,sender_id,type,content,idempotency_key,request_hash)
+      SELECT column1,'m'||column1,'thr_team','owner','text','"Example"',column1,'hash'
+      FROM (VALUES (1),(2),(3),(4));
+  `);
+  const delivery = db.prepare(
+    'INSERT INTO deliveries(recipient_id,message_seq,acked_at,settled) VALUES (?,?,?,?)',
+  );
+  const earlier = '2024-08-01T09:00:00.000Z';
+  const latest = '2024-08-01T10:00:00.000Z';
+  delivery.run(a.id, 1, latest, 0);
+  delivery.run(a.id, 2, earlier, 0);
+  delivery.run(b.id, 1, earlier, 0);
+  for (const agent of [a, b, c]) delivery.run(agent.id, 3, '2024-08-01T11:00:00.000Z', 1);
+  delivery.run(a.id, 4, null, 0);
+  db.prepare('UPDATE principals SET active=0 WHERE id=?').run(b.id);
+  const rows = () => db.prepare('SELECT * FROM deliveries ORDER BY rowid').all();
+  const before = rows();
+  migrate(db, 'migrations');
+  migrate(db, 'migrations');
+  assert.deepEqual(rows(), before);
+  const read = async (path) => {
+    const { status, data } = await call(path, { key: owner.key });
+    assert.equal(status, 200);
+    return new Map(data.items.map((item) => [item.id, item]));
+  };
+  const activity = await read('/agents/presence');
+  const receiving = await read('/agents/receiving');
+  for (const [agent, ack] of [
+    [a, latest],
+    [b, earlier],
+    [c, null],
+  ]) {
+    assert.equal(activity.get(agent.id).last_active_at, ack);
+    assert.equal(receiving.get(agent.id).last_ack_at, ack);
+    assert.equal(receiving.get(agent.id).pending_count, agent === a ? 1 : 0);
+  }
+  assert.equal(activity.get(b.id).active, 0);
+  assert.equal(receiving.get(b.id).connection_state, 'disabled');
+  assert.equal(receiving.get(a.id).oldest_pending.id, 'm4');
+  const ack = await call('/messages/m4/ack', { key: a.key, body: {} });
+  assert.equal(ack.status, 200);
+  assert.equal((await read('/agents/presence')).get(a.id).last_active_at, ack.data.acked_at);
+  const after = (await read('/agents/receiving')).get(a.id);
+  assert.equal(after.last_ack_at, ack.data.acked_at);
+  assert.equal(after.oldest_pending, null);
+  assert.equal(after.pending_count, 0);
+});
+
+test('activity and probe queries seek real ACKs and pending deliveries separately', async (t) => {
+  const { db, call, owner } = await conversationFixture(t);
+  const prepare = db.prepare.bind(db);
+  const plans = [];
+  db.prepare = (sql) => {
+    if (sql.includes('AS last_ack_at') || sql.includes('AS membership_cursor'))
+      plans.push(
+        prepare('EXPLAIN QUERY PLAN ' + sql)
+          .all()
+          .map((row) => row.detail)
+          .join('\n'),
+      );
+    return prepare(sql);
+  };
+  for (const path of ['/agents/presence', '/agents/receiving'])
+    assert.equal((await call(path, { key: owner.key })).status, 200);
+  assert.equal((await call('/probe')).status, 200);
+  assert.equal(plans.length, 3);
+  const [presence, receiving, probe] = plans;
+  for (const plan of [presence, receiving])
+    assert.match(
+      plan,
+      /SEARCH d USING COVERING INDEX deliveries_recipient_settled_ack \(recipient_id=\? AND settled=\?\)/,
+    );
+  // SQLite 3.54 calls this INDEX and 3.55 calls it COVERING INDEX. Both the count
+  // and oldest pending sequence must search the partial index for this recipient.
+  const pending = /SEARCH \w+ USING (?:COVERING )?INDEX deliveries_pending \(recipient_id=\?\)/g;
+  assert.equal(receiving.match(pending)?.length, 2, receiving);
+  assert.equal(probe.match(pending)?.length, 1, probe);
 });

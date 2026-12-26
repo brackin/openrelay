@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, holdRequest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 const row = (page, message, scope = '#messages') =>
   page.locator(`${scope} .message[data-message="${message.id}"]`);
@@ -122,6 +122,54 @@ browserTest(
     }
   },
 );
+
+for (const drop of ['offline', 'stream'])
+  browserTest(
+    `chat recovers from a stalled snapshot without repeating a send (${drop})`,
+    { timeout: 30000 },
+    async ({ page, app, start, send, muse }) => {
+      let stream,
+        snapshots = 0,
+        posts = 0;
+      const stalled = Promise.withResolvers();
+      app.server.prependListener('request', (request, response) => {
+        if (request.url.startsWith('/api/v1/browser/events?')) stream = response;
+        if (!posts || request.url !== '/api/v1/browser/changes') return;
+        snapshots++;
+        if (snapshots > 1) return;
+        // Leave the original HTTP connection open even after the stream goes away.
+        response.end = () => response;
+        stalled.resolve();
+      });
+      await start();
+      page.on('request', (request) => {
+        if (request.url().endsWith('/api/v1/messages') && request.method() === 'POST') posts++;
+      });
+      const write = await holdRequest(page, '**/api/v1/messages', { afterFetch: true });
+      try {
+        await page.locator('#main-message').fill('Awaiting confirmation');
+        await page.locator('#main-message').press('Enter');
+        await write.requested;
+        await stalled.promise;
+        if (drop === 'offline') {
+          await page.context().setOffline(true);
+          await page.waitForFunction(() => !navigator.onLine);
+        } else stream.socket.destroy();
+        const arrival = await send(muse, 'Sent during the interruption');
+        if (drop === 'offline') await page.context().setOffline(false);
+        await row(page, arrival).waitFor({ timeout: 6000 });
+        assert.equal(await page.locator('#main-send').isDisabled(), true);
+        assert.ok(snapshots >= 2 && snapshots <= 4, `snapshot count: ${snapshots}`);
+      } finally {
+        write.release();
+      }
+      await waitForAppIdle(page);
+      assert.equal(posts, 1);
+      assert.equal(await page.locator('#main-message').inputValue(), '');
+      // The offline notice stays visible for at least four seconds.
+      await page.locator('#workspace-error').waitFor({ state: 'hidden', timeout: 6000 });
+    },
+  );
 
 browserTest(
   'reconnecting catches up channel, thread and new DM arrivals without reloading',

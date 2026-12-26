@@ -102,7 +102,7 @@ export function chooseReply(chat, message) {
   switchReplyDraft(state, key, message && replyAnchor(message));
   clearFeedback('topic');
   part('topic', 'attention').open = false;
-  saveDrafts(state);
+  saveDrafts(state, key);
   renderComposer(chat, 'topic', { restore: true });
   part('topic', 'message').focus({ preventScroll: true });
 }
@@ -128,7 +128,7 @@ function setTargets(chat, prefix, change) {
   delete value.expected;
   if (prefix === 'topic' && value.text)
     value.expected = attentionChoice(state, prefix, value).expected;
-  saveDrafts(state);
+  saveDrafts(state, PANES[prefix].key(state));
   renderComposer(chat, prefix);
 }
 // The targets after one box changes: Everyone replaces the people chosen, and a person replaces
@@ -346,7 +346,7 @@ function wireComposer(chat, prefix) {
     else if (prefix === 'topic' && !value.expected)
       value.expected = attentionChoice(state, prefix, value).expected;
     clearFeedback(prefix);
-    saveDrafts(state);
+    saveDrafts(state, PANES[prefix].key(state));
     renderComposer(chat, prefix);
   };
   chat.mentionComposers.set(

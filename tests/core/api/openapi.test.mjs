@@ -393,8 +393,57 @@ test('owner diagnostics retain optional message fields and carry reply branch na
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM message_reads').get().n, 0);
 });
 
+test('receiving revalidates only the same owner session and fresh, ordered observations', async (t) => {
+  const { call, env, db, signIn, owner, agent, key } = await contractFixture(t);
+  const cookie = await signIn();
+  const route = '/agents/receiving';
+  const original = await call(route, { cookie });
+  assert.deepEqual(Object.keys(original.data).sort(), [
+    'check_resolution_seconds',
+    'items',
+    'observed_at',
+  ]);
+  const first = await call(route + '?known_items=full', { cookie });
+  assert.deepEqual(first.data.items, original.data.items);
+  const version = first.data.items_version;
+  assert.match(version, /^[a-f0-9]{64}$/);
+  const held = route + '?known_items=' + version;
+  const same = await call(held + '&expected_principal_id=' + owner.principal.id, { cookie });
+  assert.equal(same.response.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(same.data, {
+    items_version: version,
+    unchanged: true,
+    observed_at: same.data.observed_at,
+    check_resolution_seconds: 30,
+  });
+  await call(held, { status: 401 });
+  await call(held, { key, status: 403 });
+  await call(held + '&expected_principal_id=another', { cookie, status: 409 });
+  await call(held + '&known_items=full', { cookie, status: 400 });
+  await call(route + '?known_items=invalid', { cookie, status: 400 });
+  const replacement = await call(held, { cookie: await signIn() });
+  assert.deepEqual(replacement.data.items, first.data.items);
+  assert.notEqual(replacement.data.items_version, version);
+
+  // A stream connection changes without a database write.
+  env.AGENT_EVENTS = { connectionCount: () => 1 };
+  const live = await call(held, { cookie });
+  assert.equal(live.data.items[0].event_stream.connected, true);
+  assert.notEqual(live.data.items_version, version);
+  db.prepare("UPDATE tokens SET expires_at='2000-01-01T00:00:00.000Z' WHERE principal_id=?").run(
+    agent.principal.id,
+  );
+  const expired = await call(route + '?known_items=' + live.data.items_version, { cookie });
+  assert.equal(expired.data.items[0].connection_state, 'not_connected');
+  db.exec("UPDATE tokens SET expires_at='2000-01-01T00:00:00.000Z' WHERE kind='session'");
+  await call(held, { cookie, status: 401 });
+});
+
 test('receiving observation errors preserve unknown configuration rather than reporting disconnected services', async (t) => {
   const { call, env, owner } = await contractFixture(t);
+  const { data: before } = await call('/agents/receiving?known_items=full', {
+    key: owner.access_key,
+  });
   env.NATIVE_WAKE = {
     status: async () => {
       throw new Error('Fixture status unavailable');
@@ -405,7 +454,10 @@ test('receiving observation errors preserve unknown configuration rather than re
       throw new Error('Fixture status unavailable');
     },
   };
-  const { data } = await call('/agents/receiving', { key: owner.access_key });
+  const { data } = await call('/agents/receiving?known_items=' + before.items_version, {
+    key: owner.access_key,
+  });
+  assert.notEqual(data.items_version, before.items_version);
   assert.ok(data.items.length);
   for (const item of data.items)
     for (const field of ['native_wake', 'event_wake']) {

@@ -13,6 +13,7 @@ import {
   agentStatus,
   activity,
 } from './settings/settings-session.js';
+import { readReceiving } from './settings/receiving-status.js';
 import { badge, resetPreferences } from './settings/settings-preferences.js';
 import { AgentConnection } from './settings/agent-connection.js';
 import { connectionPath } from './settings/agent-setup.js';
@@ -181,11 +182,10 @@ function markReceivingUnavailable() {
 /** @param {() => boolean} current */
 async function refreshAgents(current) {
   try {
-    const { items, observed_at } = await api('/agents/receiving');
-    if (!current()) return false;
-    if (!Array.isArray(items)) throw new Error('The agent list is unavailable.');
-    state.agents = items;
-    state.observedAt = Date.parse(observed_at) || Date.now();
+    const snapshot = await readReceiving();
+    if (!current() || !snapshot) return false;
+    state.agents = snapshot.items;
+    state.observedAt = snapshot.observedAt || Date.now();
     state.statusLoaded = true;
     if (paused() && settingsView() === 'receiving') {
       markReceivingUnavailable();
@@ -195,7 +195,11 @@ async function refreshAgents(current) {
     return true;
   } catch (error) {
     if (!current()) return false;
-    if (error.status === 401) throw error;
+    // The session expired, lost owner access or no longer matches the page.
+    if ([401, 403, 409].includes(error.status)) {
+      showSignedOut();
+      return false;
+    }
     markReceivingUnavailable();
     setError(
       'Agent status could not be loaded. Shared instructions are still available. Retry to refresh status.',

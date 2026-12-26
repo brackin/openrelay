@@ -3,7 +3,7 @@
 
 /**
  * @typedef {Error & { status?: number, code?: string }} ApiError
- * @typedef {{ method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', data?: unknown, key?: string, onResponse?: (response: Response) => void }} RequestOptions
+ * @typedef {{ method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', data?: unknown, key?: string, signal?: AbortSignal, onResponse?: (response: Response) => void }} RequestOptions
  * @typedef {(path: string, options?: RequestOptions) => Promise<any>} Api
  */
 const session = new EventTarget();
@@ -31,16 +31,17 @@ export const rejected = (error) =>
   error.status >= 400 && error.status < 500 && error.status !== 408;
 /**
  * The fetch options for one request: JSON with a body, and an idempotency key when given.
- * @param {RequestOptions['method']} method @param {unknown} data @param {string | undefined} key
+ * @param {RequestOptions} options
  * @returns {RequestInit}
  */
-function requestInit(method, data, key) {
+function requestInit({ method = 'GET', data, key, signal }) {
+  const timeout = AbortSignal.timeout(15000);
   return {
     method,
     credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',
-    signal: AbortSignal.timeout(15000),
+    signal: signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : timeout,
     headers: {
       ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...(key ? { 'Idempotency-Key': key } : {}),
@@ -65,10 +66,10 @@ export function createApiClient({
       code: result.error?.code,
     });
   }
-  return async function api(path, { method = 'GET', data, key, onResponse } = {}) {
+  return async function api(path, options = {}) {
     let response;
     try {
-      response = await fetch('/api/v1' + path, requestInit(method, data, key));
+      response = await fetch('/api/v1' + path, requestInit(options));
     } catch {
       throw new Error(networkError);
     }
@@ -79,7 +80,7 @@ export function createApiClient({
       throw new Error(responseError);
     }
     if (!response.ok) throw failure(response, result);
-    onResponse?.(response);
+    options.onResponse?.(response);
     return result;
   };
 }
