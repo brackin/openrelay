@@ -1,5 +1,6 @@
 // Human notification feed: addressed deliveries with plain previews and the explicit bulk read.
 import * as z from 'zod/v4';
+import { unreadRange } from '../messages/unread-range';
 import { fail } from '../security';
 import { storedNotificationPreview } from './notification-preview';
 import { lastSummary, many, maybe, num, one, run, shape, text, type Db, type Decoded } from '../db';
@@ -43,12 +44,13 @@ const addressedSummary = lastSummary((db: Db, principal: string) => {
       SELECT COUNT(*) FROM deliveries d
       LEFT JOIN browser_message_reads r ON r.message_seq=d.message_seq AND r.principal_id=d.recipient_id
       CROSS JOIN messages m ON m.seq=d.message_seq
-      WHERE ${addressed} AND d.message_seq<=latest.seq AND r.message_seq IS NULL
+      WHERE ${addressed} AND d.message_seq>=? AND d.message_seq<=latest.seq AND r.message_seq IS NULL
     ) AS unread_count FROM latest`,
     principal,
     principal,
     principal,
     principal,
+    unreadRange(db, principal)?.first ?? '0',
   );
 });
 const isNotificationRow = shape({

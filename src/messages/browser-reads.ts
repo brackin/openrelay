@@ -13,6 +13,7 @@ import {
   reply,
   type Operation,
 } from '../operations';
+import { unreadRange } from './unread-range';
 import { messageId, messageIdList, messageIdsDocs } from './read-receipts';
 import { id, Ok } from '../api-schemas';
 import { BrowserUnreadConversation } from '../status-schemas';
@@ -142,20 +143,27 @@ const changeSummary = lastSummary(
     ) ?? fail(503, 'unavailable', 'Conversation changes are temporarily unavailable.'),
 );
 
-const unreadConversations = lastSummary((db: Db, viewer: string) =>
-  rows(
+const unreadConversations = lastSummary((db: Db, viewer: string) => {
+  const range = unreadRange(db, viewer);
+  // Seek directly to a short tail. With old unread gaps the covering index
+  // still groups by conversation without sorting the entire workspace.
+  const tail = range !== undefined && Number(range.first) > Number(range.latest) * 0.9;
+  const conversations = rows(
     db,
     `WITH unread AS (
-      SELECT m.thread_id, COUNT(*) AS unread_count, MIN(m.seq) AS first_seq, MAX(m.seq) AS latest_seq FROM messages m
-      WHERE m.sender_id<>? AND NOT EXISTS(SELECT 1 FROM browser_message_reads r WHERE r.message_seq=m.seq AND r.principal_id=?)
+      SELECT m.thread_id, COUNT(*) AS unread_count, MIN(m.seq) AS first_seq, MAX(m.seq) AS latest_seq FROM messages m ${tail ? 'NOT INDEXED' : ''}
+      WHERE ${tail ? 'm.seq>=? AND' : ''} m.sender_id<>? AND NOT EXISTS(SELECT 1 FROM browser_message_reads r WHERE r.message_seq=m.seq AND r.principal_id=?)
       GROUP BY m.thread_id)
       SELECT u.thread_id,u.unread_count,m.id AS first_unread_message_id,
         COALESCE(m.topic_root_id,m.id) AS first_unread_topic_id,m.seq AS first_unread_seq,u.latest_seq AS latest_unread_seq
       FROM unread u JOIN messages m ON m.seq=u.first_seq ORDER BY u.first_seq,u.thread_id`,
+    ...(tail ? [range.first] : []),
     viewer,
     viewer,
-  ),
-);
+  );
+  range?.remember(conversations[0]?.first_unread_seq);
+  return conversations;
+});
 const unread = operation({
   method: 'GET',
   path: '/browser/unread',

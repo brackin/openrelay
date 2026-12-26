@@ -19,7 +19,7 @@ import {
   TaskPage,
   taskDescriptions,
 } from './task-schemas';
-import { both, many, num, one, shape, text } from '../db';
+import { both, type Db, many, maybe, num, one, shape, text } from '../db';
 import {
   access,
   activeAssignments,
@@ -95,6 +95,35 @@ function indexedAssignments({
   return activeAssignments(assigned_to, after);
 }
 
+// A new agent may see just a few tasks in a large workspace. Probe every route
+// to access() through its index, stopping early for viewers with broad access.
+// These IDs only narrow the search. The full authorization predicate still runs.
+function sparseTasks(db: Db, viewer: Principal, query: z.output<typeof listQuery>) {
+  if (
+    viewer.kind === 'owner' ||
+    query.thread_id !== undefined ||
+    query.source_message_id !== undefined ||
+    query.available === '1' ||
+    query.available === 'true'
+  )
+    return;
+  return one(
+    db,
+    shape({ ids: maybe(text) }),
+    `SELECT CASE WHEN COUNT(*)<=128 THEN json_group_array(id) END AS ids FROM (
+    SELECT task_id AS id FROM workspace_task_access WHERE principal_id=?
+    UNION ALL SELECT id FROM workspace_tasks WHERE requester_id=?
+    UNION ALL SELECT t.id FROM thread_members tm CROSS JOIN workspace_tasks t ON t.thread_id=tm.thread_id
+      WHERE tm.principal_id=?
+    UNION ALL SELECT id FROM workspace_tasks WHERE available_to_agents=1 AND ?='agent'
+    LIMIT 129)`,
+    viewer.id,
+    viewer.id,
+    viewer.id,
+    viewer.kind,
+  )?.ids;
+}
+
 /** The tasks a list reads: readable ones after its cursor, narrowed by each filter the query sets. */
 function taskFilters(
   principal: Principal,
@@ -160,6 +189,8 @@ export const listTasks = operation({
   run(c, { query }) {
     const assigned = indexedAssignments(query);
     const filters = taskFilters(c.p, query, !!assigned);
+    const ids = assigned ? undefined : sparseTasks(c.env.DB, c.p, query);
+    if (ids != null) filters.push(['t.id IN (SELECT value FROM json_each(?))', ids]);
     const source = assigned
       ? `(${assigned.sql} ORDER BY position) candidates CROSS JOIN workspace_tasks t ON t.rowid=candidates.position`
       : 'workspace_tasks t';

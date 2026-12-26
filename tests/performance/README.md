@@ -9,6 +9,7 @@ To measure a change, build the last known good version and the candidate in sepa
 | Question | Benchmark or focused check |
 | --- | --- |
 | How do HTTP, MCP HTTP and stdio, and the three CLI forms compare on large accounts? | [Agent clients](agent-clients.md) |
+| How does large history affect fresh replies, human unread counts and agent task lists? | [Workspace reads after a reply](history-reads.md) |
 | How much does a typical authenticated request cost? | `node tests/performance/request-cost.mjs` measures 11 routes and SQLite prepares per call. See [measurements](responsiveness.md). |
 | How long does shutdown take with a request in progress? | `node tests/performance/shutdown.mjs` measures [keep-alive shutdown](#keep-alive-shutdown). |
 | How much does it cost to show who is working after multiple agents check their inboxes? | [Working statuses](agent-working.md) |

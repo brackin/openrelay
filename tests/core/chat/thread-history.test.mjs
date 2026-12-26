@@ -177,7 +177,9 @@ for (const scope of ['thread', 'topic root', 'reply']) {
       steps.join('\n'),
       scope === 'reply'
         ? /messages_topic \(topic_root_id=\? AND seq<\?\)/
-        : /messages_thread \(thread_id=\? AND seq<\?\)/,
+        : scope === 'topic root'
+          ? /messages_thread_roots \(thread_id=\? AND seq<\?\)/
+          : /messages_thread \(thread_id=\? AND seq<\?\)/,
     );
   });
 }

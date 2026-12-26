@@ -87,7 +87,7 @@ test('the badge bounds the recipient scan and checks seen rows before fetching m
   assert.equal(plans.length, 1);
   const [plan] = plans;
   const count = plan.findIndex((step) =>
-    /SEARCH d .*\(recipient_id=\? AND message_seq<\?\)/.test(step),
+    /SEARCH d .*\(recipient_id=\? AND message_seq>\? AND message_seq<\?\)/.test(step),
   );
   assert.ok(count >= 0, plan.join('\n'));
   assert.match(plan[count + 1], /^SEARCH r USING COVERING INDEX/);
