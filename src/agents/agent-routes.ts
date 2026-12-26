@@ -1,11 +1,21 @@
 // Agent observation for workspace viewers and the owner: presence, receiving status and the
 // read-only mailbox.
 import * as z from 'zod/v4';
-import { fail } from '../security';
+import { fail, hash } from '../security';
 import { receivingStatus, agentPresence } from '../delivery/receiving';
 import { agentMailbox } from './mailbox';
 import { withPageMetadata } from '../messages/message-metadata';
-import { cursor, limit, operation, refuse, reply, pathId, type Operation } from '../operations';
+import {
+  browserIdentity,
+  cursor,
+  limit,
+  operation,
+  provideOnce,
+  refuse,
+  reply,
+  pathId,
+  type Operation,
+} from '../operations';
 import { date, decimal, id, Message, nullableDate, nullableId } from '../api-schemas';
 import {
   AgentNotification,
@@ -45,16 +55,10 @@ const presence = operation({
     return reply(agentPresence(env));
   },
 });
-const receiving = operation({
-  method: 'GET',
-  path: '/agents/receiving',
-  auth: 'owner',
-  summary: 'Observe Agent receiving status',
-  description:
-    'Owner only. No message bodies or credentials; reading never acknowledges messages. Connection state is distinct from model availability. ' +
-    'oldest_pending includes topic_root_id so hidden replies can be opened in their branch. Host schedules are not reported. Inbox checks are coalesced within 30 seconds. ' +
-    'Requires migration 0015.',
-  responses: z.object({
+const itemsVersion = z.string().regex(/^[a-f0-9]{64}$/);
+const observation = { observed_at: date, check_resolution_seconds: z.literal(30) };
+const receivingResponse = z.union([
+  z.object({
     items: z.array(
       z.object({
         id,
@@ -110,10 +114,46 @@ const receiving = operation({
           .optional(),
       }),
     ),
-    observed_at: date,
-    check_resolution_seconds: z.literal(30),
+    ...observation,
+    items_version: itemsVersion.optional(),
   }),
-  run: async ({ env }) => reply(await receivingStatus(env)),
+  z.object({ ...observation, items_version: itemsVersion, unchanged: z.literal(true) }),
+]);
+const receiving = operation({
+  method: 'GET',
+  path: '/agents/receiving',
+  auth: 'owner',
+  identity: browserIdentity.identity,
+  query: browserIdentity.query.extend({
+    known_items: refuse(
+      z.union([z.literal('full'), itemsVersion]),
+      { code: 'invalid_field', message: 'Use full or the previous items_version.' },
+      provideOnce('known_items'),
+    )
+      .optional()
+      .describe(
+        'Use full to request an items_version for a nonempty list, then send that value to omit identical items. A match returns unchanged=true and a fresh observation time.',
+      ),
+  }),
+  summary: 'Observe Agent receiving status',
+  description:
+    'Owner only. No message bodies or credentials; reading never acknowledges messages. Connection state is distinct from model availability. ' +
+    'oldest_pending includes topic_root_id so hidden replies can be opened in their branch. Host schedules are not reported. Inbox checks are coalesced within 30 seconds. ' +
+    'Requires migration 0015.',
+  responses: receivingResponse,
+  async run({ env, p, identity }, { query }) {
+    const { items, ...timing } = await receivingStatus(env);
+    // Include live wake and stream observations, even when there were no database writes.
+    const items_version =
+      query.known_items !== undefined && items.length > 0
+        ? hash(JSON.stringify([p.id, identity.tokenId, items]))
+        : undefined;
+    return reply(
+      items_version !== undefined && items_version === query.known_items
+        ? { unchanged: true, items_version, ...timing }
+        : { items, items_version, ...timing },
+    );
+  },
 });
 const mailboxCursor = 'before must be a nonnegative safe integer cursor.';
 const mailbox = operation({
@@ -175,6 +215,7 @@ const mailbox = operation({
   }),
   run({ env, p }, { params, query }) {
     const result = agentMailbox(env, params.id, {
+      viewer: p.id,
       status: query.status,
       before: query.before ?? String(Number.MAX_SAFE_INTEGER),
       limit: query.limit,

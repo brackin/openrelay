@@ -3,7 +3,17 @@ import type { Env } from '../types';
 import type { z } from 'zod/v4';
 import type { WakeWebhookStatus } from '../status-schemas';
 import { WEBHOOK_STATES } from '../../scripts/shared/routes.mjs';
-import { literal, many, parseJsonColumn, run, shape, text, num, maybe } from '../db';
+import {
+  ignoreInternalWrites,
+  literal,
+  many,
+  parseJsonColumn,
+  run,
+  shape,
+  text,
+  num,
+  maybe,
+} from '../db';
 import { loopback, usableToken } from '../security';
 
 const timestamp = (value: unknown) => (typeof value === 'string' ? value : null);
@@ -36,7 +46,7 @@ export function nativeWebhookStatus(
 export function recordInboxCheck(env: Env, principal: string) {
   const now = new Date().toISOString();
   try {
-    run(
+    const changes = run(
       env.DB,
       `INSERT INTO agent_receiving_activity(principal_id, last_checked_at) VALUES (?, ?)
       ON CONFLICT(principal_id) DO UPDATE SET last_checked_at = excluded.last_checked_at
@@ -45,6 +55,7 @@ export function recordInboxCheck(env: Env, principal: string) {
       now,
       new Date(Date.now() - 30000).toISOString(),
     );
+    ignoreInternalWrites(env.DB, changes);
   } catch {
     console.warn(JSON.stringify({ code: 'receiving_activity_unavailable' }));
   }
@@ -54,7 +65,7 @@ export function recordInboxCheck(env: Env, principal: string) {
 export function recordContextRead(env: Env, principal: string) {
   const now = new Date().toISOString();
   try {
-    run(
+    const changes = run(
       env.DB,
       `INSERT INTO agent_context_activity(principal_id, last_context_at) VALUES (?, ?)
       ON CONFLICT(principal_id) DO UPDATE SET last_context_at = excluded.last_context_at
@@ -63,6 +74,7 @@ export function recordContextRead(env: Env, principal: string) {
       now,
       new Date(Date.now() - 30000).toISOString(),
     );
+    ignoreInternalWrites(env.DB, changes);
   } catch {
     console.warn(JSON.stringify({ code: 'context_activity_unavailable' }));
   }
@@ -132,6 +144,7 @@ const eventStreamStatus = (env: Env, id: string, active: number) => {
 };
 
 export async function receivingStatus(env: Env) {
+  // Without the partial index SQLite 3.54 can count by scanning the recipient's entire ACK history.
   const results = many(
     env.DB,
     shape({
@@ -149,7 +162,7 @@ export async function receivingStatus(env: Env) {
       oldest_pending_seq: maybe(num),
     }),
     `SELECT p.id, p.name, p.active, p.archived_at, p.avatar, ${CONNECTION_STATE} AS connection_state, a.last_checked_at, ctx.last_context_at,
-    (SELECT COUNT(*) FROM deliveries d WHERE d.recipient_id=p.id AND d.acked_at IS NULL) AS pending_count,
+    (SELECT COUNT(*) FROM deliveries d INDEXED BY deliveries_pending WHERE d.recipient_id=p.id AND d.acked_at IS NULL) AS pending_count,
     ${RECENT_ACTIVITY},
     (SELECT d.message_seq FROM deliveries d WHERE d.recipient_id=p.id AND d.acked_at IS NULL ORDER BY d.message_seq LIMIT 1) AS oldest_pending_seq
     FROM principals p

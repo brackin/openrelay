@@ -130,3 +130,54 @@ test('paging a topic skips interleaved messages without changing flat history', 
     last.id,
   ]);
 });
+
+for (const scope of ['thread', 'topic root', 'reply']) {
+  test(`descending ${scope} pages seek below the cursor and record only returned bodies`, async (t) => {
+    const { db, send, call, b } = await conversationFixture(t);
+    const post = async (parent) =>
+      (await send({ thread_id: 'thr_team', reply_to: parent?.id })).data.message;
+    const root = await post();
+    await post(root);
+    const middle = await post();
+    const reply = await post(root);
+    const newest = await post();
+    const last = await post(root);
+    const [path, cursor, expected] = {
+      thread: ['/threads/thr_team', last, newest],
+      'topic root': ['/threads/thr_team/topics', newest, middle],
+      reply: ['/topics/' + root.id, last, reply],
+    }[scope];
+
+    // Check the outer page lookup, excluding metadata subqueries on the same indexes.
+    const prepare = db.prepare.bind(db);
+    const steps = [];
+    db.prepare = (sql) => {
+      if (/ORDER BY (?:root\.)?seq DESC LIMIT \?/i.test(sql)) {
+        for (const row of prepare('EXPLAIN QUERY PLAN ' + sql).all())
+          if (row.parent === 0) steps.push(row.detail);
+      }
+      return prepare(sql);
+    };
+    const page = await call(path + '?order=desc&limit=1&after=' + cursor.seq, { key: b.key });
+    assert.equal(page.status, 200);
+    assert.deepEqual(ids(page.data), [expected.id]);
+    assert.equal(page.data.next_cursor, String(expected.seq));
+    assert.equal(page.data.has_more, true);
+    assert.deepEqual(
+      prepare('SELECT message_seq FROM message_reads WHERE principal_id=? ORDER BY message_seq')
+        .all(b.id)
+        .map((row) => row.message_seq),
+      scope === 'reply' ? [root.seq, expected.seq] : [expected.seq],
+    );
+    assert.equal(
+      prepare('SELECT COUNT(*) AS n FROM deliveries WHERE acked_at IS NOT NULL').get().n,
+      0,
+    );
+    assert.match(
+      steps.join('\n'),
+      scope === 'reply'
+        ? /messages_topic \(topic_root_id=\? AND seq<\?\)/
+        : /messages_thread \(thread_id=\? AND seq<\?\)/,
+    );
+  });
+}

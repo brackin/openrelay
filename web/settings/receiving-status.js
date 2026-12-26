@@ -1,11 +1,35 @@
 // @ts-check
 // Settings receiving status: the connection diagnostics page and its wake-up labels.
-import { state } from './settings-session.js';
+import { api, state } from './settings-session.js';
 /** @import {Agent} from './settings-session.js' */
 import { AgentMailbox } from './agent-mailbox.js';
 import { agentWake } from './wake-status.js';
 import { $, $$, el, button } from '../shared/dom.js';
 import { keepFocus, tree, say } from './settings-content.js';
+
+// A local edit, stale wake state or sign-out replaces the array. Only the
+// unmodified server snapshot can be confirmed by a response without items.
+/** @type {WeakMap<Agent[], string>} */
+const receivingVersions = new WeakMap();
+export async function readReceiving() {
+  if (!state.me) return null;
+  const previous = state.agents,
+    version = receivingVersions.get(previous);
+  const query = new URLSearchParams({
+    expected_principal_id: state.me.id,
+    known_items: version ?? 'full',
+  });
+  const { items, observed_at, items_version, unchanged } = await api('/agents/receiving?' + query);
+  const observedAt = Date.parse(observed_at);
+  if (Array.isArray(items)) {
+    if (typeof items_version === 'string') receivingVersions.set(items, items_version);
+    return { items, observedAt };
+  }
+  if (previous !== state.agents) return null;
+  if (version && unchanged === true && version === items_version && Number.isFinite(observedAt))
+    return { items: previous, observedAt };
+  throw new Error('The agent list is unavailable.');
+}
 
 /**
  * How diagnostics word each overall wake state, with its tone class.
