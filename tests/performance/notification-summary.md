@@ -6,17 +6,28 @@ Both parts use the same recipient and eligibility conditions within one SQL stat
 
 ## Reproduce
 
-Install dependencies with Node 24.23.0 and run the [benchmark](notification-summary.mjs) from each revision’s root. Copy just the benchmark to the same path in the base checkout.
+Install dependencies with Node 24.23.0 and run the [summary](notification-summary.mjs) and [unread page](notification-pages.mjs) benchmarks from each revision’s root. Copy the scripts to the same paths in the base checkout.
 
 ```sh
-node tests/performance/notification-summary.mjs
 npm run build:server
+node tests/performance/notification-summary.mjs
+node tests/performance/notification-pages.mjs
 node --test tests/core/delivery/notification-summary.test.mjs tests/core/delivery/browser-notifications.test.mjs
 ```
 
-The fixture uses an owner and three agents in two channels. At the newest end of the history, a self-delivery and a quiet delivery follow a message from an agent who has since been disabled. Badge requests fetch one item. Pages request 20 items, with older pages starting halfway through history. The partially seen workload marks about 94% of messages from other senders seen. The final case makes every recipient delivery quiet. The worker handles browser session requests against in-memory SQLite, excluding disk sync, network and rendering.
+Both fixtures use an owner and three agents in two channels. The worker handles browser session requests against in-memory SQLite, excluding disk sync, network and rendering.
+
+## Unread pages after a badge read or a write
+
+With 15 unread items and a page size of 20, asking SQLite for 21 matches used to make it scan all older seen deliveries. The unread query now asks for at most the global unread count, keeping the extra row for `has_more` whenever it could exist. History still requests 21 rows. The [page tests](../core/delivery/browser-notifications.test.mjs) check the bound and the returned cursors.
+
+`notification-pages.mjs` times `GET /api/v1/browser/notifications?limit=20&unread_only=true`. The owner receives three of every four messages. Before each timed request the fixture either reads the badge (`limit=1`) to warm the summary or updates a seen row in place to invalidate it without changing the unread set. The timings exclude that setup. Only the newest addressed messages are unread except in the oldest-message case.
+
+Compare the median wall and main-thread CPU times after three warmups and eleven measured requests per case. The largest savings should appear with 1–20 recent unread messages. With zero unread the page query already stops immediately. With 21 the extra row already ends the search. Recomputing the summary after a write still scans the addressed history. Finding a very old unread item can also require a long scan, as can a `before` page that excludes some of the global unread count.
 
 ## First reads and repeated reads
+
+In `notification-summary.mjs`, a self-delivery and a quiet delivery follow a message from an agent who has since been disabled. Badge requests fetch one item. Pages request 20 items, with older pages starting halfway through history. The partially seen workload marks about 94% of messages from other senders seen. The final case makes every recipient delivery quiet.
 
 At 50,000 messages the first empty unread page took 24.6 → 8.35 ms against `eb53fff`. With no intervening writes the median fell from 25.0 to 0.078 ms. The summary can skip the second scan when no unread items remain. The history page still returns seen messages. Each `first_ms` is the first request for that page, which may share a summary with the previous page. The fixture writes before the empty unread case to measure the uncached summary. The median `wall_ms` follows two warmups.
 
