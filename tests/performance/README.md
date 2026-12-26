@@ -9,6 +9,7 @@ To measure a change, build the last known good version and the candidate in sepa
 | Question | Benchmark or focused check |
 | --- | --- |
 | How much does a typical authenticated request cost? | `node tests/performance/request-cost.mjs` measures 11 routes and SQLite prepares per call. See [measurements](responsiveness.md). |
+| How long does shutdown take with a request in progress? | `node tests/performance/shutdown.mjs` measures [keep-alive shutdown](#keep-alive-shutdown). |
 | When does a stored wake become deliverable? | [Deadlines](wake-deadlines.md) and [callback concurrency](wake-slots.md) |
 | How much time does the first inbox wake add? | [First inbox page](wake-start.md) |
 | How many SQLite commits does a batch need? | [Acknowledgments and rollback](batch-ack.md) |
@@ -22,3 +23,11 @@ To measure a change, build the last known good version and the candidate in sepa
 The individual notes compare isolated changes. The combined release includes both the index and page selection, as well as both callback scheduling changes. Their savings overlap. Re-measure the whole path instead of adding individual time savings. A callback that started and an acknowledgment that was stored are distinct milestones. These fixtures cannot predict provider inference time.
 
 Run `npm run verify` on the unmodified release checkout to check correctness, generated artifacts and the packaged server.
+
+## Keep-alive shutdown
+
+Run `node tests/performance/shutdown.mjs` in each built checkout. Each trial starts a fresh loopback server and calls `app.close()` with a GET inside the handler or a POST paused after one body byte. After 75 ms the benchmark releases the GET, completes the upload or disconnects. It checks the full status or setup response for successful requests and verifies storage closed.
+
+The output gives five-trial medians in milliseconds from the start of shutdown to the client's complete reply or disconnect (`clientMs`) and to completion of `app.close()` (`closeMs`). Compare keep-alive with `Connection: close` for each method. On Node 24.23.0, keep-alive shutdown took about 3,006 ms on `d7639ac` even though the replies arrived in about 79 ms. Rechecking idle connections reduced it to 89 ms for GET and 87 ms for POST. These timings include the deliberate wait and local scheduling. They measure shutdown with one accepted request, excluding server startup and process exit.
+
+Run `node --test tests/core/server/server-lifecycle.test.mjs` to check pipelining, slow readers, disconnects and the three-second cutoff for incomplete requests.
