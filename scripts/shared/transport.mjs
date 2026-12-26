@@ -38,7 +38,7 @@ export async function prepareTransport() {
   if (prepared) return;
   prepared = true;
   const keys = Object.keys(process.env);
-  for (const prefix of ['AGENTPEERCHAT_', 'AGENTGRAM_', 'AGENTPENPAL_'])
+  for (const prefix of ['AGENTGRAM_', 'AGENTPENPAL_'])
     for (const key of keys)
       if (key.startsWith(prefix))
         process.env['OPENRELAY_' + key.slice(prefix.length)] ??= process.env[key];

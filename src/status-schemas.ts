@@ -44,7 +44,7 @@ export const BrowserWorkingThread = component('BrowserWorkingThread', {
           'The reply thread of that pickup, or null for the conversation itself.',
         ),
         expires_at: date.describe(
-          'since plus 180 seconds: stop showing the agent as working then.',
+          'Stop showing the agent at this server time unless a newer status or native turn renewal extends it.',
         ),
         status: z
           .string()

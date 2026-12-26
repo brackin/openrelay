@@ -285,6 +285,7 @@ browserTest(
     const between = await send(muse, 'Agents comparing notes', {
       to: [grok.principal.id],
     });
+    await page.addInitScript(() => localStorage.setItem('relay.sidebar.agentChats', 'open'));
     await start();
     const toggle = page.locator('#agent-chats-toggle'),
       row = page.locator(`#agent-list [data-id="${between.thread_id}"]`);

@@ -200,23 +200,14 @@ function threadButton(chat, thread, { summary, shown, arriving }) {
     empty: !thread.last_message && !thread.last_message_seq,
   };
 }
-/** @type {Array<{ name: 'agents' | 'archived', key: string, legacy: string, prefix: string, shownFor: string }>} */
+/** @type {Array<{ name: 'agents' | 'archived', key: string, prefix: string, shownFor: string }>} */
 const FOLDED_SECTIONS = [
-  ['agents', 'openrelay.sidebar.agentChats', 'relay.sidebar.agentChats', '#agent'],
-  ['archived', 'openrelay.sidebar.archivedChats', '', '#archived'],
-].map(([name, key, legacy, prefix]) => ({
-  name: /** @type {'agents' | 'archived'} */ (name),
-  key,
-  legacy,
-  prefix,
-  shownFor: '',
-}));
+  { name: 'agents', key: 'openrelay.sidebar.agentChats', prefix: '#agent', shownFor: '' },
+  { name: 'archived', key: 'openrelay.sidebar.archivedChats', prefix: '#archived', shownFor: '' },
+];
 const foldedOpen = (/** @type {(typeof FOLDED_SECTIONS)[number]} */ cfg) => {
   try {
-    return (
-      (localStorage.getItem(cfg.key) ?? (cfg.legacy ? localStorage.getItem(cfg.legacy) : null)) ===
-      'open'
-    );
+    return localStorage.getItem(cfg.key) === 'open';
   } catch {
     return false;
   }

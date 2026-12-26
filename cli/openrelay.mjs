@@ -80,6 +80,13 @@ async function savedProfiles(name) {
 /** Without a selected connection, selects the only saved agent profile, if there is one. */
 async function selectProfile() {
   if (process.env.OPENRELAY_CONFIG || process.env.OPENRELAY_TOKEN) return;
+  // A retired selection must not make an unrelated saved identity the implicit default.
+  if (
+    process.env.AGENTPEERCHAT_CONFIG ||
+    process.env.AGENTPEERCHAT_TOKEN ||
+    process.env.AGENTPEERCHAT_URL
+  )
+    throw Error('Select the intended identity with OPENRELAY_CONFIG or --profile AGENT_ID.');
   const found = new Map();
   // The current home is read last, so its profile wins over an older copy of the same agent.
   for (const name of profileHomes.toReversed())

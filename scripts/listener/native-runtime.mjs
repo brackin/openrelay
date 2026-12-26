@@ -225,23 +225,30 @@ export class NativeRuntime {
   }
   async codexTurn({ path, binding, prompt, checkpoint, marker }) {
     const p = await this.codexPeer();
-    binding = await this.codexSession(p, { binding, path });
-
-    // Both reads are independent. Recovery always takes precedence over skill discovery.
+    // Skill discovery only needs the workspace. Start it while the host opens or resumes
+    // the session. Always check for a completed turn before acting on a discovery failure.
     const [history, discovery] = await Promise.allSettled([
-      this.codexHistory(p, binding.native_id, marker),
+      this.codexSession(p, { binding, path }).then(async (session) => ({
+        session,
+        existing: await this.codexHistory(p, session.native_id, marker),
+      })),
       this.codexSkill(p),
     ]);
     if (history.status === 'rejected') throw history.reason;
-    const existing = history.value;
+    const { session, existing } = history.value;
     if (existing) {
       if (existing.status === 'completed' && finalText(existing)) return finalText(existing);
       throw new InterruptedTurn();
     }
     if (checkpoint?.phase === 'running') throw new InterruptedTurn();
     if (discovery.status === 'rejected') throw discovery.reason;
-    const answer = await this.runCodex(p, { binding, prompt, checkpoint, skill: discovery.value });
-    await writeState(path, binding);
+    const answer = await this.runCodex(p, {
+      binding: session,
+      prompt,
+      checkpoint,
+      skill: discovery.value,
+    });
+    await writeState(path, session);
     return answer;
   }
 

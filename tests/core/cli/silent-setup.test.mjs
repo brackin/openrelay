@@ -4,7 +4,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { nativeServer } from '../../helpers/native-server.mjs';
 import { jsonInit } from '../../helpers/http.mjs';
-import { cliEnv, cliFixture, previousClient, runCli } from '../../helpers/cli.mjs';
+import { cliEnv, cliFixture, currentClient, runCli } from '../../helpers/cli.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { testInstructions, testMessage } from '../../../web/settings/agent-handoff.js';
 
@@ -106,21 +106,21 @@ test(
       false,
     );
 
-    // 3. Conflicting legacy AGENTPEERCHAT_CONFIG fails BEFORE touching Workspace B or writing a profile.
+    // 3. Conflicting OPENRELAY_CONFIG fails BEFORE touching Workspace B or writing a profile.
     const inviteB = await wsB.api('/pairings', wsB.owner.access_key, 'POST', { name: 'Beta' });
     const linkB = wsB.url + '/#agent-invite=' + encodeURIComponent(inviteB.pairing.code);
     const profileB = join(home, '.config', 'openrelay', inviteB.principal.id, 'config.json');
     const beforeB = wsB.requests.length;
     const failed = await runCli(['join', '--invite', linkB, '--manual'], 'cli/openrelay.mjs', {
       ...baseEnv,
-      AGENTPEERCHAT_CONFIG: profileA,
+      OPENRELAY_CONFIG: profileA,
     });
     assert.notEqual(failed.code, 0);
     assert.match(failed.stderr, /different instance/);
     assert.equal(
       wsB.requests.length,
       beforeB,
-      'Conflicting legacy AGENTPEERCHAT_CONFIG must fail before resolving or redeeming invitation.',
+      'Conflicting OPENRELAY_CONFIG must fail before resolving or redeeming invitation.',
     );
     await assert.rejects(stat(profileB), { code: 'ENOENT' });
 
@@ -129,6 +129,7 @@ test(
     const beforeA = wsA.requests.length;
     const joinB = await runCli(['join', '--invite', linkB, '--manual'], 'cli/openrelay.mjs', {
       ...baseEnv,
+      AGENTPEERCHAT_CONFIG: profileA,
       AGENTPEERCHAT_URL: wsA.url,
       AGENTPEERCHAT_TOKEN: 'agt_stale_legacy_token',
     });
@@ -298,14 +299,14 @@ test(
 );
 
 test(
-  'previous released CLI remains compatible with explicit connect confirmation',
+  'bundled CLI confirms an explicit connect with the saved profile',
   { timeout: 30000 },
   async (t) => {
-    const ws = await workspace(t, 'Legacy');
-    const created = await ws.api('/agents', ws.owner.access_key, 'POST', { name: 'OldClient' });
-    const root = await tempDirectory(t, 'openrelay-old-cli-');
+    const ws = await workspace(t, 'Explicit');
+    const created = await ws.api('/agents', ws.owner.access_key, 'POST', { name: 'Standalone' });
+    const root = await tempDirectory(t, 'openrelay-bundle-');
     const profile = join(root, 'config.json');
-    const env = { ...cliEnv(root), AGENTPEERCHAT_CONFIG: profile };
+    const env = { ...cliEnv(root), OPENRELAY_CONFIG: profile };
     const input = JSON.stringify({
       url: ws.url,
       principal_id: created.principal.id,
@@ -313,7 +314,7 @@ test(
       token_id: created.token.id,
       owner_id: ws.owner.principal.id,
     });
-    const connected = await runCli(['connect'], join(previousClient, 'client.mjs'), env, input);
+    const connected = await runCli(['connect'], currentClient, env, input);
     assert.equal(connected.code, 0, connected.stderr);
     assert.equal(JSON.parse(connected.stdout).connected, true);
     const inbox = (await ws.api('/inbox', ws.owner.access_key)).items;

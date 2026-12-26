@@ -257,6 +257,83 @@ test('a pickup older than 180 seconds no longer shows, and since is the latest p
   assert.equal(Date.parse(later[0].expires_at) - Date.parse(later[0].since), WORKING_MS);
 });
 
+test('native renewals extend only the active pickup, preserve custom status and stop at release or ACK', async (t) => {
+  const f = await workingFixture(t);
+  const asked = await f.post({ thread_id: 'thr_team', content: 'Compare plans' }, f.owner);
+  await f.post({ thread_id: 'thr_random', content: 'Other question' }, f.owner);
+  await f.pickUp(f.b);
+  const since = new Date(Date.now() - 240_000).toISOString();
+  f.db.prepare('UPDATE message_reads SET read_at=? WHERE principal_id=?').run(since, f.b.id);
+  const key = f.b.key,
+    holder = 'native_receiver_fixture';
+  const lease = (body, fence, method = 'POST') =>
+    f.call('/receiver/lease', {
+      method,
+      key,
+      body: { holder, ...body },
+      headers: fence ? { 'X-OpenRelay-Receiver': fence } : {},
+    });
+  const cursor = () => f.db.prepare('SELECT revision FROM working_revision').get().revision;
+  const before = cursor();
+  const { data: first } = await lease({});
+  await lease({}, first.fence);
+  assert.equal(cursor(), before, 'idle renewal does not refresh Chat');
+  assert.deepEqual(await f.who(), {});
+  const active = { working_message_id: asked.id };
+  assert.equal((await lease(active, 'stale')).status, 409);
+  assert.deepEqual(await f.who(), {});
+  const { data: renewed } = await lease(active, first.fence);
+  assert.ok(cursor() > before);
+  assert.deepEqual(await f.who(), { thr_team: [f.b.id] });
+  const entry = async () => (await f.working()).threads[0].agents[0];
+  assert.equal((await entry()).since, since);
+  assert.equal(Date.parse((await entry()).expires_at), renewed.expires_at);
+  assert.equal((await entry()).status, null);
+  await f.call('/me/working', {
+    method: 'PUT',
+    key,
+    body: { text: 'Comparing plans', thread_id: 'thr_team' },
+  });
+  f.db
+    .prepare('UPDATE agent_working_status SET updated_at=? WHERE principal_id=?')
+    .run(new Date(Date.now() - 210_000).toISOString(), f.b.id);
+  await lease(active, first.fence);
+  assert.equal((await entry()).status, 'Comparing plans');
+  const during = cursor();
+  await lease({ fence: first.fence }, undefined, 'DELETE');
+  assert.ok(cursor() > during);
+  assert.deepEqual(await f.who(), {});
+  const { data: next } = await lease({});
+  await lease(active, next.fence);
+  assert.equal((await entry()).status, 'Comparing plans');
+  await expectStatus(200, f.call('/messages/' + asked.id + '/ack', { key, body: {} }));
+  await lease(active, next.fence);
+  assert.deepEqual(await f.who(), {}, 'an in-flight renewal cannot revive an ACK');
+});
+
+test('expired native work cannot be revived by a stale receiver or outlast an answer', async (t) => {
+  const f = await workingFixture(t);
+  const asked = await f.post({ thread_id: 'thr_team', content: 'Which plan?' }, f.owner);
+  await f.pickUp(f.b);
+  f.db
+    .prepare('UPDATE message_reads SET read_at=?')
+    .run(new Date(Date.now() - 240_000).toISOString());
+  const body = { holder: 'native_receiver_fixture', working_message_id: asked.id };
+  const renew = () => f.call('/receiver/lease', { key: f.b.key, body });
+  await renew();
+  assert.deepEqual(await f.who(), {}, 'only a renewal may extend a pickup');
+  await renew();
+  assert.deepEqual(await f.who(), { thr_team: [f.b.id] });
+  f.db.prepare('UPDATE receiver_leases SET expires_at=0').run();
+  assert.deepEqual(await f.who(), {});
+  await renew();
+  assert.deepEqual(await f.who(), {}, 'an expired lease is a new acquisition');
+  await renew();
+  await f.post({ thread_id: 'thr_team', content: 'Plan A' }, f.b);
+  await renew();
+  assert.deepEqual(await f.who(), {});
+});
+
 test('a status is a heartbeat: it keeps long work showing, and a post after it still ends the entry', async (t) => {
   const f = await workingFixture(t);
   const ago = (ms) => new Date(Date.now() - ms).toISOString();
@@ -510,6 +587,10 @@ test('an agent says what it is doing: shown after its pickup, scoped, replaced, 
   const first = await cursor();
   // A status from before the request belongs to earlier work, so it does not show.
   await expectStatus(200, say({ text: 'Old work' }));
+  // Make the ordering explicit even when the next pickup lands in the same millisecond.
+  f.db
+    .prepare('UPDATE agent_working_status SET updated_at=? WHERE principal_id=?')
+    .run(new Date(Date.now() - 1000).toISOString(), f.b.id);
   await f.post({ thread_id: 'thr_team', content: 'Please compare flights' }, f.owner);
   await f.pickUp(f.b);
   assert.deepEqual(await shown(), { thr_team: [null] });

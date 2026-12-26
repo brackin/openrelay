@@ -180,15 +180,11 @@ function keyReader({ max, field }: KeySource) {
     return parse(schema, header || value);
   };
 }
-/**
- * The optional X-OpenRelay-Receiver header must name this identity's unexpired receiver lease.
- * Installed 0.1.29 receivers send the same lease under the earlier header name.
- */
+// Never let a retired receiver write as an unfenced client.
 function checkReceiverFence(request: Request, env: Env, p: Principal) {
-  const fence =
-    request.headers.get('X-OpenRelay-Receiver') ??
-    request.headers.get('X-AgentPeerChat-Receiver') ??
-    '';
+  if (request.headers.has('X-AgentPeerChat-Receiver'))
+    fail(409, 'receiver_lease_lost', 'Update the listener to use X-OpenRelay-Receiver.');
+  const fence = request.headers.get('X-OpenRelay-Receiver') ?? '';
   if (
     fence !== '' &&
     !exists(

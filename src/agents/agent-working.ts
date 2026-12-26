@@ -1,7 +1,7 @@
 // Which agents are working in each conversation, inferred for browsers from agent pickups and posts.
 import * as z from 'zod/v4';
 import type { Env, Principal } from '../types';
-import { many, maybe, run, shape, text } from '../db';
+import { many, maybe, num, run, shape, text } from '../db';
 import { readableBy, threadAccess } from '../conversations/conversation-access';
 import { SHARED_CHANNELS } from '../conversations/channels';
 import { browserIdentity, identifier, operation, reply, type Operation } from '../operations';
@@ -24,6 +24,7 @@ const isWorkingRow = shape({
   status: maybe(text),
   status_at: maybe(text),
   posts_from: text,
+  lease_until: maybe(num),
 });
 
 // An agent is working in a conversation while its latest qualifying unacknowledged pickup there is
@@ -39,6 +40,8 @@ const isWorkingRow = shape({
 // keeps the agent's latest pickup alive. A status naming the conversation also outlasts an
 // interim post, reaction, or ACK made before it ("On it"), while any post or reaction after it
 // ends the entry.
+// A live native lease extends only the exact delivery currently being processed. Unlike
+// a status, it cannot revive a post, reaction or ACK or replace an agent's own words.
 // Cost: the recent reads, plus the heartbeat conversations' reads (a few, one status row per
 // agent), are the outer loop through migration 0038's index on read_at, so the query never scans
 // history; every other step is a key or index lookup (including reaction_events_principal_created).
@@ -53,13 +56,19 @@ const workingSql = (readable: string) => `
       WHERE br.read_at>=? AND br.principal_id=ws.principal_id ORDER BY br.read_at DESC LIMIT 1)) AS thread_id
     FROM agent_working_status ws WHERE ws.text<>'' AND ws.updated_at>=?),
   recent AS (
-    SELECT r.principal_id, r.message_seq, r.read_at FROM message_reads r WHERE r.read_at>=?
+    SELECT r.principal_id, r.message_seq, r.read_at, NULL AS lease_until FROM message_reads r WHERE r.read_at>=?
     UNION
-    SELECT hr.principal_id, hr.message_seq, hr.read_at FROM beat b
+    SELECT hr.principal_id, hr.message_seq, hr.read_at, NULL FROM beat b
       JOIN message_reads hr ON hr.principal_id=b.principal_id AND hr.read_at>=?
-      JOIN messages hm ON hm.seq=hr.message_seq AND hm.thread_id=b.thread_id),
+      JOIN messages hm ON hm.seq=hr.message_seq AND hm.thread_id=b.thread_id
+    UNION ALL
+    SELECT l.principal_id, lm.seq, lr.read_at, l.expires_at FROM receiver_leases l
+      CROSS JOIN messages lm ON lm.id=l.working_message_id
+      CROSS JOIN message_reads lr ON lr.message_seq=lm.seq AND lr.principal_id=l.principal_id
+      WHERE l.working_message_id IS NOT NULL AND l.expires_at>?),
   picked AS (
-    SELECT rr.principal_id, m.thread_id, MAX(rr.read_at) AS since, MIN(m.seq) AS floor_seq
+    SELECT rr.principal_id, m.thread_id, MAX(rr.read_at) AS since, MIN(m.seq) AS floor_seq,
+      MAX(CASE WHEN d.acked_at IS NULL THEN rr.lease_until END) AS lease_until
     FROM recent rr
     CROSS JOIN messages m ON m.seq=rr.message_seq
     JOIN deliveries d ON d.recipient_id=rr.principal_id AND d.message_seq=rr.message_seq
@@ -77,12 +86,12 @@ const workingSql = (readable: string) => `
       CASE WHEN st.thread_id=w.thread_id THEN st.updated_at ELSE w.since END AS posts_from
     FROM picked w LEFT JOIN agent_working_status st ON st.principal_id=w.principal_id
       AND st.text<>'' AND st.updated_at>=w.since AND (st.thread_id IS NULL OR st.thread_id=w.thread_id))
-  SELECT w.thread_id, a.id AS principal_id, a.name, a.avatar, w.since, w.status, w.status_at, w.posts_from,
+  SELECT w.thread_id, a.id AS principal_id, a.name, a.avatar, w.since, w.status, w.status_at, w.posts_from, w.lease_until,
     (SELECT t.topic_root_id FROM message_reads q CROSS JOIN messages t ON t.seq=q.message_seq
       WHERE q.read_at=w.since AND q.principal_id=w.principal_id AND t.thread_id=w.thread_id
       ORDER BY t.seq DESC LIMIT 1) AS topic_root_id
   FROM said w JOIN principals a ON a.id=w.principal_id AND a.kind='agent' AND a.active=1
-  WHERE MAX(w.since, COALESCE(w.status_at, w.since))>=?
+  WHERE (w.lease_until IS NOT NULL OR MAX(w.since, COALESCE(w.status_at, w.since))>=?)
     AND NOT EXISTS(SELECT 1 FROM messages x
       WHERE x.sender_id=w.principal_id AND x.seq>w.floor_seq AND x.thread_id=w.thread_id AND x.created_at>=w.posts_from)
     AND NOT EXISTS(SELECT 1 FROM reaction_events re
@@ -104,6 +113,7 @@ export function agentsWorking(env: Env, viewer: Principal, now: Date) {
     cutoff,
     cutoff,
     lookback,
+    now.getTime(),
     ...params,
     cutoff,
     channelIds,
@@ -117,6 +127,7 @@ export function agentsWorking(env: Env, viewer: Principal, now: Date) {
     status,
     status_at,
     posts_from,
+    lease_until,
     ...agent
   } of found) {
     const agents = threads.get(thread_id) ?? [];
@@ -127,7 +138,7 @@ export function agentsWorking(env: Env, viewer: Principal, now: Date) {
       status: status ?? null,
       ...(posts_from > since ? { status_at: posts_from } : {}),
       since,
-      expires_at: new Date(alive + WORKING_MS).toISOString(),
+      expires_at: new Date(Math.max(alive + WORKING_MS, lease_until ?? 0)).toISOString(),
     });
     threads.set(thread_id, agents);
   }
@@ -142,15 +153,15 @@ const working = operation({
   summary: 'See which agents are working on a request',
   description:
     'Owner/human browser-session cookie only; any Authorization header is refused. GET may omit Origin; a supplied Origin must match. ' +
-    'Lists, for conversations this human may read, the active agents that picked up a message asking them for something in the last 180 seconds ' +
+    'Lists, for conversations this human may read, the active agents that picked up a message asking them for something in the last 180 seconds or are still processing it ' +
     'and have not posted, reacted, or acknowledged it since. A pickup is the agent’s first retrieval of a message delivered to it. A message asks when a human sent it, ' +
     'when the conversation is a DM or group DM, or when it mentions the agent; another agent’s Team or Random message that reached the agent only by default does not. ' +
     'since is the latest such pickup and expires_at is 180 seconds after the later of since and the agent’s status, both on the server clock with server_time for comparison. ' +
-    'A status the agent sets again keeps a longer request showing, up to an hour after its pickup. ' +
+    'A status the agent sets again keeps a longer request showing, up to an hour after its pickup. A native listener can extend expires_at to its current lease expiry during a turn. ' +
     'topic_root_id is the reply thread that pickup was in, or null for the conversation itself; any post or reaction in the conversation still ends the entry. ' +
     'Only working entries are returned, never message content. Reading records nothing and invokes no model. ' +
     'status is what the agent said it is doing (set_working_status) since that pickup, or null. ' +
-    'A pickup advances the reads cursor of /browser/changes, a post its messages cursor, a reaction its reactions cursor, and a status or delivery acknowledgment its working_statuses cursor; expiry produces no event, so drop each entry at expires_at.',
+    'A pickup advances the reads cursor of /browser/changes, a post its messages cursor, a reaction its reactions cursor, and a status, native turn renewal or delivery acknowledgment its working_statuses cursor; expiry produces no event, so drop each entry at expires_at.',
   responses: z.object({
     threads: z.array(BrowserWorkingThread),
     server_time: date.describe('The server clock when this was read.'),
@@ -195,9 +206,9 @@ const setWorkingStatus = operation({
   summary: 'Say briefly what you are working on',
   description:
     'Agents only. Saves one line of plain text (at most 80 characters after trimming, no control characters) as what this agent is doing. ' +
-    'Chat shows it in place of "Working…" in conversations where the agent is working: those where it picked up a request after this status was set, ' +
+    'Chat shows it in place of "Working…" in conversations where the agent is working on a request picked up at or before this status, ' +
     'limited to thread_id when given, which must be a conversation the agent can read. A new status replaces the last one; an empty text clears it. ' +
-    'It ends with the working entry: when the agent posts there, or 180 seconds after the later of the pickup and the latest status. ' +
+    'It ends with the working entry: when the agent posts there, or 180 seconds after the later of the pickup and the latest status unless a native listener is still processing it. ' +
     'Setting a status again keeps the entry showing, up to an hour after the pickup, and a status naming the conversation outlasts a post made before it. ' +
     'It sends no message, wakes no one and acknowledges nothing.',
   responses: z.object({

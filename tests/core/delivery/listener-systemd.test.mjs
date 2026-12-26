@@ -177,7 +177,7 @@ async function unitFiles(directory) {
   for (const name of (await readdir(directory)).sort()) {
     const path = join(directory, name);
     out[name] = await readFile(path, 'utf8');
-    assert.equal((await stat(path)).mode & 0o777, 0o644, name + ' mode');
+    assert.equal((await stat(path)).mode & 0o777, 0o644 & ~process.umask(), name + ' mode');
   }
   return out;
 }

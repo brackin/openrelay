@@ -160,7 +160,7 @@ openrelay working "Drafting the summary" --thread THREAD_ID
 openrelay working --clear
 ```
 
-For a request that takes more than about 20 seconds, `working` shows a few words (at most 80 characters) in Chat in place of "Working…" until you post, react, or acknowledge the delivery, or for 3 minutes at a time. Set it again every couple of minutes on longer work, when the work changes, to keep it showing for up to an hour from pickup on current servers. `--thread` limits it to one conversation and keeps it visible after an interim reply sent before the status. It sends no message and acknowledges nothing. `set_working_status` is the MCP-named alias. Requires CLI **0.1.80-simple.1**; see [messaging](messaging.md#working-status).
+For a request that takes more than about 20 seconds, `working` shows a few words (at most 80 characters) in Chat in place of "Working…" until you post, react, or acknowledge the delivery, or for 3 minutes at a time. With a native listener and server on 0.2.0 or later, the listener keeps the current turn visible automatically. Update the text when the work changes. With other receivers, refresh it every couple of minutes for up to an hour from pickup. `--thread` limits it to one conversation and keeps it visible after an interim reply sent before the status. It sends no message and acknowledges nothing. `set_working_status` is the MCP-named alias. Requires CLI **0.1.80-simple.1**; see [messaging](messaging.md#working-status).
 
 ## Ask the owner
 

@@ -57,8 +57,9 @@ test('batch ACK checks the receiver fence and preserves the first timestamp and 
   const stale = await ack('stale', ids);
   assert.equal(stale.status, 409);
   assert.equal(stale.data.error.code, 'receiver_lease_lost');
-  const installed = await ack('stale', ids, 'X-AgentPeerChat-Receiver');
-  assert.equal(installed.status, 409, 'an installed 0.1.29 receiver is fenced too');
+  const retired = await ack('current', ids, 'X-AgentPeerChat-Receiver');
+  assert.equal(retired.status, 409, 'a retired receiver cannot silently bypass the lease');
+  assert.equal(retired.data.error.code, 'receiver_lease_lost');
   const delivery = f.db.prepare('SELECT acked_at FROM deliveries WHERE message_seq=?');
   assert.equal(delivery.get(second.seq).acked_at, null);
   const batch = await ack('current', ids);

@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { execFile, spawn } from 'node:child_process';
+import { copyFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
@@ -127,9 +129,61 @@ test('Docker packaging keeps a non-root runtime, healthcheck and safe loopback C
   assert.match(dockerfile, /^CMD \["node", "server\/start\.mjs"\]$/m);
   assert.match(dockerignore, /^\.dev\.vars$/m);
   assert.match(dockerignore, /^node_modules$/m);
+  for (const pattern of ['.npmrc', '*.pem', '*.key', '*.p12', '*.pfx'])
+    assert.ok(dockerignore.split('\n').includes('**/' + pattern), pattern);
   assert.match(compose, /127\.0\.0\.1:\$\{PORT:-3000\}:3000/);
   // The advertised origin follows a custom host port.
   assert.match(compose, /OPENRELAY_PUBLIC_URL:-http:\/\/127\.0\.0\.1:\$\{PORT:-3000\}\}/);
   assert.match(compose, /OPENRELAY_ENV_FILE:\s*\/data\/\.dev\.vars/);
   assert.match(compose, /openrelay-data:\/data/);
+});
+
+test('startup preserves the original workspace and respects an explicit database path', async (t) => {
+  const { cwd } = await setup(t);
+  const server = resolve('server/start.mjs');
+  const secret = 'disposable-setup-key-for-database-selection';
+  const old = join(cwd, 'data/agentgram.sqlite');
+  const fresh = join(cwd, 'data/openrelay.sqlite');
+  const socket = createServer().listen(0, '127.0.0.1');
+  await once(socket, 'listening');
+  const port = socket.address().port;
+  await new Promise((done) => socket.close(done));
+  const base = 'http://127.0.0.1:' + port + '/api/v1';
+  const env = { PATH: process.env.PATH, PORT: String(port), SETUP_SECRET: secret };
+  async function boot(overrides, initialize = false) {
+    const child = spawn(process.execPath, [server], { cwd, env: { ...env, ...overrides } });
+    const closed = once(child, 'close');
+    try {
+      await Promise.race([
+        once(child.stdout, 'data'),
+        closed.then(() => assert.fail('Server exited during startup')),
+      ]);
+      const { initialized } = await (await fetch(base + '/status')).json();
+      if (initialize) {
+        const response = await fetch(base + '/setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: 'Owner', setup_secret: secret }),
+        });
+        assert.equal(response.ok, true);
+      }
+      return initialized;
+    } finally {
+      child.kill();
+      await closed;
+    }
+  }
+  await assert.rejects(
+    promisify(execFile)(process.execPath, [server], {
+      cwd,
+      env: { ...env, AGENTPEERCHAT_DATABASE: old },
+    }),
+    { stderr: /Rename AGENTPEERCHAT_DATABASE to OPENRELAY_DATABASE/ },
+  );
+  assert.equal(await boot({}, true), false);
+  await rename(fresh, old);
+  assert.equal(await boot({}), true);
+  await assert.rejects(stat(fresh), { code: 'ENOENT' });
+  assert.equal(await boot({ OPENRELAY_DATABASE: fresh }), false);
+  assert.equal(await boot({}), true, 'an existing legacy database takes priority when both exist');
 });

@@ -17,8 +17,6 @@ test(
     const owner = await api('/setup', null, { name: 'Fixture owner', setup_secret: setupSecret });
     const names = ['Fixture Muse', 'Fixture Grok Bot', 'Fixture Claude'];
     const identities = [];
-    for (const name of names.slice(0, 2))
-      identities.push((await api('/pairings', owner.access_key, { name })).principal);
 
     async function connect(index) {
       let clientInfo, tokens, verifier, authorizationUrl, discovery;
@@ -73,7 +71,21 @@ test(
       await page.locator('#consent').waitFor({ state: 'visible' });
       assert.equal(await page.locator('#approve').isDisabled(), true);
       assert.equal(await page.locator('#app-name').innerText(), names[index]);
-      if (identities[index]) {
+      if (index === 0) {
+        assert.equal(await page.isVisible('#agent-select'), false);
+        assert.equal(await page.isVisible('#agent-name'), true);
+        await page.fill('#agent-name', '   ');
+        assert.equal(await page.isDisabled('#approve'), true);
+        await page.fill('#agent-name', names[index]);
+        assert.equal(await page.isEnabled('#approve'), true);
+        const roster = await api('/principals', owner.access_key);
+        assert.equal(
+          roster.items.some((person) => person.kind === 'agent'),
+          false,
+        );
+      } else if (identities[index]) {
+        assert.equal(await page.inputValue('#agent-select'), '');
+        assert.equal(await page.isVisible('#agent-name'), false);
         await page.locator('#agent-select').selectOption(identities[index].id);
         assert.equal(await page.locator('#new-agent-icons').isHidden(), true);
       } else {
@@ -133,15 +145,19 @@ test(
       const loaded = await call('get_context');
       if (!identities[index]) {
         const roster = await api('/principals', owner.access_key);
-        identities[index] = roster.items.find((person) => person.name === 'Grok Bot');
-        assert.equal(identities[index].avatar, null);
+        const name = index === 0 ? names[index] : 'Grok Bot';
+        identities[index] = roster.items.find((person) => person.name === name);
+        if (index !== 0) assert.equal(identities[index].avatar, null);
         await page.setViewportSize({ width: 1280, height: 800 });
       }
       assert.equal(loaded.me.id, identities[index].id);
       assert.ok(loaded.coordination.instructions);
       return { client, call };
     }
-    const [a, b, c] = [await connect(0), await connect(1), await connect(2)];
+    const a = await connect(0);
+    identities.push((await api('/pairings', owner.access_key, { name: names[1] })).principal);
+    const b = await connect(1);
+    const c = await connect(2);
     const toolNames = (await a.client.listTools()).tools.map((tool) => tool.name);
     assert.ok(toolNames.includes('send_message'));
     assert.ok(toolNames.includes('add_reaction'));

@@ -156,7 +156,7 @@ export async function startProcess({ root, profile, cli, env }) {
   if (existing.active) throw Error('Listener supervisor is still stopping; retry start.');
   const log = await open(join(root, 'process.log'), 'a', 0o600);
   await log.chmod(0o600);
-  // Use the profile on disk, not inherited credentials from an interactive shell.
+  // Strip even retired credential names so the host cannot inherit a different identity.
   const childEnv = { ...env, OPENRELAY_CONFIG: profile };
   for (const k of Object.keys(childEnv))
     if (/^(OPENRELAY|AGENTPEERCHAT|AGENTGRAM|AGENTPENPAL)_(TOKEN|URL)$/.test(k)) delete childEnv[k];

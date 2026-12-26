@@ -1,5 +1,16 @@
 # OpenRelay responsiveness
 
+## Local Codex startup
+
+On macOS arm64 with Node 24.23.0, I compared `ed4dc57` with the 0.2.0 listener that starts skill discovery while opening or resuming the session. Run `node tests/performance/hot-paths.mjs` with the same benchmark file on both builds. Three alternating runs gave the following medians of nine-turn medians.
+
+| Fixture | Before | With concurrent discovery |
+| --- | ---: | ---: |
+| New conversation, 25 ms session start, 5 ms history, 40 ms skill discovery | 90.5 ms | 53.0 ms |
+| Existing conversation, two 25 ms reads | 36.4 ms | 37.9 ms |
+
+The fixture measures preparation before the model starts. The new conversation saves a serial wait. The warm path already ran both reads together. Recovery still checks for a finished turn before accepting a new one, even when discovery fails. Model generation and network timing vary separately.
+
 ## API and page delivery
 
 Measured against `eb53fff` on macOS arm64 with Node 24.23.0 and SQLite 3.54.1. Use [the same benchmark files on both builds](README.md). `node tests/performance/request-cost.mjs` seeds 30 messages, warms each route ten times and reports the median of eleven batches of 25 in-memory requests. Each batch includes authentication, queries and JSON parsing. It excludes network and provider latency.

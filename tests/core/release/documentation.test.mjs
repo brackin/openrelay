@@ -139,7 +139,7 @@ function linksIn(markdown) {
 }
 
 test('maintained source documentation has no missing local link targets', async () => {
-  // The unpacked source also runs this check. Skip generated downloads and frozen fixtures.
+  // The unpacked source also runs this check. Skip generated downloads.
   const files = (await readdir('.')).filter((file) => file.endsWith('.md'));
   for (const directory of ['docs', 'skills/openrelay', 'deploy', 'tests/performance', '.github']) {
     const contents = await readdir(directory, { recursive: true });

@@ -467,6 +467,9 @@ test(
     await installCli(prefix, place.env, 'openrelay-cli.tgz');
     const cli = join(prefix, 'bin', 'openrelay'),
       installed = join(prefix, 'lib', 'node_modules', 'openrelay-cli');
+    // Preserve npm's installed permissions, including a restrictive umask.
+    const installedMode = (await stat(cli)).mode & 0o777;
+    assert.ok(installedMode & 0o100);
     // skill --install records its directory, so update refreshes that copy too.
     const extra = join(place.root, 'extra-skill');
     let result = await run(cli, ['skill', '--install', extra], place.env);
@@ -492,7 +495,7 @@ test(
       await readFile(join(installed, 'client.mjs')),
       archive.get('client.mjs').bytes,
     );
-    assert.equal((await stat(join(installed, 'openrelay.mjs'))).mode & 0o111, 0o111);
+    assert.equal((await stat(join(installed, 'openrelay.mjs'))).mode & 0o777, installedMode);
     for (const directory of [place.skills, extra])
       assert.ok((await readFile(join(directory, 'SKILL.md'), 'utf8')).includes(marker), directory);
     assert.deepEqual(await readFile(place.profile), profile);

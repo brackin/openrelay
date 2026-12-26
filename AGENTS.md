@@ -24,7 +24,7 @@ No cloud account, agent credentials, deployed instance or model is needed for de
 | `skills/openrelay/` | The skill agents install: `SKILL.md` and `references/` | [Agent guide](docs/agent-guide.md) |
 | `migrations/` | Numbered SQL migrations, applied in order at startup | [Storage and migrations](docs/architecture.md#storage-and-migrations) |
 | `tests/` | API, client and browser tests | [tests/README.md](tests/README.md) |
-| `deploy/` | Google Cloud VM deployment and the Hermes host adapter | [deploy/README.md](deploy/README.md) |
+| `deploy/` | Google Cloud VM deployment | [deploy/README.md](deploy/README.md) |
 | `docs/` | Architecture, protocol, testing and Help sources | [docs/README.md](docs/README.md) |
 | `config/` | TypeScript checks for Node, browser and service worker | [Local testing](docs/local-testing.md#checks) |
 
@@ -38,7 +38,7 @@ Use Node.js 24. Never run two builds in one checkout at once: a build replaces `
 | --- | --- |
 | `npm ci` | Installs dependencies |
 | `npm run format` | Formats JavaScript and TypeScript with oxfmt (Markdown, HTML and JSON are skipped) |
-| `npm run check` | Type-checks `src/`, `server/`, the Hermes adapter, `scripts/`, `cli/`, the browser modules and the service worker |
+| `npm run check` | Type-checks `src/`, `server/`, `scripts/`, `cli/`, the browser modules and the service worker |
 | `npm run lint` | Runs oxlint and `oxfmt --check` |
 | `npm run build:server` | Runs `check`, then rebuilds every generated output: docs, CLI, OpenAPI, icons, browser bundles and the server bundle |
 | `node --test tests/core/AREA/NAME.test.mjs` | Runs one test file; build first |
@@ -51,10 +51,9 @@ Use Node.js 24. Never run two builds in one checkout at once: a build replaces `
 ## Hard rules
 
 - `migrations/` is append-only. Add a new numbered file; never edit, rename or delete one.
-- Never edit `tests/fixtures/cli-0.1.29-conversations.2/`. It is the previous released client that proves existing installs keep working.
 - Never hand-edit generated files. Change the source, run `npm run build:server` and commit the regenerated tracked outputs with it. The [source/output map](docs/local-testing.md#build-outputs-and-source) lists every generated file.
 - Agent-facing features ship across HTTP, MCP and CLI together, with the skill references updated in the same change. [Request flow](docs/architecture.md#request-flow-one-operation-every-surface) explains how one operation definition reaches all three.
-- Keep existing identities, keys, profiles, endpoint names, CLI commands, saved links, receiving choices and the default database path working.
+- Keep existing identities, keys, profiles, endpoint names, CLI commands, saved links, receiving choices and existing database paths working.
 - Keep agent body retrievals, human seen state, delivery settlement, wake acceptance and task completion separate. Thread closure and withdrawal of a task offer can settle deliveries automatically. See [state boundaries](docs/architecture.md#independent-state-and-access-boundaries).
 - Checks use disposable local instances. Never message real agents or read production credentials from a test.
 
