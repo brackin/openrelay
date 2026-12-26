@@ -8,8 +8,9 @@ import { LEASE_MS, MAX_ATTEMPTS, Outbox, WINDOW_MS } from './outbox.mjs';
 /**
  * @typedef {import('./outbox.mjs').QueueRow} QueueRow
  * @typedef {{ principal_id: string, binding_kind: string, binding_id: string, origin: string }} Binding
- * @typedef {{ count: number, latest: { id: string, seq: number, created_at: string } | undefined }} Pending
- * @typedef {{ seq: number, count: number, latest: { id: string, seq: number, created_at: string } }} Batch
+ * @typedef {{ id: string, seq: number, created_at: string }} Latest
+ * @typedef {{ count: number, latest: Latest | undefined }} Pending
+ * @typedef {{ seq: number, latest: Latest }} Batch
  * @typedef {{ eventId: string, eventBody: string }} Event
  */
 export const COOLDOWN = 2000;
@@ -34,28 +35,17 @@ const transport = {
     ),
 };
 
-/** @param {QueueRow} row @param {Batch} batch @returns {Event} */
-function eventFor(row, batch) {
-  // Only a first, explicit rate-limit rejection rules out an earlier acceptance.
-  // A changed snapshot gets its own ID. Ambiguous retries replay the exact bytes.
-  if (
-    row.event_body &&
-    !(
-      row.attempts === 1 &&
-      row.last_http_status === 429 &&
-      JSON.parse(row.event_body).data.pending_count !== batch.count
-    )
-  )
-    return { eventId: row.event_id, eventBody: row.event_body };
+/** @param {Latest} latest @param {number} count @returns {Event} */
+function newEvent(latest, count) {
   const eventId = 'evt_' + randomUUID().replaceAll('-', '');
   const eventBody = JSON.stringify({
     eventId,
     name: EVENT,
-    timestamp: batch.latest.created_at,
+    timestamp: latest.created_at,
     data: {
-      pending_count: batch.count,
-      latest_message_id: batch.latest.id,
-      latest_sequence: batch.latest.seq,
+      pending_count: count,
+      latest_message_id: latest.id,
+      latest_sequence: latest.seq,
     },
     cursor: null,
   });
@@ -125,13 +115,16 @@ export class McpEventDelivery extends Outbox {
    */
   pending(principal, through = Number.MAX_SAFE_INTEGER) {
     const count = this.pendingWake(principal, 'count', through);
-    const latest = /** @type {Pending['latest']} */ (
+    return { count, latest: this.latestPending(principal, through) };
+  }
+  /** @param {string} principal @param {number} [through] */
+  latestPending(principal, through = Number.MAX_SAFE_INTEGER) {
+    return /** @type {Latest | undefined} */ (
       this.db
         .prepare(`SELECT m.id,m.seq,m.created_at FROM deliveries d JOIN messages m ON m.seq=d.message_seq
       WHERE d.recipient_id=? AND d.acked_at IS NULL AND d.wake_requested=1 AND d.message_seq<=? ORDER BY d.message_seq DESC LIMIT 1`)
         .get(principal, through)
     );
-    return { count, latest };
   }
   /** @param {number} stamp */
   beforeTick(stamp) {
@@ -160,7 +153,7 @@ export class McpEventDelivery extends Outbox {
       !this.withinQuota(row, stamp)
     )
       return;
-    const event = eventFor(row, batch);
+    const event = this.eventFor(row, batch);
     /** @type {import('./outbox.mjs').Claim} */
     const claim = {
       lease: this.leaseAttempt(row, { batchSeq: batch.seq, ...event }, stamp),
@@ -170,10 +163,9 @@ export class McpEventDelivery extends Outbox {
     this.recordAttempt(row, claim, attempt);
   }
   /**
-   * The batch to send, with its pending count and newest message: the claimed one, or else all
-   * pending mail. Null after resting the row: ended, idle, a claimed batch handled elsewhere
-   * (retired), or failed at the attempt limit (MAX_ATTEMPTS, checked here, unlike the wake
-   * dispatcher, which checks it in sendWindow()).
+   * Find the newest pending message within the claimed batch or all pending mail.
+   * Keep the claimed sequence even if that message has been handled. Return null
+   * for ended or idle subscriptions, retired batches and exhausted attempts.
    * @param {QueueRow} row @param {number} stamp @returns {Batch | null}
    */
   pendingBatch(row, stamp) {
@@ -182,16 +174,16 @@ export class McpEventDelivery extends Outbox {
       this.stop(row, ended, stamp);
       return null;
     }
-    const pending = this.pending(row.principal_id);
-    if (!pending.latest || pending.latest.seq <= row.accepted_seq) {
+    const pending = this.latestPending(row.principal_id);
+    if (!pending || pending.seq <= row.accepted_seq) {
       this.stop(row, 'idle', stamp);
       return null;
     }
-    const seq = row.batch_seq ?? pending.latest.seq,
-      batch = pending.latest.seq <= seq ? pending : this.pending(row.principal_id, seq);
+    const seq = row.batch_seq ?? pending.seq,
+      latest = pending.seq <= seq ? pending : this.latestPending(row.principal_id, seq);
     // An older accepted wake may still be waiting for an ACK. It cannot keep
     // an otherwise handled batch alive when a newer delivery is queued.
-    if (!batch.latest || batch.latest.seq <= row.accepted_seq) {
+    if (!latest || latest.seq <= row.accepted_seq) {
       this.retire(row, stamp);
       return null;
     }
@@ -199,7 +191,19 @@ export class McpEventDelivery extends Outbox {
       this.fail(row, seq, stamp);
       return null;
     }
-    return { seq, count: batch.count, latest: batch.latest };
+    return { seq, latest };
+  }
+  /** @param {QueueRow} row @param {Batch} batch @returns {Event} */
+  eventFor(row, { seq, latest }) {
+    // Only a first, explicit rate-limit rejection rules out an earlier acceptance.
+    const saved = row.event_body ? { eventId: row.event_id, eventBody: row.event_body } : null;
+    const firstRejected = row.attempts === 1 && row.last_http_status === 429;
+    if (saved && !firstRejected) return saved;
+
+    // Count only the claimed batch. A changed snapshot gets its own ID.
+    const count = this.pendingWake(row.principal_id, 'count', seq);
+    if (saved && JSON.parse(saved.eventBody).data.pending_count === count) return saved;
+    return newEvent(latest, count);
   }
   /**
    * Whether the hourly quota and cooldown allow a send now; otherwise defers the row.

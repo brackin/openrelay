@@ -114,6 +114,22 @@ function signature(request, key = secret) {
   );
 }
 
+function trackCounts(t, events) {
+  const pending = t.mock.method(events, 'pendingWake');
+  return () => pending.mock.calls.filter((call) => call.arguments[1] === 'count').length;
+}
+
+function retryFixture(t, status) {
+  return fixture(t, {
+    fetcher: async (url, options, standard) => {
+      const response = await standard(url, options);
+      if (JSON.parse(options.body).type === 'verification') return response;
+      if (status === null) throw new TypeError('Synthetic disconnect');
+      return new Response(null, { status });
+    },
+  });
+}
+
 test('shutdown leaves unstarted event callbacks queued without opening another connection', async (t) => {
   const f = await fixture(t);
   const sub = await f.events.subscribe(f.context(), input());
@@ -255,6 +271,41 @@ test('pending attention is signaled on first activation, while refresh does not 
   );
 });
 
+test('held follow-ups skip counts while status stays current and the next event reflects ACKs', async (t) => {
+  const f = await fixture(t);
+  const sub = await f.events.subscribe(f.context(), input());
+  const first = await f.send();
+  await f.due(sub.id);
+  await f.events.runOnce();
+  const second = await f.send();
+  const counts = trackCounts(t, f.events);
+  for (let i = 0; i < 3; i++) {
+    await f.due(sub.id);
+    await f.events.runOnce();
+    const row = f.row(sub.id);
+    assert.equal(row.state, 'queued');
+    assert.equal(row.accepted_seq, first.seq);
+    assert.equal(row.target_seq, second.seq);
+    assert.equal(row.attempts, 0);
+    assert.equal(row.next_attempt_at, f.clock() + 1000);
+  }
+  assert.equal(f.calls.length, 2);
+  assert.equal(counts(), 0);
+  const status = await f.events.status('a');
+  assert.equal(status.pending_count, 2);
+  assert.equal(status.subscriptions[0].pending_count, 2);
+  assert.equal(counts(), 1);
+  f.db.prepare("UPDATE deliveries SET acked_at='handled' WHERE message_seq=?").run(first.seq);
+  await f.due(sub.id);
+  await f.events.runOnce();
+  assert.equal(counts(), 2);
+  assert.deepEqual(JSON.parse(f.calls[2].options.body).data, {
+    pending_count: 1,
+    latest_message_id: second.id,
+    latest_sequence: second.seq,
+  });
+});
+
 test('transport retry keeps event bytes and identity while signing afresh; newer work waits for its own batch', async (t) => {
   let attempts = 0;
   const f = await fixture(t, {
@@ -296,15 +347,8 @@ test('transport retry keeps event bytes and identity while signing afresh; newer
 });
 
 test('partial ACK refreshes a rate-limited event but preserves an uncertain signed retry', async (t) => {
-  for (const status of [429, 503]) {
-    const f = await fixture(t, {
-      fetcher: async (url, options, standard) => {
-        const response = await standard(url, options);
-        return JSON.parse(options.body).type === 'verification'
-          ? response
-          : new Response(null, { status });
-      },
-    });
+  for (const status of [429, 503, 408, null]) {
+    const f = await retryFixture(t, status);
     const sub = await f.events.subscribe(f.context(), input());
     const first = await f.send(),
       handled = await f.send();
@@ -312,8 +356,10 @@ test('partial ACK refreshes a rate-limited event but preserves an uncertain sign
     await f.events.runOnce();
     const later = await f.send();
     f.db.prepare("UPDATE deliveries SET acked_at='handled' WHERE message_seq=?").run(handled.seq);
+    const counts = trackCounts(t, f.events);
     await f.due(sub.id);
     await f.events.runOnce();
+    assert.equal(counts(), status === 429 ? 1 : 0);
     const [, original, retry] = f.calls;
     assert.equal(retry.options.headers['webhook-signature'], signature(retry));
     assert.ok(!retry.options.body.includes('private context'));
@@ -321,7 +367,7 @@ test('partial ACK refreshes a rate-limited event but preserves an uncertain sign
     assert.equal(row.attempts, 2);
     assert.equal(row.target_seq, later.seq);
     assert.equal(row.batch_seq, handled.seq);
-    if (status === 503) assert.equal(retry.options.body, original.options.body);
+    if (status !== 429) assert.equal(retry.options.body, original.options.body);
     else {
       const event = JSON.parse(retry.options.body);
       assert.notEqual(event.eventId, JSON.parse(original.options.body).eventId);
@@ -332,6 +378,28 @@ test('partial ACK refreshes a rate-limited event but preserves an uncertain sign
       });
     }
   }
+});
+
+test('an unchanged first 429 keeps its event and a later 429 cannot refresh it after a partial ACK', async (t) => {
+  const f = await retryFixture(t, 429);
+  const sub = await f.events.subscribe(f.context(), input());
+  await f.send();
+  const batch = await f.send();
+  await f.due(sub.id);
+  await f.events.runOnce();
+  const later = await f.send();
+  const counts = trackCounts(t, f.events);
+  await f.due(sub.id);
+  await f.events.runOnce();
+  assert.equal(counts(), 1);
+  assert.equal(f.calls[2].options.body, f.calls[1].options.body);
+  f.db.prepare("UPDATE deliveries SET acked_at='handled' WHERE message_seq=?").run(batch.seq);
+  await f.due(sub.id);
+  await f.events.runOnce();
+  assert.equal(counts(), 1);
+  assert.equal(f.calls[3].options.body, f.calls[1].options.body);
+  assert.equal(f.row(sub.id).batch_seq, batch.seq);
+  assert.equal(f.row(sub.id).target_seq, later.seq);
 });
 
 test('ACK before retry cancels stale delivery and terminal responses never retry', async (t) => {
@@ -349,8 +417,10 @@ test('ACK before retry cancels stale delivery and terminal responses never retry
   await f.due(sub.id);
   await f.events.runOnce();
   await f.ack();
+  const counts = trackCounts(t, f.events);
   await f.due(sub.id);
   await f.events.runOnce();
+  assert.equal(counts(), 0);
   assert.equal(f.calls.length, 2);
   assert.equal((await f.row(sub.id)).state, 'idle');
   for (const status of [410, 413, 302]) {
@@ -391,8 +461,10 @@ test('bounded failures and per-agent hourly quota survive explicit retry and mul
     )
     .run(f.clock());
   await f.events.retry('a');
+  const counts = trackCounts(t, f.events);
   await f.due(a.id);
   await f.events.runOnce();
+  assert.equal(counts(), 0);
   assert.equal((await f.row(a.id)).state, 'rate_limited');
   assert.equal((await f.row(b.id)).state, 'rate_limited');
   assert.equal(
@@ -628,7 +700,9 @@ test('a restart recovers an expired lease with the same durable event bytes and 
   await service.runOnce();
   assert.equal(calls.length, 0);
   f.advance(30001);
+  const counts = trackCounts(t, service);
   await service.runOnce();
+  assert.equal(counts(), 0);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].body, body);
   assert.equal(calls[0].headers['webhook-id'], 'evt_restarted');
@@ -680,7 +754,9 @@ test('recovery retires a handled fifth attempt without stranding new mail or res
     'the expired process still owns its unexpired lease',
   );
   f.advance(30001);
+  const counts = trackCounts(t, service);
   await service.runOnce();
+  assert.equal(counts(), 0);
   const retired = await f.row(sub.id);
   assert.equal(retired.state, 'queued');
   assert.equal(retired.attempts, 0);
