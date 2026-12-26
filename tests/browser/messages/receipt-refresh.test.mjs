@@ -81,7 +81,16 @@ browserTest(
     const old = await f.send(owner, 'Read while another receipt loads');
     await f.start();
     requested(f);
-    const held = await holdRequest(page, '**/api/v1/threads/*/receipts?*', { afterFetch: true });
+    // Keep interception active while parallel unread and notification requests are in flight.
+    // Drop one batch only, then let the retry reach the server.
+    const receipts = '**/api/v1/threads/*/receipts?*';
+    let omitNext = false;
+    await page.route(receipts, (route) => {
+      if (!omitNext) return route.continue();
+      omitNext = false;
+      return route.fulfill({ json: { items: [] } });
+    });
+    const held = await holdRequest(page, receipts, { afterFetch: true });
     const first = await f.send(muse, 'First update');
     try {
       await held.requested;
@@ -96,11 +105,7 @@ browserTest(
     assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Read by Grok Bot');
     assert.ok(requested(f).flat().includes(old.id));
 
-    await page.route(
-      '**/api/v1/threads/*/receipts?*',
-      (route) => route.fulfill({ json: { items: [] } }),
-      { times: 1 },
-    );
+    omitNext = true;
     const lost = await f.send(muse, 'Missing from the response');
     await page
       .locator('[data-receipt-message="' + lost.id + '"][aria-label="No read receipt yet"]')

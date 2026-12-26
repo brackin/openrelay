@@ -37,20 +37,22 @@ function makeToggle(content) {
   return toggle;
 }
 // Folds content that is long, unless opened, and keeps its toggle in step.
-/** @param {HTMLElement} content */
-function fit(content) {
+/** @param {HTMLElement} content @param {number} [height] */
+function fit(content, height = content.scrollHeight) {
   let toggle = toggleOf(content);
-  if (content.scrollHeight <= LONG) {
-    delete content.dataset.collapsed;
+  if (height <= LONG) {
+    if (content.hasAttribute('data-collapsed')) delete content.dataset.collapsed;
     toggle?.remove();
     return;
   }
+  const open = opened.has(content.dataset.collapseId || '');
+  const collapsed = String(!open);
+  if (toggle && content.dataset.collapsed === collapsed) return;
   if (!toggle) {
     toggle = makeToggle(content);
     content.after(toggle);
   }
-  const open = opened.has(content.dataset.collapseId || '');
-  content.dataset.collapsed = String(!open);
+  content.dataset.collapsed = collapsed;
   toggle.setAttribute('aria-expanded', String(open));
   /** @type {HTMLElement} makeToggle adds it. */ (
     toggle.querySelector('.message-expand-label')
@@ -61,12 +63,16 @@ function fit(content) {
 /** @type {ResizeObserver | null} */
 const observer =
   typeof ResizeObserver === 'function'
-    ? new ResizeObserver((entries) => {
+    ? new ResizeObserver((entries, resize) => {
+        // Read every full height before folding any row. A write between reads
+        // would force the browser to lay out the transcript again for each row.
+        const measurements = [];
         for (const entry of entries) {
           const content = /** @type {HTMLElement} Observed below. */ (entry.target);
-          if (content.isConnected) fit(content);
-          else observer?.unobserve(content);
+          if (content.isConnected) measurements.push({ content, height: content.scrollHeight });
+          else resize.unobserve(content);
         }
+        for (const { content, height } of measurements) fit(content, height);
       })
     : null;
 
