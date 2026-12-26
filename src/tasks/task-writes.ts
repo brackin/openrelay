@@ -108,15 +108,21 @@ export function validateContext(
 async function publication(c: SignedIn, operationId: string, replayed: boolean) {
   const { env, p: principal } = c;
   const key = 'task:' + operationId;
+  // In SQLite's BINARY order, [key + ':', key + ';') covers exactly the colon suffixes.
+  // Keep the exact key separate so both searches use the full sender/key index.
   const rows = many(
     env.DB,
     isMessageRow,
-    `SELECT * FROM messages WHERE sender_id=? AND (idempotency_key=? OR substr(idempotency_key,1,?)=?)
-    ORDER BY CASE WHEN idempotency_key=? THEN 0 ELSE 1 END,seq`,
+    `SELECT * FROM (
+      SELECT * FROM messages WHERE sender_id=? AND idempotency_key=?
+      UNION ALL
+      SELECT * FROM messages WHERE sender_id=? AND idempotency_key>=? AND idempotency_key<?
+    ) ORDER BY CASE WHEN idempotency_key=? THEN 0 ELSE 1 END,seq`,
     principal.id,
     key,
-    key.length + 1,
+    principal.id,
     key + ':',
+    key + ';',
     key,
   );
   let primary: Message | undefined;
