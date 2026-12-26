@@ -5,7 +5,6 @@ import { findThread, memberOf, isMember } from '../conversations/conversation-ac
 import type { SignedIn } from '../operations';
 import {
   decode,
-  lastSummary,
   type Db,
   literal,
   many,
@@ -247,7 +246,7 @@ export function present(
       : {}),
   };
 }
-export const taskChangeToken = lastSummary((db: Db, principal: string) => {
+function readTaskToken(db: Db, principal: string) {
   const row = one(
     db,
     shape({ state: text }),
@@ -256,7 +255,50 @@ export const taskChangeToken = lastSummary((db: Db, principal: string) => {
     principal,
   );
   return hash(row?.state ?? '[]');
-});
+}
+
+// Migration 0067 tracks writes to the three tables used alongside principals
+// in access(). Keep this dependency list in sync with that predicate. The
+// counter stays internal: changes invisible to this viewer must hash identically.
+const taskTokens = new WeakMap<Db, Map<string, { version: string; token: string }>>();
+function taskTokenVersion(db: Db, principal: string) {
+  try {
+    return one(
+      db,
+      shape({ version: text }),
+      `SELECT r.revision || '/' || data_version || '/' || p.kind AS version
+       FROM task_token_revision r, pragma_data_version, principals p
+       WHERE p.id=? AND p.active=1 AND typeof(r.revision)='integer'`,
+      principal,
+    )?.version;
+  } catch {
+    // Older schemas lack the counter. The full authorized read can still run.
+    return undefined;
+  }
+}
+export function taskChangeToken(db: Db, principal: string) {
+  if (db.isTransaction) return readTaskToken(db, principal);
+  const version = taskTokenVersion(db, principal);
+  if (version === undefined) {
+    taskTokens.delete(db);
+    return readTaskToken(db, principal);
+  }
+  let cache = taskTokens.get(db);
+  const cached = cache?.get(principal);
+  if (cached?.version === version) return cached.token;
+  const token = readTaskToken(db, principal);
+  if (!cache) {
+    cache = new Map();
+    taskTokens.set(db, cache);
+  }
+  cache.set(principal, { version, token });
+  if (cache.size > 128) {
+    const oldest = cache.keys().next();
+    if (oldest.value !== undefined) cache.delete(oldest.value);
+  }
+  return token;
+}
+
 export function taskUpdates(env: Env, principal: Principal) {
   const rows = many(
     env.DB,
