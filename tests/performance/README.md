@@ -16,6 +16,7 @@ To measure a change, build the last known good version and the candidate in sepa
 | What is the cost of the sidebar and badge? | [Member totals](thread-counts.md), [activity pagination](thread-activity.md) and [notification summary](notification-summary.md) |
 | When does a human see the first Team message? | `node tests/performance/chat-startup.mjs` times sign-in and restoration with 100 ms of added API latency. Compare the median of each set of three loads and check the signed-out request list separately. |
 | How many requests follow an arrival or scroll? | `OPENRELAY_SYNC_BENCH=1 node --test tests/browser/chat/chat-sync-cost.test.mjs` on the candidate |
+| How much does Chat download for a new message? | [Receipt and full sync traffic](receipt-refresh.md) |
 | How quickly does a saved link open and a sent message appear? | [Direct links](direct-open.md) and [sending](chat-send.md) |
 | What happens when a long transcript changes? | [Desktop and phone layout](transcript-paint.md) |
 

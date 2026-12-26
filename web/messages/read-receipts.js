@@ -1,6 +1,6 @@
 // @ts-check
 // Read receipt metadata is cached per message. Only the active button owns a popover.
-/** @import { Message } from '../types.js' */
+/** @import { Message, Person } from '../types.js' */
 import { clockTime, calendarDay } from '../shared/time.js';
 import { createMetadataBatcher } from './message-metadata.js';
 import { $$, $, el, icon } from '../shared/dom.js';
@@ -238,6 +238,16 @@ class ReceiptPopover {
   }
 }
 
+// Names have no change cursor. Compare the actual cached values with the new
+// roster, since a rename can land between a transcript and its receipt request.
+/** @param {Person[]} members */
+function matchesRoster(members) {
+  const names = new Map(members.map(({ id, name }) => [id, name]));
+  return (receipt) =>
+    receipt.readers.every((reader) => names.get(reader.principal_id) === reader.name) &&
+    receipt.recipients.every((recipient) => names.get(recipient.recipient_id) === recipient.name);
+}
+
 // Receipt lookups contain metadata only. They never fetch a body or mark it read.
 /** @param {{ api: import('../shared/api-client.js').Api, popover: HTMLElement }} options */
 export function createReadReceipts({ api, popover }) {
@@ -275,7 +285,10 @@ export function createReadReceipts({ api, popover }) {
   }
   return {
     element,
-    refresh: batcher.refresh,
+    /** @param {{ revision?: string, members?: Person[] }} options */
+    refresh({ revision, members } = {}) {
+      return batcher.refresh({ revision, canReuse: members && matchesRoster(members) });
+    },
     invalidate({ clear = false } = {}) {
       batcher.reset(clear);
       card.reset();

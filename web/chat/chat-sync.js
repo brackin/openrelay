@@ -125,6 +125,18 @@ function changesSince(previous, snapshot, force) {
   /** @param {...string} keys */
   return (...keys) => force || !previous || keys.some((key) => snapshot[key] !== previous[key]);
 }
+// Keep the ACK cursor with the receipts. A working-only sync can advance
+// detailsChanges without fetching a receipt. Only a complete transcript with
+// a fresh roster can establish the next page for reuse.
+/** @param {ChatState} state @param {Changes} snapshot */
+function receiptRevision(state, snapshot) {
+  const { threadId, members } = state.feed;
+  if (!members || state.changes !== snapshot) return;
+  if (typeof snapshot.reads !== 'string' || typeof snapshot.working_statuses !== 'string') return;
+  // Only arrivals and human seen marks can differ from the last receipt page.
+  const { messages, browser_reads, ...other } = snapshot;
+  return JSON.stringify([threadId, other]);
+}
 // Decide all lookups before starting any of them. A scrolled transcript also needs new reply counts.
 /** @param {ChatState} state @param {NonNullable<ChatState['detailsPending']>} request */
 function detailChanges(state, { snapshot, force, metadataFresh }) {
@@ -135,10 +147,12 @@ function detailChanges(state, { snapshot, force, metadataFresh }) {
   const content = changed('messages', 'memberships'),
     taskChanges = changed('tasks', 'memberships');
   // Anything shown may have changed: new content, new metadata or a scrolled transcript.
-  const shown = content || metadata || state.rootStatusDirty;
+  const reconcile = metadata || state.rootStatusDirty;
+  const shown = content || reconcile;
   const reads = shown || (changed('browser_reads') && hasExternalBrowserRead(state, snapshot));
+  const reuse = content && !force && !metadataFresh && !reconcile;
   state.rootStatusDirty = false;
-  return { changed, metadata, content, taskChanges, shown, reads };
+  return { changed, metadata, content, taskChanges, shown, reads, reuse };
 }
 
 // Ignore the SSE echo of this tab's own POST /browser/read; another tab's mark has a higher cursor.
@@ -151,11 +165,21 @@ function hasExternalBrowserRead(state, snapshot) {
 /** @param {Chat} chat @param {NonNullable<ChatState['detailsPending']>} request */
 function startDetails(chat, request) {
   const { state, receipts, reactions, unread, tasks, taskCards } = chat;
-  const { changed, metadata, content, taskChanges, shown, reads } = detailChanges(state, request);
+  const { changed, metadata, content, taskChanges, shown, reads, reuse } = detailChanges(
+    state,
+    request,
+  );
   const jobs = /** @satisfies {[unknown, () => unknown][]} */ ([
     [metadata, () => refreshMetadata(chat, { includeThreads: false })],
     [reads || changed('closed_topics'), () => refreshRootStatus(chat)],
-    [shown || changed('reads') || receipts.needsRefresh(), receipts.refresh],
+    [
+      shown || changed('reads') || receipts.needsRefresh(),
+      () =>
+        receipts.refresh({
+          revision: receiptRevision(state, request.snapshot),
+          members: reuse ? state.feed.members : undefined,
+        }),
+    ],
     [shown || changed('reactions') || reactions.needsRefresh(), reactions.refresh],
     // The Inbox count is read after shown messages are marked, so one you are reading never
     // bumps it for a moment.

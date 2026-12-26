@@ -102,7 +102,26 @@ function metadataCache(merge, skip) {
     }
     return complete;
   }
-  return { cache, failed, applyBatch };
+  // Select before filtering. An older cached row may have missed a read while
+  // hidden or outside the previous rotating page. Never reuse it on return.
+  /** @param {{threadId: string, ids: string[]}[]} page @param {Coverage | null} previous
+   * @param {RefreshOptions} options */
+  function needed(page, previous, { revision, canReuse }) {
+    if (!canReuse || !previous || previous.revision !== revision) return page;
+    const missing = (id) =>
+      !previous.ids.has(id) || failed.has(id) || !cache.has(id) || !canReuse(cache.get(id));
+    return page
+      .map(({ threadId, ids }) => ({ threadId, ids: ids.filter(missing) }))
+      .filter((batch) => batch.ids.length);
+  }
+  return { cache, failed, applyBatch, needed };
+}
+
+/** @typedef {{ revision: string, ids: Set<string> }} Coverage */
+/** @typedef {{ revision?: string, canReuse?: (item: any) => boolean }} RefreshOptions */
+/** @param {string} kind @param {{ threadId: string, ids: string[] }} batch */
+function metadataUrl(kind, { threadId, ids }) {
+  return `/threads/${encodeURIComponent(threadId)}/${kind}?message_ids=${ids.map(encodeURIComponent).join(',')}`;
 }
 
 /**
@@ -116,7 +135,9 @@ export function createMetadataBatcher({ api, kind, prefix, rows, merge, busy, pa
   /** @type {Set<string> | null} */
   let pending = null;
   let rotation = 0;
-  const { cache, failed, applyBatch } = metadataCache(merge, (id) =>
+  /** @type {Coverage | null} */
+  let previous = null;
+  const { cache, failed, applyBatch, needed } = metadataCache(merge, (id) =>
     Boolean(pending?.has(id) || busy?.(id)),
   );
   /** @param {{ids: string[]}[]} batches @param {PromiseSettledResult<any>[]} responses */
@@ -132,23 +153,24 @@ export function createMetadataBatcher({ api, kind, prefix, rows, merge, busy, pa
     if (changed.size) paint(changed);
     return complete;
   }
-  async function refresh() {
+  /** @param {RefreshOptions} options */
+  async function refresh(options = {}) {
     if (pending) return false;
-    if (document.hidden) return true;
-    const batches = messageMetadataBatches(rows(), prefix, rotation);
-    if (!batches.length) return true;
+    const page = document.hidden ? [] : messageMetadataBatches(rows(), prefix, rotation);
+    const batches = needed(page, previous, options);
+    previous = null;
+    if (!page.length) return true;
     const request = new Set();
     pending = request;
     try {
       const responses = await Promise.allSettled(
-        batches.map(({ threadId, ids }) =>
-          api(
-            `/threads/${encodeURIComponent(threadId)}/${kind}?message_ids=${ids.map(encodeURIComponent).join(',')}`,
-          ),
-        ),
+        batches.map((batch) => api(metadataUrl(kind, batch))),
       );
       if (pending !== request) return false;
-      return applyResponses(batches, responses);
+      const complete = applyResponses(batches, responses);
+      if (complete && options.revision)
+        previous = { revision: options.revision, ids: new Set(page.flatMap((batch) => batch.ids)) };
+      return complete;
     } finally {
       if (pending === request) pending = null;
     }
@@ -163,6 +185,7 @@ export function createMetadataBatcher({ api, kind, prefix, rows, merge, busy, pa
     },
     reset(clear = false) {
       pending = null;
+      previous = null;
       rotation = 0;
       if (clear) {
         cache.clear();

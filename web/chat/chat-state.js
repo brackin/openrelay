@@ -23,7 +23,7 @@ export const SHARED_CHANNELS = [
  */
 /**
  * The open conversation's transcript, and an open reply thread with its root message.
- * @typedef {PagedHistory & { threadId: string | null, newCount?: number }} Feed
+ * @typedef {PagedHistory & { threadId: string | null, members?: Person[], newCount?: number }} Feed
  * @typedef {Partial<Message> & { id: string, seq: number }} TopicRoot A reply thread's first message, or a placeholder with its ID until it loads.
  * @typedef {PagedHistory & { root: TopicRoot, thread_id: string | null, channelPosition: FeedPosition | undefined,
  *   lastSeq?: number, replyCount?: number, newCount?: number }} Branch A reply thread; its root's `closed_at` says whether the owner closed it.
