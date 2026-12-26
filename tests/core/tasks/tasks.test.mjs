@@ -420,6 +420,11 @@ test('additive migration preserves existing identities and message deliveries', 
   const after = await Promise.all(
     ['principals', 'tokens', 'messages', 'deliveries'].map((table) => rows(f, table)),
   );
+  // Migration 0064 adds archived_at, null for existing principals.
+  assert.ok(after[0].every((row) => row.archived_at === null));
+  after[0] = after[0].map(({ archived_at: _archived, ...row }) =>
+    Object.assign(Object.create(null), row),
+  );
   // Migration 0043 adds edited_at, null until the sender edits a message.
   assert.ok(after[2].every((row) => row.edited_at === null && row.audience === null));
   after[2] = after[2].map(({ edited_at: _edited, audience: _audience, ...row }) =>

@@ -21,6 +21,10 @@ export const maybe =
   <T>(check: Check<T>) =>
   (value: unknown): value is T | null =>
     value === null || check(value);
+export const optional =
+  <T>(check: Check<T>) =>
+  (value: unknown): value is T | undefined =>
+    value === undefined || check(value);
 export const literal =
   <const T extends readonly (string | number)[]>(...values: T) =>
   (value: unknown): value is T[number] =>

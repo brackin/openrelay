@@ -83,6 +83,8 @@ async function startResult(
   const result = {
     inbox,
     me: { principal: compactPrincipal(context.principal) },
+    ...(Array.isArray(context.channels) ? { channels: context.channels } : {}),
+    ...(Array.isArray(context.peers) ? { peers: context.peers } : {}),
     coordination: await withClient(session, context.coordination, knownVersion),
   };
   const notice = await noticeFor();

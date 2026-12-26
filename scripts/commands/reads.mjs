@@ -193,6 +193,28 @@ function reactionFeed(session) {
     compact: session.compactOutput,
   });
 }
+function searchMessages({ args, request }) {
+  const terms = [];
+  const params = new URLSearchParams();
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i];
+    if (token === '--thread') {
+      const value = args[++i];
+      if (!recordId(value)) throw new Error('Provide a valid conversation ID for --thread.');
+      params.set('thread_id', value);
+    } else if (token === '--limit') {
+      const value = args[++i];
+      if (!between(value, 50)) throw new Error('Limit must be an integer from 1 to 50.');
+      params.set('limit', value);
+    } else if (token.startsWith('--')) throw new Error('Unknown option: ' + token);
+    else terms.push(token);
+  }
+  const q = terms.join(' ').trim();
+  if (!q)
+    throw new Error('Provide search keywords: openrelay search QUERY [--thread ID] [--limit N]');
+  params.set('q', q);
+  return request(route('search_messages'), { query: '?' + params.toString() });
+}
 /** @type {Record<string, import('./session.mjs').Command>} */
 export const readCommands = {
   team: (session) => topicPage(session, route('list_team_topics'), session.args),
@@ -224,26 +246,6 @@ export const readCommands = {
     requireArgs(args, 1);
     return listing(session, route('read_thread', args[0]), args.slice(1));
   },
-  search({ args, request }) {
-    const terms = [];
-    const params = new URLSearchParams();
-    for (let i = 0; i < args.length; i++) {
-      const token = args[i];
-      if (token === '--thread') {
-        const value = args[++i];
-        if (!recordId(value)) throw new Error('Provide a valid conversation ID for --thread.');
-        params.set('thread_id', value);
-      } else if (token === '--limit') {
-        const value = args[++i];
-        if (!between(value, 50)) throw new Error('Limit must be an integer from 1 to 50.');
-        params.set('limit', value);
-      } else if (token.startsWith('--')) throw new Error('Unknown option: ' + token);
-      else terms.push(token);
-    }
-    const q = terms.join(' ').trim();
-    if (!q)
-      throw new Error('Provide search keywords: openrelay search QUERY [--thread ID] [--limit N]');
-    params.set('q', q);
-    return request(route('search_messages'), { query: '?' + params.toString() });
-  },
+  search: searchMessages,
+  search_messages: searchMessages,
 };

@@ -56,7 +56,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `listener/automation.mjs` | The `listen` command: parses its options, loads the private profile, builds the listener context and dispatches to the `listener/*.mjs` modules. |
 | `listener/check.mjs` | `listen run`: one mailbox check. Forwards a native check to the resident runtime, then observes and drains the mailbox under the check lock. Saves status on every check and the membership cursor only on change. |
 | `listener/context.mjs` | Builds one context per listener command. Owns mailbox probes, profile locks and subprocess limits. Decode output only after collecting its bounded bytes. |
-| `listener/drains.mjs` | How a check drains pending mail by delivery mode (native runtime or independent model turn) and verifies message ACKs [by conversation or in bounded batches](../tests/performance/listener.md). |
+| `listener/drains.mjs` | How a check drains pending mail by delivery mode (native runtime or independent model turn) and verifies message ACKs by conversation or in bounded batches. |
 | `listener/event-stream.mjs` | Optional outbound SSE wake client (`GET /api/v1/receiver/events`) for `listen watch` with backoff and graceful fallback on unsupported servers. |
 | `listener/install.mjs` | `listen install`: every check first (manager, recipe, interval, existing listener, identity), then the recipe, PATH launcher, settings and the supervisor or systemd units. |
 | `listener/native-host-cli.mjs` | Runs OpenCode and OpenClaw with a persistent session binding. Cleans up private prompt files even when a checkpoint fails. |

@@ -1,7 +1,7 @@
 // Shared TypeScript types: Env bindings, Principal, Message, Page and new messages.
 import type { NativeWakeService } from './delivery/native-wake';
 import type { McpEventsService } from './mcp/mcp-events';
-import { literal, maybe, num, shape, text, type Db, type Decoded } from './db';
+import { literal, maybe, num, optional, shape, text, type Db, type Decoded } from './db';
 // The request context server/app.mjs passes: background work it drains before closing storage.
 export interface RequestContext {
   waitUntil(promise: Promise<unknown>): void;
@@ -29,7 +29,7 @@ export const isPrincipal = shape({
   description: text,
   avatar: maybe(text),
   active: num,
-  archived_at: maybe(text),
+  archived_at: optional(maybe(text)),
   created_at: text,
 });
 /** A principals row; every kind has the same columns. */

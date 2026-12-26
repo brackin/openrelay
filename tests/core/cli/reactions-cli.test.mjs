@@ -576,7 +576,9 @@ test('start reads identity, policy and an inbox page at once, as the separate co
     return { output: JSON.parse(encoded), inbox: requests.find((url) => url.includes('/inbox')) };
   };
   const first = await start([]);
-  assert.deepEqual(Object.keys(first.output), ['inbox', 'me', 'coordination']);
+  assert.deepEqual(Object.keys(first.output), ['inbox', 'me', 'channels', 'peers', 'coordination']);
+  assert.ok(first.output.channels.some((c) => c.id === 'thr_team'));
+  assert.ok(first.output.peers.length >= 1);
   assert.equal(first.inbox, '/api/v1/inbox?after=0&limit=10&compact=1&include_context=1');
   const me = await f.run(0, ['me', '--compact']);
   assert.ok(me.task_updates, 'me --compact carries task_updates; start keeps them in inbox');

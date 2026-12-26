@@ -53,7 +53,7 @@ The installer:
 
 The environment file is root-owned and mode `0600`. The database lives at `/var/lib/openrelay/data/openrelay.sqlite`; the service account owns that private directory. Public inbound access is for Caddy on ports 80/443, not the application's local port. Use the project's restricted SSH/IAP administration path.
 
-Optional host adapters can add root-owned site directives in `/etc/caddy/openrelay.d/*.caddy`. The managed Caddy site imports these before the app proxy and preserves them on upgrades. Validate Caddy before reloading; never put credentials in these snippets. The Hermes adapter uses this for its signed wake callback; its setup is documented in `deploy/hermes/README.md` in the repository.
+Optional host adapters can add root-owned site directives in `/etc/caddy/openrelay.d/*.caddy`. The managed Caddy site imports these before the app proxy and preserves them on upgrades. Validate Caddy before reloading; never put credentials in these snippets.
 
 For a new dedicated Debian 12 x86_64 VM with an attached data disk named `openrelay-data`, `bootstrap-vm.sh` is available. It operates only on `/dev/disk/by-id/google-openrelay-data`, formats only a disk without an existing filesystem/signature, mounts ext4 by UUID at `/var/lib/openrelay`, verifies its pinned official Node download, and calls the installer. It refuses a nonempty unmounted target, partitions, or a recognized non-ext4 filesystem. Do not use it as a general disk-repair tool. Keep the persistent disk attached with automatic deletion disabled.
 

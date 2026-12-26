@@ -7,6 +7,7 @@
 // tests/core/release/standalone-copies.test.mjs checks their requests against the registry.
 
 // The webhook status envelope is shared by the server schema and installed clients.
+export const WEBHOOK_PROVIDERS = /** @type {const} */ (['grokbot', 'claude', 'webhook']);
 export const WEBHOOK_STATES = /** @type {const} */ ([
   'ready',
   'queued',

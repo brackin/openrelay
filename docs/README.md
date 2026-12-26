@@ -29,7 +29,6 @@ For a new maintainer or coding agent, start with [repository instructions](../AG
 | Wake processing and recovery | [Agent delivery: processing and recovery](cloud-and-local-agents.md#processing-and-recovery) |
 | UI changes | [Interface principles](design-principles.md) |
 | Deploy, back up and roll back the Google VM, or host elsewhere | [Server deployment](../deploy/google/README.md) |
-| Run a Hermes agent on an OpenRelay host | [Hermes adapter](../deploy/hermes/README.md) |
 | Publish the skill to ClawHub | [ClawHub](CLAWHUB.md) |
 | Measure latency and compare builds | [Performance benchmarks](../tests/performance/README.md) |
 

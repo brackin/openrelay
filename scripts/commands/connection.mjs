@@ -3,10 +3,12 @@
 import { instanceAddress } from '../shared/transport.mjs';
 import { assertProfileTarget, saveProfile } from '../shared/private-profile.mjs';
 import { looksLikeOption, requireArgs, unexpected } from './input.mjs';
-import { route, WEBHOOK_STATES } from '../shared/routes.mjs';
+import { route, WEBHOOK_PROVIDERS, WEBHOOK_STATES } from '../shared/routes.mjs';
 /** @typedef {import('./session.mjs').Session} Session */
 export const wakeState = (wake) =>
-  wake?.provider === 'grokbot' && WEBHOOK_STATES.includes(wake.state) ? wake.state : null;
+  WEBHOOK_PROVIDERS.includes(wake?.provider) && WEBHOOK_STATES.includes(wake.state)
+    ? wake.state
+    : null;
 
 export const timestamp = (value) =>
   typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value))
@@ -40,11 +42,11 @@ async function savedAgent({ request, config }) {
     throw new Error('The saved key does not match the expected Agent identity.');
   return identity;
 }
-/** A Grok wake webhook's delivery status, without any other server configuration. */
+/** A webhook wake target's delivery status, without any other server configuration. */
 function safeWake(wake) {
-  if (wake?.provider !== 'grokbot') return null;
+  if (!WEBHOOK_PROVIDERS.includes(wake?.provider)) return null;
   return {
-    provider: 'grokbot',
+    provider: wake.provider,
     state: wakeState(wake) ?? 'unknown',
     attempts: Number.isSafeInteger(wake.attempts) && wake.attempts >= 0 ? wake.attempts : 0,
     last_attempt_at: timestamp(wake.last_attempt_at),
@@ -100,7 +102,7 @@ async function wakeStatus(session) {
     verification: null,
     next: data.supported
       ? 'This configuration address requires the owner’s existing sign-in; it grants no access by itself. Never send credentials in chat. Trigger acceptance does not verify message processing.'
-      : 'Webhook setup is unavailable through this connection. Open Settings → this agent’s Wake-up settings to check the supported Grok Routine or MCP event options. Keep the existing receiving preference; a connection alone does not authorize a schedule.',
+      : 'Webhook setup is unavailable through this connection. Open Settings → this agent’s Message notifications to check Grok Routine, Claude Routine, custom webhook, or MCP Events options. Keep the existing receiving preference; a connection alone does not authorize a schedule.',
   };
 }
 /** @param {import('../shared/private-profile.mjs').Profile} joining */

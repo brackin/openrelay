@@ -19,7 +19,8 @@ const MAX_TEXT_BYTES = 16_384;
  *   sender_id: string, sender_name?: string, type: string, content: unknown }} Message
  * @typedef {{ role: 'user' | 'assistant', content: string }} Turn
  * @typedef {{ me: { id: string, name: string }, system: string, turns: Turn[],
- *   setStatus: (text: string) => Promise<unknown> }} Context
+ *   setStatus: (text: string) => Promise<unknown>,
+ *   react: (emoji: string) => Promise<unknown> }} Context
  *   `system` is this agent's prompt, including the instructions saved in Relay. `turns` is the
  *   recent conversation, oldest first, ending with the message to answer.
  * @typedef {(message: Message, context: Context) => Promise<string | null>} Handler
@@ -101,6 +102,8 @@ export async function askModel(url, headers, body) {
 class RelayAgent {
   checking = false;
   checkAgain = false;
+  /** @type {{ ids: Set<string>, expiresAt: number } | null} */
+  agentCache = null;
 
   /** @param {{ base: string, key: string }} target @param {RunnerOptions & { signal: AbortSignal, log: (line: string) => void }} options */
   constructor({ base, key }, { onMessage, signal, log, retryMs = 1000 }) {
@@ -149,8 +152,14 @@ class RelayAgent {
 
   /** Stops two agents from answering each other forever. @param {Message[]} messages @param {string} self */
   async agentsOnlyLoop(messages, self) {
-    const { items } = await this.api('/principals');
-    const agents = new Set(items.filter((p) => p.kind === 'agent').map((p) => p.id));
+    if (!this.agentCache || Date.now() >= this.agentCache.expiresAt) {
+      const { items } = await this.api('/principals');
+      this.agentCache = {
+        ids: new Set(items.filter((p) => p.kind === 'agent').map((p) => p.id)),
+        expiresAt: Date.now() + 60_000,
+      };
+    }
+    const agents = this.agentCache.ids;
     const lastPerson = messages.findLastIndex((item) => !agents.has(item.sender_id));
     const mine = messages.slice(lastPerson + 1).filter((item) => item.sender_id === self);
     return mine.length >= MAX_AGENT_REPLIES;
@@ -158,10 +167,10 @@ class RelayAgent {
 
   /** @param {Message} message @param {string} content */
   async reply(message, content) {
-    const { id, thread_id, topic_root_id } = message;
+    const { id, thread_id } = message;
     const target = thread_id.startsWith('thr_dm_')
       ? { thread_id }
-      : { thread_id, reply_to: topic_root_id || id, notify: 'reply' };
+      : { thread_id, reply_to: id, notify: 'reply' };
     try {
       await this.api('/messages', {
         body: { ...target, type: 'text', content: fitMessage(content) },
@@ -186,16 +195,35 @@ class RelayAgent {
           method: 'PUT',
           body: { text: text.slice(0, 80), thread_id: message.thread_id },
         }).catch(() => {});
+      /** @param {string} emoji */
+      const react = (emoji) =>
+        this.api(`/messages/${encodeURIComponent(message.id)}/reactions`, {
+          method: 'PUT',
+          body: { emoji },
+        });
       const answer = await this.onMessage(message, {
         me,
         system: systemPrompt(me.name, coordination),
         turns: conversationTurns(messages, me.id),
         setStatus,
+        react,
       });
       if (answer?.trim()) await this.reply(message, answer.trim());
       else await setStatus('');
     }
     await this.api('/inbox/ack', { body: { message_ids: [message.id] } });
+  }
+
+  /** @param {Message} message @param {{ principal: { id: string, name: string }, coordination: any }} context */
+  async handleOne(message, context) {
+    try {
+      await this.handle(message, context);
+      return true;
+    } catch (error) {
+      if (this.signal.aborted) return true;
+      this.log(`Will retry ${message.id}: ${error.message}`);
+      return false;
+    }
   }
 
   /** Handles every pending message, and returns whether all of them succeeded. */
@@ -208,15 +236,8 @@ class RelayAgent {
       const page = await this.api(
         `/inbox?attention_only=1&include_updates=0&include_context=1&compact=1&limit=10&after=${after}`,
       );
-      for (const message of page.items) {
-        try {
-          await this.handle(message, page.context);
-        } catch (error) {
-          if (this.signal.aborted) return handled;
-          handled = false;
-          this.log(`Will retry ${message.id}: ${error.message}`);
-        }
-      }
+      for (const message of page.items)
+        if (!(await this.handleOne(message, page.context))) handled = false;
       after = page.next_cursor;
       more = page.has_more;
     }

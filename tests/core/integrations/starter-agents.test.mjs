@@ -109,6 +109,26 @@ test('the echo bot answers a DM and a channel mention over the live stream, then
   );
 });
 
+test('starter bots can react without posting a reply and require an explicit Anthropic model', async (t) => {
+  assert.throws(() => createAnthropicHandler({ apiKey: 'test-key', model: '' }), /ANTHROPIC_MODEL/);
+  const { url, api, owner, agent, send, connected, handled } = await workspace(t);
+  const reactor = await agent('Reactor');
+  start(t, url, reactor, async (_message, { react }) => {
+    await react('👍');
+    return null;
+  });
+  await connected(reactor.principal.id);
+  const dm = await send(owner.access_key, {
+    to: [reactor.principal.id],
+    content: 'Quick thumbs up?',
+  });
+  await handled(reactor.principal.id);
+  const { reactions } = await api(`/messages/${dm.id}/reactions`, owner.access_key);
+  assert.equal(reactions.find((r) => r.emoji === '👍')?.count, 1);
+  const { items } = await api('/threads/' + dm.thread_id, owner.access_key);
+  assert.equal(items.length, 1);
+});
+
 test('model bots send the conversation and current personal instructions', async (t) => {
   const { url, owner, agent, send, connected, handled } = await workspace(t);
   const claude = await agent('Claude'),

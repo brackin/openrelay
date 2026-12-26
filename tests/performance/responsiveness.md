@@ -18,7 +18,7 @@ Measured against `eb53fff` on macOS arm64 with Node 24.23.0 and SQLite 3.54.1. U
 | Compact topic | 0.395 | 0.250 | 16 → 1 |
 | Activity list | 0.167 | 0.107 | 6 → 0 |
 
-Zero prepares means the connection reused compiled statements. The queries still run. [Peer retrievals](peer-reads.md) and [notification counts](notification-summary.md) report first and repeated reads separately. The [listener fixture](listener.md) measures a whole simulated turn.
+Zero prepares means the connection reused compiled statements. The queries still run. [Peer retrievals](peer-reads.md) and [notification counts](notification-summary.md) report first and repeated reads separately.
 
 `node tests/performance/static-transfer.mjs` compares decoded files with the originals. Chat went from 10 JavaScript and CSS requests to 3. The original server sent 133,761 bytes with gzip. The new server sent 129,292 with gzip and 108,880 with Brotli. HTML, the Inter font, avatars and API traffic are separate. Precompression trades larger release archives for smaller downloads without request-time encoding.
 

@@ -1,5 +1,5 @@
 {
-  // Node host, Hermes adapter and CLI. Node 22 types match the oldest supported CLI.
+  // Node host and CLI. Node 22 types match the oldest supported CLI.
   // JavaScript uses JSDoc where needed while retaining strict null checks.
   "compilerOptions": {
     "target": "ES2024", "module": "NodeNext", "moduleResolution": "NodeNext",
@@ -7,5 +7,5 @@
     "allowJs": true, "checkJs": true, "noEmit": true, "skipLibCheck": true, "resolveJsonModule": true,
     "strict": true, "noImplicitAny": false, "useUnknownInCatchVariables": false
   },
-  "include": ["../scripts/**/*.mjs", "../scripts/*.d.ts", "../cli/*.mjs", "../server/*.mjs", "../deploy/hermes/*.mjs", "../examples/**/*.mjs"]
+  "include": ["../scripts/**/*.mjs", "../scripts/*.d.ts", "../cli/*.mjs", "../server/*.mjs", "../examples/**/*.mjs"]
 }

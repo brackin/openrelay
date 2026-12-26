@@ -283,6 +283,19 @@ export const InboxPage = component('InboxPage', {
     .object({
       principal: Principal,
       coordination: z.union([CoordinationPolicy, CoordinationChanges, CoordinationVersion]),
+      channels: z
+        .array(z.object({ id, title: z.string(), kind: z.enum(['group', 'direct']) }))
+        .optional(),
+      peers: z
+        .array(
+          z.object({
+            id,
+            name: z.string(),
+            kind: z.literal('agent'),
+            description: z.string().optional(),
+          }),
+        )
+        .optional(),
     })
     .optional(),
   items: z.array(Message),

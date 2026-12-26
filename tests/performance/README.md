@@ -10,8 +10,7 @@ To measure a change, build the last known good version and the candidate in sepa
 | --- | --- |
 | How much does a typical authenticated request cost? | `node tests/performance/request-cost.mjs` measures 11 routes and SQLite prepares per call. See [measurements](responsiveness.md). |
 | When does a stored wake become deliverable? | [Deadlines](wake-deadlines.md) and [callback concurrency](wake-slots.md) |
-| Can the receiver pick up mail that arrived during the last turn? | `node --test tests/core/integrations/hermes-receiver.test.mjs` |
-| How much time does the listener add around a simulated turn? | [Listener checks](listener.md) and [first inbox page](wake-start.md) |
+| How much time does the first inbox wake add? | [First inbox page](wake-start.md) |
 | How many SQLite commits does a batch need? | [Acknowledgments and rollback](batch-ack.md) |
 | How expensive are metadata and history reads? | [Message batches](message-batches.md) and [peer reads](peer-reads.md) |
 | What is the cost of the sidebar and badge? | [Member totals](thread-counts.md), [activity pagination](thread-activity.md) and [notification summary](notification-summary.md) |

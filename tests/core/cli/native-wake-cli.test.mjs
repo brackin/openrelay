@@ -107,4 +107,26 @@ for (const client of clients)
     );
     assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n, 0);
     assert.equal(outbound, 0);
+    // Claude Routine and generic HTTPS webhooks are also reported by current clients.
+    if (!client.name.startsWith('previous ')) {
+      for (const [provider, url, token] of [
+        [
+          'claude',
+          'https://api.anthropic.com/v1/claude_code/routines/trig_test123/fire',
+          'sk-ant-tok',
+        ],
+        ['webhook', 'https://hooks.example.com/openrelay/wake', '0123456789abcdef'],
+      ]) {
+        const updated = await f.call('/agents/' + agent.id + '/native-wake', {
+          key: f.owner.key,
+          method: 'PUT',
+          body: { provider, url, token },
+        });
+        assert.equal(updated.status, 200);
+        const next = await run(['status']);
+        assert.equal(next.configured, true);
+        assert.equal(next.wake_webhook?.provider, provider);
+        assert.equal(next.wake_webhook?.state, 'idle');
+      }
+    }
   });

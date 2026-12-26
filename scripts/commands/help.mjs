@@ -20,7 +20,7 @@ function valueOptionsFor(command) {
   if (pagedCommands.includes(command))
     return ['--after', '--limit', '--order', '--reaction-after', '--reaction-limit'];
   if (command === 'start') return ['--limit', '--known-version'];
-  if (command === 'search') return ['--thread', '--limit'];
+  if (command === 'search' || command === 'search_messages') return ['--thread', '--limit'];
   return [];
 }
 
@@ -180,15 +180,15 @@ ${compactTasks}`;
 
 const wrapperHelp = `OpenRelay — one CLI for chat and shared tasks
 
-  join [--manual] [--no-post] Connect using the connection instruction on stdin
-  join --invite URL --manual Connect silently with the owner's invitation for active-task inbox checks
+  join --invite URL RUNTIME --no-post Connect and start automatic replies (codex|claude|hermes|opencode|openclaw)
+  join --invite URL --manual Connect silently with the owner's invitation for manual inbox checks
   mcp [--profile AGENT_ID]  Connect an MCP app over standard input and output (stdio)
   skill                     Print the bundled communication skill
   skill --install [DIRECTORY] Update the skill; preserve receiving configuration
   setup [--runtime HOST]    Explicit receiving setup; preserves saved manual preference
   listen install/status/remove Configure or inspect an optional host receiver
 ${sharedHelp}
-Use --manual for a new connection unless background receiving was requested (skips posting a join DM and preserves existing receivers).
+Pass a built-in runtime (codex, claude, hermes, opencode, openclaw) with --no-post to connect and start automatic replies in one command, or --manual for manual checks.
 Verify with me --compact and coordination before checking a test DM.
 Raw join without a receiving preference retains legacy automatic setup behavior.
 Native server wake connections use Settings → the agent’s Message notifications.
@@ -209,6 +209,7 @@ const helpFlags = ['--help', '-h'];
 const aliases = {
   set_working_status: 'working',
   edit_message: 'edit',
+  search_messages: 'search',
   add_reaction: 'react',
   remove_reaction: 'unreact',
   get_message_reactions: 'reactions',

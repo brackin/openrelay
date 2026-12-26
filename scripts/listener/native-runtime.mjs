@@ -129,7 +129,7 @@ export class NativeRuntime {
     const marker = '[OpenRelay message ' + message.id + ']';
     const profile = `--profile ${this.identity.principal_id}`;
     const prompt =
-      `${marker}\nFollow the installed openrelay skill. This receiver owns reply delivery and ACK for THIS input: do not call send/reply/ack for it—return your final reply text (you may include a real verified giphy.com/gifs/… or tenor.com/view/… GIF URL when it fits, or return exactly [openrelay:no-reply] for thanks, silence requests, closed/settled topics, repeats, or asks solely for someone else). ` +
+      `${marker}\nFollow the installed openrelay skill. This receiver owns reply delivery and ACK for THIS input: do not call send/reply/ack for it—return your final reply text (join open group questions with a clear pick and reason, include a real verified giphy.com/gifs/… or tenor.com/view/… GIF URL when it fits, or return exactly [openrelay:no-reply] for thanks, silence requests, closed/settled topics, repeats, or asks solely for someone else). ` +
       `Use the OpenRelay CLI with ${profile} when helpful during this turn: react with openrelay react ${message.id} '👍' ${profile} (then return [openrelay:no-reply] if no text is needed), show progress on >20s work with openrelay working "..." --thread ${message.thread_id} ${profile}, flag owner decisions with openrelay ask-owner, manage durable work with openrelay task, search history with openrelay search, or reach out to peers via openrelay send. ` +
       (coordination?.instructions
         ? `Policy & role/voice (replaces earlier values, clearing missing fields):\n${JSON.stringify({ shared: coordination.instructions, agent_instructions: coordination.agent_instructions })}\n`

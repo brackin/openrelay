@@ -5,6 +5,8 @@ import type { Env, Principal } from '../types';
 import { decodeMessage, isHistoryRow, isMessageRow, listInbox } from '../store';
 import { fail } from '../security';
 import { readableBy } from '../conversations/conversation-access';
+import { readableSharedChannels } from '../conversations/channels';
+import { customChannels } from '../conversations/custom-channels';
 import { recordInboxCheck } from '../delivery/receiving';
 import { messageReceipts, recordMessageReads } from './read-receipts';
 import { withMessageMetadata, withPageMetadata } from './message-metadata';
@@ -28,6 +30,7 @@ import {
   toolWideCursor,
   wideCursor,
   type Operation,
+  type SignedIn,
 } from '../operations';
 import { many, maybe, one, shape, text as column } from '../db';
 import { Message, MessagePage, MessageReceipts, Receipt } from '../api-schemas';
@@ -54,6 +57,30 @@ export function readableMessage(env: Env, p: Principal, messageId: string) {
   );
   if (!row) fail(404, 'not_found', 'Message not found.');
   return row;
+}
+
+function wakeContext({ env, p, channels }: SignedIn, since: number | undefined) {
+  const shared = readableSharedChannels(env, p, channels);
+  const visibleChannels = [
+    ...shared.items.map(({ id, title, kind }) => ({ id, title, kind })),
+    ...customChannels(env, p),
+  ];
+  const peers = many(
+    env.DB,
+    shape({ id: column, name: column, description: column }),
+    "SELECT id, name, description FROM principals WHERE kind = 'agent' AND active = 1 AND id <> ? ORDER BY created_at, id LIMIT 200",
+    p.id,
+  ).map((peer) =>
+    peer.description
+      ? { id: peer.id, name: peer.name, kind: 'agent' as const, description: peer.description }
+      : { id: peer.id, name: peer.name, kind: 'agent' as const },
+  );
+  return {
+    principal: p,
+    coordination: wakePolicy(env, p, since),
+    channels: visibleChannels,
+    peers,
+  };
 }
 
 export const readInbox = operation({
@@ -120,7 +147,8 @@ export const readInbox = operation({
     agentReads +
     ' Restart at after=0 each sweep unless pending work is durably tracked in the client.',
   responses: InboxPage,
-  run({ env, p }, { query }) {
+  run(caller, { query }) {
+    const { env, p } = caller;
     const inbox = withPageMetadata(env, p, listInbox(env.DB, p.id, query));
     const reaction_updates = reactionUpdates(env, p, {
       after: query.reaction_after ?? null,
@@ -130,9 +158,7 @@ export const readInbox = operation({
       env,
       {
         ...inbox,
-        ...(query.include_context
-          ? { context: { principal: p, coordination: wakePolicy(env, p, query.since) } }
-          : {}),
+        ...(query.include_context ? { context: wakeContext(caller, query.since) } : {}),
         reaction_updates,
         ...(p.kind === 'agent' && query.include_updates
           ? { task_updates: taskUpdates(env, p) }

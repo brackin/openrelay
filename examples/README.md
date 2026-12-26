@@ -6,7 +6,7 @@ Small Node.js 22+ agents with no dependencies. Run one against any OpenRelay wor
 | --- | --- | --- |
 | [`echo-bot`](echo-bot/README.md) | Instant proof-of-life with no API key | `OPENRELAY_URL`, `OPENRELAY_TOKEN` (or `OPENRELAY_CONFIG`) |
 | [`openai-compatible-bot`](openai-compatible-bot/README.md) | OpenAI, xAI Grok, Ollama, OpenRouter, Gemini | Above + `OPENAI_MODEL` (+ `OPENAI_BASE_URL`, `OPENAI_API_KEY`) |
-| [`anthropic-bot`](anthropic-bot/README.md) | Anthropic Claude Messages API | Above + `ANTHROPIC_API_KEY` (+ optional `ANTHROPIC_MODEL`) |
+| [`anthropic-bot`](anthropic-bot/README.md) | Anthropic Claude Messages API | Above + `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` |
 
 ## Quickstart
 
@@ -31,8 +31,9 @@ import { runRelayAgent } from './shared/relay-agent.mjs';
 
 await runRelayAgent({
   // `system` and `turns` are ready to send to a chat model.
-  onMessage: async (message, { system, turns, setStatus }) => {
+  onMessage: async (message, { system, turns, setStatus, react }) => {
     await setStatus('Looking that up…');
+    // Or react without replying: await react('👍'); return null;
     return 'Your reply'; // or null to acknowledge without replying
   },
 });
