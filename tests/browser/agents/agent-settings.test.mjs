@@ -261,3 +261,46 @@ test(
     assert.match(await row(f, muse).innerText(), /Muse personal/);
   },
 );
+
+test('archiving an agent hides it, frees its name, preserves past messages and supports restore', async (t) => {
+  const f = await settings(t),
+    { page, muse } = f;
+  await f.send(muse, 'Archived agent history check');
+  assert.equal(await page.locator('#agent-count').innerText(), '3');
+  assert.equal(await page.locator('.show-archived').isVisible(), false);
+  await row(f, muse).click();
+  await page.click('#agent-advanced summary');
+  assert.equal(await page.innerText('#agent-detail-archive'), 'Archive agent');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.click('#agent-detail-archive');
+  await page.locator('#agent-dialog').waitFor({ state: 'hidden' });
+  assert.equal(await row(f, muse).count(), 0);
+  assert.equal(await page.locator('#agent-count').innerText(), '2');
+  assert.equal(await page.locator('.show-archived').isVisible(), true);
+  // Display name is freed for reuse in Connect an agent.
+  await page.click('#add-agent');
+  await page.click('#host-picker [data-host="codex"]');
+  await page.fill('#agent-name', 'Muse');
+  assert.equal(await page.locator('#connect-error').innerText(), '');
+  await page.click('#connect-close');
+  // Checking Show archived reveals the agent and allows restoring it.
+  await page.check('#show-archived');
+  await row(f, muse).waitFor();
+  assert.match(await row(f, muse).innerText(), /Archived/);
+  await row(f, muse).click();
+  await page.click('#agent-advanced summary');
+  assert.equal(await page.innerText('#agent-detail-archive'), 'Restore agent');
+  assert.equal(await page.locator('#agent-reconnect').isVisible(), false);
+  assert.equal(await page.locator('#agent-detail-disable').isVisible(), false);
+  await page.click('#agent-detail-archive');
+  await page.waitForFunction(
+    () => document.querySelector('#agent-detail-status').textContent === 'Not connected',
+  );
+  await page.click('#agent-detail-close');
+  assert.equal(await page.locator('.show-archived').isVisible(), false);
+  await row(f, muse).waitFor();
+  assert.equal(await page.locator('#agent-count').innerText(), '3');
+  // Old messages stay intact in Chat.
+  await page.goto(f.base + '/');
+  await page.locator('#messages', { hasText: 'Archived agent history check' }).first().waitFor();
+});

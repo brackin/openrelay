@@ -29,6 +29,7 @@ export const isPrincipal = shape({
   description: text,
   avatar: maybe(text),
   active: num,
+  archived_at: maybe(text),
   created_at: text,
 });
 /** A principals row; every kind has the same columns. */

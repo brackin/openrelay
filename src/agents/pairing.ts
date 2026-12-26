@@ -194,6 +194,7 @@ function newAgent(env: Env, request: PairingRequest): Identity {
     kind: 'agent',
     description: '',
     active: 0,
+    archived_at: null,
     created_at: time(),
   };
   run(

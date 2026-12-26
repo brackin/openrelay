@@ -223,7 +223,9 @@ export class AgentConnection {
   /** @param {string} name */
   nameTaken = (name) =>
     state.agents.some(
-      (existing) => existing.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase(),
+      (existing) =>
+        !existing.archived_at &&
+        existing.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase(),
     );
   /**
    * A new agent's invitation, or a fresh one for an existing agent; a disabled agent's replaces
@@ -308,7 +310,9 @@ export class AgentConnection {
     const select = $('select#setup-agent');
     select.replaceChildren(
       new Option('Choose an agent', ''),
-      ...agentsByName().map((agent) => new Option(agent.name, agent.id)),
+      ...agentsByName()
+        .filter((agent) => !agent.archived_at)
+        .map((agent) => new Option(agent.name, agent.id)),
     );
     // An explicit selection or invitation always wins over agents joining in another tab.
     const baseline = this.connectionBaseline;

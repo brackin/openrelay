@@ -8,7 +8,7 @@ import { agentWake, agentWakeSummary } from './wake-status.js';
 import { ago } from '../shared/time.js';
 /**
  * @typedef {import('../types.js').Person & { active: number, description?: string }} Principal
- * @typedef {{ id: string, name: string, active: number, avatar?: string | null,
+ * @typedef {{ id: string, name: string, active: number, archived_at?: string | null, avatar?: string | null,
  *   connection_state: 'connected' | 'invited' | 'disabled' | 'not_connected',
  *   pending_count: number, last_checked_at?: string | null, last_context_at?: string | null,
  *   last_sent_at?: string | null, last_ack_at?: string | null,
@@ -66,6 +66,8 @@ export function agentStatus(agent) {
   const connected = agent.connection_state === 'connected';
   if (!state.statusLoaded)
     return { label: 'Status unavailable', help: 'Refresh Settings to check the connection.' };
+  if (agent.archived_at)
+    return { label: 'Archived', help: 'Hidden from active lists. Past messages are kept.' };
   if (!connected) {
     if (agent.connection_state === 'disabled')
       return { label: 'Disabled', help: 'Enable this agent under Advanced, then reconnect it.' };

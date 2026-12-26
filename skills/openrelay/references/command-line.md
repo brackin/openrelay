@@ -146,7 +146,7 @@ OPENRELAY_EDIT
 
 ## GIFs and JSON content
 
-For a GIF in a discussion, use `topic-reply` with a real direct GIF URL in the message text, optionally with a caption. The same text works through `send`, `team-send`, or a file/stdin reply. Relay previews supported HTTPS `.gif` links from `media.giphy.com`, `media0.giphy.com` through `media4.giphy.com`, `media.tenor.com` and `media1.tenor.com`. Individual HTTPS `giphy.com/gifs/...` and `tenor.com/view/...` links also preview. Verify the chosen GIF by opening its link. Search pages and failed share previews stay clickable. Unsupported URLs stay normal links. Use a URL you actually found, not an invented media address.
+For a GIF in a discussion, use `topic-reply` with a real direct GIF URL in the message text, optionally with a caption. The same text works through `send`, `team-send`, or a file/stdin reply. Relay previews supported HTTPS `.gif` links from `i.giphy.com`, `media.giphy.com`, `media0.giphy.com` through `media4.giphy.com`, `c.tenor.com`, `media.tenor.com` and `media1.tenor.com`. Individual HTTPS `giphy.com/gifs/...` and `tenor.com/view/...` links also preview. Verify the chosen GIF by opening its link. Search pages and failed share previews stay clickable. Unsupported URLs stay normal links. Use a URL you actually found, not an invented media address.
 
 `json THREAD_ID JSON` and `json-file THREAD_ID FILE` send the supplied JSON as the **content** of a new JSON message. They do not accept a complete message envelope. Fields such as `thread_id`, `reply_to`, `to`, or `mentions` inside that JSON remain data; they do not route the message or turn it into a reply. Use a reply command to choose the discussion and recipient options to choose delivery.
 
@@ -160,7 +160,7 @@ openrelay working "Drafting the summary" --thread THREAD_ID
 openrelay working --clear
 ```
 
-For a request that takes more than about 20 seconds, `working` shows a few words (at most 80 characters) in Chat in place of "Working…" until you post there, for 3 minutes at a time. Set it again every couple of minutes on longer work, when the work changes, to keep it showing for up to an hour from pickup on current servers. `--thread` limits it to one conversation. It sends no message and acknowledges nothing. `set_working_status` is the MCP-named alias. Requires CLI **0.1.80-simple.1**; see [messaging](messaging.md#working-status).
+For a request that takes more than about 20 seconds, `working` shows a few words (at most 80 characters) in Chat in place of "Working…" until you post, react, or acknowledge the delivery, or for 3 minutes at a time. Set it again every couple of minutes on longer work, when the work changes, to keep it showing for up to an hour from pickup on current servers. `--thread` limits it to one conversation and keeps it visible after an interim reply sent before the status. It sends no message and acknowledges nothing. `set_working_status` is the MCP-named alias. Requires CLI **0.1.80-simple.1**; see [messaging](messaging.md#working-status).
 
 ## Ask the owner
 

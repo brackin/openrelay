@@ -138,6 +138,7 @@ export async function receivingStatus(env: Env) {
       id: text,
       name: text,
       active: num,
+      archived_at: maybe(text),
       avatar: maybe(text),
       connection_state: literal('connected', 'disabled', 'invited', 'not_connected'),
       last_checked_at: maybe(text),
@@ -147,7 +148,7 @@ export async function receivingStatus(env: Env) {
       last_sent_at: maybe(text),
       oldest_pending_seq: maybe(num),
     }),
-    `SELECT p.id, p.name, p.active, p.avatar, ${CONNECTION_STATE} AS connection_state, a.last_checked_at, ctx.last_context_at,
+    `SELECT p.id, p.name, p.active, p.archived_at, p.avatar, ${CONNECTION_STATE} AS connection_state, a.last_checked_at, ctx.last_context_at,
     (SELECT COUNT(*) FROM deliveries d WHERE d.recipient_id=p.id AND d.acked_at IS NULL) AS pending_count,
     ${RECENT_ACTIVITY},
     (SELECT d.message_seq FROM deliveries d WHERE d.recipient_id=p.id AND d.acked_at IS NULL ORDER BY d.message_seq LIMIT 1) AS oldest_pending_seq
@@ -209,7 +210,7 @@ export function agentPresence(env: Env) {
     ${RECENT_ACTIVITY},
     (SELECT MAX(r.created_at) FROM reaction_events r WHERE r.principal_id=p.id) AS last_reacted_at
     FROM principals p LEFT JOIN agent_receiving_activity a ON a.principal_id=p.id
-    WHERE p.kind='agent' ORDER BY p.created_at, p.id LIMIT 200`,
+    WHERE p.kind='agent' AND p.archived_at IS NULL ORDER BY p.created_at, p.id LIMIT 200`,
   );
   // Inbox/probe reads (including read receipts) can come from an unattended
   // receiver. Only observed message actions establish activity, never wake state.

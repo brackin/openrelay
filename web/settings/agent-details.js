@@ -15,6 +15,28 @@ const isRelease = (version) =>
   version.length <= 100 &&
   /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version);
 
+/** @param {Agent} agent */
+function agentControlState(agent) {
+  const archived = Boolean(agent.archived_at),
+    connected = !archived && agent.connection_state === 'connected',
+    disabled = archived || agent.connection_state === 'disabled',
+    invited = !archived && agent.connection_state === 'invited';
+  return {
+    archived,
+    connected,
+    hidden: [
+      ['agent-detail-wake', !connected],
+      ['agent-detail-update', !connected],
+      ['agent-reconnect', disabled],
+      ['agent-detail-remove', !invited],
+      ['agent-detail-disable', archived || (!agent.active && !disabled)],
+      ['agent-detail-archive', invited],
+      ['agent-local-mcp', disabled],
+      ['agent-detail-invite', disabled],
+    ],
+  };
+}
+
 export class AgentDetails {
   /** @type {Agent|null} */ detailAgent = null;
   detailEpoch = 0;
@@ -55,7 +77,7 @@ export class AgentDetails {
     this.busy = value;
     for (const control of /** @type {NodeListOf<HTMLButtonElement>} */ (
       document.querySelectorAll(
-        '#agent-profile-form input, #agent-profile-form button, #agent-detail-wake, #agent-detail-update, #agent-local-mcp, #agent-detail-invite, #agent-detail-disable, #agent-detail-remove, #agent-reconnect, #agent-keys',
+        '#agent-profile-form input, #agent-profile-form button, #agent-detail-wake, #agent-detail-update, #agent-local-mcp, #agent-detail-invite, #agent-detail-disable, #agent-detail-archive, #agent-detail-remove, #agent-reconnect, #agent-keys',
       )
     ))
       control.disabled = value;
@@ -113,23 +135,15 @@ export class AgentDetails {
   }
   /** @param {Agent} agent */
   renderAgentControls(agent) {
-    const connected = agent.connection_state === 'connected',
-      disabled = agent.connection_state === 'disabled',
-      invited = agent.connection_state === 'invited';
-    $('#agent-detail-wake').hidden = !connected;
-    $('#agent-detail-update').hidden = !connected;
-    $('#agent-reconnect').hidden = disabled;
+    const { archived, connected, hidden } = agentControlState(agent);
+    for (const [id, hide] of hidden) $('#' + id).hidden = Boolean(hide);
     $('#agent-reconnect').textContent = connected ? 'Connection options' : 'Reconnect';
-    $('#agent-detail-remove').hidden = !invited;
-    if (!$('#agent-update').hidden) {
-      if (connected) this.renderConnectionUpdate();
-      else this.resetConnectionUpdate();
-    }
     $('#agent-detail-id').textContent = `Agent ID: ${agent.id}`;
     $('#agent-detail-disable').textContent = agent.active ? 'Disable agent' : 'Enable agent';
-    $('#agent-detail-disable').hidden = !agent.active && !disabled;
-    $('#agent-local-mcp').hidden = disabled;
-    $('#agent-detail-invite').hidden = disabled;
+    $('#agent-detail-archive').textContent = archived ? 'Restore agent' : 'Archive agent';
+    if (!$('#agent-update').hidden)
+      if (connected) this.renderConnectionUpdate();
+      else this.resetConnectionUpdate();
     this.agentTest.setAgent(isOwner() && connected ? agent : null, state.statusLoaded);
   }
   /** Receiving status already includes the editable profile. Open without another directory request.
@@ -172,6 +186,11 @@ export class AgentDetails {
     $('dialog#agent-dialog').close();
     $('#agent-detail-icon').replaceChildren();
   }
+  /** @param {string} id @param {Partial<Agent>} patch */
+  patchLocalAgent(id, patch) {
+    state.agents = state.agents.map((agent) => (agent.id === id ? { ...agent, ...patch } : agent));
+    this.actions.renderAgents();
+  }
   toggleAccess() {
     const principal = this.detailAgent;
     if (!principal || this.busy || !isOwner()) return;
@@ -188,22 +207,49 @@ export class AgentDetails {
         data: { active: !principal.active },
       });
       if (!current()) return this.actions.refresh();
-      state.agents = state.agents.map((agent) =>
-        agent.id === principal.id
-          ? {
-              ...agent,
-              active: principal.active ? 0 : 1,
-              connection_state: principal.active ? 'disabled' : 'not_connected',
-            }
-          : agent,
-      );
-      this.actions.renderAgents();
+      this.patchLocalAgent(principal.id, {
+        active: principal.active ? 0 : 1,
+        connection_state: principal.active ? 'disabled' : 'not_connected',
+      });
       await this.actions.refresh();
       if (!current()) return;
       this.updateAgentDetail();
       $('#agent-profile-result').textContent = principal.active
         ? 'Agent disabled. Its access keys were revoked.'
         : 'Agent enabled. Reconnect it using its existing identity.';
+    });
+  }
+  toggleArchive() {
+    const principal = this.detailAgent;
+    if (!principal || this.busy || !isOwner()) return;
+    const archiving = !principal.archived_at;
+    if (
+      archiving &&
+      !confirm(
+        `Archive ${principal.name}? Its keys will be revoked and it will be hidden from active lists. Past messages stay intact.`,
+      )
+    )
+      return;
+    void this.detailTask(async (current) => {
+      const { principal: updated } = await api(`/principals/${encodeURIComponent(principal.id)}`, {
+        method: 'PATCH',
+        data: { archived: archiving },
+      });
+      if (!current()) return this.actions.refresh();
+      this.patchLocalAgent(principal.id, {
+        active: updated.active,
+        archived_at: updated.archived_at ?? null,
+        connection_state: archiving ? 'disabled' : 'not_connected',
+      });
+      if (archiving && !(/** @type {HTMLInputElement} */ ($('#show-archived')).checked))
+        $('dialog#agent-dialog').close();
+      else {
+        this.updateAgentDetail();
+        $('#agent-profile-result').textContent = archiving
+          ? 'Agent archived. Past messages are kept.'
+          : 'Agent restored. Enable or reconnect it to resume access.';
+      }
+      await this.actions.refresh();
     });
   }
   removeUnused() {
@@ -246,20 +292,20 @@ export class AgentDetails {
         $('#agent-profile-result').textContent = 'Changes saved.';
       });
     });
-    $('#agent-detail-disable').addEventListener('click', () => this.toggleAccess());
-    $('#agent-detail-remove').addEventListener('click', () => this.removeUnused());
-    $('#agent-detail-close').addEventListener('click', () => this.close());
-    $('#agent-dialog').addEventListener('cancel', (event) => {
-      event.preventDefault();
+    const on = (sel, fn) => $(sel).addEventListener('click', fn);
+    on('#agent-detail-disable', () => this.toggleAccess());
+    on('#agent-detail-archive', () => this.toggleArchive());
+    on('#agent-detail-remove', () => this.removeUnused());
+    on('#agent-detail-close', () => this.close());
+    $('#agent-dialog').addEventListener('cancel', (e) => {
+      e.preventDefault();
       this.close();
     });
     $('#agent-dialog').addEventListener('close', () => {
-      // A newer link may already be in the URL while its hashchange is still queued.
       if ($('dialog#agent-dialog').open) return;
-      // The row that opened the dialog may have been drawn again since.
       const id = this.detailAgent?.id ?? '';
       returnFocus(document.querySelector(`#agent-list [data-agent-id="${CSS.escape(id)}"]`));
-      if (new URLSearchParams(location.hash.slice(1)).get('agent') === this.detailAgent?.id)
+      if (new URLSearchParams(location.hash.slice(1)).get('agent') === id)
         history.replaceState(null, '', location.pathname);
       this.detailEpoch++;
       this.detailAgent = null;
@@ -271,36 +317,28 @@ export class AgentDetails {
       this.resetConnectionUpdate();
     });
   }
-
   /** @param {'stdio'|'invite'} [mode] */
   reconnect(mode) {
-    const agent = this.detailAgent;
-    if (!agent || !isOwner() || !this.close()) return;
-    this.actions.connect(agent, mode);
+    if (this.detailAgent && isOwner() && this.close()) this.actions.connect(this.detailAgent, mode);
   }
   wireActions() {
-    $('#agent-reconnect').addEventListener('click', () => this.reconnect());
-    $('#agent-local-mcp').addEventListener('click', () => this.reconnect('stdio'));
-    $('#agent-detail-invite').addEventListener('click', () => this.reconnect('invite'));
-    $('#agent-keys').addEventListener('click', () => {
+    const on = (sel, fn) => $(sel).addEventListener('click', fn);
+    on('#agent-reconnect', () => this.reconnect());
+    on('#agent-local-mcp', () => this.reconnect('stdio'));
+    on('#agent-detail-invite', () => this.reconnect('invite'));
+    on('#agent-keys', () => {
       const agent = this.detailAgent;
       if (!agent || !isOwner() || !this.close()) return;
       this.actions.keys(agent);
       location.hash = 'access';
     });
-    $('#agent-detail-wake').addEventListener('click', () => {
-      if (this.detailAgent) this.actions.notify(this.detailAgent);
-    });
-    $('#agent-detail-skill').addEventListener('click', (event) => {
-      if (!this.close()) event.preventDefault();
-    });
-    $('#test-customize').addEventListener('click', () => {
+    on('#agent-detail-wake', () => this.detailAgent && this.actions.notify(this.detailAgent));
+    on('#agent-detail-skill', (e) => !this.close() && e.preventDefault());
+    on('#test-customize', () => {
       this.agentTest.close();
       $('details#agent-instructions').open = true;
     });
-    $('#test-another').addEventListener('click', () => {
-      if (this.close()) this.actions.connect();
-    });
+    on('#test-another', () => this.close() && this.actions.connect());
   }
   wireUpdate() {
     $('#agent-detail-update').addEventListener('click', async () => {

@@ -71,6 +71,59 @@ const createAgent = operation({
     );
   },
 });
+type PrincipalTarget = ReturnType<typeof findPrincipal>;
+type PrincipalPatch = { active?: unknown; archived?: unknown; name?: unknown; avatar?: unknown };
+type PatchState = { updates: string[]; values: (string | number | null)[]; deactivate: boolean };
+
+function applyArchivePatch(target: PrincipalTarget, body: PrincipalPatch, patch: PatchState): void {
+  if (body.archived === undefined) return;
+  if (target.kind !== 'agent')
+    fail(400, 'agent_required', 'Only an agent identity can be archived.');
+  if (typeof body.archived !== 'boolean') fail(400, 'invalid_field', 'archived must be a boolean.');
+  if (body.archived && body.active === true)
+    fail(400, 'invalid_field', 'An archived agent cannot be active.');
+  patch.updates.push('archived_at = ?');
+  patch.values.push(body.archived ? now() : null);
+  if (!body.archived) return;
+  patch.updates.push('active = ?');
+  patch.values.push(0);
+  patch.deactivate = true;
+}
+
+function applyActivePatch(target: PrincipalTarget, body: PrincipalPatch, patch: PatchState): void {
+  if (body.active === undefined || (body.archived === true && body.active === false)) return;
+  if (target.kind === 'owner')
+    fail(400, 'owner_protected', 'The instance owner cannot be disabled.');
+  if (typeof body.active !== 'boolean') fail(400, 'invalid_field', 'active must be a boolean.');
+  patch.updates.push('active = ?');
+  patch.values.push(body.active ? 1 : 0);
+  if (!body.active) patch.deactivate = true;
+  else if (body.archived === undefined) {
+    patch.updates.push('archived_at = ?');
+    patch.values.push(null);
+  }
+}
+
+function revokePrincipalAccess(db: Env['DB'], principalId: string): void {
+  run(
+    db,
+    "UPDATE pairings SET status = 'rejected' WHERE principal_id = ? AND status IN ('invited','pending')",
+    principalId,
+  );
+  run(
+    db,
+    'UPDATE tokens SET revoked_at = ? WHERE principal_id = ? AND revoked_at IS NULL',
+    now(),
+    principalId,
+  );
+  run(
+    db,
+    'UPDATE mcp_oauth_requests SET code_expires_at = ? WHERE principal_id = ? AND consumed_at IS NULL',
+    now(),
+    principalId,
+  );
+}
+
 const updatePrincipal = operation({
   method: 'PATCH',
   path: '/principals/{id}',
@@ -79,59 +132,37 @@ const updatePrincipal = operation({
   // Fields are checked against the target, in this order, before anything changes.
   body: z.object({
     active: documented({ type: 'boolean' }),
+    archived: documented({ type: 'boolean' }),
     name: documented({ type: 'string', minLength: 1, maxLength: 80 }),
     avatar: documented({ type: ['string', 'null'], maxLength: 61000 }),
   }),
-  summary: 'Edit, enable or disable a non-owner identity',
+  summary: 'Edit, enable, disable or archive a non-owner identity',
   description:
-    'Disabling an identity revokes its keys and closes its unresolved invitations. Re-enabling restores the identity and history only.',
+    'Disabling or archiving an identity revokes its keys and closes its unresolved invitations. Archiving an agent hides it from active lists and frees its display name while preserving message history. Re-enabling or restoring brings the identity back without minting a key.',
   responses: PrincipalResponse,
   run({ env }, { params, body }) {
     const target = findPrincipal(env, params.id);
-    const updates: string[] = [],
-      values: (string | number | null)[] = [];
-    if (body.active !== undefined) {
-      if (target.kind === 'owner')
-        fail(400, 'owner_protected', 'The instance owner cannot be disabled.');
-      if (typeof body.active !== 'boolean') fail(400, 'invalid_field', 'active must be a boolean.');
-      updates.push('active = ?');
-      values.push(body.active ? 1 : 0);
-    }
+    const patch: PatchState = { updates: [], values: [], deactivate: false };
+    applyArchivePatch(target, body, patch);
+    applyActivePatch(target, body, patch);
     if (body.name !== undefined) {
-      updates.push('name = ?');
-      values.push(parse(text('name', 80), body.name));
+      patch.updates.push('name = ?');
+      patch.values.push(parse(text('name', 80), body.name));
     }
     if (body.avatar !== undefined) {
-      updates.push('avatar = ?');
-      values.push(avatarValue(body.avatar));
+      patch.updates.push('avatar = ?');
+      patch.values.push(avatarValue(body.avatar));
     }
-    if (!updates.length) fail(400, 'invalid_field', 'Provide a name, avatar or active state.');
+    if (!patch.updates.length)
+      fail(400, 'invalid_field', 'Provide a name, avatar, active or archived state.');
     tx(env.DB, () => {
       run(
         env.DB,
-        'UPDATE principals SET ' + updates.join(', ') + ' WHERE id = ?',
-        ...values,
+        'UPDATE principals SET ' + patch.updates.join(', ') + ' WHERE id = ?',
+        ...patch.values,
         target.id,
       );
-      // Disabling an identity ends its open invitations and revokes its keys atomically.
-      if (body.active !== false) return;
-      run(
-        env.DB,
-        "UPDATE pairings SET status = 'rejected' WHERE principal_id = ? AND status IN ('invited','pending')",
-        target.id,
-      );
-      run(
-        env.DB,
-        'UPDATE tokens SET revoked_at = ? WHERE principal_id = ? AND revoked_at IS NULL',
-        now(),
-        target.id,
-      );
-      run(
-        env.DB,
-        'UPDATE mcp_oauth_requests SET code_expires_at = ? WHERE principal_id = ? AND consumed_at IS NULL',
-        now(),
-        target.id,
-      );
+      if (patch.deactivate) revokePrincipalAccess(env.DB, target.id);
     });
     return reply({ principal: findPrincipal(env, target.id) });
   },

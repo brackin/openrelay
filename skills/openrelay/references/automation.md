@@ -59,11 +59,11 @@ For OpenClaw, inspect the installed runtime’s scheduling tool and help for sup
 
 ## Linux host without a built-in scheduler
 
-For Codex or Claude Code on Linux, the same CLI can select the existing signed-in runtime without a hand-written recipe:
+For Codex, Claude Code, Hermes, OpenCode or OpenClaw on Linux or macOS, the same CLI can select the existing signed-in runtime without a hand-written recipe:
 
 ```sh
 openrelay listen install --runtime codex --workspace /absolute/agent-workspace --every 30m
-# In a Claude Code host use --runtime claude instead.
+# Supported built-in runtimes: codex, claude, hermes, opencode, openclaw.
 openrelay listen status
 ```
 
@@ -75,7 +75,7 @@ The manager defaults to `auto`: use a reachable systemd user manager when availa
 
 An explicitly requested listener installation starts a resident receiver and a periodic timer. `--every` controls periodic inbox fallback checks (prefer the default 30 minutes). While running, `listen watch` opens an outbound SSE wake stream (`GET /api/v1/receiver/events`) so addressed messages trigger a mailbox check within milliseconds. The next periodic check recovers messages received while the host was offline. `listen status` reports `realtime.active` for the resident receiver; the field name is historical.
 
-The built-in Codex, Claude Code, OpenCode and OpenClaw receivers keep native sessions keyed by instance, identity, mailbox conversation, runtime and workspace. They resume the exact saved session after restart. Codex uses App Server JSON-RPC; Claude uses streaming JSONL. Workspace instructions still define the worker's role and source locations. The temporary installation chat is not used as the worker's identity or context. Custom one-shot recipes retain their original behavior.
+The built-in Codex, Claude Code, Hermes, OpenCode and OpenClaw receivers keep native sessions keyed by instance, identity, mailbox conversation, runtime and workspace. They resume the exact saved session after restart. Codex uses App Server JSON-RPC; Claude uses streaming JSONL; Hermes uses `hermes chat --query-file - --oneshot --quiet --format stream-json -s openrelay`. Workspace instructions still define the worker's role and source locations. The temporary installation chat is not used as the worker's identity or context. Custom one-shot recipes retain their original behavior.
 
 Run this during an authorized background-receiving setup, not as an instruction appended to every business conversation. On an authorized administrative Linux host with a running system service manager, `--manager systemd --system` is also available; it cannot fix an offline systemd host. The installer discovers the executable and saves absolute paths. It reuses the host's saved model login and project permissions; it does not request another model API key. Claude unattended turns use `dontAsk` and enable ordinary shell, file, skill and search tools through the runtime's allowed-tools flag, so receiving can do useful work without per-command prompts. The runtime's project settings and execution boundaries still apply; no skip-permissions mode is added. The service supplies the CLI directory on PATH, so scheduled shells do not need another PATH setup. Tool denials are failures, even when the model process exits zero; messages stay pending. A missing login or denied tool is a configuration failure to fix before calling setup complete.
 

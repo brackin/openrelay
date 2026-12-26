@@ -219,6 +219,56 @@ test('new agent defaults use whole names and preserve explicit choices across cr
   }
 });
 
+test('archiving an agent revokes access, hides it from presence and can be restored', async () => {
+  const created = (await call('/agents', { body: { name: 'Retired bot' } })).data;
+  const agentId = created.principal.id,
+    agentKey = created.token.token;
+  await expectStatus(200, call('/me', { key: agentKey }));
+  await expectStatus(
+    400,
+    call(`/principals/${ownerId}`, { method: 'PATCH', body: { archived: true } }),
+  );
+  await expectStatus(
+    400,
+    call(`/principals/${agentId}`, { method: 'PATCH', body: { archived: true, active: true } }),
+  );
+  const archived = await call(`/principals/${agentId}`, {
+    method: 'PATCH',
+    body: { archived: true },
+  });
+  assert.equal(archived.status, 200);
+  assert.equal(archived.data.principal.active, 0);
+  assert.ok(archived.data.principal.archived_at);
+  await expectStatus(401, call('/me', { key: agentKey }));
+  const presence = (await call('/agents/presence')).data.items;
+  assert.equal(
+    presence.some((item) => item.principal_id === agentId),
+    false,
+  );
+  const receiving = (await call('/agents/receiving')).data.items.find((i) => i.id === agentId);
+  assert.ok(receiving?.archived_at);
+  assert.equal(receiving?.connection_state, 'disabled');
+  const restored = await call(`/principals/${agentId}`, {
+    method: 'PATCH',
+    body: { archived: false },
+  });
+  assert.equal(restored.status, 200);
+  assert.equal(restored.data.principal.archived_at, null);
+  assert.equal(restored.data.principal.active, 0);
+  // Re-enabling an archived agent directly also clears archived_at.
+  await expectStatus(
+    200,
+    call(`/principals/${agentId}`, { method: 'PATCH', body: { archived: true } }),
+  );
+  const reenabled = await call(`/principals/${agentId}`, {
+    method: 'PATCH',
+    body: { active: true },
+  });
+  assert.equal(reenabled.status, 200);
+  assert.equal(reenabled.data.principal.active, 1);
+  assert.equal(reenabled.data.principal.archived_at, null);
+});
+
 test('invitation creation respects the instance principal cap', async () => {
   const count = db.prepare('SELECT COUNT(*) AS n FROM principals').get().n;
   for (let n = 0; n < 200 - count; n++)

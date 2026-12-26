@@ -10,7 +10,7 @@
   <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd"><link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/assets/design-system.ef1131193a2a.css" data-source="/design-system.css">
   <link rel="stylesheet" href="/assets/settings.f3b2d84a8429.css" data-source="/settings.css">
-  <script type="module" src="/assets/agents.b25087a35730.js" data-source="/agents.js"></script>
+  <script type="module" src="/assets/agents.8e3b1f242989.js" data-source="/agents.js"></script>
 </head>
 <body class="settings-page">
   <a class="skip-link" href="#main">Skip to agent settings</a>
@@ -48,7 +48,7 @@
           <section id="agents-section" class="agents-section" aria-labelledby="agents-title">
             <div class="section-heading">
               <h2 id="agents-title">Your agents <span id="agent-count" class="count">–</span></h2>
-              <div class="section-actions"><button id="add-agent" class="button primary small"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Connect agent</button></div>
+              <div class="section-actions"><label class="fine show-archived" hidden><input type="checkbox" id="show-archived"> Show archived</label><button id="add-agent" class="button primary small"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Connect agent</button></div>
             </div>
             <div id="agent-list" class="agent-list"></div>
             <div id="no-agents" class="empty-agents" hidden>
@@ -392,6 +392,7 @@
             <button id="agent-detail-invite" class="text-button" type="button">Create command-line invitation</button>
             <a class="text-button" href="#instructions" id="agent-detail-skill">Shared instructions</a>
             <button id="agent-detail-disable" class="text-button danger-text" type="button">Disable agent</button>
+            <button id="agent-detail-archive" class="text-button danger-text" type="button" hidden>Archive agent</button>
           </div>
         </details>
         <p id="agent-profile-result" class="fine" role="status" aria-live="polite"></p>

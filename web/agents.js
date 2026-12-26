@@ -140,10 +140,16 @@ function agentRow(agent) {
   );
 }
 function renderAgents() {
-  const list = $('#agent-list');
-  keepFocus(list, 'data-agent-id', () => list.replaceChildren(...agentsByName().map(agentRow)));
-  $('#agent-count').textContent = state.statusLoaded ? String(state.agents.length) : '–';
-  $('#no-agents').hidden = !state.statusLoaded || state.agents.length > 0;
+  const list = $('#agent-list'),
+    archived = state.agents.some((agent) => Boolean(agent.archived_at)),
+    toggle = /** @type {HTMLInputElement} */ ($('#show-archived'));
+  if (!archived) toggle.checked = false;
+  $('.show-archived').hidden = !archived;
+  const visible = agentsByName().filter((agent) => toggle.checked || !agent.archived_at);
+  keepFocus(list, 'data-agent-id', () => list.replaceChildren(...visible.map(agentRow)));
+  const activeCount = state.agents.filter((agent) => !agent.archived_at).length;
+  $('#agent-count').textContent = state.statusLoaded ? String(activeCount) : '–';
+  $('#no-agents').hidden = !state.statusLoaded || visible.length > 0;
   if ($('dialog#connect-dialog').open) connection.updateSetupProgress();
   details.updateAgentDetail();
   if (!$('#receiving').hidden) access.receivingPage.render();
@@ -361,6 +367,7 @@ async function boot() {
     if (epoch === state.epoch) showSignedOut(error.status === 401 ? '' : error.message);
   }
 }
+$('#show-archived').addEventListener('change', () => renderAgents());
 $('#retry-refresh').addEventListener('click', () => {
   setError();
   void refresh({ force: true });

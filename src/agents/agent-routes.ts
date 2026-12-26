@@ -60,6 +60,7 @@ const receiving = operation({
         id,
         name: id,
         active: z.literal([0, 1]),
+        archived_at: nullableDate.optional(),
         avatar: z.string().nullable(),
         connection_state: z
           .enum(['connected', 'invited', 'disabled', 'not_connected'])

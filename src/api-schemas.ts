@@ -29,6 +29,7 @@ export const Principal = component('Principal', {
   kind: principalKind,
   description: z.string().min(0).max(500).optional(),
   active: z.literal([0, 1]),
+  archived_at: nullableDate.optional(),
   created_at: date,
 });
 export const PrincipalResponse = z.object({ principal: Principal });
