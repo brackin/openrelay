@@ -18,7 +18,16 @@ test(
         requests.push(pathname.slice(7));
     });
     for (let i = 1; i <= 20; i++) await f.send(f.owner, 'Preparation item ' + i);
-    await f.start();
+    // The renderer can be busy between receiving Team and requesting row
+    // metadata. Finish the opening page before measuring a live arrival.
+    const initialMetadata = ['receipts', 'reactions'].map((kind) =>
+      page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === '/api/v1/threads/thr_team/' + kind && response.ok(),
+      ),
+    );
+    await Promise.all([f.start(), ...initialMetadata]);
+    await waitForAppIdle(page);
     const samples = [];
     const trials = process.env.OPENRELAY_SYNC_BENCH === '1' ? 5 : 1;
     for (let i = 1; i <= trials; i++) {
