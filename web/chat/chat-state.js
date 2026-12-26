@@ -70,6 +70,7 @@ export const SHARED_CHANNELS = [
  *   working: Working, questions: Questions, edits: EditsLane, ownBrowserReads: bigint }} IdentityState
  * The page's own state, which outlives identities.
  * @typedef {{ epoch: number, selection: number, branchSelection: number, pending: Pending | null, changeQueued: boolean,
+ *   snapshotRead: { controller: AbortController, interrupted: boolean } | null,
  *   liveTimer: number | null, rootStatusDirty: boolean, presence: Map<string, any>, presenceAvailable: boolean,
  *   presenceObservedAt: string | null, presenceReceivedAt: number, activityRenderedAt: number, presencePending: object | null,
  *   presenceRequestedAt: number, presenceGeneration: number }} PageState
@@ -216,6 +217,7 @@ export function createChatState() {
     branchSelection: 0,
     pending: null,
     changeQueued: false,
+    snapshotRead: null,
     liveTimer: null,
     rootStatusDirty: false,
     presence: new Map(),
