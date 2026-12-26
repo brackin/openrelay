@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { draftGroupPrefix } from '../../web/chat/draft-store.js';
 import { nativeBrowserFixture } from './native-browser.mjs';
 
 export async function randomChannelFixture(t) {
@@ -52,8 +53,14 @@ export const messagePosted = (response) =>
 export async function savedDrafts(page, owner) {
   return new Map(
     await page.evaluate(
-      (id) => JSON.parse(sessionStorage.getItem('openrelay-drafts:' + id) || '[]'),
-      owner.principal.id,
+      ({ id, prefix }) => {
+        const drafts = JSON.parse(sessionStorage.getItem('openrelay-drafts:' + id) || '[]');
+        if (Array.isArray(drafts)) return drafts;
+        return Object.keys(sessionStorage)
+          .filter((key) => key.startsWith(prefix))
+          .flatMap((key) => JSON.parse(sessionStorage.getItem(key)));
+      },
+      { id: owner.principal.id, prefix: draftGroupPrefix(owner.principal.id) },
     ),
   );
 }
