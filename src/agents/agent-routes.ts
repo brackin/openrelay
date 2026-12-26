@@ -215,6 +215,7 @@ const mailbox = operation({
   }),
   run({ env, p }, { params, query }) {
     const result = agentMailbox(env, params.id, {
+      viewer: p.id,
       status: query.status,
       before: query.before ?? String(Number.MAX_SAFE_INTEGER),
       limit: query.limit,

@@ -2,36 +2,43 @@
 import type { Env } from '../types';
 import { fail } from '../security';
 import { isMessageRow, messagePage } from '../store';
-import { both, many, maybe, num, one, shape, text } from '../db';
+import { both, lastSummary, many, maybe, num, one, shape, text, type Db } from '../db';
 
 const statusCondition = {
   pending: 'AND d.acked_at IS NULL',
   acked: 'AND d.acked_at IS NOT NULL',
   all: '',
 };
-/** Every delivery to the agent, pending and acknowledged. */
-function mailboxTotals(env: Env, agentId: string) {
-  return one(
-    env.DB,
+/** Totals cover every delivery, independent of the current page and filters. */
+const mailboxTotals = lastSummary((db: Db, _viewer: string, agentId: string) =>
+  one(
+    db,
     shape({ total: num, pending: num, acked: num }),
     `SELECT COUNT(*) AS total,
     COALESCE(SUM(CASE WHEN acked_at IS NULL THEN 1 ELSE 0 END), 0) AS pending,
     COALESCE(SUM(CASE WHEN acked_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS acked
     FROM deliveries WHERE recipient_id = ?`,
     agentId,
-  );
-}
+  ),
+);
 // Owner observation is deliberately separate from /inbox: it never records an
 // Agent check, acquires a receiver lease, or acknowledges a delivery.
 export function agentMailbox(
   env: Env,
   agentId: string,
   {
+    viewer,
     status,
     before,
     limit,
     q: query,
-  }: { status: 'pending' | 'acked' | 'all'; before: string; limit: number; q: string },
+  }: {
+    viewer: string;
+    status: 'pending' | 'acked' | 'all';
+    before: string;
+    limit: number;
+    q: string;
+  },
 ) {
   const agent = one(
     env.DB,
@@ -71,5 +78,6 @@ export function agentMailbox(
     pattern,
     limit + 1,
   );
-  return { agent, totals: mailboxTotals(env, agentId), ...messagePage(results, before, limit) };
+  const totals = mailboxTotals(env.DB, viewer, agentId);
+  return { agent, totals, ...messagePage(results, before, limit) };
 }
