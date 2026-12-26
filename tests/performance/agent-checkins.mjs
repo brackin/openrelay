@@ -70,10 +70,13 @@ async function measure(f, messages) {
   });
 }
 
-console.log({ node: process.version, sqlite: process.versions.sqlite, warmup, samples });
-for (const messages of [1000, 10000, 100000]) {
+for (const [index, messages] of [1000, 10000, 100000].entries()) {
   const f = await conversationFixture({ after() {} });
   try {
+    if (index === 0) {
+      const sqlite = f.db.prepare('SELECT sqlite_version() AS version').get().version;
+      console.log({ node: process.version, sqlite, warmup, samples });
+    }
     await measure(f, messages);
   } finally {
     f.db.close();
