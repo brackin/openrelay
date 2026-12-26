@@ -32,6 +32,42 @@ function ok(r) {
   return r.data;
 }
 
+test('browser sidebar omits only custom rows and consumes the same pages as full discovery', async (t) => {
+  const f = await conversationFixture(t);
+  const browser = { key: null, headers: { Cookie: await f.session() } };
+  const channel = ok(await create(f)).thread;
+  ok(await f.send({ to: [f.b.id] }));
+  ok(await f.call('/threads', { body: { title: 'Research', members: [f.b.id] } }));
+  const empty = ok(await create(f, 'Empty')).thread;
+  ok(await f.send({ thread_id: channel.id }));
+  const custom = new Set([channel.id, empty.id]);
+
+  for (const sort of ['activity', 'created']) {
+    const path = `/threads?sort=${sort}&order=desc`;
+    const full = ok(await f.call(path, browser));
+    assert.equal(full.items[0].id, sort === 'activity' ? channel.id : empty.id);
+    assert.deepEqual(ok(await f.call(path + '&sidebar=0', browser)), full);
+    let after = '0';
+    for (let i = 0; i <= full.items.length; i++) {
+      const page = path + '&limit=1&after=' + encodeURIComponent(after);
+      const row = full.items[i];
+      after = String(row?.cursor ?? after);
+      assert.deepEqual(ok(await f.call(page + '&sidebar=1', browser)), {
+        items: row && !custom.has(row.id) ? [row] : [],
+        next_cursor: after,
+        has_more: i + 1 < full.items.length,
+      });
+    }
+  }
+  for (const value of ['true', '1&sidebar=0'])
+    await expectStatus(400, f.call('/threads?sidebar=' + value, browser));
+  for (const who of [f.a, f.owner]) {
+    await expectStatus(403, f.call('/threads?sidebar=1', who));
+    assert.ok(ok(await f.call('/threads', who)).items.some((item) => item.id === channel.id));
+  }
+  assert.ok(!ok(await f.call('/threads', f.b)).items.some((item) => item.id === channel.id));
+});
+
 test('owner channels reuse group conversations, scope agent access and retry a lost create response safely', async (t) => {
   const f = await conversationFixture(t),
     human = await f.identity('human', 'human');
