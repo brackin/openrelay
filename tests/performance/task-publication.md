@@ -19,7 +19,9 @@ Each fixture seeds the indicated number of tasks and Team messages from one send
 
 ## Local results
 
-Node 24.23.0, SQLite 3.54.1, macOS arm64. Each run uses five warmups followed by 21 timed requests per case. The table shows medians of three runs for each percentile in milliseconds. The baseline ran first in pairs one and three and second in pair two.
+Homebrew Node 24.23.0 on macOS arm64 loaded SQLite 3.55.0. Its build metadata (`process.versions.sqlite`) reports 3.54.1. The benchmark now queries `SELECT sqlite_version()` on the fixture connection to identify the loaded library.
+
+Each run uses five warmups followed by 21 timed requests per case. The table shows medians of three runs for each percentile in milliseconds. The baseline ran first in pairs one and three and second in pair two.
 
 | Tasks | Sender messages | Request | `d7639ac` p50 / p95 | Indexed p50 / p95 |
 | ---: | ---: | --- | ---: | ---: |
@@ -34,3 +36,17 @@ Node 24.23.0, SQLite 3.54.1, macOS arm64. Each run uses five warmups followed by
 | 50,000 | 100,000 | Offer replay | 8.669 / 10.020 | 0.121 / 0.217 |
 
 With 100,000 prior messages, median requests were 44× faster for edits, 90× for assignment retries and 72× for offer retries. With only 30 messages, results varied in both directions. On the smallest fixture the median edit took 0.011 ms longer and the p95 for both retries increased. Host load varied across runs. The query still sorts matching messages and checks access and deliveries for each, so the cost of an offer still grows with its audience.
+
+## Check with the official Node build
+
+The official Node 24.24.0 binary on macOS arm64 loaded SQLite 3.54.1. Both SQLite versions used the sender alone on `d7639ac` and both sender/key searches on the indexed build. The replay and query plan tests passed on the indexed build with each library.
+
+Repeating the three alternating pairs on Node 24.24.0 with 50,000 tasks and 100,000 prior messages gave these median request times in milliseconds.
+
+| Request | `d7639ac` | Indexed |
+| --- | ---: | ---: |
+| Quiet edit | 19.074 | 0.345 |
+| Assignment replay | 18.907 | 0.335 |
+| Offer replay | 19.632 | 0.240 |
+
+Host load varied substantially. At 30 tasks and 30 messages, assignment replay rose from 0.251 to 0.803 ms across separate processes. A follow-up alternated the two builds on each request in one process with separate databases. After 10 warmups per build, the median of three 101-request runs was 0.133 ms on the baseline and 0.123 ms on the indexed build. The small-fixture slowdown did not repeat.

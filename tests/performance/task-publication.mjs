@@ -20,10 +20,14 @@ async function measure(operation, request, check) {
   return { operation, median_ms: percentile(0.5), p95_ms: percentile(0.95) };
 }
 
-async function run(tasks, messages) {
+async function run(tasks, messages, { header = false } = {}) {
   const { db, call, owner, b } = await conversationFixture({ after() {} });
   const key = owner.key;
   try {
+    if (header) {
+      const { sqlite } = db.prepare('SELECT sqlite_version() AS sqlite').get();
+      console.log(JSON.stringify({ node: process.version, sqlite, warmup, samples }));
+    }
     assert.equal((await call('/team?metadata_only=1', { key })).status, 200);
     db.exec(`
       WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<${tasks})
@@ -83,9 +87,6 @@ async function run(tasks, messages) {
   }
 }
 
-console.log(
-  JSON.stringify({ node: process.version, sqlite: process.versions.sqlite, warmup, samples }),
-);
-await run(30, 30);
+await run(30, 30, { header: true });
 await run(50000, 30);
 await run(50000, 100000);
