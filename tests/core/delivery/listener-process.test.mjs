@@ -218,11 +218,19 @@ test(
   async (t) => {
     const dir = await mkdtemp(join(tmpdir(), 'relay-runner-'));
     t.after(() => rm(dir, { recursive: true, force: true }));
+    const descendant = `
+      const fs = require('node:fs');
+      process.on('SIGTERM', () => {});
+      fs.writeFileSync('start', String(process.pid));
+      setTimeout(() => fs.writeFileSync('escaped', 'still running'), 10000);`;
     const runner = `
-   const fs=require('node:fs');
-   process.on('SIGTERM',()=>{fs.writeFileSync('stop','terminated');process.exit(0)});
-   fs.writeFileSync('start','ready');
-   setTimeout(()=>process.exit(1),10000);`;
+      const fs = require('node:fs');
+      process.on('SIGTERM', () => {
+        fs.writeFileSync('stop', 'terminated');
+        process.exit(0);
+      });
+      require('node:child_process').spawn(process.execPath,
+        ['-e', ${JSON.stringify(descendant)}], { stdio: 'ignore' });`;
     const entry = new URL('../../../scripts/listener/context.mjs', import.meta.url);
     const script = `import {processRun} from '${entry}';try{await processRun([process.execPath,'-e',${JSON.stringify(runner)}],{timeout:15000})}catch{}`;
     const parent = spawn(process.execPath, ['--input-type=module', '-e', script], {
@@ -237,5 +245,16 @@ test(
     const [, signal] = await closed;
     assert.equal(signal, 'SIGTERM');
     assert.equal(await readFile(join(dir, 'stop'), 'utf8'), 'terminated');
+    const pid = Number(await readFile(join(dir, 'start'), 'utf8'));
+    assert.ok(pid > 0);
+    await until(() => {
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch (error) {
+        return error.code === 'ESRCH';
+      }
+    });
+    await assert.rejects(stat(join(dir, 'escaped')), { code: 'ENOENT' });
   },
 );

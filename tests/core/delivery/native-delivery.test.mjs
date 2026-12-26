@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile, readFile, mkdir } from 'node:fs/promises';
+import { writeFile, readFile, mkdir, rename } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { deliveryFixture } from '../../helpers/native-server.mjs';
@@ -686,6 +686,10 @@ test('Claude streaming reuses a process, resumes the exact session, and retains 
   let engine = new NativeRuntime(opts);
   assert.equal(await engine.run(task('msg_first')), 'Verified calculation result.');
   assert.equal(await engine.run(task('msg_second')), 'Verified calculation result.');
+  // A resident process is insufficient proof of which session owns new work.
+  await rename(join(root, 'sessions'), join(root, 'saved'));
+  await assert.rejects(engine.run(task('msg_missing_binding')), /interrupted before its result/);
+  await rename(join(root, 'saved'), join(root, 'sessions'));
   assert.equal(launches, 1);
   await engine.close();
   engine = new NativeRuntime(opts);

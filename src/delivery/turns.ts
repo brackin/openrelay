@@ -99,19 +99,18 @@ function turnBudget(
     );
     return { conversation: message.thread_id, epoch: parent?.human_seq ?? message.seq };
   }
-  // Look up the root and its replies separately. A single OR can scan the
-  // whole channel for each agent-only topic. Ignore later human activity.
+  // Merge the root and the indexed replies newest first. A channel scan
+  // touches unrelated history, and an aggregate visits every older reply.
   const { thread_id, seq, root } = message;
   const human = one(
     db,
     shape({ seq: num }),
-    `SELECT MAX(seq) AS seq FROM (
-       SELECT m.seq FROM messages m JOIN principals p ON p.id=m.sender_id
-       WHERE m.id=? AND m.thread_id=? AND m.seq<=? AND p.kind<>'agent'
-       UNION ALL
-       SELECT m.seq FROM messages m JOIN principals p ON p.id=m.sender_id
-       WHERE m.topic_root_id=? AND m.thread_id=? AND m.seq<=? AND p.kind<>'agent'
-     ) HAVING COUNT(*)>0`,
+    `SELECT m.seq FROM messages m JOIN principals p ON p.id=m.sender_id
+     WHERE m.id=? AND m.thread_id=? AND m.seq<=? AND p.kind<>'agent'
+     UNION ALL
+     SELECT m.seq FROM messages m INDEXED BY messages_topic JOIN principals p ON p.id=m.sender_id
+     WHERE m.topic_root_id=? AND m.thread_id=? AND m.seq<=? AND p.kind<>'agent'
+     ORDER BY seq DESC LIMIT 1`,
     root,
     thread_id,
     seq,

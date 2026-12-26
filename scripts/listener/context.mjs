@@ -130,6 +130,7 @@ export async function processRun(argv, options) {
   }, options.timeout).unref();
   let interrupted = false;
   const stopForwarding = forwardWorkerStops((signal) => {
+    if (interrupted) return forceStop();
     interrupted = true;
     clearTimeout(timer);
     if (killTimer) clearTimeout(killTimer);
@@ -143,6 +144,9 @@ export async function processRun(argv, options) {
     const [code, signal] = await once(child, 'close').catch(() => {
       throw new Error('Runtime executable unavailable.');
     });
+    // A descendant with closed pipes can outlive its parent and ignore the
+    // graceful stop. Stop any remaining members of this invocation's group.
+    if ((interrupted || timedOut) && process.platform !== 'win32') signalWorker(child, 'SIGKILL');
     if (interrupted) throw new Error('Runtime interrupted. Review pending work before restarting.');
     if (timedOut) throw new Error('Runtime timed out.');
     if (code !== 0 || bytes > limit) throw new Error('Runtime failed (' + (code ?? signal) + ').');

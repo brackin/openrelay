@@ -361,3 +361,24 @@ test('the last human contribution is bounded by the claimed input and its own to
     );
   }
 });
+
+test('a claim can stop at the newest eligible human without scanning the channel or sorting a topic', async (t) => {
+  const f = await conversationFixture(t);
+  const root = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+  const input = await f.createMessage({ reply_to: root.id }, f.b);
+  // Check the executed statement rather than a copy or a machine-specific time limit.
+  const prepare = f.db.prepare.bind(f.db),
+    queries = [];
+  t.mock.method(f.db, 'prepare', (sql) => {
+    if (sql.includes('topic_root_id') && sql.includes('principals')) queries.push(sql);
+    return prepare(sql);
+  });
+  assert.equal(await claim(f, input, f.a, crypto.randomUUID()), 'claimed');
+  assert.equal(queries.length, 1);
+  const plan = prepare('EXPLAIN QUERY PLAN ' + queries[0])
+    .all()
+    .map((row) => row.detail)
+    .join('\n');
+  assert.match(plan, /SEARCH .* USING INDEX messages_topic /);
+  assert.doesNotMatch(plan, /SCAN |TEMP B-TREE/);
+});

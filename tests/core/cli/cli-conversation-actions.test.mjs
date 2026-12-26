@@ -1266,3 +1266,34 @@ test('a batch ACK retains its machine-readable partial result and warns on stder
   assert.deepEqual(JSON.parse(result.stdout).not_delivered, ['msg_unknown']);
   assert.match(result.stderr, /ack_partial/);
 });
+
+test('send-message identifies one of two claimed DMs and replays the selected answer', async (t) => {
+  const f = await fixture(t);
+  const first = await f.send(0, { to: [f.agents[1].principal.id] });
+  const second = await f.send(0, { thread_id: first.thread_id });
+  const turn = crypto.randomUUID();
+  const inspect = (action) =>
+    f.api('/receiver/claim', f.agents[1].token.token, {
+      attempt: turn,
+      action,
+      messages: [first, second].map((m) => ({ message_id: m.id, revision: 0 })),
+    });
+  assert.deepEqual(
+    (await inspect('claim')).items.map((m) => m.state),
+    ['claimed', 'claimed'],
+  );
+  const args = ['send-message', '-'];
+  const data = { thread_id: first.thread_id, type: 'text', content: 'For the second request' };
+  const ambiguous = await f.run(1, args, { turn, input: JSON.stringify(data) });
+  assert.equal(ambiguous.code, 1);
+  assert.match(ambiguous.stderr, /ambiguous_input|input_id/);
+  const input = JSON.stringify({ ...data, input_id: second.id });
+  const answer = await f.success(1, args, { turn, input });
+  const again = await f.success(1, args, { turn, input });
+  assert.equal(again.replayed, true);
+  assert.equal(answer.message.id, again.message.id);
+  assert.deepEqual(
+    (await inspect('resume')).items.map((m) => m.state),
+    ['claimed', 'replied'],
+  );
+});
