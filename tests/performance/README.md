@@ -21,6 +21,7 @@ To measure a change, build the last known good version and the candidate in sepa
 | When does a human see the first Team message? | `node tests/performance/chat-startup.mjs` times sign-in and restoration with 100 ms of added API latency. Compare the median of each set of three loads and check the signed-out request list separately. |
 | How many requests follow an arrival or scroll? | `OPENRELAY_SYNC_BENCH=1 node --test tests/browser/chat/chat-sync-cost.test.mjs` on the candidate |
 | How quickly does chat recover from a dropped connection? | `node --test tests/performance/chat-reconnect.mjs` compares healthy, slow, offline and interrupted event streams with and without a stalled change snapshot. |
+| How much does Chat download for a new message? | [Receipt and full sync traffic](receipt-refresh.md) |
 | How quickly does a saved link open and a sent message appear? | [Direct links](direct-open.md) and [sending](chat-send.md) |
 | What happens when a long transcript changes? | [Desktop and phone layout](transcript-paint.md) |
 | How much history survives a switch, and how long does reopening block input? | [Conversation previews](transcript-preview.md) |

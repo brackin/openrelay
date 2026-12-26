@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { messageMetadataBatches, rotatingIds } from '../../../web/messages/message-metadata.js';
+import {
+  createMetadataBatcher,
+  messageMetadataBatches,
+  rotatingIds,
+} from '../../../web/messages/message-metadata.js';
 
 function row(
   prefix,
@@ -69,4 +73,58 @@ test('a rotating page skips duplicates across the wrap and caps priority rows', 
     'b',
   ]);
   assert.deepEqual(rotatingIds([], ['root', 'b', 'c'], { rotation: 0, limit: 2 }), ['root', 'b']);
+});
+
+test('a cached receipt omitted from a read update is fetched when rotation brings it back', async (t) => {
+  globalThis.document = { hidden: false };
+  t.after(() => {
+    delete globalThis.document;
+  });
+  const rows = Array.from({ length: 70 }, (_, i) =>
+    row('receipt', { id: 'm' + (i + 1), seq: i + 1 }),
+  );
+  const requests = [];
+  let read = false;
+  const batcher = createMetadataBatcher({
+    kind: 'receipts',
+    prefix: 'receipt',
+    rows: () => rows,
+    api: async (path) => {
+      const ids = new URL(path, 'http://fixture.test').searchParams.get('message_ids').split(',');
+      requests.push(ids);
+      return {
+        items: ids.map((message_id) => ({ message_id, read: message_id === 'm60' && read })),
+      };
+    },
+    merge: (item) => item,
+    paint() {},
+  });
+  await batcher.refresh({ revision: 'before' });
+  assert.equal(batcher.cache.get('m60').read, false);
+  read = true;
+  const options = { revision: 'after', canReuse: () => true };
+  await batcher.refresh(options);
+  assert.equal(requests[1].length, 50);
+  assert.ok(!requests[1].includes('m60'));
+  await batcher.refresh(options);
+  const rotated = messageMetadataBatches(rows, 'receipt', 40)[0].ids;
+  assert.deepEqual(
+    requests[2],
+    rotated.filter((id) => !requests[1].includes(id)),
+  );
+  assert.equal(batcher.cache.get('m60').read, true);
+
+  // A page entirely covered by the last read needs no empty request. Neither
+  // hiding it nor navigating away may leave it marked current on return.
+  rows.splice(0, 60);
+  await batcher.refresh(options);
+  assert.equal(requests.length, 3);
+  document.hidden = true;
+  await batcher.refresh(options);
+  document.hidden = false;
+  await batcher.refresh(options);
+  assert.equal(requests[3].length, 10);
+  batcher.reset();
+  await batcher.refresh(options);
+  assert.deepEqual(requests[4], requests[3]);
 });
