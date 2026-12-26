@@ -18,6 +18,7 @@ To measure a change, build the last known good version and the candidate in sepa
 | How many requests follow an arrival or scroll? | `OPENRELAY_SYNC_BENCH=1 node --test tests/browser/chat/chat-sync-cost.test.mjs` on the candidate |
 | How quickly does a saved link open and a sent message appear? | [Direct links](direct-open.md) and [sending](chat-send.md) |
 | What happens when a long transcript changes? | [Desktop and phone layout](transcript-paint.md) |
+| How much history survives a switch, and how long does reopening block input? | [Conversation previews](transcript-preview.md) |
 
 The individual notes compare isolated changes. The combined release includes both the index and page selection, as well as both callback scheduling changes. Their savings overlap. Re-measure the whole path instead of adding individual time savings. A callback that started and an acknowledgment that was stored are distinct milestones. These fixtures cannot predict provider inference time.
 
