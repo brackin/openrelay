@@ -642,3 +642,32 @@ browserTest(
     await line(page).waitFor({ state: 'detached' });
   },
 );
+
+browserTest(
+  'a conversation-scoped working status set after an interim reply stays visible in Chat',
+  { timeout: 60000 },
+  async (f) => {
+    const { page, owner, muse } = f;
+    const ask = await f.send(owner, 'Research flight options and write it up.', {
+      mentions: [muse.principal.id],
+    });
+    await f.start();
+    await pickUp(f, muse, ask);
+    await line(page).waitFor();
+    await f.send(muse, 'On it.', { reply_to: ask.id });
+    await line(page).waitFor({ state: 'detached' });
+    const say = await fetch(f.base + '/api/v1/me/working', {
+      method: 'PUT',
+      headers: {
+        Authorization: 'Bearer ' + muse.token.token,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ text: 'Comparing flight options', thread_id: 'thr_team' }),
+    });
+    assert.equal(say.status, 200);
+    await line(page).waitFor();
+    assert.equal(await label(page), 'Comparing flight options…');
+    await f.send(muse, 'Here are the top three flights.', { reply_to: ask.id });
+    await line(page).waitFor({ state: 'detached' });
+  },
+);

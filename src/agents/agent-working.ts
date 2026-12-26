@@ -23,6 +23,7 @@ const isWorkingRow = shape({
   topic_root_id: maybe(text),
   status: maybe(text),
   status_at: maybe(text),
+  posts_from: text,
 });
 
 // An agent is working in a conversation while its latest qualifying unacknowledged pickup there is
@@ -76,7 +77,7 @@ const workingSql = (readable: string) => `
       CASE WHEN st.thread_id=w.thread_id THEN st.updated_at ELSE w.since END AS posts_from
     FROM picked w LEFT JOIN agent_working_status st ON st.principal_id=w.principal_id
       AND st.text<>'' AND st.updated_at>=w.since AND (st.thread_id IS NULL OR st.thread_id=w.thread_id))
-  SELECT w.thread_id, a.id AS principal_id, a.name, a.avatar, w.since, w.status, w.status_at,
+  SELECT w.thread_id, a.id AS principal_id, a.name, a.avatar, w.since, w.status, w.status_at, w.posts_from,
     (SELECT t.topic_root_id FROM message_reads q CROSS JOIN messages t ON t.seq=q.message_seq
       WHERE q.read_at=w.since AND q.principal_id=w.principal_id AND t.thread_id=w.thread_id
       ORDER BY t.seq DESC LIMIT 1) AS topic_root_id
@@ -109,13 +110,22 @@ export function agentsWorking(env: Env, viewer: Principal, now: Date) {
     cutoff,
   );
   const threads = new Map<string, z.output<typeof BrowserWorkingThread>['agents']>();
-  for (const { thread_id, since, topic_root_id, status, status_at, ...agent } of found) {
+  for (const {
+    thread_id,
+    since,
+    topic_root_id,
+    status,
+    status_at,
+    posts_from,
+    ...agent
+  } of found) {
     const agents = threads.get(thread_id) ?? [];
     const alive = Math.max(Date.parse(since), Date.parse(status_at ?? since));
     agents.push({
       ...agent,
       topic_root_id: topic_root_id ?? null,
       status: status ?? null,
+      ...(posts_from > since ? { status_at: posts_from } : {}),
       since,
       expires_at: new Date(alive + WORKING_MS).toISOString(),
     });

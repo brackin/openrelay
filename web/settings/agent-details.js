@@ -55,7 +55,7 @@ export class AgentDetails {
     this.busy = value;
     for (const control of /** @type {NodeListOf<HTMLButtonElement>} */ (
       document.querySelectorAll(
-        '#agent-profile-form input, #agent-profile-form button, #agent-detail-wake, #agent-detail-update, #agent-local-mcp, #agent-detail-invite, #agent-detail-disable, #agent-reconnect, #agent-keys',
+        '#agent-profile-form input, #agent-profile-form button, #agent-detail-wake, #agent-detail-update, #agent-local-mcp, #agent-detail-invite, #agent-detail-disable, #agent-detail-remove, #agent-reconnect, #agent-keys',
       )
     ))
       control.disabled = value;
@@ -114,11 +114,13 @@ export class AgentDetails {
   /** @param {Agent} agent */
   renderAgentControls(agent) {
     const connected = agent.connection_state === 'connected',
-      disabled = agent.connection_state === 'disabled';
+      disabled = agent.connection_state === 'disabled',
+      invited = agent.connection_state === 'invited';
     $('#agent-detail-wake').hidden = !connected;
     $('#agent-detail-update').hidden = !connected;
     $('#agent-reconnect').hidden = disabled;
     $('#agent-reconnect').textContent = connected ? 'Connection options' : 'Reconnect';
+    $('#agent-detail-remove').hidden = !invited;
     if (!$('#agent-update').hidden) {
       if (connected) this.renderConnectionUpdate();
       else this.resetConnectionUpdate();
@@ -204,6 +206,21 @@ export class AgentDetails {
         : 'Agent enabled. Reconnect it using its existing identity.';
     });
   }
+  removeUnused() {
+    const principal = this.detailAgent;
+    if (!principal || this.busy || !isOwner() || principal.connection_state !== 'invited') return;
+    if (!confirm(`Cancel the unused invitation and remove ${principal.name}?`)) return;
+    void this.detailTask(async (current) => {
+      await api(`/agents/${encodeURIComponent(principal.id)}`, { method: 'DELETE' });
+      try {
+        localStorage.removeItem('openrelay-agent-host:' + principal.id);
+      } catch {}
+      state.agents = state.agents.filter((agent) => agent.id !== principal.id);
+      this.actions.renderAgents();
+      if (current()) $('dialog#agent-dialog').close();
+      await this.actions.refresh();
+    });
+  }
   wireProfile() {
     $('#agent-profile-form').addEventListener('submit', (event) => {
       event.preventDefault();
@@ -230,6 +247,7 @@ export class AgentDetails {
       });
     });
     $('#agent-detail-disable').addEventListener('click', () => this.toggleAccess());
+    $('#agent-detail-remove').addEventListener('click', () => this.removeUnused());
     $('#agent-detail-close').addEventListener('click', () => this.close());
     $('#agent-dialog').addEventListener('cancel', (event) => {
       event.preventDefault();

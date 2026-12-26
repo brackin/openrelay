@@ -53,6 +53,11 @@ export const BrowserWorkingThread = component('BrowserWorkingThread', {
           .describe(
             'What the agent said it is doing (set_working_status) since that pickup, or null to show "Working…".',
           ),
+        status_at: nullableDate
+          .optional()
+          .describe(
+            'When a conversation-scoped working status was set after pickup; replies earlier than this do not end the entry.',
+          ),
       }),
     )
     .min(1)

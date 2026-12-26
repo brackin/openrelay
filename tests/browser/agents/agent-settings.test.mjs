@@ -219,6 +219,20 @@ test('reconnecting an invited Hermes agent keeps Hermes selected instead of swit
   assert.equal(await page.inputValue('#setup-host'), 'terminal');
   assert.equal(await page.locator('#setup-address').isVisible(), false);
   assert.equal(await page.locator('#setup-replace').isVisible(), true);
+  await page.click('#connect-close');
+  // Cancelling an unused invitation removes the agent and frees its name for reuse.
+  await page.locator('#agent-list .agent-name-button', { hasText: 'Bud' }).click();
+  assert.equal(await page.locator('#agent-detail-remove').isVisible(), true);
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.click('#agent-detail-remove');
+  await page.locator('#agent-dialog').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#agent-list .agent-name-button', { hasText: 'Bud' }).count(), 0);
+  // Connected agents cannot be deleted via DELETE /agents/:id.
+  const refused = await fetch(f.base + '/api/v1/agents/' + f.muse.principal.id, {
+    method: 'DELETE',
+    headers: { Authorization: 'Bearer ' + f.owner.access_key },
+  });
+  assert.equal(refused.status, 409);
 });
 
 test(

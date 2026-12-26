@@ -8,12 +8,13 @@ const statusText = (value) => (typeof value === 'string' && value.trim()) || nul
 
 /**
  * One agent in the response, and one conversation's agents, earliest pickup first.
- * @typedef {{ principal_id: string, name: string, avatar?: string | null, since: string, expires_at: string, topic_root_id?: string | null, status?: string | null }} WorkingRecord
+ * @typedef {{ principal_id: string, name: string, avatar?: string | null, since: string, expires_at: string, topic_root_id?: string | null, status?: string | null, status_at?: string | null }} WorkingRecord
  * @typedef {{ thread_id: string, agents: WorkingRecord[] }} WorkingThread
  * An agent working, on this page's clock: when it picked the request up and when the entry ends,
- * with since kept on the server's clock to compare with message times, and the reply thread it
- * picked the request up in, if any, and what it said it is doing, if anything.
- * @typedef {{ id: string, name: string, avatar: string | null, since: number, pickedAt: number, expiresAt: number, topic: string | null, status: string | null }} WorkingAgent
+ * with since kept on the server's clock to compare with message times (and postsFrom when a
+ * conversation-scoped status outlasts an interim reply), the reply thread it picked the request
+ * up in, if any, and what it said it is doing, if anything.
+ * @typedef {{ id: string, name: string, avatar: string | null, since: number, postsFrom: number, pickedAt: number, expiresAt: number, topic: string | null, status: string | null }} WorkingAgent
  */
 
 /**
@@ -23,6 +24,11 @@ const statusText = (value) => (typeof value === 'string' && value.trim()) || nul
  * @param {any} record @param {{ server: number, receivedAt: number }} clock
  * @returns {WorkingAgent | null}
  */
+/** @param {any} record @param {number} since */
+const postsFrom = (record, since) => {
+  const at = typeof record?.status_at === 'string' ? Date.parse(record.status_at) : NaN;
+  return Number.isFinite(at) && at > since ? at : since;
+};
 function workingAgent(record, { server, receivedAt }) {
   const since = Date.parse(record?.since),
     expires = Date.parse(record?.expires_at);
@@ -32,6 +38,7 @@ function workingAgent(record, { server, receivedAt }) {
     name: typeof record.name === 'string' ? record.name : '',
     avatar: typeof record.avatar === 'string' ? record.avatar : null,
     since,
+    postsFrom: postsFrom(record, since),
     pickedAt: receivedAt - (server - since),
     expiresAt: receivedAt + (expires - server),
     topic: typeof record.topic_root_id === 'string' ? record.topic_root_id : null,
@@ -68,7 +75,7 @@ export function stillWorking(agents, now, messages = []) {
   for (const agent of agents) if (agent.expiresAt > now) active.set(agent.id, agent);
   for (const { sender_id, created_at } of messages) {
     const agent = active.get(sender_id);
-    if (agent && Date.parse(created_at) >= agent.since) active.delete(sender_id);
+    if (agent && Date.parse(created_at) >= agent.postsFrom) active.delete(sender_id);
     if (!active.size) break;
   }
   return [...active.values()];

@@ -362,6 +362,23 @@ test('unused invitation identities can connect, stale invitations close, disable
   await expectStatus(400, approve(next.requestId, { agent_id: invitedAgent.id }));
   await assert.rejects(identity(issued.data.access_token), (e) => e.status === 401);
   await expectStatus(400, refresh(issued.data.refresh_token));
+  // Expired unaccepted invitations must not appear in OAuth consent or be approved.
+  const expired = await call('/api/v1/pairings', {
+    method: 'POST',
+    json: { name: 'Expired Invite' },
+    headers: bearer(owner.access_key),
+  });
+  assert.equal(expired.status, 201);
+  db.prepare('UPDATE pairings SET expires_at = ? WHERE principal_id = ?').run(
+    '2000-01-01T00:00:00.000Z',
+    expired.data.principal.id,
+  );
+  const later = await begin();
+  const laterDetails = await call('/api/v1/mcp/oauth/request?request_id=' + later.requestId, {
+    headers: ownerHeaders(),
+  });
+  assert.ok(!laterDetails.data.agents.some((a) => a.id === expired.data.principal.id));
+  await expectStatus(400, approve(later.requestId, { agent_id: expired.data.principal.id }));
 });
 
 test('refresh rotates access and refresh credentials; replay revokes the entire connection', async () => {

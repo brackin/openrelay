@@ -79,7 +79,7 @@ export const isAuthorizationRequest = shape({
 const ELIGIBLE = `(p.active = 1 OR (p.active = 0
   AND NOT EXISTS (SELECT 1 FROM tokens t WHERE t.principal_id = p.id)
   AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.sender_id = p.id)
-  AND EXISTS (SELECT 1 FROM pairings q WHERE q.principal_id = p.id AND q.status IN ('invited','pending'))))`;
+  AND EXISTS (SELECT 1 FROM pairings q WHERE q.principal_id = p.id AND q.status IN ('invited','pending') AND q.expires_at > ?)))`;
 export function consentOwner({ request, env }: Context) {
   const identity = authenticate(request, env);
   owner(identity.principal);
@@ -254,6 +254,7 @@ export function requestDetails(env: Env, url: URL) {
     env.DB,
     shape({ id: text, name: text, description: text, active: num }),
     `SELECT p.id,p.name,p.description,p.active FROM principals p WHERE p.kind = 'agent' AND ${ELIGIBLE} ORDER BY p.created_at,p.id LIMIT 200`,
+    now(),
   );
   return reply({
     request_id: row.id,
@@ -287,6 +288,7 @@ function chosenAgent(env: Env, b: Record<string, unknown>) {
         env.DB,
         `SELECT 1 FROM principals p WHERE p.id = ? AND p.kind = 'agent' AND ${ELIGIBLE}`,
         agentId,
+        now(),
       )
     )
       bad(

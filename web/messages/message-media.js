@@ -12,12 +12,14 @@ import {
 import { el, icon } from '../shared/dom.js';
 
 const GIF_HOSTS = new Set([
+  'i.giphy.com',
   'media.giphy.com',
   'media0.giphy.com',
   'media1.giphy.com',
   'media2.giphy.com',
   'media3.giphy.com',
   'media4.giphy.com',
+  'c.tenor.com',
   'media.tenor.com',
   'media1.tenor.com',
 ]);

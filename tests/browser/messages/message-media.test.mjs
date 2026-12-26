@@ -11,8 +11,10 @@ function gifSize(width, height) {
 }
 const gif = gifSize(480, 320);
 const hosts = [
+  'i.giphy.com',
   'media.giphy.com',
   ...Array.from({ length: 5 }, (_, i) => `media${i}.giphy.com`),
+  'c.tenor.com',
   'media.tenor.com',
   'media1.tenor.com',
 ];

@@ -5,7 +5,7 @@ import { isPrincipal, type Env } from '../types';
 import { fail, hash, id, mintToken, owner, secret, usableToken } from '../security';
 import { avatarValue, newAgentAvatar, newAgentAvatarField } from './avatar';
 import { documented, operation, parse, reply, pathId, text, type Operation } from '../operations';
-import { one, rows, run, tx, shape, text as column } from '../db';
+import { exists, one, rows, run, tx, shape, text as column } from '../db';
 import {
   date,
   nullableDate,
@@ -309,9 +309,60 @@ const revokeInvite = operation({
     return reply({ ok: true });
   },
 });
+const agentHasHistory = (env: Env, agentId: string) =>
+  exists(env.DB, 'SELECT 1 FROM tokens WHERE principal_id = ?', agentId) ||
+  exists(env.DB, 'SELECT 1 FROM messages WHERE sender_id = ?', agentId) ||
+  exists(env.DB, 'SELECT 1 FROM deliveries WHERE recipient_id = ?', agentId) ||
+  exists(env.DB, 'SELECT 1 FROM thread_members WHERE principal_id = ?', agentId) ||
+  exists(env.DB, 'SELECT 1 FROM mcp_oauth_grants WHERE principal_id = ?', agentId) ||
+  exists(
+    env.DB,
+    'SELECT 1 FROM workspace_tasks WHERE requester_id = ? OR requested_to = ? OR accepted_by = ? OR blocked_on = ?',
+    agentId,
+    agentId,
+    agentId,
+    agentId,
+  );
+const deleteUnusedAgent = operation({
+  method: 'DELETE',
+  path: '/agents/{id}',
+  auth: 'owner',
+  params: pathId,
+  summary: 'Cancel an unused invitation and remove a never-connected agent',
+  description:
+    'Owner only. Permanently deletes an inactive agent that has never signed in, joined a conversation, or sent/received messages, freeing its name and workspace slot. Returns 409 for active or previously connected agents.',
+  responses: Ok,
+  run({ env }, { params }) {
+    const target = findPrincipal(env, params.id);
+    if (target.kind !== 'agent') fail(404, 'not_found', 'Agent not found.');
+    tx(env.DB, () => {
+      if (target.active !== 0 || agentHasHistory(env, target.id))
+        fail(
+          409,
+          'agent_in_use',
+          'Only a never-connected invited agent can be removed. Disable connected agents instead.',
+        );
+      for (const table of [
+        'pairings',
+        'mcp_oauth_requests',
+        'agent_receiving_activity',
+        'agent_context_activity',
+        'agent_working_status',
+        'native_wake_targets',
+        'native_wake_queue',
+        'coordination_acknowledgments',
+        'coordination_notifications',
+      ])
+        run(env.DB, `DELETE FROM ${table} WHERE principal_id = ?`, target.id);
+      run(env.DB, 'DELETE FROM principals WHERE id = ?', target.id);
+    });
+    return reply({ ok: true });
+  },
+});
 /** Administration operations, in route order. */
 export const adminOperations: Operation[] = [
   createAgent,
+  deleteUnusedAgent,
   updatePrincipal,
   listTokens,
   createToken,
