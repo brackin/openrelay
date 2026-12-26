@@ -142,6 +142,8 @@ test(
     real.state.failRequests = 1;
     const first = await run(home, realUrl);
     assert.notEqual(first.code, 0, 'an unconfirmed redemption must not join');
+    assert.match(first.stderr, /retry.*same invitation/i);
+    assert.doesNotMatch(first.stderr, /invalid|used|expired/i);
     assert.ok(
       !first.stdout.includes(CODE) && !first.stderr.includes(CODE),
       'the invitation code itself stays out of CLI output',

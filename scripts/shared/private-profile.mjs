@@ -8,6 +8,40 @@ import { writeState } from './private-state.mjs';
  * A saved connection profile. The token is the agent's access key; it never leaves this file.
  * @typedef {{ url: string, token: string, principal_id: string, token_id?: string, owner_id?: string, receiving?: unknown }} Profile
  */
+// Decode across input chunks. Parser errors can quote the secret connection text.
+/** @param {'join' | 'connect'} command */
+export async function connectionInput(command) {
+  const joining = command === 'join';
+  const label = joining ? 'Connection instructions' : 'Connection config';
+  let input = '';
+  for await (const chunk of process.stdin.setEncoding('utf8')) {
+    input += chunk;
+    if (input.length > 8192)
+      throw Error(
+        joining ? 'Connection instructions are too large.' : 'Connection config is too large.',
+      );
+  }
+  let value;
+  try {
+    value = JSON.parse(input);
+  } catch {
+    throw Error(
+      joining
+        ? 'Connection instructions are not valid JSON. Copy them again.'
+        : 'Connection config must contain valid JSON.',
+    );
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw Error(label + ' must be a JSON object.');
+  return value;
+}
+
+/** @param {any} identity */
+export const hasCredentials = (identity) =>
+  ['principal_id', 'url', 'token'].every(
+    (key) => typeof identity?.[key] === 'string' && identity[key].trim() !== '',
+  );
+
 // Search supported profile homes in priority order. OPENRELAY_CONFIG can point anywhere.
 export const profileHomes = ['openrelay', 'agentpenpal', 'agentgram'];
 /** @param {string} directory */

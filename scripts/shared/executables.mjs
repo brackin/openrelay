@@ -1,7 +1,7 @@
 // @ts-check
 // Only these runtimes can run a native listener.
 import { constants } from 'node:fs';
-import { access } from 'node:fs/promises';
+import { access, stat } from 'node:fs/promises';
 import { delimiter, join, resolve } from 'node:path';
 
 export const nativeHosts = ['codex', 'claude', 'hermes', 'opencode', 'openclaw'];
@@ -21,7 +21,7 @@ async function findExecutable(name, env, override) {
   for (const path of candidates) {
     try {
       await access(path, constants.X_OK);
-      return path;
+      if ((await stat(path)).isFile()) return path;
     } catch {}
   }
 }

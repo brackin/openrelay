@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { instanceApi } from '../shared/transport.mjs';
-import { readProfile } from '../shared/private-profile.mjs';
+import { hasCredentials, readProfile } from '../shared/private-profile.mjs';
 import { readState, takeLock, writeState as privateWrite } from '../shared/private-state.mjs';
 import { route } from '../shared/routes.mjs';
 
@@ -146,13 +146,7 @@ export async function loadProfile(env) {
     );
   const profile = resolve(env.OPENRELAY_CONFIG),
     identity = await readJSON(profile);
-  if (
-    !identity ||
-    ['principal_id', 'url', 'token'].some(
-      (key) => typeof identity[key] !== 'string' || !identity[key],
-    )
-  )
-    throw new Error('Invalid private connection profile.');
+  if (!hasCredentials(identity)) throw new Error('Invalid private connection profile.');
   return { profile, identity };
 }
 // Setup and the CLI use the same listener operations. Reload the profile and settings

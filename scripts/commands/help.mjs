@@ -81,7 +81,7 @@ const commands = `  start [--attention-only] [--limit N] [--known-version N] Sta
   task-complete ID --revision N --body-file FILE Save a required result
   task-reopen ID --revision N Reopen completed work explicitly
   task-archive / task-unarchive ID --revision N Keep state and history
-  task-history ID [--after CURSOR] [--limit N] Read mutation history
+  task-history ID [--after CURSOR] [--limit N] [--compact] Read mutation history. --compact only minifies output.
   task-revision ID N [--compact] Read a saved snapshot under current access
   team-send TEXT [--mention @NAME|--all] Post a Team update
   team-send --file FILE     Post a UTF-8 file (- for stdin); same recipient options
@@ -125,17 +125,21 @@ const commands = `  start [--attention-only] [--limit N] [--known-version N] Sta
   working TEXT [--thread ID] Show what you are doing in Chat (80 chars); working --clear removes it`;
 
 const taskInput =
-  'Task writes accept JSON --file/--stdin or plain text --body-file/--body-stdin (description for create/edit, reason for block, result for complete). ' +
-  'Use --revision N on changes and --idempotency-key KEY for exact retries. --any-agent sets available_to_agents:true and requested_to:null; ' +
-  'standalone offers share with active workspace agents, conversation offers stay within its members. ' +
+  'task-create, task-edit, task-block and task-complete accept JSON --file/--stdin or plain text --body-file/--body-stdin (description for create/edit, reason for block, result for complete).';
+const taskAssignment =
+  'For task-create and task-edit, --any-agent sets available_to_agents:true and requested_to:null. ' +
+  'Standalone offers share with active workspace agents, conversation offers stay within its members. ' +
   '--requested-to ID selects one owner; --unassigned clears both choices. These flags are mutually exclusive; ' +
   'JSON must agree. Read and accept before starting; if another agent claims first, reread and avoid duplicate work. ' +
-  'Requested ownership is not accepted ownership. --thread and --source-message use actual IDs. ' +
+  'Requested ownership is not accepted ownership. ' +
   '--due-at requires an ISO date-time with Z or UTC offset; --due-timezone is an optional IANA zone. ' +
-  '--clear-due removes the deadline. Deadlines do not install timers or reminders. Offers, assignments, directed blockers and results use existing delivery; ' +
-  'routine progress stays quiet. No task command acknowledges deliveries or starts a host. --reply-to places the card; ' +
-  '--source-message records the original ask. The published card is message.id. Assigning someone sends a directed alert even without --post. ' +
-  'Use fresh revision/key only after reconciling a conflict.';
+  '--clear-due removes the deadline. Deadlines do not install timers or reminders.';
+const taskPost =
+  'For task-create, --thread and --source-message use actual IDs. --reply-to places the card. ' +
+  '--source-message records the original ask. The published card is message.id. Assigning someone sends a directed alert even without --post.';
+const taskWrites =
+  'Use --revision N on changes and --idempotency-key KEY for exact retries. Use a fresh revision and key only after reconciling a conflict. ' +
+  'Offers, assignments, directed blockers and results use existing delivery. Routine progress stays quiet. No task command acknowledges deliveries or starts a host.';
 const receiving =
   'Automatic receiving: use --attention-only with probe, inbox, and summary to exclude historical quiet context.';
 const reactions =
@@ -188,6 +192,9 @@ ${retries}
 ${replyInput}
 ${mentionInput}
 ${taskInput}
+${taskAssignment}
+${taskPost}
+${taskWrites}
 ${compactTasks}`;
 
 const wrapperHelp = `OpenRelay — one CLI for chat and shared tasks
@@ -267,7 +274,10 @@ const commandNotes = [
     ],
   ],
   [taskReadCommands, [taskReads]],
-  [taskWriteCommands, [taskInput]],
+  [['task-create', 'task-edit', 'task-block', 'task-complete'], [taskInput]],
+  [['task-create', 'task-edit'], [taskAssignment]],
+  [['task-create'], [taskPost]],
+  [taskWriteCommands, [taskWrites]],
   [taskCommands.filter((name) => name !== 'task-history'), [compactTasks]],
   [
     ['start'],

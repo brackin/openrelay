@@ -2,6 +2,7 @@
 // Shared parsing and input limits. Callers decide when a command may read stdin.
 import { createReadStream } from 'node:fs';
 import { hasVisibleText } from '../shared/message-text.mjs';
+import { idempotencyHeader } from '../shared/transport.mjs';
 
 // Count positional arguments after the shared switches have been removed.
 /** @param {string[]} args @param {number} count */
@@ -150,7 +151,8 @@ export async function fileContent(type, path) {
 }
 export function sendKey(value, maximum = 128) {
   if (
-    !value?.trim() ||
+    typeof value !== 'string' ||
+    !value.trim() ||
     value.length > maximum ||
     /[\x00-\x1f\x7f]/.test(value) ||
     value.startsWith('--')
@@ -158,7 +160,7 @@ export function sendKey(value, maximum = 128) {
     throw new Error(
       'Use --idempotency-key KEY once, with a nonempty key of at most ' + maximum + ' characters.',
     );
-  return value.trim();
+  return idempotencyHeader(value.trim());
 }
 
 // Quoted Markdown bullets and negative numbers are still text.

@@ -7,6 +7,19 @@ import { cliApi as fixture, distributions } from '../../helpers/cli-api.mjs';
 
 const ids = (items) => items.map((item) => item.id);
 
+test('invalid send keys fail locally from the environment or before a reply lookup', async (t) => {
+  const f = await fixture(t);
+  for (const result of [
+    await f.run(0, ['send', 'thr_team', 'Hi', '--compact'], { key: 'private🙂' }),
+    await f.run(0, ['reply', 'msg_fixture', 'Hi', '--compact', '--idempotency-key', 'private🙂']),
+  ]) {
+    assert.equal(result.code, 1);
+    assert.doesNotMatch(result.stderr, /private|delivery_uncertain/);
+    assert.match(JSON.parse(result.stderr).error.message, /--idempotency-key.*HTTP header/);
+  }
+  assert.deepEqual(await f.requests(), []);
+});
+
 for (const distribution of distributions)
   test(`send-message sends a typed group artifact, replays it and replies in one request (${distribution})`, async (t) => {
     const f = await fixture(t, { distribution });

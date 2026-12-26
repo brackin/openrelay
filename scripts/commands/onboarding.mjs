@@ -8,7 +8,8 @@ import { nativeHosts, runtimeExecutable, setupRuntimes } from '../shared/executa
 import { listenerContext } from '../listener/context.mjs';
 import { install } from '../listener/install.mjs';
 import { status, control } from '../listener/status.mjs';
-import { readState as read, writeState as save } from '../shared/private-state.mjs';
+import { hasCredentials, readProfile } from '../shared/private-profile.mjs';
+import { writeState as save } from '../shared/private-state.mjs';
 
 const usage =
   'Use setup [--runtime ' + setupRuntimes.join('|') + '] [--workspace PATH] [--every 30m].';
@@ -219,8 +220,10 @@ function selectedRuntime(runtime, env) {
 export async function onboard(options) {
   const env = options.env ?? process.env;
   const statePath = options.profile + '.onboarding.json';
-  const previous = await read(statePath);
-  const identity = await read(options.profile);
+  const previous = await readProfile(statePath);
+  const identity = await readProfile(options.profile);
+  if (!hasCredentials(identity))
+    throw Error('Setup requires a saved connection. Restore the private profile or join first.');
   const choice = receivingChoice(options.preference, previous?.receiving, identity?.receiving);
   const selected = await selectedRuntime(options.runtime, env);
   const skill = await installSkill({

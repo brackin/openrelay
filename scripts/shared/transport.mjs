@@ -109,6 +109,18 @@ function encodeBody(body) {
 const retryable = (method, send, pathname) =>
   method === 'GET' || send || acks.some((ack) => method === ack.method && ack.path.test(pathname));
 /**
+ * Reject invalid HTTP header bytes before fetch can mistake a local error for an
+ * uncertain send. Preserve previously accepted keys, including Latin-1 bytes.
+ * @param {string} key
+ */
+export function idempotencyHeader(key) {
+  if (typeof key !== 'string' || !key.trim() || /[^\t\x20-\x7e\x80-\xff]/.test(key))
+    throw new Error(
+      'Use a nonempty --idempotency-key valid in an HTTP header. Printable ASCII is recommended.',
+    );
+  return key;
+}
+/**
  * A request's wire form, its retry key when sending, and whether it may be retried: reads,
  * acknowledgments and keyed sends may.
  * @param {string} url
@@ -119,7 +131,7 @@ function prepareRequest(
   { method = 'GET', token, body, send = false, idempotencyKey, headers = {}, signal },
 ) {
   const encoded = encodeBody(body);
-  const key = send ? (idempotencyKey ?? randomUUID()) : undefined;
+  const key = send ? idempotencyHeader(idempotencyKey ?? randomUUID()) : undefined;
   const pathname = new URL(url).pathname;
   return {
     url,

@@ -244,13 +244,20 @@ try {
       ? error.current_revision
       : undefined,
   };
+  const retryConnect =
+    'The connection confirmation may already be saved. Retry connect with the identical connection input. Its confirmation key is reused automatically.';
+  const revision = task && command !== 'task-create';
   if (session.compactOutput) {
     const retry = uncertain
       ? {
           delivery_uncertain: true,
           idempotency_key: error.idempotencyKey,
           retry:
-            'The change may already be saved. Retry the identical input, original revision and same idempotency key; do not create a new key.',
+            command === 'connect'
+              ? retryConnect
+              : 'The change may already be saved. Retry the identical input' +
+                (revision ? ', original revision' : '') +
+                ' and same idempotency key.',
         }
       : undefined;
     console.error(JSON.stringify({ error: { message, ...details, ...retry } }));
@@ -262,14 +269,18 @@ try {
       const key = shellQuote(error.idempotencyKey);
       console.error(
         command === 'connect'
-          ? 'The connection confirmation may already be saved. Retry connect with the identical connection input; its confirmation key is reused automatically.'
-          : task
+          ? retryConnect
+          : revision
             ? 'The Task change may already be saved. Retry the same command, original revision and identical JSON input with --idempotency-key ' +
               key +
               '. Do not change the revision or retry key for an uncertain attempt.'
-            : 'The message may already be saved. Retry the same command with exactly the same destination, content and options, adding --idempotency-key ' +
-              key +
-              '. For file or stdin sends, provide the identical input. Do not retry with a new key.',
+            : task
+              ? 'Task creation may already be saved. Retry the same input with --idempotency-key ' +
+                key +
+                '.'
+              : 'The message may already be saved. Retry the same command with exactly the same destination, content and options, adding --idempotency-key ' +
+                key +
+                '. For file or stdin sends, provide the identical input. Do not retry with a new key.',
       );
     }
   }

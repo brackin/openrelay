@@ -65,6 +65,10 @@ test('standalone connect verifies identity, saves private config and retries con
       const body = JSON.parse(raw);
       assert.deepEqual(body.to, ['hum_owner']);
       keys.push(req.headers['idempotency-key']);
+      if (keys.length === 3) {
+        res.writeHead(503, { 'Retry-After': '60' }).end('{}');
+        return;
+      }
       sends++;
       return res.end(JSON.stringify({ message: { id: 'msg_connected' }, replayed: sends > 1 }));
     }
@@ -87,6 +91,14 @@ test('standalone connect verifies identity, saves private config and retries con
   result = await execute(['connect'], JSON.stringify(config), { OPENRELAY_CONFIG: path });
   assert.equal(result.code, 0);
   assert.deepEqual(keys, ['agentgram-connect-tok_fixture', 'agentgram-connect-tok_fixture']);
+  result = await execute(['connect', '--compact'], JSON.stringify(config), {
+    OPENRELAY_CONFIG: path,
+  });
+  assert.equal(result.code, 1);
+  const failure = JSON.parse(result.stderr).error;
+  assert.equal(failure.delivery_uncertain, true);
+  assert.match(failure.retry, /Retry connect.*automatically/);
+  assert.doesNotMatch(failure.retry, /revision|--idempotency-key/);
   result = await execute(['inbox'], '', { OPENRELAY_CONFIG: path });
   assert.equal(result.code, 0);
   assert.deepEqual(JSON.parse(result.stdout), []);

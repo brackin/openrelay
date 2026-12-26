@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { delimiter, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { serveCli } from '../../helpers/cli.mjs';
@@ -107,7 +107,9 @@ test('setup and native listeners agree on PATH order and explicit overrides', as
   for (const dir of [first, second]) {
     await writeFile(join(dir, 'codex'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
   }
-  const env = { PATH: [first, second].join(delimiter) };
+  const directory = await tempDirectory(t, 'openrelay-shadow-');
+  await mkdir(join(directory, 'codex'));
+  const env = { PATH: [directory, first, second].join(delimiter) };
   const recipe = () => runtimeRecipe('codex', first, env);
   assert.equal(await detectRuntime(env), 'codex');
   assert.deepEqual((await recipe()).argv, [join(first, 'codex')]);

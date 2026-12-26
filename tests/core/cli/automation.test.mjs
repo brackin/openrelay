@@ -8,7 +8,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { automation } from '../../../scripts/listener/automation.mjs';
 import { interval, processRun } from '../../../scripts/listener/context.mjs';
-import { runtimeRecipe } from '../../../scripts/listener/recipes.mjs';
+import { installRunner, runtimeRecipe } from '../../../scripts/listener/recipes.mjs';
 
 async function listenerFixture(t) {
   const root = await tempDirectory(t, 'openrelay-listener-');
@@ -502,6 +502,28 @@ test('opt-in runner input preserves complete pending messages without leaking pr
     calls.some((path) => path.endsWith('/ack')),
     false,
   );
+});
+
+test('custom runner installation rejects result protocols its delivery mode cannot handle', async (t) => {
+  const cwd = await tempDirectory(t, 'openrelay-runner-');
+  const path = join(cwd, 'recipe.json');
+  const check = async (options) => {
+    const recipe = { argv: [process.execPath], cwd, ...options };
+    await writeFile(path, JSON.stringify(recipe));
+    assert.deepEqual(await installRunner({}, { 'runner-file': path }), recipe);
+  };
+  await check({});
+  await check({ result_protocol: 'codex' });
+  await check({ result_protocol: 'claude' });
+  await assert.rejects(check({ mode: 'native' }), /native runner.*result_protocol/);
+  await assert.rejects(
+    check({ mode: 'native', result_protocol: 'unknown' }),
+    /native runner.*result_protocol/,
+  );
+  for (const result_protocol of ['hermes', 'opencode', 'openclaw']) {
+    await assert.rejects(check({ result_protocol }), /Independent runners.*result_protocol/);
+    await check({ mode: 'native', result_protocol });
+  }
 });
 
 test('native runtime recipes resolve absolute executables and reuse saved host configuration', async (t) => {

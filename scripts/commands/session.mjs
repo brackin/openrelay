@@ -1,24 +1,13 @@
 // @ts-check
 // Resolve one invocation only after help/version handling. Never load a saved credential for connect.
 import { requestJSON, instanceAddress } from '../shared/transport.mjs';
-import { readProfile } from '../shared/private-profile.mjs';
+import { connectionInput, readProfile } from '../shared/private-profile.mjs';
 import { pagedReads } from './help.mjs';
 import { jsonObject } from './input.mjs';
 import { route } from '../shared/routes.mjs';
 /** The connection that connect reads from stdin: a JSON object with every credential. */
 async function readConnection() {
-  let input = '';
-  for await (const chunk of process.stdin.setEncoding('utf8')) {
-    input += chunk;
-    if (input.length > 8192) throw new Error('Connection config is too large.');
-  }
-  let value;
-  try {
-    value = JSON.parse(input);
-  } catch {
-    throw new Error('Connection config must contain valid JSON.');
-  }
-  if (!jsonObject(value)) throw new Error('Connection config must be a JSON object.');
+  const value = await connectionInput('connect');
   if (!process.env.OPENRELAY_CONFIG)
     throw new Error('Set OPENRELAY_CONFIG to your private config path.');
   for (const key of ['url', 'token', 'principal_id', 'token_id', 'owner_id'])
