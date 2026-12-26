@@ -79,6 +79,61 @@ test('only the owner closes a thread; it then refuses replies and lets its agent
   );
 });
 
+test('closing settles pending agent deliveries even after disabling or archiving their recipients', async (t) => {
+  const f = await conversationFixture(t);
+  const human = await f.identity('viewer', 'human');
+  const root = (await f.send({ to: [f.owner.id, human.id, f.b.id, f.c.id] })).data.message;
+  const reply = (await f.send({ reply_to: root.id }, f.owner)).data.message;
+  const other = (await f.send({ thread_id: root.thread_id })).data.message;
+  const ack = await f.call('/messages/' + root.id + '/ack', { key: f.b.key, body: {} });
+  assert.equal(ack.status, 200);
+  f.db.prepare('UPDATE principals SET active=0 WHERE id IN (?,?)').run(f.b.id, f.c.id);
+  f.db.prepare("UPDATE principals SET archived_at=datetime('now') WHERE id=?").run(f.c.id);
+  const delivery = f.db.prepare(
+    'SELECT acked_at,settled FROM deliveries WHERE message_seq=? AND recipient_id=?',
+  );
+  const state = (message, who) => ({ ...delivery.get(message.seq, who.id) });
+  await expectStatus(200, setClosed(f, root, true));
+  assert.deepEqual(state(root, f.b), { acked_at: ack.data.acked_at, settled: 0 });
+  for (const [message, who] of [
+    [root, f.c],
+    [reply, f.a],
+    [reply, f.b],
+    [reply, f.c],
+  ]) {
+    const { settled, acked_at } = state(message, who);
+    assert.equal(settled, 1);
+    assert.ok(Number.isFinite(Date.parse(acked_at)));
+  }
+  for (const [message, who] of [
+    [root, f.owner],
+    [root, human],
+    [reply, human],
+    [other, f.b],
+    [other, f.c],
+  ])
+    assert.deepEqual(state(message, who), { acked_at: null, settled: 0 });
+});
+
+test('closing looks up deliveries by message without probing every agent', async (t) => {
+  const f = await conversationFixture(t);
+  const root = (await f.send({ thread_id: 'thr_team' }, f.owner)).data.message;
+  const prepare = f.db.prepare.bind(f.db);
+  const plan = [];
+  f.db.prepare = (sql) => {
+    if (/UPDATE deliveries/i.test(sql))
+      plan.push(
+        ...prepare('EXPLAIN QUERY PLAN ' + sql)
+          .all()
+          .map((row) => row.detail),
+      );
+    return prepare(sql);
+  };
+  await expectStatus(200, setClosed(f, root, true));
+  assert.match(plan.join('\n'), /SEARCH deliveries .*\(message_seq=\?\)/);
+  assert.match(plan.join('\n'), /SEARCH principals .*\(id=\?\)/);
+});
+
 test('closing takes a thread root and a boolean', async (t) => {
   const f = await conversationFixture(t);
   const root = (await f.send({ to: [f.b.id] })).data.message;
