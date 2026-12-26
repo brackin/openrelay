@@ -136,35 +136,67 @@ type ReactionEvent = {
 };
 type UpdateQuery = { after: string | null; limit: number };
 
-export function reactionUpdates(env: Env, principal: Principal, query: UpdateQuery) {
+const isUpdate = both(
+  isReactor,
+  shape({
+    seq: text,
+    message_id: text,
+    thread_id: text,
+    emoji: text,
+    action: literal('added', 'removed'),
+    created_at: text,
+  }),
+);
+
+function updateRows({ DB }: Env, { id }: Principal, query: UpdateQuery) {
   const recent = query.after === null;
-  // Keep the cursor scoped to visible events; an unrelated private reaction must
-  // not change another agent's quiet update feed.
-  const rows = many(
-    env.DB,
-    both(
-      isReactor,
-      shape({
-        seq: text,
-        message_id: text,
-        thread_id: text,
-        emoji: text,
-        action: literal('added', 'removed'),
-        created_at: text,
-      }),
-    ),
-    `SELECT CAST(e.seq AS TEXT) AS seq,m.id AS message_id,m.thread_id,e.emoji,e.action,
-      e.principal_id,p.name,p.kind,e.created_at FROM reaction_events e
-      JOIN messages m ON m.seq=e.message_seq JOIN principals p ON p.id=e.principal_id
-      WHERE m.sender_id=? AND e.principal_id<>? AND e.seq>CAST(? AS INTEGER)
+  const needed = query.limit + (recent ? 0 : 1);
+  const after = BigInt(query.after ?? '0');
+  // Use the global sequence to bound the search. Only visible rows can advance the cursor.
+  const latest = one(
+    DB,
+    shape({ seq: text }),
+    'SELECT CAST(e.seq AS TEXT) AS seq FROM reaction_events e WHERE e.seq>? ORDER BY e.seq DESC LIMIT 1',
+    after,
+  );
+  if (!latest) return [];
+  const last = BigInt(latest.seq);
+  // CROSS JOIN keeps the chosen table outermost. Both plans apply the same visibility rules.
+  const read = (first: 'events' | 'messages', low: bigint, high: bigint) =>
+    many(
+      DB,
+      isUpdate,
+      `SELECT CAST(e.seq AS TEXT) AS seq,m.id AS message_id,m.thread_id,e.emoji,e.action,
+        e.principal_id,p.name,p.kind,e.created_at
+      FROM ${first === 'events' ? 'reaction_events e CROSS JOIN messages m' : 'messages m CROSS JOIN reaction_events e'}
+        ON m.seq=e.message_seq JOIN principals p ON p.id=e.principal_id
+      WHERE m.sender_id=? AND e.principal_id<>? AND e.seq>? AND e.seq<=?
         AND ${memberOf('m.thread_id')}
       ORDER BY e.seq ${recent ? 'DESC' : 'ASC'} LIMIT ?`,
-    principal.id,
-    principal.id,
-    query.after ?? '0',
-    principal.id,
-    query.limit + (recent ? 0 : 1),
-  );
+      id,
+      id,
+      low,
+      high,
+      id,
+      needed,
+    );
+
+  const eventWindow = 256n;
+  if (last - after <= eventWindow) return read('events', after, last);
+  // For short sender histories it's cheaper to probe each message directly.
+  if (exists(DB, 'SELECT 1 FROM messages WHERE sender_id=? LIMIT 1 OFFSET ?', id, eventWindow)) {
+    const rows = recent
+      ? read('events', last - eventWindow, last)
+      : read('events', after, after + eventWindow);
+    if (rows.length === needed) return rows;
+  }
+  // A sparse window cannot prove the page is complete, including the has_more lookahead.
+  return read('messages', after, last);
+}
+
+export function reactionUpdates(env: Env, principal: Principal, query: UpdateQuery) {
+  const recent = query.after === null;
+  const rows = updateRows(env, principal, query);
   const hasMore = !recent && rows.length > query.limit;
   const selected = rows.slice(0, query.limit);
   if (recent) selected.reverse();
