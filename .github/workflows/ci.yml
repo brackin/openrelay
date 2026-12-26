@@ -6,9 +6,13 @@ on:
 permissions:
   contents: read
 jobs:
-  api-and-clients:
+  core-shard:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -17,20 +21,28 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: node scripts/check-repository-assets.mjs
+      - if: matrix.shard == 1
+        run: node scripts/check-repository-assets.mjs
       - run: npm ci
-      - run: npm audit --audit-level=high
-      - run: npm run verify -- --scope core
+      - if: matrix.shard == 1
+        run: npm audit --audit-level=high
+      - run: npm run verify -- --scope core --shard ${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Check tracked browser entry points are current
+        if: matrix.shard == 1
         run: git diff --exit-code -- 'public/*.html'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: core-verification
-          path: test-results/verification-core.json
-  browser:
+          name: core-verification-${{ matrix.shard }}
+          path: test-results/verification-core-${{ matrix.shard }}-of-${{ strategy.job-total }}.json
+          if-no-files-found: error
+  browser-shard:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       OPENRELAY_TEST_CONCURRENCY: '2'
     steps:
@@ -43,17 +55,31 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npm run verify -- --scope browser
+      - run: npm run verify -- --scope browser --shard ${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: browser-proof
+          name: browser-proof-${{ matrix.shard }}
           path: test-results/browser
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: browser-verification
-          path: test-results/verification-browser.json
+          name: browser-verification-${{ matrix.shard }}
+          path: test-results/verification-browser-${{ matrix.shard }}-of-${{ strategy.job-total }}.json
+          if-no-files-found: error
+  # Preserve the check names used by branch rules. A failed or skipped matrix must fail its check.
+  api-and-clients:
+    needs: core-shard
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.core-shard.result }}" = success
+  browser:
+    needs: browser-shard
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.browser-shard.result }}" = success
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 10

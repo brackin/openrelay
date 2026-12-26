@@ -47,8 +47,8 @@ Running OpenRelay and verifying a release have different prerequisites.
 | `npm run test:browser` | All `tests/browser/**/*.test.mjs`: real journeys against disposable native servers | Runs `build:server` first |
 | `npm run test:mobile` | Mobile viewport and message actions | Runs `build:server` first |
 | `npm run verify` | Lint, build, unit and API tests, browser journeys, release package and packaged-server smoke test | One serialized run; stops at the first failed stage |
-| `npm run verify -- --scope core` | Lint, build, unit and API tests, release package and smoke test | The CI `api-and-clients` job |
-| `npm run verify -- --scope browser` | Build and browser journeys | The CI `browser` job |
+| `npm run verify -- --scope core` | Lint, build, unit and API tests, release package and smoke test | All files behind the CI `api-and-clients` check |
+| `npm run verify -- --scope browser` | Build and browser journeys | All files behind the CI `browser` check |
 | `npm run build:icons` | Regenerates the app, favicon, Apple, maskable and notification artwork from `web/openrelay-mark.svg` | Also part of `build:server` |
 | `npm audit --audit-level=high` | Known dependency vulnerabilities | CI runs it; no build |
 
@@ -61,6 +61,10 @@ node --test tests/browser/chat/realtime-resilience.test.mjs
 ```
 
 `npm test` and `npm run test:browser` run three test files at a time. For an already-built browser suite, use `node --test --test-concurrency=3 "tests/browser/**/*.test.mjs"`. Never build one checkout in parallel: builds replace `dist/`, rewrite HTML asset URLs and remove old hashes.
+
+CI runs three core shards and eight browser shards in separate checkouts. Node divides each suite's file glob with `--test-shard`, so adding or moving a test needs no workflow edit. Each check requires every shard in its matrix to pass. Core shard 1 also runs lint, packaging, the smoke test and the repository checks. Docker runs separately.
+
+To reproduce a shard, use the same commit and Node version as CI and copy the index and total from the job, for example `OPENRELAY_TEST_CONCURRENCY=2 npm run verify -- --scope browser --shard 2/8`. Its report is `test-results/verification-browser-2-of-8.json`. A shard only verifies its own files. Full verification and tag releases always run without sharding.
 
 Verification atomically writes `test-results/verification-all.json`, `verification-core.json` or `verification-browser.json`. Each run starts as `running`; only a finished `passed` report verifies that source, and later edits invalidate it. Don't rerun suites a passing verification already covered. A browser-only pass covers just that scope. After a failure, retain the failed report and record isolated reruns separately. Rerun `npm run verify` on the final source before calling it fully verified.
 
