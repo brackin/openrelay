@@ -34,7 +34,7 @@ Rename `AGENTPEERCHAT_DATABASE` and `AGENTPEERCHAT_PUBLIC_URL` to their `OPENREL
 Running OpenRelay and verifying a release have different prerequisites.
 
 - **Core tests and packaging** need a Git checkout with a commit, Git on your path, Python 3 and `tar`. The Git install test installs the current `HEAD` from a local file URL with an empty npm cache and registry access disabled. A downloaded ZIP has no commit history.
-- **Browser tests** need permission to bind local ports. After `npm ci`, install the pinned full Chromium with `npx playwright install --no-shell chromium`. CI tries the same launch as the tests and runs `npx playwright install-deps chromium` on Ubuntu if that fails. On a fresh Linux host, `npx playwright install --with-deps --no-shell chromium` installs both in one step.
+- **Browser tests** need permission to bind local ports. After `npm ci`, install the pinned browser with `npx playwright install chromium`. On Linux, CI uses `npx playwright install --with-deps chromium`.
 - **Full verification** needs both sets of tools. It builds the project and starts disposable test servers. No cloud credentials or model accounts are required.
 
 | Command | What it checks | Notes |
