@@ -57,7 +57,7 @@ export class TaskDialogs {
   /** @type {HTMLElement|null} */ opener = null;
   /**
    * @param {{api:(path:string)=>Promise<any>,getStore:()=>Store|null,
-   * directory:{getThread:(id:string)=>any,me:()=>string|undefined,people:()=>any[],name:(id:string|null)=>string,face:(id:string|null)=>HTMLElement},
+   * directory:{getThread:(id:string)=>any,me:()=>string|undefined,people:()=>any[],name:(id:string|null)=>string,face:(id:string|null,anyAgent?:boolean)=>HTMLElement},
    * tell:(message:string,error?:boolean)=>void,onSaved:(response:any)=>void,onConflict:()=>void}} options
    */
   constructor(options) {

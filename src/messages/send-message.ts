@@ -23,7 +23,7 @@ import {
 } from '../operations';
 import { sendBody, type Send } from './message-input';
 import { both, exists, num, one, shape, text as column } from '../db';
-import { guardDelivery, guardTurn } from '../delivery/turns';
+import { bindManagedReply, guardTurn } from '../delivery/turns';
 import { refuseClosed } from '../conversations/closed-topics';
 import { Message } from '../api-schemas';
 
@@ -103,6 +103,7 @@ function sendHash({
   destination,
   message: { type, content },
   replyTo,
+  inputId,
   mentions,
   notify,
   expected,
@@ -112,6 +113,7 @@ function sendHash({
       destination,
       type,
       content,
+      ...(inputId === undefined ? {} : { input_id: inputId }),
       ...(replyTo === undefined ? {} : { reply_to: replyTo }),
       ...(mentions.length ? { mentions } : {}),
       ...(notify ? { notify } : {}),
@@ -201,9 +203,7 @@ export const sendMessage = operation({
       );
       if (existing !== null) {
         sameRequest(existing, requestHash, 'This key was already used for a different request.');
-        const input = c.request.headers.get('X-OpenRelay-Input') ?? send.replyTo;
-        if (input != null && c.request.headers.has('X-OpenRelay-Turn'))
-          guardDelivery(c, input, existing.id, true);
+        bindManagedReply(c, send, { id: existing.id, thread_id: existing.thread_id, replay: true });
         return { existing: decodeMessage(existing) };
       }
       if (send.nullParent)
@@ -225,8 +225,7 @@ export const sendMessage = operation({
         idempotency_key: key,
         request_hash: requestHash,
       });
-      const input = c.request.headers.get('X-OpenRelay-Input') ?? send.replyTo;
-      if (input != null && attempt !== null) guardDelivery(c, input, sent.id);
+      bindManagedReply(c, send, sent);
       return { sent, plan, delivery: deliverySummaryFor(env, send, plan) };
     });
     if (committed.existing !== undefined) return resend(c, committed.existing);
@@ -298,6 +297,11 @@ export const sendMessage = operation({
         .optional()
         .describe('Optional reply guard. Reject a changed recipient set.'),
       attempt: z.uuid().optional(),
+      input_id: identifier
+        .optional()
+        .describe(
+          'Claimed input for a managed reply. Supply with attempt when multiple inputs share a DM.',
+        ),
       idempotency_key: z.string().min(1).max(128),
     },
     request: ({ idempotency_key, attempt, ...body }) => ({

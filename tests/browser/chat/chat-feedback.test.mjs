@@ -84,7 +84,19 @@ browserTest(
   async (f) => {
     const { page } = f;
     const root = await f.send(f.muse, 'Reply here too');
+    // Opening Team marks the root seen, then refreshes its unread summary.
+    // A gap between those requests can look idle on a busy browser worker.
+    const rootSeen = page.waitForResponse(async (response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === '/api/v1/browser/unread' &&
+        url.searchParams.get('message_ids') === root.id &&
+        !(await response.json()).unread_message_ids.includes(root.id)
+      );
+    });
     await f.start();
+    await rootSeen;
+    await waitForAppIdle(page);
     const metadata = [];
     page.on('request', (request) => {
       const url = new URL(request.url());

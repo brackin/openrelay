@@ -687,3 +687,39 @@ test('a successful listener check updates an installed package without a model t
   assert.deepEqual(downloads(state), ['GET /openrelay-cli.tgz']);
   assert.equal((await run(cli, ['--version'], place.env)).stdout.trim(), newer);
 });
+
+test('an interrupted replacement stays repairable even when the executable already reports the new version', async (t) => {
+  const { place, cli } = await standaloneInstall(t);
+  const intercept = join(place.root, 'interrupt.mjs');
+  await writeFile(
+    intercept,
+    `
+ import fs from 'node:fs/promises';
+ import {syncBuiltinESMExports} from 'node:module';
+ const rename=fs.rename;
+ fs.rename=async(from,to)=>{
+   await rename(from,to);
+   if(String(from).includes('.openrelay-update-')&&to===await fs.realpath(process.env.TEST_INSTALLED_ENTRY))
+       process.kill(process.pid,'SIGKILL');
+ };
+ syncBuiltinESMExports();`,
+  );
+  const child = spawn(process.execPath, ['--import', intercept, cli, 'update'], {
+    env: { ...place.env, TEST_INSTALLED_ENTRY: cli },
+    stdio: 'ignore',
+  });
+  const [code, signal] = await once(child, 'close');
+  assert.equal(signal, 'SIGKILL', 'updater exit ' + code);
+  assert.equal((await run(cli, ['--version'], place.env)).stdout.trim(), newer);
+  const check = await run(cli, ['update', '--check'], place.env);
+  assert.equal(JSON.parse(check.stdout).status, 'update_available');
+  assert.equal(JSON.parse(await readFile(cli + '.update.pending', 'utf8')).version, newer);
+  const repaired = await run(cli, ['update'], place.env);
+  assert.equal(repaired.code, 0, repaired.stderr);
+  assert.equal(JSON.parse(repaired.stdout).status, 'updated');
+  await assert.rejects(stat(cli + '.update.pending'), { code: 'ENOENT' });
+  assert.equal(
+    JSON.parse((await run(cli, ['update', '--check'], place.env)).stdout).status,
+    'current',
+  );
+});

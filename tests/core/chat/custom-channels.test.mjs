@@ -249,3 +249,22 @@ test('a stale delete cannot erase an edit and replacement channels advance both 
       .revision > prior.revision,
   );
 });
+
+test('a rename guards the Unicode title seen by its editor without blocking on new chat', async (t) => {
+  const f = await conversationFixture(t);
+  const { thread } = (await create(f, 'Etude ✨')).data;
+  const edit = (title, expected_title, key = crypto.randomUUID()) =>
+    f.call('/threads/' + thread.id, {
+      method: 'PATCH',
+      key: f.owner.key,
+      body: { title, expected_title },
+      headers: { 'Idempotency-Key': key },
+    });
+  await f.createMessage({ thread_id: thread.id }, f.owner);
+  const key = crypto.randomUUID();
+  assert.equal((await edit('First', thread.title, key)).status, 200);
+  assert.equal((await edit('Stale', thread.title)).data.error.code, 'version_conflict');
+  assert.equal((await edit('Second', 'First')).status, 200);
+  assert.equal((await edit('First', thread.title, key)).data.error.code, 'operation_applied');
+  assert.equal(f.db.prepare('SELECT title FROM threads WHERE id=?').get(thread.id).title, 'Second');
+});

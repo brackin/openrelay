@@ -66,6 +66,8 @@ CI runs three core shards and eight browser shards in separate checkouts. Node d
 
 To reproduce a shard, use the same commit and Node version as CI and copy the index and total from the job, for example `OPENRELAY_TEST_CONCURRENCY=2 npm run verify -- --scope browser --shard 2/8`. Its report is `test-results/verification-browser-2-of-8.json`. A shard only verifies its own files. Full verification and tag releases always run without sharding.
 
+Verification records the Node version, a fingerprint of the build, test inputs and served files, and the package identity when the package runs. A Git checkout also records the commit and working tree status. If the inputs change after the build, verify again. Source checkouts and ZIPs use a build fingerprint so `npm start` refreshes stale or incomplete outputs.
+
 Verification atomically writes `test-results/verification-all.json`, `verification-core.json` or `verification-browser.json`. Each run starts as `running`; only a finished `passed` report verifies that source, and later edits invalidate it. Don't rerun suites a passing verification already covered. A browser-only pass covers just that scope. After a failure, retain the failed report and record isolated reruns separately. Rerun `npm run verify` on the final source before calling it fully verified.
 
 `OPENRELAY_BROWSER_CHANNEL` selects another Playwright channel; on macOS the harness falls back to installed Chrome only when the pinned Chromium is missing. Screenshots go under the ignored `test-results/browser/`.

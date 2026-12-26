@@ -1,10 +1,19 @@
 // @ts-check
 // Fields for creating and editing a task. The dialog handles submission and retries.
 import { $ } from '../shared/dom.js';
+/** @import {Person} from '../types.js' */
+/** @import {Task} from './task-actions.js' */
+/**
+ * @typedef {{accepted_by?:string|null,requested_to?:string|null,available_to_agents?:boolean}} Assignment
+ * @typedef {{thread_id?:string|null,source_message_id?:string,post_to_chat?:boolean}} Context
+ * @typedef {{task:Task|null,draft:Assignment & Context & {title:string,description?:string,expected_revision?:number},context:Context}} Editor
+ * @typedef {{name:(id:string|null)=>string,face:(id:string|null,anyAgent?:boolean)=>HTMLElement,me?:string}} Directory
+ */
 const ANY_AGENT = 'any_agent';
+/** @param {Assignment|Task} task */
 const assignmentValue = (task) =>
   task.accepted_by || (task.available_to_agents ? ANY_AGENT : task.requested_to || '');
-/** @param {HTMLSelectElement} owner */
+/** @param {HTMLSelectElement} owner @param {{me?:string,noAgents:boolean,conversation:boolean}} options */
 function assignmentHint(owner, { me, noAgents, conversation }) {
   if (owner.dataset.locked === 'true')
     return 'Release this task before assigning it to someone else.';
@@ -26,6 +35,7 @@ function assignmentHint(owner, { me, noAgents, conversation }) {
 
 // The disabled placeholder preserves the existing inactive assignee without
 // making them selectable for a new task.
+/** @param {HTMLSelectElement} owner @param {string} value @param {{current:boolean,name:Directory['name']}} selection */
 function selectAssignee(owner, value, { current, name }) {
   if (![...owner.options].some((option) => option.value === value)) {
     const label = !value
@@ -40,15 +50,18 @@ function selectAssignee(owner, value, { current, name }) {
   owner.value = value;
 }
 
+/** @param {string} value */
 function assignmentChanges(value) {
   const available = value === ANY_AGENT;
   return { requested_to: available ? null : value || null, available_to_agents: available };
 }
+/** @param {HTMLSelectElement} owner @param {Task|null} task */
 function lockAssignment(owner, task) {
   owner.disabled = Boolean(task?.accepted_by);
   owner.dataset.locked = String(owner.disabled);
 }
 
+/** @param {HTMLFormElement} form @param {Directory['face']} face @param {boolean} required */
 function assigneePicker(form, face, required) {
   const owner = $('select#task-owner-input', form);
   const hint = $('#task-assignment-hint', form);
@@ -65,6 +78,7 @@ function assigneePicker(form, face, required) {
   return { owner, hint, connect, show };
 }
 
+/** @param {HTMLFormElement} form @param {Editor} editor @param {Directory} directory */
 function assignmentField(form, { task, draft, context }, { name, face, me }) {
   const { owner, hint, connect, show } = assigneePicker(form, face, !task);
   let baseAssignment = assignmentValue(task || draft);
@@ -74,10 +88,13 @@ function assignmentField(form, { task, draft, context }, { name, face, me }) {
   let noAgents = false;
   const linked = Boolean(task?.thread_id || context.thread_id || draft.thread_id);
 
+  /** @param {string} value */
   const current = (value) => Boolean(task && value === baseAssignment);
+  /** @param {string} value */
   const select = (value) => selectAssignee(owner, value, { current: current(value), name });
   // Accepted work keeps its owner; release it before reassigning.
   lockAssignment(owner, task);
+  /** @param {Person[]} agents */
   function selectedOwner(agents) {
     if (ready) return owner.value;
     if (!fresh) return assignmentValue({ ...task, ...draft });
@@ -94,6 +111,7 @@ function assignmentField(form, { task, draft, context }, { name, face, me }) {
   owner.addEventListener('change', updateHint);
 
   return {
+    /** @param {Person[]} members */
     refreshPeople(members) {
       const agents = members.filter((person) => person.kind === 'agent');
       noAgents = agents.length === 0;
@@ -118,6 +136,7 @@ function assignmentField(form, { task, draft, context }, { name, face, me }) {
       if (fresh) return {};
       return { requested_to: draft.requested_to, available_to_agents: draft.available_to_agents };
     },
+    /** @param {Task} latest */
     rebase(latest) {
       lockAssignment(owner, latest);
       const adopt = latest.accepted_by || owner.value === baseAssignment;
@@ -128,6 +147,7 @@ function assignmentField(form, { task, draft, context }, { name, face, me }) {
   };
 }
 
+/** @param {HTMLFormElement} form @param {Editor} editor @param {Directory} directory */
 export function taskFields(form, { task, draft, context }, directory) {
   form.prepend(document.importNode($('template#task-editor-fields').content, true));
   const title = $('input#task-title-input', form);
@@ -146,6 +166,7 @@ export function taskFields(form, { task, draft, context }, directory) {
   let baseRevision = draft.expected_revision || task?.revision;
   return {
     title,
+    /** @param {Person[]} members */
     refreshPeople: (members) => assignment.refreshPeople(members),
     unavailable: () => assignment.unavailable(),
     data() {
@@ -162,6 +183,7 @@ export function taskFields(form, { task, draft, context }, directory) {
         ...(context.post_to_chat ? { post_to_chat: context.post_to_chat } : {}),
       };
     },
+    /** @param {Task} latest */
     rebase(latest) {
       baseRevision = latest.revision;
       assignment.rebase(latest);

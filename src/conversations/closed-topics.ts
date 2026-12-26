@@ -11,6 +11,13 @@ import { id, nullableDate } from '../api-schemas';
 import { rootAccess } from './topics';
 import { resolveOwnerQuestion } from './owner-questions';
 
+function revision(env: Env, root: string) {
+  return (
+    one(env.DB, shape({ revision: num }), 'SELECT revision FROM topic_versions WHERE root=?', root)
+      ?.revision ?? 0
+  );
+}
+
 /** When the thread was closed, or null while it is open. */
 const closedAt = (env: Env, rootId: string) =>
   one(
@@ -74,23 +81,21 @@ const closeTopic = operation({
     topic_root_id: id,
     closed: z.boolean(),
     closed_at: nullableDate,
+    topic_revision: z.int().nonnegative(),
   }),
   run({ env, p, request }, { params, body: { closed } }) {
     const root = rootAccess(env, params.id, p);
-    tx(env.DB, () => {
-      checkVersion(
-        request,
-        one(
-          env.DB,
-          shape({ revision: num }),
-          'SELECT revision FROM topic_versions WHERE root=?',
-          root.id,
-        )?.revision ?? 0,
-      );
+    return tx(env.DB, () => {
+      checkVersion(request, revision(env, root.id));
       if (closed) close(env, root.id, p.id);
       else run(env.DB, 'DELETE FROM closed_topics WHERE topic_root_id=?', root.id);
+      return reply({
+        topic_root_id: root.id,
+        closed,
+        closed_at: closedAt(env, root.id),
+        topic_revision: revision(env, root.id),
+      });
     });
-    return reply({ topic_root_id: root.id, closed, closed_at: closedAt(env, root.id) });
   },
 });
 

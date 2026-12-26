@@ -187,3 +187,38 @@ test('startup preserves the original workspace and respects an explicit database
   assert.equal(await boot({ OPENRELAY_DATABASE: fresh }), false);
   assert.equal(await boot({}), true, 'an existing legacy database takes priority when both exist');
 });
+
+test('source builds notice changed inputs and missing browser outputs without Git', async (t) => {
+  const { cwd } = await setup(t);
+  for (const path of ['src', 'public/assets', 'dist/server'])
+    await mkdir(join(cwd, path), { recursive: true });
+  for (const path of ['src/index.ts', 'public/assets/example.js', 'dist/server/worker.mjs'])
+    await writeFile(join(cwd, path), 'original');
+  const fingerprint = new URL('../../../scripts/build/fingerprint.mjs', import.meta.url);
+  const stamp = async () =>
+    promisify(execFile)(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import {fingerprint,stamp} from '${fingerprint}';import {writeFileSync} from 'node:fs';writeFileSync(stamp,fingerprint())`,
+      ],
+      { cwd },
+    );
+  const npm = join(cwd, 'npm.mjs');
+  await writeFile(npm, "console.log(process.argv.slice(2).join(' '))");
+  const check = async () =>
+    (
+      await promisify(execFile)(process.execPath, [resolve('scripts/build/ensure-server.mjs')], {
+        cwd,
+        env: { ...process.env, npm_execpath: npm },
+      })
+    ).stdout;
+  await stamp();
+  assert.equal(await check(), '');
+  await writeFile(join(cwd, 'src/index.ts'), 'changed');
+  assert.match(await check(), /run build:server/);
+  await stamp();
+  await rename(join(cwd, 'public/assets/example.js'), join(cwd, 'removed'));
+  assert.match(await check(), /run build:server/);
+});

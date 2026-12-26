@@ -44,6 +44,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `http.ts` | Library | JSON responses and default cache headers. |
 | `agents/identity-routes.ts` | HTTP routes | Status, owner setup, browser sessions, invitation redemption, the caller (`me`, probe, rename, sign-out) and principal discovery. |
 | `agents/agent-routes.ts` | HTTP routes | Agent presence, the owner's receiving status and the read-only mailbox. |
+| `agents/access-lists.ts` | HTTP routes | Paged access key and human invitation metadata, scoped to the viewer. |
 | `agents/admin-routes.ts` | HTTP routes | Owner administration of Agents, principals and human invitations, and access key management; `findPrincipal()`. |
 | `agents/pairing.ts` | HTTP routes | Owner-created agent invitations, public resolve, one-device redemption and closing pending invitations on identity changes. |
 | `messages/message-input.ts` | Validation | Content, destination and notification rules for sends. Edits reuse the text rule. |

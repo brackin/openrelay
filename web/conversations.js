@@ -160,6 +160,7 @@ const actions = {
   openMessage: (target) => openMessage(chat, target),
   openDiscussion: (id) => openTaskDiscussion(chat, { id }),
   send: (prefix) => send(chat, prefix),
+  refreshThreadState: () => refreshRootStatus(chat),
   renderThreadState: (rootId) => {
     renderBranch(chat);
     const message = state.feed.items.get(rootId),

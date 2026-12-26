@@ -14,6 +14,9 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'Run openrelay update after an interrupted replacement, even when the executable already shows the new version.',
+      'Review outstanding deliveries in listen status if any claimed input remains unfinished after a runner exits.',
+      'Use reply_to or input_id for managed direct replies when the same turn claims multiple messages in a conversation.',
       'Use a saved --profile without conflicting URL or token overrides and include a request ID on MCP tool calls.',
       'Check delivery.recipient_count, inactive_skipped and warning after sending, and use notify:reply to keep a targeted audience.',
       'Use one stable operation ID for automated retries and review not_delivered after a partial batch ACK.',

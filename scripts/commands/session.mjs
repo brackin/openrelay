@@ -6,6 +6,18 @@ import { connectionInput, readProfile } from '../shared/private-profile.mjs';
 import { pagedReads } from './help.mjs';
 import { jsonObject } from './input.mjs';
 import { route } from '../shared/routes.mjs';
+/** A job key identifies a single operation. A turn can contain several
+ * operations, so its fallback key also covers the body.
+ * @param {import('../shared/routes.mjs').Target} target @param {unknown} body @param {string|undefined} turn */
+function scopedKey({ method, path }, body, turn) {
+  const operation = process.env.OPENRELAY_OPERATION_ID;
+  const intent = operation ?? turn;
+  if (!intent) return undefined;
+  return createHash('sha256')
+    .update(JSON.stringify([intent, method, path, operation === undefined ? body : null]))
+    .digest('hex');
+}
+
 /** The connection that connect reads from stdin: a JSON object with every credential. */
 async function readConnection() {
   const value = await connectionInput('connect');
@@ -108,14 +120,8 @@ export async function openSession(command, args, entry) {
     checkSavedAddress(config, instance);
     const turn = process.env.OPENRELAY_TURN;
     const fence = process.env.OPENRELAY_RECEIVER;
-    const operationId = process.env.OPENRELAY_OPERATION_ID;
-    const intent = operationId ?? turn;
-    const scoped = intent
-      ? createHash('sha256')
-          .update(JSON.stringify([intent, method, path, operationId === undefined ? body : null]))
-          .digest('hex')
-      : undefined;
-    const selected = key ?? process.env.OPENRELAY_IDEMPOTENCY_KEY ?? scoped;
+    const selected =
+      key ?? process.env.OPENRELAY_IDEMPOTENCY_KEY ?? scopedKey({ method, path }, body, turn);
     const data = await requestJSON(base + path + query, {
       headers: {
         ...(profileIdentity() ? { 'X-OpenRelay-Expected-Principal': config.principal_id } : {}),

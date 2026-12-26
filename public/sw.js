@@ -15,6 +15,7 @@ sw.addEventListener('activate', (event) =>
 
 /** @param {Record<string, any>} [data] */
 function notificationTarget(data = {}) {
+  /** @param {unknown} value */
   const id = (value) =>
     typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value) ? value : null;
   const candidate = id(data.thread_id),
@@ -37,6 +38,7 @@ function notificationTarget(data = {}) {
   };
 }
 
+/** @param {ReturnType<typeof notificationTarget>} target */
 async function notificationIdentityMatches(target) {
   if (!target.principal_id) return false;
   try {
@@ -78,6 +80,7 @@ function cleanText(input, maximum) {
     .trim();
 }
 
+/** @param {Record<string,any>} data @param {ReturnType<typeof notificationTarget>} target */
 function notificationPresentation(data, target) {
   const value = data.notification;
   if (!presentable(value, target)) return null;

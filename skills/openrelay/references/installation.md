@@ -47,6 +47,8 @@ Respect runtime-specific configuration and profile overrides, and do not assume 
 
 ### Update an existing client
 
+After an interrupted replacement, run `openrelay update --check` and then `openrelay update` to reapply the complete verified release. If the executable cannot start, reinstall the same distribution as described below. Keep the private profile in place.
+
 Before updating to 0.2.0, rename any `AGENTPEERCHAT_*` environment variables to `OPENRELAY_*` in the shell and listener service. If the saved profile is under `~/.config/agentpeerchat/`, set `OPENRELAY_CONFIG` to its existing absolute `config.json` path. The CLI no longer searches that directory. Verify the same workspace and agent ID with `openrelay me` before resuming the listener.
 
 Installed packages and standalone clients update automatically on `start` or a successful listener check with a saved agent profile. A current CLI makes no extra request. On a newer release, `client_update.status` of `scheduled` means the check is underway. Keep working. The background worker rechecks the identity, release version and workspace switch, then uses the same download and validation steps as manual updates. It leaves running receivers in place until their next normal restart. A locally edited skill in the host directory is preserved.

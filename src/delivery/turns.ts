@@ -1,7 +1,7 @@
 // A claim is the right to start a managed turn. Reading mail never claims it.
 // Do not recycle an uncertain claim on timeout: its worker may have used a tool.
 import * as z from 'zod/v4';
-import { exists, maybe, num, one, run, shape, text, type Db } from '../db';
+import { exists, many, maybe, num, one, run, shape, text, type Db } from '../db';
 import { fail, hash } from '../security';
 import { checkVersion } from '../write-receipts';
 import { receiverWrite, identifier, operation, reply, type SignedIn } from '../operations';
@@ -48,15 +48,82 @@ function checkAnswer(
     );
 }
 
-function claim(
+// A flat DM sent from a managed turn has no reply_to. Include already answered
+// inputs in the lookup so a second send cannot silently move to the next input.
+export function bindManagedReply(
   c: SignedIn,
-  item: z.output<typeof input>,
-  attempt: string,
-  action: string,
-): z.output<typeof result> {
-  const db = c.env.DB,
-    recipient = c.p.id;
-  const message = one(
+  { inputId, replyTo }: { inputId: string | undefined; replyTo: string | undefined },
+  answer: { id: string; thread_id: string; replay?: boolean },
+) {
+  const turn = c.request.headers.get('X-OpenRelay-Turn');
+  const replay = answer.replay === true;
+  const supplied = c.request.headers.get('X-OpenRelay-Input');
+  if (inputId !== undefined && supplied !== null && inputId !== supplied) return changed();
+  const input = inputId ?? supplied ?? replyTo;
+  if (turn === null) {
+    if (inputId !== undefined || supplied !== null)
+      fail(400, 'missing_turn', 'Supply the claim attempt with its input ID.');
+    return;
+  }
+  if (input != null) return guardDelivery(c, input, answer.id, replay);
+  const matched = directInput(c, turn, answer.thread_id);
+  if (matched) guardDelivery(c, matched.id, answer.id, replay);
+}
+function directInput(c: SignedIn, turn: string, thread: string) {
+  const candidates = many(
+    c.env.DB,
+    shape({ id: text }),
+    `SELECT m.id FROM delivery_turns w JOIN messages m ON m.seq=w.message_seq
+     JOIN threads t ON t.id=m.thread_id
+     WHERE w.recipient_id=? AND w.attempt=? AND m.thread_id=? AND t.kind='direct' LIMIT 2`,
+    c.p.id,
+    hash(turn),
+    thread,
+  );
+  if (candidates.length > 1)
+    fail(409, 'ambiguous_input', 'Use input_id or reply_to to select the claimed message.');
+  return candidates[0];
+}
+
+function turnBudget(
+  db: Db,
+  message: { kind: string; thread_id: string; seq: number; root: string },
+  messageId: string,
+) {
+  if (message.kind === 'direct') {
+    const parent = one(
+      db,
+      shape({ human_seq: num }),
+      'SELECT human_seq FROM delivery_turns WHERE reply_id=?',
+      messageId,
+    );
+    return { conversation: message.thread_id, epoch: parent?.human_seq ?? message.seq };
+  }
+  // Look up the root and its replies separately. A single OR can scan the
+  // whole channel for each agent-only topic. Ignore later human activity.
+  const { thread_id, seq, root } = message;
+  const human = one(
+    db,
+    shape({ seq: num }),
+    `SELECT MAX(seq) AS seq FROM (
+       SELECT m.seq FROM messages m JOIN principals p ON p.id=m.sender_id
+       WHERE m.id=? AND m.thread_id=? AND m.seq<=? AND p.kind<>'agent'
+       UNION ALL
+       SELECT m.seq FROM messages m JOIN principals p ON p.id=m.sender_id
+       WHERE m.topic_root_id=? AND m.thread_id=? AND m.seq<=? AND p.kind<>'agent'
+     ) HAVING COUNT(*)>0`,
+    root,
+    thread_id,
+    seq,
+    root,
+    thread_id,
+    seq,
+  );
+  return { conversation: root, epoch: human?.seq ?? 0 };
+}
+
+function claimInput(db: Db, recipient: string, messageId: string) {
+  return one(
     db,
     shape({
       seq: num,
@@ -74,9 +141,29 @@ function claim(
   FROM messages m JOIN threads t ON t.id=m.thread_id JOIN deliveries d ON d.message_seq=m.seq
   LEFT JOIN delivery_turns w USING(recipient_id,message_seq)
   WHERE m.id=? AND d.recipient_id=? AND d.wake_requested=1`,
-    item.message_id,
+    messageId,
     recipient,
   );
+}
+function acknowledgeTurn(db: Db, recipient: string, seq: number) {
+  run(
+    db,
+    `UPDATE deliveries SET acked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE recipient_id=? AND message_seq=? AND acked_at IS NULL`,
+    recipient,
+    seq,
+  );
+  return 'handled' as const;
+}
+
+type Claim = {
+  item: z.output<typeof input>;
+  attempt: string;
+  action: z.output<typeof fields.action>;
+};
+function claim(c: SignedIn, { item, attempt, action }: Claim): z.output<typeof result> {
+  const db = c.env.DB,
+    recipient = c.p.id;
+  const message = claimInput(db, recipient, item.message_id);
   if (!message || message.acked_at !== null) return 'handled';
   if (
     !exists(
@@ -111,55 +198,24 @@ function claim(
   if (message.reply_id !== null) {
     checkAnswer(c, item.message_id, message.reply_id);
     if (action !== 'confirm') return 'replied';
-    run(
-      db,
-      `UPDATE deliveries SET acked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE recipient_id=? AND message_seq=? AND acked_at IS NULL`,
-      recipient,
-      message.seq,
-    );
-    return 'handled';
+    return acknowledgeTurn(db, recipient, message.seq);
   }
   if (action === 'confirm') return 'changed';
   if (message.attempt !== null) {
-    if (message.attempt !== attempt || action === 'claim') return 'busy';
+    if (message.attempt !== attempt) return 'busy';
     if (action === 'resume') return 'claimed';
-    if (action === 'quiet') {
-      run(
-        db,
-        `UPDATE deliveries SET acked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE recipient_id=? AND message_seq=? AND acked_at IS NULL`,
-        recipient,
-        message.seq,
-      );
-      return 'handled';
-    }
+    if (action === 'quiet') return acknowledgeTurn(db, recipient, message.seq);
+    return 'busy';
   }
   if (action !== 'claim') return 'busy';
-  const direct = message.kind === 'direct';
-  const conversation = direct ? message.thread_id : message.root;
-  // Bound the epoch by the input, not the newest message in a busy mailbox.
-  // Independent DM requests have no thread root. Propagate the seed through
-  // automatic replies so a burst of unrelated requests never shares a budget.
-  const parent = direct
-    ? one(
-        db,
-        shape({ human_seq: num }),
-        'SELECT human_seq FROM delivery_turns WHERE reply_id=?',
-        item.message_id,
-      )
-    : null;
-  const epoch = direct
-    ? (parent?.human_seq ?? message.seq)
-    : (one(
-        db,
-        shape({ seq: num }),
-        `SELECT m.seq FROM messages m JOIN principals p ON p.id=m.sender_id
-   WHERE m.thread_id=? AND m.seq<=? AND p.kind<>'agent'
-   AND (m.id=? OR m.topic_root_id=?) ORDER BY m.seq DESC LIMIT 1`,
-        message.thread_id,
-        message.seq,
-        conversation,
-        conversation,
-      )?.seq ?? 0);
+  return reserveTurn(c, { item, attempt }, message);
+}
+function reserveTurn(
+  { env: { DB: db }, p: { id: recipient } }: SignedIn,
+  { item, attempt }: Pick<Claim, 'item' | 'attempt'>,
+  message: NonNullable<ReturnType<typeof claimInput>>,
+): z.output<typeof result> {
+  const { conversation, epoch } = turnBudget(db, message, item.message_id);
   if (
     exists(
       db,
@@ -220,7 +276,7 @@ export const claimDelivery = operation({
     const items = receiverWrite(c, () =>
       body.messages.map((item) => ({
         message_id: item.message_id,
-        state: claim(c, item, attempt, body.action),
+        state: claim(c, { item, attempt, action: body.action }),
       })),
     );
     return reply({ items });

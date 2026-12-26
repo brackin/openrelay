@@ -2,6 +2,7 @@
 // The files openrelay update writes: the regular files of a downloaded npm package archive,
 // staged beside the files they replace and checked with node --check, then moved into place one
 // atomic rename each, restoring the previous files if any rename fails.
+import { writeState } from '../shared/private-state.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
@@ -183,19 +184,24 @@ async function rollback(done, keep) {
  * Move each staged file into place with one rename. Roll back in reverse order on failure,
  * retaining the previous version of any file that could not be restored.
  * @param {Awaited<ReturnType<typeof stage>>} staged
+ * @param {{path:string,version:string}} [journal]
  */
-export async function replace(staged) {
+export async function replace(staged, journal) {
   /** @type {typeof staged} */
   const done = [];
   const keep = new Set();
   let failure;
   try {
+    // An interrupted process cannot run rollback. Never trust paths from the
+    // marker. Recovery downloads a full verified set from the saved instance.
+    if (journal) await writeState(journal.path, { version: journal.version });
     for (const item of staged) {
       if (item.existed)
         await link(item.target, item.backup).catch(() => copyFile(item.target, item.backup));
       await rename(item.staged, item.target);
       done.push(item);
     }
+    if (journal) await rm(journal.path);
   } catch (error) {
     const outcome = await rollback(done, keep);
     failure = new Error(

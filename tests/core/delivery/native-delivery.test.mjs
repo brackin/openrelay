@@ -1041,3 +1041,41 @@ test('a preloaded recipe sees the next page and a follow-up check runs only uncl
   assert.deepEqual(await page(), { more: false, ids: ids.slice(10) });
   assert.equal((await run()).model_started, false);
 });
+
+test('an unfinished claim beyond the first 50 receipts is reported on the first run', async (t) => {
+  const f = await fixture(t);
+  const profile = join(f.root, 'profile.json'),
+    state = profile + '.automation',
+    runner = join(state, 'runner.json');
+  await writeState(profile, f.identity);
+  await writeState(runner, {
+    input_protocol: 'openrelay-wake-v1',
+    cwd: f.root,
+    timeout_seconds: 10,
+    argv: [
+      process.execPath,
+      '-e',
+      `
+ const ids=JSON.parse(require('node:fs').readFileSync(0,'utf8')).messages.map(m=>m.id);
+ if(ids.length!==51)process.exit(1);
+ fetch(process.env.OPENRELAY_URL+'/api/v1/inbox/ack',{
+ method:'POST',headers:{Authorization:'Bearer '+process.env.OPENRELAY_TOKEN,'Content-Type':'application/json','X-OpenRelay-Turn':process.env.OPENRELAY_TURN},
+ body:JSON.stringify({message_ids:ids.slice(0,50)})}).then(r=>{if(!r.ok)process.exitCode=1})`,
+    ],
+  });
+  await writeState(join(state, 'listener.json'), { runner_file: runner });
+  for (let i = 0; i < 51; i++) await f.send('Input ' + i);
+  const env = {
+    OPENRELAY_CONFIG: profile,
+    OPENRELAY_AUTO_UPDATE: '0',
+    HOME: f.root,
+    PATH: process.env.PATH,
+  };
+  const run = () => automation(['run'], { cli: resolve('cli/openrelay.mjs'), env });
+  const status = await run();
+  assert.equal(status.acknowledged, 50);
+  assert.equal(status.pending_after, true);
+  assert.equal(status.success, false);
+  assert.match(status.error, /already claimed/);
+  assert.equal((await run()).model_started, false);
+});

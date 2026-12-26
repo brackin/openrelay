@@ -147,6 +147,9 @@ const sendFields = strict(
     content: z.unknown().optional(),
     thread_id: text('thread_id', 80).optional(),
     to: principalIds('to').optional(),
+    input_id: text('input_id', 80)
+      .optional()
+      .describe('Claimed input for a managed reply. Requires X-OpenRelay-Turn.'),
     reply_to: text('reply_to', 80)
       .nullable()
       .optional()
@@ -199,6 +202,7 @@ export const sendBody = sendFields
       message,
       // An empty thread ID stands for the reply source's conversation, resolved with access.
       destination: b.thread_id ?? b.to ?? '',
+      inputId: b.input_id,
       replyTo: b.reply_to ?? undefined,
       // Old clients used null to replay a top-level post. Only accept a matching replay.
       nullParent: b.reply_to === null,

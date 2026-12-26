@@ -68,11 +68,19 @@ test('only the owner closes a thread; it then refuses replies and lets its agent
     })
   ).data.items[0];
   assert.equal(status.closed_at, closed.data.closed_at);
+  assert.equal(status.topic_revision, 1);
+  assert.equal(closed.data.topic_revision, 1);
+  assert.equal(topic.topic_revision, undefined);
   const listed = (await f.call(`/threads/${root.thread_id}/topics`, { key: f.c.key })).data.items;
   assert.equal(listed.find((item) => item.id === root.id).closed_at, closed.data.closed_at);
 
   const reopened = await setClosed(f, root, false);
-  assert.deepEqual(reopened.data, { topic_root_id: root.id, closed: false, closed_at: null });
+  assert.deepEqual(reopened.data, {
+    topic_root_id: root.id,
+    closed: false,
+    closed_at: null,
+    topic_revision: 2,
+  });
   assert.equal('closed_at' in (await f.call('/topics/' + root.id, { key: f.c.key })).data, false);
   await expectStatus(201, f.send({ reply_to: root.id, content: 'Back again' }, { key: f.c.key }));
   assert.equal(

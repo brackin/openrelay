@@ -12,7 +12,7 @@ import { customChannels, channelSummary } from './custom-channels';
 import { projectMessagePage, agentReads } from '../messages/message-pages';
 import { topicPaging } from './topics';
 import { compact, operation, reply, pathId, type Operation, type SignedIn } from '../operations';
-import { both, many, maybe, shape, text, num } from '../db';
+import { both, many, maybe, shape, text, num, optional } from '../db';
 import { withClosedAt } from './closed-topics';
 import { withOwnerQuestions } from './owner-questions';
 import { id, CompactThread, Thread, TopicPage, TopicStatus } from '../api-schemas';
@@ -220,8 +220,9 @@ const readTopicStatus = operation({
         last_activity: text,
         unread_count: num,
         closed_at: maybe(text),
+        topic_revision: optional(num),
       }),
-      `SELECT root.id, ${topicStatusColumns(p)}
+      `SELECT root.id, ${p.kind === 'owner' ? 'COALESCE((SELECT revision FROM topic_versions WHERE root=root.id),0) AS topic_revision,' : ''} ${topicStatusColumns(p)}
       FROM json_each(?) j CROSS JOIN messages root ON root.id=j.value WHERE root.thread_id=?
         AND root.topic_root_id IS NULL AND root.reply_to IS NULL ORDER BY j.key`,
       ...unreadParams(env, p),

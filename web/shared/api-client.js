@@ -26,9 +26,15 @@ export function unauthorized(error) {
   signedOut(error);
   return true;
 }
-/** A 4xx other than 408 means the server rejected the request, so repeating it cannot succeed. @param {any} error */
+/** A session change or temporary refusal says nothing about the outcome of an
+ * earlier attempt with the same key. Preserve it for the original user.
+ * @param {ApiError | {status?:number,code?:string}} error */
 export const rejected = (error) =>
-  error.status >= 400 && error.status < 500 && error.status !== 408;
+  error?.status !== undefined &&
+  error.status >= 400 &&
+  error.status < 500 &&
+  ![401, 408, 429].includes(error.status) &&
+  error.code !== 'identity_changed';
 /**
  * The fetch options for one request: JSON with a body, and an idempotency key when given.
  * @param {RequestOptions} options

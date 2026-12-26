@@ -244,7 +244,10 @@ class ChannelDialog {
     if (!channel) throw new Error('Open the channel again.');
     const path = '/threads/' + encodeURIComponent(channel.id);
     if (mode === 'rename') {
-      const result = await api(path, { method: 'PATCH', data: { title } });
+      const result = await api(path, {
+        method: 'PATCH',
+        data: { title, expected_title: channel.title },
+      });
       return { ...channel, ...result.thread };
     }
     if (mode === 'add') {
@@ -277,6 +280,20 @@ class ChannelDialog {
     else this.showError(error.message);
   }
 
+  /** @param {string} id @param {()=>boolean} current */
+  async reviewRename(id, current) {
+    try {
+      const result = await this.chat.api(threadMetadataPath(id));
+      if (!current()) return;
+      this.channel = result.thread;
+      this.showError(
+        `This channel is now “${result.thread.title}”. Review your proposed name and save again.`,
+      );
+    } catch (error) {
+      if (current()) this.failed(error);
+    }
+  }
+
   async commit() {
     if (this.busy || !this.valid || !this.owner) return;
     const { chat, channel, mode } = this,
@@ -299,7 +316,10 @@ class ChannelDialog {
       }
       void refresh(chat, true);
     } catch (error) {
-      if (current()) this.failed(error);
+      if (!current()) return;
+      if (mode === 'rename' && channel && error.code === 'version_conflict')
+        await this.reviewRename(channel.id, current);
+      else this.failed(error);
     } finally {
       if (current()) {
         this.busy = false;

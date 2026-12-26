@@ -316,3 +316,37 @@ test('archiving an agent hides it, frees its name, preserves past messages and s
   await page.locator('#dm-list .thread-item', { hasText: 'Muse' }).waitFor();
   assert.equal(await page.locator('#archived-chats').isVisible(), false);
 });
+
+test('Workspace can page through scoped keys and invitations and revoke an older live key', async (t) => {
+  const f = await settings(t),
+    { page, app, muse, owner } = f;
+  const key = app.database.prepare(
+    "INSERT INTO tokens(id,principal_id,hash,label,kind,created_at) VALUES (?,?,?,?,'access','2000-01-01T00:00:00.000Z')",
+  );
+  const invite = app.database.prepare(
+    "INSERT INTO invites(id,hash,created_by,expires_at) VALUES (?,?,?,'2000-01-01T00:00:00.000Z')",
+  );
+  for (let i = 0; i < 200; i++)
+    key.run('tok_history_' + i, muse.principal.id, 'fixture-key-' + i, 'Device ' + i);
+  for (let i = 0; i < 101; i++)
+    invite.run('inv_history_' + i, 'fixture-invite-' + i, owner.principal.id);
+  await row(f, muse).click();
+  await page.click('#agent-advanced summary');
+  await page.click('#agent-keys');
+  const keys = page.locator('#token-list'),
+    invites = page.locator('#invite-list');
+  await keys.getByRole('button', { name: 'Show more' }).click();
+  const old = keys.getByRole('row').filter({ hasText: 'Device 0' });
+  await old.waitFor();
+  assert.equal(await keys.getByRole('row').count(), 201);
+  assert.equal(await keys.getByRole('row').filter({ hasText: 'Muse' }).count(), 201);
+  await invites.getByRole('button', { name: 'Show more' }).click();
+  await invites.locator('.invite-row').nth(100).waitFor();
+  assert.equal(await invites.locator('.invite-row').count(), 101);
+  page.once('dialog', (dialog) => dialog.accept());
+  await old.getByRole('button', { name: 'Revoke' }).click();
+  await old.waitFor({ state: 'detached' });
+  assert.ok(
+    app.database.prepare("SELECT revoked_at FROM tokens WHERE id='tok_history_0'").get().revoked_at,
+  );
+});

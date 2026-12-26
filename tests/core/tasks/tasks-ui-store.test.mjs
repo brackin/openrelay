@@ -1,3 +1,4 @@
+import { conversationFixture, origin } from '../../helpers/conversation-api.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTasksStore } from '../../../web/tasks/tasks-store.js';
@@ -207,4 +208,51 @@ test('unavailable session storage keeps task writes off the network', async () =
   assert.equal(store.editorDraft(null).draft.title, '');
   await assert.rejects(store.mutate('/tasks', { title: 'Do not send' }), /storage is unavailable/);
   assert.equal(calls, 0);
+});
+
+test('task creation replays the original key after lost response, session change and reload', async (t) => {
+  const f = await conversationFixture(t);
+  const owner = await f.session(),
+    other = await f.session(await f.identity('second', 'human'));
+  let cookie = owner,
+    lost = true;
+  const storage = memory(),
+    identity = { id: f.owner.id };
+  const api = async (path, { method, data }) => {
+    const r = await f.call(path, {
+      method,
+      body: data,
+      key: null,
+      headers: {
+        Origin: origin,
+        Cookie: cookie,
+        'Idempotency-Key': data.idempotency_key,
+        'X-OpenRelay-Expected-Principal': identity.id,
+      },
+    });
+    if (lost) {
+      lost = false;
+      assert.equal(r.status, 201);
+      throw Error('lost response');
+    }
+    if (r.status >= 400)
+      throw Object.assign(Error(r.data.error.code), { status: r.status, code: r.data.error.code });
+    return r.data;
+  };
+  const load = () => createTasksStore({ storage, identity, api });
+  const store = load();
+  await assert.rejects(
+    store.mutate('/tasks', { title: 'Once', requested_to: f.a.id }),
+    /lost response/,
+  );
+  const key = store.pending().data.idempotency_key;
+  cookie = other;
+  await assert.rejects(store.retry(), /identity_changed/);
+  assert.equal(load().pending().data.idempotency_key, key);
+  cookie = '';
+  await assert.rejects(load().retry(), { status: 401 });
+  cookie = owner;
+  await load().retry();
+  assert.equal(load().pending(), null);
+  assert.equal(f.db.prepare('SELECT COUNT(*) n FROM workspace_tasks').get().n, 1);
 });

@@ -180,3 +180,26 @@ test('a lost create response is safe to retry and new messages invalidate a dele
   await page.locator('#messages').getByText('An update during confirmation').waitFor();
   assert.equal(await page.innerText('#thread-title'), 'Review');
 });
+
+test('a stale channel dialog preserves the proposed name for explicit review', async (t) => {
+  const f = await nativeBrowserFixture(t);
+  const { page, base } = f;
+  page.setDefaultTimeout(8000);
+  await f.start();
+  const id = await create(page, 'Réseau');
+  await page.click('#channel-options');
+  await page.click('#channel-rename');
+  await page.fill('#channel-name', 'Draft name');
+  const second = await page.request.patch(base + '/api/v1/threads/' + id, {
+    headers: { Origin: base },
+    data: { title: 'Changed elsewhere' },
+  });
+  assert.equal(second.status(), 200);
+  await page.click('#channel-submit');
+  await page.locator('#channel-error').filter({ hasText: 'Changed elsewhere' }).waitFor();
+  assert.equal(await page.inputValue('#channel-name'), 'Draft name');
+  const metadata = await f.api('/threads/' + id + '?metadata_only=1', f.owner.access_key);
+  assert.equal(metadata.thread.title, 'Changed elsewhere');
+  await page.click('#channel-submit');
+  await open(page, 'Draft name');
+});

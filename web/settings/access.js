@@ -219,36 +219,66 @@ export function showAgentKeys(agent) {
   if (isOwner()) resetKeys(agent);
 }
 // Refreshes triggered by a write supersede older background reads.
-/** @param {string} path @param {() => boolean} enabled @param {(items: any[]) => void} render */
+/** @param {string} path @param {() => boolean} enabled
+ * @param {(items: any[], more?: HTMLElement) => void} render */
 function listLoader(path, enabled, render) {
   let latest = 0;
   return async () => {
     if (view !== 'access' || !enabled()) return;
     const request = ++latest,
       page = navigation;
-    const { items } = await api(path);
-    if (request === latest && page === navigation) render(items);
+    const principal = path === '/tokens' ? filter?.id : undefined;
+    const query = new URLSearchParams();
+    if (principal) query.set('principal_id', principal);
+    const results = new Map();
+    async function load() {
+      const { items, next_cursor } = await api(path + (query.size ? '?' + query : ''));
+      if (
+        request !== latest ||
+        page !== navigation ||
+        view !== 'access' ||
+        (path === '/tokens' && filter?.id !== principal)
+      )
+        return;
+      for (const item of items) results.set(item.id, item);
+      const more = next_cursor
+        ? button('Show more', 'button secondary', () => {
+            if (!more) return;
+            more.disabled = true;
+            query.set('cursor', next_cursor);
+            return attempt(load).finally(() => {
+              more.disabled = false;
+            });
+          })
+        : undefined;
+      render([...results.values()], more);
+    }
+    await load();
   };
 }
 const loadKeys = listLoader(
   '/tokens',
   () => !!state.me && keys.open,
-  (tokens) => {
+  (tokens, more) => {
     const visible = filter ? tokens.filter((token) => token.principal_id === filter?.id) : tokens;
     $('button#create-key').disabled =
       !!filter && !principals.some((p) => p.active && p.id === filter?.id);
     renderRows(
       $('#token-list'),
       visible.length
-        ? visible.map(tokenRow)
+        ? [
+            ...visible.map(tokenRow),
+            ...(more ? [tree(el('tr'), tree(el('td', '', '', { colspan: '4' }), more))] : []),
+          ]
         : [tree(el('tr'), el('td', '', 'No keys to show.', { colspan: '4' }))],
     );
   },
 );
-const loadInvites = listLoader('/invites', isOwner, (invites) => {
+const loadInvites = listLoader('/invites', isOwner, (invites, more) => {
   renderRows($('#invite-list'), [
     ...(invites.length ? [el('h3', '', 'Invitations')] : []),
     ...invites.map(inviteRow),
+    ...(more ? [more] : []),
   ]);
 });
 

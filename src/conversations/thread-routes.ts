@@ -195,7 +195,12 @@ const renameThread = operation({
   path: '/threads/{id}',
   auth: 'signed-in',
   params: pathId,
-  body: z.object({ title }),
+  body: z.object({
+    title,
+    expected_title: text('expected_title', 120)
+      .optional()
+      .describe('Name observed when editing began.'),
+  }),
   summary: 'Rename a group',
   description:
     'Custom channels require the owner. Other groups require active membership, including for human observers. Direct chat names follow participant identities; shared channel names are fixed.',
@@ -215,7 +220,7 @@ const renameThread = operation({
       requireThreadMember(env, thread, p);
       const latest = threadAccess(env, thread, p);
       checkVersion(request, latest.title);
-      if (latest.title !== current.title && latest.title !== body.title)
+      if (latest.title !== (body.expected_title ?? current.title) && latest.title !== body.title)
         fail(
           409,
           'version_conflict',

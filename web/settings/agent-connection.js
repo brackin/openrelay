@@ -253,6 +253,8 @@ export class AgentConnection {
       return this.actions.handleError(error);
     }
     this.retryId = requestId;
+    if (error.status === 401 || error.code === 'identity_changed')
+      return this.actions.handleError(error);
     $('#setup-notice').textContent = 'Checking whether the invitation was created…';
     await this.invitations.check();
   }

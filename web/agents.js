@@ -74,6 +74,7 @@ function showSignedOut(message = '') {
   state.agents = [];
   state.statusLoaded = false;
   state.observedAt = 0;
+  showCapacity([]);
   access.reset();
   details.reset();
   connection.reset();
@@ -165,12 +166,21 @@ function markReceivingUnavailable() {
   }));
   wakeDialog.unavailable();
 }
+/** @param {string[]} [channels] */
+function showCapacity(channels = []) {
+  const warning = $('#channel-capacity');
+  warning.hidden = !channels.length;
+  warning.textContent = warning.hidden
+    ? ''
+    : `At the 32-member limit for ${channels.join(', ')}. Connecting a new agent can stop new posts there. You can still use direct messages or a custom channel.`;
+}
 /** @param {() => boolean} current */
 async function refreshAgents(current) {
   try {
     const snapshot = await readReceiving();
     if (!current() || !snapshot) return false;
     state.agents = snapshot.items;
+    showCapacity(snapshot.full_channels);
     state.observedAt = snapshot.observedAt || Date.now();
     state.statusLoaded = true;
     if (paused() && settingsView() === 'receiving') {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
@@ -18,6 +18,8 @@ test(
     await mkdir(join(root, 'scripts'));
     await mkdir(join(root, 'test-results'));
     await copyFile('scripts/verify.mjs', join(root, 'scripts/verify.mjs'));
+    await mkdir(join(root, 'scripts/build'));
+    await copyFile('scripts/build/fingerprint.mjs', join(root, 'scripts/build/fingerprint.mjs'));
     await writeFile(
       result,
       JSON.stringify({
@@ -63,6 +65,7 @@ process.exitCode = 23;\n`,
     }
     const running = JSON.parse(await readFile(result, 'utf8'));
     assert.equal(running.status, 'running');
+    assert.equal(running.node, process.version);
     assert.equal(running.scope, 'core');
     assert.notEqual(running.started_at, '2000-01-01T00:00:00.000Z');
     assert.equal(running.finished_at, undefined);
@@ -86,6 +89,8 @@ test('verification shards cover nested files once without claiming the full suit
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'scripts'));
   await copyFile('scripts/verify.mjs', join(root, 'scripts/verify.mjs'));
+  await mkdir(join(root, 'scripts/build'));
+  await copyFile('scripts/build/fingerprint.mjs', join(root, 'scripts/build/fingerprint.mjs'));
   const npm = join(root, 'mock-npm.mjs');
   await writeFile(npm, '');
   const env = { ...process.env, npm_execpath: npm };
@@ -120,4 +125,25 @@ test('verification shards cover nested files once without claiming the full suit
   ]) {
     await assert.rejects(verify('--scope', scope, '--shard', shard), { code: 2 });
   }
+});
+
+test('asset inspection uses staged bytes, including paths containing tabs and newlines', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'relay-staged-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args) => execFileAsync('git', args, { cwd: root });
+  const check = () =>
+    execFileAsync(process.execPath, [resolve('scripts/check-repository-assets.mjs')], {
+      cwd: root,
+    });
+  await git('init', '-q');
+  const path = join(root, 'unusual\tfile\nname.html');
+  await writeFile(path, '<video src="data:video/mp4,example">');
+  await git('add', '.');
+  await writeFile(path, 'safe');
+  await assert.rejects(check(), /embedded video/);
+  await git('add', '.');
+  await writeFile(path, 'x'.repeat(1024 * 1024 + 1));
+  assert.match((await check()).stdout, /Checked 1 staged/);
+  await git('add', '.');
+  await assert.rejects(check(), /exceeds the 1 MiB limit/);
 });

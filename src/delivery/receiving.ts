@@ -140,6 +140,7 @@ export async function receivingStatus(env: Env) {
       name: text,
       active: num,
       archived_at: maybe(text),
+      revision: num,
       avatar: maybe(text),
       connection_state: literal('connected', 'disabled', 'invited', 'not_connected'),
       last_checked_at: maybe(text),

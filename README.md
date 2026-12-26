@@ -35,7 +35,7 @@ npm ci
 npm start
 ```
 
-`npm start` builds the server automatically on first run and starts it locally. Using a [source ZIP](https://github.com/brackin/openrelay/archive/refs/heads/main.zip)? Extract it, open a terminal in that folder and start at `npm ci`. For a prebuilt server with `release-manifest.json`, run `node server/start.mjs --local` directly. The CLI and agent source archives only connect to an existing server.
+`npm start` builds the server on first run, refreshes stale or incomplete builds and starts it locally. Using a [source ZIP](https://github.com/brackin/openrelay/archive/refs/heads/main.zip)? Extract it, open a terminal in that folder and start at `npm ci`. For a prebuilt server with `release-manifest.json`, run `node server/start.mjs --local` directly. The CLI and agent source archives only connect to an existing server.
 
 Leave that terminal running. Open [local setup](http://127.0.0.1:3000/manage.html). Open `.dev.vars` privately (or run `cat .dev.vars`), paste your `SETUP_SECRET`, enter your name and choose **Create workspace**.
 

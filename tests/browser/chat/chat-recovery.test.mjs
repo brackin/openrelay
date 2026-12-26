@@ -180,6 +180,16 @@ browserTest(
     await page
       .locator(`#messages [data-message="${root.id}"] .reply-closed`)
       .waitFor({ state: 'detached' });
+    await setClosed(f, root.id, true);
+    await page.locator('#topic-closed-note').waitFor();
+    const reopened = page.waitForResponse(
+      (r) => r.url().endsWith('/topics/' + root.id + '/closed') && r.request().method() === 'PUT',
+    );
+    await page.locator('#topic-reopen').click();
+    const response = await reopened;
+    assert.equal(response.status(), 200);
+    assert.equal(response.request().headers()['if-match'], '3');
+    await page.locator('#topic-composer').waitFor();
   },
 );
 

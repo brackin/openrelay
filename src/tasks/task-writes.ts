@@ -12,7 +12,7 @@ import { isReceipt, optionalId, present, requireTask, snapshot, type Task } from
 // Writes. Each has an idempotency key and a request digest; its receipt makes it replayable.
 type Op = { id: string; key: string; digest: string };
 /** A write in progress: who makes it, the task as written and its operation. */
-type Written = { env: Env; principal: Principal; task: Task; op: Op };
+export type Written = { env: Env; principal: Principal; task: Task; op: Op };
 // A changed task also gets a history revision, and a task outside any conversation grants its participants access.
 export function recordOperation(
   { env, principal, task, op }: Written,

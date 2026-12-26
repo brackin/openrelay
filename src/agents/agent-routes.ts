@@ -1,6 +1,7 @@
 // Agent observation for workspace viewers and the owner: presence, receiving status and the
 // read-only mailbox.
 import * as z from 'zod/v4';
+import { fullSharedChannels } from '../conversations/channels';
 import { fail, hash } from '../security';
 import { receivingStatus, agentPresence } from '../delivery/receiving';
 import { agentMailbox } from './mailbox';
@@ -56,7 +57,11 @@ const presence = operation({
   },
 });
 const itemsVersion = z.string().regex(/^[a-f0-9]{64}$/);
-const observation = { observed_at: date, check_resolution_seconds: z.literal(30) };
+const observationFields = {
+  full_channels: z.array(z.string()).optional(),
+  observed_at: date,
+  check_resolution_seconds: z.literal(30),
+};
 const receivingResponse = z.union([
   z.object({
     items: z.array(
@@ -64,6 +69,7 @@ const receivingResponse = z.union([
         id,
         name: id,
         active: z.literal([0, 1]),
+        revision: z.int().nonnegative(),
         archived_at: nullableDate.optional(),
         avatar: z.string().nullable(),
         connection_state: z
@@ -114,10 +120,10 @@ const receivingResponse = z.union([
           .optional(),
       }),
     ),
-    ...observation,
+    ...observationFields,
     items_version: itemsVersion.optional(),
   }),
-  z.object({ ...observation, items_version: itemsVersion, unchanged: z.literal(true) }),
+  z.object({ ...observationFields, items_version: itemsVersion, unchanged: z.literal(true) }),
 ]);
 const receiving = operation({
   method: 'GET',
@@ -143,6 +149,8 @@ const receiving = operation({
   responses: receivingResponse,
   async run({ env, p, identity }, { query }) {
     const { items, ...timing } = await receivingStatus(env);
+    const full = fullSharedChannels(env);
+    const observation = { ...timing, ...(full.length ? { full_channels: full } : {}) };
     // Include live wake and stream observations, even when there were no database writes.
     const items_version =
       query.known_items !== undefined && items.length > 0
@@ -150,8 +158,8 @@ const receiving = operation({
         : undefined;
     return reply(
       items_version !== undefined && items_version === query.known_items
-        ? { unchanged: true, items_version, ...timing }
-        : { items, items_version, ...timing },
+        ? { unchanged: true, items_version, ...observation }
+        : { items, items_version, ...observation },
     );
   },
 });

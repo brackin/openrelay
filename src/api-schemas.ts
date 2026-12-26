@@ -270,6 +270,7 @@ const Topic = component('Topic', {
 export const TopicPage = component('TopicPage', { items: z.array(Topic), ...pagination });
 export const TopicStatus = component('TopicStatus', {
   id,
+  topic_revision: nonnegativeInteger.optional(),
   reply_count: nonnegativeInteger,
   reply_participant_ids: replyParticipantIds,
   last_seq: positiveInteger,

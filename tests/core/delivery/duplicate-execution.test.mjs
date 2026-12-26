@@ -273,3 +273,91 @@ test('delivery receipts describe the actual audience and distinguish deliberate 
   const solo = await conversationFixture(t, { onlyOwner: true });
   assert.equal((await solo.send({ thread_id: 'thr_team' })).data.delivery.recipient_count, 0);
 });
+
+for (const form of ['to', 'thread_id', 'reply_to']) {
+  test('automatic DM budget follows ' + form + ' across alternating workers', async (t) => {
+    const f = await conversationFixture(t);
+    let input = await f.createMessage({ to: [f.a.id] }, f.b);
+    for (let i = 0; i <= 6; i++) {
+      const [agent, peer] = i % 2 ? [f.b, f.a] : [f.a, f.b];
+      const attempt = crypto.randomUUID();
+      const result = await claim(f, input, agent, attempt);
+      if (i === 6) {
+        assert.equal(result, 'limited');
+        break;
+      }
+      assert.equal(result, 'claimed');
+      const target =
+        form === 'to'
+          ? { to: [peer.id] }
+          : form === 'thread_id'
+            ? { thread_id: input.thread_id }
+            : { reply_to: input.id, notify: 'reply' };
+      const headers = { 'Idempotency-Key': crypto.randomUUID(), 'X-OpenRelay-Turn': attempt };
+      const send = (key) =>
+        f.call('/messages', {
+          key: agent.key,
+          headers: { ...headers, 'Idempotency-Key': key },
+          body: { ...target, type: 'text', content: 'Answer' },
+        });
+      const key = headers['Idempotency-Key'];
+      const [sent, other] = await Promise.all([send(key), send(crypto.randomUUID())]);
+      assert.deepEqual([sent.status, other.status], [201, 409]);
+      assert.equal((await send(key)).status, 200);
+      assert.equal(await claim(f, input, agent, attempt, 'confirm'), 'handled');
+      input = sent.data.message;
+    }
+    assert.equal(f.db.prepare('SELECT COUNT(DISTINCT human_seq) n FROM delivery_turns').get().n, 1);
+    const fresh = await f.createMessage({ to: [f.a.id] }, f.b);
+    assert.equal(await claim(f, fresh, f.a, crypto.randomUUID()), 'claimed');
+  });
+}
+
+test('a managed batch must identify the input when more than one DM is in scope', async (t) => {
+  const f = await conversationFixture(t);
+  const attempt = crypto.randomUUID();
+  const inputs = await Promise.all([1, 2].map(() => f.createMessage({ to: [f.a.id] }, f.b)));
+  for (const m of inputs) assert.equal(await claim(f, m, f.a, attempt), 'claimed');
+  const body = { to: [f.b.id], type: 'text', content: 'An answer' };
+  const headers = { 'X-OpenRelay-Turn': attempt, 'Idempotency-Key': crypto.randomUUID() };
+  const refused = await f.call('/messages', { key: f.a.key, body, headers });
+  assert.equal(refused.data.error?.code, 'ambiguous_input');
+  const response = await mcpCall(f, f.a.key, 'send_message', {
+    ...body,
+    attempt,
+    input_id: inputs[0].id,
+    idempotency_key: crypto.randomUUID(),
+  });
+  assert.match(JSON.stringify(response), /replayed/);
+  assert.equal(await claim(f, inputs[0], f.a, attempt, 'resume'), 'replied');
+  assert.equal(await claim(f, inputs[1], f.a, attempt, 'resume'), 'claimed');
+  const unrelated = await f.call('/messages', {
+    key: f.a.key,
+    body: { ...body, to: [f.owner.id] },
+    headers,
+  });
+  assert.equal(unrelated.status, 201);
+});
+
+test('the last human contribution is bounded by the claimed input and its own topic', async (t) => {
+  const f = await conversationFixture(t);
+  const root = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+  const first = await f.createMessage({ reply_to: root.id }, f.b);
+  const human = await f.createMessage({ reply_to: first.id }, f.owner);
+  await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+  const second = await f.createMessage({ reply_to: root.id }, f.b);
+  const isolated = await f.createMessage({ thread_id: 'thr_team' }, f.b);
+  for (const [msg, seed] of [
+    [root, root.seq],
+    [first, root.seq],
+    [second, human.seq],
+    [isolated, 0],
+  ]) {
+    assert.equal(await claim(f, msg, f.a, crypto.randomUUID()), 'claimed');
+    assert.equal(
+      f.db.prepare('SELECT human_seq FROM delivery_turns WHERE message_seq=?').get(msg.seq)
+        .human_seq,
+      seed,
+    );
+  }
+});

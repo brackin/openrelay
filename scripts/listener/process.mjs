@@ -193,17 +193,43 @@ export async function startProcess({ root, profile, cli, hostEnv }) {
 /** A closed terminal (SIGHUP) stops the workers too; they run in their own process groups. */
 const STOP_SIGNALS = /** @type {const} */ (['SIGTERM', 'SIGINT', 'SIGHUP']);
 
+// A detached runner no longer receives its parent's terminal or supervisor
+// signals. Forward them, then restore the default exit for a standalone run.
+/** @param {(signal:NodeJS.Signals)=>void} stop */
+export function forwardWorkerStops(stop) {
+  if (process.platform === 'win32') return () => {};
+  /** @type {NodeJS.Signals|undefined} */
+  let exitSignal;
+  const remove = STOP_SIGNALS.map((signal) => {
+    const standalone = process.listenerCount(signal) === 0;
+    const forward = () => {
+      if (standalone) exitSignal = signal;
+      stop(signal);
+    };
+    process.on(signal, forward);
+    return () => process.off(signal, forward);
+  });
+  return () => {
+    for (const off of remove) off();
+    if (exitSignal && process.listenerCount(exitSignal) === 0)
+      process.kill(process.pid, exitSignal);
+  };
+}
+
+/** Only for processes started in their own group on POSIX.
+ * @param {import('node:child_process').ChildProcess} child @param {NodeJS.Signals} signal */
+export function signalWorker(child, signal) {
+  if (!child.pid) return;
+  try {
+    if (process.platform === 'win32') child.kill(signal);
+    else process.kill(-child.pid, signal);
+  } catch (error) {
+    if (error.code !== 'ESRCH') throw error;
+  }
+}
 /** @param {Workers} children @param {NodeJS.Signals} signal */
 function terminate(children, signal) {
-  for (const child of children.values()) {
-    if (!child.pid) continue;
-    try {
-      if (process.platform === 'win32') child.kill(signal);
-      else process.kill(-child.pid, signal);
-    } catch (error) {
-      if (error.code !== 'ESRCH') throw error;
-    }
-  }
+  for (const child of children.values()) signalWorker(child, signal);
 }
 
 /** @param {Workers} children @param {Parameters<typeof supervise>[0]} options @param {AbortSignal} signal */
