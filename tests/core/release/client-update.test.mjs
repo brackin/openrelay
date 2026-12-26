@@ -129,7 +129,7 @@ async function instance(t) {
     advertised: newer,
     log: [],
   };
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
     const path = new URL(request.url, 'http://local').pathname;
     state.log.push(request.method + ' ' + path);
     if (Object.hasOwn(state.files, path)) {
@@ -146,11 +146,13 @@ async function instance(t) {
       return reply({ error: { message: 'Unauthorized' } }, 401);
     const principal = { id: 'agt_fixture', name: 'Fixture', kind: 'agent' };
     if (path === '/api/v1/me') return reply({ principal });
-    if (path === '/api/v1/client/release')
+    if (path === '/api/v1/client/release') {
+      await state.beforeRelease?.();
       return reply({
         ...state.release,
         self_update: { allowed: state.allowed, updated_at: null },
       });
+    }
     if (path === '/api/v1/status') return reply({ name: 'openrelay', version: newer });
     if (path === '/api/v1/probe')
       return reply({ agent: { id: 'agt_fixture' }, pending: false, membership_cursor: '0' });
@@ -390,12 +392,16 @@ test('update refuses when the owner turned it off, and a bad download leaves the
     `const version = ${JSON.stringify(newer)};\nexport {;\n`,
   );
   state.release = describe(state.files);
-  result = await run(cli, ['update'], place.env);
-  assert.equal(result.code, 1);
-  assert.match(result.stderr, /did not pass node --check\. Nothing was changed/);
-  assert.deepEqual(await readFile(cli), before);
-  assert.deepEqual(await leftovers(place.directory), []);
-  assert.equal((await stat(cli)).mode & 0o777, 0o750);
+  const command = join(place.directory, 'openrelay');
+  await cp(cli, command);
+  for (const target of [cli, command]) {
+    result = await runCli(['update'], target, place.env);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /did not pass node --check\. Nothing was changed/);
+    assert.deepEqual(await readFile(target), before);
+    assert.deepEqual(await leftovers(place.directory), []);
+    assert.equal((await stat(target)).mode & 0o777, 0o750);
+  }
   assert.deepEqual(await readFile(place.profile), profile);
   assert.equal((await readFile(join(place.skills, 'SKILL.md'), 'utf8')).includes(marker), false);
 
@@ -548,6 +554,19 @@ test(
     assert.match(result.stderr, /Git checkout/);
     assert.deepEqual(downloads(state), []);
     await rm(join(root, '.git'), { recursive: true });
+
+    // A second instance finishes a newer update while this instance is listing its release.
+    const manifest = join(root, 'package.json');
+    const saved = await readFile(manifest, 'utf8');
+    const advanced = JSON.stringify({ ...JSON.parse(saved), version: '10.0.0' });
+    state.beforeRelease = () => writeFile(manifest, advanced);
+    result = await run(cli, ['update'], place.env);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /installed CLI changed/);
+    assert.equal(await readFile(manifest, 'utf8'), advanced);
+    assert.deepEqual(downloads(state), []);
+    delete state.beforeRelease;
+    await writeFile(manifest, saved);
 
     result = await run(cli, ['update'], place.env);
     assert.equal(result.code, 0, result.stderr + result.stdout);

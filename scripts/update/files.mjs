@@ -107,9 +107,10 @@ export function packageFiles(archive) {
   return files;
 }
 
-/** @param {string} target @param {string} staged */
-function checkJavaScript(target, staged) {
-  if (/\.(?:mjs|js)$/.test(target)) {
+/** @param {string} target @param {string} staged @param {string} [entry] */
+function checkJavaScript(target, staged, entry) {
+  // A standalone download can be renamed to an extensionless command.
+  if (target === entry || /\.(?:mjs|js)$/.test(target)) {
     const checked = spawnSync(process.execPath, ['--check', staged], {
       encoding: 'utf8',
       timeout: 60000,
@@ -124,8 +125,9 @@ function checkJavaScript(target, staged) {
  * Writes every new file beside the one it replaces, with that file's permissions, and checks the
  * JavaScript with node --check. Throws, leaving nothing behind, when any check fails.
  * @param {Map<string, { bytes: Buffer, mode?: number }>} targets
+ * @param {string} [entry] The installed JavaScript entry point, whatever its name.
  */
-export async function stage(targets) {
+export async function stage(targets, entry) {
   const id = randomBytes(6).toString('hex');
   /** @type {{ target: string, staged: string, backup: string, existed: boolean }[]} */
   const staged = [];
@@ -146,7 +148,7 @@ export async function stage(targets) {
       staged.push(item);
       await writeFile(item.staged, bytes, { flag: 'wx' });
       await chmod(item.staged, existing ? existing.mode & 0o7777 : (mode ?? 0o644));
-      checkJavaScript(target, item.staged);
+      checkJavaScript(target, item.staged, entry);
     }
   } catch (error) {
     await Promise.all(staged.map((item) => rm(item.staged, { force: true })));

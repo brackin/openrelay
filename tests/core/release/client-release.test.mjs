@@ -7,9 +7,21 @@ import { readFile } from 'node:fs/promises';
 import pkg from '../../../package.json' with { type: 'json' };
 import { minimumVersion, releaseNotes } from '../../../scripts/build/release-notes.mjs';
 import { compareVersions } from '../../../scripts/update/version.mjs';
+import { checkedRelease } from '../../../scripts/update/manifest.mjs';
 import { conversationFixture, origin, worker } from '../../helpers/conversation-api.mjs';
 
 const readRelease = async () => JSON.parse(await readFile('public/openrelay-release.json', 'utf8'));
+
+test('release comparison rejects leading zeros only in numeric prerelease identifiers', async () => {
+  const release = await readRelease();
+  for (const version of ['1.0.0-01', '1.0.0-alpha.00', '1.0.0-1.003+build']) {
+    assert.equal(compareVersions(version, '1.0.0-1'), null);
+    assert.equal(compareVersions('1.0.0-1', version), null);
+    assert.throws(() => checkedRelease({ ...release, version }), /invalid CLI release/);
+  }
+  assert.equal(compareVersions('1.0.0-0', '1.0.0-1'), -1);
+  assert.equal(compareVersions('1.0.0-01alpha+001', '1.0.0-01alpha+2'), 0);
+});
 
 test('the generated release names this build, every download checksum and the change notes', async () => {
   const release = await readRelease();
