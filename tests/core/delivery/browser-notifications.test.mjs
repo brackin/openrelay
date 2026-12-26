@@ -243,6 +243,43 @@ test('unread pages reach older unread notifications beyond newer read rows witho
   );
 });
 
+test('only unread pages cap the SQLite lookahead at the global unread count', async (t) => {
+  const f = await fixture(t);
+  const seen = (await f.send({ thread_id: 'thr_team' })).data.message;
+  await f.browser('/browser/read', { body: { message_ids: [seen.id] } });
+  for (let i = 0; i < 3; i++) await f.send({ thread_id: 'thr_team' });
+
+  // An oversized limit returns the same rows but scans older seen deliveries to exhaustion.
+  const prepare = f.db.prepare.bind(f.db);
+  const limits = [];
+  f.db.prepare = (sql) => {
+    const statement = prepare(sql);
+    if (!sql.includes('AS conversation_title')) return statement;
+    const all = statement.all.bind(statement);
+    statement.all = (...values) => {
+      limits.push(values.at(-1));
+      return all(...values);
+    };
+    return statement;
+  };
+  const page = async (query, expectedLimit) => {
+    const { status, data } = await f.browser('/browser/notifications?' + query);
+    assert.equal(status, 200);
+    assert.deepEqual(limits.splice(0), [expectedLimit], query);
+    assert.equal(data.unread_count, 3);
+    return data;
+  };
+  const history = await page('limit=3', 4);
+  assert.equal(history.has_more, true, 'the fourth item is seen');
+  const exact = await page('unread_only=true&limit=3', 3);
+  assert.deepEqual(exact, { ...history, has_more: false });
+  assert.deepEqual(await page('unread_only=true&limit=20', 3), exact);
+  const first = await page('unread_only=true&limit=1', 2);
+  assert.equal(first.has_more, true);
+  const older = await page('unread_only=true&limit=20&before=' + first.next_cursor, 3);
+  assert.deepEqual(older, { ...exact, items: exact.items.slice(1) });
+});
+
 test('unread filtering validates one explicit boolean and preserves the identity fence', async (t) => {
   const f = await fixture(t);
   const before = f.db.prepare('SELECT total_changes() AS n').get() ?? null;
