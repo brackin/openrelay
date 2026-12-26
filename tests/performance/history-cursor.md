@@ -19,7 +19,9 @@ The benchmark signs in as the owner and calls the built API in process against m
 
 ## Measurements
 
-These are median milliseconds per request on macOS arm64 with Node 24.23.0 and SQLite 3.54.1, from `d7639ac` to this change. Each cell reports the median of three run medians. In each run, the two builds alternate which handles the request first on the same fixture, with three warmups and 35 timed requests per build and case. Times include authentication, database work, serialization and response parsing. CPU time covers the main thread.
+These are median milliseconds per request on macOS arm64 with Homebrew Node 24.23.0 and SQLite 3.55.0, from `d7639ac` to this change. The benchmark reads `sqlite_version()` from the fixture connection because this Node build reports 3.54.1 in `process.versions.sqlite`.
+
+Each cell reports the median of three run medians. In each run, the two builds alternate which handles the request first on the same fixture, with three warmups and 35 timed requests per build and case. Times include authentication, database work, serialization and response parsing. CPU time covers the main thread.
 
 | Messages | API path | Newest wall time | Deep wall time | Deep CPU time | Deep speedup |
 | ---: | --- | ---: | ---: | ---: | ---: |
@@ -37,3 +39,16 @@ All four deep pages improved at 200,000 messages. The root lists still filter re
 The first pages and the 500-message cases were mixed. The largest wall-time increase was 0.759 ms for the small conversation’s first root page. Its CPU time rose from 2.029 to 2.093 ms. At 200,000 messages, the newest reply page increased by 0.163 ms wall time and 0.124 ms CPU time. No speedup is assumed for these cases.
 
 Other test suites ran on the same host. In an earlier check with separate processes, the baseline’s first Team page at 500 messages ranged from 0.716 to 16.741 ms across five runs of seven timed calls. Pairing the requests reduces the effect of changing load. These in-memory timings exclude disk I/O, network latency and browser rendering.
+
+### SQLite version check
+
+We repeated the comparison on macOS arm64, alternating the official Node 24.24.0 binary (SQLite 3.54.1) with Homebrew Node 24.23.0 (SQLite 3.55.0). On both versions, the fix added the sequence bound to the query plans for deep descending pages of threads, roots and replies. The table shows median wall time in milliseconds at 200,000 messages across three new paired runs per runtime against `d7639ac`.
+
+| API path | 3.54.1 newest | 3.54.1 deep | 3.55.0 newest | 3.55.0 deep |
+| --- | ---: | ---: | ---: | ---: |
+| `/threads/thr_team` | 0.757 → 1.071 | 14.159 → 1.433 | 0.411 → 0.420 | 13.631 → 1.263 |
+| `/team` | 1.573 → 1.740 | 10.375 → 1.952 | 2.780 → 2.571 | 11.873 → 1.902 |
+| `/threads/thr_team/topics` | 1.647 → 1.546 | 8.815 → 1.329 | 1.897 → 2.104 | 11.973 → 2.209 |
+| `/topics/{id}` | 0.404 → 0.376 | 9.337 → 0.575 | 0.767 → 0.374 | 15.694 → 1.008 |
+
+First pages and small histories again had mixed results. Across both runtimes at 500 messages, the largest increase was 0.387 ms for the first conversation root page on SQLite 3.54.1.

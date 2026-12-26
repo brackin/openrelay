@@ -83,9 +83,7 @@ async function measure(f, [route, include], after, messages) {
   );
 }
 
-console.log(
-  JSON.stringify({ node: process.version, sqlite: process.versions.sqlite, warmup, samples }),
-);
+let reportedRuntime = false;
 for (const messages of [500, 200000]) {
   for (const [topicSize, routes] of [
     [5, mixed],
@@ -93,6 +91,12 @@ for (const messages of [500, 200000]) {
   ]) {
     const f = await seed(messages, topicSize);
     try {
+      if (!reportedRuntime) {
+        // Node can dynamically load a different SQLite version than it was built with.
+        const { sqlite } = f.db.prepare('SELECT sqlite_version() AS sqlite').get();
+        console.log(JSON.stringify({ node: process.version, sqlite, warmup, samples }));
+        reportedRuntime = true;
+      }
       for (const route of routes) {
         const newest = await measure(f, route, 0, messages);
         const deep = await measure(f, route, 201, messages);
