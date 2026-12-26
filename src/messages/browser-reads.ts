@@ -104,10 +104,17 @@ const changes = operation({
       ),
   }),
   run({ env, p }) {
-    // This route runs before Team enrollment and performs no writes. Cast in SQL
-    // so SQLite counters remain exact even beyond JavaScript's safe integers.
-    const changed = one(
-      env.DB,
+    const changed = changeSummary(env.DB, p.id);
+    return reply({ ...changed, tasks: taskChangeToken(env.DB, p.id) });
+  },
+});
+
+// Keep the counters in one snapshot and skip the closed_topics scan on idle polls.
+// Cast in SQL so counters remain exact beyond JavaScript's safe integers.
+const changeSummary = lastSummary(
+  (db: Db, viewer: string) =>
+    one(
+      db,
       shape({
         messages: text,
         reads: text,
@@ -131,12 +138,10 @@ const changes = operation({
       CAST(COALESCE((SELECT MAX(id) FROM owner_questions),0) AS TEXT) AS owner_questions,
       CAST(COALESCE((SELECT MAX(id) FROM message_edits),0) AS TEXT) AS edits,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(closed_at),'') FROM closed_topics) AS closed_topics`,
-      p.id,
-    );
-    if (!changed) fail(503, 'unavailable', 'Conversation changes are temporarily unavailable.');
-    return reply({ ...changed, tasks: taskChangeToken(env.DB, p.id) });
-  },
-});
+      viewer,
+    ) ?? fail(503, 'unavailable', 'Conversation changes are temporarily unavailable.'),
+);
+
 const unreadConversations = lastSummary((db: Db, viewer: string) =>
   rows(
     db,
