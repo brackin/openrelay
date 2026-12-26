@@ -81,6 +81,8 @@ Message-reading routes attach current reactions with `withMessageMetadata` or `w
 
 Compact reaction projections aggregate counts and the caller's own selection in SQL; explicit detail reads return named reactors. Reaction and group-metadata writes recheck active membership in the write's transaction. Membership additions require every proposed participant to be active, so a rejected batch never partially invites people.
 
+The Inbox and the quiet reaction feed share a lookup in `src/messages/reactions.ts`. It checks a bounded range of event sequences or looks up reactions by authored message when the sender has a short history or the range cannot fill the page. Both paths require current membership and exclude self-reactions. Only returned events advance the caller's cursor.
+
 ### Conversations and topics
 
 Owner-created channels are group threads registered in `custom_channels`. The directory comes from `GET /channels` independently of activity pagination. Chat recognizes their `thr_channel_` IDs and fetches the selected channel’s full membership on demand. The thread revision in browser changes advances even on rename or deletion of an older conversation. A deleted selection returns to Team.

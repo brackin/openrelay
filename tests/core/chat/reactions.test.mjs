@@ -272,6 +272,97 @@ test('quiet update feed reports only others on own accessible messages, with dur
   );
 });
 
+async function authorHistory(t) {
+  const f = await conversationFixture(t);
+  assert.equal((await f.call('/channels')).status, 200);
+  f.db
+    .prepare(`
+    WITH RECURSIVE posts(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM posts WHERE i<300)
+    INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash)
+      SELECT 'post_'||i,'thr_team',?,'text','"Example"',i,'fixture' FROM posts`)
+    .run(f.a.id);
+  return f;
+}
+
+test('quiet pages span gaps without leaking excluded reactions through cursors or has_more', async (t) => {
+  const f = await authorHistory(t);
+  const former = (await f.send({ to: [f.b.id] })).data.message;
+  const other = (await f.send({ to: [f.c.id] }, f.b)).data.message;
+  const insert = f.db
+    .prepare(`INSERT INTO reaction_events(seq,message_seq,principal_id,emoji,action)
+    VALUES (?,?,?,'👍','added')`);
+  const first = 9007199254740993n,
+    middle = first + 256n,
+    last = 9223372036854775807n;
+  insert.run(first, 1, f.b.id);
+  insert.run(first + 1n, 1, f.a.id);
+  insert.run(first + 2n, former.seq, f.b.id);
+  insert.run(first + 3n, other.seq, f.c.id);
+  insert.run(middle, 2, f.c.id);
+  insert.run(last - 3n, 3, f.b.id);
+  insert.run(last - 2n, former.seq, f.b.id);
+  insert.run(last - 1n, 3, f.a.id);
+  insert.run(last, other.seq, f.c.id);
+  f.db
+    .prepare('DELETE FROM thread_members WHERE thread_id=? AND principal_id=?')
+    .run(former.thread_id, f.a.id);
+  const before = await unchangedState(f);
+  // The first window has exactly one visible event. The lookahead is just outside it.
+  const page = (await f.call('/reactions/updates?limit=1&after=' + (first - 1n))).data;
+  assert.equal(page.next_cursor, String(first));
+  assert.equal(page.has_more, true);
+  const inbox = (await f.call('/inbox?reaction_limit=1&reaction_after=' + first)).data;
+  assert.equal(inbox.reaction_updates.next_cursor, String(middle));
+  assert.equal(inbox.reaction_updates.has_more, true);
+  const recent = (await f.call('/reactions/updates?limit=2')).data;
+  assert.deepEqual(
+    recent.items.map((item) => item.seq),
+    [String(middle), String(last - 3n)],
+  );
+  assert.equal(recent.has_more, false);
+  const tail = (await f.call('/reactions/updates?limit=1&after=' + (last - 4n))).data;
+  assert.deepEqual(tail.items, recent.items.slice(-1));
+  assert.equal(tail.has_more, false);
+  assert.deepEqual((await f.call('/reactions/updates?after=' + tail.next_cursor)).data, {
+    items: [],
+    next_cursor: String(last - 3n),
+    has_more: false,
+  });
+  assert.deepEqual(await unchangedState(f), before);
+});
+
+test('reaction updates seek by event sequence for busy authors and use sender indexes for short histories', async (t) => {
+  const { db, call, b } = await authorHistory(t);
+  db.prepare(`INSERT INTO message_reactions(message_seq,principal_id,emoji)
+    SELECT seq,?,'👍' FROM messages ORDER BY seq`).run(b.id);
+  const prepare = db.prepare.bind(db);
+  const plans = [];
+  db.prepare = (sql) => {
+    if (sql.includes('reaction_events'))
+      plans.push(
+        prepare('EXPLAIN QUERY PLAN ' + sql)
+          .all()
+          .map((row) => row.detail)
+          .join('\n'),
+      );
+    return prepare(sql);
+  };
+  assert.equal((await call('/reactions/updates?after=300')).data.items.length, 0);
+  assert.match(plans[0], /SEARCH e USING INTEGER PRIMARY KEY/);
+  assert.doesNotMatch(plans[0], /SEARCH m |SCAN|TEMP B-TREE/);
+  assert.equal((await call('/reactions/updates')).data.next_cursor, '300');
+  assert.equal((await call('/reactions/updates?after=0')).data.next_cursor, '20');
+  assert.equal(plans.length, 3);
+  for (const plan of plans.slice(1)) {
+    assert.match(plan, /SEARCH e USING INTEGER PRIMARY KEY \(rowid>\? AND rowid<\?\)/);
+    assert.match(plan, /SEARCH m USING INTEGER PRIMARY KEY/);
+    assert.doesNotMatch(plan, /SCAN|TEMP B-TREE|messages_sender/);
+  }
+  assert.deepEqual((await call('/reactions/updates', b)).data.items, []);
+  assert.match(plans.at(-1), /messages_sender_seq/);
+  assert.match(plans.at(-1), /reaction_events_message/);
+});
+
 test('feed rejects malformed cursors and preserves 64-bit event sequences without reading any body', async (t) => {
   const f = await conversationFixture(t),
     message = (await f.send({ thread_id: 'thr_team' })).data.message;
