@@ -3,7 +3,17 @@ import type { Env } from '../types';
 import type { z } from 'zod/v4';
 import type { WakeWebhookStatus } from '../status-schemas';
 import { WEBHOOK_STATES } from '../../scripts/shared/routes.mjs';
-import { literal, many, parseJsonColumn, run, shape, text, num, maybe } from '../db';
+import {
+  ignoreInternalWrites,
+  literal,
+  many,
+  parseJsonColumn,
+  run,
+  shape,
+  text,
+  num,
+  maybe,
+} from '../db';
 import { loopback, usableToken } from '../security';
 
 const timestamp = (value: unknown) => (typeof value === 'string' ? value : null);
@@ -36,7 +46,7 @@ export function nativeWebhookStatus(
 export function recordInboxCheck(env: Env, principal: string) {
   const now = new Date().toISOString();
   try {
-    run(
+    const changes = run(
       env.DB,
       `INSERT INTO agent_receiving_activity(principal_id, last_checked_at) VALUES (?, ?)
       ON CONFLICT(principal_id) DO UPDATE SET last_checked_at = excluded.last_checked_at
@@ -45,6 +55,7 @@ export function recordInboxCheck(env: Env, principal: string) {
       now,
       new Date(Date.now() - 30000).toISOString(),
     );
+    ignoreInternalWrites(env.DB, changes);
   } catch {
     console.warn(JSON.stringify({ code: 'receiving_activity_unavailable' }));
   }
@@ -54,7 +65,7 @@ export function recordInboxCheck(env: Env, principal: string) {
 export function recordContextRead(env: Env, principal: string) {
   const now = new Date().toISOString();
   try {
-    run(
+    const changes = run(
       env.DB,
       `INSERT INTO agent_context_activity(principal_id, last_context_at) VALUES (?, ?)
       ON CONFLICT(principal_id) DO UPDATE SET last_context_at = excluded.last_context_at
@@ -63,6 +74,7 @@ export function recordContextRead(env: Env, principal: string) {
       now,
       new Date(Date.now() - 30000).toISOString(),
     );
+    ignoreInternalWrites(env.DB, changes);
   } catch {
     console.warn(JSON.stringify({ code: 'context_activity_unavailable' }));
   }
