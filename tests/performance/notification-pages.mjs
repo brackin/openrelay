@@ -35,10 +35,13 @@ async function measure(read, prepare, unread) {
   return { wall_ms: median(wall), cpu_ms: median(cpu) };
 }
 
-console.log({ node: process.version, sqlite: process.versions.sqlite, warmup, samples, limit });
-for (const messages of [1000, 100000]) {
+for (const [index, messages] of [1000, 100000].entries()) {
   const { db, call, session } = await conversationFixture({ after() {} });
   try {
+    if (index === 0) {
+      const { sqlite } = db.prepare('SELECT sqlite_version() AS sqlite').get();
+      console.log({ node: process.version, sqlite, warmup, samples, limit });
+    }
     const browser = { key: null, headers: { Cookie: await session() } };
     const read = (params) => call('/browser/notifications?' + params, browser);
     assert.equal((await call('/channels', browser)).status, 200);
