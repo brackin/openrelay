@@ -43,11 +43,13 @@ function close(env: Env, rootId: string, ownerId: string) {
     rootId,
     ownerId,
   );
+  // Check each pending recipient by ID. An IN list of agents makes SQLite probe every
+  // message for every agent, including archived agents who never received it.
   run(
     env.DB,
     `UPDATE deliveries SET settled=1,acked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
     WHERE acked_at IS NULL AND message_seq IN (SELECT seq FROM messages WHERE id=? OR topic_root_id=?)
-    AND recipient_id IN (SELECT id FROM principals WHERE kind='agent')`,
+    AND EXISTS (SELECT 1 FROM principals WHERE id=deliveries.recipient_id AND kind='agent')`,
     rootId,
     rootId,
   );
