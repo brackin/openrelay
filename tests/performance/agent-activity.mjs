@@ -18,9 +18,12 @@ function timer() {
   };
 }
 
-async function ownerSession({ call, owner, url }) {
-  for (let i = 0; i < agents; i++)
-    await call('/agents', owner.access_key, { name: 'Example ' + i });
+async function sessions({ call, owner, url }) {
+  let agentKey;
+  for (let i = 0; i < agents; i++) {
+    const agent = await call('/agents', owner.access_key, { name: 'Example ' + i });
+    agentKey ??= agent.token.token;
+  }
   const login = await fetch(
     url + '/api/v1/session',
     jsonInit({
@@ -37,7 +40,7 @@ async function ownerSession({ call, owner, url }) {
     return response.json();
   };
   await get('/team?metadata_only=1');
-  return get;
+  return { get, probe: () => call('/probe', agentKey) };
 }
 
 async function measure(db, read, check) {
@@ -57,7 +60,7 @@ async function measure(db, read, check) {
   return { first, wall_ms: median('wall_ms'), cpu_ms: median('cpu_ms') };
 }
 
-async function activity({ db, get }, state, { ack = null, pending = 0 } = {}) {
+async function activity({ db, get, probe }, state, { ack = null, pending = 0 } = {}) {
   const presence = await measure(
     db,
     () => get('/agents/presence'),
@@ -78,7 +81,10 @@ async function activity({ db, get }, state, { ack = null, pending = 0 } = {}) {
       }
     },
   );
-  console.log(JSON.stringify({ state, presence, receiving }));
+  const agentProbe = await measure(db, probe, (result) =>
+    assert.equal(result.pending, pending > 0),
+  );
+  console.log(JSON.stringify({ state, presence, receiving, probe: agentProbe }));
 }
 
 function write(db, operation, sql) {
@@ -93,10 +99,13 @@ function write(db, operation, sql) {
 }
 
 async function run(f, messages) {
+  // The synchronous fixture inserts can outlast the server's default idle timeout.
+  f.app.server.keepAliveTimeout = 60_000;
   const db = f.app.database;
-  const get = await ownerSession(f);
-  const fixture = { db, get };
-  console.log(JSON.stringify({ messages, agents }));
+  const fixture = { db, ...(await sessions(f)) };
+  // Node can dynamically link a different SQLite version than process.versions.sqlite.
+  const { sqlite } = db.prepare('SELECT sqlite_version() AS sqlite').get();
+  console.log(JSON.stringify({ messages, agents, sqlite }));
   db.exec(`
     WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<${messages})
     INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash,created_at)
@@ -127,7 +136,6 @@ async function run(f, messages) {
 console.log(
   JSON.stringify({
     node: process.version,
-    sqlite: process.versions.sqlite,
     warmup: 3,
     samples: 11,
   }),

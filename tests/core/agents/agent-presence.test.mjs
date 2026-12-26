@@ -231,12 +231,12 @@ test('upgrading preserves real ACKs behind newer settlements and leaves pending 
   assert.equal(after.pending_count, 0);
 });
 
-test('presence and receiving seek the last ACK by recipient and settlement state', async (t) => {
+test('activity and probe queries seek real ACKs and pending deliveries separately', async (t) => {
   const { db, call, owner } = await conversationFixture(t);
   const prepare = db.prepare.bind(db);
   const plans = [];
   db.prepare = (sql) => {
-    if (sql.includes('AS last_ack_at'))
+    if (sql.includes('AS last_ack_at') || sql.includes('AS membership_cursor'))
       plans.push(
         prepare('EXPLAIN QUERY PLAN ' + sql)
           .all()
@@ -247,11 +247,17 @@ test('presence and receiving seek the last ACK by recipient and settlement state
   };
   for (const path of ['/agents/presence', '/agents/receiving'])
     assert.equal((await call(path, { key: owner.key })).status, 200);
-  assert.equal(plans.length, 2);
-  for (const plan of plans)
+  assert.equal((await call('/probe')).status, 200);
+  assert.equal(plans.length, 3);
+  const [presence, receiving, probe] = plans;
+  for (const plan of [presence, receiving])
     assert.match(
       plan,
-      /USING COVERING INDEX deliveries_recipient_settled_ack \(recipient_id=\? AND settled=\?\)/,
+      /SEARCH d USING COVERING INDEX deliveries_recipient_settled_ack \(recipient_id=\? AND settled=\?\)/,
     );
-  assert.match(plans[1], /USING COVERING INDEX deliveries_pending \(recipient_id=\?\)/);
+  // SQLite 3.54 calls this INDEX and 3.55 calls it COVERING INDEX. Both the count
+  // and oldest pending sequence must search the partial index for this recipient.
+  const pending = /SEARCH \w+ USING (?:COVERING )?INDEX deliveries_pending \(recipient_id=\?\)/g;
+  assert.equal(receiving.match(pending)?.length, 2, receiving);
+  assert.equal(probe.match(pending)?.length, 1, probe);
 });

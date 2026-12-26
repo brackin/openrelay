@@ -213,11 +213,13 @@ const probe = operation({
     if (p.kind !== 'agent') fail(403, 'agent_required', 'Only an Agent may probe its inbox.');
     // Memberships are append-only through the API. Their own rowids also detect
     // joining an older thread, unlike the rowid of the thread itself.
+    // Keep idle probes on the pending index even when SQLite prefers the full ACK history.
     const { pending, membership_cursor } = one(
       env.DB,
       shape({ pending: num, membership_cursor: column }),
       `SELECT
-      EXISTS (SELECT 1 FROM deliveries WHERE recipient_id = ? AND acked_at IS NULL ${query.attention_only ? 'AND wake_requested = 1' : ''}) AS pending,
+      EXISTS (SELECT 1 FROM deliveries INDEXED BY deliveries_pending
+        WHERE recipient_id = ? AND acked_at IS NULL ${query.attention_only ? 'AND wake_requested = 1' : ''}) AS pending,
       (SELECT CAST(COALESCE(MAX(rowid), 0) AS TEXT) FROM thread_members WHERE principal_id = ?) AS membership_cursor`,
       p.id,
       p.id,
