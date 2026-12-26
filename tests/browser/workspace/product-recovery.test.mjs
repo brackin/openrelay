@@ -92,7 +92,7 @@ test(
   async (t) => {
     const { page, base, api, owner } = await fixture(t);
     const { instructions } = await api('/coordination', owner.access_key);
-    await page.route('**/api/v1/agents/receiving', (route) =>
+    await page.route('**/api/v1/agents/receiving*', (route) =>
       route.fulfill({ status: 503, json: { error: { message: 'Delivery status unavailable' } } }),
     );
     await page.goto(base + '/agents.html');
