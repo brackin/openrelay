@@ -74,9 +74,12 @@ type FeedPage = {
   unreadOnly: boolean;
   unreadCount: number;
 };
-/** The page's notifications, newest first, with one extra row to tell whether more remain. */
+/** The page's notifications, newest first, with up to one extra row to detect more. */
 function addressedPage(db: Db, principal: string, page: FeedPage) {
   if (page.latest === '0' || (page.unreadOnly && page.unreadCount === 0)) return [];
+  // Stop at the last unread match instead of scanning older seen deliveries for another.
+  // The global count remains an upper bound even when a cursor excludes newer matches.
+  const lookahead = page.limit + 1;
   return many(
     db,
     isNotificationRow,
@@ -98,7 +101,7 @@ function addressedPage(db: Db, principal: string, page: FeedPage) {
     principal,
     page.latest,
     ...(page.before === null ? [] : [page.before]),
-    page.limit + 1,
+    page.unreadOnly ? Math.min(lookahead, page.unreadCount) : lookahead,
   );
 }
 const notification = (row: Decoded<typeof isNotificationRow>) => ({

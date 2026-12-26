@@ -389,6 +389,60 @@ test('a status is a heartbeat: it keeps long work showing, and a post after it s
   assert.deepEqual(await shown(), []);
 });
 
+test('unscoped heartbeats resolve tied pickups separately for each agent and follow new reads', async (t) => {
+  const f = await workingFixture(t);
+  const root = await f.post({ thread_id: 'thr_team' }, f.owner);
+  const reply = await f.post({ reply_to: root.id }, f.owner);
+  const other = await f.post({ thread_id: 'thr_random' }, f.owner);
+  const read = (agent, message) =>
+    expectStatus(200, f.call('/messages/' + message.id, { key: agent.key }));
+  // The descending read-time index visits the last inserted read first on a tie.
+  // Within Team the highest message sequence still determines the topic.
+  await read(f.a, other);
+  await read(f.a, reply);
+  await read(f.a, root);
+  await read(f.b, root);
+  await read(f.b, other);
+  const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const tied = ago(10);
+  f.db.prepare('UPDATE message_reads SET read_at=?').run(tied);
+  for (const agent of [f.a, f.b]) {
+    await expectStatus(
+      200,
+      f.call('/me/working', {
+        method: 'PUT',
+        key: agent.key,
+        body: { text: 'Checking ' + agent.id },
+      }),
+    );
+  }
+  const shown = async () =>
+    (await f.working()).threads.flatMap(({ thread_id, agents }) =>
+      agents.map(({ principal_id, topic_root_id, status }) => [
+        thread_id,
+        principal_id,
+        topic_root_id,
+        status,
+      ]),
+    );
+  const random = (agent) => ['thr_random', agent.id, null, 'Checking ' + agent.id];
+  assert.deepEqual(await shown(), [
+    random(f.b),
+    ['thr_team', f.a.id, root.id, 'Checking ' + f.a.id],
+  ]);
+
+  // Reuse the same prepared query after the order changes. A later ACK must not
+  // make the unscoped heartbeat fall back to a different conversation.
+  f.db
+    .prepare('UPDATE message_reads SET read_at=? WHERE principal_id=? AND message_seq=?')
+    .run(ago(5), f.a.id, other.seq);
+  assert.deepEqual(await shown(), [random(f.b), random(f.a)]);
+  await expectStatus(200, f.call('/messages/' + other.id + '/ack', { key: f.a.key, body: {} }));
+  assert.deepEqual(await shown(), [random(f.b)]);
+  await f.post({ thread_id: 'thr_random' }, f.b);
+  assert.deepEqual(await shown(), []);
+});
+
 test('several agents work in one conversation, longest first, and a disabled agent drops out', async (t) => {
   const f = await workingFixture(t);
   await f.post({ thread_id: 'thr_team', content: 'Everyone: ideas?' }, f.owner);
@@ -525,22 +579,27 @@ test('migration 0038 indexes existing reads unchanged, and the working query nev
     const found = agentsWorking(env, { ...viewer, name: viewer.id, active: 1 }, new Date());
     assert.equal(found[0]?.thread_id, sent.thread_id);
     assert.equal(statements.length, 1);
-    const plan = f.db
+    const steps = f.db
       .prepare('EXPLAIN QUERY PLAN ' + statements[0].sql)
-      .all(...statements[0].params)
-      .map((row) => row.detail);
+      .all(...statements[0].params);
+    const plan = steps.map((row) => row.detail);
+    const beat = steps.find((step) => step.detail === 'MATERIALIZE beat');
+    assert.ok(beat, plan.join('\n'));
     assert.ok(
       plan.some((step) =>
         step.startsWith('SEARCH r USING INDEX message_reads_read_at (read_at>?)'),
       ),
       plan.join('\n'),
     );
-    for (const step of plan)
+    for (const { detail, parent } of steps) {
+      // Only the once-per-query heartbeat lookup may scan the one-row-per-agent statuses.
+      if (parent === beat.id && detail === 'SCAN ws') continue;
       assert.doesNotMatch(
-        step,
-        /^SCAN (r|m|d|s|a|x|tm|re|rm|ws)\b/,
-        'only the small CTE and JSON lists are scanned',
+        detail,
+        /^SCAN (r|hr|br|q|m|hm|bm|d|s|a|x|tm|re|rm|ws)\b/,
+        'working reads must use indexed history lookups',
       );
+    }
   }
 });
 

@@ -33,9 +33,9 @@ export function tx(database, fn) {
   }
 }
 
-// Background outbox queue bookkeeping writes never change workspace content. Storing the
-// exact SQLite row-change count under a shared symbol on the connection lets both unbundled
-// server dispatchers and the bundled worker share the same counter.
+// Outbox bookkeeping and agent check-in timestamps don't affect cached summaries.
+// Count only direct changes so trigger writes still invalidate them. The shared symbol
+// lets the unbundled dispatchers and bundled worker use the same connection counter.
 const IGNORED_WRITES = Symbol.for('openrelay.ignoredWrites');
 /** @param {DatabaseSync} database @param {number} changes */
 export function ignoreInternalWrites(database, changes) {

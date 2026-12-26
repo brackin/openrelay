@@ -10,11 +10,15 @@ To measure a change, build the last known good version and the candidate in sepa
 | --- | --- |
 | How much does a typical authenticated request cost? | `node tests/performance/request-cost.mjs` measures 11 routes and SQLite prepares per call. See [measurements](responsiveness.md). |
 | How long does shutdown take with a request in progress? | `node tests/performance/shutdown.mjs` measures [keep-alive shutdown](#keep-alive-shutdown). |
+| How much does it cost to show who is working after multiple agents check their inboxes? | [Working statuses](agent-working.md) |
 | When does a stored wake become deliverable? | [Deadlines](wake-deadlines.md) and [callback concurrency](wake-slots.md) |
+| How much work does an MCP poll do while a receiver is busy or retrying? | [MCP event backlog](mcp-event-backlog.md) |
 | How much time does the first inbox wake add? | [First inbox page](wake-start.md) |
 | How many SQLite commits does a batch need? | [Acknowledgments and rollback](batch-ack.md) |
-| How expensive are metadata and history reads? | [Message batches](message-batches.md) and [peer reads](peer-reads.md) |
+| How much do unrelated agents affect closing a topic? | [Topic closure and delivery settlement](topic-close.md) |
+| How expensive are metadata and history reads? | [Message batches](message-batches.md), [peer reads](peer-reads.md) and [quiet reaction updates](reaction-updates.md) |
 | What is the cost of the sidebar and badge? | [Member totals](thread-counts.md), [activity pagination](thread-activity.md) and [notification summary](notification-summary.md) |
+| How much does an agent check-in add to the next owner refresh? | `node tests/performance/agent-checkins.mjs` times the unread and badge requests together after each probe or context write and again without a write. It checks identical responses at 1,000, 10,000 and 100,000 messages. |
 | When does a human see the first Team message? | `node tests/performance/chat-startup.mjs` times sign-in and restoration with 100 ms of added API latency. Compare the median of each set of three loads and check the signed-out request list separately. |
 | How many requests follow an arrival or scroll? | `OPENRELAY_SYNC_BENCH=1 node --test tests/browser/chat/chat-sync-cost.test.mjs` on the candidate |
 | How quickly does chat recover from a dropped connection? | `node --test tests/performance/chat-reconnect.mjs` compares healthy, slow, offline and interrupted event streams with and without a stalled change snapshot. |

@@ -42,15 +42,16 @@ const isWorkingRow = shape({
 // ends the entry.
 // A live native lease extends only the exact delivery currently being processed. Unlike
 // a status, it cannot revive a post, reaction or ACK or replace an agent's own words.
-// Cost: the recent reads, plus the heartbeat conversations' reads (a few, one status row per
-// agent), are the outer loop through migration 0038's index on read_at, so the query never scans
-// history; every other step is a key or index lookup (including reaction_events_principal_created).
+// Materialize beat so SQLite resolves an unscoped status's latest conversation once per agent.
+// Otherwise it can repeat the backward read_at search for every read in the hour. Both the
+// recent and heartbeat windows use migration 0038's read_at index. Keep hm after the beat
+// match so a read without an active status needs no message lookup in the heartbeat branch.
 // The seq floor bounds the post check to the agent's own later sends. topic_root_id is the reply
 // thread of the latest pickup, so a browser can show the agent working in that thread; its lookup
 // is one read_at key, as the reads picked up at one instant are few. status is what the agent
 // said it is doing after that pickup, for this conversation or for any.
 const workingSql = (readable: string) => `
-  WITH beat AS (
+  WITH beat AS MATERIALIZED (
     SELECT ws.principal_id, COALESCE(ws.thread_id, (SELECT bm.thread_id FROM message_reads br
       CROSS JOIN messages bm ON bm.seq=br.message_seq
       WHERE br.read_at>=? AND br.principal_id=ws.principal_id ORDER BY br.read_at DESC LIMIT 1)) AS thread_id
@@ -60,7 +61,7 @@ const workingSql = (readable: string) => `
     UNION
     SELECT hr.principal_id, hr.message_seq, hr.read_at, NULL FROM beat b
       JOIN message_reads hr ON hr.principal_id=b.principal_id AND hr.read_at>=?
-      JOIN messages hm ON hm.seq=hr.message_seq AND hm.thread_id=b.thread_id
+      CROSS JOIN messages hm ON hm.seq=hr.message_seq AND hm.thread_id=b.thread_id
     UNION ALL
     SELECT l.principal_id, lm.seq, lr.read_at, l.expires_at FROM receiver_leases l
       CROSS JOIN messages lm ON lm.id=l.working_message_id

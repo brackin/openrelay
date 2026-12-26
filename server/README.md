@@ -25,7 +25,7 @@ One Node.js 24 process with SQLite runs locally or behind an HTTPS proxy (see th
 | `agent-events.mjs` | Library | Agent wake stream (`SseHub` configured for per-agent `inbox` events at `GET /api/v1/receiver/events`). |
 | `outbox.mjs` | Library | Shared agent and pending delivery checks for native and MCP wakes. Webhook queue with [deadline scheduling](../tests/performance/wake-deadlines.md), [four concurrent slots per transport](../tests/performance/wake-slots.md), leases, timed sends, acceptance, backoff and final failure. |
 | `mcp-event-protocol.mjs` | Library | Validates subscription inputs and callback challenges. Defines the event schema and signed headers. |
-| `mcp-event-delivery.mjs` | Library | Queues and delivers inbox events using the shared outbox. Checks grants, pending messages, leases and retry limits. |
+| `mcp-event-delivery.mjs` | Library | Delivers inbox events using the shared outbox. Checks grants, pending messages, leases and retry limits before [counting the batch](../tests/performance/mcp-event-backlog.md) for a new or refreshed event. |
 | `mcp-events.mjs` | Library | Manages MCP inbox.ready subscriptions, callback verification, renewal and secret rotation. |
 | `wake-dispatcher.mjs` | Library | Coalesces pending wakes, enforces provider limits and accepts HTTP 200. Claude gets fixed text; Grok Bot and signed HTTPS webhooks get batch counts and the policy version without message content. |
 | `wake-target.mjs` | Library | The one native wake target check (Grok Bot Routine, Claude routine Fire URL, or canonical public HTTPS webhook with signing secret), shared by the wake dispatcher and the configuration API in `src/delivery/native-wake.ts`. |
