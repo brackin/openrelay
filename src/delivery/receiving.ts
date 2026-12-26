@@ -132,6 +132,7 @@ const eventStreamStatus = (env: Env, id: string, active: number) => {
 };
 
 export async function receivingStatus(env: Env) {
+  // Without the partial index SQLite 3.54 can count by scanning the recipient's entire ACK history.
   const results = many(
     env.DB,
     shape({
@@ -149,7 +150,7 @@ export async function receivingStatus(env: Env) {
       oldest_pending_seq: maybe(num),
     }),
     `SELECT p.id, p.name, p.active, p.archived_at, p.avatar, ${CONNECTION_STATE} AS connection_state, a.last_checked_at, ctx.last_context_at,
-    (SELECT COUNT(*) FROM deliveries d WHERE d.recipient_id=p.id AND d.acked_at IS NULL) AS pending_count,
+    (SELECT COUNT(*) FROM deliveries d INDEXED BY deliveries_pending WHERE d.recipient_id=p.id AND d.acked_at IS NULL) AS pending_count,
     ${RECENT_ACTIVITY},
     (SELECT d.message_seq FROM deliveries d WHERE d.recipient_id=p.id AND d.acked_at IS NULL ORDER BY d.message_seq LIMIT 1) AS oldest_pending_seq
     FROM principals p
