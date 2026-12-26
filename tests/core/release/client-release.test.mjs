@@ -7,9 +7,21 @@ import { readFile } from 'node:fs/promises';
 import pkg from '../../../package.json' with { type: 'json' };
 import { minimumVersion, releaseNotes } from '../../../scripts/build/release-notes.mjs';
 import { compareVersions } from '../../../scripts/update/version.mjs';
-import { conversationFixture, origin } from '../../helpers/conversation-api.mjs';
+import { checkedRelease } from '../../../scripts/update/manifest.mjs';
+import { conversationFixture, origin, worker } from '../../helpers/conversation-api.mjs';
 
 const readRelease = async () => JSON.parse(await readFile('public/openrelay-release.json', 'utf8'));
+
+test('release comparison rejects leading zeros only in numeric prerelease identifiers', async () => {
+  const release = await readRelease();
+  for (const version of ['1.0.0-01', '1.0.0-alpha.00', '1.0.0-1.003+build']) {
+    assert.equal(compareVersions(version, '1.0.0-1'), null);
+    assert.equal(compareVersions('1.0.0-1', version), null);
+    assert.throws(() => checkedRelease({ ...release, version }), /invalid CLI release/);
+  }
+  assert.equal(compareVersions('1.0.0-0', '1.0.0-1'), -1);
+  assert.equal(compareVersions('1.0.0-01alpha+001', '1.0.0-01alpha+2'), 0);
+});
 
 test('the generated release names this build, every download checksum and the change notes', async () => {
   const release = await readRelease();
@@ -59,6 +71,11 @@ test('agents read the release and the owner’s self-update choice; only the own
   // Every API response names the release, including refusals, so an old client notices.
   for (const response of [await f.call('/me'), await f.call('/me', { key: null })])
     assert.equal(response.headers.get('X-OpenRelay-CLI-Version'), pkg.version);
+  for (const path of ['/api/v1', '/api/v1/']) {
+    const root = await worker.fetch(new Request(origin + path), f.env);
+    assert.equal(root.status, 401);
+    assert.equal(root.headers.get('X-OpenRelay-CLI-Version'), pkg.version);
+  }
   assert.equal((await f.call('/client/release', { key: null })).status, 401);
 
   for (const who of [f.a, human]) {

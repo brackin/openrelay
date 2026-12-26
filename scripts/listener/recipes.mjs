@@ -36,6 +36,13 @@ function openclawAgent(executable, { cwd, workspace, env }) {
     throw Error('OpenClaw workspace differs from --workspace; use its configured workspace.');
   return { cwd: resolve(selected.workspace), agent_id: selected.id };
 }
+/** @param {string} runtime */
+function checkRuntime(runtime) {
+  if (!nativeHosts.includes(runtime))
+    throw new Error(
+      'Use --runtime codex, claude, hermes, opencode or openclaw, or provide your runtime with --runner-file.',
+    );
+}
 /**
  * @param {string} runtime
  * @param {string} [workspace]
@@ -43,10 +50,7 @@ function openclawAgent(executable, { cwd, workspace, env }) {
  * @returns {Promise<NativeRecipe>}
  */
 export async function runtimeRecipe(runtime, workspace, env = process.env) {
-  if (!nativeHosts.includes(runtime))
-    throw new Error(
-      'Use --runtime codex, claude, hermes, opencode or openclaw, or provide your runtime with --runner-file.',
-    );
+  checkRuntime(runtime);
   let cwd = resolve(workspace || process.cwd());
   await access(cwd);
   const executable = await runtimeExecutable(runtime, env);
@@ -71,7 +75,8 @@ export function validateInputProtocol(runner) {
     throw Error('Runner input_protocol must be openrelay-wake-v1 when supplied.');
 }
 /** @param {AutomationFlags} f */
-function checkRunnerFlags(f) {
+export function checkRunnerFlags(f) {
+  if (f.runtime) checkRuntime(f.runtime);
   if (Boolean(f['runner-file']) === Boolean(f.runtime))
     throw new Error(
       'Choose --runtime codex|claude|hermes|opencode|openclaw (no recipe needed), or --runner-file FILE for another runtime.',
@@ -102,8 +107,14 @@ async function validateRunner(runner) {
     throw new Error('Runner needs absolute argv[0] and cwd; arguments must be strings.');
   if (!(await stat(runner.argv[0])).isFile() || !(await stat(runner.cwd)).isDirectory())
     throw new Error('Runner argv[0] must be a program and cwd a directory.');
-  if (runner.result_protocol !== undefined && !nativeHosts.includes(runner.result_protocol))
-    throw Error('Runner result_protocol must name a supported native host.');
+  const protocol = runner.result_protocol;
+  if (runner.mode === 'native') {
+    if (!nativeHosts.includes(protocol))
+      throw Error('A native runner needs a supported host in result_protocol.');
+  } else if (protocol !== undefined && !['codex', 'claude'].includes(protocol)) {
+    // Only these legacy formats have completion checks in runtime-result.mjs.
+    throw Error('Independent runners must omit result_protocol or use codex or claude.');
+  }
   validatePreload(runner);
   validateInputProtocol(runner);
 }

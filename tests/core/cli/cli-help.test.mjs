@@ -119,6 +119,21 @@ test('task help explains available work without assigning or starting agents', (
   assert.match(cliHelp(['tasks', '--available', '--help']), /List open tasks/);
 });
 
+test('task write help scopes input and assignment options to commands that accept them', () => {
+  for (const action of ['accept', 'release', 'unblock', 'reopen', 'archive', 'unarchive']) {
+    const help = cliHelp(['task-' + action, '--help']);
+    assert.doesNotMatch(help, /--(?:body-)?(file|stdin)|--any-agent|--post/);
+    assert.match(help, /--revision N/);
+    assert.match(help, /--idempotency-key KEY/);
+  }
+  for (const action of ['create', 'edit', 'block', 'complete']) {
+    const help = cliHelp(['task-' + action, '--help']);
+    assert.match(help, /--file.*--stdin.*--body-file.*--body-stdin/);
+    assert.equal(help.includes('--post'), action === 'create');
+    assert.equal(help.includes('--any-agent'), ['create', 'edit'].includes(action));
+  }
+});
+
 test('repeated option values stay values while flags count once', () => {
   assert.deepEqual(
     cliOptionTokens(['task-edit', 'tsk_fixture', '--file', '--compact', '--compact']).filter(
@@ -135,6 +150,10 @@ test('read command help stays scoped and describes compact task contracts', () =
     assert.doesNotMatch(help, /Task writes require|task-create/);
   }
   assert.match(cliHelp(['task', '--help']), /excerpts up to 240/);
+  assert.match(cliHelp(['task-history', '--help']), /--compact only minifies output/);
   assert.match(cliHelp(['inbox', '--help']), /--no-updates/);
+  assert.match(cliHelp(['receipts', '--help']), /--thread THREAD_ID MESSAGE_ID.*50/);
+  assert.match(cliHelp(['message', '--help']), /records an agent read/);
+  assert.match(cliHelp(['chats', '--help']), /--sort activity --order desc.*--brief/);
   assert.match(cliHelp(['coordination', '--help']), /tool catalog/);
 });

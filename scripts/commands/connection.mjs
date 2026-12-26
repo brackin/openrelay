@@ -14,21 +14,11 @@ export const timestamp = (value) =>
   typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value))
     ? value
     : null;
-/** The instance origin wake status reports; a URL override must not name another instance. */
-function wakeOrigin({ instance, config }) {
+/** The instance origin wake status reports. */
+function wakeOrigin({ instance }) {
   const url = new URL(instance);
   if (!instanceAddress(url)) throw new Error('Use a valid HTTPS instance URL.');
-  const origin = url.href.replace(/\/+$/, '');
-  if (
-    config.url &&
-    process.env.OPENRELAY_URL &&
-    !process.env.OPENRELAY_TOKEN &&
-    new URL(config.url).href.replace(/\/+$/, '') !== origin
-  )
-    throw new Error(
-      'The URL override points to a different instance. Reuse this identity on its saved instance.',
-    );
-  return origin;
+  return url.href.replace(/\/+$/, '');
 }
 /** The Agent the saved key belongs to, which must be the profile's. */
 /** @param {Session} session */

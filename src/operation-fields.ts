@@ -123,18 +123,17 @@ export const compact = flag('compact must be supplied once as 0 or 1.', false, t
 export const identifier = z.string().min(1).max(80);
 export const toolMembers = z.array(identifier).min(1).max(32);
 // Models often pass a cursor as a number; a nonnegative safe integer is taken as its decimal string.
-const decimal = (value: unknown) =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : value;
+const numericCursor = z.int().min(0).max(Number.MAX_SAFE_INTEGER).transform(String);
 /** A message cursor: a nonnegative safe integer in decimal. */
-export const toolCursor = z.preprocess(
-  decimal,
+export const toolCursor = z.union([
   z
     .string()
     .regex(/^\d{1,16}$/)
     .refine((value) => Number.isSafeInteger(Number(value))),
-);
+  numericCursor,
+]);
 /** A 64-bit row cursor in decimal. */
-export const toolWideCursor = z.preprocess(decimal, rowCursor);
+export const toolWideCursor = z.union([rowCursor, numericCursor]);
 export const positiveVersion = z.int().min(1).max(Number.MAX_SAFE_INTEGER);
 /** Message pages: the API's own limit of 100 per page. */
 export const toolPage = {

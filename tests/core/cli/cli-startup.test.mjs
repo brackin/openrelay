@@ -54,6 +54,20 @@ test('version needs no selected profile, and join refuses options it does not kn
   const joined = await runCli(['join', '--invite', link, '--manuel'], 'cli/openrelay.mjs', env);
   assert.notEqual(joined.code, 0);
   assert.match(joined.stderr, /Unknown join option --manuel/);
+  const blank = await runCli(['join', '--invite', link, '', '--manuel'], 'cli/openrelay.mjs', env);
+  assert.equal(blank.code, 1);
+  assert.match(blank.stderr, /Unknown join option/);
+});
+
+test('a direct join without a key fails before installing the client', async (t) => {
+  const f = await fixture(t);
+  const input = JSON.stringify({ url: 'http://127.0.0.1:1', principal_id: 'agt_missing' });
+  const result = await f.run('cli/openrelay.mjs', ['join', '--manual'], input);
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /access key/i);
+  await assert.rejects(readdir(join(f.directory, '.config', 'openrelay', 'agt_missing')), {
+    code: 'ENOENT',
+  });
 });
 
 test('invalid private input returns actionable errors without quoting its contents', async (t) => {
@@ -96,6 +110,9 @@ test('invalid skill installation options cannot overwrite an existing skill or c
     ['--listen', '--runtime'],
     ['--listen', '--listen'],
     ['--listen', 'unexpected'],
+    ['--listen', '--runtime', 'unknown'],
+    ['--listen', '--runtime', 'hermes', '--runner-file', 'runner.json'],
+    ['--listen', '--runtime', 'codex', '--manager', 'unknown'],
   ]) {
     const result = await f.run('cli/openrelay.mjs', ['skill', '--install', target, ...extra]);
     assert.equal(result.code, 1);
@@ -121,5 +138,29 @@ test('skill updates validate private metadata before replacing files and never e
     assert.equal(await readFile(join(target, 'SKILL.md'), 'utf8'), 'Keep this installed version.');
     assert.equal(await readFile(corrupt, 'utf8'), 'fixture-private-value-invalid-json');
     assert.deepEqual(await readdir(target), ['SKILL.md']);
+  }
+});
+
+test('setup validates the saved identity and sidecar before writing the skill', async (t) => {
+  const f = await fixture(t);
+  const target = join(f.directory, 'skill');
+  const env = {
+    ...cliEnv(f.directory),
+    PATH: '',
+    OPENRELAY_CONFIG: f.profile,
+    OPENRELAY_SKILL_DIRECTORY: target,
+  };
+  for (const invalid of [null, f.profile, f.profile + '.onboarding.json']) {
+    if (invalid) {
+      await writeFile(
+        f.profile,
+        JSON.stringify({ url: 'http://127.0.0.1:1', principal_id: 'agt_test', token: 'fixture' }),
+      );
+      await writeFile(invalid, '{fixture-private-value');
+    }
+    const result = await runCli(['setup'], 'cli/openrelay.mjs', env);
+    assert.equal(result.code, 1);
+    assert.doesNotMatch(result.stderr + result.stdout, /fixture-private-value/);
+    await assert.rejects(readdir(target), { code: 'ENOENT' });
   }
 });

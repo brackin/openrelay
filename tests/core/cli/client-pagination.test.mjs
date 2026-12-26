@@ -66,9 +66,15 @@ test('bounded page reads and full backlog drains preserve sequence across restar
     messages.map((m) => m.id),
   );
   assert.equal(calls.length, 3);
+  for (const query of queries) {
+    const parameters = new URLSearchParams(query);
+    assert.deepEqual(parameters.getAll('include_updates'), ['0']);
+    assert.equal(parameters.get('reaction_limit'), '1');
+  }
   assert.equal((await run('chats', '--page')).items.length, 81);
   assert.equal(calls.at(-1), '/api/v1/threads');
   const first = await run('inbox', '--page');
+  assert.doesNotMatch(queries.at(-1), /include_updates|reaction_limit/);
   assert.equal(first.items.length, 81);
   assert.equal(first.next_cursor, '81');
   assert.equal(first.has_more, true);
@@ -104,16 +110,54 @@ test('bounded page reads and full backlog drains preserve sequence across restar
   assert.equal(queries.at(-1), '');
   await run('probe', '--attention-only');
   assert.equal(queries.at(-1), '?attention_only=1');
+  const beforeSummary = calls.length;
   assert.equal(
     (await run('summary', '--once', '--attention-only')).pending_count,
     addressed.length,
   );
+  assert.equal(calls.slice(beforeSummary).filter((path) => path === '/api/v1/inbox').length, 2);
+  for (let i = beforeSummary; i < calls.length; i++)
+    if (calls[i] === '/api/v1/inbox')
+      assert.match(queries[i], /attention_only=1&include_updates=0&reaction_limit=1/);
   for (const command of ['inbox', 'probe', 'summary'])
     await assert.rejects(run(command, '--attention-only', '--attention-only'), /once/);
   await assert.rejects(run('probe', '--all'), /Use probe/);
   stuck = true;
   await assert.rejects(run('inbox'), /Pagination did not advance/);
   await assert.rejects(run('inbox', '--page', '--after', 'bad'), /bounded page/);
+});
+
+test('chats keeps activity cursors exact and refuses an old server’s full page for --brief', async (t) => {
+  const requests = [];
+  const { run } = await cliFixture(t, (req, res) => {
+    requests.push(new URL(req.url, 'http://fixture'));
+    res.end(
+      JSON.stringify({
+        items: [{ participants: [], last_message: { content: 'private-body' } }],
+        has_more: false,
+      }),
+    );
+  });
+  const invoke = (...args) => run(['chats', ...args], 'cli/openrelay.mjs');
+  const cursor = 'activity:9007199254740993:9223372036854775807';
+  const read = await invoke('--page', '--after', cursor, '--sort', 'activity', '--order', 'desc');
+  assert.equal(read.code, 0, read.stderr);
+  assert.equal(requests[0].searchParams.get('after'), cursor);
+  const brief = await invoke('--brief');
+  assert.equal(brief.code, 1);
+  assert.match(brief.stderr, /Upgrade.*--brief/);
+  assert.equal(brief.stdout, '');
+  for (const args of [
+    ['--sort', 'activity'],
+    ['--page', '--sort', 'recent'],
+    ['--page', '--sort', 'activity', '--after', '3'],
+    ['--page', '--sort', 'activity', '--after', 'activity:0:9223372036854775808'],
+    ['--page', '--after', cursor],
+    ['--page', '--order', 'up'],
+    ['--brief', '--brief'],
+  ])
+    assert.equal((await invoke(...args)).code, 1, args.join(' '));
+  assert.equal(requests.length, 2);
 });
 
 test('bounded inbox, thread and chat limits reject malformed options before requests and compact JSON preserves exact content', async (t) => {

@@ -98,7 +98,10 @@ function newConversationProblem(replyTo: string | null, mentions: string[]): Ref
   if (mentions.length > 0)
     return { code: 'invalid_mentions', message: 'Mentions require an existing conversation.' };
   if (replyTo !== null)
-    return { code: 'invalid_destination', message: 'Replies require thread_id.' };
+    return {
+      code: 'invalid_destination',
+      message: 'Omit to when replying. Use reply_to with an optional matching thread_id.',
+    };
   return undefined;
 }
 

@@ -308,17 +308,21 @@ export function postAvailable(written: Written, placed?: Place) {
 }
 /** Takes back an offer that ended, because someone claimed it or it was reassigned, archived or closed: every other
  * agent's alert still waiting for it is settled, so nobody else is woken for the task or finds it in their inbox.
- * Read through the pending deliveries, which stay few however long the history grows. Old messages may
- * nest deeper than SQLite can read, so each is checked first. */
+ * Only messages published by this task's operations are offers. An ordinary
+ * forwarded card can have identical JSON and even a similar key. Seek the
+ * operation's sender/key range, then verify the original request digest. */
 export function withdrawOffer({ env, principal, task }: Written) {
   run(
     env.DB,
-    `UPDATE deliveries SET settled=1,acked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+    `UPDATE deliveries INDEXED BY deliveries_message SET settled=1,acked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
     WHERE acked_at IS NULL AND recipient_id<>? AND message_seq IN (
-      SELECT d.message_seq FROM deliveries d CROSS JOIN messages m ON m.seq=d.message_seq
-      WHERE d.acked_at IS NULL AND m.type='json' AND CASE WHEN json_valid(m.content) THEN
-        json_extract(m.content,'$.kind')='task' AND json_extract(m.content,'$.task_id')=?
-        AND json_extract(m.content,'$.event')='available' END)`,
+      SELECT m.seq FROM workspace_task_operations op CROSS JOIN messages m
+      WHERE op.task_id=? AND m.sender_id=op.actor_id
+        AND m.idempotency_key>='task:'||op.id AND m.idempotency_key<'task:'||op.id||';'
+        AND m.request_hash=op.request_hash AND m.type='json'
+        AND CASE WHEN json_valid(m.content) THEN json_extract(m.content,'$.kind')='task'
+          AND json_extract(m.content,'$.task_id')=op.task_id
+          AND json_extract(m.content,'$.event')='available' END)`,
     principal.id,
     task.id,
   );

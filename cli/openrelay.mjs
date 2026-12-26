@@ -13,6 +13,7 @@ import {
   detectRuntime,
   setupOptions,
 } from '../scripts/commands/onboarding.mjs';
+import { validateInstallFlags } from '../scripts/listener/install.mjs';
 import { automation, parseAutomationFlags } from '../scripts/listener/automation.mjs';
 import { cliHelp, cliOptionTokens } from '../scripts/commands/help.mjs';
 import { serveStdio } from './mcp-stdio.mjs';
@@ -111,8 +112,11 @@ function skillInstallOptions(args) {
   if (installArgs.filter((value) => value === '--listen').length > 1)
     throw Error('Use --listen once.');
   const listenerArgs = installArgs.filter((value) => value !== '--listen');
-  if (listen && parseAutomationFlags(listenerArgs).positionals.length)
-    throw Error('Unexpected positional value after --listen.');
+  if (listen) {
+    const flags = parseAutomationFlags(listenerArgs);
+    if (flags.positionals.length) throw Error('Unexpected positional value after --listen.');
+    validateInstallFlags(flags);
+  }
   return { target, listen, listenerArgs };
 }
 /**

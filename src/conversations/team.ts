@@ -3,9 +3,9 @@ import * as z from 'zod/v4';
 import type { Env, Principal } from '../types';
 import { conversationAccess, threadMetadata } from './conversation-access';
 import { fail } from '../security';
-import { historyRange, isMessageRow, messagePage } from '../store';
+import { historyRange, isMessageRow, messagePage, decodedMessagePage } from '../store';
 import { messageIds, metadataOnly, recordMessageReads } from '../messages/read-receipts';
-import { withPageMetadata } from '../messages/message-metadata';
+import { withMessageMetadata } from '../messages/message-metadata';
 import { requireRoom, sharedChannelMetadata, TEAM_THREAD_ID } from './channels';
 import { customChannels, channelSummary } from './custom-channels';
 import { agentRead } from '../agents/agent-output';
@@ -91,24 +91,27 @@ function listTopics({ env, p }: Pick<SignedIn, 'env' | 'p'>, threadId: string, q
   );
   // Reuse the byte bound from normal history, then keep the stable root-seq cursor.
   const page = messagePage(results, after, count);
-  // Bound the final body, including reply participants and message metadata.
-  const bounded = withPageMetadata(env, p, {
-    ...page,
-    items: query.compact ? page.items : withReplyParticipants(env, page.items),
-  });
+  const items = withMessageMetadata(
+    env,
+    p,
+    query.compact ? page.items : withReplyParticipants(env, page.items),
+  );
   const output = agentRead(
     env,
     {
-      ...bounded,
+      ...page,
       items: withOwnerQuestions(
         env,
-        bounded.items.map((item) => withClosedAt({ ...item, following: !!item.following })),
+        items.map((item) => withClosedAt({ ...item, following: !!item.following })),
       ),
     },
     query.compact,
   );
+  // Questions, reply participants and sender names also count toward the
+  // item budget. Both the cursor and retrieval receipts follow this final cut.
+  const bounded = decodedMessagePage(output.items, after, page.has_more);
   recordMessageReads(env, p, bounded.items);
-  return output;
+  return bounded;
 }
 const pages =
   'Root message sequence is the cursor. order=desc with after=0 starts at the newest root; continue with next_cursor and the same order. Replies do not reorder roots. ' +

@@ -215,6 +215,24 @@ test('tools/list gives every caller and request the same catalog', async (t) => 
     }
   }
   const tools = new Map(listedTools.map(({ name, annotations }) => [name, annotations]));
+  const inputs = (name) => listedTools.find((tool) => tool.name === name).inputSchema;
+  const send = inputs('send_message');
+  assert.ok(send.required.includes('content'));
+  assert.deepEqual(send.properties.content.anyOf.map((choice) => choice.type).sort(), [
+    'array',
+    'boolean',
+    'null',
+    'number',
+    'object',
+    'string',
+  ]);
+  const inbox = inputs('check_inbox').properties;
+  for (const cursor of [inbox.after, inbox.reaction_after]) {
+    assert.ok(cursor.anyOf.some((choice) => choice.type === 'string'));
+    const integer = cursor.anyOf.find((choice) => choice.type === 'integer');
+    assert.equal(integer.minimum, 0);
+    assert.equal(integer.maximum, Number.MAX_SAFE_INTEGER);
+  }
   assert.equal(tools.get('create_thread').idempotentHint, false);
   assert.equal(tools.get('read_thread').idempotentHint, true);
   assert.equal(tools.get('add_reaction').destructiveHint, false);
@@ -310,6 +328,7 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
         'check_inbox',
         'list_threads',
         'read_thread',
+        'read_message',
         'list_topics',
         'read_topic',
         'catch_up_topic',
@@ -321,6 +340,7 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
         'search_messages',
         'edit_message',
         'get_message_receipts',
+        'get_thread_receipts',
         'get_message_reactions',
         'add_reaction',
         'remove_reaction',
@@ -592,6 +612,34 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
     );
   });
 
+test('MCP accepts structured sends, reuses DMs and creates groups only on fresh sends', async (t) => {
+  const f = await fixture(t);
+  const a = await f.connect(f.a);
+  const b = await f.connect(f.b);
+  const content = { url: 'https://example.test/doc', title: 'Brief' };
+  const args = { to: [f.b.id, f.c.id], type: 'artifact', content, idempotency_key: 'brief' };
+  const first = await a.call('send_message', args);
+  assert.equal(first.replayed, false);
+  const retry = await a.call('send_message', args);
+  assert.equal(retry.replayed, true);
+  assert.equal(retry.message.id, first.message.id);
+  const next = await a.call('send_message', { ...args, idempotency_key: 'again' });
+  assert.notEqual(next.message.thread_id, first.message.thread_id);
+  const read = await b.call('read_message', { message_id: first.message.id });
+  assert.deepEqual(read.message.content, content);
+  assert.equal(read.message.request_hash, undefined);
+  const direct = async (value, idempotency_key) =>
+    a.call('send_message', { to: [f.b.id], type: 'json', content: value, idempotency_key });
+  const one = await direct(null, 'null-value');
+  const two = await direct([1, false, { nested: true }], 'items');
+  assert.equal(one.message.thread_id, two.message.thread_id);
+  const page = await b.call('read_thread', { thread_id: two.message.thread_id, after: 0 });
+  assert.deepEqual(
+    page.items.map((item) => item.content),
+    [null, [1, false, { nested: true }]],
+  );
+});
+
 test('context discovers the owner without credentials, message reads or handling side effects', async (t) => {
   const f = await fixture(t),
     a = await f.connect(f.a),
@@ -754,11 +802,12 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
       content: 'Useful context for beta',
       idempotency_key: 'receipts-team',
     });
-    const receiptTool = (await a.client.listTools()).tools.find(
-      (tool) => tool.name === 'get_message_receipts',
-    );
-    assert.equal(receiptTool.annotations.readOnlyHint, true);
-    assert.equal(receiptTool.annotations.idempotentHint, true);
+    const tools = (await a.client.listTools()).tools;
+    for (const name of ['get_message_receipts', 'get_thread_receipts', 'read_message']) {
+      const tool = tools.find((item) => item.name === name);
+      assert.equal(tool.annotations.readOnlyHint, true);
+      assert.equal(tool.annotations.idempotentHint, true);
+    }
     await b.call('get_context');
     await b.call('list_threads');
     const empty = await b.call('get_message_receipts', { message_id: post.message.id });
@@ -766,8 +815,38 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
     assert.equal(empty.message, undefined, 'Receipt lookup must not return content');
     assert.equal(empty.recipients[0].read_at, null);
     assert.equal(empty.recipients[0].acked_at, null);
+    const second = await a.call('send_message', {
+      thread_id: context.team.id,
+      mentions: [f.b.id],
+      content: 'Second message',
+      idempotency_key: 'receipts-next',
+    });
+    const ids = [second.message.id, post.message.id, second.message.id];
+    const batch = (peer, thread_id, message_ids = ids) =>
+      peer.call('get_thread_receipts', { thread_id, message_ids });
+    const before = await batch(b, context.team.id);
+    assert.deepEqual(
+      before.items.map((item) => item.message_id),
+      ids.slice(0, 2),
+    );
+    assert.deepEqual({ ...before.items[1], isError: false }, empty);
+    assert.ok(!JSON.stringify(before).includes('Second message'));
+    for (const message_ids of [[], [ids.join(',')], Array(51).fill(ids[0])]) {
+      const invalid = await b.client.callTool({
+        name: 'get_thread_receipts',
+        arguments: { thread_id: context.team.id, message_ids },
+      });
+      assert.equal(invalid.isError, true);
+    }
     assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM message_reads').get().n, 0);
 
+    const single = await b.call('read_message', { message_id: post.message.id });
+    assert.equal(single.message.content, 'Useful context for beta');
+    assert.deepEqual(single.receipts, [{ recipient_id: f.b.id, acked_at: null }]);
+    const after = await batch(b, context.team.id);
+    assert.deepEqual(after.items[0], before.items[0]);
+    assert.ok(after.items[1].recipients[0].read_at);
+    assert.equal(after.items[1].recipients[0].acked_at, null);
     await c.call('read_topic', { topic_root_id: post.message.id });
     await b.call('check_inbox');
     const read = await a.call('get_message_receipts', { message_id: post.message.id });
@@ -799,6 +878,14 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
       (await c.call('get_message_receipts', { message_id: direct.message.id })).error.status,
       404,
     );
+    assert.equal(
+      (await c.call('read_message', { message_id: direct.message.id })).error.status,
+      404,
+    );
+    assert.equal((await batch(c, direct.message.thread_id, [direct.message.id])).error.status, 404);
+    const mixed = await batch(b, context.team.id, [post.message.id, direct.message.id]);
+    assert.equal(mixed.error.status, 404);
+    assert.equal(mixed.items, undefined);
     await b.call('acknowledge_message', { message_id: direct.message.id });
     const acknowledgedOnly = await a.call('get_message_receipts', {
       message_id: direct.message.id,

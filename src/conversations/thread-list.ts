@@ -3,7 +3,17 @@ import * as z from 'zod/v4';
 import { fail, requireBrowserSession } from '../security';
 import { memberOf, viewerTitle } from './conversation-access';
 import { messagePaging } from '../messages/message-pages';
-import { flag, limit, operation, pageQuery, parse, refuse, reply, toolPage } from '../operations';
+import {
+  flag,
+  limit,
+  operation,
+  pageQuery,
+  parse,
+  refuse,
+  reply,
+  toolCursor,
+  toolPage,
+} from '../operations';
 import {
   decode,
   literal,
@@ -15,7 +25,7 @@ import {
   shape,
   text as column,
 } from '../db';
-import { Thread } from '../api-schemas';
+import { CompactThread, participant, Thread } from '../api-schemas';
 
 /** `asc` or `desc`, refused with `message` when repeated or invalid. */
 export const order = (message: string, once = true) => {
@@ -85,8 +95,8 @@ function createdPaging(after: string, descending: boolean): ThreadPaging {
   const row = Number(parse(messagePaging.after, after));
   return {
     cursor: 't.rowid',
-    boundary: descending ? '(?=0 OR t.rowid<?)' : 't.rowid>?',
-    values: descending ? [row, row] : [row],
+    boundary: descending ? (row ? 't.rowid<?' : '1=1') : 't.rowid>?',
+    values: descending && !row ? [] : [row],
     orderBy: `t.rowid ${descending ? 'DESC' : 'ASC'}`,
     start: String(row),
   };
@@ -123,6 +133,25 @@ function lastMessage(stored: string | null) {
     ? { ...message, content: parseJsonColumn(message.content) }
     : null;
 }
+// A brief list never returns the last body, avatars or per-member send counts.
+function summaries(brief: boolean) {
+  const extras = brief
+    ? ''
+    : `, 'avatar', pm.avatar, 'sent_count',
+    (SELECT COUNT(*) FROM messages sent WHERE sent.thread_id=t.id AND sent.sender_id=pm.id)`;
+  const latest = brief
+    ? 'NULL'
+    : `(SELECT json_object('type', m.type, 'content', m.content,
+    'sender_id', m.sender_id, 'created_at', m.created_at) FROM messages m WHERE m.seq=t.last_message_seq)`;
+  return `(SELECT json_group_array(json_object('id', pm.id, 'name', pm.name, 'kind', pm.kind${extras}))
+    FROM thread_members tm JOIN principals pm ON pm.id=tm.principal_id WHERE tm.thread_id=t.id) AS participants,
+    ${latest} AS last_message`;
+}
+const briefThread = CompactThread.extend({
+  members: z.array(participant),
+  message_count: z.int().min(0),
+  last_message_seq: z.int().nullable(),
+});
 export const listThreads = operation({
   client: 'list_threads',
   auth: 'signed-in',
@@ -141,6 +170,9 @@ export const listThreads = operation({
       .optional()
       .describe('Start at 0, then reuse next_cursor with the same sort and order.'),
     limit: limit(),
+    compact: flag('compact must be supplied once as 0 or 1.', false, true).describe(
+      'Use 1 for compact members, message_count and last_message_seq without avatars, per-member totals or last message bodies.',
+    ),
     sidebar: flag('sidebar must be supplied once as 0 or 1.', false, true).describe(
       'Browser sessions may use 1 to omit custom channels after paging. Follow next_cursor while has_more, even for empty items.',
     ),
@@ -152,13 +184,13 @@ export const listThreads = operation({
     'Activity cursors are opaque and separate from message cursors. Refresh after=0 to rediscover conversations that gained messages while paging. ' +
     'Summaries never record message reads or ACKs.',
   responses: z.object({
-    items: z.array(Thread),
+    items: z.array(z.union([Thread, briefThread])),
     next_cursor: z.string().regex(/^(?:[0-9]+|activity:[0-9]+:[0-9]+)$/),
     has_more: z.boolean(),
   }),
   run(
     { env, url, p, request, identity },
-    { query: { sort, order: direction, after = '0', limit: count, sidebar } },
+    { query: { sort, order: direction, after = '0', limit: count, sidebar, compact } },
   ) {
     if (sidebar) requireBrowserSession(request, identity);
     const descending = direction === 'desc';
@@ -171,8 +203,7 @@ export const listThreads = operation({
       env.DB,
       isThreadPageRow,
       `SELECT ${paging.cursor} AS cursor, t.*,
-      (SELECT json_group_array(json_object('id', pm.id, 'name', pm.name, 'kind', pm.kind, 'avatar', pm.avatar, 'sent_count', (SELECT COUNT(*) FROM messages sent WHERE sent.thread_id = t.id AND sent.sender_id = pm.id))) FROM thread_members tm JOIN principals pm ON pm.id = tm.principal_id WHERE tm.thread_id = t.id) AS participants,
-      (SELECT json_object('type', m.type, 'content', m.content, 'sender_id', m.sender_id, 'created_at', m.created_at) FROM messages m WHERE m.seq = t.last_message_seq) AS last_message
+      ${summaries(compact)}
       ${pageSource(paging, sort, p.kind === 'agent')}`,
       ...paging.values,
       ...(p.kind === 'agent' ? [p.id] : []),
@@ -185,7 +216,8 @@ export const listThreads = operation({
     const items = visible.map((row) => {
       const participants = participantsOf(row.participants);
       const last_message = lastMessage(row.last_message);
-      return viewerTitle({ ...row, last_message, participants }, participants, p.id);
+      const thread = viewerTitle({ ...row, last_message, participants }, participants, p.id);
+      return compact ? threadSummary(thread) : thread;
     });
     return reply({
       items,
@@ -196,13 +228,15 @@ export const listThreads = operation({
   mcp: {
     readOnly: true,
     description:
-      'List conversations you belong to, with compact membership and message counts. Use read_thread for message content.',
-    args: toolPage,
-    request: (args) => ({ query: pageQuery(args) }),
-    present: (result) => ({
-      items: result.items.map(threadSummary),
-      next_cursor: result.next_cursor,
-      has_more: result.has_more,
+      'List conversations with compact membership and counts. Default created ascending. Use sort:activity and order:desc for recent chats. Reuse next_cursor with the same sort and order. Use read_thread for content.',
+    args: {
+      ...toolPage,
+      after: z.union([toolCursor, z.string().regex(activityFormat)]).optional(),
+      sort: z.enum(['created', 'activity']).optional(),
+      order: z.enum(['asc', 'desc']).optional(),
+    },
+    request: (args) => ({
+      query: { ...pageQuery(args), sort: args.sort, order: args.order, compact: '1' },
     }),
   },
 });

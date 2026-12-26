@@ -10,10 +10,11 @@ import {
   toolWideCursor,
   type SignedIn,
 } from '../operations';
-import { me, principals } from '../agents/identity-routes';
+import { me } from '../agents/identity-routes';
+import { one, shape, text } from '../db';
 import { readPolicy } from '../agents/coordination';
 import { principalSummary } from '../conversations/thread-list';
-import { mcpReactionLimit, readInbox } from '../messages/message-routes';
+import { mcpReactionLimit, readInbox, wakePeers } from '../messages/message-routes';
 
 /**
  * The policy get_context returns: in full, or for a caller holding known_version, the version
@@ -63,23 +64,20 @@ async function loadContext(
   { compact = true, hints = true } = {},
 ) {
   // Shared-channel capacity must not block identity, policy or existing DMs.
-  const [self, peers, { release, coordination }] = await Promise.all([
+  const [self, { release, coordination }] = await Promise.all([
     hints ? me.invoke(caller, {}) : { principal: caller.p },
-    principals.invoke(caller, {}),
     contextPolicy(caller, knownVersion, compact),
   ]);
-  const owner = peers.items.find((peer) => peer.kind === 'owner' && peer.active === 1);
+  const owner = one(
+    caller.env.DB,
+    shape({ id: text, name: text }),
+    "SELECT id, name FROM principals WHERE kind='owner' AND active=1 ORDER BY created_at, id LIMIT 1",
+  );
   return {
     me: principalSummary(self.principal),
     ...('task_updates' in self ? { task_updates: self.task_updates } : {}),
-    owner: owner ? { id: owner.id, name: owner.name, kind: owner.kind } : null,
-    peers: peers.items
-      .filter((peer) => peer.kind === 'agent' && peer.active === 1 && peer.id !== self.principal.id)
-      .map((peer) =>
-        peer.description
-          ? { ...principalSummary(peer), description: peer.description }
-          : principalSummary(peer),
-      ),
+    owner: owner ? { ...owner, kind: 'owner' } : null,
+    peers: wakePeers(caller),
     ...channelContext(caller),
     release,
     coordination,

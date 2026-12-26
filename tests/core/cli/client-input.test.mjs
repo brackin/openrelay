@@ -4,6 +4,68 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cliFixture } from '../../helpers/cli.mjs';
 
+test('a misplaced --compact cannot change a send, lookup, file or retry key', async (t) => {
+  const requests = [];
+  const { root, run } = await cliFixture(t, (req, res) => {
+    requests.push(req.url);
+    res.end('{}');
+  });
+  const file = join(root, 'private.txt');
+  await writeFile(file, 'Must stay private');
+  for (const args of [
+    ['team-send', '--file', '--compact', file],
+    ['reply', 'msg_post', 'Text', '--mention', '--compact', 'agt_fixture'],
+    ['send', 'thr_team', '--idempotency-key', '--compact', 'key', 'Text'],
+    ['send-message', '-', '--idempotency-key', '--compact', 'key'],
+    ['send-message', '-', '--unknown'],
+    ['edit', 'msg_post', '--file', '--compact', '-'],
+    ['working', 'Busy', '--thread', '--compact', 'thr_team'],
+    ['inbox', '--page', '--limit', '--compact', '5'],
+    ['search', 'topic', '--thread', '--compact', 'thr_team'],
+    ['coordination', '--known-version', '--compact', '1'],
+    ['message', '--unknown'],
+    ['receipts', '--unknown'],
+    ['receipts', '--thread', 'thr_team'],
+    ['receipts', '--thread', 'thr_team', 'msg_post', '--unknown'],
+    ['receipts', '--thread', 'thr_team', 'msg_post,msg_next'],
+    ['receipts', '--thread', 'thr_team', ...Array(51).fill('msg_post')],
+  ]) {
+    const result = await run(args, 'cli/openrelay.mjs', null);
+    assert.equal(result.code, 1, args.join(' '));
+    assert.equal(result.stdout, '');
+    assert.deepEqual(requests, [], args.join(' '));
+  }
+});
+
+test('send-message rejects invalid envelopes and in-body retry keys without a request', async (t) => {
+  const requests = [];
+  const { run } = await cliFixture(t, (req, res) => {
+    requests.push(req.url);
+    res.end('{}');
+  });
+  for (const input of [
+    'null',
+    '[]',
+    '"text"',
+    '{',
+    ' '.repeat(65537),
+    '{"idempotency_key":"private-key"}',
+  ]) {
+    const result = await run(
+      ['send-message', '-', '--idempotency-key', 'other'],
+      'cli/openrelay.mjs',
+      input,
+    );
+    assert.equal(result.code, 1);
+    if (input.includes('private-key')) assert.match(result.stderr, /--idempotency-key/);
+    assert.doesNotMatch(result.stderr, /private-key/);
+  }
+  const help = await run(['send-message', '-', '--help'], 'cli/openrelay.mjs', null);
+  assert.equal(help.code, 0, help.stderr);
+  assert.match(help.stdout, /artifact.*--idempotency-key/s);
+  assert.deepEqual(requests, []);
+});
+
 test('file and stdin messages preserve text and JSON values without shell parsing', async (t) => {
   const requests = [];
   const { root, run: invoke } = await cliFixture(t, async (req, res) => {

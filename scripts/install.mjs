@@ -7,7 +7,13 @@ import { join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { readProfile, assertProfileTarget, profileDirectory } from './shared/private-profile.mjs';
+import {
+  connectionInput,
+  hasCredentials,
+  readProfile,
+  assertProfileTarget,
+  profileDirectory,
+} from './shared/private-profile.mjs';
 import { privateDirectory, readState, writeState } from './shared/private-state.mjs';
 import { instanceAddress, instanceProtocol, prepareTransport } from './shared/transport.mjs';
 import { setupRuntimes } from './shared/executables.mjs';
@@ -132,9 +138,13 @@ async function redeemInvitation(config, directory) {
     }),
     signal: AbortSignal.timeout(30000),
   });
-  if (!response.ok)
+  if (response.status === 410)
     throw new Error(
       'Pairing invitation is invalid, used, or expired. Ask the owner to create a new connection.',
+    );
+  if (!response.ok)
+    throw new Error(
+      'Could not confirm pairing. Retry the same invitation on this device to reuse its saved proof.',
     );
   const result =
     /** @type {{ pairing?: { id: string, status: string }, principal?: { id: string }, token_id: string, owner_id: string }} */ (
@@ -228,20 +238,6 @@ async function invitationConfig(link) {
     register_name: pointer.register_name === true,
   };
 }
-async function readStdinConfig() {
-  let input = '';
-  for await (const bytes of process.stdin) {
-    input += bytes;
-    if (input.length > 8192) throw new Error('Connection instructions are too large.');
-  }
-  try {
-    return JSON.parse(input);
-  } catch {
-    // The parser's own message quotes the input, which holds the access key.
-    throw new Error('Connection instructions are not valid JSON. Copy them again.');
-  }
-}
-
 async function readInteractiveConfig() {
   const dialog = createInterface({ input: process.stdin, output: process.stdout });
   try {
@@ -285,12 +281,13 @@ function checkJoinOptions() {
   const args = process.argv.slice(2);
   if (args.includes('--invite')) args.splice(args.indexOf('--invite'), 2);
   const unknown = args.find((value) => !known.includes(value));
-  if (unknown) throw new Error(`Unknown join option ${unknown}. See openrelay join --help.`);
+  if (unknown !== undefined)
+    throw new Error(`Unknown join option ${unknown || '(empty)'}. See openrelay join --help.`);
 }
 function readJoinConfig() {
   if (process.argv.includes('--invite'))
     return invitationConfig(invitationLink(process.argv[process.argv.indexOf('--invite') + 1]));
-  if (process.argv.includes('--from-stdin')) return readStdinConfig();
+  if (process.argv.includes('--from-stdin')) return connectionInput('join');
   return readInteractiveConfig();
 }
 
@@ -399,6 +396,8 @@ async function main() {
   if (manual) initial.receiving = { mode: 'manual' };
   validateInstanceUrl(initial.url);
   if (!/^agt_[A-Za-z0-9_]+$/.test(initial.principal_id)) throw new Error('Invalid agent identity.');
+  if (!initial.pairing && !hasCredentials(initial))
+    throw Error('A direct connection needs an access key. Copy the complete instructions.');
   const directory = await profileDirectory(initial.principal_id);
   const profile = explicitProfile || join(directory, 'config.json');
   // Never move a saved identity back into the replaceable HOME during reinstall.

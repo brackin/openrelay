@@ -107,9 +107,10 @@ export function packageFiles(archive) {
   return files;
 }
 
-/** @param {string} target @param {string} staged */
-function checkJavaScript(target, staged) {
-  if (/\.(?:mjs|js)$/.test(target)) {
+/** @param {string} target @param {string} staged @param {string} [entry] */
+function checkJavaScript(target, staged, entry) {
+  // A standalone download can be renamed to an extensionless command.
+  if (target === entry || /\.(?:mjs|js)$/.test(target)) {
     const checked = spawnSync(process.execPath, ['--check', staged], {
       encoding: 'utf8',
       timeout: 60000,
@@ -124,14 +125,18 @@ function checkJavaScript(target, staged) {
  * Writes every new file beside the one it replaces, with that file's permissions, and checks the
  * JavaScript with node --check. Throws, leaving nothing behind, when any check fails.
  * @param {Map<string, { bytes: Buffer, mode?: number }>} targets
+ * @param {string} [entry] The installed JavaScript entry point, whatever its name.
  */
-export async function stage(targets) {
+export async function stage(targets, entry) {
   const id = randomBytes(6).toString('hex');
   /** @type {{ target: string, staged: string, backup: string, existed: boolean }[]} */
   const staged = [];
   try {
     for (const [target, { bytes, mode }] of targets) {
-      const existing = await stat(target).catch(() => null);
+      const existing = await stat(target).catch((error) => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      });
       await mkdir(dirname(target), { recursive: true });
       const item = {
         target,
@@ -143,7 +148,7 @@ export async function stage(targets) {
       staged.push(item);
       await writeFile(item.staged, bytes, { flag: 'wx' });
       await chmod(item.staged, existing ? existing.mode & 0o7777 : (mode ?? 0o644));
-      checkJavaScript(target, item.staged);
+      checkJavaScript(target, item.staged, entry);
     }
   } catch (error) {
     await Promise.all(staged.map((item) => rm(item.staged, { force: true })));
@@ -152,13 +157,38 @@ export async function stage(targets) {
   return staged;
 }
 /**
- * Moves each staged file into place with one rename. If any step fails, every file already
- * replaced is restored from its hard-linked backup.
+ * Restore as much as possible and report every manual recovery step still needed.
+ * @param {Awaited<ReturnType<typeof stage>>} done
+ * @param {Set<string>} keep
+ */
+async function rollback(done, keep) {
+  const actions = [];
+  for (const item of done.reverse()) {
+    try {
+      if (item.existed) await rename(item.backup, item.target);
+      else await rm(item.target, { force: true });
+    } catch {
+      const target = JSON.stringify(item.target);
+      if (item.existed) {
+        keep.add(item.backup);
+        actions.push(`Restore ${target} from ${JSON.stringify(item.backup)}.`);
+      } else actions.push(`Remove the newly installed file ${target}.`);
+    }
+  }
+  return actions.length
+    ? 'Rollback incomplete. ' + actions.join(' ')
+    : 'The previous files were restored.';
+}
+/**
+ * Move each staged file into place with one rename. Roll back in reverse order on failure,
+ * retaining the previous version of any file that could not be restored.
  * @param {Awaited<ReturnType<typeof stage>>} staged
  */
 export async function replace(staged) {
   /** @type {typeof staged} */
   const done = [];
+  const keep = new Set();
+  let failure;
   try {
     for (const item of staged) {
       if (item.existed)
@@ -167,17 +197,17 @@ export async function replace(staged) {
       done.push(item);
     }
   } catch (error) {
-    for (const item of done.reverse())
-      await (
-        item.existed ? rename(item.backup, item.target) : rm(item.target, { force: true })
-      ).catch(() => {});
-    throw new Error(
-      `Replacing the installed files failed (${error.code ?? 'error'}); the previous files were restored.`,
+    const outcome = await rollback(done, keep);
+    failure = new Error(
+      `Replacing the installed files failed (${error.code ?? 'error'}). ${outcome}`,
     );
-  } finally {
-    for (const item of staged) {
-      await rm(item.staged, { force: true });
-      await rm(item.backup, { force: true });
-    }
   }
+  // A cleanup error must not hide the recovery instructions or interrupt other cleanup.
+  for (const item of staged)
+    for (const path of [item.staged, item.backup])
+      if (!keep.has(path))
+        await rm(path, { force: true }).catch((error) => {
+          failure ??= error;
+        });
+  if (failure) throw failure;
 }

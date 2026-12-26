@@ -474,6 +474,7 @@ test('task listings and hints stay compact while details and historical results 
   const rejected = await change(f, bounded, 'complete', { result: '漢'.repeat(12000) }, f.b.key);
   assert.equal(rejected.status, 400);
   assert.equal(rejected.data.error.code, 'task_too_large');
+  assert.match(rejected.data.error.message, /60,000 UTF-8 bytes/);
 });
 
 test('a retried request keeps one durable attention event', async (t) => {
@@ -632,13 +633,14 @@ test('two-destination task publication rolls back together and receipt replay hi
   );
 });
 
-test('text with a NUL character and a due date past year 9999 are refused as invalid', async (t) => {
+test('text with a NUL character and UTC dates outside years 1000–9999 are refused as invalid', async (t) => {
   const f = await conversationFixture(t);
   const task = okay(await create(f));
   for (const result of [
     await create(f, { title: '\0a' }),
     await create(f, { idempotency_key: '\0a' }),
     await create(f, { due_at: '9999-12-31T23:59:59-14:00' }),
+    await create(f, { due_at: '1000-01-01T00:00:00+14:00' }),
     await change(f, task, '', { idempotency_key: '\0', title: 'New' }),
     await change(f, task, 'block', { reason: '\0' }),
   ]) {
@@ -661,4 +663,29 @@ test('an old message nested too deep for SQLite does not block claiming a shared
     .run(f.b.id, seq);
   const task = okay(await create(f, { available_to_agents: true }));
   assert.equal(okay(await change(f, task, 'accept', {}, f.b.key)).status, 'accepted');
+});
+
+test('the last storable revision is readable through task history', async (t) => {
+  const f = await conversationFixture(t);
+  const task = okay(await create(f));
+  const previous = Number.MAX_SAFE_INTEGER - 2;
+  f.db.prepare('UPDATE workspace_tasks SET revision=? WHERE id=?').run(previous, task.id);
+  const saved = okay(
+    await change(f, { ...task, revision: previous }, '', { title: 'Last revision' }),
+  );
+  const result = await f.call('/tasks/' + task.id + '/history/' + saved.revision);
+  assert.equal(result.status, 200);
+  assert.equal(result.data.task.title, 'Last revision');
+});
+
+test('the shared JSON reader accepts media type parameters but refuses a different media type', async (t) => {
+  const f = await conversationFixture(t);
+  const send = (type) =>
+    f.call('/tasks', {
+      headers: { 'Content-Type': type },
+      body: { title: 'Review', idempotency_key: 'type' },
+    });
+  assert.equal((await send('application/json-seq')).status, 415);
+  assert.equal((await rows(f, 'workspace_tasks')).length, 0);
+  assert.equal((await send('Application/JSON; charset=utf-8')).status, 201);
 });

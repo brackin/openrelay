@@ -19,11 +19,17 @@ test('MCP context reads enroll once per tool and leave channel rosters to the HT
     return { id, title, kind };
   });
   assert.ok(statements().some(readsRoster));
+  await f.identity('inactive');
+  f.db.prepare("UPDATE principals SET active = 0 WHERE id = 'inactive'").run();
+  await f.identity('another-human', 'human');
+  const wake = (await f.call('/inbox?include_context=1')).data.context;
   for (const name of ['start', 'get_context']) {
     get.mock.resetCalls();
     all.mock.resetCalls();
     const context = await tool(f, name);
     assert.deepEqual(context.channels, expected);
+    assert.deepEqual(context.peers, wake.peers);
+    assert.equal(context.peers.length, 2);
     assert.ok(context.release.mcp_version);
     assert.equal(context.release.mcp_version, context.release.latest_cli_version);
     const queries = statements();
@@ -32,6 +38,11 @@ test('MCP context reads enroll once per tool and leave channel rosters to the HT
       1,
     );
     assert.equal(queries.some(readsRoster), false);
+    assert.equal(
+      queries.some((sql) => /SELECT (?:\*|[^;]*avatar) FROM principals ORDER BY/i.test(sql)),
+      false,
+      'Do not load every avatar to return a compact peer list',
+    );
   }
 });
 

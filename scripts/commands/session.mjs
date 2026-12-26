@@ -1,24 +1,13 @@
 // @ts-check
 // Resolve one invocation only after help/version handling. Never load a saved credential for connect.
 import { requestJSON, instanceAddress } from '../shared/transport.mjs';
-import { readProfile } from '../shared/private-profile.mjs';
+import { connectionInput, readProfile } from '../shared/private-profile.mjs';
 import { pagedReads } from './help.mjs';
 import { jsonObject } from './input.mjs';
 import { route } from '../shared/routes.mjs';
 /** The connection that connect reads from stdin: a JSON object with every credential. */
 async function readConnection() {
-  let input = '';
-  for await (const chunk of process.stdin.setEncoding('utf8')) {
-    input += chunk;
-    if (input.length > 8192) throw new Error('Connection config is too large.');
-  }
-  let value;
-  try {
-    value = JSON.parse(input);
-  } catch {
-    throw new Error('Connection config must contain valid JSON.');
-  }
-  if (!jsonObject(value)) throw new Error('Connection config must be a JSON object.');
+  const value = await connectionInput('connect');
   if (!process.env.OPENRELAY_CONFIG)
     throw new Error('Set OPENRELAY_CONFIG to your private config path.');
   for (const key of ['url', 'token', 'principal_id', 'token_id', 'owner_id'])
@@ -60,6 +49,36 @@ function checkCompactPage(page) {
       'Expected a compact message page. Upgrade the OpenRelay server or omit --compact.',
     );
 }
+// Older servers can ignore compact=1 and return the latest message bodies instead.
+function checkBriefChats(page) {
+  if (
+    !Array.isArray(page?.items) ||
+    page.items.some(
+      (chat) => !Array.isArray(chat?.members) || 'last_message' in chat || 'participants' in chat,
+    )
+  )
+    throw new Error(
+      'Expected brief conversation summaries. Upgrade the OpenRelay server or omit --brief.',
+    );
+}
+
+// A URL override alone must not move a saved key to a different instance, including
+// another installation on the same host. Explicit URL + token pairs remain independent.
+/** @param {string} url */
+const canonicalAddress = (url) => new URL(url).href.replace(/\/+$/, '');
+/** @param {Awaited<ReturnType<typeof profileFor>>} config @param {string} instance */
+function checkSavedAddress(config, instance) {
+  if (
+    config.url &&
+    config.token &&
+    process.env.OPENRELAY_URL &&
+    !process.env.OPENRELAY_TOKEN &&
+    canonicalAddress(config.url) !== canonicalAddress(instance)
+  )
+    throw new Error(
+      'The URL override points to a different instance. Reuse this identity on its saved instance.',
+    );
+}
 
 /** @typedef {(session: Session) => Promise<unknown>} Command */
 /** @typedef {Awaited<ReturnType<typeof openSession>>} Session */
@@ -70,6 +89,7 @@ export async function openSession(command, args, entry) {
   const instance = rawInstance.replace(/\/$/, ''),
     base = instance + '/api/v1';
   const token = process.env.OPENRELAY_TOKEN || config.token;
+  const checkPage = command === 'chats' ? checkBriefChats : checkCompactPage;
   // doctor reports a missing connection itself, and web needs no key.
   if (command !== 'doctor' && !(rawInstance && (token || command === 'web')))
     throw new Error(
@@ -81,21 +101,23 @@ export async function openSession(command, args, entry) {
   /**
    * Calls one operation of the instance. `send` marks a keyed message or Task write.
    * @param {import('../shared/routes.mjs').Target} target
-   * @param {{ query?: string, body?: unknown, send?: boolean, key?: string }} [options]
+   * @param {{ query?: string, body?: unknown, send?: boolean, key?: string, signal?: AbortSignal }} [options]
    */
-  async function request({ method, path }, { query = '', body, send = false, key } = {}) {
+  async function request({ method, path }, { query = '', body, send = false, key, signal } = {}) {
+    checkSavedAddress(config, instance);
     const data = await requestJSON(base + path + query, {
       method,
       token,
       body,
       send,
+      signal,
       idempotencyKey: key ?? process.env.OPENRELAY_IDEMPOTENCY_KEY,
     });
     if (
       (command === 'start' || pagedReads.includes(command)) &&
       new URLSearchParams(query).get('compact') === '1'
     )
-      checkCompactPage(data);
+      checkPage(data);
     return data;
   }
   /**
@@ -144,6 +166,12 @@ export async function directory({ request }, invalid) {
   const data = await request(route('list_principals'));
   if (!Array.isArray(data.items)) throw new Error(invalid);
   return data.items;
+}
+// Bare inbox and summary only consume messages. Keep quiet metadata to the minimum on every
+// page, without moving the independent reaction checkpoint or changing the message cursor.
+/** @param {Session} session */
+export function inboxMessages(session, query = '') {
+  return pages(session, route('check_inbox'), query + '&include_updates=0&reaction_limit=1');
 }
 /**
  * Every page of a cursor listing.

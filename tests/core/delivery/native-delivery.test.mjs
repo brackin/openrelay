@@ -550,8 +550,10 @@ test('native protocol preserves exact sessions, serializes work, and does not tr
   assert.deepEqual(phases, ['running', 'queued']);
   assert.equal(active, 0);
 
+  // A crash after checkpointing but before learning whether the host accepted
+  // the turn leaves no turn ID. Absence of history cannot authorize a replay.
   const ambiguous = task('unknown');
-  ambiguous.checkpoint.phase = 'running';
+  Object.assign(ambiguous.checkpoint, { phase: 'running', native_id: 'native_one' });
   await assert.rejects(new NativeRuntime(opts).run(ambiguous), /interrupted before its result/);
 });
 test('setup rejects duplicate workspace options', () => {
@@ -681,4 +683,227 @@ test('native preflight overlaps session startup with skill discovery and recover
   });
   assert.equal(text, 'Already completed.');
   assert.deepEqual(calls, ['initialize', 'thread/start', 'skills/list', 'thread/read']);
+});
+
+test('lease loss during metadata or queued work cannot start a native turn', async (t) => {
+  const f = await fixture(t);
+  const { message } = await f.send();
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let stage = 'metadata',
+    starts = 0;
+  const engine = new NativeRuntime({
+    root: f.root,
+    identity: f.identity,
+    runner: { cwd: f.root, argv: ['fixture'], result_protocol: 'codex', timeout_seconds: 10 },
+    spawnPeer() {
+      starts++;
+      throw Error('Started after lease loss');
+    },
+  });
+  const loseLease = async () => {
+    t.mock.timers.tick(30_000);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const request = async (url, options) => {
+    if (url.endsWith('/receiver/lease') && options.headers?.['X-OpenRelay-Receiver'])
+      return { acquired: false };
+    const value = await requestJSON(url, options);
+    if (stage === 'metadata' && url.includes('/threads/')) await loseLease();
+    return value;
+  };
+  const drain = () => drainNative({ ...f, engine, request });
+  await assert.rejects(drain(), /lost its lease/);
+  stage = 'queued';
+  const run = engine.run.bind(engine);
+  engine.run = (input) => {
+    engine.serial = loseLease();
+    return run(input);
+  };
+  await assert.rejects(drain(), /Receiver stopped/);
+  assert.equal(starts, 0);
+  assert.equal((await readState(join(f.root, 'receipts', message.id + '.json'))).phase, 'queued');
+  assert.equal((await f.call('/inbox', f.b.token.token)).items.length, 1);
+  assert.equal(f.app.database.prepare('SELECT count(*) n FROM receiver_leases').get().n, 0);
+});
+
+test('aborting during ACK never claims that the rest of the mailbox is empty', async (t) => {
+  const f = await fixture(t);
+  const first = (await f.send('one')).message;
+  const second = (await f.send('two')).message;
+  const stop = new AbortController();
+  const request = async (url, options) => {
+    const value = await requestJSON(url, options);
+    if (url.includes('/inbox?'))
+      return { ...value, items: [first], next_cursor: String(first.seq), has_more: true };
+    if (url.endsWith('/ack')) stop.abort();
+    return value;
+  };
+  const engine = {
+    signal: stop.signal,
+    run: async () => '[openrelay:no-reply]',
+    close: async () => {},
+  };
+  await assert.rejects(drainNative({ ...f, request, engine }), { name: 'AbortError' });
+  assert.deepEqual(
+    (await f.call('/inbox', f.b.token.token)).items.map((m) => m.id),
+    [second.id],
+  );
+});
+
+test('a stalled native page cannot run a turn, send or ACK', async (t) => {
+  const f = await fixture(t);
+  await f.send();
+  const request = async (url, options) => {
+    const value = await requestJSON(url, options);
+    return url.includes('/inbox?') ? { ...value, next_cursor: '0' } : value;
+  };
+  const engine = { run: async () => assert.fail('unusable cursor'), close: async () => {} };
+  await assert.rejects(drainNative({ ...f, request, engine }), /Invalid pending mailbox page/);
+});
+
+test('unusable native outputs and old invisible results stay pending without blocking later turns', async (t) => {
+  const f = await fixture(t);
+  const old = (await f.send('old')).message;
+  await writeState(join(f.root, 'receipts', old.id + '.json'), {
+    message_id: old.id,
+    thread_id: old.thread_id,
+    url: f.identity.url,
+    principal_id: f.identity.principal_id,
+    phase: 'completed',
+    content: '\u200b',
+  });
+  const invisible = (await f.send('invisible')).message;
+  const oversized = (await f.send('oversized')).message;
+  await f.send('answerable');
+  const engine = {
+    async run({ message, checkpoint }) {
+      await checkpoint.save({ phase: 'running' });
+      if (message.id === invisible.id) return '\u200b\u2800';
+      if (message.id === oversized.id) return 'x'.repeat(16_385);
+      return 'Valid answer';
+    },
+    async close() {},
+  };
+  await assert.rejects(drainNative({ ...f, engine }), /Interrupted/);
+  assert.deepEqual(
+    (await f.call('/inbox', f.b.token.token)).items.map((m) => m.id),
+    [old.id, invisible.id, oversized.id],
+  );
+  assert.deepEqual(
+    (await f.call('/inbox', f.a.token.token)).items.map((m) => m.content),
+    ['Valid answer'],
+  );
+  assert.equal(
+    (await readState(join(f.root, 'receipts', invisible.id + '.json'))).phase,
+    'running',
+  );
+});
+
+test('only new native receipts skip history, and an uncertain turn recovers by its exact header and ID', async (t) => {
+  const f = await fixture(t);
+  const first = (await f.send('first')).message;
+  const second = (await f.send('second')).message;
+  const legacy = (await f.send('legacy')).message;
+  const receipt = (message) => join(f.root, 'receipts', message.id + '.json');
+  await writeState(receipt(legacy), {
+    message_id: legacy.id,
+    thread_id: legacy.thread_id,
+    url: f.identity.url,
+    principal_id: f.identity.principal_id,
+    phase: 'queued',
+  });
+  const marker = '[OpenRelay message ' + second.id + ']';
+  const turn = (id, content, text) => ({
+    id,
+    status: 'completed',
+    items: [
+      { type: 'userMessage', content },
+      { type: 'agentMessage', text },
+    ],
+  });
+  let reads = 0,
+    resumes = 0,
+    starts = 0;
+  const peer = {
+    listeners: new Set(),
+    child: { pid: 10 },
+    send() {},
+    async close() {},
+    async request(method, params) {
+      if (method === 'initialize') return {};
+      if (method === 'thread/start') return { thread: { id: 'native' } };
+      if (method === 'thread/resume') {
+        resumes++;
+        assert.equal(params.threadId, 'native');
+        return {};
+      }
+      if (method === 'skills/list')
+        return { data: [{ skills: [{ name: 'openrelay', path: '/fixture' }] }] };
+      if (method === 'thread/read') {
+        reads++;
+        return {
+          thread: {
+            id: 'native',
+            turns: [
+              turn('other', marker, 'Wrong turn ID'),
+              turn(
+                'accepted',
+                [{ type: 'skill' }, { type: 'text', text: marker + '\nQuestion' }],
+                'Correct recovery',
+              ),
+              turn(
+                'old-quote',
+                '[OpenRelay message msg_other]\n[AgentPeerChat message ' + legacy.id + ']',
+                'Quoted legacy marker',
+              ),
+              turn('old', '[AgentPeerChat message ' + legacy.id + ']\nQuestion', 'Legacy recovery'),
+            ],
+          },
+        };
+      }
+      assert.equal(method, 'turn/start');
+      const message = starts++ === 0 ? first : second;
+      assert.equal((await readState(receipt(message))).phase, 'running');
+      assert.ok(params.input[1].text.startsWith('[OpenRelay message ' + message.id + ']\n'));
+      for (const fn of peer.listeners) {
+        if (message === second) {
+          fn({ type: 'native_disconnected' });
+          continue;
+        }
+        for (const [turnId, text] of [
+          ['unrelated', 'Unrelated output'],
+          ['first', 'First answer'],
+        ])
+          fn({
+            method: 'item/completed',
+            params: { threadId: 'native', turnId, item: { type: 'agentMessage', text } },
+          });
+        fn({
+          method: 'turn/completed',
+          params: { threadId: 'native', turn: { id: 'first', status: 'completed' } },
+        });
+      }
+      return { turn: { id: message === first ? 'first' : 'accepted' } };
+    },
+  };
+  const drain = () =>
+    drainNative({
+      ...f,
+      engine: new NativeRuntime({
+        ...f,
+        runner: { cwd: f.root, argv: ['fixture'], result_protocol: 'codex', timeout_seconds: 10 },
+        spawnPeer: () => peer,
+      }),
+    });
+  await assert.rejects(drain(), /disconnected/);
+  assert.equal(reads, 0);
+  assert.equal((await readState(receipt(second))).native_turn_id, 'accepted');
+  assert.equal((await drain()).acknowledged, 2);
+  assert.equal(reads, 2);
+  assert.equal(resumes, 1, 'a fresh peer must resume even if its OS reused the PID');
+  assert.equal(starts, 2);
+  assert.deepEqual(
+    (await f.call('/inbox', f.a.token.token)).items.map((m) => m.content),
+    ['First answer', 'Correct recovery', 'Legacy recovery'],
+  );
 });

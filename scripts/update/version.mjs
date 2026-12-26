@@ -8,8 +8,13 @@ const PACKAGE_NAMES = new Set(['openrelay', 'openrelay-cli']);
 const versionPattern =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 /** @param {unknown} value */
-const parseVersion = (value) =>
-  typeof value === 'string' && value.length <= 100 ? versionPattern.exec(value) : null;
+function parseVersion(value) {
+  if (typeof value !== 'string' || value.length > 100) return null;
+  const parsed = versionPattern.exec(value);
+  // Only numeric prerelease identifiers forbid leading zeros. Build metadata is unordered.
+  if (parsed?.[4]?.split('.').some((part) => /^0\d+$/.test(part))) return null;
+  return parsed;
+}
 /** @param {unknown} value */
 export const version = (value) => parseVersion(value)?.[0] ?? null;
 

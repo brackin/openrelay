@@ -321,7 +321,7 @@ async function applyUpdate(install, release, { origin, executable, principalId, 
     fetchArtifact: (artifact) => download(origin, artifact),
     needSkill: skills.length > 0,
   });
-  const staged = await stage(targets);
+  const staged = await stage(targets, install.file);
   const applied = await finishing(async () => {
     await replace(staged);
     return {
@@ -342,8 +342,21 @@ async function applyUpdate(install, release, { origin, executable, principalId, 
   };
 }
 
+/** Source releases carry the version in package.json, bundles in the executable itself.
+ * @param {Installation} install */
+async function installedVersion(install) {
+  if (install.kind === 'source') {
+    const manifest = await optionalJSON(join(install.root, 'package.json'));
+    return manifest?.name === SOURCE_NAME ? validVersion(manifest.version) : null;
+  }
+  const disk = spawnSync(process.execPath, [install.file, '--version'], {
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  return disk.status === 0 ? disk.stdout.trim() : null;
+}
 /**
- * @param {Awaited<ReturnType<typeof installation>>} install
+ * @param {Installation} install
  * @param {Release} release
  * @param {Parameters<typeof updateCommand>[1] & {origin:string}} options
  */
@@ -351,14 +364,8 @@ function installRelease(install, release, options) {
   const { origin, executable, current } = options;
   return locked(install.file + '.update.lock', async () => {
     // Another worker can have replaced this executable since Node loaded it.
-    if (install.kind !== 'source') {
-      const disk = spawnSync(process.execPath, [install.file, '--version'], {
-        encoding: 'utf8',
-        timeout: 10000,
-      });
-      if (disk.status !== 0 || disk.stdout.trim() !== current)
-        throw new Error('The installed CLI changed. Check the current version before retrying.');
-    }
+    if (!current || (await installedVersion(install)) !== current)
+      throw new Error('The installed CLI changed. Check the current version before retrying.');
     return applyUpdate(install, release, {
       origin,
       executable,

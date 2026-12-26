@@ -12,6 +12,8 @@ export class InterruptedTurn extends Error {
   }
 }
 
+const packet = (value) => value && typeof value === 'object' && !Array.isArray(value);
+
 /** A JSON-lines peer process with request/response correlation. */
 export class NativePeer {
   /**
@@ -37,6 +39,7 @@ export class NativePeer {
       } catch {
         return;
       }
+      if (!packet(m)) return;
       if (m.id !== undefined && this.waiters.has(m.id) && !m.method) {
         const w = this.waiters.get(m.id);
         this.waiters.delete(m.id);

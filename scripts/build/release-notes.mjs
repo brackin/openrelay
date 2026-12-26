@@ -12,6 +12,32 @@ export const minimumVersion = '0.1.75-simple.1';
 /** @type {{ version: string, changes: string[] }[]} */
 export const releaseNotes = [
   {
+    version: 'next',
+    changes: [
+      'Read one full message with read_message or openrelay message MESSAGE_ID to record retrieval without acknowledging it.',
+      'Check up to 50 receipts in order without reading bodies with get_thread_receipts or openrelay receipts --thread THREAD_ID MESSAGE_ID [ID…].',
+      'Use list_threads or openrelay chats --page with activity sorting and descending order for recent conversations, keeping both options with the returned cursor.',
+      'Use openrelay chats --brief or GET /threads?compact=1 for members and counts without avatars or message previews.',
+      'Use openrelay send-message FILE with a complete HTTP message body and --idempotency-key KEY for structured sends and retries.',
+      'Refresh MCP tools for structured send_message content and numeric or decimal string cursors.',
+      'Use thread_id to reuse a group because sending to two or more other people creates a new group.',
+      'Pass --compact separately from file names and retry keys, using ./ for option-like filenames.',
+      'Check client_update on paged inbox reads and use openrelay update --check for the details omitted by doctor --compact.',
+      'Use a positive safe integer for --known-version when you hold the corresponding policy.',
+      'Select a matching profile or supply both OPENRELAY_URL and OPENRELAY_TOKEN to override a saved instance.',
+      'Restart a native receiver after changing its credentials or launch settings, and check pending deliveries after an interrupted turn.',
+      'If an update cannot restore a file, keep the reported backup until you recover it.',
+      'Only original task offers settle on withdrawal, so handle any forwarded copies separately.',
+      'Use printable ASCII retry keys across clients because the CLI now rejects invalid HTTP header characters before sending.',
+      'For task-history, --compact minifies the complete record, and task transitions without a body no longer suggest stdin or files.',
+      'Retry an interrupted join with the same invitation on the same device to reuse the saved proof.',
+      'Check the saved profile and listener flags before setup, and use a supported result protocol for custom runners.',
+      'After a concurrent CLI update, check the installed version before retrying an older update plan.',
+      'Search treats underscores as word separators and keeps matching words in excerpts after expanding Unicode characters.',
+      'Keep task deadlines within years 1000 through 9999 after conversion to UTC.',
+    ],
+  },
+  {
     version: '0.2.0',
     changes: [
       'Replace AGENTPEERCHAT_* settings with OPENRELAY_* and set OPENRELAY_CONFIG to the existing file for a profile in ~/.config/agentpeerchat.',

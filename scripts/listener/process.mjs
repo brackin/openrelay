@@ -8,7 +8,13 @@ import { join, resolve, dirname } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir, userInfo } from 'node:os';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { readState, writeState, privateDirectory, pause } from '../shared/private-state.mjs';
+import {
+  readState,
+  writeState,
+  privateDirectory,
+  pause,
+  takeLock,
+} from '../shared/private-state.mjs';
 /** @type {(ms: number) => Promise<void>} */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const stateFile = (root) => join(root, 'process.json');
@@ -139,9 +145,14 @@ export async function processStatus(root) {
 /** @param {string} root */
 export async function stopProcess(root) {
   const value = await control(root, 'stop');
-  if (!value) return;
   for (let i = 0; i < 80; i++) {
-    if (!(await processStatus(root)).active) return;
+    // The socket can be missing during startup, shutdown or a control failure.
+    // Confirm the supervisor released its own lock before removing its settings.
+    if (!value || !(await processStatus(root)).active) {
+      const release = await takeLock(join(root, 'supervisor-lock.json'));
+      if (release) return release();
+      if (!value) throw Error('Could not reach the active listener supervisor. Retry stop.');
+    }
     await sleep(100);
   }
   throw Error('Listener supervisor is still stopping; retry remove.');

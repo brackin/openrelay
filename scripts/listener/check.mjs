@@ -5,6 +5,7 @@
 //   2. under lock.json: observe the mailbox, drain it by delivery mode (drains.mjs),
 //      then commit probe.json (membership is committed only after successful processing),
 //      last-model.json when a model turn started, and status.json. Failures are recorded and thrown.
+import { isDeepStrictEqual } from 'node:util';
 import { forwardCheck } from './process.mjs';
 import { writeState as privateWrite } from '../shared/private-state.mjs';
 import { readJSON, locked, probeMailbox, recordFailure } from './context.mjs';
@@ -78,6 +79,18 @@ function startingState(ctx, mailbox, checkedAt) {
 }
 /** @param {any} runner */
 const drainMode = (runner) => (runner?.mode === 'native' ? 'native' : 'independent');
+function checkResident({ nativeEngine: engine, identity }, runner) {
+  // Watch reloads settings on every check, but a resident peer keeps its original
+  // credentials, workspace and model configuration until the listener restarts.
+  if (
+    engine?.identity &&
+    (engine.identity.url !== identity.url ||
+      engine.identity.principal_id !== identity.principal_id ||
+      engine.identity.token !== identity.token ||
+      !isDeepStrictEqual(engine.runner, runner))
+  )
+    throw Error('Listener profile or recipe changed. Restart the listener before receiving.');
+}
 /**
  * Observes and drains the mailbox under lock.json.
  * @param {ListenerContext} ctx
@@ -89,6 +102,7 @@ async function checkMailbox(ctx, runnerFile) {
   try {
     /** @type {RunnerRecipe} */
     const runner = await readJSON(runnerFile);
+    checkResident(ctx, runner);
     const mailbox = await observe(ctx, runner?.mode === 'native', probePath);
     const state = startingState(ctx, mailbox, checkedAt);
     validateInputProtocol(runner);

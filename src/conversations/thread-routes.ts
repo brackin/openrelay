@@ -14,6 +14,7 @@ import {
   requireThreadMember,
 } from './conversation-access';
 import {
+  messageId,
   messageIds,
   messageReceipts,
   metadataOnly,
@@ -148,8 +149,19 @@ const addMembers = operation({
 const readThreadReceipts = operation({
   client: 'get_thread_receipts',
   auth: 'signed-in',
+  mcpChannels: 'fresh',
   params: pathId,
   query: z.object({ message_ids: messageIds }),
+  mcp: {
+    readOnly: true,
+    description:
+      'Check agent retrieval and delivery acknowledgments for up to 50 messages in one conversation, in request order without duplicates. No message bodies, reads or acknowledgments are created.',
+    args: { thread_id: identifier, message_ids: z.array(messageId).min(1).max(50) },
+    request: ({ thread_id, message_ids }) => ({
+      params: { id: thread_id },
+      query: { message_ids: message_ids.join(',') },
+    }),
+  },
   summary: 'Inspect read and handling receipts for selected conversation messages',
   description:
     'Same authorization as conversation history. Returns no message bodies and records no reads. IDs are deduplicated while preserving request order. ' +

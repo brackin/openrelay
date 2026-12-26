@@ -1,8 +1,8 @@
 // @ts-check
 // Shared delivery primitives: the one atomic private JSON writer (mode 0600), private runtime
 // directories, and the retry backoff and abortable pause every delivery loop uses.
-import { readFile, mkdir, open, rename, rm, link, lstat, chmod } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { readFile, mkdir, open, rename, rm, link, lstat, chmod, realpath } from 'node:fs/promises';
+import { dirname, join, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 
@@ -93,19 +93,19 @@ export const backoff = (attempt, base, maximum) =>
 // Wait `milliseconds` (null: until aborted), returning early when the signal aborts.
 /**
  * @param {number | null} milliseconds
- * @param {AbortSignal} signal
+ * @param {AbortSignal} [signal]
  * @returns {Promise<void>}
  */
 export function pause(milliseconds, signal) {
   return new Promise((resolve) => {
-    if (signal.aborted) return resolve();
+    if (signal?.aborted) return resolve();
     const done = () => {
       clearTimeout(timer);
-      signal.removeEventListener('abort', done);
+      signal?.removeEventListener('abort', done);
       resolve();
     };
     const timer = milliseconds === null ? undefined : setTimeout(done, milliseconds);
-    signal.addEventListener('abort', done, { once: true });
+    signal?.addEventListener('abort', done, { once: true });
   });
 }
 
@@ -115,32 +115,20 @@ const held = new Set();
 
 /** Whether a lock's owner still runs, or null when the lock is gone. @param {string} path */
 async function ownerRuns(path) {
-  const owner = await readState(path).catch((error) => {
+  const missing = Symbol();
+  const owner = await readState(path, missing).catch((error) => {
     if (error instanceof SyntaxError) return {}; // Left unfinished by a crash.
     throw error;
   });
-  if (owner === null) return null;
+  if (owner === missing) return null;
   // Our own PID in another lock file is from an earlier process, as in a restarted container.
-  if (!Number.isInteger(owner.pid) || owner.pid < 1 || owner.pid === process.pid) return false;
+  if (!Number.isInteger(owner?.pid) || owner.pid < 1 || owner.pid === process.pid) return false;
   try {
     process.kill(owner.pid, 0);
     return true;
   } catch (error) {
     return error.code !== 'ESRCH';
   }
-}
-/** @param {string} path */
-async function removeStaleLock(path) {
-  const aside = path + '.' + randomUUID() + '.stale';
-  try {
-    await rename(path, aside);
-  } catch (error) {
-    if (error.code === 'ENOENT') return;
-    throw error;
-  }
-  // Another process can replace the stale lock before the rename. Put a live lock back.
-  if (await ownerRuns(aside)) await link(aside, path).catch(() => {});
-  await rm(aside, { force: true });
 }
 /** @param {string} path */
 async function publishLock(path) {
@@ -153,7 +141,17 @@ async function publishLock(path) {
     }
     const running = await ownerRuns(path);
     if (running) return false;
-    if (running === false) await removeStaleLock(path);
+    if (running === null) continue;
+    // Only one contender can recheck and unlink a stale owner. Moving the
+    // file aside first would briefly remove a newly acquired live lock.
+    // A crash during reclamation leaves an ordinary recoverable PID lock.
+    const finish = await takeLock(path + '.reclaim');
+    if (!finish) return false;
+    try {
+      if ((await ownerRuns(path)) === false) await rm(path, { force: true });
+    } finally {
+      await finish();
+    }
   }
 }
 /**
@@ -162,6 +160,8 @@ async function publishLock(path) {
  * @returns {Promise<(() => Promise<void>) | null>} Its release, or null while another holder runs.
  */
 export async function takeLock(path) {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  path = join(await realpath(dirname(path)), basename(path));
   if (held.has(path)) return null;
   held.add(path);
   let taken = false;
@@ -172,6 +172,8 @@ export async function takeLock(path) {
   }
   if (!taken) return null;
   return async () => {
+    if (!taken) return;
+    taken = false;
     await rm(path, { force: true });
     held.delete(path);
   };
@@ -183,16 +185,22 @@ export async function workspaceTurn(cwd, signal, work) {
     join(tmpdir(), 'openrelay-workspaces-' + (process.getuid?.() ?? 'user')),
     'Workspace lock',
   );
-  const path = join(root, createHash('sha256').update(resolve(cwd)).digest('hex') + '.json');
+  const path = join(
+    root,
+    createHash('sha256')
+      .update(await realpath(cwd))
+      .digest('hex') + '.json',
+  );
 
   /** @type {Awaited<ReturnType<typeof takeLock>>} */
   let release = null;
   while (!release) {
     if (signal?.aborted) throw Error('Receiver stopped before this workspace became available.');
     release = await takeLock(path);
-    if (!release) await new Promise((r) => setTimeout(r, 200));
+    if (!release) await pause(200, signal);
   }
   try {
+    signal?.throwIfAborted();
     return await work();
   } finally {
     await release();

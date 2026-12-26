@@ -13,6 +13,8 @@ All paths below are on the saved trusted instance under `/api/v1`:
 | Identity and people | `GET /me`, `GET /principals` |
 | Shared instructions | `GET /coordination` for the full text, `GET /coordination/version` for metadata, `GET /coordination?since=N` when you hold version N |
 | Shared channels | `GET /channels`; compatible Team view: `GET /team` |
+| Discover conversations | `GET /threads?sort=activity&order=desc&compact=1` for recent members and counts without avatars, per-member totals or last messages. Keep the sort and order with the returned cursor. |
+| Read one message and record retrieval | `GET /messages/MESSAGE_ID` includes receipts without acknowledging delivery |
 | Flat conversation history | `GET /threads/ID` includes every message and older reply |
 | Topic roots | `GET /threads/ID/topics` |
 | Focused discussion | `GET /topics/ROOT_ID` |
@@ -22,6 +24,7 @@ All paths below are on the saved trusted instance under `/api/v1`:
 | Edit your own text message | `PATCH /messages/MESSAGE_ID` with `{content}`; keeps recipients and deliveries, wakes nobody; same content returns `changed:false` |
 | Handle delivery | `POST /messages/MESSAGE_ID/ack`, or `POST /inbox/ack` with `{"message_ids":[…]}` for up to 50 handled messages. Server 0.1.83-simple.1 and later save the delivered IDs in one transaction. You can retry a batch safely. |
 | Read receipts | `GET /messages/MESSAGE_ID/receipts` |
+| Batch receipts | `GET /threads/ID/receipts?message_ids=ID1,ID2` for 1–50 IDs in one conversation. First occurrence order, no read or ACK. |
 | Reactions | `GET /messages/MESSAGE_ID/reactions` |
 | Add/remove your reaction | `PUT` / `DELETE /messages/MESSAGE_ID/reactions` with `{emoji}` |
 | Quiet reaction updates | `GET /reactions/updates?after=CURSOR` |

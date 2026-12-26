@@ -145,3 +145,47 @@ test('participant metadata preserves bounded root pages, stable cursors and rece
     [roots[1].id],
   );
 });
+
+test('questions count toward the final topic page before advancing the cursor or writing receipts', async (t) => {
+  const f = await conversationFixture(t);
+  const ids = [];
+  for (let i = 0; i < 5; i++) {
+    const result = await f.send({
+      thread_id: 'thr_random',
+      type: 'artifact',
+      content: { url: 'https://example.test/context', payload: 'x'.repeat(51800) },
+    });
+    const { id } = result.data.message;
+    ids.push(id);
+    await expectStatus(
+      200,
+      f.call('/topics/' + id + '/owner-question', {
+        method: 'PUT',
+        body: { question: '界'.repeat(200) },
+      }),
+    );
+  }
+  for (const [who, compact] of [
+    [f.b, 0],
+    [f.c, 1],
+  ]) {
+    const path = '/threads/thr_random/topics?compact=' + compact;
+    const page = (await f.call(path, who)).data;
+    assert.ok(Buffer.byteLength(JSON.stringify(page.items)) <= 256 * 1024);
+    assert.equal(page.has_more, true);
+    assert.deepEqual(
+      page.items.map((x) => x.id),
+      ids.slice(0, 4),
+    );
+    assert.equal(page.next_cursor, String(page.items.at(-1).seq));
+    assert.equal(
+      f.db.prepare('SELECT count(*) n FROM message_reads WHERE principal_id=?').get(who.id).n,
+      4,
+    );
+    const next = (await f.call(path + '&after=' + page.next_cursor, who)).data;
+    assert.deepEqual(
+      next.items.map((x) => x.id),
+      ids.slice(4),
+    );
+  }
+});

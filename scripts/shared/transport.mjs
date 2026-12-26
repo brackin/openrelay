@@ -3,7 +3,7 @@
 // Keep the serialized body and idempotency key identical across every attempt.
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { backoff } from './private-state.mjs';
+import { backoff, pause } from './private-state.mjs';
 import { ROUTES } from './routes.mjs';
 const transient = new Set([408, 429, 500, 502, 503, 504]);
 // An acknowledgment is idempotent, so it may be retried like a read.
@@ -20,8 +20,6 @@ export const instanceProtocol = (url) =>
 /** @type {(url: URL) => boolean} */
 export const instanceAddress = (url) =>
   !url.username && !url.password && !url.search && !url.hash && instanceProtocol(url);
-/** @type {(milliseconds: number) => Promise<void>} */
-const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 // One process can run the launcher and then the client or installer. Prepare
 // transport once, before either entry reads private stdin.
@@ -90,7 +88,7 @@ export const instanceApi =
  */
 /**
  * @typedef {{ method?: string, token?: string, body?: unknown, send?: boolean, idempotencyKey?: string, headers?: Record<string, string>, signal?: AbortSignal }} RequestOptions
- * @typedef {{ fetchImpl?: typeof fetch, wait?: (milliseconds: number) => Promise<unknown>, now?: () => number, random?: () => number }} Dependencies
+ * @typedef {{ fetchImpl?: typeof fetch, wait?: (milliseconds: number, signal?: AbortSignal) => Promise<unknown>, now?: () => number, random?: () => number }} Dependencies
  */
 /**
  * The serialized body, which must fit in the wire envelope.
@@ -111,6 +109,18 @@ function encodeBody(body) {
 const retryable = (method, send, pathname) =>
   method === 'GET' || send || acks.some((ack) => method === ack.method && ack.path.test(pathname));
 /**
+ * Reject invalid HTTP header bytes before fetch can mistake a local error for an
+ * uncertain send. Preserve previously accepted keys, including Latin-1 bytes.
+ * @param {string} key
+ */
+export function idempotencyHeader(key) {
+  if (typeof key !== 'string' || !key.trim() || /[^\t\x20-\x7e\x80-\xff]/.test(key))
+    throw new Error(
+      'Use a nonempty --idempotency-key valid in an HTTP header. Printable ASCII is recommended.',
+    );
+  return key;
+}
+/**
  * A request's wire form, its retry key when sending, and whether it may be retried: reads,
  * acknowledgments and keyed sends may.
  * @param {string} url
@@ -121,7 +131,7 @@ function prepareRequest(
   { method = 'GET', token, body, send = false, idempotencyKey, headers = {}, signal },
 ) {
   const encoded = encodeBody(body);
-  const key = send ? (idempotencyKey ?? randomUUID()) : undefined;
+  const key = send ? idempotencyHeader(idempotencyKey ?? randomUUID()) : undefined;
   const pathname = new URL(url).pathname;
   return {
     url,
@@ -225,6 +235,7 @@ async function attemptRequest(request, deadline, { fetchImpl, now }) {
   }
   noteRelease(response);
   const data = await jsonBody(response);
+  request.signal?.throwIfAborted();
   if (response.ok && data !== undefined) return { data };
   const error = responseError(response, data);
   if (!response.ok && !transient.has(response.status)) throw error;
@@ -279,7 +290,8 @@ async function attempts(request, { fetchImpl, wait, now, random }) {
     const delay = retryDelay(attempt, outcome.retryAfter, { random, now });
     // A longer server cooldown is left to the caller/host scheduler, never shortened.
     if (delay >= deadline - now()) break;
-    await wait(delay);
+    await wait(delay, request.signal);
+    request.signal?.throwIfAborted();
     if (now() >= deadline) break;
   }
   throw uncertainFailure(lastError, request.key);
@@ -293,7 +305,7 @@ async function attempts(request, { fetchImpl, wait, now, random }) {
 export async function requestJSON(
   url,
   options = {},
-  { fetchImpl = fetch, wait = sleep, now = Date.now, random = Math.random } = {},
+  { fetchImpl = fetch, wait = pause, now = Date.now, random = Math.random } = {},
 ) {
   return attempts(prepareRequest(url, options), { fetchImpl, wait, now, random });
 }

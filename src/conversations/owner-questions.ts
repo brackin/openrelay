@@ -129,7 +129,9 @@ const questionText = refuse(
     .trim()
     .min(1)
     .max(200)
-    .refine((value) => /^[^\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/u.test(value)),
+    .refine((value) =>
+      /^[^\p{Cc}\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/u.test(value),
+    ),
   {
     code: 'invalid_field',
     message: 'question must be one line of plain text, 1–200 characters.',

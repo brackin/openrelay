@@ -129,7 +129,7 @@ async function instance(t) {
     advertised: newer,
     log: [],
   };
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
     const path = new URL(request.url, 'http://local').pathname;
     state.log.push(request.method + ' ' + path);
     if (Object.hasOwn(state.files, path)) {
@@ -146,11 +146,13 @@ async function instance(t) {
       return reply({ error: { message: 'Unauthorized' } }, 401);
     const principal = { id: 'agt_fixture', name: 'Fixture', kind: 'agent' };
     if (path === '/api/v1/me') return reply({ principal });
-    if (path === '/api/v1/client/release')
+    if (path === '/api/v1/client/release') {
+      await state.beforeRelease?.();
       return reply({
         ...state.release,
         self_update: { allowed: state.allowed, updated_at: null },
       });
+    }
     if (path === '/api/v1/status') return reply({ name: 'openrelay', version: newer });
     if (path === '/api/v1/probe')
       return reply({ agent: { id: 'agt_fixture' }, pending: false, membership_cursor: '0' });
@@ -300,6 +302,9 @@ test('client_update appears only when the instance serves a newer CLI', async (t
   const upToDate = await run(cli, ['start'], place.env);
   assert.equal(upToDate.code, 0, upToDate.stderr);
   assert.equal(JSON.parse(upToDate.stdout).client_update, undefined);
+  const page = await run(cli, ['inbox', '--page'], place.env);
+  assert.equal(page.code, 0, page.stderr);
+  assert.equal(JSON.parse(page.stdout).client_update, undefined);
   assert.ok(
     !state.log.includes('GET /api/v1/client/release'),
     'a current CLI makes no extra request',
@@ -330,7 +335,25 @@ test('client_update appears only when the instance serves a newer CLI', async (t
   assert.deepEqual(compactMe.client_update, JSON.parse(started.stdout).client_update);
   const report = JSON.parse((await run(cli, ['doctor'], place.env)).stdout);
   assert.equal(report.client_update.latest_version, newer);
+  assert.equal(report.client_update.changes[0].version, newer);
+  assert.deepEqual(
+    JSON.parse((await run(cli, ['doctor', '--compact'], place.env)).stdout).client_update,
+    short,
+  );
   assert.equal(report.client.update_guidance.command, 'openrelay update');
+
+  // Paged inbox writes and checkpoints its own output. Attach the notice before that write.
+  for (const args of [[], ['--compact', '--no-updates', '--reaction-after', '0']]) {
+    const before = state.log.length;
+    const updated = await run(cli, ['inbox', '--page', ...args], place.env);
+    assert.equal(updated.code, 0, updated.stderr);
+    assert.equal(updated.stderr, '');
+    assert.deepEqual(JSON.parse(updated.stdout), {
+      ...JSON.parse(page.stdout),
+      client_update: short,
+    });
+    assert.deepEqual(state.log.slice(before), ['GET /api/v1/inbox', 'GET /api/v1/client/release']);
+  }
 
   // A bare inbox keeps its message array on stdout; the notice is one stderr line.
   const inbox = await run(cli, ['inbox'], place.env);
@@ -369,12 +392,16 @@ test('update refuses when the owner turned it off, and a bad download leaves the
     `const version = ${JSON.stringify(newer)};\nexport {;\n`,
   );
   state.release = describe(state.files);
-  result = await run(cli, ['update'], place.env);
-  assert.equal(result.code, 1);
-  assert.match(result.stderr, /did not pass node --check\. Nothing was changed/);
-  assert.deepEqual(await readFile(cli), before);
-  assert.deepEqual(await leftovers(place.directory), []);
-  assert.equal((await stat(cli)).mode & 0o777, 0o750);
+  const command = join(place.directory, 'openrelay');
+  await cp(cli, command);
+  for (const target of [cli, command]) {
+    result = await runCli(['update'], target, place.env);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /did not pass node --check\. Nothing was changed/);
+    assert.deepEqual(await readFile(target), before);
+    assert.deepEqual(await leftovers(place.directory), []);
+    assert.equal((await stat(target)).mode & 0o777, 0o750);
+  }
   assert.deepEqual(await readFile(place.profile), profile);
   assert.equal((await readFile(join(place.skills, 'SKILL.md'), 'utf8')).includes(marker), false);
 
@@ -527,6 +554,19 @@ test(
     assert.match(result.stderr, /Git checkout/);
     assert.deepEqual(downloads(state), []);
     await rm(join(root, '.git'), { recursive: true });
+
+    // A second instance finishes a newer update while this instance is listing its release.
+    const manifest = join(root, 'package.json');
+    const saved = await readFile(manifest, 'utf8');
+    const advanced = JSON.stringify({ ...JSON.parse(saved), version: '10.0.0' });
+    state.beforeRelease = () => writeFile(manifest, advanced);
+    result = await run(cli, ['update'], place.env);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /installed CLI changed/);
+    assert.equal(await readFile(manifest, 'utf8'), advanced);
+    assert.deepEqual(downloads(state), []);
+    delete state.beforeRelease;
+    await writeFile(manifest, saved);
 
     result = await run(cli, ['update'], place.env);
     assert.equal(result.code, 0, result.stderr + result.stdout);

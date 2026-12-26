@@ -2,7 +2,7 @@
 // Each instance and agent has its own summary cursor. Never store the cursor in a profile.
 import { resolve } from 'node:path';
 import { readState, writeState } from '../shared/private-state.mjs';
-import { pages } from './session.mjs';
+import { inboxMessages, pages } from './session.mjs';
 import { route } from '../shared/routes.mjs';
 /** Where summary state is kept: beside the profile unless set, and never the profile itself. */
 function summaryStatePath() {
@@ -61,7 +61,7 @@ export async function summary(session, query = '') {
   const { request, base } = session;
   const [identity, messages, threads] = await Promise.all([
     request(route('read_me')),
-    pages(session, route('check_inbox'), query),
+    inboxMessages(session, query),
     pages(session, route('list_threads')),
   ]);
   if (identity.principal.kind !== 'agent') throw new Error('Summary requires an Agent identity.');

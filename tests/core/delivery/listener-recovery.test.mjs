@@ -11,6 +11,7 @@ import { cliEnv, serveCli } from '../../helpers/cli.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { automation } from '../../../scripts/listener/automation.mjs';
 import { NativeRuntime } from '../../../scripts/listener/native-runtime.mjs';
+import { NativePeer } from '../../../scripts/listener/native-peer.mjs';
 import { takeLock } from '../../../scripts/shared/private-state.mjs';
 
 const cli = resolve('cli/openrelay.mjs');
@@ -135,6 +136,35 @@ test(
     assert.equal(alive(pid), false);
   },
 );
+
+test('a missing control socket cannot confirm stop or remove while the supervisor holds its lock', async (t) => {
+  const f = await listener(t);
+  const lock = join(f.state, 'supervisor-lock.json');
+  const release = await takeLock(lock);
+  assert.ok(release);
+  t.after(release);
+  const context = { cli, env: f.env };
+  for (const action of ['stop', 'remove']) {
+    await assert.rejects(
+      automation([action], context),
+      /Could not reach the active listener supervisor/,
+    );
+    assert.equal((await automation(['status'], context)).installed, true);
+    assert.equal(JSON.parse(await readFile(lock, 'utf8')).pid, process.pid);
+  }
+  await release();
+  assert.deepEqual(await automation(['remove'], context), { removed: true });
+});
+
+test('a successful stop waits until the foreground supervisor has released its lock', async (t) => {
+  const f = await listener(t);
+  const supervisor = f.start('foreground');
+  const exit = once(supervisor, 'close');
+  await until(() => f.streams() === 1, 'the watch');
+  assert.equal((await automation(['stop'], { cli, env: f.env })).stopped, true);
+  await assert.rejects(readFile(join(f.state, 'supervisor-lock.json')), { code: 'ENOENT' });
+  assert.deepEqual(await exit, [0, null]);
+});
 
 test('a listener does not restart itself from its own turn', async (t) => {
   const f = await listener(t);
@@ -271,4 +301,60 @@ test('a Codex host that refuses to initialize is closed', async (t) => {
   const message = { id: 'msg_one', thread_id: 'thr_one' };
   await assert.rejects(engine.run({ message, thread: {} }), /refused/);
   assert.equal(closed, 1);
+});
+
+test('a watch cannot run a changed identity, key or recipe through its original native peer', async (t) => {
+  const f = await listener(t);
+  const profile = JSON.parse(await readFile(f.env.OPENRELAY_CONFIG, 'utf8'));
+  const runner = JSON.parse(await readFile(join(f.state, 'runner.json'), 'utf8'));
+  for (const patch of [
+    { principal_id: 'agt_other' },
+    { token: 'rotated' },
+    { url: 'https://different.example' },
+    {},
+  ]) {
+    const nativeEngine = new NativeRuntime({
+      root: f.state,
+      identity: { ...profile, ...patch },
+      runner: Object.keys(patch).length ? runner : { ...runner, cwd: f.state },
+    });
+    await assert.rejects(
+      automation(['run'], { cli, env: f.env, nativeEngine }),
+      /Restart the listener/,
+    );
+  }
+  assert.equal(f.probes(), 0);
+});
+
+test('non-object JSON peer lines do not crash the receiver or consume a pending response', async (t) => {
+  const cwd = await tempDirectory(t, 'openrelay-peer-');
+  const script = `process.stdin.once('data', chunk => {
+    console.log('null');
+    console.log('[]');
+    console.log(JSON.stringify({id: JSON.parse(chunk).id, result: 'correlated'}));
+  });`;
+  const peer = new NativePeer([process.execPath, '-e', script], { cwd, env: {}, timeout: 5000 });
+  t.after(() => peer.close());
+  assert.equal(await peer.request('sample', {}), 'correlated');
+});
+
+test('a simultaneous stale lock check cannot move a new owner out of the way', async (t) => {
+  const root = await tempDirectory(t, 'openrelay-reclaim-');
+  const path = join(root, 'check.json');
+  // A paused contender has claimed the right to recheck and remove this stale record.
+  await writeFile(path, 'null');
+  const finish = await takeLock(path + '.reclaim');
+  assert.ok(finish);
+  assert.equal(await takeLock(path), null);
+  assert.equal(await readFile(path, 'utf8'), 'null');
+  await finish();
+  const release = await takeLock(path);
+  assert.ok(release);
+  await release();
+  const next = await takeLock(path);
+  assert.ok(next);
+  await release();
+  assert.equal(await takeLock(path), null);
+  await next();
+  assert.deepEqual(await readdir(root), []);
 });

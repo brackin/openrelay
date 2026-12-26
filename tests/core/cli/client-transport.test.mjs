@@ -59,6 +59,45 @@ test('supplied occurrence key is retained and Retry-After is honored', async () 
   assert.deepEqual(h.delays, [2000]);
   assert.ok(h.requests.every((r) => r.headers['Idempotency-Key'] === 'scheduled-fixture'));
 });
+test('invalid header keys fail before fetch or retry and valid Latin-1 keys are preserved', async () => {
+  const h = harness([json({ ok: true })]);
+  for (const idempotencyKey of ['key🙂', 'key\nvalue', 'key\u007f', ' ']) {
+    await assert.rejects(
+      requestJSON(url, { method: 'POST', send: true, idempotencyKey }, h.options),
+      (error) => {
+        assert.match(error.message, /--idempotency-key.*HTTP header/);
+        assert.equal(error.deliveryUncertain, undefined);
+        assert.equal(error.idempotencyKey, undefined);
+        return true;
+      },
+    );
+  }
+  assert.deepEqual(h.requests, []);
+  assert.deepEqual(h.delays, []);
+  await requestJSON(url, { method: 'POST', send: true, idempotencyKey: 'café' }, h.options);
+  assert.equal(h.requests[0].headers['Idempotency-Key'], 'café');
+});
+test(
+  'caller cancellation interrupts a long Retry-After without making another request',
+  { timeout: 3000 },
+  async () => {
+    const controller = new AbortController();
+    let requests = 0;
+    const pending = requestJSON(
+      url,
+      { signal: controller.signal },
+      {
+        fetchImpl: async () => {
+          requests++;
+          setImmediate(() => controller.abort());
+          return json({}, 503, { 'Retry-After': '10' });
+        },
+      },
+    );
+    await assert.rejects(pending, { name: 'AbortError' });
+    assert.equal(requests, 1);
+  },
+);
 test('reads and acknowledgments retry, but unrelated mutations never do', async () => {
   for (const [method, path, count] of [
     ['GET', '/inbox', 2],

@@ -2,7 +2,7 @@
 // Owner creation on a fresh deploy: uses the setup secret and returns a private sign-in link.
 // It ships in the server release without scripts/shared/routes.mjs, so it spells the three API
 // paths it calls; tests/core/release/standalone-copies.test.mjs checks them against the registry.
-import { readFile, writeFile, mkdir, rename, rm } from 'node:fs/promises';
+import { readFile, open, lstat, mkdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
@@ -105,21 +105,6 @@ async function savedOwner(api, file, origin) {
   if (me.principal.kind !== 'owner') throw new Error('Saved key does not identify the owner.');
   return { initialized: true, reused: true, file };
 }
-/**
- * Writes the owner's access to a private file atomically.
- * @param {string} file
- * @param {object} access
- */
-async function writeOwnerAccess(file, access) {
-  const temporary = file + '.' + randomUUID() + '.tmp';
-  try {
-    await writeFile(temporary, JSON.stringify(access, null, 2) + '\n', { mode: 0o600 });
-    await rename(temporary, file);
-  } finally {
-    await rm(temporary, { force: true });
-  }
-}
-
 // An agent-assisted deploy can finish owner creation and hand back a private sign-in link.
 export async function initializeOwner({ url, name = 'Owner', setupSecret, directory }) {
   const origin = ownerOrigin(url);
@@ -130,12 +115,37 @@ export async function initializeOwner({ url, name = 'Owner', setupSecret, direct
     throw new Error('A valid deployment setup secret is required.');
   // Setup returns the owner's key once, so make sure there is a place to save it first.
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const result = await api('/setup', { name, setup_secret: setupSecret });
-  await writeOwnerAccess(file, {
-    url: origin,
-    principal_id: result.principal.id,
-    access_key: result.access_key,
-    sign_in_url: origin + '/#access_key=' + encodeURIComponent(result.access_key),
+  const target = await lstat(file).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
   });
+  if (target && !target.isFile())
+    throw new Error('Owner access destination must be a regular file.');
+  const temporary = file + '.' + randomUUID() + '.tmp';
+  const output = await open(temporary, 'wx', 0o600);
+  let created = false;
+  try {
+    const result = await api('/setup', { name, setup_secret: setupSecret });
+    created = true;
+    const access = {
+      url: origin,
+      principal_id: result.principal.id,
+      access_key: result.access_key,
+      sign_in_url: origin + '/#access_key=' + encodeURIComponent(result.access_key),
+    };
+    await output.writeFile(JSON.stringify(access, null, 2) + '\n');
+    await output.sync();
+  } finally {
+    await output.close();
+    if (!created) await rm(temporary, { force: true });
+  }
+  try {
+    await rename(temporary, file);
+  } catch (error) {
+    throw new Error(
+      `Owner created. Recover the private access file from ${temporary} and move it to ${file}.`,
+      { cause: error },
+    );
+  }
   return { initialized: true, reused: false, file };
 }

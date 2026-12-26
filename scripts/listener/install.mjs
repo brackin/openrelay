@@ -9,7 +9,7 @@ import { writeFile, mkdir, chmod } from 'node:fs/promises';
 import { writeState as privateWrite } from '../shared/private-state.mjs';
 import { systemdAvailable, startProcess, stopProcess } from './process.mjs';
 import { interval, locked, verifyIdentity } from './context.mjs';
-import { installRunner, runnerTimeout } from './recipes.mjs';
+import { checkRunnerFlags, installRunner, runnerTimeout } from './recipes.mjs';
 import { unitDirectory, writeUnits, startUnits } from './units.mjs';
 import { shellQuote } from '../shared/executables.mjs';
 
@@ -20,15 +20,30 @@ import { shellQuote } from '../shared/executables.mjs';
  * @typedef {{ manager: 'systemd' | 'process', system: boolean, seconds: number, timeout: number, directory: string, mode: ListenerSettings['delivery_mode'] }} InstallPlan
  */
 
+/** @param {import('./context.mjs').AutomationFlags} f */
+function requestedManager(f) {
+  const requested = f.manager || 'auto';
+  if (!['auto', 'systemd', 'process'].includes(requested))
+    throw Error('Use --manager auto, systemd or process.');
+  if (requested === 'process' && f.system)
+    throw Error('--system requires --manager systemd; omit --system for a background process.');
+  return requested;
+}
+/** Check options without touching the host or creating files for skill --install --listen.
+ * @param {import('./context.mjs').AutomationFlags} f
+ */
+export function validateInstallFlags(f) {
+  checkRunnerFlags(f);
+  requestedManager(f);
+  interval(f.every);
+}
 /**
  * The requested process manager; auto prefers a usable systemd.
  * @param {NodeJS.ProcessEnv} env
  * @param {import('./context.mjs').AutomationFlags} f
  */
 function chooseManager(env, f) {
-  const requested = f.manager || 'auto';
-  if (!['auto', 'systemd', 'process'].includes(requested))
-    throw Error('Use --manager auto, systemd or process.');
+  const requested = requestedManager(f);
   const system = Boolean(f.system),
     manager = /** @type {InstallPlan['manager']} */ (
       requested === 'auto' ? (systemdAvailable(system, env) ? 'systemd' : 'process') : requested

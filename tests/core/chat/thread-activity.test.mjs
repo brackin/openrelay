@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatus } from '../../helpers/http.mjs';
-import { conversationFixture } from '../../helpers/conversation-api.mjs';
+import { conversationFixture, mcpCall } from '../../helpers/conversation-api.mjs';
 
 async function group(f, title, actor = f.a, member = f.b) {
   const response = await f.call('/threads', {
@@ -246,5 +246,55 @@ test('deeply nested content is refused on send and never breaks a conversation l
   assert.deepEqual(
     listed.data.items.find(({ id }) => id === 'thr_team').last_message.content,
     nested(1100),
+  );
+});
+
+test('MCP and brief HTTP listings keep visibility, DM titles and page cursors in both orders', async (t) => {
+  const f = await conversationFixture(t);
+  const dm = (await f.send({ to: [f.b.id] })).data.message;
+  const hidden = (await f.send({ to: [f.c.id] })).data.message;
+  const empty = await group(f, 'No messages');
+  const access = { key: f.b.key };
+  for (const sort of ['created', 'activity'])
+    for (const order of ['asc', 'desc']) {
+      const seen = [];
+      let after = '0';
+      for (let n = 0; n < 8; n++) {
+        const path = '/threads?sort=' + sort + '&order=' + order + '&after=' + after + '&limit=2';
+        const full = (await f.call(path, access)).data;
+        const brief = (await f.call(path + '&compact=1', access)).data;
+        const remote = await mcpCall(f, f.b.key, 'list_threads', { sort, order, after, limit: 2 });
+        assert.deepEqual(remote.structuredContent, brief);
+        assert.deepEqual(brief, {
+          ...full,
+          items: full.items.map(
+            ({ id, title, kind, message_count, last_message_seq, participants }) => ({
+              id,
+              title,
+              kind,
+              message_count,
+              last_message_seq,
+              members: participants.map(({ id, name, kind }) => ({ id, name, kind })),
+            }),
+          ),
+        });
+        seen.push(...brief.items);
+        if (!brief.has_more) break;
+        assert.notEqual(brief.next_cursor, after);
+        after = brief.next_cursor;
+      }
+      assert.equal(seen.find((row) => row.id === dm.thread_id).title, f.a.id);
+      assert.ok(!seen.some((row) => row.id === hidden.thread_id));
+      assert.ok(seen.some((row) => row.id === empty.id));
+      assert.equal(new Set(seen.map((row) => row.id)).size, seen.length);
+    }
+  await expectStatus(400, f.call('/threads?compact=1&compact=0'));
+  const mismatch = await mcpCall(f, f.b.key, 'list_threads', { sort: 'activity', after: '12' });
+  assert.equal(mismatch.isError, true);
+  assert.equal(mismatch.structuredContent.error.code, 'invalid_cursor');
+  assert.equal(f.db.prepare('SELECT count(*) n FROM message_reads').get().n, 0);
+  assert.equal(
+    f.db.prepare('SELECT count(*) n FROM deliveries WHERE acked_at IS NOT NULL').get().n,
+    0,
   );
 });
