@@ -2,7 +2,7 @@
 // Rows gain their types only by passing a guard built from these checks.
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import { ignoredWriteCount } from '../server/sqlite.mjs';
-export { tx } from '../server/sqlite.mjs';
+export { ignoreInternalWrites, tx } from '../server/sqlite.mjs';
 
 export type Db = DatabaseSync;
 type Param = SQLInputValue;

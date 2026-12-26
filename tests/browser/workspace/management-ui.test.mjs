@@ -23,7 +23,7 @@ browserTest(
     await page.locator('#wake-url').fill('https://api2.cursor.sh/automations/webhook/fixture');
     await page.locator('#wake-token').fill('fixture-private-sender-key');
     // Reopen while the list still shows the previous connection method.
-    const summary = await holdRequest(page, '**/api/v1/agents/receiving');
+    const summary = await holdRequest(page, '**/api/v1/agents/receiving*');
     await page.locator('#wake-save').click();
     await summary.requested;
     await page.waitForFunction(
@@ -202,6 +202,90 @@ browserTest(
 );
 
 browserTest(
+  'diagnostics revalidate the displayed snapshot and recover with a full list after a dropped refresh',
+  { timeout: 30000 },
+  async ({ page, base, owner, muse, send, signIn }) => {
+    await signIn();
+    const endpoint = '**/api/v1/agents/receiving*';
+    const refresh = page.locator('#receiving-refresh');
+    const warning = page.locator('.receiving-error');
+    const next = () => page.waitForResponse(endpoint).then((response) => response.json());
+    async function reload() {
+      const response = next();
+      await refresh.click();
+      const snapshot = await response;
+      await waitForAppIdle(page);
+      return snapshot;
+    }
+    const first = next();
+    await page.goto(base + '/agents.html#receiving');
+    const initial = await first;
+    await waitForAppIdle(page);
+    const same = await reload();
+    assert.equal(same.unchanged, true);
+    assert.equal(same.items_version, initial.items_version);
+    assert.equal(same.items, undefined);
+    assert.ok(Date.parse(same.observed_at) > Date.parse(initial.observed_at));
+    assert.equal(await page.locator('[data-receiving-agent]').count(), initial.items.length);
+
+    await send(owner, 'One pending delivery', { to: [muse.principal.id] });
+    const changed = await reload();
+    assert.notEqual(changed.items_version, initial.items_version);
+    assert.equal(changed.items.find((agent) => agent.id === muse.principal.id).pending_count, 1);
+    assert.equal(await page.locator('.receiving-pending').innerText(), '1');
+
+    const held = await holdRequest(page, endpoint, { afterFetch: true });
+    await refresh.click();
+    try {
+      assert.equal((await (await held.requested).json()).unchanged, true);
+      await page.context().setOffline(true);
+      await warning.waitFor();
+    } finally {
+      held.release();
+    }
+    await waitForAppIdle(page);
+    assert.match(await page.innerText('.receiving-list'), /Status unavailable/);
+    const resumed = next();
+    await page.context().setOffline(false);
+    assert.deepEqual((await resumed).items, changed.items);
+    await warning.waitFor({ state: 'hidden' });
+    await waitForAppIdle(page);
+
+    await page.route(endpoint, (route) => route.abort('connectionreset'), { times: 1 });
+    await refresh.click();
+    await warning.waitFor();
+    assert.match(await page.innerText('.receiving-list'), /Status unavailable/);
+    assert.deepEqual((await reload()).items, changed.items);
+    assert.equal(await warning.isHidden(), true);
+    assert.doesNotMatch(await page.innerText('.receiving-list'), /Status unavailable/);
+  },
+);
+
+browserTest(
+  'a different signed-in person cannot revalidate or retain owner diagnostics',
+  { timeout: 30000 },
+  async ({ page, base, owner, api, signIn }) => {
+    await signIn();
+    await page.goto(base + '/agents.html#receiving');
+    await page.locator('[data-receiving-agent]').first().waitFor();
+    await waitForAppIdle(page);
+    const { invite } = await api('/invites', owner.access_key, {});
+    const human = await api('/invites/redeem', null, { code: invite.code, name: 'Another viewer' });
+    const session = await page.request.post(base + '/api/v1/session', {
+      headers: { Origin: base },
+      data: { access_key: human.access_key },
+    });
+    assert.equal(session.status(), 200);
+    const denied = page.waitForResponse('**/api/v1/agents/receiving*');
+    await page.locator('#receiving-refresh').click();
+    assert.equal((await denied).status(), 403);
+    await page.locator('#instructions').waitFor();
+    assert.equal(await page.locator('[data-receiving-agent]').count(), 0);
+    assert.equal(await page.locator('#agents-tab').isHidden(), true);
+  },
+);
+
+browserTest(
   'diagnostics controls keep keyboard focus across a background refresh',
   { timeout: 60000 },
   async ({ page, owner, muse, base }) => {
@@ -216,7 +300,7 @@ browserTest(
     await waitForAppIdle(page);
     let calls = 0;
     page.on('request', (request) => {
-      if (request.url().endsWith('/agents/receiving')) calls++;
+      if (new URL(request.url()).pathname === '/api/v1/agents/receiving') calls++;
     });
     /** Focuses a control, refreshes the diagnostics in the background, and checks the focus stayed. */
     async function keepsFocus(control, label) {
