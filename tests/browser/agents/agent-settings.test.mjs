@@ -266,6 +266,7 @@ test('archiving an agent hides it, frees its name, preserves past messages and s
   const f = await settings(t),
     { page, muse } = f;
   await f.send(muse, 'Archived agent history check');
+  await f.send(muse, 'Old DM with Muse', { to: [f.owner.principal.id] });
   assert.equal(await page.locator('#agent-count').innerText(), '3');
   assert.equal(await page.locator('.show-archived').isVisible(), false);
   await row(f, muse).click();
@@ -277,7 +278,19 @@ test('archiving an agent hides it, frees its name, preserves past messages and s
   assert.equal(await row(f, muse).count(), 0);
   assert.equal(await page.locator('#agent-count').innerText(), '2');
   assert.equal(await page.locator('.show-archived').isVisible(), true);
-  // Display name is freed for reuse in Connect an agent.
+  // Archived agent's DM moves out of Direct messages into folded Archived in Chat, while Team history stays intact.
+  await page.goto(f.base + '/');
+  await page.locator('#messages', { hasText: 'Archived agent history check' }).first().waitFor();
+  assert.equal(await page.locator('#dm-list .thread-item', { hasText: 'Muse' }).count(), 0);
+  assert.equal(await page.locator('#archived-chats').isVisible(), true);
+  assert.equal(await page.locator('#archived-chats-count').innerText(), '1');
+  assert.equal(await page.locator('#archived-list').isVisible(), false);
+  await page.click('#archived-chats-toggle');
+  await page.locator('#archived-list .thread-item', { hasText: 'Muse' }).click();
+  await page.locator('#messages', { hasText: 'Old DM with Muse' }).first().waitFor();
+  // Return to Settings: display name is freed for reuse in Connect an agent.
+  await page.goto(f.base + '/agents.html');
+  await page.locator('.agent-card').first().waitFor();
   await page.click('#add-agent');
   await page.click('#host-picker [data-host="codex"]');
   await page.fill('#agent-name', 'Muse');
@@ -300,7 +313,8 @@ test('archiving an agent hides it, frees its name, preserves past messages and s
   assert.equal(await page.locator('.show-archived').isVisible(), false);
   await row(f, muse).waitFor();
   assert.equal(await page.locator('#agent-count').innerText(), '3');
-  // Old messages stay intact in Chat.
+  // After restore, Muse's DM moves back to Direct messages.
   await page.goto(f.base + '/');
-  await page.locator('#messages', { hasText: 'Archived agent history check' }).first().waitFor();
+  await page.locator('#dm-list .thread-item', { hasText: 'Muse' }).waitFor();
+  assert.equal(await page.locator('#archived-chats').isVisible(), false);
 });

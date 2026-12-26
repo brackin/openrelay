@@ -35,9 +35,11 @@ import { paintWorkingRow, workingDirects } from './chat-working.js';
 /** @returns {Map<string, boolean>} */
 function shownDots() {
   return new Map(
-    [...$$('#dm-list > .thread-item, #group-list > .thread-item, #agent-list > .thread-item')].map(
-      (row) => [row.dataset.id || '', Boolean(row.querySelector('.conversation-unread'))],
-    ),
+    [
+      ...$$(
+        '#dm-list > .thread-item, #group-list > .thread-item, #agent-list > .thread-item, #archived-list > .thread-item',
+      ),
+    ].map((row) => [row.dataset.id || '', Boolean(row.querySelector('.conversation-unread'))]),
   );
 }
 // Team always shows; Random shows once listed or when it failed to load, which disables it.
@@ -70,13 +72,11 @@ function renderCustomChannels(chat, summary, arriving) {
   const existing = new Map(
     [...list.querySelectorAll('button')].map((button) => [button.dataset.id, button]),
   );
-  const rows = [];
-  for (const { id, title = '' } of state.customChannels.values()) {
+  const rows = [...state.customChannels.values()].map(({ id, title = '' }) => {
     let row = existing.get(id);
     if (!row || row.title !== title) {
-      row = actionButton(
-        { text: '', action: 'channel', id, className: 'team-link' },
-        () => void chat.actions.selectConversation(id),
+      row = actionButton({ text: '', action: 'channel', id, className: 'team-link' }, () =>
+        chat.actions.selectConversation(id),
       );
       row.title = title;
       row.append(
@@ -86,37 +86,33 @@ function renderCustomChannels(chat, summary, arriving) {
     }
     markCurrent(row, viewingChat(state) && state.selected === id);
     setUnreadDot(row, { show: summary.get(id)?.unread_count, arriving });
-    rows.push(row);
-  }
+    return row;
+  });
   reconcileChildren(list, rows);
 }
 // Jump to unread and the phone menu's count, for people only.
 /** @param {Chat} chat @param {UnreadSummary} summary */
 function renderUnreadTotal({ unread }, summary) {
-  const totalUnread = [...summary.values()].reduce((sum, item) => sum + item.unread_count, 0);
-  $('#missed-messages').hidden = !unread.enabled || !totalUnread;
-  $('#missed-count').textContent = String(totalUnread);
-  $('#missed-messages').setAttribute(
-    'aria-label',
-    `Jump to unread: ${totalUnread} unread messages`,
-  );
-  $('#nav-unread').hidden = !unread.enabled || !totalUnread;
-  $('#nav-unread').textContent = totalUnread > 99 ? '99+' : String(totalUnread);
+  const total = [...summary.values()].reduce((sum, item) => sum + item.unread_count, 0);
+  $('#missed-messages').hidden = !unread.enabled || !total;
+  $('#missed-count').textContent = String(total);
+  $('#missed-messages').setAttribute('aria-label', `Jump to unread: ${total} unread messages`);
+  $('#nav-unread').hidden = !unread.enabled || !total;
+  $('#nav-unread').textContent = total > 99 ? '99+' : String(total);
   $('#open-nav').setAttribute(
     'aria-label',
-    totalUnread
-      ? 'Open conversations, ' + plural(totalUnread, 'unread message', 'unread messages')
+    total
+      ? 'Open conversations, ' + plural(total, 'unread message', 'unread messages')
       : 'Open conversations',
   );
 }
 /** @param {Thread} thread @param {boolean} observer */
-function threadPreview(thread, observer) {
-  return observer
+const threadPreview = (thread, observer) =>
+  observer
     ? 'View conversation'
     : thread.last_message
       ? contentPreview(thread.last_message).slice(0, 100)
       : 'No messages yet';
-}
 // One person's avatar with activity, two people's stacked, or the conversation's own.
 /** @param {ChatState} state @param {Person[]} participants @param {{ label: string, id: string }} thread */
 function threadPortrait(state, participants, { label, id }) {
@@ -139,13 +135,15 @@ function threadPortrait(state, participants, { label, id }) {
   return avatar(state, label, id);
 }
 // Which list a conversation's row goes in.
-/**
- * @param {Thread} thread @param {boolean} observer @param {number} others
- * @returns {'direct' | 'agents' | 'group'}
- */
-function listFor(thread, observer, others) {
+/** @param {ChatState} state @param {Thread} thread @param {{ observer: boolean, participants: Person[] }} meta @returns {'direct' | 'agents' | 'group' | 'archived'} */
+function listFor(state, thread, { observer, participants }) {
   if (observer) return 'agents';
-  return thread.kind === 'direct' && others <= 1 ? 'direct' : 'group';
+  if (thread.kind === 'direct' && participants.length === 1) {
+    const other = state.people.get(participants[0].id) ?? participants[0];
+    if (/** @type {Person & { archived_at?: string | null }} */ (other).archived_at)
+      return 'archived';
+  }
+  return thread.kind === 'direct' && participants.length <= 1 ? 'direct' : 'group';
 }
 // A conversation's row and its list: DMs for a DM of mine with one other person, agents for a
 // conversation between agents I can read but not join, groups for the rest.
@@ -166,9 +164,7 @@ function threadButton(chat, thread, { summary, shown, arriving }) {
         id: thread.id,
         className: 'thread-item' + (selected ? ' selected' : ''),
       },
-      () => {
-        void chat.actions.selectConversation(thread.id);
-      },
+      () => void chat.actions.selectConversation(thread.id),
     );
   button.setAttribute('aria-pressed', String(selected));
   // Show the avatar and name on one line. Keep the preview in the tooltip
@@ -198,67 +194,70 @@ function threadButton(chat, thread, { summary, shown, arriving }) {
     count: unreadCount,
     arriving: arriving && shown.get(thread.id) === false,
   });
-  return { button, list: listFor(thread, observer, participants.length) };
+  return {
+    button,
+    list: listFor(state, thread, { observer, participants }),
+    empty: !thread.last_message && !thread.last_message_seq,
+  };
 }
-// Whether Between agents is open: the person's last choice, kept in this browser.
-const AGENT_CHATS_KEY = 'openrelay.sidebar.agentChats';
-/** @returns {boolean} */
-function agentChatsOpen() {
+/** @type {Array<{ name: 'agents' | 'archived', key: string, legacy: string, prefix: string, shownFor: string }>} */
+const FOLDED_SECTIONS = [
+  ['agents', 'openrelay.sidebar.agentChats', 'relay.sidebar.agentChats', '#agent'],
+  ['archived', 'openrelay.sidebar.archivedChats', '', '#archived'],
+].map(([name, key, legacy, prefix]) => ({
+  name: /** @type {'agents' | 'archived'} */ (name),
+  key,
+  legacy,
+  prefix,
+  shownFor: '',
+}));
+const foldedOpen = (/** @type {(typeof FOLDED_SECTIONS)[number]} */ cfg) => {
   try {
     return (
-      (localStorage.getItem(AGENT_CHATS_KEY) ??
-        localStorage.getItem('relay.sidebar.agentChats')) === 'open'
+      (localStorage.getItem(cfg.key) ?? (cfg.legacy ? localStorage.getItem(cfg.legacy) : null)) ===
+      'open'
     );
   } catch {
     return false;
   }
-}
-/** @param {boolean} open */
-function rememberAgentChats(open) {
+};
+const rememberFolded = (/** @type {string} */ key, /** @type {boolean} */ open) => {
   try {
-    localStorage.setItem(AGENT_CHATS_KEY, open ? 'open' : 'closed');
-  } catch {
-    // Private windows may refuse storage; the section still opens for this page.
-  }
-}
-// The conversation Between agents last opened itself for, so closing it afterwards sticks.
-let agentChatsShownFor = '';
-// Between agents: conversations between agents, folded by default under one heading with their
-// count and, while folded, one dot for any unread. Opening a conversation there unfolds it.
-/** @param {ChatState} state @param {HTMLButtonElement[]} rows */
-function renderAgentChats(state, rows) {
-  const toggle = $('#agent-chats-toggle'),
-    list = $('#agent-list');
+    localStorage.setItem(key, open ? 'open' : 'closed');
+  } catch {}
+};
+/** @param {ChatState} state @param {(typeof FOLDED_SECTIONS)[number]} cfg @param {HTMLButtonElement[]} rows */
+function renderFoldedSection(state, cfg, rows) {
+  const toggle = $(cfg.prefix + '-chats-toggle'),
+    list = $(cfg.prefix + '-list');
   list.replaceChildren(...rows);
-  $('#agent-chats').hidden = !rows.length;
+  $(cfg.prefix + '-chats').hidden = !rows.length;
   const selected = rows.some((row) => row.classList.contains('selected'));
-  if (selected && agentChatsShownFor !== state.selected) {
-    agentChatsShownFor = state.selected || '';
-    rememberAgentChats(true);
-  }
-  if (!selected) agentChatsShownFor = '';
-  const open = agentChatsOpen();
+  if (selected && cfg.shownFor !== state.selected) {
+    cfg.shownFor = state.selected || '';
+    rememberFolded(cfg.key, true);
+  } else if (!selected) cfg.shownFor = '';
+  const open = foldedOpen(cfg);
   list.hidden = !open;
   toggle.setAttribute('aria-expanded', String(open));
-  $('#agent-chats-count').textContent = rows.length ? String(rows.length) : '';
+  $(cfg.prefix + '-chats-count').textContent = rows.length ? String(rows.length) : '';
   setUnreadDot(toggle, {
-    show: !open && rows.some((row) => row.querySelector('.conversation-unread')),
+    show: !open && rows.some((r) => r.querySelector('.conversation-unread')),
   });
 }
-// Conversations by latest activity: DMs, then group chats under their own heading, always shown
-// in full, then conversations between agents.
 /** @param {Chat} chat @param {UnreadSummary} summary @param {boolean} arriving */
 function renderThreadLists(chat, summary, arriving) {
   const { state } = chat,
     shown = shownDots(),
     working = workingDirects(state);
-  /** @type {Record<'direct' | 'agents' | 'group', HTMLButtonElement[]>} */
-  const lists = { direct: [], agents: [], group: [] };
+  /** @type {Record<'direct' | 'agents' | 'group' | 'archived', HTMLButtonElement[]>} */
+  const lists = { direct: [], agents: [], group: [], archived: [] };
   for (const thread of [...state.threads.values()].sort(
     (a, b) => Number(b.last_message_seq || 0) - Number(a.last_message_seq || 0),
   )) {
     if (sharedChannel(thread.id) || customChannel(thread.id)) continue;
-    const { button, list } = threadButton(chat, thread, { summary, shown, arriving });
+    const { button, list, empty } = threadButton(chat, thread, { summary, shown, arriving });
+    if (list === 'archived' && empty && state.selected !== thread.id) continue;
     paintWorkingRow(button, working.has(thread.id));
     lists[list].push(button);
   }
@@ -266,7 +265,7 @@ function renderThreadLists(chat, summary, arriving) {
   $('#group-list').replaceChildren(...lists.group);
   $('#dm-empty').hidden = lists.direct.length > 0 || !state.threadPages.length;
   $('#group-chats').hidden = !lists.group.length;
-  renderAgentChats(state, lists.agents);
+  for (const cfg of FOLDED_SECTIONS) renderFoldedSection(state, cfg, lists[cfg.name]);
 }
 // The new-DM picker lists active agents other than me, keeping the choice while it is unchanged.
 /** @param {ChatState} state */
@@ -415,13 +414,9 @@ async function startDirect(chat, event) {
 }
 /** @param {Chat} chat */
 export function wireMoreThreads(chat) {
-  $('#more-threads').addEventListener('click', async () => {
-    try {
-      await loadThreadPage(chat, chat.state.threadPages.length);
-    } catch (error) {
-      chat.actions.handleError(error);
-    }
-  });
+  $('#more-threads').addEventListener('click', () =>
+    loadThreadPage(chat, chat.state.threadPages.length).catch((e) => chat.actions.handleError(e)),
+  );
 }
 // New message: the agent picker opens and closes under its button, and starting opens the DM.
 // Escape, Cancel or a click elsewhere closes it; Escape and Cancel return focus to the button.
@@ -447,19 +442,15 @@ export function wireNewDirect(chat) {
     if (opening) $('#dm-person').focus();
   });
   $('#cancel-dm').addEventListener('click', () => close(true));
-  form.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    close(true);
-  });
-  document.addEventListener('pointerdown', (event) => {
-    const target = /** @type {Node} Pointer events target nodes. */ (event.target);
+  form.addEventListener('keydown', (e) => e.key === 'Escape' && (e.preventDefault(), close(true)));
+  document.addEventListener('pointerdown', (e) => {
+    const target = /** @type {Node} */ (e.target);
     if (!form.contains(target) && !opener.contains(target)) close();
   });
-  form.addEventListener('submit', (event) => startDirect(chat, event));
-  // Between agents folds and unfolds on its heading.
-  $('#agent-chats-toggle').addEventListener('click', () => {
-    rememberAgentChats(!agentChatsOpen());
-    renderSidebar(chat);
-  });
+  form.addEventListener('submit', (e) => startDirect(chat, e));
+  for (const cfg of FOLDED_SECTIONS)
+    $(cfg.prefix + '-chats-toggle').addEventListener('click', () => {
+      rememberFolded(cfg.key, !foldedOpen(cfg));
+      renderSidebar(chat);
+    });
 }

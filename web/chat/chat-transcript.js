@@ -364,7 +364,7 @@ export function renderFeed(chat, options = {}) {
             label: title(state, thread),
             canSend: canCompose(state, thread),
             faces: recipients(state, thread)
-              .filter((person) => person.active !== false)
+              .filter((person) => Boolean(person.active))
               .slice(0, 3)
               .map((person) => personAvatar(state, person.id)),
           });
