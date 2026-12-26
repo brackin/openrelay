@@ -223,13 +223,19 @@ async function refreshDetails(chat, request) {
     if (epoch === state.epoch) state.detailsRunning = false;
   }
 }
-// Capture failures immediately. Only the sign-in that consumes the snapshot can report them.
+// The opening snapshot starts before /me. Only its own request can clear the handle,
+// and only the sign-in that consumes the snapshot can report a failure.
 /** @param {Chat} chat */
-export function requestChanges({ api }) {
-  return api('/browser/changes').then(
+export async function requestChanges({ api, state }) {
+  const read = { controller: new AbortController(), interrupted: false };
+  state.snapshotRead = read;
+  const { signal } = read.controller;
+  const result = await api('/browser/changes', { signal }).then(
     (snapshot) => ({ snapshot }),
     (error) => ({ error }),
   );
+  if (state.snapshotRead === read) state.snapshotRead = null;
+  return signal.aborted ? null : result;
 }
 /** @typedef {ReturnType<typeof requestChanges>} ChangesRequest */
 // What changed since the last snapshot kept: whether the open transcripts need loading (always
@@ -305,17 +311,25 @@ function needsDirectory(state, snapshot) {
     (customChannel(state.selected) && snapshot.threads !== state.changes?.threads)
   );
 }
-// One sync's steps, each fenced by the identity it started with: read the change snapshot,
-// bootstrap the roster, reload the open transcripts if they changed, then open a pending link.
-// Resolves to whether everything loaded, or false once a newer sign-in has replaced it.
+// Only the current sign-in can consume a snapshot, report an error or carry a force forward.
 /** @param {Chat} chat @param {Sync} sync @param {ChangesRequest} changes */
 async function syncSteps(chat, sync, changes) {
+  const result = await changes;
+  if (sync.epoch !== chat.state.epoch) return false;
+  // A reconnect superseded this read. Let the queued refresh run without failure backoff.
+  if (!result) {
+    chat.state.forceSync ||= sync.forced;
+    return true;
+  }
+  if ('error' in result) throw result.error;
+  return applySnapshot(chat, sync, result.snapshot);
+}
+// Bootstrap the roster, reload changed transcripts, then open a pending link.
+// Resolves to whether everything loaded, or false once a newer sign-in has replaced it.
+/** @param {Chat} chat @param {Sync} sync @param {Changes} snapshot */
+async function applySnapshot(chat, sync, snapshot) {
   const { state } = chat;
   const { epoch, forced } = sync;
-  const result = await changes;
-  if (epoch !== state.epoch) return false;
-  if ('error' in result) throw result.error;
-  const { snapshot } = result;
   const metadataFresh = needsDirectory(state, snapshot);
   // Bootstrap already requests the first activity page after this snapshot. If a change
   // arrives during that request, the next snapshot still advances the list's counters.
