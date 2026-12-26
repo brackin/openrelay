@@ -63,11 +63,15 @@ function tenorShareURL(url) {
   const id = url.pathname.match(/^\/view\/(?:[a-z0-9_-]+-)?([0-9]{5,20})(?:\.gif)?\/?$/i)?.[1];
   return id ? new URL(`https://tenor.com/view/${id}.gif`) : null;
 }
-function gifURL(raw) {
-  const url = safeMessageURL(raw);
-  if (url?.protocol !== 'https:' || url.port) return null;
-  if (GIF_HOSTS.has(url.hostname) && /\.gif$/i.test(url.pathname)) return url;
-  return giphyShareURL(url) ?? tenorShareURL(url);
+// Keep the validated link for clicks even when a share page resolves to a different image.
+/** @param {URL | null} sourceURL */
+function gifPreview(sourceURL) {
+  if (sourceURL?.protocol !== 'https:' || sourceURL.port) return null;
+  const url =
+    GIF_HOSTS.has(sourceURL.hostname) && /\.gif$/i.test(sourceURL.pathname)
+      ? sourceURL
+      : (giphyShareURL(sourceURL) ?? tenorShareURL(sourceURL));
+  return url && { url, sourceURL };
 }
 function preserveMediaPosition(media, update) {
   keepMessagePosition(update, { within: media, pin: (distance) => distance < 60 });
@@ -122,11 +126,7 @@ function startsPlaying(key) {
     !window.matchMedia('(prefers-reduced-motion: reduce)').matches
   );
 }
-/**
- * A GIF to preview: url is the media shown, sourceURL the link it came from (a share page or
- * the media itself), and caption the label its message gave it.
- * @typedef {{ url: URL, sourceURL?: URL, caption?: string }} GifPreview
- */
+/** @typedef {NonNullable<ReturnType<typeof gifPreview>>} GifPreview */
 
 /** @param {URL} url @param {string} caption */
 function gifImage(url, caption) {
@@ -151,7 +151,7 @@ function gifLoaded(image, url, media) {
 }
 
 /** @param {any} message @param {GifPreview} preview */
-function gifCard(message, { url, sourceURL = url, caption = '' }) {
+function gifCard(message, { url, sourceURL }, caption = '') {
   const provider = url.hostname.endsWith('.giphy.com') ? 'GIPHY' : 'Tenor';
   const key = message.id ? `${message.id}:${url.href}` : null;
   const share = sourceURL.href !== url.href;
@@ -275,12 +275,13 @@ function attachedToText(text, index) {
 /**
  * Records a GIF to preview. Keep the first share destination when a message includes both
  * forms: a later direct URL must not discard the useful share-page fallback.
- * @param {Map<string, { url: URL, sourceURL: URL }>} urls @param {URL} url @param {URL} sourceURL
+ * @param {Map<string, GifPreview>} urls @param {GifPreview} preview
  */
-function addPreview(urls, url, sourceURL) {
+function addPreview(urls, preview) {
+  const { url, sourceURL } = preview;
   const previous = urls.get(url.href);
-  if (!previous || (previous.sourceURL.href === previous.url.href && sourceURL.href !== url.href))
-    urls.set(url.href, { url, sourceURL });
+  if (!previous || (previous.sourceURL.href === url.href && sourceURL.href !== url.href))
+    urls.set(url.href, preview);
 }
 /**
  * Splits a message's text around the GIF URLs it expands, up to MAX_PREVIEWS distinct GIFs.
@@ -289,7 +290,7 @@ function addPreview(urls, url, sourceURL) {
  * @param {string} text
  */
 function splitGifURLs(text) {
-  /** @type {Map<string, { url: URL, sourceURL: URL }>} */
+  /** @type {Map<string, GifPreview>} */
   const urls = new Map(),
     /** @type {(string | HTMLElement | null)[]} */
     parts = [],
@@ -297,28 +298,23 @@ function splitGifURLs(text) {
   let end = 0;
   for (const match of text.matchAll(/https:\/\/[^\s<>"'\x60]+/g)) {
     if (literal.some((range) => match.index >= range.start && match.index < range.end)) continue;
+    if (attachedToText(text, match.index)) continue;
     const raw = matchedURL(text, match),
-      url = gifURL(raw);
-    if (
-      !url ||
-      attachedToText(text, match.index) ||
-      (!urls.has(url.href) && urls.size >= MAX_PREVIEWS)
-    )
-      continue;
-    // gifURL accepted raw, so it is a safe URL.
-    const sourceURL = /** @type {URL} */ (safeMessageURL(raw));
-    addPreview(urls, url, sourceURL);
+      preview = gifPreview(safeMessageURL(raw));
+    if (!preview || (urls.size >= MAX_PREVIEWS && !urls.has(preview.url.href))) continue;
+    addPreview(urls, preview);
     const before = text.slice(end, match.index),
       rawEnd = match.index + raw.length;
     const markdown = text[rawEnd] === ')' ? before.match(/!?\[([^\]\n]{1,160})\]\($/) : null;
     if (markdown) {
-      parts.push(before.slice(0, -markdown[0].length), messageLink(sourceURL, markdown[1]));
+      parts.push(before.slice(0, -markdown[0].length), messageLink(preview.sourceURL, markdown[1]));
       end = rawEnd + 1;
     } else {
       parts.push(before, null);
       end = rawEnd;
     }
   }
+  if (!urls.size) return null;
   parts.push(text.slice(end));
   return { urls, parts };
 }
@@ -333,7 +329,8 @@ function closeGaps(parts) {
         parts[index + 1],
         preceding,
       );
-    preceding += parts[index - 1] + (parts[index]?.textContent || '');
+    // Only the last nonempty piece can supply the character before the next gap.
+    preceding = parts[index]?.textContent || parts[index - 1] || preceding;
   }
 }
 // The message's prose with its Markdown-labelled GIF links, formatted as message text.
@@ -359,12 +356,13 @@ function proseParagraph(parts) {
 }
 function textMedia(message, label) {
   const text = typeof message.content === 'string' ? message.content : label;
-  const { urls, parts } = splitGifURLs(text);
-  if (!urls.size) {
+  const split = text.includes('https://') && splitGifURLs(text);
+  if (!split) {
     const prose = el('div', 'message-text');
     appendMessageBlocks(prose, text);
     return prose;
   }
+  const { urls, parts } = split;
   closeGaps(parts);
   // Expanded bare URLs leave empty/null pieces between text fragments. Trim
   // the actual prose edges across those gaps, retaining internal paragraphs.
@@ -392,14 +390,11 @@ function legacyShape(envelope, artifact) {
 function jsonMedia(message, label) {
   const envelope = message.content,
     artifact = envelope?.type === 'artifact' ? envelope.content : null;
-  const url = artifact && !Array.isArray(artifact) ? gifURL(artifact.url) : null;
-  if (url && legacyShape(envelope, artifact))
-    return gifCard(message, {
-      url,
-      caption: artifact.name || '',
-      // gifURL accepted it, so it is a safe URL.
-      sourceURL: /** @type {URL} */ (safeMessageURL(artifact.url)),
-    });
+  if (artifact && !Array.isArray(artifact)) {
+    const preview = gifPreview(safeMessageURL(artifact.url));
+    if (preview && legacyShape(envelope, artifact))
+      return gifCard(message, preview, artifact.name || '');
+  }
   return el('pre', 'message-code', label);
 }
 // A URL or artifact message: a GIF card for a GIF, else a link; text when it is not a safe URL.
@@ -407,13 +402,13 @@ function linkMedia(message, label) {
   const raw = message.type === 'artifact' ? message.content?.url : message.content;
   const url = ['url', 'artifact'].includes(message.type) ? safeMessageURL(raw) : null;
   if (!url) return el('p', 'message-text', label);
-  const previewURL = gifURL(raw);
-  if (!previewURL) return label === raw ? pastedLink(url, raw) : messageLink(url, label);
+  const preview = gifPreview(url);
+  if (!preview) return label === raw ? pastedLink(url, raw) : messageLink(url, label);
   const caption =
     message.type === 'artifact' && typeof message.content?.name === 'string'
       ? message.content.name
       : '';
-  return gifCard(message, { url: previewURL, caption, sourceURL: url });
+  return gifCard(message, preview, caption);
 }
 export function renderMessageMedia(message, label) {
   if (message.type === 'text') return textMedia(message, label);

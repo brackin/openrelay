@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
+import { capturePlans, planDetails } from '../../helpers/query-plans.mjs';
 
 const setClosed = (f, root, closed, who = f.owner) =>
   f.call('/topics/' + root.id + '/closed', { key: who.key, method: 'PUT', body: { closed } });
@@ -13,10 +14,12 @@ const pending = (f, who) =>
 test('only the owner closes a thread; it then refuses replies and lets its agents go', async (t) => {
   const f = await conversationFixture(t),
     human = await f.identity('viewer', 'human');
-  const root = (await f.send({ to: [f.b.id, f.c.id], content: 'Can someone check the fares?' }))
-    .data.message;
+  const root = await f.createMessage({
+    to: [f.b.id, f.c.id],
+    content: 'Can someone check the fares?',
+  });
   const answer = { reply_to: root.id, content: 'On it' };
-  const reply = (await f.send(answer, { key: f.b.key, idempotencyKey: 'grok-on-it' })).data.message;
+  const reply = await f.createMessage(answer, { key: f.b.key, idempotencyKey: 'grok-on-it' });
   assert.equal(pending(f, f.c), 2, 'the root and the reply wait for Codex');
   for (const who of [f.a, f.b, human])
     assert.equal((await setClosed(f, root, true, who)).status, 403, 'only the owner closes');
@@ -82,9 +85,9 @@ test('only the owner closes a thread; it then refuses replies and lets its agent
 test('closing settles pending agent deliveries even after disabling or archiving their recipients', async (t) => {
   const f = await conversationFixture(t);
   const human = await f.identity('viewer', 'human');
-  const root = (await f.send({ to: [f.owner.id, human.id, f.b.id, f.c.id] })).data.message;
-  const reply = (await f.send({ reply_to: root.id }, f.owner)).data.message;
-  const other = (await f.send({ thread_id: root.thread_id })).data.message;
+  const root = await f.createMessage({ to: [f.owner.id, human.id, f.b.id, f.c.id] });
+  const reply = await f.createMessage({ reply_to: root.id }, f.owner);
+  const other = await f.createMessage({ thread_id: root.thread_id });
   const ack = await f.call('/messages/' + root.id + '/ack', { key: f.b.key, body: {} });
   assert.equal(ack.status, 200);
   f.db.prepare('UPDATE principals SET active=0 WHERE id IN (?,?)').run(f.b.id, f.c.id);
@@ -117,43 +120,27 @@ test('closing settles pending agent deliveries even after disabling or archiving
 
 test('closing looks up deliveries by message without probing every agent', async (t) => {
   const f = await conversationFixture(t);
-  const root = (await f.send({ thread_id: 'thr_team' }, f.owner)).data.message;
-  const prepare = f.db.prepare.bind(f.db);
-  const plan = [];
-  f.db.prepare = (sql) => {
-    if (/UPDATE deliveries/i.test(sql))
-      plan.push(
-        ...prepare('EXPLAIN QUERY PLAN ' + sql)
-          .all()
-          .map((row) => row.detail),
-      );
-    return prepare(sql);
-  };
+  const root = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+  const plans = capturePlans(f.db, (sql) => /UPDATE deliveries/i.test(sql), planDetails);
   await expectStatus(200, setClosed(f, root, true));
-  assert.match(plan.join('\n'), /SEARCH deliveries .*\(message_seq=\?\)/);
-  assert.match(plan.join('\n'), /SEARCH principals .*\(id=\?\)/);
+  const plan = plans.flat().join('\n');
+  assert.match(plan, /SEARCH deliveries .*\(message_seq=\?\)/);
+  assert.match(plan, /SEARCH principals .*\(id=\?\)/);
 });
 
 test('closing takes a thread root and a boolean', async (t) => {
   const f = await conversationFixture(t);
-  const root = (await f.send({ to: [f.b.id] })).data.message;
-  const reply = (await f.send({ reply_to: root.id, content: 'Reply' }, { key: f.b.key })).data
-    .message;
+  const root = await f.createMessage({ to: [f.b.id] });
+  const reply = await f.createMessage({ reply_to: root.id, content: 'Reply' }, { key: f.b.key });
   assert.equal((await setClosed(f, reply, true)).status, 404, 'a reply is not a thread');
   await expectStatus(404, setClosed(f, { id: 'msg_missing' }, true));
   for (const body of [{}, { closed: 'yes' }, { closed: 1 }])
-    await expectStatus(
-      400,
-      f.call('/topics/' + root.id + '/closed', {
-        key: f.owner.key,
-        method: 'PUT',
-        body,
-      }),
-    );
-  await expectStatus(
-    404,
-    f.call('/topics/' + root.id + '/closed', { key: f.owner.key, method: 'DELETE' }),
-  );
+    await f.expectCall(400, '/topics/' + root.id + '/closed', {
+      key: f.owner.key,
+      method: 'PUT',
+      body,
+    });
+  await f.expectCall(404, '/topics/' + root.id + '/closed', { key: f.owner.key, method: 'DELETE' });
 });
 
 test('closing settles deliveries without counting as agent activity, and open tabs notice it', async (t) => {
@@ -166,7 +153,7 @@ test('closing settles deliveries without counting as agent activity, and open ta
     (await f.call('/agents/receiving', { key: f.owner.key })).data.items.map(
       ({ last_ack_at }) => last_ack_at,
     );
-  const root = (await f.send({ thread_id: 'thr_team' }, f.owner)).data.message;
+  const root = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
   const open = await cursor();
   const close = (closed) =>
     f.call(`/topics/${root.id}/closed`, { method: 'PUT', key: f.owner.key, body: { closed } });

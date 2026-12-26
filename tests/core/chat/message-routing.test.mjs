@@ -31,7 +31,7 @@ test('ambiguous destinations cannot silently post to the channel or wake everyon
   assert.deepEqual(snapshot(), before);
   const parent = (await send({ reply_to: root.id, mentions: [f.b.id] })).data.message;
   assert.equal(parent.reply_to, root.id);
-  const leaf = (await f.send({ reply_to: parent.id, mentions: [f.b.id] })).data.message;
+  const leaf = await f.createMessage({ reply_to: parent.id, mentions: [f.b.id] });
   assert.equal(leaf.reply_to, parent.id);
   assert.equal(leaf.topic_root_id, root.id);
   assert.deepEqual(
@@ -68,7 +68,7 @@ test('sends and edits reject invisible-only bodies and preserve visible Unicode 
 test('mixed broadcasts and explicit recipients survive history, ACKs and retries', async (t) => {
   const f = await conversationFixture(t);
   const fields = { thread_id: 'thr_team', mentions: [f.b.id], content: '@codex is referenced' };
-  const narrow = (await f.send(fields)).data.message;
+  const narrow = await f.createMessage(fields);
   assert.equal(narrow.notify, undefined);
   const send = () => f.send({ ...fields, notify: 'all' }, { idempotencyKey: 'send-everyone' });
   const broadcast = (await send()).data.message;
@@ -92,11 +92,7 @@ function delivered(f, message) {
 
 test('a named discussion, focused aside and lead summary stay in one topic with separate audiences', async (t) => {
   const f = await conversationFixture(t);
-  const send = async (sender, fields) => {
-    const result = await f.send(fields, { key: sender.key });
-    assert.equal(result.status, 201, JSON.stringify(result.data.error));
-    return result.data.message;
-  };
+  const send = (sender, fields) => f.createMessage(fields, { key: sender.key });
   const root = await send(f.owner, { thread_id: 'thr_team', mentions: [f.a.id, f.b.id] });
   const answer = await send(f.a, { reply_to: root.id, notify: 'reply' });
   assert.deepEqual(delivered(f, answer), [f.owner.id, f.b.id].sort());
@@ -124,8 +120,8 @@ test('a named discussion, focused aside and lead summary stay in one topic with 
 test('replies respect frozen names, open broadcasts, changed previews and exact retries', async (t) => {
   const f = await conversationFixture(t);
   const fields = { thread_id: 'thr_random', mentions: [f.b.id, f.c.id, f.owner.id] };
-  const named = (await f.send(fields)).data.message;
-  const open = (await f.send({ ...fields, notify: 'all' })).data.message;
+  const named = await f.createMessage(fields);
+  const open = await f.createMessage({ ...fields, notify: 'all' });
   assert.equal(open.notify, 'all');
   const other = await f.identity('late');
   const reply = { reply_to: named.id, notify: 'reply', expected_recipients: fields.mentions };
@@ -155,16 +151,20 @@ test('replies respect frozen names, open broadcasts, changed previews and exact 
 
 test('one named request and two follow-ups produce only the three intended deliveries', async (t) => {
   const f = await conversationFixture(t);
-  const root = (await f.send({ thread_id: 'thr_team', mentions: [f.a.id] }, { key: f.owner.key }))
-    .data.message;
-  const answer = (await f.send({ reply_to: root.id, notify: 'reply' })).data.message;
-  const follow = (await f.send({ reply_to: root.id, notify: 'reply' }, { key: f.owner.key })).data
-    .message;
+  const root = await f.createMessage(
+    { thread_id: 'thr_team', mentions: [f.a.id] },
+    { key: f.owner.key },
+  );
+  const answer = await f.createMessage({ reply_to: root.id, notify: 'reply' });
+  const follow = await f.createMessage(
+    { reply_to: root.id, notify: 'reply' },
+    { key: f.owner.key },
+  );
   assert.deepEqual(
     [root, answer, follow].map((m) => delivered(f, m)),
     [[f.a.id], [f.owner.id], [f.a.id]],
   );
-  const legacy = (await f.send({ reply_to: root.id })).data.message;
+  const legacy = await f.createMessage({ reply_to: root.id });
   assert.deepEqual(delivered(f, legacy), [f.owner.id, f.b.id, f.c.id].sort());
 });
 

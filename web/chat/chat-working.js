@@ -7,7 +7,7 @@
 import { unauthorized } from '../shared/api-client.js';
 import { $, $$, el, openrelayMark } from '../shared/dom.js';
 import { PANES, PANE_NAMES, viewingChat } from './chat-state.js';
-import { isMember, members } from './chat-people.js';
+import { isMember, otherMembers } from './chat-people.js';
 import { profileIcon } from './conversation-view.js';
 import { keepPlace } from './chat-scroll.js';
 import {
@@ -77,7 +77,7 @@ function places(state, agents, topic) {
 /** @param {ChatState} state @param {Thread | undefined} thread */
 function directAgent(state, thread) {
   if (thread?.kind !== 'direct' || !isMember(state, thread)) return null;
-  const others = members(thread).filter((person) => person.id !== state.me?.id);
+  const others = otherMembers(state, thread);
   const [only] = others;
   return others.length === 1 && (state.people.get(only.id)?.kind || only.kind) === 'agent'
     ? only.id

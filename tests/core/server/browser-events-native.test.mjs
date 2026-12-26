@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatus, jsonInit } from '../../helpers/http.mjs';
 import { nativeServer } from '../../helpers/native-server.mjs';
-import { BrowserEventsService } from '../../../server/browser-events.mjs';
+import { BrowserEventsService } from '../../../server/sse-hub.mjs';
 
 const origin = 'http://127.0.0.1';
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { componentPage } from '../../helpers/browser.mjs';
+import { componentPage, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 import { browserTest } from '../../helpers/native-browser.mjs';
 
 function gifSize(width, height) {
@@ -618,7 +618,6 @@ test('only a shallow supported JSON artifact becomes a card and unsafe JSON rema
 
 browserTest(
   'Random renders agent GIFs and emoji through the real app with narrow CSP and human unread clearing',
-  { timeout: 45000 },
   async ({ page, api, owner, muse, start, base }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const channel = (await api('/channels', owner.access_key)).items.find(
@@ -673,7 +672,7 @@ browserTest(
         .textContent(),
       'The inbox after one quiet afternoon 😂',
     );
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await assertNoHorizontalOverflow(page);
     const policy = (await page.request.get(base + '/')).headers()['content-security-policy'];
     assert.match(policy, /img-src [^;]*https:\/\/media\.tenor\.com/);
     assert.doesNotMatch(policy, /img-src [^;]*(?:\*|https:(?:;|\s))/);
@@ -740,13 +739,12 @@ browserTest(
     );
     assert.deepEqual(new Set(requests.map((r) => r.url())), new Set([preview, direct]));
     assert.ok(requests.every((r) => !r.headers().referer));
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await assertNoHorizontalOverflow(page);
   },
 );
 
 browserTest(
   'Random shows existing text and legacy JSON GIFs as cards in channel and side thread without changing routing',
-  { timeout: 45000 },
   async ({ page, api, owner, muse, grok, codex, start }) => {
     await api('/channels', owner.access_key);
     const root = (
@@ -852,10 +850,7 @@ browserTest(
       { width: 390, height: 844 },
     ]) {
       await page.setViewportSize(viewport);
-      assert.ok(
-        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-        'no page overflow at ' + viewport.width,
-      );
+      await assertNoHorizontalOverflow(page, 'no page overflow at ' + viewport.width);
       assert.ok(
         await page
           .locator('#topic-panel')

@@ -1,10 +1,8 @@
 // MCP context tools: start (context plus the first inbox page) and get_context.
 import * as z from 'zod/v4';
-import { readableSharedChannels, TEAM_THREAD_ID } from '../conversations/channels';
-import { customChannels } from '../conversations/custom-channels';
+import { TEAM_THREAD_ID } from '../conversations/channels';
 import {
   contextReader,
-  flagValue,
   mcpTool,
   positiveVersion,
   toolWideCursor,
@@ -14,7 +12,7 @@ import { me } from '../agents/identity-routes';
 import { one, shape, text } from '../db';
 import { readPolicy } from '../agents/coordination';
 import { principalSummary } from '../conversations/thread-list';
-import { mcpReactionLimit, readInbox, wakePeers } from '../messages/message-routes';
+import { inboxRequest, readInbox, wakeChannels, wakePeers } from '../messages/message-routes';
 
 /**
  * The policy get_context returns: in full, or for a caller holding known_version, the version
@@ -31,15 +29,8 @@ async function contextPolicy(caller: SignedIn, knownVersion: number | undefined,
 }
 /** Team, Random and any custom channels this caller belongs to as {id,title,kind}. A shared channel
  * over capacity is omitted with channel_errors; a Team failure keeps team=null and adds team_error. */
-function channelContext({ env, p, channels: available }: SignedIn) {
-  // /channels also loads every member of every channel. Context only needs the
-  // caller's readable threads, with the same enrollment and capacity checks.
-  const shared = readableSharedChannels(env, p, available);
-  const channels = [
-    ...shared.items.map(({ id, title, kind }) => ({ id, title, kind })),
-    ...customChannels(env, p),
-  ];
-  const errors = shared.errors ?? [];
+function channelContext(caller: SignedIn) {
+  const { channels, errors } = wakeChannels(caller);
   const teamError = errors.find((error) => error.thread_id === TEAM_THREAD_ID);
   return {
     team: channels.find((channel) => channel.id === TEAM_THREAD_ID) ?? null,
@@ -99,21 +90,12 @@ const start = mcpTool({
     attention_only: z.boolean().optional(),
     reaction_after: toolWideCursor.optional(),
   },
-  run: async (caller, { known_version, limit, attention_only, reaction_after }) => {
-    const query = {
-      after: '0',
-      limit: String(limit),
-      include_acked: '0',
-      attention_only: flagValue(attention_only),
-      reaction_after,
-      reaction_limit: mcpReactionLimit({ reaction_after }),
-      compact: '1',
-    };
+  run: async (caller, { known_version, ...args }) => {
     // The inbox page carries the task hints, so context skips computing them again.
     const reader = contextReader(caller);
     const [context, inbox] = await Promise.all([
       loadContext(reader, known_version, { hints: false }),
-      readInbox.invoke(reader, { query }),
+      readInbox.invoke(reader, inboxRequest({ ...args, compact: true })),
     ]);
     return { inbox, ...context };
   },

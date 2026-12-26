@@ -1,12 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sendWithEnter, wakeRecipients } from '../../helpers/chat-browser.mjs';
-import { browserTest, nativeBrowserFixture as fixture } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  nativeBrowserFixture as fixture,
+  topicButton,
+} from '../../helpers/native-browser.mjs';
 import { captureProof } from '../../helpers/browser.mjs';
 
 browserTest(
   'Enter sends Team messages and replies to everyone; Shift+Enter inserts a newline and selected recipients narrow delivery',
-  { timeout: 45000 },
   async (f) => {
     const { page, muse, grok, codex, owner } = f;
     await f.start();
@@ -18,7 +21,7 @@ browserTest(
     const root = await sendWithEnter(page, '#main-message');
     assert.equal(root.content, 'First line\nSecond line');
     assert.deepEqual(wakeRecipients(f, root), all);
-    await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+    await topicButton(page, root).click();
     await page.waitForFunction(
       () =>
         !document.querySelector('#topic-message').readOnly &&
@@ -92,7 +95,6 @@ browserTest(
 
 browserTest(
   'narrow desktop thread composers keep delivery, visibility and send actions readable',
-  { timeout: 45000 },
   async (f) => {
     const { page, owner, muse, grok } = f;
     f.app.database
@@ -106,7 +108,7 @@ browserTest(
       reply_to: root.id,
     });
     await f.start();
-    await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+    await topicButton(page, root).click();
     await page.locator('#topic-messages .message').last().waitFor();
     await page.evaluate(() => document.fonts.ready);
 
@@ -191,7 +193,7 @@ browserTest(
         if (prefix === 'topic') {
           // On a phone, a tap on the message shows its Reply.
           await page.locator(`#messages .message[data-message="${root.id}"] .message-text`).click();
-          await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+          await topicButton(page, root).click();
           await page.locator(`#topic-root .message[data-message="${root.id}"]`).waitFor();
         }
         await page.locator(`#${prefix}-message`).fill('A longer draft.\n'.repeat(8));

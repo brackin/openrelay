@@ -1,15 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { expectStatus } from '../../helpers/http.mjs';
-import { conversationFixture, seedLegacyDirect } from '../../helpers/conversation-api.mjs';
+import { conversationFixture, origin, seedLegacyDirect } from '../../helpers/conversation-api.mjs';
 import { migrate } from '../../../server/sqlite.mjs';
 
 async function fixture(t, { previousSchema = false } = {}) {
   const f = await conversationFixture(t, { beforeMigration: previousSchema ? '0024' : undefined });
-  async function send(body = {}, key = f.owner.key) {
-    const result = await f.send({ thread_id: 'thr_team', ...body }, { key });
-    assert.equal(result.status, 201, JSON.stringify(result.data));
-    return result.data.message;
+  function send(body = {}, key = f.owner.key) {
+    return f.createMessage({ thread_id: 'thr_team', ...body }, { key });
   }
   const readers = async (message) =>
     (await f.call('/messages/' + message.id + '/receipts', { key: f.owner.key })).data;
@@ -113,8 +110,8 @@ test('human observations, metadata, probes, status, markers and ACKs do not crea
       assert.equal((await f.call(path, { key })).status, 200, path);
     }
   }
-  await expectStatus(200, f.call('/agents/' + f.b.id + '/mailbox', { key: f.owner.key }));
-  await expectStatus(200, f.call('/export', { key: f.owner.key }));
+  await f.expectCall(200, '/agents/' + f.b.id + '/mailbox', { key: f.owner.key });
+  await f.expectCall(200, '/export', { key: f.owner.key });
   for (const path of [
     '/probe',
     '/threads',
@@ -128,13 +125,10 @@ test('human observations, metadata, probes, status, markers and ACKs do not crea
     assert.equal(result.status, 200);
     assert.deepEqual(Object.keys(result.data), ['thread']);
   }
-  await expectStatus(
-    200,
-    f.call('/topics/' + topic.id + '/read', {
-      key: f.b.key,
-      body: { through_seq: topic.seq },
-    }),
-  );
+  await f.expectCall(200, '/topics/' + topic.id + '/read', {
+    key: f.b.key,
+    body: { through_seq: topic.seq },
+  });
   const ack = await f.call('/messages/' + topic.id + '/ack', { key: f.b.key, body: {} });
   assert.equal(ack.status, 200);
   const receipt = await f.readers(topic);
@@ -142,6 +136,34 @@ test('human observations, metadata, probes, status, markers and ACKs do not crea
   assert.equal(receipt.recipients[0].read_at, null);
   assert.equal(receipt.recipients[0].acked_at, ack.data.acked_at);
   assert.deepEqual(await f.recorded(), []);
+});
+
+test('single-message receipts validate stored messages only after read authorization', async (t) => {
+  const f = await conversationFixture(t);
+  const { id } = await f.createMessage({ to: [f.b.id] });
+  f.db.prepare("UPDATE messages SET mentions=x'5b5d' WHERE id=?").run(id);
+  await f.expectCall(404, `/messages/${id}/receipts`, f.c);
+  await f.expectCall(503, `/messages/${id}/receipts`, f.b);
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM message_reads').get().n, 0);
+});
+
+test('opening a topic rejects a malformed stored root ID before recording seen state', async (t) => {
+  const f = await conversationFixture(t);
+  const reply = await f.createMessage({ thread_id: 'thr_team' });
+  // SQLite accepts a BLOB foreign key when the referenced message ID is also a BLOB.
+  f.db
+    .prepare(
+      `INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash)
+     VALUES(x'01','thr_team',?,'text','"Root"','root','fixture')`,
+    )
+    .run(f.a.id);
+  f.db.prepare("UPDATE messages SET reply_to=x'01', topic_root_id=x'01' WHERE id=?").run(reply.id);
+  await f.expectCall(503, '/browser/read', {
+    key: null,
+    headers: { Origin: origin, Cookie: await f.session() },
+    body: { topic_id: reply.id, through_seq: reply.seq },
+  });
+  assert.equal(f.db.prepare('SELECT count(*) AS n FROM browser_message_reads').get().n, 0);
 });
 
 test('private, unknown and invalid requests cannot expose receipts or mark messages read', async (t) => {
@@ -184,7 +206,7 @@ test('private, unknown and invalid requests cannot expose receipts or mark messa
   ]) {
     assert.equal((await f.call(path, { key: f.a.key })).status, 404, path);
   }
-  await expectStatus(401, f.call('/messages/' + other.id + '/receipts', { key: null }));
+  await f.expectCall(401, '/messages/' + other.id + '/receipts', { key: null });
   for (const suffix of [
     '',
     '?message_ids=',

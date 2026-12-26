@@ -296,11 +296,6 @@ export class MessageReactions {
     if (clear) this.writes.clear();
   }
   needsRefresh() {
-    const { cache, failed } = this.batcher;
-    return rows().some(
-      (row) =>
-        row.closest('.message')?.getClientRects().length &&
-        (!cache.has(messageOf(row)) || failed.has(messageOf(row))),
-    );
+    return this.batcher.needsRefresh({ includeMissing: true });
   }
 }

@@ -293,11 +293,6 @@ export function createReadReceipts({ api, popover }) {
       batcher.reset(clear);
       card.reset();
     },
-    needsRefresh: () =>
-      buttons().some(
-        (button) =>
-          button.closest('.message')?.getClientRects().length &&
-          batcher.failed.has(messageOf(button)),
-      ),
+    needsRefresh: batcher.needsRefresh,
   };
 }

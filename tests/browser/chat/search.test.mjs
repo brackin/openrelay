@@ -3,7 +3,6 @@ import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 browserTest(
   'Cmd/Ctrl+K quick search finds messages across channels and DMs and jumps straight to the match',
-  { timeout: 45000 },
   async (f) => {
     const { page, owner, muse } = f;
     await f.send(owner, 'Routine Team kickoff update', { thread_id: 'thr_team' });

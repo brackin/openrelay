@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { conversationFixture, mcpCall } from '../../helpers/conversation-api.mjs';
+import { observeQueries, planText } from '../../helpers/query-plans.mjs';
 import { migrate } from '../../../server/sqlite.mjs';
 
 test('agent hints merge roles in task order, deduplicate and limit only visible work', async (t) => {
   const f = await conversationFixture(t, { beforeMigration: '0068' });
   const { db, b, call } = f;
   await call('/channels');
-  const privateGroup = (await f.send({ to: [f.c.id] })).data.message.thread_id;
+  const privateGroup = (await f.createMessage({ to: [f.c.id] })).thread_id;
   const add =
     db.prepare(`INSERT INTO workspace_tasks(id,title,requester_id,thread_id,revision,created_at,updated_at,updated_by,requested_to,accepted_by,blocked_on,status,available_to_agents,blocked_reason,archived)
     VALUES(?,?,'owner',?,1,datetime('now'),datetime('now'),'owner',?,?,?,?,?,'waiting',?)`);
@@ -77,30 +78,24 @@ test('agent hints merge roles in task order, deduplicate and limit only visible 
 });
 
 test('attention-only reads skip quiet history while ordinary reads keep it', async (t) => {
-  const { send, db, b, call } = await conversationFixture(t);
-  const quiet = (await send({ to: [b.id] })).data.message;
+  const { createMessage, db, b, call } = await conversationFixture(t);
+  const quiet = await createMessage({ to: [b.id] });
   db.prepare('UPDATE deliveries SET wake_requested=0 WHERE message_seq=?').run(quiet.seq);
   const statements = [];
-  const prepare = db.prepare.bind(db);
-  db.prepare = (sql) => {
-    if (sql.includes('wake_requested = 1') && sql.includes('FROM deliveries')) statements.push(sql);
-    return prepare(sql);
-  };
+  observeQueries(db, (sql, explain) => {
+    if (sql.includes('wake_requested = 1') && sql.includes('FROM deliveries'))
+      statements.push(explain);
+  });
   assert.equal((await call('/probe?attention_only=1', b)).data.pending, false);
   assert.equal((await call('/probe', b)).data.pending, true);
-  const addressed = (await send({ to: [b.id] })).data.message;
+  const addressed = await createMessage({ to: [b.id] });
   const inbox = async (query = '') =>
     (await call('/inbox' + query, b)).data.items.map((item) => item.id);
   assert.deepEqual(await inbox('?attention_only=1'), [addressed.id]);
   assert.deepEqual(await inbox(), [quiet.id, addressed.id]);
   assert.equal(statements.length, 2);
-  for (const sql of statements) {
-    const plan = prepare('EXPLAIN QUERY PLAN ' + sql)
-      .all()
-      .map((r) => r.detail)
-      .join('\n');
-    assert.match(plan, /deliveries_pending_attention/);
-  }
+  for (const explain of statements)
+    assert.match(planText(explain()), /deliveries_pending_attention/);
   assert.equal(
     (await call('/messages/' + addressed.id + '/ack', { ...b, method: 'POST' })).status,
     200,

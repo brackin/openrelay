@@ -1,3 +1,17 @@
+/* Agent profile fields shared by the connection wizard and MCP consent. */
+.setup-guidance-fields textarea,
+#new-agent textarea {
+  display: block;
+  width: 100%;
+  margin-bottom: var(--space-2);
+  padding: var(--space-2-5);
+  font: inherit;
+  font-size: var(--text-sm);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  resize: vertical;
+}
 .profile-icons {
   padding: 0;
   margin: var(--space-3) 0;

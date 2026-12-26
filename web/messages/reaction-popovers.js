@@ -1,6 +1,6 @@
 // @ts-check
 // The reaction picker and the people card share a single active button.
-import { el, button as domButton, icon, reconcileChildren } from '../shared/dom.js';
+import { $, el, button as domButton, icon, reconcileChildren } from '../shared/dom.js';
 import { fitPopover, watchMessageAnchor } from './message-popover.js';
 import { EMOJI_GROUPS, EMOJI_NAMES } from './emoji-data.js';
 
@@ -41,65 +41,6 @@ function searchSummary(total, shown) {
   return `${total} ${total === 1 ? 'result' : 'results'}${total > shown ? ' · showing ' + shown : ''}`;
 }
 
-function buildPicker(closePicker, render) {
-  const picker = el('section', 'emoji-picker', '', {
-    id: 'emoji-picker',
-    role: 'dialog',
-    'aria-label': 'Add a reaction',
-    hidden: '',
-  });
-  const header = el('div', 'emoji-picker-header');
-  const search = el('input', 'emoji-search', undefined, {
-    type: 'search',
-    placeholder: 'Search emoji',
-    'aria-label': 'Search emoji',
-  });
-  const close = button('Close emoji picker', 'emoji-picker-close', closePicker);
-  close.textContent = '×';
-  header.append(search, close);
-  const category = el('select', 'emoji-category', undefined, { 'aria-label': 'Emoji category' });
-  category.append(
-    new Option('Quick reactions', 'popular'),
-    ...EMOJI_GROUPS.map((group) => new Option(group.name, group.id)),
-  );
-  const resultStatus = el('p', 'emoji-results-status'),
-    results = el('div', 'emoji-grid');
-  results.setAttribute('aria-label', 'Emoji');
-  resultStatus.setAttribute('role', 'status');
-
-  const more = button('Show more emoji', 'emoji-more', () => render(true));
-  more.textContent = 'Show more';
-  more.hidden = true;
-  picker.append(header, category, resultStatus, results, more);
-  document.body.append(picker);
-
-  search.addEventListener('input', () => render());
-  category.addEventListener('change', () => {
-    search.value = '';
-    render();
-  });
-  return { picker, search, category, results, resultStatus, more };
-}
-
-function buildTooltip() {
-  const tooltip = el('div', 'metadata-popover reaction-tooltip', '', {
-    id: 'reaction-tooltip',
-    role: 'tooltip',
-    hidden: '',
-  });
-  document.body.append(tooltip);
-  const tooltipHeader = el('div', 'reaction-card-header'),
-    tooltipEmoji = el('span', 'reaction-card-emoji'),
-    tooltipPeople = el('ul', 'reaction-people');
-  tooltipEmoji.setAttribute('role', 'img');
-  tooltipPeople.tabIndex = 0;
-  tooltipPeople.setAttribute('aria-label', 'People who reacted');
-  tooltipHeader.append(tooltipEmoji);
-  tooltip.append(tooltipHeader, tooltipPeople);
-
-  return { tooltip, tooltipEmoji, tooltipPeople };
-}
-
 // The tooltip sits centred above its pill, or below when there is more room there.
 function placeTooltip(tooltip, view) {
   const { rect, leftEdge, topEdge, right, bottom } = view;
@@ -137,16 +78,28 @@ export class ReactionPopovers {
   /** @type {DOMRect | null} */ pickerSpot = null;
   /** @type {number | null} */ tooltipTimer = null;
   resultLimit = PAGE;
-  choices = buildPicker(
-    () => this.hide(true),
-    (more) => this.renderPicker(more),
-  );
-  people = buildTooltip();
+  picker = $('#emoji-picker');
+  search = $('input.emoji-search', this.picker);
+  category = $('select.emoji-category', this.picker);
+  results = $('.emoji-grid', this.picker);
+  resultStatus = $('.emoji-results-status', this.picker);
+  more = $('button.emoji-more', this.picker);
+  tooltip = $('#reaction-tooltip');
+  tooltipEmoji = $('.reaction-card-emoji', this.tooltip);
+  tooltipPeople = $('ul.reaction-people', this.tooltip);
 
   /** @param {{avatar:(name:string,id:string)=>HTMLElement, lookup:(id:string,emoji:string)=>any, toggle:(id:string,emoji:string)=>void}} actions */
   constructor(actions) {
     this.actions = actions;
-    const { tooltip } = this.people;
+    const { picker, search, category, more, tooltip } = this;
+    category.append(...EMOJI_GROUPS.map((group) => new Option(group.name, group.id)));
+    $('.emoji-picker-close', picker).addEventListener('click', () => this.hide(true));
+    more.addEventListener('click', () => this.renderPicker(true));
+    search.addEventListener('input', () => this.renderPicker());
+    category.addEventListener('change', () => {
+      search.value = '';
+      this.renderPicker();
+    });
     tooltip.addEventListener('pointerenter', () => clearTimeout(this.tooltipTimer));
     tooltip.addEventListener('pointerleave', this.leaveTooltip);
     tooltip.addEventListener('focusin', () => clearTimeout(this.tooltipTimer));
@@ -188,7 +141,7 @@ export class ReactionPopovers {
     return Boolean(this.anchor?.dataset.reactionAdd);
   }
   get popup() {
-    return this.picking ? this.choices.picker : this.people.tooltip;
+    return this.picking ? this.picker : this.tooltip;
   }
   position() {
     if (!this.anchor) return;
@@ -215,7 +168,7 @@ export class ReactionPopovers {
       this.pickerSpot = null;
     } else {
       previous.removeAttribute('aria-describedby');
-      this.people.tooltipPeople.scrollTop = 0;
+      this.tooltipPeople.scrollTop = 0;
     }
     popup.hidden = true;
     this.anchor = null;
@@ -229,7 +182,7 @@ export class ReactionPopovers {
     );
     add.dataset.reactionAdd = id;
     add.setAttribute('aria-haspopup', 'dialog');
-    add.setAttribute('aria-controls', this.choices.picker.id);
+    add.setAttribute('aria-controls', this.picker.id);
     add.setAttribute('aria-expanded', 'false');
     return add;
   }
@@ -239,7 +192,7 @@ export class ReactionPopovers {
     if (anchor.disabled || anchor.getAttribute('aria-disabled') === 'true') return;
     if (this.anchor === anchor) return this.hide(true);
     this.hide();
-    const { picker, search, category } = this.choices;
+    const { picker, search, category } = this;
     this.anchor = anchor;
     search.value = '';
     category.value = 'popular';
@@ -252,7 +205,7 @@ export class ReactionPopovers {
   renderPicker(moreResults = false) {
     const id = this.anchor?.dataset.reactionAdd;
     if (!id) return;
-    const { search, category, results, resultStatus, more } = this.choices;
+    const { search, category, results, resultStatus, more } = this;
     this.resultLimit = moreResults ? this.resultLimit + PAGE : PAGE;
     const query = search.value.trim().toLocaleLowerCase();
     const choices = emojiChoices(query, category.value);
@@ -286,8 +239,7 @@ export class ReactionPopovers {
     if (this.picking) return;
     clearTimeout(this.tooltipTimer);
     this.tooltipTimer = setTimeout(() => {
-      const { tooltip } = this.people;
-      if (!tooltip.matches(':hover, :focus-within') && !this.anchor?.matches(':hover, :focus'))
+      if (!this.tooltip.matches(':hover, :focus-within') && !this.anchor?.matches(':hover, :focus'))
         this.hide();
     }, 160);
   };
@@ -301,7 +253,7 @@ export class ReactionPopovers {
       if (this.anchor !== pill) this.hide();
       clearTimeout(this.tooltipTimer);
       this.anchor = pill;
-      pill.setAttribute('aria-describedby', this.people.tooltip.id);
+      pill.setAttribute('aria-describedby', this.tooltip.id);
       this.renderTooltip(reaction);
     };
     pill.addEventListener('pointerenter', show);
@@ -310,16 +262,15 @@ export class ReactionPopovers {
     pill.addEventListener('blur', this.leaveTooltip);
   }
   renderTooltip(reaction) {
-    const { tooltip, tooltipPeople, tooltipEmoji } = this.people;
+    const { tooltip, tooltipPeople, tooltipEmoji } = this;
     tooltipEmoji.textContent = reaction.emoji;
     tooltipEmoji.setAttribute('aria-label', nameOf(reaction.emoji));
     const scroll = tooltipPeople.scrollTop,
       existing = new Map(
-        [
-          .../** @type {HTMLCollectionOf<HTMLLIElement>} The list holds only people. */ (
-            tooltipPeople.children
-          ),
-        ].map((person) => [person.dataset.principal, person]),
+        Array.from(tooltipPeople.children, (person) => {
+          const entry = /** @type {HTMLLIElement} */ (person);
+          return [entry.dataset.principal, entry];
+        }),
       );
 
     const people = reaction.reactors.map(({ principal_id: id, name }) => {

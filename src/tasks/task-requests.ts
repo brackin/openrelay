@@ -14,7 +14,7 @@ import {
   type SignedIn,
 } from '../operations';
 import { canonical, invalidDue, invalidTimezone, requireTask } from './task-records';
-import { taskDescriptions } from './task-schemas';
+import { maxTaskRevision, taskDescriptions } from './task-schemas';
 
 // Write bodies: each field is checked in the order the API always has, and unknown fields first.
 const unknownField = (fields: z.ZodRawShape) => (key: string) => ({
@@ -55,7 +55,8 @@ const bodyKey = refuse(
     message: 'idempotency_key must be a nonempty string of at most 160 characters.',
   },
 ).optional();
-const maxExpectedRevision = Number.MAX_SAFE_INTEGER - 2;
+// Leave room for the revision written by this change.
+const maxExpectedRevision = maxTaskRevision - 1;
 const expectedRevision = refuse(z.int().min(1).max(maxExpectedRevision), {
   code: 'invalid_field',
   message: 'expected_revision must be the positive revision returned by a task read.',

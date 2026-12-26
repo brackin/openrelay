@@ -4,19 +4,19 @@ import { conversationFixture, mcpCall } from '../../helpers/conversation-api.mjs
 
 test('FTS5 search indexes inserts, edits, and deletions, enforces conversation access, and stays read-only', async (t) => {
   const f = await conversationFixture(t);
-  const teamMsg = (
-    await f.send({ thread_id: 'thr_team', content: 'Deploy the PostgreSQL migration on Friday' })
-  ).data.message;
-  const privateDm = (
-    await f.send({ to: [f.b.id], content: 'Secret launch codename: Starlight' }, f.owner)
-  ).data.message;
-  const reply = (
-    await f.send({
-      thread_id: 'thr_team',
-      reply_to: teamMsg.id,
-      content: 'Migration checklist is ready for review',
-    })
-  ).data.message;
+  const teamMsg = await f.createMessage({
+    thread_id: 'thr_team',
+    content: 'Deploy the PostgreSQL migration on Friday',
+  });
+  const privateDm = await f.createMessage(
+    { to: [f.b.id], content: 'Secret launch codename: Starlight' },
+    f.owner,
+  );
+  const reply = await f.createMessage({
+    thread_id: 'thr_team',
+    reply_to: teamMsg.id,
+    content: 'Migration checklist is ready for review',
+  });
 
   // Owner sees both Team and DM matches, newest first, with resolved DM title.
   const ownerHits = await f.call('/search?q=Starlight', { key: f.owner.key });
@@ -84,9 +84,10 @@ test('FTS5 search indexes inserts, edits, and deletions, enforces conversation a
       body: { title: 'Temp Channel', members: [f.a.id] },
     })
   ).data.thread;
-  const ephemeral = (
-    await f.send({ thread_id: channel.id, content: 'Ephemeral zephyr message' }, f.owner)
-  ).data.message;
+  const ephemeral = await f.createMessage(
+    { thread_id: channel.id, content: 'Ephemeral zephyr message' },
+    f.owner,
+  );
   assert.equal((await f.call('/search?q=zephyr', { key: f.owner.key })).data.items.length, 1);
   const deleted = await f.call(`/channels/${channel.id}`, {
     method: 'DELETE',
@@ -95,6 +96,29 @@ test('FTS5 search indexes inserts, edits, and deletions, enforces conversation a
   });
   assert.equal(deleted.status, 200);
   assert.equal((await f.call('/search?q=zephyr', { key: f.owner.key })).data.items.length, 0);
+});
+
+test('DM search shows current peer names to members and the stored title to an observer', async (t) => {
+  const f = await conversationFixture(t);
+  const { thread_id } = await f.createMessage({ to: [f.b.id], content: 'Solstice' });
+  f.db.prepare('UPDATE threads SET title=? WHERE id=?').run('Original title', thread_id);
+  f.db.prepare('UPDATE principals SET name=? WHERE id=?').run('New name', f.b.id);
+  const title = async ({ key }) =>
+    (await f.call('/search?q=Solstice', { key })).data.items[0].thread_title;
+  assert.equal(await title(f.owner), 'Original title');
+  assert.equal(await title(f.a), 'New name');
+  assert.equal(await title(f.b), f.a.id);
+});
+
+test('DM search validates the stored title and members even when showing just a peer name', async (t) => {
+  const f = await conversationFixture(t);
+  const { thread_id } = await f.createMessage({ to: [f.b.id], content: 'Solstice' });
+  f.db.prepare("UPDATE principals SET description=x'00' WHERE id=?").run(f.b.id);
+  await f.expectCall(503, '/search?q=Solstice');
+  f.db.prepare("UPDATE principals SET description='' WHERE id=?").run(f.b.id);
+  await f.expectCall(200, '/search?q=Solstice');
+  f.db.prepare("UPDATE threads SET title=x'01' WHERE id=?").run(thread_id);
+  await f.expectCall(503, '/search?q=Solstice');
 });
 
 test('MCP search_messages tool respects agent conversation boundaries', async (t) => {
@@ -153,7 +177,7 @@ test('acknowledge_message handles message_id and message_ids given together', as
   const f = await conversationFixture(t);
   const ids = [];
   for (const content of ['One', 'Two'])
-    ids.push((await f.send({ to: [f.b.id], content }, f.a)).data.message.id);
+    ids.push((await f.createMessage({ to: [f.b.id], content }, f.a)).id);
   const { structuredContent } = await mcpCall(f, f.b.key, 'acknowledge_message', {
     message_ids: [ids[0]],
     message_id: ids[1],

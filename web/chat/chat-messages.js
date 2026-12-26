@@ -28,10 +28,11 @@ import { editButton, canEdit, editedLabel, isEditing } from '../messages/message
 /** @param {Chat} chat @param {Message} message */
 function notificationLabel({ state }, message) {
   if (!message.mentions?.length) return '';
+  if (message.notify === 'all') return 'Notified everyone';
   const people = message.mentions.map((id) =>
     id === state.me?.id ? 'you' : personName(state, id),
   );
-  return 'Notified ' + (message.notify === 'all' ? 'everyone' : people.join(', '));
+  return 'Notified ' + people.join(', ');
 }
 // Sender, time, whether it was edited, and read receipts.
 /** @param {Chat} chat @param {Message} message */
@@ -156,25 +157,24 @@ export function messageView(chat, message, existing) {
   return element;
 }
 // Who replied, as up to three avatars, else a thread icon once there are replies.
-/** @param {Chat} chat @param {Message} message @param {number} count */
-function replyPortraits({ state }, message, count) {
+/** @param {Chat} chat @param {Message} message */
+function replyPortraits({ state }, message) {
   const participants = Array.isArray(message.reply_participant_ids)
     ? [...new Set(message.reply_participant_ids)].filter((id) => typeof id === 'string').slice(0, 3)
     : [];
-  if (count && participants.length) {
-    const stack = el('span', 'reply-avatar-stack');
-    stack.setAttribute('aria-hidden', 'true');
+  if (participants.length) {
+    const stack = el('span', 'reply-avatar-stack', undefined, { 'aria-hidden': 'true' });
     stack.append(
       ...participants.map((id) => {
-        const element = avatar(state, personName(state, id), id);
+        const name = personName(state, id);
+        const element = avatar(state, name, id);
         element.dataset.personId = id;
-        element.title = personName(state, id);
+        element.title = name;
         return element;
       }),
     );
     return stack;
   }
-  if (!count) return null;
   const symbol = icon(
     'M5 3.5h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2Z',
     '0 0 20 20',
@@ -197,10 +197,8 @@ function topicReplyButton(chat, message) {
       void chat.actions.openTopic(message.id, { focus: event.isTrusted && event.detail === 0 });
     },
   );
-  const portraits = replyPortraits(chat, message, count);
-  if (portraits) control.append(portraits);
-  // Without replies it is the Reply action in the message's floating bar, shown as an icon.
-  if (!count) {
+  if (count) control.append(replyPortraits(chat, message));
+  else {
     const symbol = icon('M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12Z');
     symbol.classList.add('reply-icon');
     control.append(symbol);
@@ -212,24 +210,16 @@ function topicReplyButton(chat, message) {
     badge.setAttribute('aria-label', `${message.unread_count} unread messages in this thread`);
     control.append(badge);
   }
-  control.append(...replyTrailer(message, count));
-  return control;
-}
-/** What follows the count: when the last reply came, and Closed once the owner closed the thread. @param {Message} message @param {number} count */
-function replyTrailer(message, count) {
   const last = count ? messageTime(message.last_activity, { includeYear: false }) : '';
-  return [
-    ...(last ? [el('span', 'reply-last', 'Last reply ' + last)] : []),
-    ...(message.closed_at ? [el('span', 'reply-closed', 'Closed')] : []),
-  ];
+  if (last) control.append(el('span', 'reply-last', 'Last reply ' + last));
+  if (message.closed_at) control.append(el('span', 'reply-closed', 'Closed'));
+  return control;
 }
 // Rebuilds a channel row's reply button when its counts or repliers changed, keeping focus on it.
 /** @param {Chat} chat @param {HTMLElement} entry @param {Partial<Message>} message */
 export function updateTopicActions(chat, entry, message) {
   const { state } = chat;
-  const actions = /** @type {HTMLElement} Channel rows have an actions area. */ (
-    entry.querySelector('.topic-actions')
-  );
+  const actions = $('.topic-actions', entry);
   const signature = JSON.stringify([
     message.reply_count || 0,
     message.unread_count || 0,

@@ -9,7 +9,6 @@ import { LEASE_MS, MAX_ATTEMPTS, Outbox, WINDOW_MS } from './outbox.mjs';
  * @typedef {import('./outbox.mjs').QueueRow} QueueRow
  * @typedef {{ principal_id: string, binding_kind: string, binding_id: string, origin: string }} Binding
  * @typedef {{ id: string, seq: number, created_at: string }} Latest
- * @typedef {{ count: number, latest: Latest | undefined }} Pending
  * @typedef {{ seq: number, latest: Latest }} Batch
  * @typedef {{ eventId: string, eventBody: string }} Event
  */
@@ -55,25 +54,14 @@ function newEvent(latest, count) {
 const STALLED_AFTER = 300000;
 /**
  * @param {QueueRow} row
- * @param {{ authorized: boolean, active: boolean, pending: Pending }} view
+ * @param {{ authorized: boolean, active: boolean, pending: number }} view
  */
 function subscriptionState(row, { authorized, active, pending }) {
   if (!authorized) return 'revoked';
   if (!active) return 'expired';
-  if (!pending.count) return 'idle';
+  if (!pending) return 'idle';
   return row.state ?? 'idle';
 }
-/**
- * @param {QueueRow} row
- * @param {{ active: boolean, pending: Pending, stamp: number }} view
- * @param {string} state
- */
-const stalledDelivery = (row, { active, pending, stamp }, state) =>
-  active &&
-  pending.count > 0 &&
-  state === 'accepted' &&
-  row.last_accepted_at != null &&
-  row.last_accepted_at + STALLED_AFTER <= stamp;
 
 export class McpEventDelivery extends Outbox {
   /** @param {import('node:sqlite').DatabaseSync} database @param {import('./outbox.mjs').Options} [options] */
@@ -108,14 +96,6 @@ export class McpEventDelivery extends Outbox {
    */
   ended(row, stamp) {
     return row.expires_at <= stamp ? 'expired' : this.authorized(row) ? null : 'revoked';
-  }
-  /**
-   * The agent's pending wake count and newest pending message, up to `through`.
-   * @param {string} principal @param {number} [through] @returns {Pending}
-   */
-  pending(principal, through = Number.MAX_SAFE_INTEGER) {
-    const count = this.pendingWake(principal, 'count', through);
-    return { count, latest: this.latestPending(principal, through) };
   }
   /** @param {string} principal @param {number} [through] */
   latestPending(principal, through = Number.MAX_SAFE_INTEGER) {
@@ -174,19 +154,11 @@ export class McpEventDelivery extends Outbox {
       this.stop(row, ended, stamp);
       return null;
     }
-    const pending = this.latestPending(row.principal_id);
-    if (!pending || pending.seq <= row.accepted_seq) {
-      this.stop(row, 'idle', stamp);
-      return null;
-    }
-    const seq = row.batch_seq ?? pending.seq,
-      latest = pending.seq <= seq ? pending : this.latestPending(row.principal_id, seq);
-    // An older accepted wake may still be waiting for an ACK. It cannot keep
-    // an otherwise handled batch alive when a newer delivery is queued.
-    if (!latest || latest.seq <= row.accepted_seq) {
-      this.retire(row, stamp);
-      return null;
-    }
+    const latest = this.latestInBatch(row, stamp, (through) =>
+      this.latestPending(row.principal_id, through),
+    );
+    if (!latest) return null;
+    const seq = row.batch_seq ?? latest.seq;
     if (row.attempts >= MAX_ATTEMPTS) {
       this.fail(row, seq, stamp);
       return null;
@@ -201,7 +173,7 @@ export class McpEventDelivery extends Outbox {
     if (saved && !firstRejected) return saved;
 
     // Count only the claimed batch. A changed snapshot gets its own ID.
-    const count = this.pendingWake(row.principal_id, 'count', seq);
+    const count = this.pendingWake(row.principal_id, 'count', seq) ?? 0;
     if (saved && JSON.parse(saved.eventBody).data.pending_count === count) return saved;
     return newEvent(latest, count);
   }
@@ -308,23 +280,26 @@ export class McpEventDelivery extends Outbox {
   }
   /**
    * @param {QueueRow} row
-   * @param {{ agent: { active: number }, pending: Pending, stamp: number }} facts
+   * @param {{ agent: { active: number }, pending: number, stamp: number }} facts
    */
   subscriptionStatus(row, { agent, pending, stamp }) {
     const authorized = !!agent.active && this.authorized(row);
-    const view = { authorized, active: authorized && row.expires_at > stamp, pending, stamp };
-    const state = subscriptionState(row, view);
+    const active = authorized && row.expires_at > stamp;
+    const state = subscriptionState(row, { authorized, active, pending });
     return {
       id: row.id,
       state,
-      active: view.active,
+      active,
       expires_at: iso(row.expires_at),
-      pending_count: pending.count,
+      pending_count: pending,
       last_attempt_at: iso(row.last_attempt_at),
       last_accepted_at: iso(row.last_accepted_at),
       last_http_status: row.last_http_status ?? null,
-      next_attempt_at: view.active && pending.count ? iso(row.next_attempt_at) : null,
-      stalled: stalledDelivery(row, view, state),
+      next_attempt_at: active && pending ? iso(row.next_attempt_at) : null,
+      stalled:
+        state === 'accepted' &&
+        row.last_accepted_at != null &&
+        row.last_accepted_at + STALLED_AFTER <= stamp,
       attempts: row.attempts ?? 0,
     };
   }

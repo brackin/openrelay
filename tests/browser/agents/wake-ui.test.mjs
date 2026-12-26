@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { captureProof } from '../../helpers/browser.mjs';
+import { captureProof, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 async function fixture(t) {
@@ -373,10 +373,7 @@ test(
       'retry action cannot repeat a queued event',
     );
     await page.setViewportSize({ width: 390, height: 844 });
-    assert.equal(
-      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-      false,
-    );
+    await assertNoHorizontalOverflow(page);
     assert.equal(
       await page.locator('#wake-dialog').evaluate((el) => el.scrollWidth > el.clientWidth),
       false,

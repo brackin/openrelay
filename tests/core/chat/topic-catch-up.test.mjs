@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
+import { observeQueries, planText } from '../../helpers/query-plans.mjs';
 
 const rows = async (f, table) => f.db.prepare('SELECT * FROM ' + table).all();
 const send = (f, content, replyTo, key = f.a.key, threadId = 'thr_team') =>
@@ -17,21 +17,12 @@ test('catch-up returns bounded new context with authors, exact pagination and no
     );
   const tables = ['deliveries', 'topic_read_state', 'browser_message_reads'];
   const before = await Promise.all(tables.map((table) => rows(f, table)));
-  const prepare = f.db.prepare.bind(f.db);
   let plan, pagePlan;
-  f.db.prepare = (sql) => {
-    if (sql.includes(' AS my_last_reply_seq'))
-      plan = prepare('EXPLAIN QUERY PLAN ' + sql)
-        .all()
-        .map((row) => row.detail)
-        .join('\n');
+  observeQueries(f.db, (sql, explain) => {
+    if (sql.includes(' AS my_last_reply_seq')) plan = planText(explain());
     if (sql.includes('UNION ALL') && sql.includes(' AS sender_name'))
-      pagePlan = prepare('EXPLAIN QUERY PLAN ' + sql)
-        .all()
-        .map((row) => row.detail)
-        .join('\n');
-    return prepare(sql);
-  };
+      pagePlan = planText(explain());
+  });
   const first = (await f.call('/topics/' + root.id + '/catch-up?limit=2', { key: f.b.key })).data;
   assert.match(plan, /messages_sender_topic \(sender_id=\? AND topic_root_id=\?\)/);
   assert.match(plan, /messages_topic \(topic_root_id=\?\)/);
@@ -88,8 +79,11 @@ test('catch-up returns bounded new context with authors, exact pagination and no
 test('catch-up preserves metadata and uses compact root context without retrieving the root', async (t) => {
   const f = await conversationFixture(t);
   const root = (await send(f, 'x'.repeat(4000))).data.message;
-  const reply = (await f.send({ thread_id: 'thr_team', reply_to: root.id, content: 'Choose A' }))
-    .data.message;
+  const reply = await f.createMessage({
+    thread_id: 'thr_team',
+    reply_to: root.id,
+    content: 'Choose A',
+  });
   await f.call('/messages/' + reply.id + '/reactions', {
     key: f.b.key,
     method: 'PUT',
@@ -145,10 +139,10 @@ test('catch-up byte bounds retain complete messages and only record bodies retur
 
 test('catch-up validates bounds and preserves private topic access', async (t) => {
   const f = await conversationFixture(t);
-  const root = (await f.send({ to: [f.b.id], content: 'Private' })).data.message;
+  const root = await f.createMessage({ to: [f.b.id], content: 'Private' });
   const path = '/topics/' + root.id + '/catch-up';
-  await expectStatus(404, f.call(path, { key: f.c.key }));
-  await expectStatus(200, f.call(path, { key: f.owner.key }));
+  await f.expectCall(404, path, { key: f.c.key });
+  await f.expectCall(200, path, { key: f.owner.key });
   const before = await rows(f, 'message_reads');
   for (const query of [
     'after=-1',
@@ -167,5 +161,5 @@ test('catch-up validates bounds and preserves private topic access', async (t) =
   f.db
     .prepare('DELETE FROM thread_members WHERE thread_id=? AND principal_id=?')
     .run(root.thread_id, f.b.id);
-  await expectStatus(404, f.call(path, { key: f.b.key }));
+  await f.expectCall(404, path, { key: f.b.key });
 });

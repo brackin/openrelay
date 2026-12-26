@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  waitForAppIdle,
+  dispatchOnline,
+  topicButton,
+} from '../../helpers/native-browser.mjs';
 
 async function trackMotion(page) {
   await page.addInitScript(() => {
@@ -127,7 +132,6 @@ const arrivalCount = (page, id) =>
 
 browserTest(
   'live arrivals and thread opening animate once; ordinary refreshes and reduced motion stay still',
-  { timeout: 45000 },
   async ({ page, muse, grok, send, start }) => {
     await trackMotion(page);
     const initial = await send(muse, 'Existing context');
@@ -135,11 +139,11 @@ browserTest(
     assert.deepEqual(await page.evaluate(() => window.chatEffects), []);
     const fresh = await send(grok, 'A new update arriving live');
     await assertArrival(page, fresh.id);
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await dispatchOnline(page);
     await waitForAppIdle(page);
     assert.equal(await arrivalCount(page, fresh.id), 1);
     assert.equal(await arrivalCount(page, initial.id), 0);
-    await page.locator(`[data-action="open-topic"][data-id="${fresh.id}"]`).click();
+    await topicButton(page, fresh).click();
     await page.locator('#topic-root .message').waitFor();
     assert.equal(
       await page.evaluate(
@@ -179,7 +183,6 @@ browserTest(
 
 browserTest(
   'live DM arrivals animate once without moving the article or interrupting a draft',
-  { timeout: 45000 },
   async ({ page, owner, muse, send, start }) => {
     await trackMotion(page);
     const initial = await send(muse, 'Existing direct conversation', {
@@ -194,7 +197,7 @@ browserTest(
     await assertArrival(page, fresh.id);
     assert.equal(await page.locator('#main-message').inputValue(), 'Keep composing this reply');
     assert.equal(await page.locator('#topic-panel').isHidden(), true);
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await dispatchOnline(page);
     await waitForAppIdle(page);
     assert.equal(await arrivalCount(page, fresh.id), 1);
   },
@@ -202,7 +205,6 @@ browserTest(
 
 browserTest(
   'offscreen arrivals preserve the reading anchor and never replay when scrolled into view',
-  { timeout: 45000 },
   async ({ page, owner, muse, send, start }) => {
     await trackMotion(page);
     for (let index = 0; index < 12; index++)
@@ -251,7 +253,7 @@ browserTest(
     assert.equal(await arrivalCount(page, fresh.id), 0);
     assert.equal(await page.locator('#jump-latest').isVisible(), true);
     await page.locator('#jump-latest').click();
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await dispatchOnline(page);
     await waitForAppIdle(page);
     assert.equal(
       await arrivalCount(page, fresh.id),

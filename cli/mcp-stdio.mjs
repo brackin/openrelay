@@ -2,7 +2,7 @@
 // The CLI owns transport only. The instance owns protocol negotiation, tools,
 // access checks and results. stdout is reserved for newline-delimited JSON-RPC.
 import { once } from 'node:events';
-import { readProfile } from '../scripts/shared/private-profile.mjs';
+import { conflictingOverrides, readProfile } from '../scripts/shared/private-profile.mjs';
 import { instanceAddress, instanceApi } from '../scripts/shared/transport.mjs';
 import { route } from '../scripts/shared/routes.mjs';
 import { clientUpdateNotice } from '../scripts/update/update.mjs';
@@ -146,20 +146,12 @@ async function savedProfile(selected) {
   return profile;
 }
 
-function checkOverrides(profile) {
-  const url = profile.url.replace(/\/$/, '');
-  if (
-    (process.env.OPENRELAY_URL && process.env.OPENRELAY_URL.replace(/\/$/, '') !== url) ||
-    (process.env.OPENRELAY_TOKEN && process.env.OPENRELAY_TOKEN !== profile.token)
-  )
-    throw Error('Connection overrides conflict with the saved MCP profile.');
-}
-
 /** @param {string[]} args @param {string} clientPath @param {string} [selected] */
 export async function serveStdio(args, clientPath, selected) {
   if (args.length) throw Error('Use openrelay mcp --profile AGENT_ID.');
   const profile = await savedProfile(selected);
-  checkOverrides(profile);
+  if (conflictingOverrides(profile))
+    throw Error('Connection overrides conflict with the saved MCP profile.');
   const api = instanceApi(profile);
   const me = await api(route('read_me')).catch(() => null);
   if (me?.principal?.kind !== 'agent' || me.principal.id !== profile.principal_id)

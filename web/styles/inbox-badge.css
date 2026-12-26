@@ -34,22 +34,28 @@
   flex-shrink: 0;
   stroke-width: 1.7;
 }
+.inbox-unread-total,
 .inbox-badge-count {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
   min-width: 18px;
-  height: 18px;
   padding: 0 var(--space-1);
   border-radius: var(--radius-pill);
   background: var(--accent);
   color: var(--on-accent);
   font-size: var(--text-3xs);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.inbox-unread-total {
+  line-height: 18px;
+}
+.inbox-badge-count {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 18px;
   line-height: var(--leading-none);
   text-align: center;
-  font-variant-numeric: tabular-nums;
 }
 .mobile-inbox-badge {
   display: none;

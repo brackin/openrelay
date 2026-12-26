@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { browserTest } from '../../helpers/native-browser.mjs';
+import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 browserTest(
   'a selected recipient from an older client arrives live and notifies only that person',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     const root = await f.send(f.owner, 'Who can check this?');
@@ -32,7 +32,6 @@ browserTest(
 
 browserTest(
   'reply labels distinguish selected recipients from names in the text and respect broadcast overrides',
-  { timeout: 45000 },
   async ({ page, owner, muse, grok, team, send, start }) => {
     const root = await send(owner, 'Discussion');
     const post = (content, extra = {}) =>
@@ -61,9 +60,6 @@ browserTest(
     assert.equal(await page.locator('#topic-send').isDisabled(), true);
     await page.locator('#topic-message').fill('👩🏽‍💻');
     assert.equal(await page.locator('#topic-send').isDisabled(), false);
-    assert.equal(
-      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-      true,
-    );
+    await assertNoHorizontalOverflow(page);
   },
 );

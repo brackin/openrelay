@@ -7,6 +7,7 @@ import { messageTime } from '../shared/time.js';
 import { dayDividers } from '../chat/chat-dom.js';
 import { appendPage } from '../chat/paged-feed.js';
 import { signedOut } from '../shared/api-client.js';
+import { showBadgeCount } from './inbox-badge.js';
 
 const LIMIT = 100;
 // What each filter says when it has no messages, and when it shows only the latest LIMIT.
@@ -243,15 +244,14 @@ export class Inbox {
     const { filters, filter, count, marking, loading, identity, find } = this;
     for (const button of filters)
       button.setAttribute('aria-pressed', String(button.dataset.inboxFilter === filter));
-    const total = find('.inbox-unread-total');
-    total.hidden = !count;
-    total.textContent = count > 99 ? '99+' : String(count);
+    showBadgeCount(find('.inbox-unread-total'), count);
     const mark = find('.inbox-mark');
     mark.disabled = !count || marking;
     mark.querySelector('.inbox-mark-label').textContent = marking ? 'Marking…' : 'Mark all read';
     const notice = error || (!this.items ? 'Loading your inbox…' : '');
-    find('.inbox-status').textContent = notice;
-    find('.inbox-status').hidden = !notice || !identity;
+    const status = find('.inbox-status');
+    status.textContent = notice;
+    status.hidden = !notice || !identity;
     find('.inbox-retry').hidden = !error || Boolean(loading) || marking;
   }
 

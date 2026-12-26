@@ -45,7 +45,7 @@ export function contextReader(caller: SignedIn): SignedIn {
 
 /** What run() returns: the JSON body, its status and any headers that replace the JSON defaults. A null body
  * sends only the status and these headers (a 304 or a redirect); a Response the operation made (a stream) is sent as it is. */
-export type Reply<T> = { status: number; body: T; headers: Record<string, string> };
+type Reply<T> = { status: number; body: T; headers: Record<string, string> };
 export const reply = <T>(
   body: T,
   status = 200,

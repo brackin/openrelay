@@ -64,6 +64,7 @@ export class Outbox {
   }
 
   /** Only unacknowledged deliveries that requested a wake, optionally through a claimed batch.
+   * An empty batch has a count of zero and a null latest sequence.
    * @param {string} principal @param {'count' | 'latest'} metric @param {number} [through] */
   pendingWake(principal, metric, through) {
     const field = metric === 'count' ? 'COUNT(*)' : 'MAX(message_seq)';
@@ -73,9 +74,33 @@ export class Outbox {
       through === undefined
         ? this.db.prepare(sql).get(principal)
         : this.db.prepare(sql + ' AND message_seq<=?').get(principal, through);
-    if (row?.value === null) return 0;
-    if (typeof row?.value !== 'number') throw new Error('Invalid pending delivery result.');
-    return row.value;
+    if (row?.value === null || typeof row?.value === 'number') return row.value;
+    throw new Error('Invalid pending delivery result.');
+  }
+
+  /**
+   * Find pending work newer than the last accepted wake, within the claimed batch.
+   * Native wakes need just a sequence. MCP events also need the message ID and timestamp.
+   * @template {{ seq: number }} T
+   * @param {QueueRow} row @param {number} stamp
+   * @param {(through?: number) => T | undefined} lookup
+   * @returns {T | null}
+   */
+  latestInBatch(row, stamp, lookup) {
+    const pending = lookup();
+    if (!pending || pending.seq <= row.accepted_seq) {
+      this.stop(row, 'idle', stamp);
+      return null;
+    }
+    if (row.batch_seq == null || pending.seq <= row.batch_seq) return pending;
+    // Newer mail waits for its own batch. An earlier accepted wake still awaiting
+    // an ACK cannot keep an otherwise handled batch alive.
+    const latest = lookup(row.batch_seq);
+    if (!latest || latest.seq <= row.accepted_seq) {
+      this.retire(row, stamp);
+      return null;
+    }
+    return latest;
   }
 
   start() {
@@ -243,7 +268,7 @@ export class Outbox {
   }
   /** Gives up on a batch. Mail that arrived after it still gets its own event. @param {QueueRow} row @param {number} batchSeq @param {number} stamp */
   fail(row, batchSeq, stamp) {
-    if (this.pendingWake(row.principal_id, 'latest') > batchSeq) this.retire(row, stamp);
+    if ((this.pendingWake(row.principal_id, 'latest') ?? 0) > batchSeq) this.retire(row, stamp);
     else this.stop(row, 'failed', stamp);
   }
   /**

@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { captureProof } from '../../helpers/browser.mjs';
+import { captureProof, settleLayout, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 import {
   nativeBrowserFixture,
   holdRequest,
   waitForAppIdle,
+  dispatchOnline,
+  topicButton,
 } from '../../helpers/native-browser.mjs';
 
 async function captureReactions(page, layout) {
@@ -86,7 +88,7 @@ test(
     await page.locator('#reaction-tooltip:not([hidden])').waitFor();
     assert.match(await page.locator('#reaction-tooltip').innerText(), /Owner/);
     assert.match(await page.locator('#reaction-tooltip').innerText(), /Grok Bot/);
-    await page.locator(`[data-action="open-topic"][data-id="${message.id}"]`).click();
+    await topicButton(page, message).click();
     await ready(page, message, '#topic-root');
     await count(page, message, '👍', 2, '#topic-root');
     await f.react(reply, muse.token.token, '🎉');
@@ -172,7 +174,7 @@ test(
     await page.getByRole('button', { name: 'Show more emoji' }).click();
     assert.ok((await page.locator('.emoji-choice').count()) > 240);
     await page.keyboard.press('Escape');
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await assertNoHorizontalOverflow(page);
   },
 );
 
@@ -340,7 +342,7 @@ test(
       '**/api/v1/threads/' + team.id + '/reactions?*',
       { afterFetch: true },
     );
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await dispatchOnline(page);
     await captured;
     await quick(page, message);
     await count(page, message, '👍', 1);
@@ -517,7 +519,7 @@ test(
     await card.waitFor({ state: 'visible' });
     await page.locator('#message-scroll').dispatchEvent('scroll');
     assert.equal(await card.isHidden(), true);
-    await page.locator(`[data-action="open-topic"][data-id="${message.id}"]`).click();
+    await topicButton(page, message).click();
     await ready(page, message, '#topic-root');
     await pill.hover();
     await card.waitFor({ state: 'visible' });
@@ -587,9 +589,7 @@ test(
     assert.equal(await card.isVisible(), true);
     await page.setViewportSize({ width: 320, height: 720 });
     await lastPill.scrollIntoViewIfNeeded();
-    await page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-    );
+    await settleLayout(page);
     await page.mouse.move(310, 10);
     await lastPill.hover();
     await card.waitFor({ state: 'visible' });
@@ -649,9 +649,7 @@ test(
       scroll.scrollTop -= 120;
       document.querySelector(`#messages .reaction-tools [data-reaction-add="${id}"]`).click();
     }, target.id);
-    await page.evaluate(
-      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-    );
+    await settleLayout(page);
     assert.equal(await page.locator('#emoji-picker').isVisible(), true);
     await page.getByRole('searchbox', { name: 'Search emoji' }).fill('party');
     await page.locator('#message-scroll').evaluate((element) => {

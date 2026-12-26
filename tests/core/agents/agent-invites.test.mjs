@@ -1,17 +1,15 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { expectStatus } from '../../helpers/http.mjs';
+import { hash as tokenHash } from '../../helpers/worker.mjs';
 import { setupApi, setup } from '../../helpers/setup-api.mjs';
 
 // Owner-issued Agent invitations: a single-use link binds and activates exactly one device.
-let call, db, ownerKey, ownerId, dots;
-const tokenHash = (value) => createHash('sha256').update(value).digest('hex');
+let call, expectCall, db, ownerKey, ownerId, dots;
 const proof = () => 'agt_' + crypto.randomUUID().replaceAll('-', '');
 const invite = async (body) => (await call('/pairings', { body })).data;
 
 before(() => {
-  ({ call, db } = setupApi(() => ownerKey));
+  ({ call, expectCall, db } = setupApi(() => ownerKey));
 });
 after(() => db?.close());
 
@@ -28,7 +26,7 @@ test('only the owner creates invitations, and the approval routes are gone', asy
     key: (await call('/tokens', { body: { principal_id: id, label: 'Dots device' } })).data.token
       .token,
   };
-  await expectStatus(403, call('/pairings', { key: dots.key, body: { name: 'Peer' } }));
+  await expectCall(403, '/pairings', { key: dots.key, body: { name: 'Peer' } });
   const created = await invite({ name: 'Muse phone', avatar: 'preset:muse' });
   assert.equal(created.principal.kind, 'agent');
   assert.equal(created.principal.active, 0);
@@ -58,7 +56,7 @@ test('resolve exposes only public invitation facts and never binds the invitatio
   assert.equal(resolved.data.principal.id, principal.id);
   assert.equal(resolved.data.owner_id, ownerId);
   assert.ok(!/code_hash|token_hash|token_id|bearer/.test(JSON.stringify(resolved.data)));
-  await expectStatus(410, call('/pairings/resolve', { key: null, body: { code: 'agp_wrong' } }));
+  await expectCall(410, '/pairings/resolve', { key: null, body: { code: 'agp_wrong' } });
   assert.equal(
     (await call('/pairings/resolve', { key: null, body: { code: pairing.code } })).status,
     200,
@@ -90,7 +88,7 @@ test('an invitation connects one device immediately and keeps access after it ex
     db.prepare('SELECT COUNT(*) AS n FROM tokens WHERE principal_id = ?').get(row.principal_id).n,
     1,
   );
-  await expectStatus(410, call('/pairings/resolve', { key: null, body: { code: pairing.code } }));
+  await expectCall(410, '/pairings/resolve', { key: null, body: { code: pairing.code } });
   if (row.token_hash === hash) {
     assert.equal((await call('/me', { key: device })).data.principal.id, row.principal_id);
     const retry = await call('/pairings/request', {
@@ -110,10 +108,10 @@ test('an invitation connects one device immediately and keeps access after it ex
     );
   }
   // Retrying a used proof must not undo a later owner revocation.
-  await expectStatus(
-    200,
-    call(`/principals/${row.principal_id}`, { method: 'PATCH', body: { active: false } }),
-  );
+  await expectCall(200, `/principals/${row.principal_id}`, {
+    method: 'PATCH',
+    body: { active: false },
+  });
   await call('/pairings/request', {
     key: null,
     body: { code: pairing.code, token_hash: row.token_hash },
@@ -131,14 +129,14 @@ test('an invitation connects one device immediately and keeps access after it ex
 test('invitation requests survive lost responses without exposing links or creating duplicates', async () => {
   const request_id = crypto.randomUUID();
   const path = '/pairings/status/' + request_id;
-  await expectStatus(404, call(path));
+  await expectCall(404, path);
   const body = { name: 'Workshop', request_id };
   const created = await invite(body);
   const principal_id = created.principal.id;
-  await expectStatus(409, call('/pairings', { body }));
+  await expectCall(409, '/pairings', { body });
   assert.deepEqual((await call(path)).data, { principal_id, status: 'invited' });
-  await expectStatus(403, call(path, { key: dots.key }));
-  await expectStatus(401, call(path, { key: null }));
+  await expectCall(403, path, { key: dots.key });
+  await expectCall(401, path, { key: null });
   const replacement = crypto.randomUUID();
   await invite({ principal_id, replace_pending: true, request_id: replacement });
   assert.deepEqual((await call(path)).data, { principal_id, status: 'rejected' });
@@ -149,7 +147,7 @@ test('invitation requests survive lost responses without exposing links or creat
     principal_id,
     status: 'expired',
   });
-  await expectStatus(400, call('/pairings', { body: { request_id: 'bad' } }));
+  await expectCall(400, '/pairings', { body: { request_id: 'bad' } });
 });
 
 test('expiry and disabling the target close an unused invitation', async () => {
@@ -158,30 +156,21 @@ test('expiry and disabling the target close an unused invitation', async () => {
     '2000-01-01T00:00:00Z',
     expiring.id,
   );
-  await expectStatus(410, call('/pairings/resolve', { key: null, body: { code: expiring.code } }));
-  await expectStatus(
-    410,
-    call('/pairings/request', {
-      key: null,
-      body: { code: expiring.code, token_hash: tokenHash(proof()) },
-    }),
-  );
+  await expectCall(410, '/pairings/resolve', { key: null, body: { code: expiring.code } });
+  await expectCall(410, '/pairings/request', {
+    key: null,
+    body: { code: expiring.code, token_hash: tokenHash(proof()) },
+  });
   const reconnect = (await invite({ principal_id: dots.id })).pairing;
-  await expectStatus(
-    200,
-    call(`/principals/${dots.id}`, { method: 'PATCH', body: { active: false } }),
-  );
+  await expectCall(200, `/principals/${dots.id}`, { method: 'PATCH', body: { active: false } });
   assert.equal(
     db.prepare('SELECT status AS s FROM pairings WHERE id = ?').get(reconnect.id).s,
     'rejected',
   );
-  await expectStatus(
-    410,
-    call('/pairings/request', {
-      key: null,
-      body: { code: reconnect.code, token_hash: tokenHash(proof()) },
-    }),
-  );
+  await expectCall(410, '/pairings/request', {
+    key: null,
+    body: { code: reconnect.code, token_hash: tokenHash(proof()) },
+  });
 });
 
 test('new agent defaults use whole names and preserve explicit choices across creation paths', async () => {
@@ -208,15 +197,12 @@ test('archiving an agent revokes access, hides it from presence and can be resto
   const created = (await call('/agents', { body: { name: 'Retired bot' } })).data;
   const agentId = created.principal.id,
     agentKey = created.token.token;
-  await expectStatus(200, call('/me', { key: agentKey }));
-  await expectStatus(
-    400,
-    call(`/principals/${ownerId}`, { method: 'PATCH', body: { archived: true } }),
-  );
-  await expectStatus(
-    400,
-    call(`/principals/${agentId}`, { method: 'PATCH', body: { archived: true, active: true } }),
-  );
+  await expectCall(200, '/me', { key: agentKey });
+  await expectCall(400, `/principals/${ownerId}`, { method: 'PATCH', body: { archived: true } });
+  await expectCall(400, `/principals/${agentId}`, {
+    method: 'PATCH',
+    body: { archived: true, active: true },
+  });
   const archived = await call(`/principals/${agentId}`, {
     method: 'PATCH',
     body: { archived: true },
@@ -224,7 +210,7 @@ test('archiving an agent revokes access, hides it from presence and can be resto
   assert.equal(archived.status, 200);
   assert.equal(archived.data.principal.active, 0);
   assert.ok(archived.data.principal.archived_at);
-  await expectStatus(401, call('/me', { key: agentKey }));
+  await expectCall(401, '/me', { key: agentKey });
   const presence = (await call('/agents/presence')).data.items;
   assert.equal(
     presence.some((item) => item.principal_id === agentId),
@@ -241,10 +227,7 @@ test('archiving an agent revokes access, hides it from presence and can be resto
   assert.equal(restored.data.principal.archived_at, null);
   assert.equal(restored.data.principal.active, 0);
   // Re-enabling an archived agent directly also clears archived_at.
-  await expectStatus(
-    200,
-    call(`/principals/${agentId}`, { method: 'PATCH', body: { archived: true } }),
-  );
+  await expectCall(200, `/principals/${agentId}`, { method: 'PATCH', body: { archived: true } });
   const reenabled = await call(`/principals/${agentId}`, {
     method: 'PATCH',
     body: { active: true },

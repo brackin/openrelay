@@ -1,17 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  readdir,
-  mkdtemp,
-  writeFile,
-  readFile,
-  rm,
-  stat,
-  realpath,
-  symlink,
-} from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readdir, writeFile, readFile, stat, realpath, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { workspaceTurn } from '../../../scripts/shared/private-state.mjs';
 import { NativeRuntime } from '../../../scripts/listener/native-runtime.mjs';
 import { hostCliTurn } from '../../../scripts/listener/native-host-cli.mjs';
@@ -40,8 +31,7 @@ test('native listeners serialize turns in a shared checkout and release it after
 });
 
 async function fixture(t, host) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'openrelay-host-')));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await realpath(await tempDirectory(t, 'openrelay-host-'));
   const cli = join(root, 'host');
   await writeFile(
     cli,

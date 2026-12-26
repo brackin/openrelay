@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { browserTest } from '../../helpers/native-browser.mjs';
+import { browserTest, dispatchOnline, topicButton } from '../../helpers/native-browser.mjs';
 
 async function expireSession(page) {
   await page.context().clearCookies();
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await dispatchOnline(page);
   await page.locator('#auth-form').waitFor();
 }
 
@@ -85,9 +85,9 @@ browserTest(
     assert.equal(await page.locator('#thread-title').innerText(), 'Grok Bot');
     await page.locator('#team-link').click();
     const topic = await delayedFailure(page, 'topics/' + a.id, 'Old topic failure.');
-    await page.locator('[data-action="open-topic"][data-id="' + a.id + '"]').click();
+    await topicButton(page, a).click();
     await topic.requested;
-    await page.locator('[data-action="open-topic"][data-id="' + b.id + '"]').click();
+    await topicButton(page, b).click();
     await page.waitForFunction(() =>
       document.querySelector('#topic-root').textContent.includes('Topic b'),
     );

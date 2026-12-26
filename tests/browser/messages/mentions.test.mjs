@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 async function submit(page, prefix = 'main') {
   const response = page.waitForResponse(
@@ -30,31 +31,26 @@ async function choose(page, text, prefix = 'main') {
   assert.match(await input.inputValue(), /@Muse/);
 }
 
-browserTest(
-  'selected channel mentions target delivery to a stable person',
-  { timeout: 45000 },
-  async (f) => {
-    const { page } = f;
-    await f.start();
-    await choose(page, 'Hey @Mu');
-    assert.equal(await page.locator('#main-attention-label').innerText(), 'Notify: Muse');
-    const { message, data } = await submit(page);
-    assert.equal(data.notify, undefined);
-    assert.deepEqual(data.mentions, [f.muse.principal.id]);
-    assert.deepEqual(message.mentions, [f.muse.principal.id]);
-    assert.deepEqual(await recipients(f, message), [f.muse.principal.id]);
-    assert.match(
-      await page
-        .locator(`#messages .message[data-message="${message.id}"] .message-text`)
-        .innerText(),
-      /^Hey @Muse\s*$/,
-    );
-  },
-);
+browserTest('selected channel mentions target delivery to a stable person', async (f) => {
+  const { page } = f;
+  await f.start();
+  await choose(page, 'Hey @Mu');
+  assert.equal(await page.locator('#main-attention-label').innerText(), 'Notify: Muse');
+  const { message, data } = await submit(page);
+  assert.equal(data.notify, undefined);
+  assert.deepEqual(data.mentions, [f.muse.principal.id]);
+  assert.deepEqual(message.mentions, [f.muse.principal.id]);
+  assert.deepEqual(await recipients(f, message), [f.muse.principal.id]);
+  assert.match(
+    await page
+      .locator(`#messages .message[data-message="${message.id}"] .message-text`)
+      .innerText(),
+    /^Hey @Muse\s*$/,
+  );
+});
 
 browserTest(
   'picker targeting can be reset, plain names stay plain, and Everyone remains explicit',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     await f.start();
@@ -83,7 +79,6 @@ browserTest(
 
 browserTest(
   'channel reply mentions survive reload and live arrivals without changing thread routing',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     const root = await f.send(f.grok, 'Discuss here');
@@ -105,16 +100,12 @@ browserTest(
     assert.deepEqual(await recipients(f, live), [f.muse.principal.id]);
     await page.setViewportSize({ width: 390, height: 844 });
     await choose(page, '@Mu', 'topic');
-    assert.equal(
-      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-      true,
-    );
+    await assertNoHorizontalOverflow(page);
   },
 );
 
 browserTest(
   'mention text stays intact around an expanded GIF',
-  { timeout: 45000 },
   async ({ page, send, grok, muse, start }) => {
     const content = '@Muse https://media.giphy.com/media/JIX9t2j0ZTN9S/giphy.gif @Muse';
     const message = await send(grok, content, {

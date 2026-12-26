@@ -150,13 +150,11 @@ export class Tasks {
     if (!this.options.panel.hidden) this.refreshLabels();
   }
   refreshLabels() {
-    const { face, who } = this.directory;
+    const { face, who, personLabel } = this.directory;
     for (const node of this.options.panel.querySelectorAll('[data-task-face]'))
       node.replaceWith(face(node.getAttribute('data-task-face')));
-    for (const node of this.view.detail.querySelectorAll('[data-task-person]')) {
-      const label = who(node.getAttribute('data-task-person'));
-      node.textContent = label.charAt(0).toUpperCase() + label.slice(1);
-    }
+    for (const node of this.view.detail.querySelectorAll('[data-task-person]'))
+      node.textContent = personLabel(node.getAttribute('data-task-person'));
     const blocked = this.view.detail.querySelector('.task-outcome.is-blocked h3 span');
     if (blocked && this.current?.blocked_on)
       blocked.textContent = 'Needs input from ' + who(this.current.blocked_on);
@@ -222,8 +220,8 @@ export class Tasks {
       onNavigate: this.options.onNavigate,
     };
     const scroll = this.view.list.scrollTop,
-      focus = this.view.list.querySelector(':focus')?.getAttribute('data-task-row'),
-      rows = new Map();
+      focus = this.view.list.querySelector(':focus')?.getAttribute('data-task-row');
+    let restoreFocus;
     this.view.list.replaceChildren(...this.pendingNotice());
     if (this.filter === 'archived')
       this.view.list.append(
@@ -245,14 +243,14 @@ export class Tasks {
       group.append(heading);
       for (const task of tasks) {
         const row = taskRow(task, { ...view, claimed: pickedUp(before.get(task.id), task) });
-        rows.set(task.id, row);
+        if (task.id === focus) restoreFocus = row;
         group.append(row);
       }
       this.view.list.append(group);
     }
     this.appendListActions();
     this.view.list.scrollTop = scroll;
-    rows.get(focus)?.focus({ preventScroll: true });
+    restoreFocus?.focus({ preventScroll: true });
   }
   displayPage(response, more) {
     if (!this.items) this.tell();

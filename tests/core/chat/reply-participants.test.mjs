@@ -1,12 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
 
-async function reply(f, root, who, replyTo = root.id) {
-  const result = await f.send({ thread_id: root.thread_id, reply_to: replyTo }, { key: who.key });
-  assert.equal(result.status, 201, JSON.stringify(result.data));
-  return result.data.message;
+function reply(f, root, who, replyTo = root.id) {
+  return f.createMessage({ thread_id: root.thread_id, reply_to: replyTo }, { key: who.key });
 }
 
 async function participants(f, root) {
@@ -25,7 +22,7 @@ async function participants(f, root) {
 
 test('reply participants are the first three unique repliers, including nested and disabled historical senders', async (t) => {
   const f = await conversationFixture(t);
-  const root = (await f.send({ thread_id: 'thr_team' })).data.message;
+  const root = await f.createMessage({ thread_id: 'thr_team' });
   assert.deepEqual(await participants(f, root), []);
   const first = await reply(f, root, f.b);
   await reply(f, root, f.b);
@@ -46,19 +43,20 @@ test('reply participants are the first three unique repliers, including nested a
 
 test('private participant metadata respects conversation access and status polling never records body reads', async (t) => {
   const f = await conversationFixture(t);
-  const root = (await f.send({ to: [f.b.id] })).data.message;
+  const root = await f.createMessage({ to: [f.b.id] });
   const nested = await reply(f, root, f.b);
   await reply(f, root, f.a, nested.id);
-  const shared = (await f.send({ thread_id: 'thr_team' })).data.message;
+  const shared = await f.createMessage({ thread_id: 'thr_team' });
   const path = '/threads/' + root.thread_id + '/topics/status?message_ids=' + root.id;
-  await expectStatus(401, f.call(path, { key: null }));
+  await f.expectCall(401, path, { key: null });
   for (const suffix of ['/topics', '/topics/status?message_ids=' + root.id])
-    await expectStatus(404, f.call('/threads/' + root.thread_id + suffix, { key: f.c.key }));
-  await expectStatus(
+    await f.expectCall(404, '/threads/' + root.thread_id + suffix, { key: f.c.key });
+  await f.expectCall(
     404,
-    f.call('/threads/thr_team/topics/status?message_ids=' + [shared.id, root.id].join(','), {
+    '/threads/thr_team/topics/status?message_ids=' + [shared.id, root.id].join(','),
+    {
       key: f.c.key,
-    }),
+    },
   );
   const before = f.db.prepare('SELECT * FROM message_reads').all();
   const deliveries = f.db
@@ -157,13 +155,10 @@ test('questions count toward the final topic page before advancing the cursor or
     });
     const { id } = result.data.message;
     ids.push(id);
-    await expectStatus(
-      200,
-      f.call('/topics/' + id + '/owner-question', {
-        method: 'PUT',
-        body: { question: '界'.repeat(200) },
-      }),
-    );
+    await f.expectCall(200, '/topics/' + id + '/owner-question', {
+      method: 'PUT',
+      body: { question: '界'.repeat(200) },
+    });
   }
   for (const [who, compact] of [
     [f.b, 0],

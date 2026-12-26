@@ -16,7 +16,7 @@ import {
   pathId,
   type Operation,
 } from '../operations';
-import { date, decimal, id, Message, nullableDate, nullableId } from '../api-schemas';
+import { date, pagination, id, Message, nullableDate, nullableId } from '../api-schemas';
 import {
   AgentNotification,
   EventStreamStatus,
@@ -210,8 +210,7 @@ const mailbox = operation({
         thread_kind: z.enum(['direct', 'group']),
       }),
     ),
-    next_cursor: decimal,
-    has_more: z.boolean(),
+    ...pagination,
   }),
   run({ env, p }, { params, query }) {
     const result = agentMailbox(env, params.id, {

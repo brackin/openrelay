@@ -1,20 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { conversationFixture, origin } from '../../helpers/conversation-api.mjs';
+import { capturePlans } from '../../helpers/query-plans.mjs';
 import { migrate } from '../../../server/sqlite.mjs';
 
 test('seen history only bounds counts for the same human and never hides a gap or a new reply', async (t) => {
   const f = await conversationFixture(t, { beforeMigration: '0069' });
-  const { db, call, send } = f;
+  const { db, call, createMessage } = f;
   const owner = { key: null, headers: { Cookie: await f.session(), Origin: origin } };
   const other = {
     key: null,
     headers: { Cookie: await f.session(await f.identity('second', 'human')), Origin: origin },
   };
-  const root = (await send({ thread_id: 'thr_team' })).data.message;
-  const post = async () =>
-    (await send({ thread_id: 'thr_team', reply_to: root.id, mentions: ['owner'] }, f.b)).data
-      .message;
+  const root = await createMessage({ thread_id: 'thr_team' });
+  const post = () =>
+    createMessage({ thread_id: 'thr_team', reply_to: root.id, mentions: ['owner'] }, f.b);
   const gap = await post();
   const last = await post();
   const seen = async (...ids) =>
@@ -88,30 +88,19 @@ test('older imports and sender changes invalidate a previously empty unread rang
 });
 
 test('a new reply after a complete summary seeks past seen history without skipping the reply', async (t) => {
-  const { db, call, send, session } = await conversationFixture(t);
+  const { db, call, createMessage, session } = await conversationFixture(t);
   const browser = { key: null, headers: { Cookie: await session() } };
-  const root = (await send({ thread_id: 'thr_team' })).data.message;
-  for (let i = 0; i < 20; i++) await send({ thread_id: 'thr_team', reply_to: root.id });
+  const root = await createMessage({ thread_id: 'thr_team' });
+  for (let i = 0; i < 20; i++) await createMessage({ thread_id: 'thr_team', reply_to: root.id });
   db.exec(
     "INSERT INTO browser_message_reads(principal_id,message_seq) SELECT 'owner',seq FROM messages",
   );
-  const prepare = db.prepare.bind(db);
-  const plans = [];
-  db.prepare = (sql) => {
-    if (sql.includes('AS first_unread_seq'))
-      plans.push(
-        prepare('EXPLAIN QUERY PLAN ' + sql)
-          .all()
-          .map((r) => r.detail)
-          .join('\n'),
-      );
-    return prepare(sql);
-  };
+  const plans = capturePlans(db, (sql) => sql.includes('AS first_unread_seq'));
   const read = async () => (await call('/browser/unread', browser)).data.conversations;
   assert.deepEqual(await read(), []);
-  const reply = (await send({ thread_id: 'thr_team', reply_to: root.id })).data.message;
+  const reply = await createMessage({ thread_id: 'thr_team', reply_to: root.id });
   await read();
-  await send({ thread_id: 'thr_team', reply_to: root.id });
+  await createMessage({ thread_id: 'thr_team', reply_to: root.id });
   const [summary] = await read();
   assert.equal(summary.first_unread_message_id, reply.id);
   assert.equal(summary.unread_count, 2);

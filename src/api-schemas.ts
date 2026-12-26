@@ -18,7 +18,7 @@ export const positiveInteger = z.int().min(1).max(Number.MAX_SAFE_INTEGER);
 export const threadKind = z.enum(['group', 'direct']);
 export const decimal = z.string().regex(/^\d+$/);
 /** When the sender last edited a text message; absent on a message that reads as sent. */
-export const editedAt = date
+const editedAt = date
   .optional()
   .describe(
     'Present only once the sender has edited this text message: when its content last changed. Absent on a message that reads as sent.',
@@ -33,7 +33,7 @@ export const Principal = component('Principal', {
   created_at: date,
 });
 export const PrincipalResponse = z.object({ principal: Principal });
-export const ReactionSummary = component('ReactionSummary', {
+const ReactionSummary = component('ReactionSummary', {
   emoji: z.string().min(1).max(64),
   count: z.int().min(1),
   reacted: z.boolean().describe('Whether the authenticated caller added this emoji.'),
@@ -122,8 +122,8 @@ export const MessageReceipts = component('MessageReceipts', {
   readers: z.array(AgentReadReceipt),
   recipients: z.array(DeliveryReadReceipt),
 });
-export const Reactor = component('Reactor', { principal_id: id, name: id, kind: principalKind });
-export const Reaction = component('Reaction', {
+const Reactor = component('Reactor', { principal_id: id, name: id, kind: principalKind });
+const Reaction = component('Reaction', {
   emoji: z.string().min(1).max(64),
   count: z.int().min(1),
   reacted: z.boolean(),
@@ -133,7 +133,7 @@ export const MessageReactions = component('MessageReactions', {
   message_id: id,
   reactions: z.array(Reaction),
 });
-export const ReactionEvent = component('ReactionEvent', {
+const ReactionEvent = component('ReactionEvent', {
   seq: decimal,
   message_id: id,
   thread_id: id,
@@ -177,7 +177,7 @@ export const ThreadPage = component('ThreadPage', {
   thread: z.union([Thread, CompactThread]),
   peer_reads: peerReads,
 });
-export const OwnerQuestion = z
+const OwnerQuestion = z
   .object({
     question: z.string().min(1).max(200).describe('What the owner is asked to decide or answer.'),
     asked_by: id.describe('Who asked; asking again replaces the question and the asker.'),
@@ -246,7 +246,7 @@ const topicUnreadCount = nonnegativeInteger.describe(
   'Human viewers: exact messages not saved as seen through /browser/read, including the root. Agents: messages newer than their topic context marker. Excludes own messages; neither count changes delivery ACKs.',
 );
 
-export const Topic = component('Topic', {
+const Topic = component('Topic', {
   ...Message.shape,
   reply_count: nonnegativeInteger,
   reply_participant_ids: replyParticipantIds.optional(),

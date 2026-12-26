@@ -8,7 +8,7 @@
 import { rejected, unauthorized } from '../shared/api-client.js';
 import { $ } from '../shared/dom.js';
 import { PANES, stillOpen } from './chat-state.js';
-import { selectedThread } from './chat-people.js';
+import { messageTooLong, selectedThread } from './chat-people.js';
 import { saveDrafts, draft, switchReplyDraft } from './chat-drafts.js';
 import { attentionChoice, part, renderComposer, sendable } from './chat-composer.js';
 import { renderBranch, renderFeed, renderPane } from './chat-transcript.js';
@@ -45,14 +45,6 @@ export function receivePostedMessage(chat, message) {
  */
 function canSend(state, prefix, { key, value, thread }) {
   return Boolean(key) && !state.sending.has(key) && sendable(state, prefix, { value, thread });
-}
-// The server takes at most 16 KiB of text; a longer draft is refused here.
-/** @param {Draft} value @param {HTMLElement} status */
-function refuseTooLong(value, status) {
-  if (new TextEncoder().encode(value.text).length <= 16384) return false;
-  status.textContent = 'This message is too long. Shorten it before sending.';
-  status.hidden = false;
-  return true;
 }
 // A new attempt for the draft, to the people it notifies. A draft whose chosen people all left
 // opens the attention menu instead. Returns whether the attempt was made.
@@ -150,7 +142,11 @@ export async function send(chat, prefix) {
     thread = selectedThread(state, prefix),
     status = part(prefix, 'send-error');
   if (!canSend(state, prefix, { key, value, thread })) return;
-  if (refuseTooLong(value, status)) return;
+  if (messageTooLong(value.text)) {
+    status.textContent = 'This message is too long. Shorten it before sending.';
+    status.hidden = false;
+    return;
+  }
   if (!value.attempt && !prepareAttempt(chat, prefix, { value, thread })) return;
   const epoch = state.epoch,
     attempt = /** @type {SendAttempt} Made above if there was none. */ (value.attempt),

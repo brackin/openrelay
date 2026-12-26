@@ -2,7 +2,14 @@
 // Translate task commands into one request, validating edits before sending.
 import { randomUUID } from 'node:crypto';
 import { route } from '../shared/routes.mjs';
-import { bigCursor, fileContent, jsonObject, readOptions, recordId, sendKey } from './input.mjs';
+import {
+  decimalCursor,
+  fileContent,
+  jsonObject,
+  readOptions,
+  recordId,
+  sendKey,
+} from './input.mjs';
 
 const taskSwitches = [
   '--stdin',
@@ -56,22 +63,16 @@ const taskFilters = {
     (value) => /^[1-9]\d?$/.test(value) && Number(value) <= 50,
     'Task limit must be from 1 to 50.',
   ],
-  '--after': [
-    (value) => /^(0|[1-9]\d{0,18})$/.test(value) && !bigCursor(value),
-    'Use the task endpoint’s numeric next_cursor with --after.',
-  ],
+  '--after': [decimalCursor, 'Use the task endpoint’s numeric next_cursor with --after.'],
   '--archived': [(value) => ['0', '1', 'all'].includes(value), 'Use --archived 0, 1, or all.'],
   '--status': [
     (value) => ['active', 'open', 'accepted', 'blocked', 'done'].includes(value),
     'Use --status active, open, accepted, blocked, or done.',
   ],
 };
+const linkedRecords = { '--thread': 'thread_id', '--source-message': 'source_message_id' };
 /** @type {Record<string, string>} */
-const taskIdFilters = {
-  '--assigned-to': 'assigned_to',
-  '--thread': 'thread_id',
-  '--source-message': 'source_message_id',
-};
+const taskIdFilters = { '--assigned-to': 'assigned_to', ...linkedRecords };
 /** @param {Map<string, any>} options */
 function taskQuery(options) {
   const query = new URLSearchParams();
@@ -106,7 +107,7 @@ const taskFields = [
 const taskWrites = {
   create: {
     route: 'create_task',
-    options: [...taskFields, '--thread', '--source-message', '--post', '--reply-to'],
+    options: [...taskFields, ...Object.keys(linkedRecords), '--post', '--reply-to'],
     body: 'description',
   },
   edit: { route: 'update_task', options: taskFields, body: 'description' },
@@ -142,8 +143,7 @@ const taskOptionFields = {
   '--requested-to': 'requested_to',
   '--due-at': 'due_at',
   '--due-timezone': 'due_timezone',
-  '--thread': 'thread_id',
-  '--source-message': 'source_message_id',
+  ...linkedRecords,
   '--blocked-on': 'blocked_on',
 };
 /** Sets a Task input field from an option; a value the JSON input already has must agree. */
@@ -152,13 +152,7 @@ function assign(target, key, value) {
     throw new Error('JSON ' + key + ' differs from the selected option.');
   target[key] = value;
 }
-/**
- * @callback Request
- * @param {import('../shared/routes.mjs').Target} target
- * @param {{ query: string, body?: Record<string, unknown>, send?: boolean, key?: string }} options
- * @returns {Promise<Record<string, unknown>>}
- */
-
+/** @typedef {import('./session.mjs').Session['request']} Request */
 /** @param {string} command @param {string[]} args @param {Request} request */
 export async function runTask(command, args, request) {
   switch (command) {
@@ -371,14 +365,15 @@ function checkTaskOutcome(input, action) {
  */
 function taskKey(input, options) {
   const explicit = options.get('--idempotency-key') ?? process.env.OPENRELAY_IDEMPOTENCY_KEY;
+  const key = sendKey(explicit ?? input.idempotency_key ?? randomUUID(), 160);
   if (
     explicit !== undefined &&
     input.idempotency_key !== undefined &&
-    sendKey(explicit, 160) !== input.idempotency_key
+    key !== input.idempotency_key
   )
     throw new Error('JSON idempotency_key differs from the selected retry key.');
-  input.idempotency_key = sendKey(explicit ?? input.idempotency_key ?? randomUUID(), 160);
-  return input.idempotency_key;
+  input.idempotency_key = key;
+  return key;
 }
 /**
  * One Task write: its options and input become a keyed request at the expected revision.

@@ -2,6 +2,7 @@
 // owner's browser approval of one agent identity for a request.
 import { newAgentAvatar } from '../agents/avatar';
 import { saveInitialInstructions } from '../agents/coordination';
+import { rejectPendingPairings } from '../agents/pairing';
 import type { Env } from '../types';
 import { authenticate, fail, hash, id, loopback, owner, secret } from '../security';
 import {
@@ -332,11 +333,7 @@ export function approve(env: Env, url: URL, b: Record<string, unknown>) {
       requestId,
     );
     run(env.DB, 'UPDATE principals SET active = 1 WHERE id = ?', agentId);
-    run(
-      env.DB,
-      "UPDATE pairings SET status = 'rejected' WHERE principal_id = ? AND status IN ('invited','pending')",
-      agentId,
-    );
+    rejectPendingPairings(env.DB, agentId);
     return row;
   });
   const callback = new URL(row.redirect_uri);

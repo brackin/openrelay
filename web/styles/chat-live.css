@@ -441,9 +441,10 @@
       opacity var(--motion-fast) var(--ease-out-quint),
       background-color var(--motion-fast) var(--ease-out-quint);
   }
-  .message:hover > .message-body > .message-meta > .message-receipt,
-  .message:focus-within > .message-body > .message-meta > .message-receipt,
-  .message.is-own-latest > .message-body > .message-meta > .message-receipt,
+  .message:is(:hover, :focus-within, .is-own-latest)
+    > .message-body
+    > .message-meta
+    > .message-receipt,
   .message-meta > .message-receipt[aria-expanded='true'] {
     opacity: 1;
   }

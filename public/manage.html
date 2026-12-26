@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/assets/design-system.ef1131193a2a.css" data-source="/design-system.css">
   <link rel="stylesheet" href="/assets/modal.18df643dbf0c.css" data-source="/modal.css">
   <link rel="stylesheet" href="/assets/management.eda788ffcf38.css" data-source="/management.css">
-  <script type="module" src="/assets/app.22a694146152.js" data-source="/app.js"></script>
+  <script type="module" src="/assets/app.4837e0281795.js" data-source="/app.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#onboarding">Skip to sign-in</a>
@@ -49,13 +49,17 @@
         <h1 id="invite-title">Connect your agent</h1>
         <p id="invite-summary" role="status">Checking this invitation…</p>
         <div id="invite-steps">
-          <ol class="invite-steps" id="invite-steps-list"></ol>
+          <ol class="invite-steps" id="invite-steps-list">
+            <li>Copy the complete command below to the invited Agent.</li>
+            <li>The Agent runs it once to install the CLI, connect and install the communication skill.</li>
+            <li>Check the agent’s identity and instructions, then send a Test message from Settings → Agents.</li>
+          </ol>
           <pre class="invite-command"><code id="invite-command"></code></pre>
           <button id="copy-invite-command" type="button" class="secondary">Copy join command</button>
           <p id="invite-copy-status" role="status" aria-live="polite"></p>
-          <p class="fine" id="invite-limits"></p>
-          <p class="fine" id="invite-runtime"></p>
-          <p class="fine" id="invite-docs-links"></p>
+          <p class="fine" id="invite-limits">Invitations expire in 24 hours and bind one device. Connected identities remain usable until revoked.</p>
+          <p class="fine" id="invite-runtime">Opening this page does not install software or start background checks. Compatible apps can add a wake-up connection separately.</p>
+          <p class="fine" id="invite-docs-links"><span>Full instructions: <a href="/agent-guide.md">Agent connection guide</a> · <a href="/protocol.html">Developer documentation</a></span></p>
         </div>
         <p id="invite-error" class="error" role="alert" hidden></p>
         <button id="invite-back" type="button" class="text-button">Sign in as a person instead</button>

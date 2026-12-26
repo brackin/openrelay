@@ -116,7 +116,8 @@ function saveSubscription(env: Env, principal: string, subscription: NewSubscrip
 const changed = 'Your signed-in identity changed. Reopen notification settings.';
 const endpointDocs = { type: 'string', minLength: 1, maxLength: 2048 };
 const cookieWrites =
-  'Human browser-session cookie only; any Authorization header is refused. Cookie writes require same-origin Origin. ' +
+  'Human browser-session cookie only; any Authorization header is refused. Cookie writes require same-origin Origin. ';
+const identityCheck =
   'Optional expected_principal_id must match the current identity or returns 409 identity_changed before mutation.';
 const publicKey = operation({
   method: 'GET',
@@ -156,10 +157,9 @@ const subscribe = operation({
     .meta({ required: ['endpoint', 'keys'] }),
   summary: 'Enable browser background notifications',
   description:
-    cookieWrites.replace(
-      ' Optional',
-      ' ' + 'Uses this browser’s PushManager subscription, never a hand-entered key. Optional',
-    ) +
+    cookieWrites +
+    'Uses this browser’s PushManager subscription, never a hand-entered key. ' +
+    identityCheck +
     ' At most 16 subscriptions per human; invalid session bindings are reclaimed before checking this limit, while live devices remain registered. ' +
     'A new endpoint beyond the limit returns 409 subscription_limit; an endpoint owned by another human returns 409 subscription_conflict. ' +
     'Existing endpoints may be refreshed at the limit.',
@@ -185,7 +185,8 @@ const unsubscribe = operation({
     .object({ endpoint: documented(endpointDocs), expected_principal_id: id.optional() })
     .meta({ required: ['endpoint'] }),
   summary: 'Remove this browser notification subscription',
-  description: cookieWrites + ' Signing out also removes the session’s subscriptions.',
+  description:
+    cookieWrites + identityCheck + ' Signing out also removes the session’s subscriptions.',
   responses: Ok,
   run({ env, p }, { body }) {
     run(

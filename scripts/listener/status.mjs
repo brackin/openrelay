@@ -74,12 +74,7 @@ export async function control(ctx, action) {
   if (action === 'restart' && insideOwnTurn(ctx)) throw Error(ownTurn);
   if (action !== 'start') await stopProcess(ctx.root);
   if (action === 'stop') return { stopped: true, identity_and_schedule_preserved: true };
-  const managed = await startProcess({
-    root: ctx.root,
-    profile: ctx.profile,
-    cli: ctx.cli,
-    env: ctx.hostEnv,
-  });
+  const managed = await startProcess(ctx);
   return { active: managed.active, manager: 'process', task_id: ctx.unit + '.process' };
 }
 /**

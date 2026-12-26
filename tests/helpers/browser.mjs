@@ -41,6 +41,16 @@ export function captureProof(target, file, options = {}) {
   return target.screenshot({ ...options, path: resolve('test-results', 'browser', file) });
 }
 
+export function settleLayout(page) {
+  return page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+}
+
+export async function assertNoHorizontalOverflow(page, message) {
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), message);
+}
+
 // Component tests load the actual module graph without a server or a second list of imports.
 export async function componentPage(t, html, options) {
   const { page } = await testPage(t, options);

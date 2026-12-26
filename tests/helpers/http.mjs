@@ -5,6 +5,10 @@ export async function expectStatus(expected, request) {
   assert.equal(status, expected);
 }
 
+export function expectStatusFor(call) {
+  return (expected, ...args) => expectStatus(expected, call(...args));
+}
+
 export function jsonInit({
   key,
   body,

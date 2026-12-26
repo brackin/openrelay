@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { browserTest, holdRequest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  holdRequest,
+  waitForAppIdle,
+  dispatchOnline,
+} from '../../helpers/native-browser.mjs';
 
 const row = (page, message, scope = '#messages') =>
   page.locator(`${scope} .message[data-message="${message.id}"]`);
@@ -31,7 +36,6 @@ async function holdNext(page, pathname) {
 
 browserTest(
   'a first DM appears live without navigating away or losing the channel draft',
-  { timeout: 45000 },
   async ({ page, owner, muse, grok, send, start }) => {
     const root = await send(grok, 'Current channel conversation');
     await start();
@@ -64,7 +68,6 @@ browserTest(
 
 browserTest(
   'a slow sidebar discovery does not hold back replies in the open thread',
-  { timeout: 45000 },
   async ({ page, owner, muse, grok, send, start }) => {
     const root = await send(muse, 'An open discussion');
     await send(grok, 'Already in the discussion', {
@@ -96,7 +99,6 @@ browserTest(
 
 browserTest(
   'slow read receipts never block incoming messages or new conversations',
-  { timeout: 45000 },
   async ({ page, owner, muse, grok, team, send, start }) => {
     await send(muse, 'Existing channel context');
     await start();
@@ -173,7 +175,6 @@ for (const drop of ['offline', 'stream'])
 
 browserTest(
   'reconnecting catches up channel, thread and new DM arrivals without reloading',
-  { timeout: 45000 },
   async ({ page, owner, muse, grok, send, start }) => {
     const root = await send(muse, 'Discussion before disconnect');
     await send(grok, 'Existing reply', { reply_to: root.id });
@@ -204,7 +205,6 @@ browserTest(
 
 browserTest(
   'arrivals during a slow roster refresh preserve both reading positions and drafts',
-  { timeout: 45000 },
   async ({ page, owner, muse, grok, send, start }) => {
     const root = await send(owner, 'Discussion with room to scroll');
     for (let index = 0; index < 12; index++) {
@@ -242,7 +242,7 @@ browserTest(
     try {
       // A resumed window refreshes its roster as well as its messages. Deliberately
       // hold the roster response while genuine SSE arrivals continue underneath.
-      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await dispatchOnline(page);
       await roster.requested;
       const channel = await send(muse, 'New channel message while the roster is slow');
       const reply = await send(grok, 'New thread reply while the roster is slow', {
@@ -279,7 +279,6 @@ browserTest(
 
 browserTest(
   'a failed sidebar request retries promptly after an overlapping transcript load',
-  { timeout: 45000 },
   async ({ page, owner, muse, send, start }) => {
     const root = await send(muse, 'Existing channel context');
     await start();

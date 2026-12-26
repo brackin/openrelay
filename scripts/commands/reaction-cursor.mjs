@@ -5,13 +5,9 @@ import { mkdir, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
-import { recordId } from './input.mjs';
+import { decimalCursor, recordId } from './input.mjs';
 import { readState, writeState, ownPrivate } from '../shared/private-state.mjs';
 
-const cursor = (value) =>
-  typeof value === 'string' &&
-  /^(0|[1-9]\d{0,18})$/.test(value) &&
-  BigInt(value) <= 9223372036854775807n;
 const invalidPage = () =>
   new Error('Invalid reaction updates response. Saved reaction progress was not advanced.');
 const stateError = () =>
@@ -25,7 +21,7 @@ const pageShape = (page, limit) =>
   Boolean(page) &&
   Array.isArray(page.items) &&
   page.items.length <= limit &&
-  cursor(page.next_cursor) &&
+  decimalCursor(page.next_cursor) &&
   typeof page.has_more === 'boolean';
 const emojiText = (value) => typeof value === 'string' && value !== '' && value.length <= 64;
 const timestamp = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value));
@@ -36,7 +32,7 @@ const actor = (value) =>
 /** A reaction update after `previous`, with well-formed IDs, action, emoji, time and actor. */
 const reactionUpdate = (item, previous) =>
   Boolean(item) &&
-  cursor(item.seq) &&
+  decimalCursor(item.seq) &&
   BigInt(item.seq) > BigInt(previous) &&
   recordId(item.message_id) &&
   recordId(item.thread_id) &&
@@ -53,9 +49,10 @@ const consistentEnd = (page, last, after) =>
   page.next_cursor === last && !(page.has_more && (!page.items.length || after === undefined));
 /**
  * @param {any} page
- * @param {{ after?: string, limit?: number }} [options]
+ * @param {string | undefined} after
+ * @param {number} limit
  */
-function validateReactionPage(page, { after, limit = 20 } = {}) {
+function validateReactionPage(page, after, limit) {
   if (!pageShape(page, limit)) throw invalidPage();
   let previous = after ?? '0';
   for (const item of page.items) {
@@ -107,57 +104,43 @@ async function cursorDirectory({ instance, principalId }) {
   await privatePath(directory, true);
   return directory;
 }
-/**
- * The directory's checkpoint files, newest cursor first.
- * @param {string} directory
- */
+/** @param {string} directory */
 async function checkpoints(directory) {
-  const names = (await readdir(directory)).filter((name) => name.endsWith('.json'));
-  if (names.some((name) => !cursor(name.slice(0, -5)))) throw stateError();
-  return names.sort((a, b) => (BigInt(a.slice(0, -5)) < BigInt(b.slice(0, -5)) ? 1 : -1));
+  const cursors = (await readdir(directory))
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => name.slice(0, -5));
+  if (!cursors.every(decimalCursor)) throw stateError();
+  // Canonical decimal filenames sort newest first by digit count, then lexically.
+  return cursors.sort((a, b) => b.length - a.length || (a < b ? 1 : -1));
 }
 /**
- * The cursor a checkpoint saved for its owner, or null if it vanished: a concurrent newer commit
- * may have pruned it.
- * @param {string} directory
- * @param {string} name
- * @param {CursorOwner} owner
- */
-async function checkpointCursor(directory, name, owner) {
-  const path = join(directory, name);
-  try {
-    await privatePath(path, false);
-    const saved = await readState(path);
-    if (saved === null) return null;
-    if (
-      saved.version !== 1 ||
-      saved.instance !== owner.instance ||
-      saved.principal_id !== owner.principalId ||
-      !cursor(saved.next_cursor) ||
-      name !== saved.next_cursor + '.json'
-    )
-      throw stateError();
-    return saved.next_cursor;
-  } catch (error) {
-    if (error.code === 'ENOENT') return null;
-    throw error;
-  }
-}
-/**
- * The newest checkpoint's cursor, or undefined without one. A vanished checkpoint is listed
- * again, up to eight times.
+ * A concurrent commit can prune a checkpoint between listing it and reading it.
+ * Retry a vanished checkpoint only, up to eight times.
  * @param {string} directory
  * @param {CursorOwner} owner
- * @returns {Promise<string | undefined>}
  */
 async function savedCursor(directory, owner) {
-  for (let attempt = 0; ; attempt++) {
+  for (let attempt = 0; attempt <= 8; attempt++) {
     const [newest] = await checkpoints(directory);
-    if (newest === undefined) return undefined;
-    const found = await checkpointCursor(directory, newest, owner);
-    if (found !== null) return found;
-    if (attempt >= 8) throw stateError();
+    if (newest === undefined) return;
+    const path = join(directory, newest + '.json');
+    try {
+      await privatePath(path, false);
+      const saved = await readState(path);
+      if (saved === null) continue;
+      if (
+        saved.version !== 1 ||
+        saved.instance !== owner.instance ||
+        saved.principal_id !== owner.principalId ||
+        saved.next_cursor !== newest
+      )
+        throw stateError();
+      return newest;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
   }
+  throw stateError();
 }
 /**
  * Saves `next` as a checkpoint, then removes older ones.
@@ -181,11 +164,12 @@ async function saveCheckpoint(directory, owner, next) {
   // Cleanup cannot remove this checkpoint or anything newer. A failed cleanup
   // leaves harmless older checkpoints and never invalidates a durable commit.
   const old = await checkpoints(directory).catch(() => []);
+  const committed = BigInt(next);
   await Promise.all(
     old
-      .filter((name) => BigInt(name.slice(0, -5)) < BigInt(next))
+      .filter((cursor) => BigInt(cursor) < committed)
       .slice(0, 64)
-      .map((name) => rm(join(directory, name), { force: true }).catch(() => {})),
+      .map((cursor) => rm(join(directory, cursor + '.json'), { force: true }).catch(() => {})),
   );
 }
 /**
@@ -210,10 +194,10 @@ async function openCursor(instance, principalId) {
 /** @typedef {NodeJS.WritableStream & { destroyed?: boolean, errored?: unknown }} Output */
 /**
  * @param {unknown} value
- * @param {Output} [output]
- * @param {{ compact?: boolean }} [options]
+ * @param {Output} output
+ * @param {boolean} compact
  */
-async function writeJSONOutput(value, output = process.stdout, { compact = false } = {}) {
+async function writeJSONOutput(value, output, compact) {
   const encoded = JSON.stringify(value, null, compact ? undefined : 2) + '\n';
   await new Promise((resolve, reject) => {
     let failure;
@@ -294,10 +278,12 @@ export async function emitReactionUpdates({
   }
   const value = await load(after);
   const page = reactionPage(value, inbox);
-  validateReactionPage(page, { after, limit });
+  validateReactionPage(page, after, limit);
   const nextCursor = page.next_cursor;
-  await writeJSONOutput(project ? await project(value, expectedPrincipalId) : value, output, {
+  await writeJSONOutput(
+    project ? await project(value, expectedPrincipalId) : value,
+    output,
     compact,
-  });
+  );
   if (state) await state.save(nextCursor);
 }

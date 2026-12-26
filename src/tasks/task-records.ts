@@ -58,7 +58,6 @@ const isAccepted = shape({ status: literal('accepted', 'blocked'), accepted_by: 
 const isDone = shape({ status: literal('done'), completed_at: text });
 export type Task = Decoded<typeof isTaskBase> &
   (Decoded<typeof isOpen> | Decoded<typeof isAccepted> | Decoded<typeof isDone>);
-export type Status = Task['status'];
 export const isTask = (row: Row): row is Row & Task =>
   isTaskBase(row) && (isOpen(row) || isAccepted(row) || isDone(row));
 export const isReceipt = shape({
@@ -197,7 +196,7 @@ const overdue = (task: Task) =>
 type Viewer = Pick<SignedIn, 'env' | 'p'>;
 // Link metadata follows the referenced object's permission boundary, never the
 // task's audience. Cards carry IDs only and always resolve through this projection.
-export function project({ env, p }: Viewer, task: Task, current = task) {
+function project({ env, p }: Viewer, task: Task, current: Task) {
   const source = task.thread_id === null ? null : findThread(env, task.thread_id, p);
   const conversation = source && { id: source.id, title: source.title, kind: source.kind };
   return {
@@ -216,17 +215,22 @@ const excerpt = (value: string) => Array.from(value).slice(0, 240).join('');
 /** Presentation follows access filtering. A list item swaps text for excerpts; compact reads keep only nonempty
  * excerpts and drop repeated metadata, with a full read for execution; a compact receipt omits already-known text. */
 export function present(
-  task: ReturnType<typeof project>,
+  viewer: Viewer,
+  { task, current = task }: { task: Task; current?: Task },
   view: 'full' | 'list' | 'compact' | 'receipt',
 ) {
-  if (view === 'full') return task;
-  const { description, result, blocked_reason, ...rest } = task;
-  const texts = Object.entries({ description, result, blocked_reason });
-  if (view === 'list')
-    return {
-      ...rest,
-      ...Object.fromEntries(texts.map(([key, value]) => [key + '_excerpt', excerpt(value)])),
-    };
+  const visible = project(viewer, task, current);
+  if (view === 'full') return visible;
+  const { description, result, blocked_reason, ...rest } = visible;
+  const excerpts =
+    view === 'receipt'
+      ? {}
+      : Object.fromEntries(
+          Object.entries({ description, result, blocked_reason })
+            .filter(([, value]) => view === 'list' || value.length > 0)
+            .map(([key, value]) => [key + '_excerpt', excerpt(value)]),
+        );
+  if (view === 'list') return { ...rest, ...excerpts };
   const {
     created_at: _created,
     accepted_at: _accepted,
@@ -235,16 +239,7 @@ export function present(
     conversation: _conversation,
     ...state
   } = rest;
-  return {
-    ...state,
-    ...(view === 'compact'
-      ? Object.fromEntries(
-          texts
-            .filter(([, value]) => value.length)
-            .map(([key, value]) => [key + '_excerpt', excerpt(value)]),
-        )
-      : {}),
-  };
+  return { ...state, ...excerpts };
 }
 function readTaskToken(db: Db, principal: string) {
   const row = one(

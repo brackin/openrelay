@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { browserTest } from '../../helpers/native-browser.mjs';
+import { browserTest, topicButton } from '../../helpers/native-browser.mjs';
+import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 browserTest(
   'reply participant pills update live without opening branches, with consistent people and agent identity',
-  { timeout: 45000 },
   async (f) => {
     const { page, owner, muse, grok, codex } = f;
     const root = await f.send(owner, 'A launch discussion');
@@ -19,7 +19,7 @@ browserTest(
       if (/\/api\/v1\/topics\/[^/]+$/.test(new URL(request.url()).pathname)) branchReads++;
     });
     await f.start();
-    const pill = page.locator(`[data-action="open-topic"][data-id="${root.id}"]`);
+    const pill = topicButton(page, root);
     assert.equal(await pill.locator('.reply-count-label').innerText(), '1 reply');
     assert.deepEqual(
       await pill
@@ -115,17 +115,13 @@ browserTest(
     );
     for (const width of [1280, 390, 320]) {
       await page.setViewportSize({ width, height: 844 });
-      assert.ok(
-        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-        `no horizontal overflow at ${width}px`,
-      );
+      await assertNoHorizontalOverflow(page, `no horizontal overflow at ${width}px`);
     }
   },
 );
 
 browserTest(
   'activity distinguishes agent actions from inbox checks, ages locally, and becomes unknown after a failed lookup',
-  { timeout: 45000 },
   async (f) => {
     const { page, owner, muse, codex } = f;
     const museDM = await f.send(owner, 'Hello Muse', { to: [muse.principal.id] });

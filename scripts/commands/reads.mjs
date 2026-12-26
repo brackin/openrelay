@@ -154,24 +154,31 @@ function chats(session) {
   return session.request(target, { query: '?' + query + brief });
 }
 /**
- * Prints one validated page of quiet reaction updates (alone, or inside an inbox page, where
- * their cursor parameters start with reaction_).
+ * start, inbox --page and reaction-updates share one cursor and only save it after output.
  * @param {Session} session
  * @param {URLSearchParams} parameters
- * @param {{ inbox?: boolean, compact?: boolean, project?: (value: unknown) => Promise<unknown> }} [options]
+ * @param {{ knownVersion?: number, project?: Parameters<typeof emitReactionUpdates>[0]['project'] }} [options]
  */
-function reactionUpdates({ request, base, config, signedIn }, parameters, options = {}) {
-  const target = options.inbox ? route('check_inbox') : route('get_reaction_updates');
-  const prefix = options.inbox ? 'reaction_' : '';
+export function reactionUpdates(session, parameters, { project, knownVersion } = {}) {
+  const { command, request, base, config, signedIn, compactOutput } = session;
+  const inbox = command === 'start' || command === 'inbox';
+  const target = inbox ? route('check_inbox') : route('get_reaction_updates');
+  const prefix = inbox ? 'reaction_' : '';
   return emitReactionUpdates({
     instance: base,
     expectedPrincipalId: config.principal_id,
     identity: signedIn,
-    ...options,
+    inbox,
+    project,
+    compact: compactOutput,
     after: parameters.get(prefix + 'after') ?? undefined,
     limit: Number(parameters.get(prefix + 'limit') ?? 20),
     load: (after) => {
       if (after !== undefined) parameters.set(prefix + 'after', after);
+      if (command === 'start') {
+        parameters.set('include_context', '1');
+        if (knownVersion !== undefined) parameters.set('since', String(knownVersion));
+      }
       const encoded = parameters.toString();
       return request(target, { query: encoded ? '?' + encoded : '' });
     },
@@ -214,13 +221,11 @@ export function inbox(session, project) {
     singlePageQuery(command, flags) + query + session.compactQuery,
   );
   if (noUpdates) parameters.set('include_updates', '0');
-  return reactionUpdates(session, parameters, { inbox: true, compact: session.compact, project });
+  return reactionUpdates(session, parameters, { project });
 }
 /** @param {Session} session */
 function reactionFeed(session) {
-  return reactionUpdates(session, reactionQuery(session.command, session.args), {
-    compact: session.compactOutput,
-  });
+  return reactionUpdates(session, reactionQuery(session.command, session.args));
 }
 function searchMessages({ args, request }) {
   const terms = [];

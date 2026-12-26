@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
-import { browserTest } from '../../helpers/native-browser.mjs';
-import { captureProof } from '../../helpers/browser.mjs';
+import { browserTest, topicButton } from '../../helpers/native-browser.mjs';
+import { captureProof, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 const body = (page, id, scope = '#messages') =>
   page.locator(`${scope} .message[data-message="${id}"] .message-text`);
 
 browserTest(
   'chat renders labeled links and emphasis in channel and side thread without exposing Markdown punctuation',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     const text =
@@ -46,14 +45,14 @@ browserTest(
     const link = channel.getByRole('link', { name: 'NWS', exact: true });
     assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
     assert.equal(await link.getAttribute('referrerpolicy'), 'no-referrer');
-    await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+    await topicButton(page, root).click();
     const thread = body(page, reply.id, '#topic-messages');
     await thread.waitFor();
     assert.doesNotMatch(await page.locator('#topic-context-text').textContent(), /\*\*|\]\(https:/);
     assert.equal(await thread.textContent(), await channel.textContent());
     await captureProof(page, 'message-formatting/formatted-desktop.png');
     await page.setViewportSize({ width: 320, height: 740 });
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await assertNoHorizontalOverflow(page);
     await page.locator('#topic-scroll').evaluate((element) => {
       element.scrollTop = 0;
     });
@@ -63,7 +62,6 @@ browserTest(
 
 browserTest(
   'formatting keeps unsafe markup literal, code unlinked, balanced URLs intact and escaped syntax readable',
-  { timeout: 45000 },
   async ({ page, send, muse, start }) => {
     const text =
       '<img src="https://evil.test/a.gif" onerror="alert(1)">\n[unsafe](javascript:alert(1)) [data](data:text/html,test) [private](https://user:pass@example.com/)\n`**literal** https://media.giphy.com/code.gif @Muse`\n```js\nconst url = "https://media.giphy.com/fenced.gif";\n```\nEscaped \\*stars\\* and \\[label](https://example.com/plain).\n[Research **paper**](https://example.com/study_(final)?x=1&y=2), https://example.com/a_(b).\n~~Outdated~~ and snake_case should remain readable.';
@@ -128,7 +126,6 @@ browserTest(
 
 browserTest(
   'long pasted sources keep their destination, readable host and original preview in a narrow reply',
-  { timeout: 45000 },
   async ({ page, send, owner, team, muse, start }) => {
     const url =
       'https://www.example.com/jellycat-amuseables-sardine-tin/p114700839?tracking=opaque#delivery';
@@ -193,7 +190,6 @@ browserTest(
 
 browserTest(
   'formatted repeated mention text stays intact around links and GIFs and long URLs fit on phones',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     const gif = 'https://media.giphy.com/formatting.gif';
@@ -217,14 +213,13 @@ browserTest(
     assert.equal(await page.locator('#messages .message-media').count(), 1);
     await captureProof(page, 'message-formatting/mentions-media-desktop.png');
     await page.setViewportSize({ width: 320, height: 740 });
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await assertNoHorizontalOverflow(page);
     await captureProof(page, 'message-formatting/mentions-media-mobile.png');
   },
 );
 
 browserTest(
   'Markdown lists and headings render as real lists and headings, and code keeps its lines',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     const text = [
@@ -304,7 +299,6 @@ browserTest(
 
 browserTest(
   'a code block sits one line from the text around it, in place of its blank lines, and copies',
-  { timeout: 45000 },
   async ({ page, send, grok, start }) => {
     const text =
       'Benchmarks from last night:\n\n```bash\ncold start  412 ms\n\nwarm start   38 ms\n```\n\nCold start is 9% faster.';
@@ -362,7 +356,6 @@ browserTest(
 
 browserTest(
   'a long message folds to its first lines with Show more, and stays open once opened',
-  { timeout: 45000 },
   async ({ page, send, muse, grok, start, refresh }) => {
     const lines = Array.from({ length: 24 }, (_, index) => `Step ${index + 1} of the plan.`);
     const long = await send(muse, lines.join('\n'));
@@ -397,7 +390,6 @@ browserTest(
 
 browserTest(
   'addressed names stay plain in the transcript and Inbox while inline code still renders',
-  { timeout: 45000 },
   async ({ page, owner, send, muse, start }) => {
     const me = owner.principal.name;
     const message = await send(

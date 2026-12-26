@@ -14,10 +14,16 @@ import {
   stillOpen,
   viewingChat,
 } from './chat-state.js';
-import { absorbPeople, members, selectedThread, title } from './chat-people.js';
+import { absorbThread, selectedThread, threadMetadataPath, title } from './chat-people.js';
 import { saveDrafts } from './chat-drafts.js';
 import { captureFeedPosition } from './chat-scroll.js';
-import { dayDividers, setError, setHistoryStatus, showLoadFailure } from './chat-dom.js';
+import {
+  actionSelector,
+  dayDividers,
+  setError,
+  setHistoryStatus,
+  showLoadFailure,
+} from './chat-dom.js';
 import { renderComposer } from './chat-composer.js';
 import { renderFeed, renderHeading } from './chat-transcript.js';
 import { renderSidebar } from './chat-sidebar.js';
@@ -69,11 +75,7 @@ export function updateHash(state) {
 // After a thread closes with the keyboard: its reply button in the channel, else the title.
 /** @param {Chat} chat @param {string | undefined} rootId */
 function focusTopicTrigger({ motion }, rootId) {
-  const trigger =
-    rootId &&
-    /** @type {HTMLElement | null} Actions are buttons. */ (
-      $('#messages').querySelector(`[data-action="open-topic"][data-id="${CSS.escape(rootId)}"]`)
-    );
+  const trigger = rootId && $(actionSelector('open-topic', rootId), $('#messages'));
   (trigger || $('#thread-title')).focus({ preventScroll: true });
   if (rootId) motion.open($('#conversation .conversation-heading'));
 }
@@ -217,7 +219,7 @@ function showConversationLoading(chat, id) {
 function loadMetadata({ state, api }, id) {
   const known = state.threads.get(id);
   if (known && (known.kind === 'direct' || id === 'thr_team')) return null;
-  return api(`/threads/${encodeURIComponent(id)}?metadata_only=1`);
+  return api(threadMetadataPath(id));
 }
 // Opens a conversation and its latest page. Its kind picks the page's address, so an unknown
 // conversation's metadata comes first; a known group's loads beside the page. A failed load says
@@ -233,8 +235,7 @@ export async function selectConversation(chat, id, { hash = true, pending = null
     let metadata = loadMetadata(chat, id);
     const absorb = (/** @type {any} */ context) => {
       if (!context || !current()) return;
-      state.threads.set(id, context.thread);
-      absorbPeople(state, members(context.thread));
+      absorbThread(state, context.thread, id);
       renderHeading(chat);
     };
     if (!state.threads.has(id)) {

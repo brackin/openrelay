@@ -5,6 +5,8 @@ import {
   browserTest,
   nativeBrowserFixture as fixture,
   waitForAppIdle,
+  dispatchOnline,
+  topicButton,
 } from '../../helpers/native-browser.mjs';
 
 // What the chat keeps while people move around it: drafts and recipients per reply thread, the
@@ -15,7 +17,7 @@ const savedCount = (f, content) =>
     .prepare('SELECT COUNT(*) AS n FROM messages WHERE content=?')
     .get(JSON.stringify(content)).n;
 async function openTopic(page, root) {
-  await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+  await topicButton(page, root).click();
   await page.locator(`#topic-root .message[data-message="${root.id}"]`).waitFor();
   await waitForAppIdle(page);
 }
@@ -102,7 +104,6 @@ browserTest(
 
 browserTest(
   'a rejected send drops its attempt and keeps its text and focus; an oversized message is refused locally',
-  { timeout: 45000 },
   async (f) => {
     const { page, owner, team } = f;
     await f.start();
@@ -242,7 +243,7 @@ browserTest(
       page.locator(`#topic-messages .message[data-message="${message.id}"]`);
     await start('topic=' + root.id);
     await reply(latest).waitFor();
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await dispatchOnline(page);
     await waitForAppIdle(page);
     assert.deepEqual(markers, [], 'a person never saves an agent read marker');
   },
@@ -285,41 +286,33 @@ test('Load more conversations follows the conversation list cursor', async (t) =
   assert.ok(cursor, 'the second page follows the first page’s cursor');
 });
 
-browserTest(
-  'a failed sync shows its error until Retry syncs again',
-  { timeout: 45000 },
-  async ({ page, start }) => {
-    await start();
-    let failures = 0,
-      failing = true;
-    await page.route('**/api/v1/browser/changes', (route) => {
-      if (!failing) return route.fallback();
-      failures++;
-      return route.fulfill({
-        status: 503,
-        json: { error: { message: 'Changes are unavailable.' } },
-      });
+browserTest('a failed sync shows its error until Retry syncs again', async ({ page, start }) => {
+  await start();
+  let failures = 0,
+    failing = true;
+  await page.route('**/api/v1/browser/changes', (route) => {
+    if (!failing) return route.fallback();
+    failures++;
+    return route.fulfill({
+      status: 503,
+      json: { error: { message: 'Changes are unavailable.' } },
     });
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
-    await page.locator('#workspace-error').waitFor({ state: 'visible' });
-    assert.equal(
-      await page.locator('#workspace-error-text').innerText(),
-      'Changes are unavailable.',
-    );
-    // The automatic retry backs off: 4 seconds after the first failure, then 8.
-    const deadline = Date.now() + 10000;
-    while (failures < 2 && Date.now() < deadline) await new Promise((done) => setTimeout(done, 50));
-    assert.equal(failures, 2);
-    failing = false;
-    await page.locator('#retry-refresh').click();
-    await page.locator('#workspace-error').waitFor({ state: 'hidden', timeout: 4000 });
-    assert.equal(await page.locator('#workspace-error-text').textContent(), '');
-  },
-);
+  });
+  await dispatchOnline(page);
+  await page.locator('#workspace-error').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#workspace-error-text').innerText(), 'Changes are unavailable.');
+  // The automatic retry backs off: 4 seconds after the first failure, then 8.
+  const deadline = Date.now() + 10000;
+  while (failures < 2 && Date.now() < deadline) await new Promise((done) => setTimeout(done, 50));
+  assert.equal(failures, 2);
+  failing = false;
+  await page.locator('#retry-refresh').click();
+  await page.locator('#workspace-error').waitFor({ state: 'hidden', timeout: 4000 });
+  assert.equal(await page.locator('#workspace-error-text').textContent(), '');
+});
 
 browserTest(
   'large draft collections save each keystroke and keep a committed send across a lost response and reload',
-  { timeout: 45000 },
   async (f, t) => {
     const { page, owner, muse, team } = f;
     const root = await f.send(muse, 'Open topic');

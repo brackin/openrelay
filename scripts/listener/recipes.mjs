@@ -7,9 +7,7 @@ import { nativeHosts, runtimeExecutable } from '../shared/executables.mjs';
 import { spawnSync } from 'node:child_process';
 import { readJSON } from './context.mjs';
 
-/** @typedef {import('./context.mjs').RunnerRecipe} RunnerRecipe */
-/** @typedef {import('./context.mjs').NativeRecipe} NativeRecipe */
-/** @typedef {import('./context.mjs').AutomationFlags} AutomationFlags */
+/** @import {RunnerRecipe, NativeRecipe, AutomationFlags} from './context.mjs' */
 
 /**
  * The configured OpenClaw agent (OPENRELAY_OPENCLAW_AGENT, default main) and its workspace.
@@ -40,7 +38,7 @@ function openclawAgent(executable, { cwd, workspace, env }) {
 function checkRuntime(runtime) {
   if (!nativeHosts.includes(runtime))
     throw new Error(
-      'Use --runtime codex, claude, hermes, opencode or openclaw, or provide your runtime with --runner-file.',
+      `Use --runtime ${nativeHosts.slice(0, -1).join(', ')} or ${nativeHosts.at(-1)}, or provide your runtime with --runner-file.`,
     );
 }
 /**
@@ -79,7 +77,7 @@ export function checkRunnerFlags(f) {
   if (f.runtime) checkRuntime(f.runtime);
   if (Boolean(f['runner-file']) === Boolean(f.runtime))
     throw new Error(
-      'Choose --runtime codex|claude|hermes|opencode|openclaw (no recipe needed), or --runner-file FILE for another runtime.',
+      `Choose --runtime ${nativeHosts.join('|')} (no recipe needed), or --runner-file FILE for another runtime.`,
     );
 }
 /** @param {any} runner */
@@ -111,8 +109,7 @@ async function validateRunner(runner) {
   if (runner.mode === 'native') {
     if (!nativeHosts.includes(protocol))
       throw Error('A native runner needs a supported host in result_protocol.');
-  } else if (protocol !== undefined && !['codex', 'claude'].includes(protocol)) {
-    // Only these legacy formats have completion checks in runtime-result.mjs.
+  } else if (protocol !== undefined && !Object.keys(completions).includes(protocol)) {
     throw Error('Independent runners must omit result_protocol or use codex or claude.');
   }
   validatePreload(runner);
@@ -141,4 +138,48 @@ export function runnerTimeout(runner) {
   if (!Number.isInteger(timeout) || timeout < 10 || timeout > 1800)
     throw new Error('Runner timeout_seconds must be 10..1800.');
   return timeout;
+}
+
+// Only persist generic diagnostics. Provider output can contain credentials.
+/** @type {(line: string) => any} */
+function jsonEvent(line) {
+  try {
+    const event = JSON.parse(line);
+    return event && typeof event === 'object' ? event : undefined;
+  } catch {
+    return undefined;
+  }
+}
+/** A failed turn, or a result that is an error or denied tools. */
+const failure = (event) =>
+  (event.type === 'result' && (event.is_error || event.permission_denials?.length)) ||
+  event.type === 'turn.failed';
+/** How each result protocol reports a successful turn. */
+const completions = {
+  codex: (event) => event.type === 'turn.completed',
+  claude: (event) =>
+    event.type === 'result' && event.subtype === 'success' && event.is_error === false,
+};
+/**
+ * Accepts an independent runtime's JSON-lines output only when it reports success.
+ * @param {string} output
+ * @param {string | undefined} protocol The recipe's result_protocol, if any.
+ */
+export function validateRuntimeResult(output, protocol) {
+  const completion =
+    protocol && Object.hasOwn(completions, protocol) ? completions[protocol] : null;
+  let completed = false;
+  for (const line of output.split('\n')) {
+    const event = jsonEvent(line);
+    if (event === undefined) continue;
+    if (failure(event))
+      throw Error(
+        'Model runtime failed or denied required tools. Messages remain pending; inspect runtime permissions.',
+      );
+    if (completion?.(event)) completed = true;
+  }
+  if (protocol && !completed)
+    throw Error(
+      'Model runtime did not report successful completion. Check runtime login and output format; messages remain pending.',
+    );
 }

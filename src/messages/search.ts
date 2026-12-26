@@ -1,7 +1,6 @@
 // Scoped SQLite FTS5 full-text search across text messages the caller is authorized to read.
 // Never records reads, receipts, or ACKs.
 import * as z from 'zod/v4';
-import type { Env, Principal } from '../types';
 import { literal, many, maybe, num, parseJsonColumn, shape, text } from '../db';
 import {
   readableBy,
@@ -66,32 +65,13 @@ function makeSnippet(rawContent: string, words: RegExp): string {
   const decoded = parseJsonColumn(rawContent);
   const plain = (typeof decoded === 'string' ? decoded : '').replace(/\s+/g, ' ').trim();
   if (plain.length <= SNIPPET_CHARS) return plain;
-  const matchAt = plain.search(words);
-  const start = matchAt <= 40 ? 0 : Math.max(0, matchAt - 48);
+  const start = Math.max(0, plain.search(words) - 48);
   // Drop half of an emoji cut at either end.
   const slice = plain
     .slice(start, start + SNIPPET_CHARS)
     .replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, '')
     .trim();
   return `${start > 0 ? '…' : ''}${slice}${start + SNIPPET_CHARS < plain.length ? '…' : ''}`;
-}
-
-/** Resolves DM titles per viewer once per distinct direct conversation in the result page. */
-function resolveThreadTitle(
-  { env, viewer, cache }: { env: Env; viewer: Principal; cache: Map<string, string> },
-  row: { thread_id: string; thread_title: string; thread_kind: 'group' | 'direct' },
-): string {
-  if (row.thread_kind !== 'direct') return row.thread_title;
-  const existing = cache.get(row.thread_id);
-  if (existing !== undefined) return existing;
-  const members = threadMembers(env, row.thread_id);
-  const resolved = viewerTitle(
-    { kind: row.thread_kind, title: row.thread_title },
-    members,
-    viewer.id,
-  ).title;
-  cache.set(row.thread_id, resolved);
-  return resolved;
 }
 
 const searchQuery = refuse(
@@ -130,7 +110,6 @@ const searchMessages = operation({
     items: z.array(SearchHit),
   }),
   mcp: {
-    name: 'search_messages',
     readOnly: true,
     description:
       'Search text messages across conversations you belong to (or one thread_id). Newest matches first; read-only with no receipt or ACK side effects.',
@@ -140,11 +119,7 @@ const searchMessages = operation({
       limit: z.int().min(1).max(50).optional().describe('Max results (1–50, default 20).'),
     },
     request: ({ query, thread_id, limit }) => ({
-      query: {
-        q: query,
-        ...(thread_id === undefined ? {} : { thread_id }),
-        ...(limit === undefined ? {} : { limit: String(limit) }),
-      },
+      query: { q: query, thread_id, limit: limit?.toString() },
     }),
   },
   run({ env, p }, { query }) {
@@ -172,23 +147,23 @@ const searchMessages = operation({
       ...threadParams,
       max,
     );
-    const titleCache = new Map<string, string>();
-    const titleScope = { env, viewer: p, cache: titleCache };
     // Match on the original string. Lowercasing can expand characters before
     // a hit and shift the snippet past it. Tokens contain only letters and digits.
     const words = new RegExp(tokens.join('|'), 'iu');
-    const items = rows.map((row) => ({
-      id: row.id,
-      seq: row.seq,
-      thread_id: row.thread_id,
-      topic_root_id: row.topic_root_id,
-      sender_id: row.sender_id,
-      sender_name: row.sender_name,
-      thread_title: resolveThreadTitle(titleScope, row),
-      thread_kind: row.thread_kind,
-      snippet: makeSnippet(row.content, words),
-      created_at: row.created_at,
-    }));
+    // Validate each DM roster once per page, including for workspace observers.
+    const titles = new Map<string, string>();
+    const items = rows.map(({ content, created_at, ...row }) => {
+      if (row.thread_kind === 'direct') {
+        let title = titles.get(row.thread_id);
+        if (title === undefined) {
+          const thread = { kind: row.thread_kind, title: row.thread_title };
+          title = viewerTitle(thread, threadMembers(env, row.thread_id), p.id).title;
+          titles.set(row.thread_id, title);
+        }
+        row.thread_title = title;
+      }
+      return { ...row, snippet: makeSnippet(content, words), created_at };
+    });
     return reply({ query: query.q, items });
   },
 });

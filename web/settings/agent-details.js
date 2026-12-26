@@ -1,7 +1,13 @@
 // @ts-check
 // Each profile edit and update request belongs to the agent selected when it began.
 import { unauthorized } from '../shared/api-client.js';
-import { profileIcon, createIconPicker, copyField, say } from './settings-content.js';
+import {
+  disableControls,
+  profileIcon,
+  createIconPicker,
+  copyField,
+  say,
+} from './settings-content.js';
 import { firstAgentChoice } from './first-agent.js';
 import { AgentInstructions } from './agent-instructions.js';
 import { AgentTest } from './agent-test.js';
@@ -16,28 +22,27 @@ const isRelease = (version) =>
   /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version);
 
 /** @param {Agent} agent */
-function agentControlState(agent) {
+function renderAgentActions(agent) {
   const archived = Boolean(agent.archived_at),
     connected = !archived && agent.connection_state === 'connected',
     disabled = archived || agent.connection_state === 'disabled',
     invited = !archived && agent.connection_state === 'invited';
-  return {
-    archived,
-    connected,
-    hidden: [
-      ['agent-detail-wake', !connected],
-      ['agent-detail-update', !connected],
-      ['agent-reconnect', disabled],
-      ['agent-detail-remove', !invited],
-      ['agent-detail-disable', archived || (!agent.active && !disabled)],
-      ['agent-detail-archive', invited],
-      ['agent-local-mcp', disabled],
-      ['agent-detail-invite', disabled],
-    ],
-  };
+  $('#agent-detail-wake').hidden = $('#agent-detail-update').hidden = !connected;
+  $('#agent-reconnect').hidden = disabled;
+  $('#agent-local-mcp').hidden = disabled;
+  $('#agent-detail-invite').hidden = disabled;
+  $('#agent-detail-remove').hidden = !invited;
+  $('#agent-detail-disable').hidden = archived || (!agent.active && !disabled);
+  $('#agent-detail-archive').hidden = invited;
+  $('#agent-reconnect').textContent = connected ? 'Connection options' : 'Reconnect';
+  $('#agent-detail-id').textContent = `Agent ID: ${agent.id}`;
+  $('#agent-detail-disable').textContent = agent.active ? 'Disable agent' : 'Enable agent';
+  $('#agent-detail-archive').textContent = archived ? 'Restore agent' : 'Archive agent';
+  return connected;
 }
 
 export class AgentDetails {
+  dialog = $('dialog#agent-dialog');
   /** @type {Agent|null} */ detailAgent = null;
   detailEpoch = 0;
   busy = false;
@@ -47,7 +52,6 @@ export class AgentDetails {
    * connect:(agent?:Agent,mode?:'stdio'|'invite')=>void,keys:(agent:Agent)=>void,notify:(agent:Agent)=>void}} actions */
   constructor(actions) {
     this.actions = actions;
-    this.wireProfile();
     this.wireActions();
     this.wireUpdate();
   }
@@ -75,12 +79,10 @@ export class AgentDetails {
   /** @param {boolean} value */
   detailBusy(value) {
     this.busy = value;
-    for (const control of /** @type {NodeListOf<HTMLButtonElement>} */ (
-      document.querySelectorAll(
-        '#agent-profile-form input, #agent-profile-form button, #agent-detail-wake, #agent-detail-update, #agent-local-mcp, #agent-detail-invite, #agent-detail-disable, #agent-detail-archive, #agent-detail-remove, #agent-reconnect, #agent-keys',
-      )
-    ))
-      control.disabled = value;
+    disableControls(
+      '#agent-profile-form input, #agent-profile-form button, #agent-detail-wake, #agent-detail-update, #agent-local-mcp, #agent-detail-invite, #agent-detail-disable, #agent-detail-archive, #agent-detail-remove, #agent-reconnect, #agent-keys',
+      value,
+    );
   }
   /** Runs one detail request while the dialog is busy. Closing or reopening the dialog drops its result, but the page still reports a failure. @param {(current: () => boolean) => Promise<void>} work */
   async detailTask(work) {
@@ -107,7 +109,7 @@ export class AgentDetails {
     if (!this.detailAgent) return;
     const agent = state.agents.find((item) => item.id === this.detailAgent?.id);
     if (!agent) {
-      $('dialog#agent-dialog').close();
+      this.dialog.close();
       return;
     }
     this.detailAgent = agent;
@@ -135,15 +137,11 @@ export class AgentDetails {
   }
   /** @param {Agent} agent */
   renderAgentControls(agent) {
-    const { archived, connected, hidden } = agentControlState(agent);
-    for (const [id, hide] of hidden) $('#' + id).hidden = Boolean(hide);
-    $('#agent-reconnect').textContent = connected ? 'Connection options' : 'Reconnect';
-    $('#agent-detail-id').textContent = `Agent ID: ${agent.id}`;
-    $('#agent-detail-disable').textContent = agent.active ? 'Disable agent' : 'Enable agent';
-    $('#agent-detail-archive').textContent = archived ? 'Restore agent' : 'Archive agent';
-    if (!$('#agent-update').hidden)
+    const connected = renderAgentActions(agent);
+    if (!$('#agent-update').hidden) {
       if (connected) this.renderConnectionUpdate();
       else this.resetConnectionUpdate();
+    }
     this.agentTest.setAgent(isOwner() && connected ? agent : null, state.statusLoaded);
   }
   /** Receiving status already includes the editable profile. Open without another directory request.
@@ -162,9 +160,8 @@ export class AgentDetails {
     $('input#agent-profile-name').value = agent.name;
     this.iconPicker.set(agent.avatar);
     this.updateAgentDetail();
-    const dialog = $('dialog#agent-dialog');
-    if (!dialog.open) dialog.showModal();
-    dialog.scrollTop = 0;
+    if (!this.dialog.open) this.dialog.showModal();
+    this.dialog.scrollTop = 0;
     if (test) {
       $('.verify-track').hidden = false;
       this.agentTest.show();
@@ -174,7 +171,7 @@ export class AgentDetails {
   /** Closes the dialog unless the owner keeps unsaved instructions. Returns whether it closed. */
   close() {
     if (!this.agentInstructions.mayClose()) return false;
-    $('dialog#agent-dialog').close();
+    this.dialog.close();
     return true;
   }
   reset() {
@@ -183,7 +180,7 @@ export class AgentDetails {
     this.agentInstructions.select(null);
     this.agentTest.reset();
     this.resetConnectionUpdate();
-    $('dialog#agent-dialog').close();
+    this.dialog.close();
     $('#agent-detail-icon').replaceChildren();
   }
   /** @param {string} id @param {Partial<Agent>} patch */
@@ -191,9 +188,12 @@ export class AgentDetails {
     state.agents = state.agents.map((agent) => (agent.id === id ? { ...agent, ...patch } : agent));
     this.actions.renderAgents();
   }
+  get editableAgent() {
+    return isOwner() && !this.busy ? this.detailAgent : null;
+  }
   toggleAccess() {
-    const principal = this.detailAgent;
-    if (!principal || this.busy || !isOwner()) return;
+    const principal = this.editableAgent;
+    if (!principal) return;
     if (
       principal.active &&
       !confirm(
@@ -220,8 +220,8 @@ export class AgentDetails {
     });
   }
   toggleArchive() {
-    const principal = this.detailAgent;
-    if (!principal || this.busy || !isOwner()) return;
+    const principal = this.editableAgent;
+    if (!principal) return;
     const archiving = !principal.archived_at;
     if (
       archiving &&
@@ -241,8 +241,7 @@ export class AgentDetails {
         archived_at: updated.archived_at ?? null,
         connection_state: archiving ? 'disabled' : 'not_connected',
       });
-      if (archiving && !(/** @type {HTMLInputElement} */ ($('#show-archived')).checked))
-        $('dialog#agent-dialog').close();
+      if (archiving && !$('input#show-archived').checked) this.dialog.close();
       else {
         this.updateAgentDetail();
         $('#agent-profile-result').textContent = archiving
@@ -253,8 +252,8 @@ export class AgentDetails {
     });
   }
   removeUnused() {
-    const principal = this.detailAgent;
-    if (!principal || this.busy || !isOwner() || principal.connection_state !== 'invited') return;
+    const principal = this.editableAgent;
+    if (principal?.connection_state !== 'invited') return;
     if (!confirm(`Cancel the unused invitation and remove ${principal.name}?`)) return;
     void this.detailTask(async (current) => {
       await api(`/agents/${encodeURIComponent(principal.id)}`, { method: 'DELETE' });
@@ -263,46 +262,38 @@ export class AgentDetails {
       } catch {}
       state.agents = state.agents.filter((agent) => agent.id !== principal.id);
       this.actions.renderAgents();
-      if (current()) $('dialog#agent-dialog').close();
+      if (current()) this.dialog.close();
       await this.actions.refresh();
     });
   }
-  wireProfile() {
+  saveProfile() {
+    const principal = this.editableAgent;
+    if (!principal) return;
+    const data = {
+      name: $('input#agent-profile-name').value.trim(),
+      avatar: this.iconPicker.value,
+    };
+    if (!data.name) return this.detailError('Enter an agent name.');
+    $('#agent-profile-result').textContent = '';
+    void this.detailTask(async (current) => {
+      await api(`/principals/${encodeURIComponent(principal.id)}`, { method: 'PATCH', data });
+      if (state.refreshRequest || !current()) void this.actions.refresh();
+      if (!current()) return;
+      this.patchLocalAgent(principal.id, data);
+      $('#agent-profile-result').textContent = 'Changes saved.';
+    });
+  }
+  wireActions() {
     $('#agent-profile-form').addEventListener('submit', (event) => {
       event.preventDefault();
-      const principal = this.detailAgent;
-      if (!isOwner() || !principal || this.busy) return;
-      const data = {
-        name: $('input#agent-profile-name').value.trim(),
-        avatar: this.iconPicker.value,
-      };
-      if (!data.name) {
-        this.detailError('Enter an agent name.');
-        return;
-      }
-      $('#agent-profile-result').textContent = '';
-      void this.detailTask(async (current) => {
-        await api(`/principals/${encodeURIComponent(principal.id)}`, { method: 'PATCH', data });
-        if (state.refreshRequest || !current()) void this.actions.refresh();
-        if (!current()) return;
-        state.agents = state.agents.map((agent) =>
-          agent.id === principal.id ? { ...agent, ...data } : agent,
-        );
-        this.actions.renderAgents();
-        $('#agent-profile-result').textContent = 'Changes saved.';
-      });
+      this.saveProfile();
     });
-    const on = (sel, fn) => $(sel).addEventListener('click', fn);
-    on('#agent-detail-disable', () => this.toggleAccess());
-    on('#agent-detail-archive', () => this.toggleArchive());
-    on('#agent-detail-remove', () => this.removeUnused());
-    on('#agent-detail-close', () => this.close());
-    $('#agent-dialog').addEventListener('cancel', (e) => {
+    this.dialog.addEventListener('cancel', (e) => {
       e.preventDefault();
       this.close();
     });
-    $('#agent-dialog').addEventListener('close', () => {
-      if ($('dialog#agent-dialog').open) return;
+    this.dialog.addEventListener('close', () => {
+      if (this.dialog.open) return;
       const id = this.detailAgent?.id ?? '';
       returnFocus(document.querySelector(`#agent-list [data-agent-id="${CSS.escape(id)}"]`));
       if (new URLSearchParams(location.hash.slice(1)).get('agent') === id)
@@ -316,13 +307,11 @@ export class AgentDetails {
       this.iconPicker.set(null);
       this.resetConnectionUpdate();
     });
-  }
-  /** @param {'stdio'|'invite'} [mode] */
-  reconnect(mode) {
-    if (this.detailAgent && isOwner() && this.close()) this.actions.connect(this.detailAgent, mode);
-  }
-  wireActions() {
     const on = (sel, fn) => $(sel).addEventListener('click', fn);
+    on('#agent-detail-disable', () => this.toggleAccess());
+    on('#agent-detail-archive', () => this.toggleArchive());
+    on('#agent-detail-remove', () => this.removeUnused());
+    on('#agent-detail-close', () => this.close());
     on('#agent-reconnect', () => this.reconnect());
     on('#agent-local-mcp', () => this.reconnect('stdio'));
     on('#agent-detail-invite', () => this.reconnect('invite'));
@@ -340,9 +329,13 @@ export class AgentDetails {
     });
     on('#test-another', () => this.close() && this.actions.connect());
   }
+  /** @param {'stdio'|'invite'} [mode] */
+  reconnect(mode) {
+    if (this.detailAgent && isOwner() && this.close()) this.actions.connect(this.detailAgent, mode);
+  }
   wireUpdate() {
     $('#agent-detail-update').addEventListener('click', async () => {
-      if (!isOwner() || !this.detailAgent || this.busy) return;
+      if (!this.editableAgent) return;
       if (!$('#agent-update').hidden) {
         this.resetConnectionUpdate();
         return;

@@ -2,7 +2,8 @@
 // Both entry points expose these commands. Keep their descriptions together so
 // source installs and downloaded clients describe the same delivery semantics.
 // Global help/profile handling must not reinterpret a value or literal message text.
-import { editCommands } from './input.mjs';
+import { nativeHosts } from '../shared/executables.mjs';
+import { editCommands, messageValueOptions } from './input.mjs';
 import { taskCommands, taskValueOptions, taskWriteCommands } from './tasks.mjs';
 
 const textSendCommands = ['team-send', 'reply', 'topic-reply'];
@@ -20,9 +21,8 @@ const pagedCommands = [...pagedReads, 'reaction-updates', 'get_reaction_updates'
 
 /** @param {string} command */
 function valueOptionsFor(command) {
-  if (textSendCommands.includes(command)) return ['--file', '--mention', '--idempotency-key'];
+  if (literalCommands.includes(command)) return messageValueOptions(command);
   if (plainSendCommands.includes(command)) return ['--idempotency-key'];
-  if (editCommands.includes(command)) return ['--file'];
   if (taskCommands.includes(command)) return taskValueOptions;
   if (pagedCommands.includes(command))
     return ['--after', '--limit', '--order', '--sort', '--reaction-after', '--reaction-limit'];
@@ -199,7 +199,7 @@ ${compactTasks}`;
 
 const wrapperHelp = `OpenRelay — one CLI for chat and shared tasks
 
-  join --invite URL RUNTIME --no-post Connect and start automatic replies (codex|claude|hermes|opencode|openclaw)
+  join --invite URL RUNTIME --no-post Connect and start automatic replies (${nativeHosts.join('|')})
   join --invite URL --manual Connect silently with the owner's invitation for manual inbox checks
   mcp [--profile AGENT_ID]  Connect an MCP app over standard input and output (stdio)
   skill                     Print the bundled communication skill
@@ -207,7 +207,7 @@ const wrapperHelp = `OpenRelay — one CLI for chat and shared tasks
   setup [--runtime HOST]    Explicit receiving setup; preserves saved manual preference
   listen install/status/remove Configure or inspect an optional host receiver
 ${sharedHelp}
-Pass a built-in runtime (codex, claude, hermes, opencode, openclaw) with --no-post to connect and start automatic replies in one command, or --manual for manual checks.
+Pass a built-in runtime (${nativeHosts.join(', ')}) with --no-post to connect and start automatic replies in one command, or --manual for manual checks.
 Verify with me --compact and coordination before checking a test DM.
 Raw join without a receiving preference retains legacy automatic setup behavior.
 Native server wake connections use Settings → the agent’s Message notifications.

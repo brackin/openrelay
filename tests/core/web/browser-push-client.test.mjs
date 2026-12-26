@@ -11,7 +11,11 @@ async function until(check) {
   for (let i = 0; i < 30 && !check(); i++) await settle();
   assert.ok(check(), 'Expected operation was reached');
 }
-function fixture({ permission = 'granted', stored = [], api } = {}) {
+const reply = (path) => (path === '/push/key' ? { public_key: key } : { ok: true });
+const holdBinding = (bound) => async (path, options) =>
+  path !== '/push/key' && options.method === 'POST' ? bound.promise : reply(path);
+
+function fixture({ permission = 'granted', stored = [], api = reply } = {}) {
   const storage = new Map(stored),
     events = new Map(),
     workerEvents = new Map(),
@@ -94,12 +98,7 @@ function fixture({ permission = 'granted', stored = [], api } = {}) {
       onUnauthorized: (error) => unauthorized.push(error),
       api: async (path, options = {}) => {
         calls.push({ path, options });
-        const endpoint = path.split('?')[0];
-        return api
-          ? api(endpoint, options)
-          : endpoint === '/push/key'
-            ? { public_key: key }
-            : { ok: true };
+        return api(path.split('?')[0], options);
       },
     });
   }
@@ -123,17 +122,28 @@ function fixture({ permission = 'granted', stored = [], api } = {}) {
   };
 }
 
+async function enabledFixture() {
+  const f = fixture();
+  await f.client.setIdentity(person);
+  await f.client.enable();
+  return f;
+}
+
+function otherSubscription(f) {
+  const replacement = f.subscription();
+  f.storage.set(
+    'openrelay.browser-push-owner',
+    JSON.stringify({ principal_id: other.id, endpoint: replacement.endpoint }),
+  );
+  return replacement;
+}
+
 test('enable requests permission immediately in the user action and waits for server binding before reporting on', async () => {
   const permission = Promise.withResolvers(),
     bound = Promise.withResolvers();
   const f = fixture({
     permission: 'default',
-    api: async (path, options) =>
-      path === '/push/key'
-        ? { public_key: key }
-        : options.method === 'POST'
-          ? bound.promise
-          : { ok: true },
+    api: holdBinding(bound),
   });
   f.controls.request = () => permission.promise;
   await f.client.setIdentity(person);
@@ -188,7 +198,7 @@ test('disable stops the local subscription even if server cleanup fails, and sta
   const f = fixture({
     api: async (path, options) => {
       if (options.method === 'DELETE') throw new Error('Offline');
-      return path === '/push/key' ? { public_key: key } : { ok: true };
+      return reply(path);
     },
   });
   await f.client.setIdentity(person);
@@ -245,12 +255,7 @@ test('a subscription resolving after an identity switch is retired before the ne
 async function interruptBinding(interrupt) {
   const bound = Promise.withResolvers(),
     f = fixture({
-      api: async (path, options) =>
-        path === '/push/key'
-          ? { public_key: key }
-          : options.method === 'POST'
-            ? bound.promise
-            : { ok: true },
+      api: holdBinding(bound),
     });
   await f.client.setIdentity(person);
   const first = f.client.enable();
@@ -274,7 +279,7 @@ test('failed setup cleans newly created subscriptions and can be retried', async
   const f = fixture({
     api: async (path, options) => {
       if (options.method === 'POST' && fail) throw new Error('Unavailable');
-      return path === '/push/key' ? { public_key: key } : { ok: true };
+      return reply(path);
     },
   });
   await f.client.setIdentity(person);
@@ -329,16 +334,14 @@ test('identity mismatch is not reported as on and a failed unsubscribe remains a
     api: async (path, options) => {
       if (options.method === 'POST')
         throw Object.assign(new Error('Your account changed.'), { status: 409 });
-      return path === '/push/key' ? { public_key: key } : { ok: true };
+      return reply(path);
     },
   });
   await f.client.setIdentity(person);
   assert.equal(await f.client.enable(), false);
   assert.equal(f.client.status().state, 'error');
   assert.equal(f.current(), null);
-  const g = fixture();
-  await g.client.setIdentity(person);
-  await g.client.enable();
+  const g = await enabledFixture();
   g.controls.unsubscribe = () => false;
   assert.equal(await g.client.disable(), false);
   assert.equal(g.client.status().state, 'error');
@@ -346,9 +349,7 @@ test('identity mismatch is not reported as on and a failed unsubscribe remains a
 });
 
 test('a subscription already removed by another tab is successfully considered off', async () => {
-  const f = fixture();
-  await f.client.setIdentity(person);
-  await f.client.enable();
+  const f = await enabledFixture();
   f.controls.unsubscribe = async (subscription) => {
     f.controls.unsubscribe = null;
     await subscription.unsubscribe();
@@ -360,9 +361,7 @@ test('a subscription already removed by another tab is successfully considered o
 });
 
 test('an unsuccessful disable is retried on reload and never reported off while delivery is still active', async () => {
-  const f = fixture();
-  await f.client.setIdentity(person);
-  await f.client.enable();
+  const f = await enabledFixture();
   f.controls.unsubscribe = () => false;
   assert.equal(await f.client.disable(), false);
   assert.ok(f.current());
@@ -379,14 +378,8 @@ test('an unsuccessful disable is retried on reload and never reported off while 
 });
 
 test('a stale tab disabling notifications cannot remove another identity’s current subscription', async () => {
-  const f = fixture();
-  await f.client.setIdentity(person);
-  await f.client.enable();
-  const replacement = f.subscription();
-  f.storage.set(
-    'openrelay.browser-push-owner',
-    JSON.stringify({ principal_id: other.id, endpoint: replacement.endpoint }),
-  );
+  const f = await enabledFixture();
+  const replacement = otherSubscription(f);
   assert.equal(await f.client.disable(), true);
   assert.equal(f.client.status().state, 'off');
   assert.equal(f.current(), replacement);
@@ -395,14 +388,8 @@ test('a stale tab disabling notifications cannot remove another identity’s cur
 });
 
 test('a stale tab signing out cannot retire the subscription another identity enabled', async () => {
-  const f = fixture();
-  await f.client.setIdentity(person);
-  await f.client.enable();
-  const replacement = f.subscription();
-  f.storage.set(
-    'openrelay.browser-push-owner',
-    JSON.stringify({ principal_id: other.id, endpoint: replacement.endpoint }),
-  );
+  const f = await enabledFixture();
+  const replacement = otherSubscription(f);
   await f.client.setIdentity(null);
   assert.equal(f.current(), replacement);
   assert.equal(f.counts.unsubscribe, 0);
@@ -420,9 +407,7 @@ test('a stale tab signing out cannot retire the subscription another identity en
 });
 
 test('retry after an unsuccessful disable keeps the opt-in off and only retries removal', async () => {
-  const f = fixture();
-  await f.client.setIdentity(person);
-  await f.client.enable();
+  const f = await enabledFixture();
   f.controls.unsubscribe = () => false;
   assert.equal(await f.client.disable(), false);
   assert.equal(f.client.status().state, 'error');
@@ -450,9 +435,7 @@ test('retry after an unsuccessful enable preserves the synchronous permission ge
 });
 
 test('removed persistent preferences do not fall back to stale in-memory opt-in on another page', async () => {
-  const f = fixture();
-  await f.client.setIdentity(person);
-  await f.client.enable();
+  const f = await enabledFixture();
   f.storage.delete(preference(person.id));
   await f.client.setIdentity(person);
   assert.equal(f.client.status().state, 'off');
@@ -461,13 +444,8 @@ test('removed persistent preferences do not fall back to stale in-memory opt-in 
 });
 
 test('unauthorized callbacks can reset identity without a stale operation replacing the signed-out state', async () => {
-  const f = fixture({
-    api: async () => {
-      throw Object.assign(new Error('Session ended'), { status: 401 });
-    },
-  });
   const client = new BrowserPush({
-    environment: f.environment,
+    environment: fixture().environment,
     api: async () => {
       throw Object.assign(new Error('Session ended'), { status: 401 });
     },
@@ -493,11 +471,7 @@ test('the server identity is checked before a stale tab can replace another acco
       return { ok: true };
     },
   });
-  const replacement = f.subscription();
-  f.storage.set(
-    'openrelay.browser-push-owner',
-    JSON.stringify({ principal_id: other.id, endpoint: replacement.endpoint }),
-  );
+  const replacement = otherSubscription(f);
   await f.client.setIdentity(person);
   assert.equal(await f.client.enable(), false);
   assert.equal(f.current(), replacement);
@@ -514,9 +488,7 @@ test('the server identity is checked before a stale tab can replace another acco
   assert.ok(f.unauthorized.every((error) => error.status === 401));
 });
 
-test('two tabs serialize subscription creation with their shared browser lock', async () => {
-  const f = fixture(),
-    subscribed = Promise.withResolvers();
+function installTabLock(f) {
   let lock = Promise.resolve();
   f.environment.navigator.locks = {
     request(name, run) {
@@ -526,6 +498,12 @@ test('two tabs serialize subscription creation with their shared browser lock', 
       return next;
     },
   };
+}
+
+test('two tabs serialize subscription creation with their shared browser lock', async () => {
+  const f = fixture(),
+    subscribed = Promise.withResolvers();
+  installTabLock(f);
   const second = f.make();
   await f.client.setIdentity(person);
   await second.setIdentity(person);
@@ -557,7 +535,7 @@ test('subscription quota and endpoint conflicts remain actionable errors without
       api: async (path, options) => {
         if (options.method === 'POST' && rejected)
           throw Object.assign(new Error(message), { status: 409, code });
-        return path === '/push/key' ? { public_key: key } : { ok: true };
+        return reply(path);
       },
     });
     await f.client.setIdentity(person);
@@ -637,14 +615,7 @@ test('retry reuses a pending provider request and late cleanup cannot remove the
 test('a timed-out provider result cannot remove the same endpoint successfully claimed by another tab', async () => {
   const pending = Promise.withResolvers(),
     f = fixture();
-  let lock = Promise.resolve();
-  f.environment.navigator.locks = {
-    request(name, run) {
-      const next = lock.then(run);
-      lock = next.catch(() => {});
-      return next;
-    },
-  };
+  installTabLock(f);
   f.environment.setTimeout = (callback) => setTimeout(callback, 10);
   f.controls.subscribe = () => (f.counts.subscribe === 1 ? pending.promise : f.subscription());
   await f.client.setIdentity(person);
@@ -687,13 +658,17 @@ test('service-worker startup failures and readiness timeouts remain retryable wi
   assert.equal(await g.client.retry(), true);
 });
 
-test('live permission changes reconcile the real subscription without an automatic permission prompt', async () => {
-  const f = fixture(),
+function permissionFixture(permission) {
+  const f = fixture({ permission }),
     changes = new Map();
   f.environment.navigator.permissions = {
     query: async () => ({ addEventListener: (name, listener) => changes.set(name, listener) }),
   };
-  const client = f.make();
+  return { f, changes, client: f.make() };
+}
+
+test('live permission changes reconcile the real subscription without an automatic permission prompt', async () => {
+  const { f, changes, client } = permissionFixture();
   await client.setIdentity(person);
   await client.enable();
   await settle();
@@ -714,12 +689,7 @@ test('live permission changes reconcile the real subscription without an automat
 });
 
 test('a permission-change event during the Enable prompt does not invalidate its own setup', async () => {
-  const f = fixture({ permission: 'default' }),
-    changes = new Map();
-  f.environment.navigator.permissions = {
-    query: async () => ({ addEventListener: (name, listener) => changes.set(name, listener) }),
-  };
-  const client = f.make();
+  const { f, changes, client } = permissionFixture('default');
   await client.setIdentity(person);
   await settle();
   f.controls.request = () => {

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture } from '../../helpers/native-browser.mjs';
-import { captureProof } from '../../helpers/browser.mjs';
+import { nativeBrowserFixture, topicButton } from '../../helpers/native-browser.mjs';
+import { captureProof, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 test(
   'Team UI preserves existing agent messages, scoped replies, direct privacy and retry-safe drafts',
@@ -103,7 +103,7 @@ test(
       .all(saved.seq);
     assert.ok(wakeRows.length);
     assert.ok(wakeRows.every((r) => r.wake_requested === 1));
-    await page.locator('[data-action="open-topic"][data-id="' + topic.id + '"]').click();
+    await topicButton(page, topic).click();
     await page.locator('#topic-messages .message').first().waitFor();
     assert.equal(await page.locator('#topic-messages .message').count(), 30);
     assert.equal(await page.locator('#topic-follow').count(), 0);
@@ -159,7 +159,7 @@ test(
 
     await captureProof(page, 'team/team-desktop.png');
     await page.locator('#close-topic').click();
-    await page.locator('[data-action="open-topic"][data-id="' + saved.id + '"]').click();
+    await topicButton(page, saved).click();
     // The default label appears before the new topic has loaded and is sendable.
     await page.locator('#topic-root .message[data-message="' + saved.id + '"]').waitFor();
     assert.equal(await page.locator('#topic-attention-label').innerText(), 'Notify: Everyone');
@@ -249,17 +249,11 @@ test(
     await page.locator('#more-messages').click();
     await page.waitForFunction(() => document.querySelectorAll('.topic-entry').length > 30);
     await page.setViewportSize({ width: 390, height: 844 });
-    assert.equal(
-      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-      false,
-    );
+    await assertNoHorizontalOverflow(page);
     await captureProof(page, 'team/team-mobile.png');
-    await page.locator('[data-action="open-topic"][data-id="' + topic.id + '"]').click();
+    await topicButton(page, topic).click();
     await page.locator('#topic-messages .message').first().waitFor();
-    assert.equal(
-      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-      false,
-    );
+    await assertNoHorizontalOverflow(page);
     await captureProof(page, 'team/topic-mobile.png');
     await page.locator('#close-topic').click();
     await page.locator('#open-nav').click();
@@ -269,10 +263,7 @@ test(
     await page.goto(base + '/agents.html');
     await page.locator('#workspace').waitFor({ state: 'visible' });
     await page.locator('#agent-list .agent-card').first().waitFor();
-    assert.equal(
-      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-      false,
-    );
+    await assertNoHorizontalOverflow(page);
     await captureProof(page, 'team/settings-mobile.png');
   },
 );

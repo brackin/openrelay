@@ -8,6 +8,7 @@ import { join, resolve, dirname } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir, userInfo } from 'node:os';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { profileEnvironment } from '../shared/private-profile.mjs';
 import {
   readState,
   writeState,
@@ -15,8 +16,6 @@ import {
   pause,
   takeLock,
 } from '../shared/private-state.mjs';
-/** @type {(ms: number) => Promise<void>} */
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const stateFile = (root) => join(root, 'process.json');
 const socketDirectory = join(tmpdir(), 'openrelay-' + (process.getuid?.() ?? 'user'));
 const digest = (root, length) => createHash('sha256').update(root).digest('hex').slice(0, length);
@@ -153,28 +152,24 @@ export async function stopProcess(root) {
       if (release) return release();
       if (!value) throw Error('Could not reach the active listener supervisor. Retry stop.');
     }
-    await sleep(100);
+    await pause(100);
   }
   throw Error('Listener supervisor is still stopping; retry remove.');
 }
 /**
- * @param {{ root: string, profile: string, cli: string, env: NodeJS.ProcessEnv }} options
+ * @param {import('./context.mjs').ListenerContext} ctx
  * @returns {Promise<SupervisorStatus>}
  */
-export async function startProcess({ root, profile, cli, env }) {
+export async function startProcess({ root, profile, cli, hostEnv }) {
   const existing = await processStatus(root);
   if (existing.active && !existing.stopping) return existing;
   if (existing.active) throw Error('Listener supervisor is still stopping; retry start.');
   const log = await open(join(root, 'process.log'), 'a', 0o600);
   await log.chmod(0o600);
-  // Strip even retired credential names so the host cannot inherit a different identity.
-  const childEnv = { ...env, OPENRELAY_CONFIG: profile };
-  for (const k of Object.keys(childEnv))
-    if (/^(OPENRELAY|AGENTPEERCHAT|AGENTGRAM|AGENTPENPAL)_(TOKEN|URL)$/.test(k)) delete childEnv[k];
   let child;
   try {
     child = spawn(process.execPath, [cli, 'listen', 'supervise'], {
-      env: childEnv,
+      env: profileEnvironment(profile, hostEnv),
       detached: true,
       stdio: ['ignore', log.fd, log.fd],
     });
@@ -187,7 +182,7 @@ export async function startProcess({ root, profile, cli, env }) {
     const value = await processStatus(root);
     if (value.active) return value;
     if (child.exitCode !== null || child.signalCode) break;
-    await sleep(100);
+    await pause(100);
   }
   throw Error(
     'Background supervisor did not start. Run listen foreground in a persistent terminal, or inspect its private process.log.',
@@ -287,7 +282,7 @@ export async function supervise(options) {
     stop();
     for (const signal of STOP_SIGNALS) process.removeListener(signal, stop);
     terminate(children, 'SIGTERM');
-    for (let i = 0; i < 30 && children.size; i++) await sleep(100);
+    for (let i = 0; i < 30 && children.size; i++) await pause(100);
     terminate(children, 'SIGKILL');
     await closeControl();
     await rm(stateFile(root), { force: true });

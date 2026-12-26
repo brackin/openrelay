@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import pkg from '../../../package.json' with { type: 'json' };
 import { browserTest } from '../../helpers/native-browser.mjs';
+import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 browserTest(
   'the owner turns agent CLI self-updates off and on in Settings, and a failed save is undone',
@@ -60,10 +61,7 @@ browserTest(
 
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 740 });
-      assert.equal(
-        await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-        false,
-      );
+      await assertNoHorizontalOverflow(page);
       const label = page.locator('.cli-self-update');
       await label.scrollIntoViewIfNeeded();
       assert.ok(await label.evaluate((element) => element.offsetHeight >= 44));

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import { StatementSync } from 'node:sqlite';
 import { testMessage } from '../../../web/settings/agent-handoff.js';
 import assert from 'node:assert/strict';
-import { conversationFixture, worker, origin } from '../../helpers/conversation-api.mjs';
+import { conversationFixture, mcpCall, worker, origin } from '../../helpers/conversation-api.mjs';
 
 test('MCP context reads enroll once per tool and leave channel rosters to the HTTP API', async (t) => {
   const f = await conversationFixture(t);
@@ -98,24 +98,7 @@ test('MCP delivers current guidance only to its agent, including on a held polic
 });
 
 async function tool(f, name, args = {}, key = f.a.key) {
-  const response = await worker.fetch(
-    new Request(origin + '/mcp', {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + key,
-        Accept: 'application/json, text/event-stream',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'tools/call',
-        params: { name, arguments: args },
-      }),
-    }),
-    f.env,
-  );
-  const { result } = await response.json();
+  const result = await mcpCall(f, key, name, args);
   assert.ok(!result.isError);
   return result.structuredContent;
 }
@@ -123,7 +106,7 @@ async function tool(f, name, args = {}, key = f.a.key) {
 test('MCP setup verifies context without reads and the manual test handles one owner DM', async (t) => {
   const f = await conversationFixture(t);
   const send = async (content) =>
-    (await f.send({ to: [f.a.id], content }, { key: f.owner.key })).data.message.id;
+    (await f.createMessage({ to: [f.a.id], content }, { key: f.owner.key })).id;
   const receipt = async (id) =>
     (await f.call('/messages/' + id + '/receipts', { key: f.owner.key })).data.recipients[0];
   const pending = await send('Another message');

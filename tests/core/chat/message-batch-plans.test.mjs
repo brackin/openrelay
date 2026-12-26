@@ -2,26 +2,24 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
+import { observeQueries, planText } from '../../helpers/query-plans.mjs';
 
 for (const route of ['receipts', 'reactions', 'topics/status']) {
   test(`${route} probes messages by requested ID, independent of conversation length`, async (t) => {
-    const { db, call, send, b } = await conversationFixture(t);
-    const first = (await send({ thread_id: 'thr_team' })).data.message.id;
-    const second = (await send({ thread_id: 'thr_team' })).data.message.id;
-    const other = (await send({ thread_id: 'thr_random' })).data.message.id;
-    const prepare = db.prepare.bind(db);
+    const { db, call, createMessage, b } = await conversationFixture(t);
+    const first = (await createMessage({ thread_id: 'thr_team' })).id;
+    const second = (await createMessage({ thread_id: 'thr_team' })).id;
+    const other = (await createMessage({ thread_id: 'thr_random' })).id;
     const plans = [];
     const participants = [];
-    db.prepare = (sql) => {
-      if (sql.includes('json_each')) {
-        const steps = prepare('EXPLAIN QUERY PLAN ' + sql).all();
-        const plan = steps.filter((row) => row.parent === 0).map((row) => row.detail);
-        if (sql.includes('AS sender_id') && sql.includes('AS topic_root_id'))
-          participants.push(steps.map((row) => row.detail).join('\n'));
-        else if (plan.some((step) => step.includes('VIRTUAL TABLE'))) plans.push(plan);
-      }
-      return prepare(sql);
-    };
+    const prepare = observeQueries(db, (sql, explain) => {
+      if (!sql.includes('json_each')) return;
+      const steps = explain();
+      const plan = steps.filter((row) => row.parent === 0).map((row) => row.detail);
+      if (sql.includes('AS sender_id') && sql.includes('AS topic_root_id'))
+        participants.push(planText(steps));
+      else if (plan.some((step) => step.includes('VIRTUAL TABLE'))) plans.push(plan);
+    });
     const read = (ids) =>
       call('/threads/thr_team/' + route + '?message_ids=' + ids.join(','), { key: b.key });
     const { status, data } = await read([second, first, second]);

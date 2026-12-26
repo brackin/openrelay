@@ -26,7 +26,6 @@ const HISTORY = {
   reopen: 'reopened it',
   archive: 'archived or restored it',
 };
-const capital = (/** @type {string} */ text) => text.charAt(0).toUpperCase() + text.slice(1);
 /** A highlighted outcome in the detail. @param {string} kind @param {string} heading @param {string} text */
 function outcome(kind, heading, text) {
   const box = el('section', 'task-outcome ' + kind),
@@ -58,7 +57,7 @@ function lazily(details, into, load) {
 /** @param {Tasks} tasks @param {string} taskId @param {Record<string,any>} entry */
 function historyRecord(tasks, taskId, entry) {
   const {
-    directory: { who, face },
+    directory: { personLabel, face },
     options: { api },
     store,
   } = tasks;
@@ -71,7 +70,7 @@ function historyRecord(tasks, taskId, entry) {
       title: new Date(entry.created_at).toLocaleString(),
     });
   line.append(
-    el('strong', '', capital(who(actor)), { 'data-task-person': actor }),
+    el('strong', '', personLabel(actor), { 'data-task-person': actor }),
     ' ' + (HISTORY[entry.action] || String(entry.action || 'updated it').replaceAll('_', ' ')),
   );
   summary.append(face(actor), line, when);
@@ -113,7 +112,7 @@ function taskHistory(tasks, taskId) {
 
 /** @param {Tasks} tasks @param {Task} task @param {boolean} claimed */
 function taskFacts(tasks, task, claimed) {
-  const { who, face } = tasks.directory;
+  const { personLabel, face } = tasks.directory;
   const facts = el('dl', 'task-facts');
   function add(label, node) {
     const dd = el('dd');
@@ -123,7 +122,7 @@ function taskFacts(tasks, task, claimed) {
   }
   function person(id, fallback = '') {
     const row = el('span', 'task-fact-person');
-    const text = el('span', '', id ? capital(who(id)) : fallback);
+    const text = el('span', '', id ? personLabel(id) : fallback);
     if (id) text.dataset.taskPerson = id;
     row.append(face(id, task.available_to_agents), text);
     return row;

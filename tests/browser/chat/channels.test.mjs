@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  nativeBrowserFixture,
+  waitForAppIdle,
+  dispatchOnline,
+} from '../../helpers/native-browser.mjs';
 
 async function open(page, title) {
   await page.waitForFunction(
@@ -138,7 +142,7 @@ test('a solo channel on a narrow screen returns to Team when deleted elsewhere',
     body: JSON.stringify({ title, last_message_seq: thread.last_message_seq }),
   });
   assert.equal(response.status, 200);
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await dispatchOnline(page);
   await open(page, 'Team');
   assert.equal(await page.isVisible('#channel-options'), false);
 });

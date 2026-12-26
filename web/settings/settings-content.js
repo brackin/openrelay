@@ -203,6 +203,13 @@ export function renderRows(list, rows) {
   list.replaceChildren(...rows);
 }
 
+/** Disables a group of inputs, buttons and selects during a request.
+ * @param {string} selector @param {boolean} disabled */
+export function disableControls(selector, disabled) {
+  for (const control of document.querySelectorAll(selector))
+    control.toggleAttribute('disabled', disabled);
+}
+
 /** Shows a status message and hides the node while the message is empty. @param {HTMLElement} node @param {string} text */
 export function say(node, text) {
   node.textContent = text;

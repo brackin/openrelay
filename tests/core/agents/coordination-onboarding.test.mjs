@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
-import { expectStatus } from '../../helpers/http.mjs';
 import { writeFile, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
+import { hash } from '../../helpers/worker.mjs';
 import { setup, setupApi } from '../../helpers/setup-api.mjs';
 import { onboard } from '../../../scripts/commands/onboarding.mjs';
 import { cliEnv, cliFixture, runCli } from '../../helpers/cli.mjs';
@@ -79,7 +79,7 @@ test('a restored private manual profile stays manual without its onboarding side
 });
 
 test('owner can replace a never-connected invitation without duplicating or reviving an agent', async (t) => {
-  const { db: database, call: api } = setupApi();
+  const { db: database, call: api, expectCall } = setupApi();
   t.after(() => database.close());
   const owner = (await api('/setup', { body: { name: 'Owner', setup_secret: setup } })).data;
   const first = await api('/pairings', { key: owner.access_key, body: { name: 'Muse' } });
@@ -92,8 +92,8 @@ test('owner can replace a never-connected invitation without duplicating or revi
   assert.equal(replaced.status, 201);
   assert.equal(replaced.data.principal.id, id);
   assert.equal(replaced.data.principal.active, 0);
-  await expectStatus(410, api('/pairings/resolve', { body: { code: first.data.pairing.code } }));
-  await expectStatus(200, api('/pairings/resolve', { body: { code: replaced.data.pairing.code } }));
+  await expectCall(410, '/pairings/resolve', { body: { code: first.data.pairing.code } });
+  await expectCall(200, '/pairings/resolve', { body: { code: replaced.data.pairing.code } });
   assert.equal(
     database.prepare("SELECT COUNT(*) AS n FROM principals WHERE kind='agent'").get().n,
     1,
@@ -102,29 +102,23 @@ test('owner can replace a never-connected invitation without duplicating or revi
   const joined = await api('/pairings/request', {
     body: {
       code: replaced.data.pairing.code,
-      token_hash: createHash('sha256').update(token).digest('hex'),
+      token_hash: hash(token),
     },
   });
   assert.equal(joined.status, 200);
   assert.equal(joined.data.pairing.status, 'approved');
-  await expectStatus(
-    403,
-    api('/pairings', { key: token, body: { principal_id: id, replace_pending: true } }),
-  );
-  await expectStatus(
-    200,
-    api('/principals/' + id, {
-      key: owner.access_key,
-      method: 'PATCH',
-      body: { active: false },
-    }),
-  );
-  await expectStatus(
-    400,
-    api('/pairings', {
-      key: owner.access_key,
-      body: { principal_id: id, replace_pending: true },
-    }),
-  );
-  await expectStatus(401, api('/me', { key: token }));
+  await expectCall(403, '/pairings', {
+    key: token,
+    body: { principal_id: id, replace_pending: true },
+  });
+  await expectCall(200, '/principals/' + id, {
+    key: owner.access_key,
+    method: 'PATCH',
+    body: { active: false },
+  });
+  await expectCall(400, '/pairings', {
+    key: owner.access_key,
+    body: { principal_id: id, replace_pending: true },
+  });
+  await expectCall(401, '/me', { key: token });
 });

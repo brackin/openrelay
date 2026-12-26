@@ -48,25 +48,23 @@ export function messageGrouping(message, previous) {
 const SLOW_SEND_MS = 800;
 /**
  * A pending row's parts: who sent it and when, its avatar and content, and its Retry action.
- * @typedef {{ attempt: import('../types.js').SendAttempt, head: Node[], avatar: Node, content: Node,
+ * @typedef {{ attempt: import('../types.js').SendAttempt, render: () => { head: Node[], avatar: Node, content: Node },
  *   retry: () => void, entry: boolean }} PendingParts
  */
 // A new pending row: a receipt slot that says "Sending…" when slow, an empty actions row like the
 // saved message's, and a failure line with Retry. In the conversation pane it has an entry.
 /** @param {PendingParts} parts */
-function newPendingRow({ attempt, head, avatar, content, retry, entry }) {
+function newPendingRow({ attempt, render, retry, entry }) {
+  const { head, avatar, content } = render();
   const row = el('article'),
     body = el('div', 'message-body'),
     meta = el('div', 'message-meta'),
-    state = el('span', 'message-receipt message-send-state'),
-    actions = el('div', 'message-reactions'),
-    status = el('div', 'message-send-status');
+    state = el('span', 'message-receipt message-send-state', undefined, { role: 'status' }),
+    actions = el('div', 'message-reactions', undefined, { 'aria-hidden': 'true' }),
+    status = el('div', 'message-send-status', undefined, { role: 'alert' });
   row.dataset.sendKey = attempt.key;
   state.append(el('span', 'message-send-label'));
-  state.setAttribute('role', 'status');
-  actions.setAttribute('aria-hidden', 'true');
   meta.append(...head, state);
-  status.setAttribute('role', 'alert');
   status.append(el('span', 'message-send-failure'), button('Retry', 'message-send-retry', retry));
   body.append(meta, content, actions, status);
   row.append(avatar, body);

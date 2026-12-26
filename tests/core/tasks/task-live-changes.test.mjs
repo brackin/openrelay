@@ -61,7 +61,7 @@ test('task change tokens reveal only readable tasks and invalidate when conversa
     'private task content changes do not affect the token',
   );
 
-  const root = (await f.send({ to: [observer.id], content: 'Our shared discussion' })).data.message;
+  const root = await f.createMessage({ to: [observer.id], content: 'Our shared discussion' });
   const shared = await create(f, { thread_id: root.thread_id, source_message_id: root.id });
   const visible = await changes(f, cookie);
   assert.notEqual(visible, empty);

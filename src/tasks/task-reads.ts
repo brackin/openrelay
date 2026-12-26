@@ -18,6 +18,8 @@ import {
   TaskHistoryEntry,
   TaskPage,
   taskDescriptions,
+  maxTaskRevision,
+  taskRevision,
 } from './task-schemas';
 import { both, type Db, many, maybe, num, one, shape, text } from '../db';
 import {
@@ -26,7 +28,6 @@ import {
   columns,
   isTask,
   present,
-  project,
   snapshot,
   statuses,
 } from './task-records';
@@ -80,20 +81,15 @@ const listQuery = z.object({
 });
 /** A list filter: an SQL condition and its values. */
 type Filter = [string, ...(string | number)[]];
-/** active excludes done; an empty status means none. */
-function statusFilter(status: string | undefined): Filter[] {
-  if (status === 'active') return [["t.status<>'done'"]];
-  return status === undefined || status === '' ? [] : [['t.status=?', status]];
-}
-function indexedAssignments({
-  status,
-  archived,
-  assigned_to = '',
-  after,
-}: z.output<typeof listQuery>) {
-  if (status !== 'active' || archived !== '0' || assigned_to === '') return;
+// Legacy callers can send an empty status or assignee to omit that filter.
+const hasValue = (value: string | undefined): value is string =>
+  value !== undefined && value !== '';
+function indexedAssignments({ status, archived, assigned_to, after }: z.output<typeof listQuery>) {
+  if (status !== 'active' || archived !== '0' || !hasValue(assigned_to)) return;
   return activeAssignments(assigned_to, after);
 }
+
+const availableOnly = (value: string | undefined) => value === '1' || value === 'true';
 
 // A new agent may see just a few tasks in a large workspace. Probe every route
 // to access() through its index, stopping early for viewers with broad access.
@@ -103,8 +99,7 @@ function sparseTasks(db: Db, viewer: Principal, query: z.output<typeof listQuery
     viewer.kind === 'owner' ||
     query.thread_id !== undefined ||
     query.source_message_id !== undefined ||
-    query.available === '1' ||
-    query.available === 'true'
+    availableOnly(query.available)
   )
     return;
   return one(
@@ -130,16 +125,17 @@ function taskFilters(
   query: z.output<typeof listQuery>,
   indexedAssignment: boolean,
 ) {
-  const { available, archived, assigned_to: assigned, thread_id: thread } = query;
+  const { available, archived, assigned_to: assigned, status, thread_id: thread } = query;
   const filters: Filter[] = [
     [access('t'), principal.id],
     ['t.rowid>CAST(? AS INTEGER)', query.after],
   ];
-  if (available === '1' || available === 'true')
+  if (availableOnly(available))
     filters.push(["t.available_to_agents=1 AND t.status='open' AND t.archived=0"]);
-  filters.push(...statusFilter(query.status));
+  if (status === 'active') filters.push(["t.status<>'done'"]);
+  else if (hasValue(status)) filters.push(['t.status=?', status]);
   if (archived !== 'all') filters.push(['t.archived=?', Number(archived)]);
-  if (!indexedAssignment && assigned !== undefined && assigned !== '')
+  if (!indexedAssignment && hasValue(assigned))
     filters.push([
       '(t.requested_to=? OR t.accepted_by=? OR t.blocked_on=?)',
       assigned,
@@ -164,7 +160,7 @@ export const listTasks = operation({
     args: {
       ...toolTaskPage,
       ...toolTaskCompact,
-      status: z.enum(['open', 'accepted', 'blocked', 'done', 'active']).optional(),
+      status: z.enum([...statuses, 'active']).optional(),
       assigned_to: identifier.optional(),
       thread_id: identifier.optional(),
       source_message_id: identifier.optional(),
@@ -174,7 +170,7 @@ export const listTasks = operation({
     request: ({ limit: count, compact: brief, available, ...args }) => ({
       query: {
         ...args,
-        limit: count === undefined ? undefined : String(count),
+        limit: count?.toString(),
         compact: flagValue(brief),
         available: flagValue(available),
       },
@@ -205,7 +201,7 @@ export const listTasks = operation({
     );
     const page = rows.slice(0, query.limit);
     const items = page.map(({ task_cursor: _cursor, ...task }) =>
-      present(project(c, task), query.compact ? 'compact' : 'list'),
+      present(c, { task }, query.compact ? 'compact' : 'list'),
     );
     return reply({
       items,
@@ -236,7 +232,7 @@ export const readTask = operation({
   responses: z.object({ task: z.xor([TaskSchema, TaskCompact]) }),
   admit: admitTask,
   run: (c, { query }, task) =>
-    reply({ task: present(project(c, task), query.compact ? 'compact' : 'full') }),
+    reply({ task: present(c, { task }, query.compact ? 'compact' : 'full') }),
 });
 export const readHistory = operation({
   client: 'get_task_history',
@@ -252,7 +248,7 @@ export const readHistory = operation({
       params: { id: args.task_id },
       query: {
         after: args.after,
-        limit: args.limit === undefined ? undefined : String(args.limit),
+        limit: args.limit?.toString(),
       },
     }),
   },
@@ -295,7 +291,7 @@ export const readRevision = operation({
       'Read a saved task snapshot, including an earlier result, under current task and linked-context access. Historical state is not current ownership or permission.',
     args: {
       task_id: identifier,
-      revision: z.int().min(1).max(9007199254740990),
+      revision: taskRevision,
       ...toolTaskCompact,
     },
     request: (args) => ({
@@ -310,12 +306,12 @@ export const readRevision = operation({
   responses: z.object({
     task: z.xor([TaskSchema, TaskCompact]),
     historical: z.literal(true),
-    current_revision: z.int().min(1).max(9007199254740990),
+    current_revision: taskRevision,
   }),
   admit: admitTask,
   run(c, { params, query }, task) {
     const selected = Number(params.revision);
-    if (!Number.isSafeInteger(selected) || selected > 9007199254740990)
+    if (!Number.isSafeInteger(selected) || selected > maxTaskRevision)
       fail(400, 'invalid_field', 'Use a positive revision returned by a task read.');
     const saved = one(
       c.env.DB,
@@ -326,7 +322,11 @@ export const readRevision = operation({
     );
     if (!saved) fail(404, 'not_found', 'Task revision not found.');
     return reply({
-      task: present(project(c, snapshot(saved.snapshot), task), query.compact ? 'compact' : 'full'),
+      task: present(
+        c,
+        { task: snapshot(saved.snapshot), current: task },
+        query.compact ? 'compact' : 'full',
+      ),
       historical: true,
       current_revision: task.revision,
     });

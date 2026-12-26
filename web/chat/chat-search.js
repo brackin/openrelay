@@ -2,7 +2,7 @@
 // Quick full-text message search (Cmd+K / Ctrl+K): debounced live search across authorized
 // conversations, keyboard navigation, safe DOM highlight marks, and direct message jump.
 /** @import { Chat } from './chat-state.js' */
-import { $, el, reconcileChildren } from '../shared/dom.js';
+import { $, button, el } from '../shared/dom.js';
 import { messageTime } from '../shared/time.js';
 import { openMessageTarget } from './chat-jumps.js';
 import { plural } from './chat-people.js';
@@ -16,40 +16,34 @@ import { plural } from './chat-people.js';
 const DEBOUNCE_MS = 160;
 const EMPTY_PROMPT = 'Type keywords to search channels and direct messages.';
 
-/** Extracts unique lower-cased search tokens for safe client-side `<mark>` highlighting. @param {string} query */
-function highlightTokens(query) {
+/** Compile the literal search terms once per query, shared by all results. @param {string} query */
+function highlightPattern(query) {
   const words = query.match(/[\p{L}\p{N}_]+/gu) ?? [];
-  return [...new Set(words.map((word) => word.toLowerCase()))].filter(Boolean).slice(0, 8);
-}
-
-/** Appends `text` into `container`, wrapping token prefix matches in `<mark>` without innerHTML.
- * @param {HTMLElement} container @param {string} text @param {string[]} tokens */
-function appendHighlighted(container, text, tokens) {
-  if (!tokens.length) {
-    container.textContent = text;
-    return;
-  }
+  const tokens = [...new Set(words.map((word) => word.toLowerCase()))].slice(0, 8);
   const escaped = tokens.map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const pattern = new RegExp(`(${escaped.join('|')})`, 'giu');
-  let cursor = 0;
-  for (const match of text.matchAll(pattern)) {
-    const start = match.index ?? 0;
-    if (start > cursor) container.append(document.createTextNode(text.slice(cursor, start)));
-    container.append(el('mark', '', match[0]));
-    cursor = start + match[0].length;
-  }
-  if (cursor < text.length) container.append(document.createTextNode(text.slice(cursor)));
+  return escaped.length ? new RegExp(escaped.join('|'), 'giu') : null;
 }
 
-/** Builds one selectable search result row; its ID is what the input names as the active one. @param {SearchHit} hit @param {string[]} tokens @param {(hit: SearchHit) => void} choose */
-function resultRow(hit, tokens, choose) {
+/** @param {HTMLElement} container @param {string} text @param {RegExp | null} pattern */
+function appendHighlighted(container, text, pattern) {
+  let cursor = 0;
+  // matchAll leaves the shared pattern's lastIndex untouched.
+  for (const match of pattern ? text.matchAll(pattern) : []) {
+    if (match.index > cursor) container.append(text.slice(cursor, match.index));
+    container.append(el('mark', '', match[0]));
+    cursor = match.index + match[0].length;
+  }
+  if (cursor < text.length) container.append(text.slice(cursor));
+}
+
+/** Builds one selectable search result row; its ID is what the input names as the active one. @param {SearchHit} hit @param {RegExp | null} pattern @param {(hit: SearchHit) => void} choose */
+function resultRow(hit, pattern, choose) {
   const item = el('li', '', null, { role: 'presentation' });
-  const button = el('button', 'search-result', '', {
+  const control = button('', 'search-result', () => choose(hit), {
     id: 'search-result-' + hit.id,
-    type: 'button',
     role: 'option',
   });
-  button.dataset.message = hit.id;
+  control.dataset.message = hit.id;
   const meta = el('span', 'search-result-meta');
   const channel = hit.thread_kind === 'direct' ? hit.thread_title : '#' + hit.thread_title;
   meta.append(
@@ -59,10 +53,9 @@ function resultRow(hit, tokens, choose) {
     el('time', 'search-result-time', messageTime(hit.created_at), { dateTime: hit.created_at }),
   );
   const snippet = el('span', 'search-result-snippet');
-  appendHighlighted(snippet, hit.snippet, tokens);
-  button.append(meta, snippet);
-  button.addEventListener('click', () => choose(hit));
-  item.append(button);
+  appendHighlighted(snippet, hit.snippet, pattern);
+  control.append(meta, snippet);
+  item.append(control);
   return item;
 }
 
@@ -89,8 +82,8 @@ class SearchDialog {
   /** @param {Chat} chat */
   constructor(chat) {
     this.chat = chat;
-    this.dialog = /** @type {HTMLDialogElement} */ ($('dialog#search-dialog'));
-    this.input = /** @type {HTMLInputElement} */ ($('input#search-input'));
+    this.dialog = $('dialog#search-dialog');
+    this.input = $('input#search-input');
     this.list = $('#search-results');
     this.status = $('#search-status');
   }
@@ -103,7 +96,7 @@ class SearchDialog {
   clearResults(message) {
     this.hits = [];
     this.activeIndex = -1;
-    reconcileChildren(this.list, []);
+    this.list.replaceChildren();
     highlightActive(this.input, this.list, -1);
     this.setStatus(message);
   }
@@ -119,32 +112,27 @@ class SearchDialog {
   }
   /** @param {SearchHit[]} items @param {string} query */
   renderHits(items, query) {
+    if (!items.length) return this.clearResults('No matching messages.');
     this.hits = items;
-    const tokens = highlightTokens(query);
-    reconcileChildren(
-      this.list,
-      items.map((hit) => resultRow(hit, tokens, (selected) => this.choose(selected))),
+    const pattern = highlightPattern(query);
+    this.list.replaceChildren(
+      ...items.map((hit) => resultRow(hit, pattern, (selected) => this.choose(selected))),
     );
-    this.activeIndex = items.length ? 0 : -1;
+    this.activeIndex = 0;
     highlightActive(this.input, this.list, this.activeIndex);
-    if (items.length)
-      this.setStatus(plural(items.length, 'matching message', 'matching messages'), {
-        spoken: true,
-      });
-    else this.setStatus('No matching messages.');
+    this.setStatus(plural(items.length, 'matching message', 'matching messages'), { spoken: true });
   }
   /** @param {string} query */
   async run(query) {
-    const trimmed = query.trim();
-    const current = ++this.requestId;
-    if (!trimmed) return this.clearResults(EMPTY_PROMPT);
+    const request = this.requestId;
+    const current = () => request === this.requestId && this.dialog.open;
     this.setStatus('Searching…');
     try {
-      const data = await this.chat.api('/search?q=' + encodeURIComponent(trimmed) + '&limit=20');
-      if (current !== this.requestId || !this.dialog.open) return;
-      this.renderHits(Array.isArray(data?.items) ? data.items : [], trimmed);
+      const data = await this.chat.api('/search?q=' + encodeURIComponent(query) + '&limit=20');
+      if (!current()) return;
+      this.renderHits(Array.isArray(data?.items) ? data.items : [], query);
     } catch (error) {
-      if (current !== this.requestId || !this.dialog.open) return;
+      if (!current()) return;
       this.clearResults(error instanceof Error ? error.message : 'Search failed.');
     }
   }
@@ -165,14 +153,12 @@ class SearchDialog {
   /** @param {string} value */
   schedule(value) {
     this.cancel();
+    const query = value.trim();
+    if (!query) return this.clearResults(EMPTY_PROMPT);
     // Drop the previous matches now, so Enter cannot open one for an older query.
     this.hits = [];
     this.activeIndex = -1;
-    if (!value.trim()) {
-      this.clearResults(EMPTY_PROMPT);
-      return;
-    }
-    this.timer = window.setTimeout(() => void this.run(value), DEBOUNCE_MS);
+    this.timer = window.setTimeout(() => void this.run(query), DEBOUNCE_MS);
   }
   cancel() {
     this.requestId++;
@@ -197,12 +183,9 @@ export function wireSearch(chat) {
   search.input.addEventListener('input', () => search.schedule(search.input.value));
   search.input.addEventListener('keydown', (event) => {
     if (event.isComposing) return;
-    if (event.key === 'ArrowDown') {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      search.move(1);
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      search.move(-1);
+      search.move(event.key === 'ArrowDown' ? 1 : -1);
     } else if (event.key === 'Enter') {
       event.preventDefault();
       search.activateSelected();

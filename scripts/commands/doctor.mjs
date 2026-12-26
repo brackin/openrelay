@@ -266,78 +266,70 @@ const acknowledgedTurn = (model) =>
   model?.model_started === true &&
   model.acknowledged > 0 &&
   Number.isFinite(Date.parse(model.model_finished_at || ''));
-/** An installed listener's health from its latest check. */
-function listenerHealth(status, now) {
-  const latest = status.last_check;
-  return {
-    active: Boolean(status.active && status.enabled),
-    stale: staleListener(status, now),
-    failedCheck: latest?.success === false && Boolean(latest.error),
-    running: latest?.model_started === true && !latest.model_finished_at && !latest.error,
-    verified: acknowledgedTurn(status.last_model_check),
-  };
-}
-/** @typedef {ReturnType<typeof listenerHealth>} ListenerHealth */
-/** @param {ListenerHealth} health */
-function listenerMode({ active, stale, failedCheck, running, verified }) {
-  if (!active || stale || failedCheck) return 'needs_attention';
-  if (running) return 'checking';
-  return verified ? 'verified' : 'unverified';
-}
-/**
- * What a healthy listener's latest check says.
- * @param {ListenerHealth} health
- */
-function listenerMessage({ running, verified }) {
-  if (running) return 'A model turn is currently checking the mailbox.';
-  if (verified) return 'The active listener has processed and acknowledged a received message.';
-  return 'The listener is active, but successful message processing has not been verified.';
-}
-/**
- * The receiving check for an installed listener, and its next step when it fails.
- * @param {ListenerHealth} health
- * @returns {{ status: string, message: string, next?: string }}
- */
-function listenerOutcome(health) {
-  if (!health.active)
+/** The first problem with an installed listener, in diagnostic priority order. */
+function listenerProblem(status, now) {
+  if (!status.active || !status.enabled)
     return {
-      status: 'fail',
       message: 'The configured CLI listener is stopped or disabled.',
       next: 'Restore the existing listener using the skill; reuse its task instead of creating duplicates.',
     };
-  if (health.stale)
+  if (staleListener(status, now))
     return {
-      status: 'fail',
       message: 'The listener has not reported a recent check.',
       next: 'Inspect the existing process manager or service on the Agent host.',
     };
-  if (health.failedCheck)
+  const latest = status.last_check;
+  if (latest?.success === false && latest.error)
     return {
-      status: 'fail',
       message: 'The latest receiving check failed; messages remain pending.',
       next: 'Inspect runtime access and permissions, then retry the existing listener.',
     };
-  return { status: health.verified ? 'pass' : 'warn', message: listenerMessage(health) };
+  return null;
+}
+/**
+ * A new turn can be running while a previous turn proves successful processing.
+ * @returns {{ mode: 'needs_attention' | 'checking' | 'verified' | 'unverified', verified: boolean, message: string, next?: string }}
+ */
+function listenerOutcome(status, now) {
+  const problem = listenerProblem(status, now);
+  if (problem) return { mode: 'needs_attention', verified: false, ...problem };
+  const latest = status.last_check;
+  const verified = acknowledgedTurn(status.last_model_check);
+  if (latest?.model_started === true && !latest.model_finished_at && !latest.error)
+    return {
+      mode: 'checking',
+      verified,
+      message: 'A model turn is currently checking the mailbox.',
+    };
+  return verified
+    ? {
+        mode: 'verified',
+        verified,
+        message: 'The active listener has processed and acknowledged a received message.',
+      }
+    : {
+        mode: 'unverified',
+        verified,
+        message: 'The listener is active, but successful message processing has not been verified.',
+      };
 }
 /**
  * Receiving through an installed CLI listener.
  * @param {Diagnosis} report
  */
 function checkListenerReceiving({ result, check, advise }, status, now) {
-  const health = listenerHealth(status, now),
-    latest = status.last_check;
+  const { mode, verified, message, next } = listenerOutcome(status, now);
   result.receiving = {
-    mode: listenerMode(health),
-    verified: health.active && !health.stale && !health.failedCheck && health.verified,
+    mode,
+    verified,
     task_id: status.task_id,
     interval_seconds: status.interval_seconds,
-    last_check_at: latest?.checked_at || null,
+    last_check_at: status.last_check?.checked_at || null,
     last_model_at: status.last_model_check?.model_finished_at || null,
     delivery_mode: status.delivery_mode || 'independent',
   };
-  const outcome = listenerOutcome(health);
-  check('receiving', outcome.status, outcome.message);
-  if (outcome.next !== undefined) advise(outcome.next);
+  check('receiving', mode === 'needs_attention' ? 'fail' : verified ? 'pass' : 'warn', message);
+  if (next !== undefined) advise(next);
 }
 /**
  * Any failed check needs attention; otherwise the state says how far receiving is verified.

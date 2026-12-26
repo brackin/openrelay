@@ -178,7 +178,7 @@ test('mailbox search matches quotes, backslashes and line breaks in message text
 test('only the unfiltered totals are reused across authorized pages of the same mailbox', async (t) => {
   const f = await conversationFixture(t);
   const viewer = await f.identity('observer', 'human');
-  const older = (await f.send({ to: [f.a.id], content: 'older' }, f.owner)).data.message;
+  const older = await f.createMessage({ to: [f.a.id], content: 'older' }, f.owner);
   await f.send({ to: [f.a.id], content: 'newer' }, f.owner);
   const path = `/agents/${f.a.id}/mailbox`;
   const changes = () => f.db.prepare('SELECT total_changes() AS n').get().n;
@@ -186,8 +186,8 @@ test('only the unfiltered totals are reused across authorized pages of the same 
   const get = t.mock.method(StatementSync.prototype, 'get');
   const page = (await f.call(path + '?limit=1', f.owner)).data;
   assert.equal(page.items[0].content, 'newer');
-  await expectStatus(403, f.call(path, viewer));
-  await expectStatus(403, f.call(path, f.a));
+  await f.expectCall(403, path, viewer);
+  await f.expectCall(403, path, f.a);
   const next = (await f.call(path + '?status=all&q=older&before=' + page.next_cursor, f.owner))
     .data;
   assert.deepEqual(
@@ -210,19 +210,16 @@ test('only the unfiltered totals are reused across authorized pages of the same 
 test('mailbox totals reflect new deliveries, recipient ACKs and automatic settlement', async (t) => {
   const f = await conversationFixture(t);
   const totals = async () => (await f.call(`/agents/${f.a.id}/mailbox`, f.owner)).data.totals;
-  const root = (await f.send({ to: [f.a.id] }, f.owner)).data.message;
+  const root = await f.createMessage({ to: [f.a.id] }, f.owner);
   assert.deepEqual(await totals(), { total: 1, pending: 1, acked: 0 });
-  const reply = (await f.send({ reply_to: root.id }, f.owner)).data.message;
+  const reply = await f.createMessage({ reply_to: root.id }, f.owner);
   assert.deepEqual(await totals(), { total: 2, pending: 2, acked: 0 });
-  await expectStatus(200, f.call(`/messages/${reply.id}/ack`, { key: f.a.key, method: 'POST' }));
+  await f.expectCall(200, `/messages/${reply.id}/ack`, { key: f.a.key, method: 'POST' });
   assert.deepEqual(await totals(), { total: 2, pending: 1, acked: 1 });
-  await expectStatus(
-    200,
-    f.call(`/topics/${root.id}/closed`, {
-      key: f.owner.key,
-      method: 'PUT',
-      body: { closed: true },
-    }),
-  );
+  await f.expectCall(200, `/topics/${root.id}/closed`, {
+    key: f.owner.key,
+    method: 'PUT',
+    body: { closed: true },
+  });
   assert.deepEqual(await totals(), { total: 2, pending: 0, acked: 2 });
 });

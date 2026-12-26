@@ -3,11 +3,10 @@
 // temporary; nothing reaches a real instance or a real agent installation.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { installCli, runCli, runExecutable } from '../../helpers/cli.mjs';
+import { installCli, runCli, runExecutable, serveCli } from '../../helpers/cli.mjs';
 import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -129,7 +128,7 @@ async function instance(t) {
     advertised: newer,
     log: [],
   };
-  const server = createServer(async (request, response) => {
+  state.url = await serveCli(t, async (request, response) => {
     const path = new URL(request.url, 'http://local').pathname;
     state.log.push(request.method + ' ' + path);
     if (Object.hasOwn(state.files, path)) {
@@ -178,9 +177,6 @@ async function instance(t) {
     if (path === '/api/v1/receiver/wake') return reply({ supported: false, configured: false });
     return reply({ error: { message: 'Not found' } }, 404);
   });
-  await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  t.after(() => new Promise((done) => server.close(done)));
-  state.url = 'http://127.0.0.1:' + server.address().port;
   return state;
 }
 
@@ -230,6 +226,13 @@ async function home(t, url) {
 const run = (file, args, env) =>
   file.endsWith('.mjs') ? runCli(args, file, env) : runExecutable(file, args, env);
 const downloads = (state) => state.log.filter((line) => !line.startsWith('GET /api/'));
+async function unpack(archive, root) {
+  for (const [path, { bytes, mode }] of packageFiles(await readFile(archive))) {
+    const file = join(root, path);
+    await mkdir(join(file, '..'), { recursive: true });
+    await writeFile(file, bytes, { mode });
+  }
+}
 /** The directory's files, with no update or backup file left behind. */
 async function leftovers(directory) {
   return (await readdir(directory)).filter((name) => name.startsWith('.openrelay-'));
@@ -538,12 +541,7 @@ test(
     const state = await instance(t);
     const place = await home(t, state.url);
     const root = join(place.root, 'source');
-    for (const [path, { bytes, mode }] of packageFiles(
-      await readFile('public/openrelay-source.tgz'),
-    )) {
-      await mkdir(join(root, path, '..'), { recursive: true });
-      await writeFile(join(root, path), bytes, { mode });
-    }
+    await unpack('public/openrelay-source.tgz', root);
     const cli = join(root, 'cli', 'openrelay.mjs');
     await mkdir(join(root, '.git'));
     let result = await run(cli, ['update', '--check'], place.env);
@@ -661,11 +659,7 @@ test('a successful listener check updates an installed package without a model t
   const state = await instance(t),
     place = await home(t, state.url);
   const installed = join(place.root, 'tools');
-  for (const [path, { bytes, mode }] of packageFiles(await readFile('dist/openrelay-cli.tgz'))) {
-    const file = join(installed, path);
-    await mkdir(join(file, '..'), { recursive: true });
-    await writeFile(file, bytes, { mode });
-  }
+  await unpack('dist/openrelay-cli.tgz', installed);
   const automationDir = place.profile + '.automation';
   await mkdir(automationDir);
   const runner = join(automationDir, 'runner.json');

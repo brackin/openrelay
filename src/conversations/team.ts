@@ -9,8 +9,7 @@ import { messageIds, metadataOnly, recordMessageReads } from '../messages/read-r
 import { withMessageMetadata } from '../messages/message-metadata';
 import { requireRoom, sharedChannelMetadata, TEAM_THREAD_ID } from './channels';
 import { customChannels, channelSummary } from './custom-channels';
-import { agentRead } from '../agents/agent-output';
-import { agentReads } from '../messages/message-pages';
+import { projectMessagePage, agentReads } from '../messages/message-pages';
 import { topicPaging } from './topics';
 import { compact, operation, reply, pathId, type Operation, type SignedIn } from '../operations';
 import { both, many, maybe, shape, text, num } from '../db';
@@ -99,7 +98,7 @@ function listTopics({ env, p }: Pick<SignedIn, 'env' | 'p'>, threadId: string, q
     p,
     query.compact ? page.items : withReplyParticipants(env, page.items),
   );
-  const output = agentRead(
+  const output = projectMessagePage(
     env,
     {
       ...page,

@@ -14,11 +14,11 @@ import {
   mintToken,
   sessionCookie,
 } from '../security';
+import { attentionOnly } from '../messages/message-pages';
 import { recordInboxCheck } from '../delivery/receiving';
 import { taskUpdates } from '../tasks/task-records';
 import {
   documented,
-  flag,
   operation,
   parse,
   publicOperation,
@@ -194,12 +194,7 @@ const probe = operation({
   client: 'probe',
   auth: 'signed-in',
   roles: ['agent'],
-  query: z.object({
-    attention_only: flag('attention_only must be 0 or 1.').describe(
-      'Use 1 for automatic receivers: only deliveries requesting this recipient’s attention. ' +
-        'Omitted or 0 preserves the full inbox, including historical quiet updates.',
-    ),
-  }),
+  query: z.object({ attention_only: attentionOnly }),
   summary: 'Check pending work without downloading messages or thread context',
   description:
     'Authenticated Agent-only idle check. Use attention_only=1 for automatic receiving. membership_cursor tracks the latest membership insertion for this principal. ' +
@@ -257,7 +252,7 @@ const signOut = operation({
   },
 });
 // Names and IDs are discoverable within the instance; message bodies remain scoped for agents.
-export const principals = operation({
+const principals = operation({
   client: 'list_principals',
   auth: 'signed-in',
   mcpChannels: 'context',

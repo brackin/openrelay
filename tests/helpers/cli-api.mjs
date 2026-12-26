@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { fixtureApi } from './http.mjs';
 import { worker } from './worker.mjs';
 import { migrate, openDatabase } from '../../server/sqlite.mjs';
-import { cliEnv, runCli } from './cli.mjs';
+import { cliEnv, cliProfiles, runCli } from './cli.mjs';
 
 const execute = promisify(execFile),
   origin = 'https://cli-actions.example.test';
@@ -36,22 +36,10 @@ export async function cliApi(
   const agents = [];
   for (const name of names) agents.push(await api('/agents', owner.access_key, { name }));
 
-  const profiles = [];
-  const onboarding = '{"receiving":{"mode":"manual"}}\n';
-  for (const [index, agent] of agents.entries()) {
-    const path = join(directory, 'profile-' + index + '.json');
-    const text =
-      JSON.stringify({
-        url: origin,
-        token: agent.token.token,
-        principal_id: agent.principal.id,
-        receiving: { mode: 'manual' },
-        fixture: 'Preserve the selected profile',
-      }) + '\n';
-    await writeFile(path, text, { mode: 0o600 });
-    await writeFile(path + '.onboarding.json', onboarding, { mode: 0o600 });
-    profiles.push({ path, text });
-  }
+  const profiles = await cliProfiles(directory, origin, agents, {
+    fields: { fixture: 'Preserve the selected profile' },
+    onboarding: '{"receiving":{"mode":"manual"}}\n',
+  });
 
   const requestLog = join(directory, 'requests.jsonl');
   await writeFile(requestLog, '');
@@ -74,7 +62,7 @@ export async function cliApi(
     args,
     { entry = entries[distribution], loseResponse = false, key, input, cwd } = {},
   ) {
-    const childEnv = { ...baseEnv, OPENRELAY_CONFIG: profiles[index].path };
+    const childEnv = { ...baseEnv, OPENRELAY_CONFIG: profiles.paths[index] };
     if (loseResponse) childEnv.OPENRELAY_TEST_LOSE_RESPONSE = '1';
     if (key !== undefined) childEnv.OPENRELAY_IDEMPOTENCY_KEY = key;
     const result = await runCli(args, entry, childEnv, input, cwd);
@@ -83,10 +71,7 @@ export async function cliApi(
         !(result.stdout + result.stderr).includes(agent.token.token),
         'do not expose access keys',
       );
-    for (const { path, text } of profiles) {
-      assert.equal(await readFile(path, 'utf8'), text);
-      assert.equal(await readFile(path + '.onboarding.json', 'utf8'), onboarding);
-    }
+    await profiles.assertUnchanged();
     return result;
   }
   async function success(index, args, options) {

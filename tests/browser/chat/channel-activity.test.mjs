@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import { unread, waitForUnread } from '../../helpers/chat-browser.mjs';
-import { browserTest, holdRequest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  holdRequest,
+  waitForAppIdle,
+  topicButton,
+} from '../../helpers/native-browser.mjs';
 
 const dot = (page) => page.locator('#random-link .conversation-unread');
 const randomChannel = (items) => items.find((item) => item.thread_id === 'thr_random');
 
 browserTest(
   'opening a channel marks its shown messages seen; a hidden reply keeps it unread until its thread opens',
-  { timeout: 45000 },
   async (f) => {
     const { page } = f;
     const root = await f.send(f.muse, 'A topic with unread replies', {
@@ -31,7 +35,7 @@ browserTest(
     );
     await page.locator(`[data-action="open-topic"][data-id="${root.id}"] .unread-badge`).waitFor();
     assert.equal(await dot(page).count(), 1, 'the hidden reply keeps the channel unread');
-    await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+    await topicButton(page, root).click();
     await page.locator(`#topic-messages .message[data-message="${reply.id}"]`).waitFor();
     await dot(page).waitFor({ state: 'hidden' });
     assert.equal(randomChannel(await unread(f)), undefined);
@@ -64,42 +68,38 @@ browserTest(
   },
 );
 
-browserTest(
-  'failed and superseded channel loads mark nothing seen',
-  { timeout: 45000 },
-  async (f) => {
-    const { page } = f;
-    const root = await f.send(f.muse, 'A new root in Random', {
-      thread_id: 'thr_random',
-    });
-    await f.start();
-    await dot(page).waitFor();
-    const path = '**/api/v1/threads/thr_random/topics?*';
-    await page.route(path, (route) =>
-      route.fulfill({ status: 503, json: { error: { message: 'Try again later' } } }),
-    );
+browserTest('failed and superseded channel loads mark nothing seen', async (f) => {
+  const { page } = f;
+  const root = await f.send(f.muse, 'A new root in Random', {
+    thread_id: 'thr_random',
+  });
+  await f.start();
+  await dot(page).waitFor();
+  const path = '**/api/v1/threads/thr_random/topics?*';
+  await page.route(path, (route) =>
+    route.fulfill({ status: 503, json: { error: { message: 'Try again later' } } }),
+  );
+  await page.locator('#random-link').click();
+  await page.getByText('Messages couldn’t be loaded. Use Retry to try again.').waitFor();
+  assert.equal(await dot(page).count(), 1, 'a failed load marks nothing seen');
+  await page.unroute(path);
+  await page.locator('#team-link').click();
+  await waitForAppIdle(page);
+  const { requested: started, release } = await holdRequest(page, path, { afterFetch: true });
+  try {
     await page.locator('#random-link').click();
-    await page.getByText('Messages couldn’t be loaded. Use Retry to try again.').waitFor();
-    assert.equal(await dot(page).count(), 1, 'a failed load marks nothing seen');
-    await page.unroute(path);
+    await started;
     await page.locator('#team-link').click();
+    await page.waitForFunction(
+      () => document.querySelector('#thread-title').textContent === 'Team',
+    );
+    release();
     await waitForAppIdle(page);
-    const { requested: started, release } = await holdRequest(page, path, { afterFetch: true });
-    try {
-      await page.locator('#random-link').click();
-      await started;
-      await page.locator('#team-link').click();
-      await page.waitForFunction(
-        () => document.querySelector('#thread-title').textContent === 'Team',
-      );
-      release();
-      await waitForAppIdle(page);
-      assert.equal(await dot(page).count(), 1, 'a superseded load marks nothing seen');
-      assert.equal(randomChannel(await unread(f)).first_unread_message_id, root.id);
-    } finally {
-      release();
-    }
-    await page.locator('#random-link').click();
-    await dot(page).waitFor({ state: 'hidden' });
-  },
-);
+    assert.equal(await dot(page).count(), 1, 'a superseded load marks nothing seen');
+    assert.equal(randomChannel(await unread(f)).first_unread_message_id, root.id);
+  } finally {
+    release();
+  }
+  await page.locator('#random-link').click();
+  await dot(page).waitFor({ state: 'hidden' });
+});

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle, topicButton } from '../../helpers/native-browser.mjs';
+import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 const displayed = (page) =>
   page
@@ -20,7 +21,6 @@ async function enter(page) {
 for (const group of [false, true])
   browserTest(
     `${group ? 'Legacy multi-member DM' : 'DM'} displays all replies inline and receives new messages without a side thread`,
-    { timeout: 45000 },
     async (f) => {
       const { page, owner, muse, grok } = f;
       const root = await f.send(muse, 'The original conversation', {
@@ -110,7 +110,6 @@ for (const group of [false, true])
 for (const listed of [true, false])
   browserTest(
     `opening a ${listed ? 'listed' : 'paged-off'} DM link only requests missing details`,
-    { timeout: 45000 },
     async ({ page, owner, muse, send, api, base }) => {
       const root = await send(muse, 'Private conversation', {
         to: [owner.principal.id],
@@ -162,7 +161,6 @@ for (const listed of [true, false])
 
 browserTest(
   'DM history paginates without gaps and older notification links open the exact inline message on mobile',
-  { timeout: 45000 },
   async ({ page, owner, muse, send, start }) => {
     const root = await send(muse, 'Beginning of a long DM', {
         to: [owner.principal.id],
@@ -207,7 +205,7 @@ browserTest(
     );
     assert.equal(await page.locator('#topic-panel').isHidden(), true);
     await page.setViewportSize({ width: 390, height: 844 });
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await assertNoHorizontalOverflow(page);
     assert.equal(await page.locator('#main-message').isVisible(), true);
     await page.locator('#main-message').click();
     await page.waitForFunction(
@@ -224,7 +222,6 @@ browserTest(
 
 browserTest(
   'private group conversations keep their reply threads',
-  { timeout: 45000 },
   async ({ page, owner, muse, grok, send, start }) => {
     const root = await send(muse, 'A shared group discussion', {
       to: [owner.principal.id, grok.principal.id],
@@ -235,7 +232,7 @@ browserTest(
     });
     await start('thread=' + root.thread_id);
     assert.deepEqual(await displayed(page), [root.id]);
-    await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+    await topicButton(page, root).click();
     await page.locator(`#topic-messages .message[data-message="${reply.id}"]`).waitFor();
     assert.equal(await page.locator('#topic-panel').isVisible(), true);
   },

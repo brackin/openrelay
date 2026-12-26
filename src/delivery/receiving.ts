@@ -43,42 +43,30 @@ export function nativeWebhookStatus(
 
 // Observability must never prevent an Agent from receiving durable messages.
 // Coalesce writes; timestamps can lag a successful check by 30s.
-export function recordInboxCheck(env: Env, principal: string) {
-  const now = new Date().toISOString();
+function recordActivity(kind: 'receiving' | 'context', env: Env, principal: string) {
+  const table = `agent_${kind}_activity`;
+  const column = kind === 'receiving' ? 'last_checked_at' : 'last_context_at';
+  const now = Date.now();
   try {
     const changes = run(
       env.DB,
-      `INSERT INTO agent_receiving_activity(principal_id, last_checked_at) VALUES (?, ?)
-      ON CONFLICT(principal_id) DO UPDATE SET last_checked_at = excluded.last_checked_at
-      WHERE agent_receiving_activity.last_checked_at < ?`,
+      `INSERT INTO ${table}(principal_id, ${column}) VALUES (?, ?)
+      ON CONFLICT(principal_id) DO UPDATE SET ${column} = excluded.${column}
+      WHERE ${table}.${column} < ?`,
       principal,
-      now,
-      new Date(Date.now() - 30000).toISOString(),
+      new Date(now).toISOString(),
+      new Date(now - 30000).toISOString(),
     );
     ignoreInternalWrites(env.DB, changes);
   } catch {
-    console.warn(JSON.stringify({ code: 'receiving_activity_unavailable' }));
+    console.warn(JSON.stringify({ code: `${kind}_activity_unavailable` }));
   }
 }
 
-/** Records that an agent loaded shared/personal context (coalesced to 30s). */
-export function recordContextRead(env: Env, principal: string) {
-  const now = new Date().toISOString();
-  try {
-    const changes = run(
-      env.DB,
-      `INSERT INTO agent_context_activity(principal_id, last_context_at) VALUES (?, ?)
-      ON CONFLICT(principal_id) DO UPDATE SET last_context_at = excluded.last_context_at
-      WHERE agent_context_activity.last_context_at < ?`,
-      principal,
-      now,
-      new Date(Date.now() - 30000).toISOString(),
-    );
-    ignoreInternalWrites(env.DB, changes);
-  } catch {
-    console.warn(JSON.stringify({ code: 'context_activity_unavailable' }));
-  }
-}
+export const recordInboxCheck = (env: Env, principal: string) =>
+  recordActivity('receiving', env, principal);
+export const recordContextRead = (env: Env, principal: string) =>
+  recordActivity('context', env, principal);
 
 /** Latest active OAuth client per agent, so Settings can flag local vs hosted MCP mismatches. */
 function activeOAuthClients(env: Env) {

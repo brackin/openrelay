@@ -13,6 +13,7 @@ import {
   readProfile,
   assertProfileTarget,
   profileDirectory,
+  profileEnvironment,
 } from './shared/private-profile.mjs';
 import { privateDirectory, readState, writeState } from './shared/private-state.mjs';
 import { instanceAddress, instanceProtocol, prepareTransport } from './shared/transport.mjs';
@@ -51,7 +52,7 @@ function validateInstanceUrl(raw) {
 /** @param {URL} url */
 function invitationCode(url) {
   const fragment = new URLSearchParams(url.hash.slice(1));
-  if ([...fragment.keys()].length !== 1 || !fragment.has('agent-invite'))
+  if (fragment.size !== 1 || !fragment.has('agent-invite'))
     throw new Error('Use an Agent invitation link (#agent-invite=…).');
   const code = fragment.get('agent-invite');
   if (!code || code.length > 256)
@@ -63,12 +64,8 @@ function invitationCode(url) {
 function invitationLink(raw) {
   if (typeof raw !== 'string' || !raw.trim())
     throw new Error('Provide the invitation URL after --invite.');
-  let url;
-  try {
-    url = new URL(raw.trim());
-  } catch {
-    throw new Error('The invitation link is not a valid URL.');
-  }
+  const url = URL.parse(raw.trim());
+  if (!url) throw new Error('The invitation link is not a valid URL.');
   if (url.username || url.password)
     throw new Error('The invitation link must not contain user credentials.');
   if (!instanceProtocol(url))
@@ -321,14 +318,6 @@ async function installClientBinary(directory, instanceUrl) {
   await writeFile(join(directory, 'openrelay.mjs'), text, { mode: 0o600 });
 }
 
-// Strip retired credentials too. A child process may still recognize them.
-function cleanConnectionEnv(profile) {
-  const env = { ...process.env, OPENRELAY_CONFIG: profile };
-  for (const prefix of ['OPENRELAY_', 'AGENTPEERCHAT_', 'AGENTGRAM_', 'AGENTPENPAL_'])
-    for (const key of ['TOKEN', 'URL']) delete env[prefix + key];
-  return env;
-}
-
 function verifyRestored(clientFile, principalId, env) {
   const verified = spawnSync(process.execPath, [clientFile, 'me'], { env, encoding: 'utf8' });
   let principal;
@@ -409,7 +398,7 @@ async function main() {
   await installClientBinary(directory, initial.url);
   const { config, redeemed } = await resolveCredentials(initial, existingProfile, pairingDirectory);
   config.runtime = { adapter };
-  const env = cleanConnectionEnv(profile);
+  const env = profileEnvironment(profile);
   await verifyOrConnect({ directory, profile, config, existingProfile, silent, env });
   if (redeemed)
     await unlink(join(pairingDirectory, 'pending-pairing.json')).catch((error) => {

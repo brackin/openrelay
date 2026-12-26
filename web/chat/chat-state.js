@@ -74,8 +74,8 @@ export const SHARED_CHANNELS = [
  * @typedef {{ epoch: number, selection: number, branchSelection: number, pending: Pending | null, changeQueued: boolean,
  *   snapshotRead: { controller: AbortController, interrupted: boolean } | null,
  *   liveTimer: number | null, rootStatusDirty: boolean, presence: Map<string, any>, presenceAvailable: boolean,
- *   presenceObservedAt: string | null, presenceReceivedAt: number, activityRenderedAt: number, presencePending: object | null,
- *   presenceRequestedAt: number, presenceGeneration: number }} PageState
+ *   presenceObservedAt: string | null, presenceReceivedAt: number, activityRenderedAt: number,
+ *   presencePending: { stale: boolean } | null, presenceRequestedAt: number }} PageState
  * @typedef {PageState & IdentityState} ChatState
  */
 /**
@@ -230,7 +230,6 @@ export function createChatState() {
     activityRenderedAt: 0,
     presencePending: null,
     presenceRequestedAt: 0,
-    presenceGeneration: 0,
     ...identityState(null, null),
   };
 }

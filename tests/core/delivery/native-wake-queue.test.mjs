@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
-import { expectStatus } from '../../helpers/http.mjs';
+import { expectStatusFor } from '../../helpers/http.mjs';
 import { copyFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createHash, createHmac, randomUUID } from 'node:crypto';
-import { worker } from '../../helpers/worker.mjs';
+import { createHmac, randomUUID } from 'node:crypto';
+import { hash, worker } from '../../helpers/worker.mjs';
 import { migrate, openDatabase, tx } from '../../../server/sqlite.mjs';
 import { CLAUDE_FIRE_TEXT, NativeWakeDispatcher } from '../../../server/wake-dispatcher.mjs';
 
@@ -44,13 +44,7 @@ async function fixture(t, { path = ':memory:', fetcher } = {}) {
   for (const id of ['owner', 'a', 'b'])
     db.prepare(
       "INSERT INTO tokens(id,principal_id,hash,label,kind) VALUES(?,?,?,'existing paired key','access')",
-    ).run(
-      'tok-' + id,
-      id,
-      createHash('sha256')
-        .update('key-' + id)
-        .digest('hex'),
-    );
+    ).run('tok-' + id, id, hash('key-' + id));
   db.prepare(
     "INSERT INTO threads(id,title,created_by,kind) VALUES('discussion','Fixture','owner','group')",
   ).run();
@@ -109,7 +103,8 @@ async function fixture(t, { path = ':memory:', fetcher } = {}) {
     );
     return { status: response.status, data: await response.json() };
   };
-  return { db, wake, calls, send, row, advance, due, api, env, clock: () => stamp };
+  const expectApi = expectStatusFor(api);
+  return { db, wake, calls, send, row, advance, due, api, expectApi, env, clock: () => stamp };
 }
 
 test('wake intents commit atomically; quiet Team updates and unconfigured agents never cause outbound calls', async (t) => {
@@ -452,35 +447,26 @@ test('persisted queue and expired in-flight lease recover after restart with the
 test('owner-only native settings reject unsafe targets, redact credentials, and preserve old agent keys', async (t) => {
   const f = await fixture(t);
   // The provider URL matrix lives in wake-webhook.test.mjs. Check the API boundary here.
-  await expectStatus(
-    400,
-    f.api('/agents/a/native-wake', {
-      method: 'PUT',
-      body: { ...target, url: 'https://api2.cursor.sh/automations/webhook/x?secret=yes' },
-    }),
-  );
-  await expectStatus(403, f.api('/agents/a/native-wake', { key: 'key-a' }));
-  await expectStatus(
-    403,
-    f.api('/agents/a/native-wake', { key: 'key-a', method: 'PUT', body: target }),
-  );
-  await expectStatus(401, f.api('/agents/a/native-wake', { key: null }));
-  const sessionHash = createHash('sha256').update('fixture-session').digest('hex');
+  await f.expectApi(400, '/agents/a/native-wake', {
+    method: 'PUT',
+    body: { ...target, url: 'https://api2.cursor.sh/automations/webhook/x?secret=yes' },
+  });
+  await f.expectApi(403, '/agents/a/native-wake', { key: 'key-a' });
+  await f.expectApi(403, '/agents/a/native-wake', { key: 'key-a', method: 'PUT', body: target });
+  await f.expectApi(401, '/agents/a/native-wake', { key: null });
+  const sessionHash = hash('fixture-session');
   f.db
     .prepare(
       "INSERT INTO tokens(id,principal_id,hash,label,kind,parent_id) VALUES('session','owner',?,'Browser','session','tok-owner')",
     )
     .run(sessionHash);
-  await expectStatus(
-    403,
-    f.api('/agents/a/native-wake', {
-      key: null,
-      cookie: 'ag_session=fixture-session',
-      method: 'PUT',
-      body: target,
-      origin: 'https://evil.example',
-    }),
-  );
+  await f.expectApi(403, '/agents/a/native-wake', {
+    key: null,
+    cookie: 'ag_session=fixture-session',
+    method: 'PUT',
+    body: target,
+    origin: 'https://evil.example',
+  });
   const configured = await f.api('/agents/a/native-wake', {
     key: null,
     cookie: 'ag_session=fixture-session',
@@ -534,8 +520,8 @@ test('native settings preserve other connections and coalesce repeated retries',
   const own = await f.api('/receiver/wake', { key: 'key-a' });
   assert.equal(own.data.configured, true);
   assert.equal(own.data.setup_url, 'https://fixture.example/#wake-agent=a');
-  await expectStatus(403, f.api('/receiver/wake', { key: 'key-owner' }));
-  await expectStatus(405, f.api('/receiver/wake', { key: 'key-a', method: 'PUT', body: target }));
+  await f.expectApi(403, '/receiver/wake', { key: 'key-owner' });
+  await f.expectApi(405, '/receiver/wake', { key: 'key-a', method: 'PUT', body: target });
   const status = await f.api('/agents/receiving');
   assert.equal(status.data.items.find((item) => item.id === 'a').wake_webhook.state, 'queued');
   assert.deepEqual(status.data.items.find((item) => item.id === 'a').event_wake, events);
@@ -574,7 +560,7 @@ test('native settings preserve other connections and coalesce repeated retries',
       .get(seq).acked_at,
     null,
   );
-  await expectStatus(200, f.api('/me', { key: 'key-a' }));
+  await f.expectApi(200, '/me', { key: 'key-a' });
   f.advance(60000);
   await f.wake.runOnce();
   assert.equal(f.calls.length, 1);
@@ -587,21 +573,23 @@ test('native webhook writes retain owner, origin and target validation and faile
   const before =
     f.db.prepare("SELECT * FROM native_wake_targets WHERE principal_id='a'").get() ?? null;
   for (const method of ['GET', 'PUT', 'DELETE']) {
-    await expectStatus(
-      403,
-      f.api(path, { key: 'key-a', method, ...(method === 'PUT' ? { body: target } : {}) }),
-    );
-    await expectStatus(
-      401,
-      f.api(path, { key: null, method, ...(method === 'PUT' ? { body: target } : {}) }),
-    );
+    await f.expectApi(403, path, {
+      key: 'key-a',
+      method,
+      ...(method === 'PUT' ? { body: target } : {}),
+    });
+    await f.expectApi(401, path, {
+      key: null,
+      method,
+      ...(method === 'PUT' ? { body: target } : {}),
+    });
   }
   for (const body of [
     { ...target, url: 'https://evil.example/private-target' },
     { ...target, token: '' },
     { ...target, provider: 'muse' },
   ])
-    await expectStatus(400, f.api(path, { method: 'PUT', body }));
+    await f.expectApi(400, path, { method: 'PUT', body });
   assert.deepEqual(
     f.db.prepare("SELECT * FROM native_wake_targets WHERE principal_id='a'").get() ?? null,
     before,
@@ -610,7 +598,7 @@ test('native webhook writes retain owner, origin and target validation and faile
     .prepare(
       "INSERT INTO tokens(id,principal_id,hash,label,kind,parent_id) VALUES('legacy-session','owner',?,'Browser','session','tok-owner')",
     )
-    .run(createHash('sha256').update('legacy-fixture-session').digest('hex'));
+    .run(hash('legacy-fixture-session'));
   const cookie = 'ag_session=legacy-fixture-session';
   assert.equal(
     (await f.api(path, { key: null, cookie, method: 'DELETE', origin: 'https://evil.example' }))
@@ -949,7 +937,7 @@ test('owners save Claude routine targets only with their exact Fire URL and toke
     { ...claude, url: claude.url.replace('api.anthropic.com', 'api.anthropic.com.evil.test') },
     { ...claude, token: 'not-a-claude-token' },
   ]) {
-    await expectStatus(400, f.api('/agents/a/native-wake', { method: 'PUT', body }));
+    await f.expectApi(400, '/agents/a/native-wake', { method: 'PUT', body });
   }
   const saved = await f.api('/agents/a/native-wake', { method: 'PUT', body: claude });
   assert.equal(saved.status, 200);

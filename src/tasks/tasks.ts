@@ -18,7 +18,6 @@ import {
 } from './task-records';
 import {
   card,
-  postAvailable,
   postEvent,
   receipt,
   recordOperation,
@@ -129,11 +128,12 @@ const createTask = operation({
         ...taskFields.map((field) => task[field]),
       );
       recordOperation(written, true, 'create');
-      if (task.available_to_agents) postAvailable(written, placed);
-      else {
-        const event = task.requested_to === null ? 'created' : 'assigned';
-        postEvent(written, { event, recipients: [task.requested_to] }, placed);
-      }
+      const event = task.available_to_agents
+        ? 'available'
+        : task.requested_to === null
+          ? 'created'
+          : 'assigned';
+      postEvent(written, event, placed);
     });
     return receipt(c, compact, {
       operationId: op.id,

@@ -5,7 +5,14 @@
 /** @import { Thread } from '../types.js' */
 /** @typedef {'create'|'details'|'rename'|'add'|'delete'} Mode */
 import { $, el } from '../shared/dom.js';
-import { avatar, members, absorbPeople, plural } from './chat-people.js';
+import {
+  avatar,
+  members,
+  absorbPeople,
+  absorbThread,
+  plural,
+  threadMetadataPath,
+} from './chat-people.js';
 import { forgetConversation, renderCurrentChannel } from './chat-navigation.js';
 import { renderSidebar } from './chat-sidebar.js';
 import { refresh } from './chat-sync.js';
@@ -41,9 +48,8 @@ function availablePeople({ state }, channel) {
 /** @param {Chat} chat @param {Thread} thread @param {boolean} created */
 function applyChannel(chat, thread, created) {
   const { state } = chat;
-  state.threads.set(thread.id, thread);
+  absorbThread(state, thread);
   state.customChannels.set(thread.id, thread);
-  absorbPeople(state, members(thread));
   if (created) void chat.actions.selectConversation(thread.id);
   else if (state.selected === thread.id) renderCurrentChannel(chat);
   renderSidebar(chat);
@@ -76,9 +82,6 @@ class ChannelDialog {
   }
   get owner() {
     return this.chat.state.me?.kind === 'owner';
-  }
-  get showActions() {
-    return this.mode === 'details' && this.owner;
   }
   get naming() {
     return this.mode === 'create' || this.mode === 'rename';
@@ -172,7 +175,7 @@ class ChannelDialog {
     $('#channel-roster').hidden = deleting || next === 'rename';
     if (!$('#channel-roster').hidden) this.renderRoster();
     $('#channel-note').textContent = description(next, channel);
-    $('#channel-actions').hidden = !this.showActions;
+    $('#channel-actions').hidden = !details || !this.owner;
     cancel.textContent = details ? 'Done' : 'Cancel';
     submit.hidden = details;
     submit.classList.toggle('channel-danger', deleting);
@@ -208,7 +211,7 @@ class ChannelDialog {
     if (!id || !state.customChannels.has(id)) return;
     const current = () => token === this.request && epoch === state.epoch && state.selected === id;
     try {
-      const response = await api('/threads/' + encodeURIComponent(id) + '?metadata_only=1');
+      const response = await api(threadMetadataPath(id));
       if (!current()) return;
       this.channel = response.thread;
       absorbPeople(state, members(this.channel));
@@ -332,9 +335,8 @@ export function wireChannels(chat) {
     }
   });
   $('#channel-options').addEventListener('click', () => void editor.details());
-  $('#channel-add').addEventListener('click', () => editor.show('add'));
-  $('#channel-rename').addEventListener('click', () => editor.show('rename'));
-  $('#channel-delete').addEventListener('click', () => editor.show('delete'));
+  for (const mode of /** @type {const} */ (['add', 'rename', 'delete']))
+    $('#channel-' + mode).addEventListener('click', () => editor.show(mode));
   name.addEventListener('input', () => editor.update());
   search.addEventListener('input', () => editor.filter());
   search.addEventListener('keydown', (event) => {

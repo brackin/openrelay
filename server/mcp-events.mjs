@@ -31,31 +31,24 @@ const VERIFY_WINDOW = 60000,
 /** @param {string} value */
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 
-// How a verified subscription is written at `savedAt`: expiry, revision and the secret rotation
-// window.
+// Rotate the revision and allow the old key briefly on a secret change.
+// Renewing the same key keeps any existing rotation window.
 /** @param {QueueRow | undefined} prior @param {Target} target @param {number} savedAt */
 function renewal(prior, target, savedAt) {
-  const rotated = prior && prior.secret !== target.secret;
+  const rotated = !!prior && prior.secret !== target.secret;
   const revived = !prior || prior.expires_at <= savedAt;
   return {
     savedAt,
     expires: savedAt + target.ttl,
     rotated,
     revived,
-    revision: !prior || rotated || revived ? randomUUID() : prior.revision,
-    ...previousSecret(prior, rotated, savedAt),
-  };
-}
-// A rotation keeps the old secret valid for a while; otherwise the current window stays.
-/**
- * @param {QueueRow | undefined} prior @param {boolean | undefined} rotated @param {number} savedAt
- * @returns {{ previous: string | null, previousUntil: number | null }}
- */
-function previousSecret(prior, rotated, savedAt) {
-  if (rotated && prior) return { previous: prior.secret, previousUntil: savedAt + ROTATION };
-  return {
-    previous: prior?.previous_secret ?? null,
-    previousUntil: prior?.previous_secret_until ?? null,
+    revision: rotated || revived ? randomUUID() : prior.revision,
+    ...(rotated
+      ? { previous: prior.secret, previousUntil: savedAt + ROTATION }
+      : {
+          previous: prior?.previous_secret ?? null,
+          previousUntil: prior?.previous_secret_until ?? null,
+        }),
   };
 }
 
@@ -327,39 +320,38 @@ export class McpEventsService extends McpEventDelivery {
    * @param {Subscription} subscription
    */
   queueSubscription({ binding, id, savedAt, rotated, revived }) {
-    const failed = this.db
-      .prepare("SELECT 1 FROM mcp_event_queue WHERE subscription_id=? AND state='failed'")
-      .get(id);
-    const restart = Number(revived || (rotated && !!failed));
+    const restart =
+      revived ||
+      (rotated &&
+        !!this.db
+          .prepare("SELECT 1 FROM mcp_event_queue WHERE subscription_id=? AND state='failed'")
+          .get(id));
     this.db
       .prepare(`INSERT INTO mcp_event_queue(subscription_id,target_seq,state,next_attempt_at,updated_at)
-          SELECT ?,COALESCE(MAX(d.message_seq),0),CASE WHEN COUNT(d.message_seq)>0 THEN 'queued' ELSE 'idle' END,
-            CASE WHEN COUNT(d.message_seq)>0 THEN ? ELSE NULL END,? FROM deliveries d WHERE d.recipient_id=? AND d.acked_at IS NULL AND d.wake_requested=1
+          SELECT :id,COALESCE(MAX(message_seq),0),CASE WHEN MAX(message_seq) IS NOT NULL THEN 'queued' ELSE 'idle' END,
+            CASE WHEN MAX(message_seq) IS NOT NULL THEN :readyAt END,:savedAt
+          FROM deliveries WHERE recipient_id=:principal AND acked_at IS NULL AND wake_requested=1
           ON CONFLICT(subscription_id) DO UPDATE SET
-            target_seq=MAX(target_seq,excluded.target_seq),accepted_seq=CASE WHEN ? THEN 0 ELSE accepted_seq END,
-            state=CASE WHEN ? THEN excluded.state WHEN ? AND state='sending' THEN 'queued' ELSE state END,
-            next_attempt_at=CASE WHEN ? THEN excluded.next_attempt_at WHEN ? AND state='sending' THEN MAX(?,cooldown_until) ELSE next_attempt_at END,
-            lease_id=CASE WHEN ? THEN NULL ELSE lease_id END,lease_until=CASE WHEN ? THEN NULL ELSE lease_until END,
-            attempts=CASE WHEN ? THEN 0 ELSE attempts END,batch_seq=CASE WHEN ? THEN NULL ELSE batch_seq END,
-            event_id=CASE WHEN ? THEN NULL ELSE event_id END,event_body=CASE WHEN ? THEN NULL ELSE event_body END,updated_at=excluded.updated_at`)
-      .run(
+            target_seq=MAX(target_seq,excluded.target_seq),
+            accepted_seq=CASE WHEN :restart THEN 0 ELSE accepted_seq END,
+            state=CASE WHEN :restart THEN excluded.state WHEN :rotated AND state='sending' THEN 'queued' ELSE state END,
+            next_attempt_at=CASE WHEN :restart THEN excluded.next_attempt_at WHEN :rotated AND state='sending' THEN MAX(:readyAt,cooldown_until) ELSE next_attempt_at END,
+            lease_id=CASE WHEN :releaseLease THEN NULL ELSE lease_id END,
+            lease_until=CASE WHEN :releaseLease THEN NULL ELSE lease_until END,
+            attempts=CASE WHEN :restart THEN 0 ELSE attempts END,
+            batch_seq=CASE WHEN :restart THEN NULL ELSE batch_seq END,
+            event_id=CASE WHEN :restart THEN NULL ELSE event_id END,
+            event_body=CASE WHEN :restart THEN NULL ELSE event_body END,
+            updated_at=excluded.updated_at`)
+      .run({
         id,
-        savedAt + COALESCE,
+        readyAt: savedAt + COALESCE,
         savedAt,
-        binding.principal_id,
-        restart,
-        restart,
-        Number(rotated),
-        restart,
-        Number(rotated),
-        savedAt + COALESCE,
-        Number(rotated || revived),
-        Number(rotated || revived),
-        restart,
-        restart,
-        restart,
-        restart,
-      );
+        principal: binding.principal_id,
+        restart: Number(restart),
+        rotated: Number(rotated),
+        releaseLease: Number(rotated || revived),
+      });
   }
   /** @param {any} context @param {unknown} params */
   async unsubscribe(context, params) {
@@ -378,7 +370,7 @@ export class McpEventsService extends McpEventDelivery {
   /** @param {string} principal */
   async status(principal) {
     const agent = this.requireAgent(principal);
-    const pending = this.pending(principal),
+    const pending = this.pendingWake(principal, 'count', Number.MAX_SAFE_INTEGER) ?? 0,
       stamp = this.clock();
     const results = /** @type {QueueRow[]} */ (
       this.db
@@ -389,13 +381,14 @@ export class McpEventsService extends McpEventDelivery {
     const subscriptions = results.map((row) =>
       this.subscriptionStatus(row, { agent, pending, stamp }),
     );
+    const active = subscriptions.filter((s) => s.active);
     return {
       supported: true,
-      configured: subscriptions.some((s) => s.active),
-      active_subscriptions: subscriptions.filter((s) => s.active).length,
+      configured: active.length > 0,
+      active_subscriptions: active.length,
       subscriptions,
-      automatic_wake: subscriptions.some((s) => s.active && s.state !== 'failed'),
-      pending_count: pending.count,
+      automatic_wake: active.some((s) => s.state !== 'failed'),
+      pending_count: pending,
       cooldown_seconds: COOLDOWN / 1000,
       max_attempts_per_hour: MAX_DELIVERIES,
       accepted_means:
@@ -425,7 +418,7 @@ export class McpEventsService extends McpEventDelivery {
           .all(principal, id || null, id || null)
       );
       const stamp = this.clock(),
-        pending = this.pending(principal);
+        targetSeq = this.pendingWake(principal, 'latest', Number.MAX_SAFE_INTEGER);
       for (const row of results) {
         if (this.ended(row, stamp)) continue;
         this.db
@@ -434,9 +427,9 @@ export class McpEventsService extends McpEventDelivery {
           lease_id=NULL,lease_until=NULL,last_accepted_at=NULL,last_http_status=NULL,updated_at=?
           WHERE subscription_id=? AND state NOT IN (${activeStates.map(() => '?').join(',')}) AND (lease_id IS NULL OR lease_until<=?)`)
           .run(
-            pending.latest?.seq ?? 0,
-            pending.count ? 'queued' : 'idle',
-            Number(pending.count > 0),
+            targetSeq ?? 0,
+            targetSeq !== null ? 'queued' : 'idle',
+            Number(targetSeq !== null),
             stamp + COALESCE,
             stamp,
             row.id,

@@ -1,16 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { captureProof } from '../../helpers/browser.mjs';
+import { captureProof, settleLayout } from '../../helpers/browser.mjs';
 import {
   browserTest,
   nativeBrowserFixture as fixture,
   waitForAppIdle,
+  topicButton,
 } from '../../helpers/native-browser.mjs';
 
-const settle = (page) =>
-  page.evaluate(
-    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-  );
 async function discussion(f) {
   const root = await f.send(f.owner, 'What should we ship next?');
   await f.send(f.muse, 'An inbox that makes the messages waiting on you easy to find.', {
@@ -56,10 +53,10 @@ test(
     await page.setViewportSize(viewport);
     await f.start();
     await page.locator('#main-message').fill('Keep my channel draft');
-    await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+    await topicButton(page, root).click();
     await page.locator('#topic-messages .message').last().waitFor();
     await page.locator('#topic-message').fill('Keep my thread draft');
-    await settle(page);
+    await settleLayout(page);
     assert.equal(await page.locator('body > .topbar').isHidden(), true);
     const sidebar = await page.locator('#sidebar').boundingBox();
     assert.equal(sidebar.y, 0);
@@ -95,7 +92,7 @@ test(
     await page.locator('.sidebar-lists').evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
-    await settle(page);
+    await settleLayout(page);
     assert.ok(await page.locator('.sidebar-lists').evaluate((element) => element.scrollTop > 0));
     assert.deepEqual(
       await page.locator('.sidebar-footer').boundingBox(),
@@ -134,7 +131,7 @@ test(
     ]) {
       await page.setViewportSize(viewport);
       await page.locator('#open-nav').click();
-      await settle(page);
+      await settleLayout(page);
       assert.equal(await page.locator('#sidebar').isVisible(), true);
       assert.equal(await page.locator('#conversation').isHidden(), true);
       assert.equal(await page.locator('#sidebar .brand').isVisible(), true);
@@ -157,7 +154,7 @@ test(
       if (viewport.width === 320) await captureProof(page, 'workspace-shell/mobile-navigation.png');
       await page.locator('#close-nav').click();
       assert.equal(await page.locator('#conversation').isVisible(), true);
-      await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
+      await topicButton(page, root).click();
       await page.locator('#topic-messages .message').last().waitFor();
       assert.equal(await page.locator('#conversation').isVisible(), viewport.width >= 800);
       const composer = await page.locator('#topic-composer').boundingBox();
@@ -190,7 +187,6 @@ browserTest(
 
 browserTest(
   'sidebar lists direct and group chats under their own headings, with group chats always shown',
-  { timeout: 45000 },
   async ({ page, send, muse, owner, api, grok, start }) => {
     const direct = await send(muse, 'A direct preview', {
       to: [owner.principal.id],

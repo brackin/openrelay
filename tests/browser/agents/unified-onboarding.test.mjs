@@ -3,7 +3,6 @@ import { browserTest } from '../../helpers/native-browser.mjs';
 
 browserTest(
   'unified Connect Agent dialog saves up-front role/voice, enables Codex auto-wake + MCP in one prompt, and updates the live checklist',
-  { timeout: 45000 },
   async (f) => {
     const { page, base, owner, api } = f;
     await f.start();

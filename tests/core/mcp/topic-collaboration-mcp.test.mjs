@@ -24,17 +24,16 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
     const context = await a.call('get_context', {});
     assert.equal(context.release.latest_cli_version, packageVersion);
     assert.ok(context.release.capabilities.includes('topic_catch_up'));
-    const root = (await f.send({ thread_id: 'thr_team', content: 'Choose an approach' })).data
-      .message;
-    const reply = (
-      await f.send(
-        { thread_id: 'thr_team', reply_to: root.id, content: 'One simple approach' },
-        { key: f.b.key },
-      )
-    ).data.message;
-    const last = (
-      await f.send({ thread_id: 'thr_team', reply_to: root.id, content: 'An additional fact' })
-    ).data.message;
+    const root = await f.createMessage({ thread_id: 'thr_team', content: 'Choose an approach' });
+    const reply = await f.createMessage(
+      { thread_id: 'thr_team', reply_to: root.id, content: 'One simple approach' },
+      { key: f.b.key },
+    );
+    const last = await f.createMessage({
+      thread_id: 'thr_team',
+      reply_to: root.id,
+      content: 'An additional fact',
+    });
     const first = await a.call('catch_up_topic', {
       topic_root_id: root.id,
       after: String(root.seq),
@@ -57,7 +56,7 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
       [last.id],
     );
     assert.equal(next.has_more, false);
-    const privateRoot = (await f.send({ to: [f.c.id], content: 'Private context' })).data.message;
+    const privateRoot = await f.createMessage({ to: [f.c.id], content: 'Private context' });
     const before = await unchanged(f);
     const denied = await b.call('catch_up_topic', { topic_root_id: privateRoot.id, after: '0' });
     assert.equal(denied.error.status, 404, 'catch-up keeps private context private');

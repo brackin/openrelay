@@ -1,5 +1,8 @@
 @import './profile-icons.css';
-@import './agents.css';
+@import './agents-shell.css';
+@import './agents-wizard.css';
+@import './agents-detail.css';
+@import './agents-responsive.css';
 @import './modal.css';
 @import './receiving-status.css';
 @import './access.css';

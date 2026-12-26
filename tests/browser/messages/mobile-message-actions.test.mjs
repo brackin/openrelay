@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle, topicButton } from '../../helpers/native-browser.mjs';
 
 async function bounds(locator) {
   return locator.evaluate((element) => element.getBoundingClientRect().toJSON());
@@ -71,7 +71,7 @@ browserTest(
         true,
         'the test exercises grouped messages',
       );
-      await page.locator(`[data-action="open-topic"][data-id="${discussion.id}"]`).click();
+      await topicButton(page, discussion).click();
       await page.locator(`#topic-messages [data-message="${continuation.id}"]`).waitFor();
       for (const message of [reply, continuation]) {
         const row = page.locator(`#topic-messages [data-message="${message.id}"]`);
@@ -111,7 +111,6 @@ browserTest(
 
 browserTest(
   'phone navigation expanded state follows the drawer across workspace views',
-  { timeout: 45000 },
   async ({ page, start }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await start();

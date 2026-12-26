@@ -86,8 +86,7 @@
   fill: currentColor;
   stroke-width: 1;
 }
-.message-media:hover .message-media-toggle,
-.message-media:focus-within .message-media-toggle,
+.message-media:is(:hover, :focus-within) .message-media-toggle,
 .message-media:not([data-playback='playing']) .message-media-toggle {
   opacity: 1;
   pointer-events: auto;

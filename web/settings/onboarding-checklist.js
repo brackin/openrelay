@@ -4,9 +4,7 @@
 /** @import { Agent } from './settings-session.js' */
 import { $, el, reconcileChildren } from '../shared/dom.js';
 import { agentWake } from './wake-status.js';
-import { supportsAutoWake, supportsMcpAddon } from './agent-handoff.js';
-
-const HOSTED_MCP_APPS = new Set(['chatgpt', 'claude']);
+import { isHostedMcp, supportsAutoWake, supportsMcpAddon } from './agent-hosts.js';
 
 /** Syncs automatic-reply and local-MCP checkboxes when the chosen host changes. @param {string} host */
 export function syncNewAgentOptions(host) {
@@ -67,7 +65,7 @@ export function renderHostSteps(host) {
 /** Describes why a local loopback OAuth client won't receive hosted MCP Events. @param {Agent | undefined} agent @param {string} host */
 export function oauthMismatchMessage(agent, host) {
   const client = agent?.oauth_client;
-  if (!agent || !client?.is_loopback || !HOSTED_MCP_APPS.has(host)) return '';
+  if (!client?.is_loopback || !isHostedMcp(host)) return '';
   if (host === 'chatgpt')
     return `Connected via local ${client.name} (${client.redirect_host}), not ChatGPT Plugins. MCP tools work, but MCP Events (inbox.ready) will not activate from a local client. Connect via ChatGPT → Plugins for Dot cloud events, or switch to Codex with openrelay listen for local auto-replies.`;
   return `Connected via local ${client.name} (${client.redirect_host}). Hosted MCP callbacks cannot reach a local loopback client; reconnect from the hosted app or run openrelay listen locally.`;

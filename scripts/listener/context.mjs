@@ -11,8 +11,8 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { instanceApi } from '../shared/transport.mjs';
-import { hasCredentials, readProfile } from '../shared/private-profile.mjs';
-import { readState, takeLock, writeState as privateWrite } from '../shared/private-state.mjs';
+import { conflictingOverrides, hasCredentials, readProfile } from '../shared/private-profile.mjs';
+import { readState, takeLock } from '../shared/private-state.mjs';
 import { route } from '../shared/routes.mjs';
 
 /**
@@ -20,7 +20,7 @@ import { route } from '../shared/routes.mjs';
  * native runtime answers each message itself, and an independent recipe (no mode) runs one
  * model turn over the pending page.
  * @typedef {import('./native-runtime.mjs').NativeRecipe} NativeRecipe
- * @typedef {{ mode?: undefined, preload_start?: boolean, argv: string[], cwd: string, timeout_seconds: number, input_protocol?: 'openrelay-wake-v1', result_protocol?: undefined }} IndependentRecipe
+ * @typedef {{ mode?: undefined, preload_start?: boolean, argv: string[], cwd: string, timeout_seconds: number, input_protocol?: 'openrelay-wake-v1', result_protocol?: 'codex' | 'claude' }} IndependentRecipe
  * @typedef {NativeRecipe | IndependentRecipe} RunnerRecipe
  */
 /**
@@ -207,11 +207,7 @@ export async function createContext(loaded, createRoot) {
  * @param {ListenerContext} ctx
  */
 function checkOverrides({ env, identity }) {
-  const { OPENRELAY_URL: url, OPENRELAY_TOKEN: token } = env;
-  if (
-    (url && url.replace(/\/$/, '') !== identity.url.replace(/\/$/, '')) ||
-    (token && token !== identity.token)
-  )
+  if (conflictingOverrides(identity, env))
     throw new Error(
       'Clear conflicting URL / TOKEN environment overrides before using automation with this private profile.',
     );
@@ -234,30 +230,19 @@ export function connectionEnv(ctx) {
 }
 /** Whether this command runs inside a turn of the listener it names. @param {ListenerContext} ctx */
 export const insideOwnTurn = ({ env, profile }) => env.OPENRELAY_LISTENER_TURN === profile;
-/**
- * Runs one CLI command as the profile and parses its JSON output. Each CLI request has its own
- * 30-second deadline; this outer bound only catches a hung subprocess, so a slow start on a
- * loaded host is not reported as a runtime timeout.
- * @param {ListenerContext} ctx
- * @param {string[]} parts
- * @param {NodeJS.ProcessEnv} [extra]
- */
-export const call = async (ctx, parts, extra = {}) =>
-  JSON.parse(
-    await processRun([process.execPath, ctx.cli, ...parts], {
-      env: { ...connectionEnv(ctx), ...extra },
-      timeout: 120000,
-    }),
-  );
-/**
- * The authenticated principal, which must be the profile's own.
+/** Verify the exact CLI the host will run. The outer timeout allows for a slow startup
+ * and the command's own 30-second request deadlines.
  * @param {ListenerContext} ctx
  */
 export async function verifyIdentity(ctx) {
-  const actual = (await call(ctx, ['me'])).principal;
+  const output = await processRun([process.execPath, ctx.cli, 'me'], {
+    env: connectionEnv(ctx),
+    timeout: 120000,
+  });
+  const actual = JSON.parse(output).principal;
   if (actual?.id !== ctx.identity.principal_id)
     throw new Error('Connection key does not match the saved profile identity.');
-  return actual;
+  if (actual.kind !== 'agent') throw new Error('Listener requires the matching Agent identity.');
 }
 /**
  * A state file, or null when it was written for another identity or instance.
@@ -268,18 +253,6 @@ export async function identityState({ identity }, path) {
   const value = await readJSON(path);
   return value?.principal_id === identity.principal_id && value.url === identity.url ? value : null;
 }
-/**
- * The first page of attention mail. Preflight reads only identify pending work; quiet reaction
- * progress is left for the agent's own inbox read, even for a private preload.
- * @param {boolean} [preload] Include the first compact page with current identity and policy.
- * @param {ListenerContext} ctx
- */
-export const pendingPage = (ctx, preload = false) =>
-  ctx.api(route('check_inbox'), {
-    query: preload
-      ? '?after=0&limit=10&attention_only=1&compact=1&include_context=1&reaction_limit=5'
-      : '?after=0&limit=100&attention_only=1',
-  });
 /** Validate both mailbox probes against the saved identity. */
 function checkedProbe(answer, principalId) {
   if (answer?.agent?.id !== principalId)
@@ -310,38 +283,3 @@ export async function probeMailbox(ctx, native = false) {
   }
   return checkedProbe(answer, ctx.identity.principal_id);
 }
-// Only our own delivery ACK counts. A peer's receipt or a read timestamp is insufficient.
-const handled = (ctx, row) =>
-  Boolean(row.recipients?.some((r) => r.recipient_id === ctx.identity.principal_id && r.acked_at));
-export const acknowledged = async (ctx, id) =>
-  handled(ctx, await ctx.api(route('get_message_receipts', id)));
-
-/** Verify one conversation in one read. Reject partial or reordered pages before saving progress.
- * @param {ListenerContext} ctx @param {string} thread @param {string[]} ids */
-export async function threadAcknowledgments(ctx, thread, ids) {
-  const { items } = await ctx.api(route('get_thread_receipts', thread), {
-    query: '?message_ids=' + ids.map(encodeURIComponent).join(','),
-  });
-  if (
-    !Array.isArray(items) ||
-    items.length !== ids.length ||
-    items.some((row, i) => row?.message_id !== ids[i] || !Array.isArray(row.recipients))
-  )
-    throw new Error('Incomplete thread receipts.');
-  return ids.filter((_, i) => !handled(ctx, items[i]));
-}
-/**
- * Records a failed check in status.json.
- * @param {ListenerContext} ctx
- * @param {string} checkedAt
- * @param {Error} error
- * @returns {Promise<void>}
- */
-export const recordFailure = (ctx, checkedAt, error) =>
-  privateWrite(ctx.paths.status, {
-    principal_id: ctx.identity.principal_id,
-    url: ctx.identity.url,
-    checked_at: checkedAt,
-    success: false,
-    error: error.message,
-  });

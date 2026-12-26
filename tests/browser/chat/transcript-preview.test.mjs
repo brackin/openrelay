@@ -3,7 +3,6 @@ import { browserTest, holdRequest, waitForAppIdle } from '../../helpers/native-b
 
 browserTest(
   'a slow DM reopen previews the newest page with its own days and sender runs',
-  { timeout: 45000 },
   async ({ page, owner, muse, send, start, app }) => {
     const ids = [];
     const stamp = app.database.prepare('UPDATE messages SET created_at=? WHERE id=?');
@@ -76,7 +75,6 @@ browserTest(
 
 browserTest(
   'a failed reopen clears the preview and Retry restores the live channel and draft',
-  { timeout: 45000 },
   async ({ page, owner, send, start }) => {
     const message = await send(owner, 'Team context');
     await start();

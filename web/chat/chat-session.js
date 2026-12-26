@@ -153,20 +153,6 @@ async function enter(chat) {
   chat.liveUpdates.start(me.id);
   await refresh(chat, true, opening);
 }
-/** @param {Chat} chat @param {string} key */
-async function signIn(chat, key) {
-  const { state, api } = chat;
-  // Fence old identity requests before exchanging a same-page private link.
-  leave(chat);
-  const epoch = state.epoch;
-  try {
-    await api('/session', { method: 'POST', data: { access_key: key } });
-    if (epoch !== state.epoch) return;
-    await enter(chat);
-  } catch (error) {
-    if (epoch === state.epoch && !unauthorized(error)) showBootError(chat, error.message);
-  }
-}
 // hash is the address's, or a same-page link's that a route update has since replaced.
 /** @param {Chat} chat @param {string} [hash] */
 export async function boot(chat, hash = location.hash) {
@@ -187,11 +173,15 @@ export async function boot(chat, hash = location.hash) {
   const key = params.get('access_key') || params.get('key');
   if (key) {
     history.replaceState(null, '', location.pathname + location.search);
-    await signIn(chat, key);
-    return;
+    // Fence old identity requests before exchanging a same-page private link.
+    leave(chat);
   }
   const epoch = state.epoch;
   try {
+    if (key) {
+      await chat.api('/session', { method: 'POST', data: { access_key: key } });
+      if (epoch !== state.epoch) return;
+    }
     await enter(chat);
   } catch (error) {
     if (epoch !== state.epoch) return;

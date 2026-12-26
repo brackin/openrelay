@@ -22,11 +22,11 @@ import {
   recordMessageReads,
 } from '../messages/read-receipts';
 import { withPageMetadata } from '../messages/message-metadata';
-import { agentRead } from '../agents/agent-output';
-import { agentReads, messagePaging } from '../messages/message-pages';
+import { projectMessagePage, agentReads, messagePaging } from '../messages/message-pages';
 import { listThreads, order, principalSummary, threadSummary } from './thread-list';
 import {
   compact,
+  documented,
   identifier,
   toolMembers,
   operation,
@@ -63,7 +63,7 @@ const createThread = operation({
   mcpChannels: 'fresh',
   // A direct chat takes its title from the other participant, so title is checked only for groups.
   body: z.object({
-    title: z.unknown().optional().meta({ type: 'string', minLength: 1, maxLength: 120 }),
+    title: documented({ type: 'string', minLength: 1, maxLength: 120 }),
     members: principalIds('members'),
     kind: threadKind.optional().meta({ default: 'group' }),
   }),
@@ -169,10 +169,9 @@ const readThreadReceipts = operation({
     'Recipients reflect actual delivery records, including inactive identities; read_at and acked_at are independent. ' +
     'A missing read time means no recorded retrieval, not proof of unread. Missing/private/cross-thread IDs return 404; malformed or more than 50 IDs return 400.',
   responses: z.object({ items: z.array(MessageReceipts) }),
-  run({ env, p }, { params, query: { message_ids: ids } }) {
-    threadAccess(env, params.id, p);
-    const messages = threadMessageReferences(env, params.id, ids);
-    return reply({ items: messageReceipts(env, messages) });
+  run(c, { params, query: { message_ids: ids } }) {
+    const messages = threadMessageReferences(c, params.id, ids);
+    return reply({ items: messageReceipts(c.env, messages) });
   },
 });
 
@@ -215,7 +214,7 @@ function threadHistory(
   query: Parameters<typeof messageHistory>[2] & { compact: boolean },
 ) {
   const page = withPageMetadata(env, p, messageHistory(env.DB, { thread }, query));
-  const output = agentRead(
+  const output = projectMessagePage(
     env,
     { ...page, peer_reads: peerReads(env.DB, p.id, thread) },
     query.compact,

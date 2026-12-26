@@ -1,7 +1,7 @@
 // @ts-check
 // Settings → Workspace and connection diagnostics. The Settings session owns identity.
 import { createAppExperience } from '../shared/pwa.js';
-import { renderRows, tree } from './settings-content.js';
+import { disableControls, renderRows, tree } from './settings-content.js';
 import { ReceivingPage } from './receiving-status.js';
 import { toast, openModal, field, closeModal, showSecret } from '../shared/modal.js';
 import { $, el, button, returnFocus } from '../shared/dom.js';
@@ -130,20 +130,13 @@ export function show(next) {
   }
   if (view === 'receiving') receivingPage.render();
 }
-/** @param {boolean} disabled */
-function disableMessaging(disabled) {
-  for (const node of /** @type {NodeListOf<HTMLButtonElement>} */ (
-    document.querySelectorAll('[data-start-thread]')
-  ))
-    node.disabled = disabled;
-}
 /** Opens a direct conversation. Signing out or leaving Workspace before it starts cancels the redirect. @param {string} id */
 async function startThread(id) {
   if (!state.me || startingThread) return;
   const page = navigation,
     epoch = state.epoch;
   startingThread = true;
-  disableMessaging(true);
+  disableControls('[data-start-thread]', true);
   await attempt(async () => {
     const result = await api('/threads', {
       method: 'POST',
@@ -153,7 +146,7 @@ async function startThread(id) {
   });
   if (epoch === state.epoch) {
     startingThread = false;
-    disableMessaging(false);
+    disableControls('[data-start-thread]', false);
   }
 }
 

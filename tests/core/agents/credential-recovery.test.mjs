@@ -5,7 +5,7 @@ import { setup, setupApi } from '../../helpers/setup-api.mjs';
 import { conversationFixture, origin } from '../../helpers/conversation-api.mjs';
 
 async function fixture(t) {
-  const { db, call } = setupApi();
+  const { db, call, expectCall } = setupApi();
   t.after(() => db.close());
   const created = await call('/setup', {
     body: { name: 'Owner', setup_secret: setup },
@@ -16,7 +16,7 @@ async function fixture(t) {
     db
       .prepare("SELECT id FROM tokens WHERE principal_id=? AND kind='access'")
       .get(owner.principal.id) ?? null;
-  return { db, call, owner, ownerToken };
+  return { db, call, expectCall, owner, ownerToken };
 }
 
 test('a failed human credential write rolls back invite redemption so retry can complete', async (t) => {
@@ -65,7 +65,7 @@ test('last-key protection ignores expired replacements and preserves revocation 
   const blocked = await revoke(f.ownerToken.id);
   assert.equal(blocked.status, 409);
   assert.equal(blocked.data.error.code, 'last_access_key');
-  await expectStatus(200, f.call('/me', { key: f.owner.access_key }));
+  await f.expectCall(200, '/me', { key: f.owner.access_key });
   await expectStatus(200, revoke(expired.data.token.id));
   f.db
     .prepare('UPDATE tokens SET revoked_at=? WHERE id=?')
@@ -80,8 +80,8 @@ test('last-key protection ignores expired replacements and preserves revocation 
     body: { label: 'Saved replacement' },
   });
   await expectStatus(200, revoke(f.ownerToken.id));
-  await expectStatus(401, f.call('/me', { key: f.owner.access_key }));
-  await expectStatus(200, f.call('/me', { key: replacement.data.token.token }));
+  await f.expectCall(401, '/me', { key: f.owner.access_key });
+  await f.expectCall(200, '/me', { key: replacement.data.token.token });
 });
 
 test('a credential that depends on the revoked key is not a recovery replacement', async (t) => {
@@ -111,10 +111,10 @@ test('a credential that depends on the revoked key is not a recovery replacement
     f.db
       .prepare('UPDATE tokens SET revoked_at=?,expires_at=? WHERE id=?')
       .run(revoked, expires, parent.data.token.id);
-    await expectStatus(401, f.call('/me', { key: child.data.token.token }));
+    await f.expectCall(401, '/me', { key: child.data.token.token });
     await expectStatus(409, revokeOwner());
   }
-  await expectStatus(200, f.call('/me', { key: f.owner.access_key }));
+  await f.expectCall(200, '/me', { key: f.owner.access_key });
 });
 
 test('a badly pasted access key is refused as invalid, not reported as an outage', async (t) => {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { captureProof } from '../../helpers/browser.mjs';
+import { captureProof, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 const capture = (page, name) =>
@@ -11,7 +11,6 @@ const capture = (page, name) =>
 
 browserTest(
   'Access stays readable at narrow widths with long names and device labels, and its forms remain usable',
-  { timeout: 45000 },
   async ({ page, api, owner, base, app }) => {
     const invitation = await api('/invites', owner.access_key, {});
     const contact = await api('/invites/redeem', null, {
@@ -36,10 +35,7 @@ browserTest(
     await waitForAppIdle(page);
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 740 });
-      assert.ok(
-        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-        `Access must not overflow the ${width}px viewport`,
-      );
+      await assertNoHorizontalOverflow(page, `Access must not overflow the ${width}px viewport`);
       for (const selector of ['.principal-card', '.table-scroll', '.settings-nav']) {
         assert.ok(
           await page

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { migrate } from '../../../server/sqlite.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
+import { capturePlans, planDetails } from '../../helpers/query-plans.mjs';
 
 test('sender index backfills retained message counts after later migrations already ran', async (t) => {
   const { db } = await conversationFixture(t, { beforeMigration: '0041' });
@@ -50,15 +51,12 @@ test('sender index backfills retained message counts after later migrations alre
 });
 
 test('conversation totals and indexed sender counts include replies and task cards exactly once', async (t) => {
-  const { db, call, send, b } = await conversationFixture(t);
+  const { db, call, expectCall, send, b } = await conversationFixture(t);
   const root = () => send({ thread_id: 'thr_team' }, { idempotencyKey: 'first' });
   const first = (await root()).data.message;
   await expectStatus(200, root());
   await expectStatus(201, send({ reply_to: first.id }, { key: b.key }));
-  await expectStatus(
-    200,
-    call('/messages/' + first.id, { method: 'PATCH', body: { content: 'Changed' } }),
-  );
+  await expectCall(200, '/messages/' + first.id, { method: 'PATCH', body: { content: 'Changed' } });
   await expectStatus(201, send({ to: [b.id] }));
   const task = {
     title: 'Count this card once',
@@ -66,25 +64,15 @@ test('conversation totals and indexed sender counts include replies and task car
     post_to_chat: {},
     idempotency_key: 'one-card',
   };
-  await expectStatus(201, call('/tasks', { body: task }));
+  await expectCall(201, '/tasks', { body: task });
   assert.equal((await call('/tasks', { body: task })).data.replayed, true);
-  const prepare = db.prepare.bind(db);
-  const plans = [];
-  db.prepare = (sql) => {
-    if (sql.includes("'sent_count'"))
-      plans.push(
-        prepare('EXPLAIN QUERY PLAN ' + sql)
-          .all()
-          .map((row) => row.detail),
-      );
-    return prepare(sql);
-  };
+  const plans = capturePlans(db, (sql) => sql.includes("'sent_count'"), planDetails);
   const { status, data } = await call('/threads?sort=activity&order=desc');
   assert.equal(status, 200);
   assert.equal(data.items.find((item) => item.id === 'thr_team').message_count, 3);
   assert.equal(data.items.find((item) => item.id === 'thr_random').message_count, 0);
-  const count = prepare('SELECT COUNT(*) AS n FROM messages WHERE thread_id=?');
-  const sent = prepare('SELECT COUNT(*) AS n FROM messages WHERE thread_id=? AND sender_id=?');
+  const count = db.prepare('SELECT COUNT(*) AS n FROM messages WHERE thread_id=?');
+  const sent = db.prepare('SELECT COUNT(*) AS n FROM messages WHERE thread_id=? AND sender_id=?');
   for (const thread of data.items) {
     assert.equal(thread.message_count, count.get(thread.id).n);
     for (const person of thread.participants)

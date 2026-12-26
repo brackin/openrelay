@@ -11,6 +11,9 @@ export function requireArgs(args, count) {
 }
 
 export const editCommands = ['edit', 'edit_message'];
+// Help, --profile and --compact must all skip the same values that message input consumes.
+export const messageValueOptions = (command) =>
+  editCommands.includes(command) ? ['--file'] : ['--file', '--mention', '--idempotency-key'];
 
 /** @param {unknown} value */
 export function jsonObject(value) {
@@ -52,6 +55,9 @@ export function unexpected(command, value, { allowed, usage }) {
 // Message, topic, task and linked record IDs share one shape.
 export const recordId = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value);
 export const bigCursor = (value) => BigInt(value) > 9223372036854775807n;
+// Canonical decimal text for a nonnegative SQLite integer, including values beyond 2^53.
+export const decimalCursor = (value) =>
+  typeof value === 'string' && /^(0|[1-9]\d{0,18})$/.test(value) && !bigCursor(value);
 
 /**
  * The command a typo most likely meant: one within two edits, or (with prefixes) the only one it
@@ -167,12 +173,6 @@ export function sendKey(value, maximum = 128) {
 /** @param {string} value */
 export const looksLikeOption = (value) => /^(?:--|-[A-Za-z])/.test(value) && !/\s/.test(value);
 
-/** @param {string | undefined} value @param {string} usage */
-function optionValue(value, usage) {
-  if (!value || value.startsWith('--')) throw new Error(usage);
-  return value;
-}
-
 /**
  * Read message options up to the first --. Only sends may choose recipients or a retry key.
  * @param {string} command
@@ -182,21 +182,18 @@ function optionValue(value, usage) {
 function messageArguments(command, values, usage) {
   /** @type {{ text: string[], mentions: string[], path?: string, all: boolean, key?: string }} */
   const parsed = { text: [], mentions: [], all: false };
-  const editing = editCommands.includes(command);
-  /** @type {Record<string, (value:string)=>void>} */
-  const takes = {
-    '--file': (value) => {
+  const options = messageValueOptions(command);
+  const switches = editCommands.includes(command) ? [] : ['--all'];
+  function take(flag, value) {
+    if (!value || value.startsWith('--')) throw new Error(usage);
+    if (flag === '--mention') parsed.mentions.push(value);
+    else if (flag === '--file') {
       if (parsed.path !== undefined) throw new Error(usage);
       parsed.path = value;
-    },
-  };
-  const switches = editing ? [] : ['--all'];
-  if (!editing) {
-    takes['--mention'] = (value) => void parsed.mentions.push(value);
-    takes['--idempotency-key'] = (value) => {
+    } else {
       if (parsed.key !== undefined) throw new Error('Use --idempotency-key once.');
       parsed.key = sendKey(value);
-    };
+    }
   }
   for (let index = 0; index < values.length; index++) {
     const value = values[index];
@@ -207,10 +204,9 @@ function messageArguments(command, values, usage) {
     if (switches.includes(value)) {
       if (parsed.all) throw new Error(usage);
       parsed.all = true;
-    } else if (Object.hasOwn(takes, value)) {
-      takes[value](optionValue(values[++index], usage));
-    } else if (looksLikeOption(value)) {
-      const allowed = [...Object.keys(takes), '--compact', ...switches];
+    } else if (options.includes(value)) take(value, values[++index]);
+    else if (looksLikeOption(value)) {
+      const allowed = [...options, '--compact', ...switches];
       throw unexpected(command, value, { allowed, usage });
     } else parsed.text.push(value);
   }
