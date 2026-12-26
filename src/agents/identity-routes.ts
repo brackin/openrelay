@@ -19,6 +19,8 @@ import { recordInboxCheck } from '../delivery/receiving';
 import { taskUpdates } from '../tasks/task-records';
 import {
   documented,
+  ifMatch,
+  receiptHeader,
   operation,
   parse,
   publicOperation,
@@ -132,6 +134,7 @@ const signInBrowser = publicOperation({
   method: 'POST',
   path: '/session',
   origin: true,
+  headers: receiptHeader,
   body: z.object({ access_key: secretText('access_key', 256) }),
   summary: 'Exchange a human access key for a browser session',
   description:
@@ -272,6 +275,7 @@ const probe = operation({
 const rename = operation({
   once: true,
   client: 'update_me',
+  headers: ifMatch('principal revision'),
   auth: 'signed-in',
   roles: ['agent'],
   body: z.object({ name }),

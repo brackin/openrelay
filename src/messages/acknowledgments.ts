@@ -3,7 +3,16 @@ import * as z from 'zod/v4';
 import { guardDelivery } from '../delivery/turns';
 import { ackMessage } from '../store';
 import { fail } from '../security';
-import { receiverWrite, identifier, operation, reply, pathId, type Operation } from '../operations';
+import {
+  receiverWrite,
+  identifier,
+  turnHeader,
+  ifMatch,
+  operation,
+  reply,
+  pathId,
+  type Operation,
+} from '../operations';
 import { date, id } from '../api-schemas';
 
 const acknowledgment = z.object({ message_id: id, acked_at: date });
@@ -12,6 +21,10 @@ const acknowledgeMessage = operation({
   client: 'ack_message',
   auth: 'signed-in',
   fence: true,
+  headers: {
+    ...turnHeader,
+    ...ifMatch('message revision for each pending input, or 0 if unedited'),
+  },
   params: pathId,
   summary: 'Acknowledge processing as the delivery recipient',
   description:
@@ -35,6 +48,10 @@ const acknowledgeMessages = operation({
   auth: 'signed-in',
   mcpChannels: 'fresh',
   fence: true,
+  headers: {
+    ...turnHeader,
+    ...ifMatch('message revision for each pending input, or 0 if unedited'),
+  },
   body: z.object({
     message_ids: messageIds.describe('Up to 50 IDs of messages delivered to you.'),
   }),

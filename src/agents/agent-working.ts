@@ -6,7 +6,15 @@ import { checkVersion } from '../write-receipts';
 import { one, many, maybe, num, run, shape, text } from '../db';
 import { readableBy, threadAccess } from '../conversations/conversation-access';
 import { SHARED_CHANNELS } from '../conversations/channels';
-import { browserIdentity, identifier, operation, reply, type Operation } from '../operations';
+import {
+  browserIdentity,
+  identifier,
+  turnHeader,
+  ifMatch,
+  operation,
+  reply,
+  type Operation,
+} from '../operations';
 import { date, nullableId } from '../api-schemas';
 import { BrowserWorkingThread } from '../status-schemas';
 import { fail, hash } from '../security';
@@ -191,6 +199,7 @@ const statusFields = {
 
 const setWorkingStatus = operation({
   once: true,
+  headers: { ...turnHeader, ...ifMatch('working status updated_at, or 0 if absent') },
   client: 'set_working_status',
   auth: 'signed-in',
   roles: ['agent'],

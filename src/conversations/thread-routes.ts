@@ -29,6 +29,8 @@ import {
   documented,
   identifier,
   toolMembers,
+  ifMatch,
+  receiptHeader,
   operation,
   historyQuery,
   parse,
@@ -60,6 +62,7 @@ const threadKind = refuse(z.enum(['group', 'direct']), {
 
 const createThread = operation({
   client: 'create_thread',
+  headers: receiptHeader,
   auth: 'signed-in',
   mcpChannels: 'fresh',
   // A direct chat takes its title from the other participant, so title is checked only for groups.
@@ -191,6 +194,7 @@ const readThreadReceipts = operation({
 
 const renameThread = operation({
   once: true,
+  headers: ifMatch('current thread title'),
   method: 'PATCH',
   path: '/threads/{id}',
   auth: 'signed-in',

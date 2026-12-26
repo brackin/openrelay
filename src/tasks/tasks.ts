@@ -8,6 +8,7 @@ import {
   receiverWrite,
   identifier,
   mcpTool,
+  turnHeader,
   operation,
   type Operation,
   type SignedIn,
@@ -97,6 +98,7 @@ const createTask = operation({
   body: createBody,
   key: taskKey,
   fence: true,
+  headers: turnHeader,
   summary: 'Create a durable task and optional live chat card',
   description:
     'One outcome with one requested owner, distinct from accepted ownership. ' +
@@ -188,6 +190,7 @@ function taskChange(action: Action, summary: string, description = ownership) {
     body: bodies[action],
     key: taskKey,
     fence: true,
+    headers: turnHeader,
     summary,
     description: description + writes,
     responses: TaskMutation,

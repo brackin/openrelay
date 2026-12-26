@@ -6,7 +6,16 @@ import { agentOnly } from './receiver';
 import { nativeWebhookStatus } from './receiving';
 import { validateNativeWakeTarget, INVALID_WAKE_TARGET } from '../../server/wake-target.mjs';
 import { one, shape, text, num } from '../db';
-import { operation, refuse, reply, segment, type Operation, type SignedIn } from '../operations';
+import {
+  ifMatch,
+  receiptHeader,
+  operation,
+  refuse,
+  reply,
+  segment,
+  type Operation,
+  type SignedIn,
+} from '../operations';
 import { beginWrite, checkVersion } from '../write-receipts';
 import { NativeWakeStatus, WakeConfiguration } from '../status-schemas';
 
@@ -106,6 +115,7 @@ const readConnection = operation({
     reply(env.NATIVE_WAKE ? await env.NATIVE_WAKE.status(agent.id) : unsupported),
 });
 const saveConnection = operation({
+  headers: { ...receiptHeader, ...ifMatch('native wake revision') },
   method: 'PUT',
   ...connection,
   body: webhook,
@@ -118,6 +128,7 @@ const saveConnection = operation({
     reply(await service.configure(agent.id, body, approveChange(_c, body))),
 });
 const disconnect = operation({
+  headers: { ...receiptHeader, ...ifMatch('native wake revision') },
   method: 'DELETE',
   ...connection,
   summary: 'Disconnect a native wake connection',
@@ -128,6 +139,7 @@ const disconnect = operation({
     reply(await service.configure(agent.id, null, approveChange(_c, null))),
 });
 const retry = operation({
+  headers: { ...receiptHeader, ...ifMatch('native wake revision') },
   method: 'POST',
   ...connection,
   path: connection.path + '/retry',

@@ -14,6 +14,8 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'Clear conflicting OPENRELAY_URL and OPENRELAY_TOKEN overrides when using a saved profile with the starter bots.',
+      'Let the listener collect remaining inputs on its next check when a managed wake reaches its size limit.',
       'Run openrelay update after an interrupted replacement, even when the executable already shows the new version.',
       'Review outstanding deliveries in listen status if any claimed input remains unfinished after a runner exits.',
       'Use reply_to or input_id for managed direct replies when the same turn claims multiple messages in a conversation.',

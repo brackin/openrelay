@@ -1026,7 +1026,9 @@ test('a preloaded recipe sees the next page and a follow-up check runs only uncl
       '-e',
       `
       const fs = require('node:fs');
-      const { inbox } = JSON.parse(fs.readFileSync(0, 'utf8').split('OPENRELAY_START_JSON').at(-1));
+      const [prompt, data] = fs.readFileSync(0, 'utf8').split('OPENRELAY_START_JSON');
+      require('node:assert/strict').doesNotMatch(prompt, /Continue while inbox.has_more/);
+      const { inbox } = JSON.parse(data);
       fs.writeFileSync('page.json', JSON.stringify({ more: inbox.has_more, ids: inbox.items.map(m => m.id) }));
     `,
     ],
@@ -1082,4 +1084,58 @@ test('an unfinished claim beyond the first 50 receipts is reported on the first 
   assert.equal(status.success, false);
   assert.match(status.error, /already claimed/);
   assert.equal((await run()).model_started, false);
+});
+
+test('managed envelopes reserve only the messages that fit with the wake instructions', async (t) => {
+  const f = await fixture(t);
+  const profile = join(f.root, 'profile.json');
+  const state = profile + '.automation';
+  const runner = join(state, 'runner.json');
+  await writeState(profile, f.identity);
+  await writeState(runner, {
+    input_protocol: 'openrelay-wake-v1',
+    cwd: f.root,
+    timeout_seconds: 10,
+    argv: [
+      process.execPath,
+      '-e',
+      `
+      const fs = require('node:fs');
+      const input = fs.readFileSync(0);
+      const { messages, has_more } = JSON.parse(input);
+      const ids = messages.map(m => m.id);
+      fs.appendFileSync('pages.jsonl', JSON.stringify({ bytes: input.length, ids, has_more }) + '\\n');
+      fetch(process.env.OPENRELAY_URL + '/api/v1/inbox/ack', {
+        method: 'POST',
+        headers: {Authorization:'Bearer '+process.env.OPENRELAY_TOKEN,'Content-Type':'application/json','X-OpenRelay-Turn':process.env.OPENRELAY_TURN},
+        body: JSON.stringify({message_ids: ids})
+      }).then(r => { if (!r.ok) process.exitCode=1; });
+    `,
+    ],
+  });
+  await writeState(join(state, 'listener.json'), { runner_file: runner });
+  const ids = [];
+  for (let i = 0; i < 16; i++) ids.push((await f.send('x'.repeat(16030))).message.id);
+  const first = await f.call('/inbox?attention_only=1&limit=100', f.identity.token);
+  assert.equal(first.items.length, ids.length);
+  const run = () =>
+    automation(['run'], {
+      cli: resolve('cli/openrelay.mjs'),
+      env: { OPENRELAY_CONFIG: profile, OPENRELAY_AUTO_UPDATE: '0' },
+    });
+  assert.equal((await run()).more_available, true);
+  assert.equal((await run()).pending_after, false);
+  const pages = (await readFile(join(f.root, 'pages.jsonl'), 'utf8'))
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(
+    pages.map((p) => p.has_more),
+    [true, false],
+  );
+  assert.ok(pages.every((p) => p.bytes <= 256 * 1024));
+  assert.deepEqual(
+    pages.flatMap((p) => p.ids),
+    ids,
+  );
 });

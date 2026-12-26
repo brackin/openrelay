@@ -6,7 +6,16 @@ import { checkVersion } from '../write-receipts';
 import { rejectPendingPairings } from './pairing';
 import { fail, hash, id, mintToken, owner, secret, usableToken } from '../security';
 import { avatarValue, newAgentAvatar, newAgentAvatarField } from './avatar';
-import { documented, operation, parse, reply, pathId, text, type Operation } from '../operations';
+import {
+  documented,
+  ifMatch,
+  operation,
+  parse,
+  reply,
+  pathId,
+  text,
+  type Operation,
+} from '../operations';
 import { listInvites, listTokens } from './access-lists';
 import { exists, one, run, tx, shape, text as column } from '../db';
 import { date, id as idSchema, Ok, Principal, PrincipalResponse, Token } from '../api-schemas';
@@ -110,6 +119,7 @@ const updatePrincipal = operation({
   once: true,
   method: 'PATCH',
   path: '/principals/{id}',
+  headers: ifMatch('principal revision'),
   auth: 'owner',
   params: pathId,
   // Fields are checked against the target, in this order, before anything changes.

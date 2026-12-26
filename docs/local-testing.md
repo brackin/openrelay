@@ -52,7 +52,7 @@ Running OpenRelay and verifying a release have different prerequisites.
 | `npm run build:icons` | Regenerates the app, favicon, Apple, maskable and notification artwork from `web/openrelay-mark.svg` | Also part of `build:server` |
 | `npm audit --audit-level=high` | Known dependency vulnerabilities | CI runs it; no build |
 
-Run focused tests while developing. API fixtures bundle `src/` themselves, but browser and installed-client tests need current generated assets:
+Run focused tests while developing. Build first. The shared API fixture loads `dist/server/worker.mjs`, and browser and installed-client tests use generated assets. Rebuild after changing their sources.
 
 ```sh
 npm run build:server
@@ -115,9 +115,9 @@ In the last column, names omit `.test.mjs`. Look under `tests/core/<area>/` or, 
 | Change | Source | Focused checks |
 | --- | --- | --- |
 | Chat metadata and scroll position | `web/messages/message-metadata.js`, `web/messages/message-reactions.js`, `web/messages/reaction-popovers.js`, `web/messages/message-popover.js`, `web/messages/read-receipts.js`, `web/chat/chat-scroll.js` | `browser-metadata-batches`, browser `message-reactions` and `read-receipts` |
-| Workspace invites, keys and profile dialogs | `web/settings/access.js`, `web/settings/access-people.js`, `web/settings/settings-session.js`, `web/shared/modal.js` | Browser `management-ui`, `management-races` and `agent-settings` |
+| Workspace invites, keys and profile dialogs | `src/agents/access-lists.ts`, `web/settings/access.js`, `web/settings/access-people.js`, `web/settings/settings-session.js`, `web/shared/modal.js` | Browser `management-ui`, `management-races` and `agent-settings` |
 | Shared request fields or validation | `src/operation-fields.ts`, `src/validation.ts`, `src/operations.ts` | `openapi`, `mcp`, `node tests/performance/hot-paths.mjs` |
-| Client downloads and packaging | `server/app.mjs`, `scripts/build/cli.mjs`, `scripts/package-server.py` | `server.test.mjs`, `documentation.test.mjs`, `package-release` and the smoke test check the archive |
+| Client downloads and packaging | `scripts/build/fingerprint.mjs`, `server/app.mjs`, `scripts/build/cli.mjs`, `scripts/package-server.py` | `server.test.mjs`, `documentation.test.mjs`, `package-release` and the smoke test check the archive |
 | A new API operation | `operation()` in the owning `src/` module; its list in `src/registry.ts`, response schemas in `src/api-schemas.ts`, `src/status-schemas.ts` or `src/tasks/task-schemas.ts`; `scripts/shared/routes.mjs` when the CLI calls it | `openapi`, `mcp`, the feature's API tests, `cli-conversation-actions` |
 | Removing an API route agents call | Delete the operation, say what to use instead in `scripts/build/release-notes.mjs`, and document the migration for operators | `openapi`, `mcp` |
 | Message search | `src/messages/search.ts`, `migrations/0059_message_search_fts.sql`, `web/chat/chat-search.js` | `search`, `mcp`; browser `search` |
@@ -144,6 +144,7 @@ In the last column, names omit `.test.mjs`. Look under `tests/core/<area>/` or, 
 | Icons | `web/openrelay-mark.svg`, `scripts/build/icons.mjs` | `icons`, browser `pwa-upgrade`; inspect 16–32px legibility and the notification silhouette |
 | CLI | `scripts/agent.mjs`, `cli/openrelay.mjs`, [command modules](architecture.md#agent-clients-and-instructions), `scripts/commands/input.mjs` | `cli-help`, `cli-conversation-actions`, `cli-source-install`, `cli-package`, `web-cli`, `native-wake-cli`, `client-transport`, `standalone-copies` |
 | CLI releases and `update` | `scripts/build/release-notes.mjs`, `scripts/build/release.mjs`, `scripts/update/update.mjs`, `scripts/update/manifest.mjs`, `scripts/update/files.mjs`, `src/client-release.ts`, `web/settings/settings-preferences.js` | `client-release`, `client-update`, `doctor`; browser `cli-updates` |
+| Delivery claims, retries and recovery | `src/delivery/turns.ts`, `src/write-receipts.ts`, `scripts/listener/drains.mjs` | `duplicate-execution`, `credential-recovery`, `listener-process`, `native-delivery` |
 | Local receivers and workspace locks | `scripts/listener/event-stream.mjs`, `scripts/listener/native-runtime.mjs`, `scripts/listener/native-peer.mjs`, `scripts/listener/native-host-cli.mjs`, `scripts/shared/private-state.mjs` | `automation`, `listener-recovery`, `native-delivery`, `native-host-cli`, `native-wake-cli`, `agent-events-native` |
 | Wake delivery | `server/outbox.mjs`, `wake-dispatcher.mjs`, `wake-target.mjs`, `mcp-events.mjs`, `mcp-event-protocol.mjs`, `mcp-event-delivery.mjs`, `webhook-fetch.mjs`; `src/delivery/native-wake.ts`, `src/mcp/mcp-events.ts` | `native-wake-queue`, `mcp-events-native`, `mcp-events-service`, `dispatcher-lifecycle`, `webhook-fetch`, `wake-webhook` |
 | MCP and OAuth | `src/mcp/mcp.ts`, `src/mcp/mcp-oauth.ts`, `src/mcp/mcp-oauth-consent.ts`, `src/mcp/mcp-oauth-tokens.ts`, `src/mcp/mcp-oauth-params.ts` | `mcp`, `mcp-oauth`, `mcp-events-protocol` |

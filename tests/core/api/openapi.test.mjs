@@ -69,6 +69,41 @@ test('each client route is served by exactly one registry operation of its name'
   drifted({ ...others, read_me, check_inbox }, 'read_message');
 });
 
+test('OpenAPI describes the optional safeguards on the routes that enforce them', () => {
+  const headers = (path, method) =>
+    Object.fromEntries(
+      (spec.paths[path][method].parameters ?? [])
+        .filter((p) => p.in === 'header')
+        .map((p) => [p.name, p]),
+    );
+  const inbox = headers('/inbox', 'get');
+  assert.equal(inbox['X-OpenRelay-Managed'].schema.const, '1');
+  assert.equal(inbox['X-OpenRelay-Turn'].schema.format, 'uuid');
+  assert.equal(headers('/messages', 'post')['X-OpenRelay-Input'].schema.maxLength, 80);
+  for (const [path, method] of [
+    ['/messages', 'post'],
+    ['/inbox/ack', 'post'],
+    ['/messages/{id}/ack', 'post'],
+    ['/tasks', 'post'],
+    ['/me/working', 'put'],
+  ]) {
+    const params = headers(path, method);
+    for (const name of [
+      'X-OpenRelay-Turn',
+      'X-OpenRelay-Receiver',
+      'X-OpenRelay-Expected-Principal',
+    ]) {
+      assert.ok(params[name] && !params[name].required, method + ' ' + path + ' ' + name);
+    }
+  }
+  const edit = headers('/messages/{id}', 'patch');
+  assert.match(edit['If-Match'].description, /edited_at/);
+  assert.equal(edit['Idempotency-Key'].schema.maxLength, 160);
+  assert.ok(!edit['Idempotency-Key'].required);
+  assert.ok(!headers('/setup', 'post')['X-OpenRelay-Expected-Principal']);
+  assert.ok(!headers('/me', 'get')['X-OpenRelay-Turn']);
+});
+
 // Check the schema constructs used by these response contracts, including absent
 // optional fields and explicit nulls; no new runtime validator dependency needed.
 function matches(value, schema, path = '$') {
@@ -101,8 +136,11 @@ function matches(value, schema, path = '$') {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
     for (const name of schema.required ?? [])
       assert.ok(Object.hasOwn(value, name), `${path}.${name} is required`);
-    for (const [name, item] of Object.entries(value))
+    for (const [name, item] of Object.entries(value)) {
       if (schema.properties?.[name]) matches(item, schema.properties[name], `${path}.${name}`);
+      else if (schema.properties && !schema.additionalProperties)
+        assert.fail(`${path}.${name} is missing from the published response schema`);
+    }
   }
   if (Array.isArray(value) && schema.items)
     value.forEach((item, index) => matches(item, schema.items, `${path}[${index}]`));
@@ -163,7 +201,7 @@ async function contractFixture(t) {
     assert.ok(operation, documented);
     assert.equal((operation.servers ?? spec.servers)[0].url, root ? '/' : '/api/v1');
     const contract = operation.responses[status] ?? operation.responses.default;
-    matches(data, contract.content['application/json'].schema);
+    matches(data, contract.content['application/json'].schema, `${method} ${path}`);
     for (const [name, header] of Object.entries(contract.headers ?? {}))
       matches(response.headers.get(name), header.schema, name);
     assert.ok(response.headers.get('X-Request-Id'));
@@ -596,6 +634,13 @@ test('browser change contract requires a human cookie session and exposes only s
     status: 403,
   });
   const { data: before } = await call('/browser/changes', { cookie });
+  const guide = await readFile('docs/protocol.md', 'utf8');
+  const [, fields] = guide.match(/\{(messages,reads,threads,[a-z_,]+)\}/) ?? [];
+  assert.deepEqual(
+    fields?.split(',').sort(),
+    Object.keys(before).sort(),
+    'Document every browser change cursor',
+  );
   assert.deepEqual(Object.keys(before).sort(), [
     'browser_reads',
     'closed_topics',
@@ -640,7 +685,7 @@ test('browser working contract requires a human cookie session and lists only wo
   assert.deepEqual(operation.security, [{ sessionCookie: [] }]);
   assert.deepEqual(
     operation.parameters.map((parameter) => parameter.name),
-    ['expected_principal_id'],
+    ['expected_principal_id', 'X-OpenRelay-Expected-Principal'],
   );
   const result = operation.responses[200].content['application/json'].schema;
   assert.deepEqual(result.required.sort(), ['server_time', 'threads']);

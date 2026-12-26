@@ -6,7 +6,7 @@ import { checkVersion } from './write-receipts';
 import release from '../public/openrelay-release.json';
 import type { Env } from './types';
 import { maybe, num, one, run, shape, text } from './db';
-import { operation, refuse, reply, type Operation } from './operations';
+import { ifMatch, operation, refuse, reply, type Operation } from './operations';
 import { ClientRelease, ClientSelfUpdate } from './status-schemas';
 
 /** The response header that names the CLI release, so a client learns it is outdated for free. */
@@ -36,6 +36,7 @@ const readRelease = operation({
 });
 const setSelfUpdate = operation({
   once: true,
+  headers: ifMatch('self-update policy updated_at, or 0 if absent'),
   method: 'PUT',
   path: '/client/self-update',
   auth: 'owner',

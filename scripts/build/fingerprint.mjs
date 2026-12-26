@@ -17,7 +17,14 @@ export function fingerprint(verification = false) {
     'public/**/*.{html,js,css,md,png,svg,mjs,json,tgz,br,gz,woff2,webmanifest,txt}',
     'dist/server/worker.mjs',
   ];
-  if (verification) paths.push('tests/**/*.{mjs,js,ts,json,md}', 'deploy/**/*.{sh,py,service}');
+  if (verification)
+    paths.push(
+      'tests/**/*.{mjs,js,ts,json,md}',
+      'examples/**/*.{mjs,md}',
+      'deploy/**/*.{sh,py,service,md}',
+      '*.md',
+      '.github/**/*.md',
+    );
   const digest = createHash('sha256');
   for (const file of globSync(paths).sort()) {
     if (!lstatSync(file).isFile()) continue;

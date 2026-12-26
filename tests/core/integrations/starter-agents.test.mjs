@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { conversationTurns, runRelayAgent } from '../../../examples/shared/relay-agent.mjs';
@@ -19,6 +22,33 @@ async function waitFor(check, label) {
   }
   assert.fail('Timed out waiting for ' + label);
 }
+
+test('a starter with a saved profile rejects mixed credentials before fetching and checks its identity before listening', async (t) => {
+  const profile = join(await tempDirectory(t, 'relay-starter-'), 'config.json');
+  const url = 'https://workspace.example.test';
+  const token = 'fictional-agent-key';
+  await writeFile(profile, JSON.stringify({ url, token, principal_id: 'agt_echo' }));
+  const original = process.env;
+  t.after(() => {
+    process.env = original;
+  });
+  process.env = { OPENRELAY_CONFIG: profile, OPENRELAY_URL: 'https://other.example.test' };
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (path) => {
+    requests.push(path);
+    return Response.json({ principal: { id: 'agt_other', kind: 'agent' } });
+  });
+  const run = () =>
+    runRelayAgent({ onMessage: handleEchoMessage, signal: AbortSignal.abort(), log() {} });
+  await assert.rejects(run(), /conflict/i);
+  process.env.OPENRELAY_URL = url + '/';
+  process.env.OPENRELAY_TOKEN = 'other-key';
+  await assert.rejects(run(), /conflict/i);
+  assert.deepEqual(requests, []);
+  process.env.OPENRELAY_TOKEN = token;
+  await assert.rejects(run(), /identity/i);
+  assert.deepEqual(requests, [url + '/api/v1/me']);
+});
 
 async function workspace(t) {
   const { url, secret } = await nativeServer(t);

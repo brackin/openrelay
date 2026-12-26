@@ -59,7 +59,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `listener/drains.mjs` | How a check drains pending mail by delivery mode (native runtime or independent model turn) and verifies message ACKs by conversation or in bounded batches. |
 | `listener/event-stream.mjs` | Optional outbound SSE wake client (`GET /api/v1/receiver/events`) for `listen watch` with backoff and graceful fallback on unsupported servers. |
 | `listener/install.mjs` | `listen install`: every check first (manager, recipe, interval, existing listener, identity), then the recipe, PATH launcher, settings and the supervisor or systemd units. |
-| `listener/native-host-cli.mjs` | Runs OpenCode and OpenClaw with a persistent session binding. Cleans up private prompt files even when a checkpoint fails. |
+| `listener/native-host-cli.mjs` | Runs Hermes, OpenCode and OpenClaw with a persistent session binding. Cleans up private prompt files even when a checkpoint fails. |
 | `listener/native-mailbox.mjs` | Drains the receiver mailbox under a lease: runs each message through the engine, fsyncs the result, then ACKs. |
 | `listener/native-peer.mjs` | Manages the resident agent process, correlates JSON-lines requests and waits for a turn to finish or time out. |
 | `listener/native-runtime.mjs` | Native runtime that talks line protocols to host agents, one durable session per mailbox conversation. |

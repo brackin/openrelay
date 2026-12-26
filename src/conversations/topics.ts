@@ -17,6 +17,7 @@ import {
   flagValue,
   identifier,
   limit,
+  ifMatch,
   operation,
   provideOnce,
   historyQuery,
@@ -279,6 +280,7 @@ const readTopic = operation({
 const followTopic = operation({
   once: true,
   client: 'follow_topic',
+  headers: ifMatch('following_revision, or 0 if absent'),
   ...topicAccess,
   mcp: {
     readOnly: false,

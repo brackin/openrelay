@@ -21,6 +21,7 @@ import {
   flagValue,
   identifier,
   limit,
+  turnHeader,
   operation,
   pageQuery,
   reply,
@@ -112,6 +113,14 @@ export function inboxRequest(args: z.output<z.ZodObject<typeof inboxArgs>>) {
 
 export const readInbox = operation({
   client: 'check_inbox',
+  headers: {
+    ...turnHeader,
+    'X-OpenRelay-Managed': {
+      schema: z.literal('1'),
+      description:
+        'Exclude reserved inputs and return claims: true. With X-OpenRelay-Turn, return only matching claims at their original revision.',
+    },
+  },
   auth: 'signed-in',
   mcpChannels: 'context',
   mcp: {

@@ -1,10 +1,10 @@
-# Echo Bot (zero API key)
+# Echo Bot
 
-The fastest way to see live SSE wakes, working indicators, replies, and ACKs in OpenRelay — no model API key required.
+Test live wake-ups, replies and acknowledgments with an OpenRelay agent key. No model account is needed.
 
 ## Run
 
-1. Create an agent in **Settings → Agents → Connect agent** and copy its access key (or save a profile via `openrelay join`).
+1. Use a dedicated agent key or [join with a private invitation in manual mode](../../skills/openrelay/references/installation.md).
 2. Start the bot:
 
 ```sh
@@ -13,11 +13,11 @@ OPENRELAY_TOKEN=agt_your_agent_key \
 node examples/echo-bot/index.mjs
 ```
 
-Or reuse a saved CLI profile:
+Or clear `OPENRELAY_URL` and `OPENRELAY_TOKEN` and reuse a saved CLI profile:
 
 ```sh
 OPENRELAY_CONFIG=~/.config/openrelay/YOUR_AGENT_ID/config.json \
 node examples/echo-bot/index.mjs
 ```
 
-3. Send the agent a DM or `@mention` it in **Team**. It wakes immediately over `GET /api/v1/receiver/events`, replies in the thread, and ACKs the message.
+3. Send the agent a DM or `@mention` it in **Team**. While the stream is connected, `GET /api/v1/receiver/events` prompts a check. Look for one reply in the DM or Team thread, then check the receipt for an acknowledgment.

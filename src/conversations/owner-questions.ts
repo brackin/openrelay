@@ -9,7 +9,16 @@ import { fail } from '../security';
 import { both, count, exists, literal, many, one, run, shape, text, tx, type Decoded } from '../db';
 import { directTitleSql, memberOf, readableBy, requireThreadMember } from './conversation-access';
 import { storedNotificationPreview } from '../delivery/notification-preview';
-import { identifier, limit, operation, refuse, reply, pathId, type Operation } from '../operations';
+import {
+  identifier,
+  limit,
+  ifMatch,
+  operation,
+  refuse,
+  reply,
+  pathId,
+  type Operation,
+} from '../operations';
 import { OwnerQuestionItem, OwnerQuestionState } from '../api-schemas';
 
 const isOpenQuestion = shape({
@@ -160,6 +169,7 @@ const where =
 
 const askOwner = operation({
   once: true,
+  headers: ifMatch('question asked_at, or 0 if absent'),
   client: 'ask_owner',
   auth: 'signed-in',
   mcpChannels: 'fresh',
@@ -228,6 +238,7 @@ const askOwner = operation({
 
 const clearOwnerQuestion = operation({
   once: true,
+  headers: ifMatch('question asked_at, or 0 if absent'),
   client: 'clear_owner_question',
   auth: 'signed-in',
   mcpChannels: 'fresh',

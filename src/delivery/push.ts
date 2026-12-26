@@ -5,7 +5,15 @@ import * as z from 'zod/v4';
 import type { Env } from '../types';
 import { fail, hash, validKey } from '../security';
 import { count, exists, many, one, run, tx, shape, text, record } from '../db';
-import { documented, expectedPrincipal, operation, reply, type Operation } from '../operations';
+import {
+  documented,
+  expectedPrincipal,
+  ifMatch,
+  receiptHeader,
+  operation,
+  reply,
+  type Operation,
+} from '../operations';
 import { id, Ok } from '../api-schemas';
 import { configuration, pushEndpoint } from './push-delivery';
 
@@ -151,6 +159,7 @@ const publicKey = operation({
   run: async ({ env }) => reply({ public_key: (await configuration(env)).public_key }),
 });
 const subscribe = operation({
+  headers: { ...receiptHeader, ...ifMatch('subscription generation, or 0 if absent') },
   method: 'POST',
   path: '/push/subscriptions',
   auth: 'browser',
@@ -204,6 +213,7 @@ const subscribe = operation({
   },
 });
 const unsubscribe = operation({
+  headers: ifMatch('subscription generation'),
   once: true,
   method: 'DELETE',
   path: '/push/subscriptions',

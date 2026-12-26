@@ -84,6 +84,33 @@ process.exitCode = 23;\n`,
   },
 );
 
+test('changes to starter code and operator docs invalidate verification without forcing a server rebuild', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'relay-proof-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = new URL('../../../scripts/build/fingerprint.mjs', import.meta.url);
+  const hashes = async () => {
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { fingerprint } from '${source}'; console.log(fingerprint(), fingerprint(true))`,
+      ],
+      { cwd: root },
+    );
+    return stdout.trim().split(' ');
+  };
+  await mkdir(join(root, 'examples/shared'), { recursive: true });
+  let [build, verified] = await hashes();
+  for (const file of ['examples/shared/relay-agent.mjs', 'README.md']) {
+    await writeFile(join(root, file), 'changed');
+    const [currentBuild, currentVerification] = await hashes();
+    assert.equal(currentBuild, build);
+    assert.notEqual(currentVerification, verified, file);
+    verified = currentVerification;
+  }
+});
+
 test('verification shards cover nested files once without claiming the full suite', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'openrelay-shards-'));
   t.after(() => rm(root, { recursive: true, force: true }));

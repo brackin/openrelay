@@ -4,7 +4,14 @@ import * as z from 'zod/v4';
 import { fail, secureOrLocal } from '../security';
 import { beginWrite } from '../write-receipts';
 import { record } from '../db';
-import { operation, refuse, reply, type Operation, type SignedIn } from '../operations';
+import {
+  receiptHeader,
+  operation,
+  refuse,
+  reply,
+  type Operation,
+  type SignedIn,
+} from '../operations';
 import { agentPath, wakeAgent } from '../delivery/native-wake';
 import { EventWakeStatus } from '../status-schemas';
 
@@ -131,6 +138,7 @@ const disconnectEvents = operation({
   method: 'DELETE',
   ...connection,
   body: selection,
+  headers: receiptHeader,
   summary: 'Disconnect selected MCP Events callbacks',
   description:
     'Stops selected callbacks and deletes their credentials without changing the inbox, agent identity, or Grok Routine. Browser writes require same-origin. An already sent callback cannot be recalled.',
@@ -143,6 +151,7 @@ const retryEvents = operation({
   ...connection,
   path: connection.path + '/retry',
   body: selection,
+  headers: receiptHeader,
   summary: 'Request another inbox check through MCP Events',
   description:
     'Explicit owner action that can start an agent run. No ACK or quota reset; pending transport retries retain their stable event IDs. No callback is sent for an empty attention inbox. Expired or revoked subscriptions must reconnect.',

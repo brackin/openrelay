@@ -150,6 +150,7 @@ export type Operation = Docs & {
   query: z.ZodObject | undefined;
   body: z.ZodType | undefined;
   key: KeySource | undefined;
+  once?: boolean;
   fence: boolean;
   origin: boolean;
   tool: RegisteredTool | undefined;

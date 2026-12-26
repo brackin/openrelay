@@ -6,7 +6,7 @@ import type { Env } from '../types';
 import { checkVersion } from '../write-receipts';
 import { fail } from '../security';
 import { exists, num, one, run, shape, text, tx } from '../db';
-import { operation, refuse, reply, pathId, type Operation } from '../operations';
+import { ifMatch, operation, refuse, reply, pathId, type Operation } from '../operations';
 import { id, nullableDate } from '../api-schemas';
 import { rootAccess } from './topics';
 import { resolveOwnerQuestion } from './owner-questions';
@@ -65,6 +65,7 @@ function close(env: Env, rootId: string, ownerId: string) {
 
 const closeTopic = operation({
   once: true,
+  headers: ifMatch('topic_revision'),
   method: 'PUT',
   path: '/topics/{id}/closed',
   auth: 'owner',

@@ -15,6 +15,8 @@ import {
   identifier,
   issue,
   limit,
+  ifMatch,
+  receiptHeader,
   operation,
   refuse,
   reply,
@@ -377,6 +379,10 @@ function reactionWrite(
 ) {
   return operation({
     client: name,
+    headers: {
+      ...receiptHeader,
+      ...ifMatch('latest reaction event sequence for this message, or 0 if absent'),
+    },
     auth: 'signed-in',
     params: pathId,
     body: emojiBody,

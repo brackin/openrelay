@@ -1,5 +1,6 @@
 // The published OpenAPI document, generated from the operation registry and the response schemas.
 import * as z from 'zod/v4';
+import { receiptHeader } from './operation-fields';
 import { record } from './db';
 import type { KeySource, Operation, ResponseMap, Role } from './operations';
 
@@ -103,7 +104,7 @@ const rolesFor = (op: Operation): Role[] =>
         ? ['owner', 'human', 'agent']
         : ['owner', 'human']);
 const fence =
-  'Optional processing-lease fence returned by POST /receiver/lease. When present, it must match this identity’s unexpired lease; otherwise the send or ACK returns 409 receiver_lease_lost. Omit for ordinary clients that do not use receiver leases.';
+  'Optional processing-lease fence returned by POST /receiver/lease. When present, it must match this identity’s unexpired lease; otherwise the request returns 409 receiver_lease_lost. Omit for ordinary clients that do not use receiver leases.';
 const sharedKey = (field: string) =>
   `Required in either this header or body ${field} (at least one must be present); when both are supplied they must match. ` +
   'Reuse only for the same method, path, request content and expected revision.';
@@ -155,14 +156,22 @@ const fenceParameter = {
   schema: { type: 'string', maxLength: 100, minLength: 1 },
   description: fence,
 };
-/** Query fields, then the idempotency key, origin, receiver fence, other headers and path params. */
+const principalParameter = {
+  name: 'X-OpenRelay-Expected-Principal',
+  in: 'header',
+  schema: { type: 'string', minLength: 1, maxLength: 80 },
+  description: 'Require this signed-in identity. A mismatch returns 409 identity_changed.',
+};
 function parametersOf(op: Operation): Json[] {
+  const signedIn = op.auth !== 'public';
+  const headers = { ...(op.once === true ? receiptHeader : {}), ...op.headers };
   return [
     ...queryParameters(op),
     ...(op.key ? [keyParameter(op.key)] : []),
     ...(op.origin ? [originParameter] : []),
-    ...(op.fence ? [fenceParameter] : []),
-    ...Object.entries(op.headers ?? {}).map(([name, header]) => parameter(name, 'header', header)),
+    ...(signedIn || op.security === 'bearer' ? [principalParameter] : []),
+    ...(op.fence || (signedIn && op.method !== 'GET') ? [fenceParameter] : []),
+    ...Object.entries(headers).map(([name, header]) => parameter(name, 'header', header)),
     ...fieldsOf(op.params).map(([name, field]) =>
       parameter(name, 'path', { schema: field, required: true }),
     ),

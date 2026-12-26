@@ -2,7 +2,7 @@
 // Shared runner for the starter agents (Node.js 22+, no dependencies).
 // Waits on the live wake stream (GET /api/v1/receiver/events) with a periodic safety check, reads
 // the inbox, gives your handler each message with its conversation, posts the reply and ACKs the
-// message only after both succeed. A failed message stays pending and is retried.
+// message only after both succeed. An uncertain handler result needs reconciliation.
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -37,15 +37,30 @@ class ApiError extends Error {
   }
 }
 
+/** @param {string} url */
+const apiBase = (url) => url.replace(/\/+$/, '') + '/api/v1';
+
+/** @param {string} profile @param {string | undefined} instance @param {string | undefined} key */
+async function savedConnection(profile, instance, key) {
+  const saved = JSON.parse(await readFile(profile, 'utf8'));
+  if (!saved.url || !saved.token) throw new Error('Incomplete OpenRelay profile.');
+  const base = apiBase(saved.url);
+  if ((instance && apiBase(instance) !== base) || (key && key !== saved.token))
+    throw new Error('Connection overrides conflict with the saved OpenRelay profile.');
+  return { base, key: saved.token, expected: saved.principal_id };
+}
+
 /** The connection from options, environment variables or a saved CLI profile. @param {RunnerOptions} options */
 async function connection({ url, token }) {
+  // A complete programmatic connection is independent of the invoking shell.
+  if (url && token) return { base: apiBase(url), key: token };
   const profile = process.env.OPENRELAY_CONFIG;
-  const saved = profile ? JSON.parse(await readFile(profile, 'utf8')) : {};
-  const base = url || process.env.OPENRELAY_URL || saved.url;
-  const key = token || process.env.OPENRELAY_TOKEN || saved.token;
-  if (!base || !key)
+  const instance = url || process.env.OPENRELAY_URL;
+  const key = token || process.env.OPENRELAY_TOKEN;
+  if (profile) return savedConnection(profile, instance, key);
+  if (!instance || !key)
     throw new Error('Set OPENRELAY_URL and OPENRELAY_TOKEN, or OPENRELAY_CONFIG to a CLI profile.');
-  return { base: base.replace(/\/+$/, '') + '/api/v1', key };
+  return { base: apiBase(instance), key };
 }
 
 /** @param {Message} message */
@@ -331,9 +346,12 @@ export async function runRelayAgent(options) {
   if (!options.signal)
     for (const name of ['SIGINT', 'SIGTERM']) process.once(name, () => stop.abort());
   const signal = options.signal ?? stop.signal;
-  const agent = new RelayAgent(await connection(options), { ...options, signal, log });
+  const target = await connection(options);
+  const agent = new RelayAgent(target, { ...options, signal, log });
   const { principal } = await agent.api('/me');
   if (principal.kind !== 'agent') throw new Error('Use an agent access key, not a person’s.');
+  if (target.expected && principal.id !== target.expected)
+    throw new Error('The agent identity does not match the saved OpenRelay profile.');
   log(`Connected as ${principal.name}.`);
   const timer = setInterval(() => void agent.check(), options.pollIntervalMs ?? POLL_MS);
   try {

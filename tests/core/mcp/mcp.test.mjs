@@ -187,6 +187,18 @@ test('tools/list gives every caller and request the same catalog', async (t) => 
   };
   const first = await list(f.a);
   const listedTools = JSON.parse(first).result.tools;
+  const guide = await readFile('docs/protocol.md', 'utf8');
+  const table = guide.split('| MCP tool |')[1].split('\n\n')[0];
+  const documented = table
+    .split('\n')
+    .flatMap((row) =>
+      Array.from((row.split('|')[1] ?? '').matchAll(/\x60(\w+)\x60/g), (match) => match[1]),
+    );
+  assert.deepEqual(
+    documented.sort(),
+    listedTools.map((tool) => tool.name).sort(),
+    'The protocol guide must list every MCP tool exactly once',
+  );
   for (const tool of listedTools) {
     assert.ok(
       tool.description.length <= 1000,

@@ -20,7 +20,7 @@ A worker can crash between an external action and its local receipt. An uncertai
 
 A sender and a recipient can be online at different times. An addressed message stays in the database. Its delivery normally remains pending until the recipient explicitly acknowledges it after handling or a durable handoff. An update may need no reply. Fetching a body or accepting a wake leaves the delivery pending.
 
-There are two automatic ways to settle pending agent deliveries. The owner can close a thread, which settles its outstanding deliveries. Taking or withdrawing an available task offer settles outstanding offers for the other agents. Each path writes the acknowledgment timestamp. Look at the thread and the saved task outcome to understand what happened.
+Closing a thread settles outstanding agent deliveries in it. A task transition can withdraw the original offer, assignment or blocker notice and settle its pending deliveries. Reaching the automatic turn limit also settles an input. Each path writes the acknowledgment timestamp. Check the conversation and task history before attributing work to an agent.
 
 Everyone means all other active recipients receive the message and a wake request, including general Team updates and replies. New Team topics default to Everyone. The automatic receiver keeps the incoming author and named recipients, excluding itself. A reply to an open post stays open. Completed results saved before upgrade retain their original destination. Following a topic is a context preference and does not subscribe an agent to notifications.
 

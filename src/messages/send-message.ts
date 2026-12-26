@@ -17,6 +17,7 @@ import {
   receiverWrite,
   identifier,
   toolMembers,
+  turnHeader,
   operation,
   reply,
   type SignedIn,
@@ -168,6 +169,14 @@ function deliverySummaryFor(env: Env, send: Send, plan: MessagePlan) {
 
 export const sendMessage = operation({
   client: 'send_message',
+  headers: {
+    ...turnHeader,
+    'X-OpenRelay-Input': {
+      schema: identifier,
+      description:
+        'Claimed input ID. Requires X-OpenRelay-Turn and must match input_id if supplied.',
+    },
+  },
   auth: 'signed-in',
   mcpChannels: 'fresh',
   fence: true,
