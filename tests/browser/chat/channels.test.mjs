@@ -31,6 +31,37 @@ async function send(page, body) {
   await page.locator('#messages').getByText(body, { exact: true }).waitFor();
   await waitForAppIdle(page);
 }
+
+test('a full page of custom channels stays in the directory and Load more still reaches DMs', async (t) => {
+  const { page, api, owner, muse, start, send } = await nativeBrowserFixture(t);
+  const dm = await send(muse, 'Earlier DM', { to: [owner.principal.id] });
+  for (let i = 0; i < 30; i++) {
+    const { thread } = await api('/channels', owner.access_key, { title: 'Review ' + i });
+    await send(owner, 'Channel activity', { thread_id: thread.id });
+  }
+  const listing = () => page.waitForResponse('**/api/v1/threads?*').then((r) => r.json());
+  const first = listing();
+  await start();
+  assert.deepEqual((await first).items, []);
+  assert.equal(await page.locator('#custom-channels button').count(), 30);
+
+  const more = listing();
+  await page.click('#more-threads');
+  assert.deepEqual(
+    (await more).items.map((row) => row.id),
+    [dm.thread_id, 'thr_random', 'thr_team'],
+  );
+  await page.locator(`#dm-list [data-id="${dm.thread_id}"]`).waitFor();
+  const refresh = listing();
+  await send(muse, 'New Team activity');
+  assert.deepEqual(
+    (await refresh).items.map((row) => row.id),
+    ['thr_team'],
+  );
+  await page.locator('#messages').getByText('New Team activity').waitFor();
+  assert.equal(await page.locator('#group-list .thread-item').count(), 0);
+});
+
 test('create, invite, rename and confirm deletion without losing drafts or duplicating the channel', async (t) => {
   const f = await nativeBrowserFixture(t),
     { page, muse, grok } = f;

@@ -326,8 +326,9 @@ test('automatic and stalled notifications give different guidance and never coun
   const { page, base, key, api } = await workspace(t);
   const { principal } = await api('/agents', key, { name: 'Piper' });
   let failed = false;
-  await page.route('**/api/v1/agents/receiving', async (route) => {
-    const response = await route.fetch();
+  await page.route('**/api/v1/agents/receiving*', async (route) => {
+    // The fixture supplies its own wake state, so always fetch unversioned rows.
+    const response = await route.fetch({ url: base + '/api/v1/agents/receiving' });
     const value = await response.json();
     value.items[0].native_wake = {
       supported: true,

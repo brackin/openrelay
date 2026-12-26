@@ -44,6 +44,9 @@ export async function loadFeed(chat, mode = 'latest') {
             : `/threads/${encodeURIComponent(threadId)}/topics?${query}`,
       ),
     accept: (result) => {
+      // Only Team and DM history include a current roster. The independent sidebar
+      // request can overwrite state.threads with a different snapshot.
+      feed.members = result.thread?.members;
       if (result.thread) {
         state.threads.set(result.thread.id, result.thread);
         absorbPeople(state, members(result.thread));

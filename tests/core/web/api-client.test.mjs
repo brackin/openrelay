@@ -113,9 +113,17 @@ test('network and timeout failures retain each page’s wording and do not retry
     throw options.signal.reason;
   });
   await assert.rejects(createApiClient()('/me'), /Couldn’t confirm the request/);
+  const controller = new AbortController();
+  await assert.rejects(
+    createApiClient()('/browser/changes', { signal: controller.signal }),
+    /Couldn’t confirm the request/,
+  );
+  assert.equal(controller.signal.aborted, false);
   await assert.rejects(createApiClient(settingsOptions)('/me'), {
     message: settingsOptions.networkError,
   });
-  assert.equal(timeout.mock.callCount(), 2);
-  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(timeout.mock.callCount(), 3);
+  assert.equal(fetch.mock.callCount(), 3);
+  for (const call of fetch.mock.calls)
+    assert.equal(call.arguments[1].signal.reason.name, 'TimeoutError');
 });

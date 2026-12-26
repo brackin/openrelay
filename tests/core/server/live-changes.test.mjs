@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { StatementSync } from 'node:sqlite';
 import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture, hash, origin } from '../../helpers/conversation-api.mjs';
 import { migrate } from '../../../server/sqlite.mjs';
@@ -130,6 +131,36 @@ test('compact browser checks do not enroll Team or change activity, and notice m
     'threads',
     'working_statuses',
   ]);
+});
+
+test('idle polls reuse the closed topic count and timestamp until a write or viewer change', async (t) => {
+  const f = await conversationFixture(t);
+  const owner = await f.session();
+  const other = await f.session(await f.identity('observer', 'human'));
+  const root = (await f.send({ thread_id: 'thr_team' })).data.message;
+  const poll = async (cookie = owner) => {
+    const result = await f.call('/browser/changes', { key: null, headers: { Cookie: cookie } });
+    assert.equal(result.status, 200);
+    return result.data.closed_topics;
+  };
+  const get = t.mock.method(StatementSync.prototype, 'get');
+  const scans = () =>
+    get.mock.calls.filter((call) => call.this.sourceSQL.includes('MAX(closed_at)')).length;
+  assert.equal(await poll(), '0:');
+  assert.equal(await poll(), '0:');
+  assert.equal(scans(), 1);
+  const close = (closed) =>
+    f.call('/topics/' + root.id + '/closed', { key: f.owner.key, method: 'PUT', body: { closed } });
+  const closed = await close(true);
+  assert.equal(closed.status, 200);
+  const cursor = '1:' + closed.data.closed_at;
+  assert.equal(await poll(), cursor);
+  assert.equal(await poll(), cursor);
+  assert.equal(scans(), 2);
+  assert.equal(await poll(other), cursor);
+  assert.equal(scans(), 3);
+  await expectStatus(200, close(false));
+  assert.equal(await poll(other), '0:');
 });
 
 test('browser counters preserve SQLite integers and report unavailable storage instead of false empty state', async (t) => {

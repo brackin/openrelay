@@ -23,7 +23,7 @@ export const SHARED_CHANNELS = [
  */
 /**
  * The open conversation's transcript, and an open reply thread with its root message.
- * @typedef {PagedHistory & { threadId: string | null, newCount?: number }} Feed
+ * @typedef {PagedHistory & { threadId: string | null, members?: Person[], newCount?: number }} Feed
  * @typedef {Partial<Message> & { id: string, seq: number }} TopicRoot A reply thread's first message, or a placeholder with its ID until it loads.
  * @typedef {PagedHistory & { root: TopicRoot, thread_id: string | null, channelPosition: FeedPosition | undefined,
  *   lastSeq?: number, replyCount?: number, newCount?: number }} Branch A reply thread; its root's `closed_at` says whether the owner closed it.
@@ -58,18 +58,21 @@ export const SHARED_CHANNELS = [
  * Page state for one signed-in identity, or for none. threads and sending are also read with the
  * selected conversation's key, which is null before one is chosen. transcripts keeps the rows of
  * the last few conversations left, by ID, to show at once when one opens again; they are a
- * preview only, replaced by the conversation's own load.
+ * preview only, replaced by the conversation's own load. draftGroups is absent for a single
+ * array, null if splitting failed, or holds the last successful writes for this identity.
  * @typedef {{ me: Person | null, selected: string | null, view: ViewName, taskId: string | null,
  *   people: Map<string, Person>, threads: Map<string | null | undefined, Thread>, channels: Map<string, Thread>,
  *   customChannels: Map<string,Thread>, channelVersion: number,
  *   channelErrors: Map<string, { thread_id: string, message: string }>, threadPages: { next: string, hasMore: boolean }[],
  *   threadBusy: boolean, threadRefreshQueued: boolean, threadListDirty: boolean, feed: Feed, transcripts: Map<string, Element[]>, branch: Branch | null, pollPage: number,
- *   drafts: Map<string, Draft>, sending: Set<string | null>, syncing: boolean, forceSync: boolean, changes: Changes | null,
+ *   drafts: Map<string, Draft>, draftGroups?: { saved: Map<string, string>, retry: boolean } | null,
+ *   sending: Set<string | null>, syncing: boolean, forceSync: boolean, changes: Changes | null,
  *   detailsRunning: boolean, detailsChanges: Changes | null,
  *   detailsPending: { snapshot: Changes, force: boolean, metadataFresh: boolean } | null, metadataAt: number, retryDelay: number,
  *   working: Working, questions: Questions, edits: EditsLane, ownBrowserReads: bigint }} IdentityState
  * The page's own state, which outlives identities.
  * @typedef {{ epoch: number, selection: number, branchSelection: number, pending: Pending | null, changeQueued: boolean,
+ *   snapshotRead: { controller: AbortController, interrupted: boolean } | null,
  *   liveTimer: number | null, rootStatusDirty: boolean, presence: Map<string, any>, presenceAvailable: boolean,
  *   presenceObservedAt: string | null, presenceReceivedAt: number, activityRenderedAt: number, presencePending: object | null,
  *   presenceRequestedAt: number, presenceGeneration: number }} PageState
@@ -184,6 +187,7 @@ export function identityState(me, selected) {
     branch: null,
     pollPage: 0,
     drafts: new Map(),
+    draftGroups: undefined,
     sending: new Set(),
     syncing: false,
     forceSync: false,
@@ -216,6 +220,7 @@ export function createChatState() {
     branchSelection: 0,
     pending: null,
     changeQueued: false,
+    snapshotRead: null,
     liveTimer: null,
     rootStatusDirty: false,
     presence: new Map(),
