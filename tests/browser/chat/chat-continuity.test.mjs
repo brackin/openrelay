@@ -316,3 +316,94 @@ browserTest(
     assert.equal(await page.locator('#workspace-error-text').textContent(), '');
   },
 );
+
+browserTest(
+  'large draft collections save each keystroke and keep a committed send across a lost response and reload',
+  { timeout: 45000 },
+  async (f, t) => {
+    const { page, owner, muse, team } = f;
+    const root = await f.send(muse, 'Open topic');
+    await f.start('topic=' + root.id);
+    await page.evaluate((id) => {
+      sessionStorage.setItem(
+        'openrelay-drafts:' + id,
+        JSON.stringify(
+          Array.from({ length: 8 }, (_, i) => [
+            'topic:parked' + i,
+            { text: 'x'.repeat(12000), targets: [] },
+          ]),
+        ),
+      );
+    }, owner.principal.id);
+    await page.reload();
+    await page.locator('#topic-root .message').waitFor();
+    const main = page.locator('#main-message');
+    const reply = page.locator('#topic-message');
+    const posted = Promise.withResolvers();
+    const held = Promise.withResolvers();
+    t.after(() => held.resolve());
+    await page.route(
+      '**/api/v1/messages',
+      async (route) => {
+        const response = await route.fetch();
+        posted.resolve({ request: route.request(), status: response.status() });
+        await held.promise;
+        await route.abort('connectionreset');
+      },
+      { times: 1 },
+    );
+    await reply.fill('Preserve my exact reply');
+    await reply.press('Enter');
+    const { request: initial, status } = await posted.promise;
+    assert.equal(status, 201);
+    const attempt = { key: initial.headers()['idempotency-key'], data: initial.postDataJSON() };
+    const topic = 'topic:' + root.id;
+    assert.deepEqual((await savedDrafts(page, owner)).get(topic).attempt, attempt);
+    await main.focus();
+    await main.evaluate((input) => {
+      const setItem = Storage.prototype.setItem;
+      const writes = [];
+      const counts = [];
+      Storage.prototype.setItem = function (key, value) {
+        setItem.call(this, key, value);
+        if (this === sessionStorage) writes.push(value.length);
+      };
+      input.addEventListener('input', () => {
+        counts.push(writes.length);
+        input.dataset.writes = JSON.stringify({ counts, writes });
+      });
+    });
+    await page.keyboard.type('abc');
+    const { counts, writes } = JSON.parse(await main.getAttribute('data-writes'));
+    assert.deepEqual(counts, [1, 2, 3]);
+    assert.ok(writes.every((length) => length < 200));
+    held.resolve();
+    await page.waitForFunction(
+      () => document.querySelector('#topic-send').textContent === 'Retry send',
+    );
+    await page.reload();
+    await page.locator('#topic-root .message').waitFor();
+    assert.equal(await main.inputValue(), 'abc');
+    assert.equal(await reply.getAttribute('readonly'), '');
+    const replay = page.waitForResponse(messagePosted);
+    await reply.press('Enter');
+    const response = await replay;
+    assert.equal(response.request().headers()['idempotency-key'], attempt.key);
+    assert.deepEqual(response.request().postDataJSON(), attempt.data);
+    assert.equal((await response.json()).replayed, true);
+    assert.equal(savedCount(f, attempt.data.content), 1);
+    await page.waitForFunction(() => document.querySelector('#topic-message').value === '');
+    const remaining = await savedDrafts(page, owner);
+    assert.equal(remaining.has(topic), false);
+    assert.equal(remaining.get('thread:' + team.id).text, 'abc');
+    assert.equal(remaining.size, 9);
+    await page.locator('#logout').click();
+    await page.locator('#auth-form').waitFor();
+    assert.equal(
+      await page.evaluate(() =>
+        Object.keys(sessionStorage).some((key) => key.startsWith('openrelay-draft')),
+      ),
+      false,
+    );
+  },
+);

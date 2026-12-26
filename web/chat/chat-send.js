@@ -83,7 +83,7 @@ function prepareAttempt({ state }, prefix, { value, thread }) {
   else if (attention.everyone) data.notify = 'all';
   else data.mentions = attention.selected;
   value.attempt = { key: crypto.randomUUID(), data };
-  saveDrafts(state);
+  saveDrafts(state, PANES[prefix].key(state));
   return true;
 }
 // The server saved the message: the draft empties, and its composer says so while it shows.
@@ -99,7 +99,7 @@ function confirmSend(chat, prefix, { key, value, message }) {
   delete value.expected;
   delete value.manual;
   if (key && value.anchor) switchReplyDraft(state, key);
-  saveDrafts(state);
+  saveDrafts(state, key);
   if (PANES[prefix].key(state) === key) {
     renderComposer(chat, prefix, { restore: true });
     part(prefix, 'send-result').textContent = 'Message sent.';
@@ -120,7 +120,7 @@ function failSend({ state }, prefix, { key, value, error }) {
     value.manual = true;
     delete value.expected;
   }
-  saveDrafts(state);
+  saveDrafts(state, key);
   if (unauthorized(error)) return;
   if (PANES[prefix].key(state) === key) {
     const status = part(prefix, 'send-error');
