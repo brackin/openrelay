@@ -347,7 +347,7 @@ export async function loadThreadPage(chat, index = 0) {
   $('button#more-threads').disabled = true;
   try {
     const result = await api(
-      `/threads?sort=activity&order=desc&after=${encodeURIComponent(start.after)}&limit=${PAGE_SIZE}`,
+      `/threads?sort=activity&order=desc&after=${encodeURIComponent(start.after)}&limit=${PAGE_SIZE}&sidebar=1`,
     );
     if (epoch !== state.epoch) return;
     absorbThreadPage(state, index, result);

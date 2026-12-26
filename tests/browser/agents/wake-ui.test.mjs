@@ -415,7 +415,7 @@ test(
     await page.locator('[data-receiving-agent="muse"]').waitFor();
     await waitForAppIdle(page);
     assert.equal(calls(), 1);
-    await page.route('**/agents/receiving', (route) => route.fulfill({ status: 503, json: {} }), {
+    await page.route('**/agents/receiving*', (route) => route.fulfill({ status: 503, json: {} }), {
       times: 1,
     });
     await page.clock.fastForward(15000);
@@ -437,7 +437,9 @@ test(
     await waitForAppIdle(page);
     assert.equal(calls(), 3);
     await page.locator('#receiving-refresh:not([disabled])').waitFor();
-    const manual = page.waitForResponse((response) => response.url().endsWith('/agents/receiving'));
+    const manual = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/v1/agents/receiving',
+    );
     await refresh.evaluate((button) => button.click());
     await manual;
     await waitForAppIdle(page);

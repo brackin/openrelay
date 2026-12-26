@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { request } from 'node:http';
 import { connect } from 'node:net';
-import { text as textOf } from 'node:stream/consumers';
-import { nativeApplication } from '../../helpers/native-server.mjs';
+import { buffer, text as textOf } from 'node:stream/consumers';
+import { nativeApplication, nativeServer } from '../../helpers/native-server.mjs';
 
 async function fixture(t, handler) {
   const { app } = await nativeApplication(t, { handler, autoStart: false });
@@ -38,6 +38,7 @@ test('server stops listening before draining callbacks and closes storage only a
     await closeEvents();
     await pendingEvents;
   };
+  const cutoff = t.mock.method(app.server, 'closeAllConnections');
   let closed = false;
   const closing = app.close().then(() => {
     closed = true;
@@ -50,9 +51,82 @@ test('server stops listening before draining callbacks and closes storage only a
   releaseRequest();
   assert.deepEqual(await pendingResponse, { available: 1 });
   await closing;
+  assert.equal(cutoff.mock.callCount(), 0, 'An idle keep-alive must not need the cutoff');
   await app.close();
   assert.throws(() => app.database.prepare('SELECT 1').get(), /database is not open/);
 });
+
+async function pendingGet(t, server, path) {
+  const accepted = once(server, 'request');
+  const socket = connect(server.address().port, '127.0.0.1');
+  t.after(() => socket.destroy());
+  socket.write(`GET /${path} HTTP/1.1\r\nHost: x\r\n\r\n`);
+  const [, response] = await accepted;
+  return { socket, response };
+}
+
+test('shutdown flushes a pipelined reply after the rest of its request body arrives', async (t) => {
+  const first = Promise.withResolvers();
+  t.after(first.resolve);
+  const { app } = await nativeServer(t, {
+    autoStart: false,
+    handler: {
+      async fetch(req) {
+        await first.promise;
+        return new Response(req.method === 'GET' ? 'first' : await req.text());
+      },
+    },
+  });
+  const { socket } = await pendingGet(t, app.server, 'first');
+  const accepted = once(app.server, 'request');
+  socket.write('POST /second HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nsec');
+  await accepted;
+  const cutoff = t.mock.method(app.server, 'closeAllConnections');
+  const closing = app.close();
+  first.resolve();
+  await once(socket, 'readable');
+  socket.write('ond');
+  const replies = await textOf(socket);
+  await closing;
+  assert.match(
+    replies,
+    /^HTTP\/1\.1 200 [\s\S]*\r\n\r\nfirstHTTP\/1\.1 200 [\s\S]*\r\n\r\nsecond$/,
+  );
+  assert.equal(cutoff.mock.callCount(), 0);
+});
+
+for (const drop of [false, true]) {
+  test(`shutdown drains an idle peer when a slow reader ${drop ? 'disconnects' : 'finishes'}`, async (t) => {
+    const slow = Promise.withResolvers();
+    const fast = Promise.withResolvers();
+    t.after(() => {
+      slow.resolve();
+      fast.resolve();
+    });
+    const { app } = await nativeServer(t, {
+      autoStart: false,
+      handler: { fetch: (req) => (req.url.endsWith('/slow') ? slow.promise : fast.promise) },
+    });
+    const reader = await pendingGet(t, app.server, 'slow');
+    const peer = await pendingGet(t, app.server, 'fast');
+    const cutoff = t.mock.method(app.server, 'closeAllConnections');
+    const closing = app.close();
+    // Keep a write buffered in Node while the other response finishes.
+    const body = Buffer.alloc(8 * 1024 * 1024, 42);
+    slow.resolve(new Response(body));
+    await once(reader.socket, 'readable');
+    fast.resolve(new Response('done'));
+    await once(peer.response, 'close');
+    if (drop) reader.socket.destroy();
+    else {
+      const wire = await buffer(reader.socket);
+      assert.ok(wire.subarray(wire.indexOf('\r\n\r\n') + 4).equals(body));
+    }
+    assert.match(await textOf(peer.socket), /\r\n\r\ndone$/);
+    await closing;
+    assert.equal(cutoff.mock.callCount(), 0);
+  });
+}
 
 test('closing before listen or more than once still releases the database', async (t) => {
   const app = await fixture(t, { fetch: () => Response.json({ ok: true }) });
@@ -175,26 +249,45 @@ test('waitUntil work does not delay HTTP responses and drains before storage clo
   assert.throws(() => app.database.prepare('SELECT 1').get(), /database is not open/);
 });
 
-test('a connection that never finishes its request does not hold up a stop', async (t) => {
-  const app = await fixture(t, { fetch: () => Response.json({ ok: true }) });
-  await new Promise((resolveListen) => app.server.listen(0, '127.0.0.1', resolveListen));
-  const { port } = app.server.address();
-  for (const sent of [
-    '',
-    'GET / HTTP/1.1\r\nHost: x',
-    'POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\nhalf',
-  ]) {
-    const socket = connect(port, '127.0.0.1');
-    socket.on('error', () => {});
-    await once(socket, 'connect');
-    socket.write(sent);
-  }
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  const started = Date.now();
-  await app.close();
-  assert.ok(Date.now() - started < 6000);
-  assert.throws(() => app.database.prepare('SELECT 1').get(), /database is not open/);
-});
+test(
+  'incomplete requests keep the full three-second grace while an idle peer closes',
+  { timeout: 10000 },
+  async (t) => {
+    const release = Promise.withResolvers();
+    t.after(release.resolve);
+    const { app } = await nativeServer(t, {
+      autoStart: false,
+      handler: { fetch: () => release.promise },
+    });
+    const { port } = app.server.address();
+    const peer = await pendingGet(t, app.server, 'ready');
+    const accepted = once(app.server, 'request');
+    for (const sent of [
+      '',
+      'GET / HTTP/1.1\r\nHost: x',
+      'POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\nhalf',
+    ]) {
+      const socket = connect(port, '127.0.0.1');
+      t.after(() => socket.destroy());
+      socket.on('error', () => {});
+      await once(socket, 'connect');
+      socket.write(sent);
+    }
+    const [upload] = await accepted;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const cutoff = t.mock.method(app.server, 'closeAllConnections');
+    const closing = app.close();
+    release.resolve(new Response('ready'));
+    assert.match(await textOf(peer.socket), /\r\n\r\nready$/);
+    t.mock.timers.tick(2999);
+    assert.equal(cutoff.mock.callCount(), 0);
+    assert.equal(upload.socket.destroyed, false);
+    t.mock.timers.tick(1);
+    assert.equal(cutoff.mock.callCount(), 1);
+    await closing;
+    assert.throws(() => app.database.prepare('SELECT 1').get(), /database is not open/);
+  },
+);
 
 test('errors the host answers itself keep the API error shape', async (t) => {
   const app = await fixture(t, { fetch: () => Response.json({ ok: true }) });

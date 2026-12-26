@@ -3,6 +3,7 @@ import { holdFirst } from '../../helpers/chat-browser.mjs';
 import assert from 'node:assert/strict';
 import {
   browserTest,
+  holdRequest,
   nativeBrowserFixture as fixture,
   waitForAppIdle,
 } from '../../helpers/native-browser.mjs';
@@ -138,6 +139,37 @@ test('a failure of a sync replaced by a new sign-in is not shown', async (t) => 
   await release(true);
   assert.equal(await page.locator('#workspace-error').isHidden(), true);
   assert.equal(await page.locator('#workspace-error-text').textContent(), '');
+});
+
+test('a late snapshot cannot detach the new sign-in’s slow read during reconnect', async (t) => {
+  const { page, base, owner, muse, send } = await fixture(t);
+  const old = await holdFirst(page, (request) => path(request) === '/api/v1/browser/changes');
+  await page.goto(base + '/#access_key=' + owner.access_key);
+  await old.reached;
+  const next = await holdRequest(page, '**/api/v1/browser/changes');
+  try {
+    await page.evaluate((key) => {
+      location.hash = 'access_key=' + key;
+    }, owner.access_key);
+    const held = await next.requested;
+    await old.release(true);
+    const arrival = await send(muse, 'Arrived during sign-in');
+    await waitForAppIdle(page, held);
+    assert.equal(await page.locator('#workspace-error').isHidden(), true);
+    assert.equal(
+      await page.locator('#messages .message').count(),
+      0,
+      'ready did not replace the read',
+    );
+    await page.context().setOffline(true);
+    await page.waitForFunction(() => !navigator.onLine);
+    await page.context().setOffline(false);
+    await page
+      .locator(`#messages .message[data-message="${arrival.id}"]`)
+      .waitFor({ timeout: 6000 });
+  } finally {
+    next.release();
+  }
 });
 
 browserTest(
