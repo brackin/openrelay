@@ -233,7 +233,7 @@ export class AgentDetails {
     void this.detailTask(async (current) => {
       const { principal: updated } = await api(`/principals/${encodeURIComponent(principal.id)}`, {
         method: 'PATCH',
-        data: { archived: archiving },
+        data: archiving ? { archived: true } : { archived: false, active: true },
       });
       if (!current()) return this.actions.refresh();
       this.patchLocalAgent(principal.id, {
@@ -247,7 +247,7 @@ export class AgentDetails {
         this.updateAgentDetail();
         $('#agent-profile-result').textContent = archiving
           ? 'Agent archived. Past messages are kept.'
-          : 'Agent restored. Enable or reconnect it to resume access.';
+          : 'Agent restored. Reconnect it to resume access.';
       }
       await this.actions.refresh();
     });
