@@ -1,10 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 test(
   'verification replaces old success before work starts and records a failing phase',
@@ -77,3 +80,44 @@ process.exitCode = 23;\n`,
     assert.ok(Date.parse(failed.finished_at) >= Date.parse(failed.started_at));
   },
 );
+
+test('verification shards cover nested files once without claiming the full suite', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'openrelay-shards-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'scripts'));
+  await copyFile('scripts/verify.mjs', join(root, 'scripts/verify.mjs'));
+  const npm = join(root, 'mock-npm.mjs');
+  await writeFile(npm, '');
+  const env = { ...process.env, npm_execpath: npm };
+  delete env.NODE_TEST_CONTEXT;
+  const verify = (...args) =>
+    execFileAsync(process.execPath, ['scripts/verify.mjs', ...args], { cwd: root, env });
+
+  const files = ['a', 'b', 'nested/c', 'nested/d', 'nested/e'];
+  await mkdir(join(root, 'tests/browser/nested'), { recursive: true });
+  for (const file of files) {
+    await writeFile(
+      join(root, 'tests/browser', file + '.test.mjs'),
+      `import { appendFileSync } from 'node:fs'; appendFileSync('ran', '${file}\\n');`,
+    );
+  }
+  for (const index of [1, 2]) {
+    await verify('--scope', 'browser', '--shard', index + '/2');
+    const report = JSON.parse(
+      await readFile(join(root, 'test-results', `verification-browser-${index}-of-2.json`), 'utf8'),
+    );
+    assert.equal(report.status, 'passed');
+    assert.equal(report.shard, index + '/2');
+  }
+  assert.deepEqual((await readFile(join(root, 'ran'), 'utf8')).trim().split('\n').sort(), files);
+  await assert.rejects(stat(join(root, 'test-results/verification-browser.json')), {
+    code: 'ENOENT',
+  });
+  for (const [scope, shard] of [
+    ['core', '0/2'],
+    ['browser', '3/2'],
+    ['all', '1/2'],
+  ]) {
+    await assert.rejects(verify('--scope', scope, '--shard', shard), { code: 2 });
+  }
+});

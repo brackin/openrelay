@@ -6,16 +6,28 @@ import { mkdir, writeFile, rename } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
-const scope = args.length === 0 ? 'all' : args.length === 2 && args[0] === '--scope' ? args[1] : '';
-if (!['all', 'core', 'browser'].includes(scope)) {
-  console.error('Usage: npm run verify -- [--scope all|core|browser]');
+const [option, scope = 'all', shardOption, shard] = args;
+const [index, total] = (shard ?? '').split('/').map(Number);
+if (
+  (args.length && (option !== '--scope' || ![2, 4].includes(args.length))) ||
+  !['all', 'core', 'browser'].includes(scope) ||
+  (args.length === 4 &&
+    (scope === 'all' ||
+      shardOption !== '--shard' ||
+      !/^[1-9]\d*\/[1-9]\d*$/.test(shard) ||
+      !Number.isSafeInteger(total) ||
+      index > total))
+) {
+  console.error('Usage: npm run verify -- [--scope all|core|browser [--shard index/total]]');
   process.exit(2);
 }
 const root = fileURLToPath(new URL('../', import.meta.url));
 process.chdir(root);
 /** @type {{ scope: string, started_at: string, status: string, phases: { name: string, status: string, duration_ms: number }[], [result: string]: unknown }} */
 const report = { scope, started_at: new Date().toISOString(), status: 'running', phases: [] };
-const reportPath = 'test-results/verification-' + scope + '.json';
+if (shard) report.shard = shard;
+const suffix = shard ? '-' + shard.replace('/', '-of-') : '';
+const reportPath = 'test-results/verification-' + scope + suffix + '.json';
 async function saveReport() {
   await mkdir('test-results', { recursive: true });
   await writeFile(reportPath + '.tmp', JSON.stringify(report, null, 2) + '\n');
@@ -54,25 +66,21 @@ const concurrency =
   Number.isInteger(parsedConcurrency) && parsedConcurrency >= 1 && parsedConcurrency <= 8
     ? parsedConcurrency
     : 3;
+const testArgs = ['--test', `--test-concurrency=${concurrency}`];
+if (shard) testArgs.push(`--test-shard=${shard}`);
+// Run repository-wide checks once, even when CI splits the core files across workers.
+const checkRelease = scope !== 'browser' && (!shard || index === 1);
 try {
   // An interrupted new run must never leave the previous run's success in place.
   await saveReport();
   // Cheapest checks first: lint, then the build (which type-checks src/ with tsc).
-  if (scope !== 'browser') await node('lint', [npm, 'run', 'lint']);
+  if (checkRelease) await node('lint', [npm, 'run', 'lint']);
   await node('native build', [npm, 'run', 'build:server']);
   if (scope !== 'browser')
-    await node('unit and API contracts', [
-      '--test',
-      `--test-concurrency=${concurrency}`,
-      'tests/core/**/*.test.mjs',
-    ]);
+    await node('unit and API contracts', [...testArgs, 'tests/core/**/*.test.mjs']);
   if (scope !== 'core')
-    await node('browser journeys', [
-      '--test',
-      `--test-concurrency=${concurrency}`,
-      'tests/browser/**/*.test.mjs',
-    ]);
-  if (scope !== 'browser') {
+    await node('browser journeys', [...testArgs, 'tests/browser/**/*.test.mjs']);
+  if (checkRelease) {
     await run('release package', 'python3', ['scripts/package-server.py']);
     await node('packaged server smoke test', [
       'scripts/smoke-server-package.mjs',
