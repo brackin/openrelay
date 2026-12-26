@@ -9,6 +9,7 @@ To measure a change, build the last known good version and the candidate in sepa
 | Question | Benchmark or focused check |
 | --- | --- |
 | How much does a typical authenticated request cost? | `node tests/performance/request-cost.mjs` measures 11 routes and SQLite prepares per call. See [measurements](responsiveness.md). |
+| How much does it cost to show who is working after multiple agents check their inboxes? | [Working statuses](agent-working.md) |
 | When does a stored wake become deliverable? | [Deadlines](wake-deadlines.md) and [callback concurrency](wake-slots.md) |
 | How much time does the first inbox wake add? | [First inbox page](wake-start.md) |
 | How many SQLite commits does a batch need? | [Acknowledgments and rollback](batch-ack.md) |
