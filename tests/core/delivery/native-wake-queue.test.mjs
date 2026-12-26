@@ -1140,3 +1140,23 @@ test('a lost routine response requires reconciliation before another fire', asyn
   assert.equal(calls, 1);
   assert.equal(f.row().state, 'failed');
 });
+
+test('ongoing accepted wakes do not hide old work or repeatedly alert on it', async (t) => {
+  const f = await fixture(t);
+  const warnings = t.mock.method(console, 'warn', () => {});
+  await f.wake.configure('a', target);
+  for (let i = 0; i < 9; i++) {
+    await f.send();
+    f.advance(60000);
+    await f.wake.runOnce();
+  }
+  assert.equal(f.calls.length, 9);
+  assert.equal((await f.wake.status('a')).stalled, true);
+  assert.equal(
+    warnings.mock.calls.filter((c) => JSON.parse(c.arguments[0]).code === 'wake_unhandled').length,
+    1,
+  );
+  f.db.prepare("UPDATE deliveries SET acked_at='handled' WHERE recipient_id='a'").run();
+  await f.send({ wakeRequested: 0 });
+  assert.equal((await f.wake.status('a')).stalled, false);
+});

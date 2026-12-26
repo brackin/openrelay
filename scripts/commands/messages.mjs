@@ -255,6 +255,10 @@ async function acknowledge(session) {
   const receipt = await (args.length === 1
     ? request(route('ack_message', args[0]))
     : request(route('acknowledge_message'), { body: { message_ids: args } }));
+  if (receipt.not_delivered?.length)
+    console.warn(
+      JSON.stringify({ code: 'ack_partial', not_delivered: receipt.not_delivered.length }),
+    );
   // A receipt is one line whether or not it is piped, as send receipts are.
   session.compactOutput = true;
   return receipt;

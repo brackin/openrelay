@@ -79,6 +79,7 @@ export function recordMessageReads(
     principal.id,
     JSON.stringify(sequences),
   );
+  env.onMessageRead?.();
 }
 
 const isPeerRead = shape({

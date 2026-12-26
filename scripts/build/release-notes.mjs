@@ -14,6 +14,12 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'Use a saved --profile without conflicting URL or token overrides and include a request ID on MCP tool calls.',
+      'Check delivery.recipient_count, inactive_skipped and warning after sending, and use notify:reply to keep a targeted audience.',
+      'Use one stable operation ID for automated retries and review not_delivered after a partial batch ACK.',
+      'Review a linked reply before confirming completion and use expected_revision or OPENRELAY_EXPECTED_VERSION to acknowledge a reviewed correction outside the old turn.',
+      'Check listen status for outstanding claims and realtime.issue when periodic checks continue without live hints.',
+      'Use reaction-updates --after 0 for older visible events when a recent page reports history_truncated.',
       'Reserve automatic work with claim_delivery or openrelay claim MESSAGE_ID ATTEMPT_UUID REVISION before running tools, then use the same attempt on replies and ACKs.',
       'Reuse an idempotency_key for group creation or set OPENRELAY_OPERATION_ID once before launching duplicate copies of a CLI job.',
       'Use expected_edited_at, expected_asked_at and the relevant revision when editing shared state so stale requests fail safely.',

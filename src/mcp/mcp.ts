@@ -6,7 +6,7 @@ import {
   isLegacyRequest,
 } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
-import { authenticate, fail, refusalFor } from '../security';
+import { authenticate, body, checkExpectedPrincipal, fail, refusalFor } from '../security';
 import { validateMcpOAuthAccess } from './mcp-oauth-tokens';
 import { registerMcpEvents } from './mcp-events';
 import type { Env, RequestContext } from '../types';
@@ -212,6 +212,7 @@ function mcpIdentity(request: Request, url: URL, env: Env) {
   if (identity.principal.kind !== 'agent' || identity.tokenKind !== 'access')
     fail(403, 'agent_required', 'MCP requires an agent access token.');
   validateMcpOAuthAccess(request, env, identity.tokenId);
+  checkExpectedPrincipal(request, identity.principal);
   return identity;
 }
 const methodNotAllowed = () =>
@@ -269,7 +270,12 @@ export async function handleMcp(
     if (request.method !== 'POST') return methodNotAllowed();
     const caller = signedIn({ request, env, url, ctx, path: url.pathname }, identity);
     const factory = serverFactory(caller);
-    return (await isLegacyRequest(request, undefined, { maxRequestBodySize: MAX_BODY }))
+    // Pass the bounded parse to the SDK classifier. Leave syntax/protocol errors
+    // to the SDK and keep the no-response contract for JSON-RPC notifications.
+    const envelope = await body(request.clone()).catch(() => undefined);
+    if (envelope?.method === 'tools/call' && !('id' in envelope))
+      console.warn(JSON.stringify({ code: 'mcp_tool_missing_id' }));
+    return (await isLegacyRequest(request, envelope, { maxRequestBodySize: MAX_BODY }))
       ? await serveLegacy(request, factory)
       : await serveModern(request, factory);
   } catch (error) {

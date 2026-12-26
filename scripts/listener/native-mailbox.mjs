@@ -238,17 +238,19 @@ async function processMessage(drain, message, context) {
   };
   let state = await reserve(receipt.reserving ? 'claim' : 'resume');
   if (state === 'busy' && saved?.reserving) state = await reserve('resume');
-  if (state === 'replied') {
-    if ((await reserve('confirm')) !== 'handled') throw new InterruptedTurn();
-    await writeState(path, { ...receipt, phase: 'acked', reserving: false });
-    return false;
-  }
-  if (state === 'handled' || state === 'limited') return undefined;
-  if (state !== 'claimed') throw new InterruptedTurn();
   const turn = {
     ...drain,
     headers: { ...drain.headers, 'X-OpenRelay-Turn': attempt, 'X-OpenRelay-Input': message.id },
   };
+  if (state === 'replied') {
+    // An arbitrary linked post can be a progress update. Replaying a saved
+    // final answer proves its exact request digest before we acknowledge it.
+    if (saved?.phase !== 'completed' || !validAnswer(saved.content)) throw new InterruptedTurn();
+    await deliver(turn, message, saved);
+    return false;
+  }
+  if (state === 'handled' || state === 'limited') return undefined;
+  if (state !== 'claimed') throw new InterruptedTurn();
   if (receipt.reserving) {
     delete receipt.reserving;
     await writeState(path, receipt);
@@ -304,6 +306,7 @@ async function drainMailbox(drain) {
             'delivery_changed',
             'thread_closed',
             'audience_changed',
+            'reply_destination_mismatch',
             'choose_recipients',
           ].includes(error.code)
         )
@@ -319,7 +322,7 @@ async function drainMailbox(drain) {
   }
   if (interrupted.length)
     throw new InterruptedTurn(
-      `Interrupted before a result was saved: ${interrupted.join(', ')}. Check what the agent already did, then run openrelay ack with each ID. Other messages are still answered.`,
+      `Interrupted deliveries ${interrupted.join(', ')}. Review the input, reply and any external actions. Run openrelay ack only for completed work. Other messages are still answered.`,
     );
   return {
     model_started: modelTurns > 0,

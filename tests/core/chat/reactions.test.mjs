@@ -313,6 +313,7 @@ test('quiet pages span gaps without leaking excluded reactions through cursors o
   assert.equal(inbox.reaction_updates.next_cursor, String(middle));
   assert.equal(inbox.reaction_updates.has_more, true);
   const recent = (await f.call('/reactions/updates?limit=2')).data;
+  assert.equal(recent.history_truncated, true);
   assert.deepEqual(
     recent.items.map((item) => item.seq),
     [String(middle), String(last - 3n)],

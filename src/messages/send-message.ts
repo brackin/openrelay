@@ -22,7 +22,7 @@ import {
   type SignedIn,
 } from '../operations';
 import { sendBody, type Send } from './message-input';
-import { both, exists, one, shape, text as column } from '../db';
+import { both, exists, num, one, shape, text as column } from '../db';
 import { guardDelivery, guardTurn } from '../delivery/turns';
 import { refuseClosed } from '../conversations/closed-topics';
 import { Message } from '../api-schemas';
@@ -125,8 +125,45 @@ async function resend(c: SignedIn, message: Stored) {
   const saved = broadcastSequences(c.env, [message]).has(message.seq)
     ? { ...message, notify: 'all' as const }
     : message;
-  return reply({ message: saved, replayed: true });
+  const count =
+    one(
+      c.env.DB,
+      shape({ n: num }),
+      'SELECT COUNT(*) n FROM deliveries WHERE message_seq=?',
+      message.seq,
+    )?.n ?? 0;
+  return reply({ message: saved, replayed: true, delivery: { recipient_count: count } });
 }
+const deliverySummary = z.object({
+  recipient_count: z.int().nonnegative(),
+  inactive_skipped: z.int().nonnegative().optional(),
+  warning: z.enum(['implicit_broadcast', 'reply_audience_expanded']).optional(),
+});
+
+// Preserve the legacy default audience but surface surprising implicit broadcasts.
+function deliverySummaryFor(env: Env, send: Send, plan: MessagePlan) {
+  const summary: z.infer<typeof deliverySummary> = {
+    recipient_count: plan.recipients.length,
+    inactive_skipped: plan.inactive_skipped ?? 0,
+  };
+  if (send.notify || send.mentions.length || plan.recipients.length < 2) return summary;
+  if (
+    send.replyTo !== undefined &&
+    exists(
+      env.DB,
+      `SELECT 1 FROM messages m WHERE m.id=? AND m.audience IN ('selected','inherited')
+      AND EXISTS(SELECT 1 FROM json_each(?) j WHERE j.value<>m.sender_id AND NOT EXISTS
+        (SELECT 1 FROM deliveries d WHERE d.message_seq=m.seq AND d.recipient_id=j.value))`,
+      send.replyTo,
+      JSON.stringify(plan.recipients),
+    )
+  )
+    summary.warning = 'reply_audience_expanded';
+  else if (send.message.type === 'text' && /(?:^|\s)@[\p{L}\p{N}_]/u.test(send.message.content))
+    summary.warning = 'implicit_broadcast';
+  return summary;
+}
+
 export const sendMessage = operation({
   client: 'send_message',
   auth: 'signed-in',
@@ -143,9 +180,11 @@ export const sendMessage = operation({
   responses: {
     200: {
       description: 'Identical send replay',
-      schema: z.object({ message: Message, replayed: z.literal(true) }),
+      schema: z.object({ message: Message, replayed: z.literal(true), delivery: deliverySummary }),
     },
-    201: { schema: z.object({ message: Message, replayed: z.boolean() }) },
+    201: {
+      schema: z.object({ message: Message, replayed: z.boolean(), delivery: deliverySummary }),
+    },
   },
   async run(c, { body: send, key }) {
     const { env, p } = c;
@@ -188,16 +227,24 @@ export const sendMessage = operation({
       });
       const input = c.request.headers.get('X-OpenRelay-Input') ?? send.replyTo;
       if (input != null && attempt !== null) guardDelivery(c, input, sent.id);
-      return { sent, plan };
+      return { sent, plan, delivery: deliverySummaryFor(env, send, plan) };
     });
     if (committed.existing !== undefined) return resend(c, committed.existing);
-    const { sent, plan } = committed;
+    const { sent, plan, delivery } = committed;
+    if (delivery.warning)
+      console.warn(
+        JSON.stringify({
+          code: delivery.warning,
+          message_id: sent.id,
+          recipient_count: delivery.recipient_count,
+        }),
+      );
     await signalMessage(c, {
       message: sent,
       recipients: plan.recipients,
       replayed: false,
     });
-    return reply({ message: sent, replayed: false }, 201);
+    return reply({ message: sent, replayed: false, delivery }, 201);
   },
   mcp: {
     readOnly: false,
@@ -259,6 +306,10 @@ export const sendMessage = operation({
       key: idempotency_key,
     }),
     // The sender has its content already; echoing it back only spends context.
-    present: ({ message: { content: _content, ...message }, replayed }) => ({ message, replayed }),
+    present: ({ message: { content: _content, ...message }, replayed, delivery }) => ({
+      message,
+      replayed,
+      delivery,
+    }),
   },
 });

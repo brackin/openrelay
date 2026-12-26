@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { conversationFixture, mcpCall } from '../../helpers/conversation-api.mjs';
+import { conversationFixture, mcpCall, origin } from '../../helpers/conversation-api.mjs';
 
 const claim = async (f, message, agent, attempt, action = 'claim') => {
   const response = await f.call('/receiver/claim', {
@@ -170,4 +170,106 @@ test('a second administration request cannot issue an extra credential, and fail
   assert.deepEqual(results.map((r) => r.status).sort(), [201, 409]);
   assert.equal(f.db.prepare("SELECT COUNT(*) n FROM tokens WHERE label='Device'").get().n, 1);
   assert.equal(results.find((r) => r.status === 409).data.error.code, 'operation_applied');
+});
+
+test('an unrelated output cannot settle a claim, including a reply excluding the requester', async (t) => {
+  const f = await conversationFixture(t);
+  const m = await f.createMessage({ thread_id: 'thr_team', mentions: [f.a.id] }, f.owner);
+  const other = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+  const attempt = crypto.randomUUID();
+  assert.equal(await claim(f, m, f.a, attempt), 'claimed');
+  for (const destination of [
+    { to: [f.b.id] },
+    { reply_to: other.id },
+    { reply_to: m.id, mentions: [f.b.id] },
+  ]) {
+    const response = await f.call('/messages', {
+      headers: {
+        'X-OpenRelay-Turn': attempt,
+        'X-OpenRelay-Input': m.id,
+        'Idempotency-Key': crypto.randomUUID(),
+      },
+      body: { type: 'text', content: 'Unrelated', ...destination },
+    });
+    assert.equal(response.status, 409);
+    assert.equal(response.data.error.code, 'reply_destination_mismatch');
+  }
+  assert.equal(f.db.prepare('SELECT count(*) n FROM messages').get().n, 2);
+  assert.equal(await claim(f, m, f.a, attempt, 'resume'), 'claimed');
+  assert.equal((await sendReply(f, m, f.a, attempt)).status, 201);
+});
+
+test('manual ACK of an edited claim requires the reviewed revision and fails atomically', async (t) => {
+  const f = await conversationFixture(t);
+  const m = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+  const other = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+  assert.equal(await claim(f, m, f.a, crypto.randomUUID()), 'claimed');
+  await f.expectCall(200, '/messages/' + m.id, {
+    key: f.owner.key,
+    method: 'PATCH',
+    body: { content: 'Correction' },
+  });
+  const body = { message_ids: [other.id, m.id] };
+  await f.expectCall(409, '/inbox/ack', { body });
+  const page = (await f.call('/inbox')).data.items;
+  assert.equal(page.length, 2);
+  await f.expectCall(409, '/inbox/ack', { body, headers: { 'If-Match': '0' } });
+  const result = await mcpCall(f, f.a.key, 'acknowledge_message', {
+    message_id: m.id,
+    expected_revision: page[0].revision,
+  });
+  assert.match(JSON.stringify(result), /acked_at/);
+  assert.deepEqual(
+    (await f.call('/inbox')).data.items.map((x) => x.id),
+    [other.id],
+  );
+});
+
+test('a changed browser cookie cannot send, retry or advance seen state for another identity', async (t) => {
+  const f = await conversationFixture(t);
+  const user = await f.identity('other_human', 'human');
+  const headers = {
+    Cookie: await f.session(),
+    Origin: origin,
+    'X-OpenRelay-Expected-Principal': f.owner.id,
+    'Idempotency-Key': 'attempt',
+  };
+  const body = { thread_id: 'thr_team', type: 'text', content: 'Draft' };
+  await f.expectCall(201, '/messages', { key: null, headers, body });
+  headers.Cookie = await f.session(user);
+  const message = await f.createMessage({ thread_id: 'thr_team' });
+  for (const [path, payload] of [
+    ['/messages', body],
+    ['/browser/read', { message_ids: [message.id] }],
+  ]) {
+    const result = await f.call(path, { headers, body: payload, key: null });
+    assert.equal(result.status, 409);
+    assert.equal(result.data.error.code, 'identity_changed');
+  }
+  assert.equal(f.db.prepare('SELECT COUNT(*) n FROM browser_message_reads').get().n, 0);
+  assert.equal(f.db.prepare('SELECT COUNT(*) n FROM messages WHERE sender_id=?').get(user.id).n, 0);
+});
+
+test('delivery receipts describe the actual audience and distinguish deliberate broadcasts', async (t) => {
+  const f = await conversationFixture(t);
+  const root = await f.createMessage({ thread_id: 'thr_team', mentions: [f.a.id] }, f.owner);
+  const post = async (body, options) => (await f.send(body, options)).data.delivery;
+  assert.equal((await post({ reply_to: root.id })).warning, 'reply_audience_expanded');
+  assert.equal((await post({ reply_to: root.id, notify: 'reply' })).recipient_count, 1);
+  assert.equal((await post({ reply_to: root.id, notify: 'all' })).warning, undefined);
+  await f.expectCall(200, '/principals/' + f.b.id, {
+    key: f.owner.key,
+    method: 'PATCH',
+    body: { active: false },
+  });
+  const input = { thread_id: 'thr_team', content: '@someone help' };
+  const options = { idempotencyKey: 'job' };
+  assert.deepEqual(await post(input, options), {
+    recipient_count: 2,
+    inactive_skipped: 1,
+    warning: 'implicit_broadcast',
+  });
+  assert.equal((await post(input, options)).recipient_count, 2);
+  const solo = await conversationFixture(t, { onlyOwner: true });
+  assert.equal((await solo.send({ thread_id: 'thr_team' })).data.delivery.recipient_count, 0);
 });

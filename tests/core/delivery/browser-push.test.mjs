@@ -155,7 +155,8 @@ test('per-instance keys remain stable across simultaneous first use and never ex
     assert.equal(Buffer.from(value.public_key, 'base64url').length, 65);
   }
 });
-test('push payloads are encrypted, target valid recipient sessions, and expired subscriptions are removed', async () => {
+test('push payloads are encrypted, target valid recipient sessions, and expired subscriptions are removed', async (t) => {
+  const warnings = t.mock.method(console, 'warn', () => {});
   const sub = await subscription();
   await expectApi(201, '/push/subscriptions', browser(sub));
   const identity = (await (await api('/me')).json()).principal;
@@ -207,6 +208,11 @@ test('push payloads are encrypted, target valid recipient sessions, and expired 
     thread: 'thr_private',
     origin,
     send: async () => new Response('', { status: 410 }),
+  });
+  assert.deepEqual(JSON.parse(warnings.mock.calls.at(-1).arguments[0]), {
+    code: 'push_subscription_retired',
+    principal_id: identity.id,
+    status: 410,
   });
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_subscriptions').get().n, 0);
   await expectApi(201, '/push/subscriptions', browser(sub));

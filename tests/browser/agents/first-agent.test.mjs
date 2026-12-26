@@ -46,6 +46,7 @@ test('the Team prompt survives a solo post, dismisses locally, and the empty DM 
   await page.waitForFunction(
     () => document.querySelector('#main-send-result').textContent === 'Message sent.',
   );
+  assert.match(await page.locator('#main-send-note').textContent(), /No other active recipients/);
   await page.reload();
   await page.locator('#messages').getByText('My first message', { exact: true }).first().waitFor();
   await page.click('#first-agent-dismiss');

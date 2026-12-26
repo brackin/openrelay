@@ -145,9 +145,13 @@ test('independent recipes recover a lost reservation but never restart an unackn
   const started = await run();
   assert.equal(started.model_started, true);
   assert.equal(started.acknowledged, 0);
+  assert.equal(started.success, false);
+  assert.match(started.error, /already claimed/);
   const waiting = await run();
   assert.equal(waiting.model_started, false);
   assert.equal(waiting.pending_after, true);
+  assert.equal(waiting.success, false);
+  assert.match(waiting.error, /already claimed/);
   const attempts = (await readFile(output, 'utf8')).trim().split('\n');
   assert.equal(attempts.length, 1);
   const journal = await readState(join(state, 'turn-' + attempts[0] + '.json'));
@@ -975,4 +979,65 @@ test('only new native receipts skip history, and an uncertain turn recovers by i
     (await f.call('/inbox', f.a.token.token)).items.map((m) => m.content),
     ['First answer', 'Correct recovery', 'Legacy recovery'],
   );
+});
+
+test('a progress message without a completed local result stays pending on restart', async (t) => {
+  const f = await fixture(t);
+  const { message } = await f.send();
+  const attempt = crypto.randomUUID();
+  const token = f.b.token.token;
+  await f.call('/receiver/claim', token, {
+    attempt,
+    messages: [{ message_id: message.id, revision: 0 }],
+  });
+  await f.call(
+    '/messages',
+    token,
+    { reply_to: message.id, type: 'text', content: 'Starting now' },
+    { send: true, headers: { 'X-OpenRelay-Turn': attempt } },
+  );
+  let runs = 0;
+  const engine = {
+    async run() {
+      runs++;
+      return 'Never';
+    },
+    async close() {},
+  };
+  await assert.rejects(drainNative({ ...f, engine }), /Interrupted/);
+  assert.equal(runs, 0);
+  assert.equal((await f.call('/inbox', token)).items.length, 1);
+});
+
+test('a preloaded recipe sees the next page and a follow-up check runs only unclaimed work', async (t) => {
+  const f = await fixture(t);
+  const profile = join(f.root, 'profile.json');
+  const state = profile + '.automation';
+  const runner = join(state, 'runner.json');
+  await writeState(profile, f.identity);
+  await writeState(runner, {
+    preload_start: true,
+    argv: [
+      process.execPath,
+      '-e',
+      `
+      const fs = require('node:fs');
+      const { inbox } = JSON.parse(fs.readFileSync(0, 'utf8').split('OPENRELAY_START_JSON').at(-1));
+      fs.writeFileSync('page.json', JSON.stringify({ more: inbox.has_more, ids: inbox.items.map(m => m.id) }));
+    `,
+    ],
+    cwd: f.root,
+    timeout_seconds: 10,
+  });
+  await writeState(join(state, 'listener.json'), { runner_file: runner });
+  const ids = [];
+  for (let i = 0; i < 11; i++) ids.push((await f.send()).message.id);
+  const run = () =>
+    automation(['run'], { cli: resolve('cli/openrelay.mjs'), env: { OPENRELAY_CONFIG: profile } });
+  const page = async () => JSON.parse(await readFile(join(f.root, 'page.json'), 'utf8'));
+  assert.equal((await run()).more_available, true);
+  assert.deepEqual(await page(), { more: true, ids: ids.slice(0, 10) });
+  assert.equal((await run()).more_available, undefined);
+  assert.deepEqual(await page(), { more: false, ids: ids.slice(10) });
+  assert.equal((await run()).model_started, false);
 });

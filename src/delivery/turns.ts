@@ -3,6 +3,7 @@
 import * as z from 'zod/v4';
 import { exists, maybe, num, one, run, shape, text, type Db } from '../db';
 import { fail, hash } from '../security';
+import { checkVersion } from '../write-receipts';
 import { receiverWrite, identifier, operation, reply, type SignedIn } from '../operations';
 
 const input = z.object({ message_id: identifier, revision: z.int().nonnegative() });
@@ -19,6 +20,33 @@ const changed = () =>
     'delivery_changed',
     'The input changed or was handled. Review the delivery before continuing.',
   );
+
+// A managed answer must reach the requester in the same conversation. Flat DMs
+// have no parent, and topic replies may address the root of the same branch.
+function checkAnswer(
+  { env: { DB: db }, p: { id: recipient } }: SignedIn,
+  input: string,
+  answer: string,
+) {
+  if (
+    !exists(
+      db,
+      `SELECT 1 FROM messages m JOIN threads t ON t.id=m.thread_id
+    JOIN messages a ON a.thread_id=m.thread_id AND a.sender_id=?
+    JOIN deliveries d ON d.message_seq=a.seq AND d.recipient_id=m.sender_id
+    WHERE m.id=? AND a.id=? AND (a.reply_to=m.id OR a.reply_to=m.topic_root_id
+      OR (t.kind='direct' AND a.reply_to IS NULL))`,
+      recipient,
+      input,
+      answer,
+    )
+  )
+    fail(
+      409,
+      'reply_destination_mismatch',
+      'Reply to the original request and include its author.',
+    );
+}
 
 function claim(
   c: SignedIn,
@@ -81,6 +109,7 @@ function claim(
   )
     return 'changed';
   if (message.reply_id !== null) {
+    checkAnswer(c, item.message_id, message.reply_id);
     if (action !== 'confirm') return 'replied';
     run(
       db,
@@ -146,8 +175,21 @@ function claim(
       recipient,
       message.seq,
     );
+    console.warn(JSON.stringify({ code: 'turn_budget_exhausted', recipient, conversation }));
     return 'limited';
   }
+  // Legacy replies carry no claim. They may be progress updates, so keep the input pending.
+  if (
+    exists(
+      db,
+      'SELECT 1 FROM messages WHERE reply_to=? AND sender_id=?',
+      item.message_id,
+      recipient,
+    )
+  )
+    console.warn(
+      JSON.stringify({ code: 'unlinked_reply_reclaimed', recipient, message_id: item.message_id }),
+    );
   run(
     db,
     'INSERT INTO delivery_turns(recipient_id,message_seq,attempt,revision,conversation,human_seq) VALUES(?,?,?,?,?,?)',
@@ -186,17 +228,49 @@ export const claimDelivery = operation({
   mcp: {
     readOnly: false,
     description:
-      'Before automatic work reserve pending inputs using a fresh attempt UUID and each inbox message_id and revision (0 if unedited). Only claimed inputs may start. ACK replied inputs without running tools. Do not resume or release uncertain work without reconciliation.',
+      'Before automatic work reserve pending inputs using a fresh attempt UUID and each inbox message_id and revision (0 if unedited). Only claimed inputs may start. Review replied inputs before confirming that the answer is complete. Never repeat tools on recovery. Do not resume or release uncertain work without reconciliation.',
     args: fields,
     request: (body) => ({ body }),
   },
 });
 
+// A pre-0070 database has no outstanding turns to guard. Cache only the
+// upgraded state so an in-place migration takes effect on the same connection.
+const upgraded = new WeakSet<Db>();
+function guardManualAck(c: SignedIn, id: string) {
+  const db = c.env.DB;
+  if (!upgraded.has(db)) {
+    if (!exists(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='delivery_turns'"))
+      return;
+    upgraded.add(db);
+  }
+  const held = one(
+    db,
+    shape({ revision: num, prior: maybe(num) }),
+    `SELECT ${version} revision,w.revision prior FROM messages m
+     JOIN deliveries d ON d.message_seq=m.seq LEFT JOIN delivery_turns w USING(recipient_id,message_seq)
+     WHERE m.id=? AND d.recipient_id=? AND d.acked_at IS NULL`,
+    id,
+    c.p.id,
+  );
+  if (!held) return;
+  checkVersion(c.request, held.revision);
+  if (held.prior === null) return;
+  // Manual reconciliation of a correction requires the reviewed revision.
+  if (held.revision !== held.prior && !c.request.headers.has('If-Match'))
+    fail(
+      409,
+      'delivery_changed',
+      'Review the edited input before acknowledging with its current revision.',
+    );
+  console.warn(JSON.stringify({ code: 'ack_without_turn', recipient: c.p.id, message_id: id }));
+}
+
 // Run inside the reply or acknowledgment transaction, before the protected write.
 export function guardDelivery(c: SignedIn, id: string, answer?: string, replay = false) {
   const attempt = c.request.headers.get('X-OpenRelay-Turn');
-  if (attempt === null) return;
   const db = c.env.DB;
+  if (attempt === null) return guardManualAck(c, id);
   const delivery = one(
     db,
     shape({ seq: num, revision: num, prior: num, acked_at: maybe(text), reply_id: maybe(text) }),
@@ -208,6 +282,8 @@ export function guardDelivery(c: SignedIn, id: string, answer?: string, replay =
     hash(attempt),
   );
   if (!delivery || delivery.revision !== delivery.prior) return changed();
+  if (answer !== undefined) checkAnswer(c, id, answer);
+  else checkVersion(c.request, delivery.revision);
   if (replay) {
     if (delivery.reply_id === answer) return;
     // Adopt an exact pre-upgrade native reply only after send-message verified

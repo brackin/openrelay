@@ -14,7 +14,6 @@ import { COALESCE_MS, LEASE_MS, MAX_ATTEMPTS, Outbox, WINDOW_MS, activeStates } 
  * @typedef {{ agent: { active: number }, target: { provider: string, revision: string } | undefined, queued: QueueRow | undefined, pending: number }} WakeFacts
  */
 
-const STALLED_MS = 5 * 60000;
 // The gap after each attempt and the hourly cap, per provider. Every Claude routine fire starts a
 // new cloud session (no idempotency; 30 fires an hour per routine), so a run gets three minutes
 // to handle and acknowledge its mail before another is asked for, and retries wait as long.
@@ -83,7 +82,7 @@ export class NativeWakeDispatcher extends Outbox {
       revision: target?.revision ?? '0',
       automatic_wake: !!target && !!agent.active && !['failed', 'invalid'].includes(state),
       state,
-      stalled: this.stalled(facts.queued, state),
+      stalled: !!target && !!agent.active && pending > 0 && this.stalled(principal, this.clock()),
       manual_retry_available: this.manualRetry(facts, state),
       pending_wake_count: pending,
       ...attemptHistory(facts.queued),
@@ -111,16 +110,36 @@ export class NativeWakeDispatcher extends Outbox {
     const pending = this.pendingWake(principal, 'count') ?? 0;
     return { agent, target, queued, pending };
   }
-  /**
-   * An accepted wake that has gone unhandled for a while.
-   * @param {QueueRow | undefined} queued @param {string} state
-   */
-  stalled(queued, state) {
-    return (
-      state === 'accepted' &&
-      queued?.last_accepted_at != null &&
-      this.clock() - Date.parse(queued.last_accepted_at) >= STALLED_MS
-    );
+  // This dispatcher runs even on polling-only servers. Check once per minute
+  // without depending on anyone opening Settings. One warning per incident.
+  /** @type {Set<string>} */
+  overdue = new Set();
+  /** @param {number} stamp */
+  checkHealth(stamp) {
+    const current = new Set();
+    const rows = this.db
+      .prepare(`SELECT p.id,a.last_checked_at,m.created_at FROM principals p
+      LEFT JOIN agent_receiving_activity a ON a.principal_id=p.id
+      JOIN messages m ON m.seq=(SELECT message_seq FROM deliveries WHERE recipient_id=p.id
+        AND acked_at IS NULL AND wake_requested=1 ORDER BY message_seq LIMIT 1)
+      WHERE p.active=1 AND p.kind='agent' AND m.created_at<=?`)
+      .all(iso(stamp - 300000));
+    for (const row of rows) {
+      const principal = String(row.id);
+      current.add(principal);
+      if (!this.overdue.has(principal)) {
+        const inactive =
+          !row.last_checked_at || String(row.last_checked_at) < String(row.created_at);
+        console.warn(
+          JSON.stringify({
+            code: 'wake_unhandled',
+            principal_id: principal,
+            receiver_inactive: inactive,
+          }),
+        );
+      }
+    }
+    this.overdue = current;
   }
   /**
    * A connected, enabled agent with pending mail and no active or leased batch.
@@ -238,6 +257,14 @@ export class NativeWakeDispatcher extends Outbox {
     if (!window) return;
     const claim = this.claimIfCurrent(record, { principal, batchSeq, window }, stamp);
     if (!claim) return;
+    if (record.batch_seq != null)
+      console.warn(
+        JSON.stringify({
+          code: 'wake_redelivery',
+          principal_id: principal,
+          attempt: record.attempts + 1,
+        }),
+      );
     const attempt = await this.send(target.url, this.wakeRequest(target, claim));
     const current = /** @type {QueueRow | undefined} */ (
       this.db

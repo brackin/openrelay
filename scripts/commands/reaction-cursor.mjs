@@ -287,6 +287,13 @@ export async function emitReactionUpdates({
   const value = await load(after);
   const page = reactionPage(value, inbox);
   validateReactionPage(page, after, limit);
+  if (page.history_truncated)
+    console.warn(
+      JSON.stringify({
+        code: 'reaction_history_truncated',
+        hint: 'Run reaction-updates --after 0 to read earlier events.',
+      }),
+    );
   // Allow network reads to overlap. Recheck under the lock before publishing:
   // another process may already have printed some or all of this page.
   const unlock = state ? await lockCursor(state.directory) : null;

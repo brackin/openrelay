@@ -86,6 +86,7 @@ export class HumanUnread {
     this.topic = null;
     this.queued = false;
     clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     this.unread.clear();
     this.arrival.clear();
     this.known.clear();
@@ -154,6 +155,20 @@ export class HumanUnread {
     return ids;
   }
 
+  /** @param {any} error @param {number} token */
+  readFailed(error, token) {
+    if (token !== this.generation || unauthorized(error)) return;
+    if (!this.retryTimer)
+      console.warn(
+        JSON.stringify({ code: 'browser_read_sync_failed', status: error.status ?? null }),
+      );
+    if (error.status === 404 || error.code === 'identity_changed') return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => {
+      if (token === this.generation && !document.hidden) void this.refresh();
+    }, 2000);
+  }
+
   async refresh() {
     if (!this.enabled) return true;
     clearTimeout(this.retryTimer);
@@ -198,13 +213,11 @@ export class HumanUnread {
         this.conversations = new Map(result.conversations.map((item) => [item.thread_id, item]));
         this.options.onChange();
       }
+      this.retryTimer = null;
       return true;
     } catch (error) {
-      if (token === this.generation && !unauthorized(error) && error.status !== 404)
-        this.retryTimer = setTimeout(() => {
-          if (token === this.generation && !document.hidden) void this.refresh();
-        }, 2000);
-      return error.status === 404;
+      this.readFailed(error, token);
+      return false;
     }
   }
   apply(result, ids) {
@@ -275,7 +288,7 @@ export class HumanUnread {
     try {
       await this.markIds([id], token);
     } catch (error) {
-      if (token === this.generation) unauthorized(error);
+      this.readFailed(error, token);
     }
   }
   // Join the Inbox count started by a mark during this refresh.

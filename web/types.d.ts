@@ -75,6 +75,7 @@ export interface NewMessage {
 export interface SendAttempt {
   key: string;
   data: NewMessage;
+  identityChanged?: boolean;
 }
 
 /** A composer's unsent text and who it notifies: 'all' or member IDs. */

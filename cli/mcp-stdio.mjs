@@ -52,11 +52,12 @@ function headerName({ method, params }) {
 
 // Modern requests carry the version on each message. Older clients negotiate
 // once through initialize. Only mirror the defined transport fields as headers.
-function headersFor(message, version, token) {
+function headersFor(message, version, profile) {
   const headers = new Headers({
     'Content-Type': 'application/json',
     Accept: 'application/json, text/event-stream',
-    Authorization: 'Bearer ' + token,
+    Authorization: 'Bearer ' + profile.token,
+    'X-OpenRelay-Expected-Principal': profile.principal_id,
   });
   const claim = message.params?._meta?.['io.modelcontextprotocol/protocolVersion'];
   if (typeof claim === 'string' && 'id' in message) {
@@ -102,12 +103,16 @@ function bridge(profile) {
     if (!validRequest(request))
       return failure(null, -32600, 'Expected one MCP request or notification.');
     const { id } = request;
+    if (id === undefined && request.method === 'tools/call') {
+      console.warn(JSON.stringify({ code: 'mcp_tool_missing_id' }));
+      return;
+    }
     try {
       // A tool call may have side effects. Never replay a lost response or
       // forward the saved key to another address after a redirect.
       const response = await fetch(endpoint, {
         method: 'POST',
-        headers: headersFor(request, version, profile.token),
+        headers: headersFor(request, version, profile),
         body: line,
         redirect: 'error',
         signal: AbortSignal.timeout(30000),

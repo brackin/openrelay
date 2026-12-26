@@ -224,7 +224,9 @@ test('startEventStream wakes on ready/inbox and falls back cleanly on 404/501', 
   // Older server returning 501 stops cleanly without looping.
   let attempts = 0;
   const fallbackCtrl = new AbortController();
+  const issues = [];
   const fallback = startEventStream({
+    onIssue: async (issue) => issues.push(issue),
     identity: { url: 'https://older.example', token: 'agt_old' },
     signal: fallbackCtrl.signal,
     onWork: () => assert.fail('Should not wake on 501'),
@@ -236,6 +238,7 @@ test('startEventStream wakes on ready/inbox and falls back cleanly on 404/501', 
   await new Promise((r) => setTimeout(r, 50));
   await fallback.close();
   assert.equal(attempts, 1);
+  assert.deepEqual(issues, [{ code: 'receiver_stream_disabled', status: 501 }]);
 });
 
 test('outbox internal writes do not bust lastSummary while domain writes invalidate it', async (t) => {

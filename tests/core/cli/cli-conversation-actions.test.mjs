@@ -1257,3 +1257,12 @@ test('concurrent CLI copies of one job share message, group and task keys', asyn
   const fresh = await f.success(0, ['send', 'thr_team', 'Status'], { operationId: 'new-job' });
   assert.notEqual(fresh.message.id, left.message.id);
 });
+
+test('a batch ACK retains its machine-readable partial result and warns on stderr', async (t) => {
+  const f = await fixture(t);
+  const m = await f.send(0, { to: [f.agents[1].principal.id] });
+  const result = await f.run(1, ['ack', m.id, 'msg_unknown']);
+  assert.equal(result.code, 0);
+  assert.deepEqual(JSON.parse(result.stdout).not_delivered, ['msg_unknown']);
+  assert.match(result.stderr, /ack_partial/);
+});

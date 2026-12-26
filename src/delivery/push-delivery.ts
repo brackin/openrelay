@@ -73,7 +73,8 @@ type Subscription = {
   token_id: string;
 };
 const retryable = (status: number) => status === 408 || status === 429 || status >= 500;
-const deferred = () => console.warn(JSON.stringify({ code: 'browser_push_deferred' }));
+const deferred = (status: number | null = null, attempts = 0) =>
+  console.warn(JSON.stringify({ code: 'browser_push_deferred', status, attempts }));
 const forget = (env: Env, row: Subscription) =>
   run(
     env.DB,
@@ -151,10 +152,28 @@ function outcome(status: number | null) {
 async function deliver(env: Env, push: Push, send: typeof fetch) {
   for (let attempt = 0; attempt < 2; attempt++) {
     if (!wanted(env, push)) return;
-    const result = outcome(await post(send, push.endpoint, push.payload));
-    if (result === 'gone') return forget(env, push.row);
+    const status = await post(send, push.endpoint, push.payload);
+    const result = outcome(status);
+    if (result === 'gone') {
+      if (
+        forget(env, push.row) &&
+        !exists(
+          env.DB,
+          'SELECT 1 FROM push_subscriptions WHERE principal_id=?',
+          push.row.principal_id,
+        )
+      )
+        console.warn(
+          JSON.stringify({
+            code: 'push_subscription_retired',
+            principal_id: push.row.principal_id,
+            status,
+          }),
+        );
+      return;
+    }
     if (result === 'sent') return;
-    if (result === 'refused' || attempt === 1) return deferred();
+    if (result === 'refused' || attempt === 1) return deferred(status, attempt + 1);
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
 }

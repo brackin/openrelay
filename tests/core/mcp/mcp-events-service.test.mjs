@@ -1065,3 +1065,39 @@ test('late unsubscribe and key rotation cannot remove a replacement callback', a
     next._meta['openrelay/revision'],
   );
 });
+
+test('MCP wake stall follows outstanding work across fresh HTTP acceptances', async (t) => {
+  const f = await fixture(t);
+  await f.events.subscribe(f.context(), input());
+  for (let i = 0; i < 9; i++) {
+    await f.send();
+    f.advance(60000);
+    await f.events.runOnce();
+  }
+  const status = await f.events.status('a');
+  assert.equal(status.pending_count, 9);
+  assert.equal(status.subscriptions[0].state, 'accepted');
+  assert.equal(status.subscriptions[0].stalled, true);
+  await f.ack();
+  assert.equal((await f.events.status('a')).subscriptions[0].stalled, false);
+});
+
+test('an accepted webhook expiring with pending work reports once, even with no new events', async (t) => {
+  const f = await fixture(t);
+  const warnings = t.mock.method(console, 'warn', () => {});
+  const sub = await f.events.subscribe(f.context(), input(callback, secret, { ttlMs: 180000 }));
+  await f.send();
+  f.advance(60000);
+  await f.events.runOnce();
+  assert.equal((await f.events.status('a')).subscriptions[0].state, 'accepted');
+  f.advance(Date.parse(sub.refreshBefore) - f.clock() + 1);
+  await f.events.runOnce();
+  f.advance(60000);
+  await f.events.runOnce();
+  const stopped = warnings.mock.calls
+    .map((call) => JSON.parse(call.arguments[0]))
+    .filter((w) => w.code === 'wake_delivery_stopped');
+  assert.equal(stopped.length, 1);
+  assert.equal(stopped[0].reason, 'expired');
+  assert.equal(stopped[0].principal_id, 'a');
+});

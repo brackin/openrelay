@@ -30,13 +30,18 @@ const independentPrompt = (changed) =>
 
 const RECEIPT_BATCH_SIZE = 4;
 const TRACKED_MESSAGES = 20;
+const outstanding =
+  'Pending deliveries are already claimed. Review the outstanding work before acknowledging or releasing it.';
 // Only this identity's delivery ACK counts. A read or a peer's receipt is insufficient.
 /** @param {ListenerContext} ctx @param {string[]} ids @param {string | undefined} thread */
-async function countAcknowledgments(ctx, ids, thread) {
-  const handled = (row) =>
-    row.recipients?.some(
-      (r) => r.recipient_id === ctx.identity.principal_id && r.acked_at && !r.settled,
-    );
+async function checkReceipts(ctx, ids, thread) {
+  const progress = { acknowledged: 0, pending: false };
+  function record(row) {
+    const delivery = row.recipients?.find((r) => r.recipient_id === ctx.identity.principal_id);
+    if (!delivery || delivery.settled) return;
+    if (delivery.acked_at) progress.acknowledged++;
+    else progress.pending = true;
+  }
   if (thread) {
     const { items } = await ctx.api(route('get_thread_receipts', thread), {
       query: '?message_ids=' + ids.map(encodeURIComponent).join(','),
@@ -47,20 +52,20 @@ async function countAcknowledgments(ctx, ids, thread) {
       items.some((row, i) => row?.message_id !== ids[i] || !Array.isArray(row.recipients))
     )
       throw new Error('Incomplete thread receipts.');
-    return items.reduce((count, item) => count + Number(handled(item)), 0);
+    items.forEach(record);
+    return progress;
   }
   // For mixed conversations and older wakes, finish each batch before reporting its first error.
-  const acknowledged = async (id) => handled(await ctx.api(route('get_message_receipts', id)));
-  let count = 0;
+  const receipt = (id) => ctx.api(route('get_message_receipts', id));
   for (let i = 0; i < ids.length; i += RECEIPT_BATCH_SIZE) {
     const batch = ids.slice(i, i + RECEIPT_BATCH_SIZE);
-    const results = await Promise.allSettled(batch.map(acknowledged));
+    const results = await Promise.allSettled(batch.map(receipt));
     for (const result of results) {
       if (result.status === 'rejected') throw result.reason;
-      if (result.value) count++;
+      record(result.value);
     }
   }
-  return count;
+  return progress;
 }
 /**
  * The native runtime answers each pending message; the watch's resident runtime when this check
@@ -199,16 +204,8 @@ async function independentInput(ctx, runner, changed) {
     await writeState(path, reservation);
     const { items } = await ctx.api(route('claim_delivery'), { body: { attempt, messages } });
     const claimed = new Set(items.filter((m) => m.state === 'claimed').map((m) => m.message_id));
-    const replied = new Set(items.filter((m) => m.state === 'replied').map((m) => m.message_id));
-    if (replied.size)
-      await ctx.api(route('claim_delivery'), {
-        body: {
-          attempt,
-          action: 'confirm',
-          messages: messages.filter((m) => replied.has(m.message_id)),
-        },
-      });
-    page.has_more = false;
+    // A linked post may be a progress report. Only the worker or an operator
+    // reviewing it can confirm completion. Do not hide work beyond this page.
     page.items = page.items.filter((m) => claimed.has(m.id));
     if (claimed.size)
       journal = {
@@ -217,7 +214,10 @@ async function independentInput(ctx, runner, changed) {
         started: true,
       };
     else await rm(path, { force: true });
-    if (!claimed.size && items.some((m) => m.state === 'busy' || m.state === 'changed'))
+    if (
+      !claimed.size &&
+      items.some((m) => m.state === 'busy' || m.state === 'changed' || m.state === 'replied')
+    )
       throw Error('Reconcile the outstanding delivery before running its tools again.');
   }
   const { ids, thread } = trackedMessages(page);
@@ -230,7 +230,14 @@ async function independentInput(ctx, runner, changed) {
     await writeState(launch, journal, { createOnly: true });
     await rm(path, { force: true });
   }
-  return { ids, thread, input, attempt, launch };
+  return {
+    ids,
+    thread,
+    input,
+    attempt,
+    launch,
+    more: page.claims === true && page.has_more === true,
+  };
 }
 /** @param {ListenerContext} ctx @param {RunnerRecipe} runner @param {CompletedCheck} state */
 export async function drain(ctx, runner, state) {
@@ -246,6 +253,7 @@ export async function drain(ctx, runner, state) {
   const turn = await independentInput(ctx, runner, state.membership_changed);
   if ('pending' in turn) {
     state.pending_after = turn.pending;
+    if (turn.pending) state.error = outstanding;
     return;
   }
   await markStarted();
@@ -263,7 +271,12 @@ export async function drain(ctx, runner, state) {
     runner.result_protocol,
   );
   state.model_finished_at = new Date().toISOString();
-  state.acknowledged = await countAcknowledgments(ctx, turn.ids, turn.thread);
+  const receipts = await checkReceipts(ctx, turn.ids, turn.thread);
+  state.acknowledged = receipts.acknowledged;
   state.pending_after = (await probeMailbox(ctx)).pending;
+  // A successful process exit does not settle the inputs it claimed. The
+  // probe alone cannot distinguish those from mail that arrived mid-turn.
+  if (turn.launch && receipts.pending && state.pending_after) state.error = outstanding;
+  if (turn.more && state.pending_after) state.more_available = true;
   if (turn.launch && !state.pending_after) await rm(turn.launch, { force: true });
 }

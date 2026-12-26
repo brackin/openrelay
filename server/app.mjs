@@ -294,13 +294,25 @@ function requestHandler({ worker, environment, context, origin, streams }) {
   // Includes writes made by MCP tools and first agent-read receipts. Idle
   // browser reads, unchanged INSERT OR IGNORE statements and idle receiver lease
   // renewals produce no browser hint.
-  /** @param {Request} request */
-  async function respond(request) {
+  /** @param {Request} request @param {Outgoing} outgoing */
+  async function respond(request, outgoing) {
     const changes =
       new URL(request.url).pathname === '/api/v1/receiver/lease' ? working : writeCount;
     const before = changes.get().count;
     try {
-      return await worker.fetch(request, environment, context);
+      // Only attach a close observer to requests that actually read agent mail.
+      let observed = false;
+      const onMessageRead = () => {
+        if (observed) return;
+        observed = true;
+        const closed = () => {
+          if (!outgoing.writableFinished)
+            console.warn(JSON.stringify({ code: 'response_aborted_after_read' }));
+        };
+        if (outgoing.closed) closed();
+        else outgoing.once('close', closed);
+      };
+      return await worker.fetch(request, { ...environment, onMessageRead }, context);
     } finally {
       if (changes.get().count !== before) environment.BROWSER_EVENTS.invalidate();
     }
@@ -308,7 +320,7 @@ function requestHandler({ worker, environment, context, origin, streams }) {
   /** @param {import('node:http').IncomingMessage} incoming @param {Outgoing} outgoing */
   return async function handleRequest(incoming, outgoing) {
     try {
-      const response = await respond(await toRequest(incoming, origin));
+      const response = await respond(await toRequest(incoming, origin), outgoing);
       await writeResponse(response, { incoming, outgoing }, streams);
     } catch (error) {
       writeError(outgoing, error);

@@ -105,7 +105,14 @@ async function checkMailbox(ctx, runnerFile) {
           ? { ...next, unreported: true }
           : next,
       );
-    state.success = true;
+    state.success = !state.error;
+    if (state.error) {
+      const previous = await readJSON(ctx.paths.status).catch(() => null);
+      if (previous?.error !== state.error)
+        console.warn(
+          JSON.stringify({ code: 'managed_mailbox_stuck', principal_id: initial.principal_id }),
+        );
+    }
     if (state.model_started) await writeState(ctx.at('last-model.json'), state);
     await writeState(ctx.paths.status, state);
     return state;

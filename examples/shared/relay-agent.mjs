@@ -217,7 +217,10 @@ class RelayAgent {
         });
       } else await setStatus('');
     }
-    if (state === 'replied') await claim('confirm');
+    if (state === 'replied') {
+      if (!saved?.answer) throw Error('Review outstanding reply before confirming ' + id);
+      await claim('confirm');
+    }
     if (state === 'claimed')
       await this.api('/inbox/ack', {
         body: { message_ids: [id] },

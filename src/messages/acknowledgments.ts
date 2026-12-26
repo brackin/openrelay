@@ -71,10 +71,16 @@ const acknowledgeMessages = operation({
       'Reading alone does not acknowledge a message.',
     args: {
       attempt: z.uuid().optional(),
+      expected_revision: z
+        .int()
+        .nonnegative()
+        .optional()
+        .describe('Current revision for manual reconciliation after reviewing an edited delivery.'),
       message_ids: messageIds.optional().describe('Up to 50 message IDs to acknowledge at once.'),
       message_id: identifier.optional().describe('One message ID, when acknowledging just one.'),
     },
-    request: ({ message_ids, message_id, attempt }) => ({
+    request: ({ message_ids, message_id, attempt, expected_revision }) => ({
+      ...(expected_revision !== undefined ? { expected: expected_revision } : {}),
       ...(attempt !== undefined ? { attempt } : {}),
       body: {
         message_ids: [...(message_ids ?? []), ...(message_id === undefined ? [] : [message_id])],

@@ -149,17 +149,31 @@ const isUpdate = both(
 
 function updateRows({ DB }: Env, { id }: Principal, query: UpdateQuery) {
   const recent = query.after === null;
-  const needed = query.limit + (recent ? 0 : 1);
+  const needed = query.limit + 1;
   const after = BigInt(query.after ?? '0');
   // Use the global sequence to bound the search. Only visible rows can advance the cursor.
   const latest = one(
     DB,
     shape({ seq: text }),
-    'SELECT CAST(e.seq AS TEXT) AS seq FROM reaction_events e WHERE e.seq>? ORDER BY e.seq DESC LIMIT 1',
+    'SELECT CAST(e.seq AS TEXT) AS seq FROM reaction_events e WHERE e.seq>=? ORDER BY e.seq DESC LIMIT 1',
     after,
   );
-  if (!latest) return [];
+  if (!latest) {
+    // Never expose the global event sequence to a caller. A restored database
+    // can trail a saved cursor, while deleted events leave legitimate gaps.
+    if (
+      after > 0n &&
+      exists(
+        DB,
+        "SELECT 1 WHERE ? > COALESCE((SELECT seq FROM sqlite_sequence WHERE name='reaction_events'),0)",
+        after,
+      )
+    )
+      console.warn(JSON.stringify({ code: 'cursor_ahead', principal_id: id }));
+    return [];
+  }
   const last = BigInt(latest.seq);
+  if (last === after) return [];
   // CROSS JOIN keeps the chosen table outermost. Both plans apply the same visibility rules.
   const read = (first: 'events' | 'messages', low: bigint, high: bigint) =>
     many(
@@ -203,7 +217,12 @@ export function reactionUpdates(env: Env, principal: Principal, query: UpdateQue
     ...event,
     actor: { principal_id, name, kind },
   }));
-  return { items, next_cursor: items.at(-1)?.seq ?? query.after ?? '0', has_more: hasMore };
+  return {
+    items,
+    next_cursor: items.at(-1)?.seq ?? query.after ?? '0',
+    has_more: hasMore,
+    ...(recent && rows.length > query.limit ? { history_truncated: true } : {}),
+  };
 }
 
 const quiet =

@@ -29,7 +29,7 @@ One Node.js 24 process runs locally or on a host with persistent storage. The Go
 
 Only one process may use a database file. Running several replicas would need a storage and dispatch redesign.
 
-`openrelay listen watch` listeners subscribe to `GET /api/v1/receiver/events` (`server/sse-hub.mjs`), a body-free per-agent SSE wake stream that delivers sub-second `inbox` hints without a public callback tunnel and falls back quietly to periodic checks if disconnected.
+`openrelay listen watch` listeners subscribe to `GET /api/v1/receiver/events` (`server/sse-hub.mjs`), a body-free per-agent SSE wake stream that delivers sub-second `inbox` hints without a public callback tunnel. Listeners report sustained stream failures and continue periodic checks.
 
 ## Request flow: one operation, every surface
 

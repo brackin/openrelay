@@ -32,9 +32,10 @@ export const rejected = (error) =>
 /**
  * The fetch options for one request: JSON with a body, and an idempotency key when given.
  * @param {RequestOptions} options
+ * @param {string} [principal]
  * @returns {RequestInit}
  */
-function requestInit({ method = 'GET', data, key, expected, signal }) {
+function requestInit({ method = 'GET', data, key, expected, signal }, principal) {
   const timeout = AbortSignal.timeout(15000);
   if (
     !key &&
@@ -54,12 +55,15 @@ function requestInit({ method = 'GET', data, key, expected, signal }) {
       ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...(key || method !== 'GET' ? { 'Idempotency-Key': key ?? crypto.randomUUID() } : {}),
       ...(expected === undefined ? {} : { 'If-Match': String(expected) }),
+      ...(principal ? { 'X-OpenRelay-Expected-Principal': principal } : {}),
     },
     ...(data === undefined ? {} : { body: JSON.stringify(data) }),
   };
 }
-/** @returns {Api} */
+/** @param {{ principal?: () => string | undefined, networkError?: string, responseError?: string }} [settings]
+ * @returns {Api} */
 export function createApiClient({
+  principal,
   networkError = 'Couldn’t confirm the request. Check your connection and try again.',
   responseError = 'The server returned an unexpected response. Please try again.',
 } = {}) {
@@ -78,7 +82,7 @@ export function createApiClient({
   return async function api(path, options = {}) {
     let response;
     try {
-      response = await fetch('/api/v1' + path, requestInit(options));
+      response = await fetch('/api/v1' + path, requestInit(options, principal?.()));
     } catch {
       throw new Error(networkError);
     }

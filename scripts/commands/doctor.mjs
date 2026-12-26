@@ -319,6 +319,12 @@ function listenerOutcome(status, now) {
  */
 function checkListenerReceiving({ result, check, advise }, status, now) {
   const { mode, verified, message, next } = listenerOutcome(status, now);
+  if (status.realtime?.issue)
+    check(
+      'realtime',
+      'warn',
+      'Realtime delivery is unavailable. Periodic checks continue. Inspect listen status.',
+    );
   result.receiving = {
     mode,
     verified,

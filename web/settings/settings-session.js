@@ -47,6 +47,7 @@ export function dateText(value) {
     : '';
 }
 export const api = createApiClient({
+  principal: () => state.me?.id,
   networkError: 'Couldn’t reach the app. Check your connection and try again.',
   responseError: 'The app returned an unexpected response. Please try again.',
 });

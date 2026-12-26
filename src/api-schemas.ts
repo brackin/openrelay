@@ -151,6 +151,10 @@ const ReactionEvent = component('ReactionEvent', {
 export const pagination = { next_cursor: decimal, has_more: z.boolean() };
 export const ReactionUpdates = component('ReactionUpdates', {
   items: z.array(ReactionEvent),
+  history_truncated: z
+    .boolean()
+    .optional()
+    .describe('Earlier visible reactions exist. Use after=0 to replay them.'),
   ...pagination,
 });
 export const ErrorBody = component('Error', {

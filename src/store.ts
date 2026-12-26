@@ -9,6 +9,7 @@ import {
 } from './types';
 import {
   both,
+  exists,
   many,
   maybe,
   num,
@@ -229,7 +230,7 @@ export function listInbox(
       turn !== undefined
         ? 'AND EXISTS (SELECT 1 FROM delivery_turns w WHERE w.recipient_id=d.recipient_id AND w.message_seq=d.message_seq AND w.attempt=? AND w.revision=COALESCE((SELECT MAX(id) FROM message_edits WHERE message_id=m.id),0))'
         : managed
-          ? 'AND NOT EXISTS (SELECT 1 FROM delivery_turns w WHERE w.recipient_id=d.recipient_id AND w.message_seq=d.message_seq AND w.reply_id IS NULL)'
+          ? 'AND NOT EXISTS (SELECT 1 FROM delivery_turns w WHERE w.recipient_id=d.recipient_id AND w.message_seq=d.message_seq)'
           : ''
     }
     ORDER BY d.message_seq ASC LIMIT ?`,
@@ -238,6 +239,20 @@ export function listInbox(
     ...(turn === undefined ? [] : [turn]),
     limit + 1,
   );
+  if (
+    cursor > 0 &&
+    !rows.length &&
+    !include_acked &&
+    turn === undefined &&
+    !managed &&
+    exists(
+      db,
+      `SELECT 1 FROM deliveries WHERE recipient_id=? AND acked_at IS NULL AND message_seq<=? ${attention_only ? 'AND wake_requested=1' : ''}`,
+      principal,
+      cursor,
+    )
+  )
+    console.warn(JSON.stringify({ code: 'inbox_cursor_skipped_pending', principal_id: principal }));
   return messagePage(rows, cursor, limit);
 }
 

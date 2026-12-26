@@ -131,3 +131,19 @@ test('network and timeout failures retain each page’s wording and do not retry
   for (const call of fetch.mock.calls)
     assert.equal(call.arguments[1].signal.reason.name, 'TimeoutError');
 });
+
+test('browser sends and seen updates carry the active page identity', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
+  let id = 'human_a';
+  const api = createApiClient({ principal: () => id });
+  await api('/messages', {
+    method: 'POST',
+    data: { thread_id: 'thr_team', type: 'text', content: 'hello' },
+  });
+  id = 'human_b';
+  await api('/browser/read', { method: 'POST', data: { message_ids: ['msg_1'] } });
+  assert.deepEqual(
+    fetch.mock.calls.map((call) => call.arguments[1].headers['X-OpenRelay-Expected-Principal']),
+    ['human_a', 'human_b'],
+  );
+});

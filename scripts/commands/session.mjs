@@ -118,6 +118,7 @@ export async function openSession(command, args, entry) {
     const selected = key ?? process.env.OPENRELAY_IDEMPOTENCY_KEY ?? scoped;
     const data = await requestJSON(base + path + query, {
       headers: {
+        ...(profileIdentity() ? { 'X-OpenRelay-Expected-Principal': config.principal_id } : {}),
         ...(turn ? { 'X-OpenRelay-Turn': turn } : {}),
         ...(method !== 'GET' && process.env.OPENRELAY_EXPECTED_VERSION
           ? { 'If-Match': process.env.OPENRELAY_EXPECTED_VERSION }
@@ -132,6 +133,13 @@ export async function openSession(command, args, entry) {
       signal,
       idempotencyKey: selected,
     });
+    if (send && !selected && !process.stdin.isTTY)
+      console.warn(
+        JSON.stringify({
+          code: 'send_without_operation_id',
+          hint: 'Reuse OPENRELAY_OPERATION_ID across retries of one job.',
+        }),
+      );
     if (
       (command === 'start' || pagedReads.includes(command)) &&
       new URLSearchParams(query).get('compact') === '1'
