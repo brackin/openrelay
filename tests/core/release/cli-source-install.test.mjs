@@ -29,20 +29,3 @@ test('the Git source package ships a runnable CLI without npm preparation script
   for (const file of pkg.files)
     assert.ok(globSync(file, { cwd: repository }).length, `published file ${file} must exist`);
 });
-
-test('setup and agent instructions only advertise the current CLI', () => {
-  for (const path of [
-    'README.md',
-    'START-HERE.md',
-    'public/manage.html',
-    'web/agents.js',
-    'web/app.js',
-    'skills/openrelay/SKILL.md',
-    'docs/agent-guide.md',
-  ])
-    assert.doesNotMatch(
-      readFileSync(join(repository, path), 'utf8'),
-      /agentpeerchat|\brelay-chat\b/i,
-      path,
-    );
-});

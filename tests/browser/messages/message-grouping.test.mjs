@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { waitForTopicEntrance } from '../../helpers/chat-browser.mjs';
 import { browserTest, holdRequest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 const rowFor = (page, message, scope = '#messages') =>
@@ -69,7 +70,10 @@ browserTest(
     await f.start('thread=' + groups[0].records[0].thread_id);
     assert.equal(await page.evaluate(() => matchMedia('(pointer:fine)').matches), true);
     for (const { scope, records } of groups) {
-      if (scope === '#topic-messages') await openTopic(f, root);
+      if (scope === '#topic-messages') {
+        await openTopic(f, root);
+        await waitForTopicEntrance(page);
+      }
       const compact = rowFor(page, records[1], scope),
         later = rowFor(page, records[2], scope);
       await compact.waitFor();

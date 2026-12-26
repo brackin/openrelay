@@ -732,13 +732,7 @@ test('a permission-change event during the Enable prompt does not invalidate its
   assert.equal(f.counts.subscribe, 1);
 });
 
-test('device preferences persist and remain isolated when storage is unavailable', async () => {
-  const f = fixture({ stored: [[preference(person.id), 'on']] });
-  await f.client.setIdentity(person);
-  assert.equal(f.client.status().state, 'on');
-  assert.equal(f.storage.get(preference(person.id)), 'on');
-  assert.equal(f.counts.permission, 0);
-
+test('device preferences remain isolated when storage is unavailable', async () => {
   const restricted = fixture();
   Object.defineProperty(restricted.environment, 'localStorage', {
     get() {

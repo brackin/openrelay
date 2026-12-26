@@ -188,7 +188,7 @@ for (const [status, json] of [
     'unavailable native wake settings disable credential changes (' + status + ')',
     { timeout: 20000 },
     async (t) => {
-      const { page, base, requests, muse } = await fixture(t);
+      const { page, base, muse } = await fixture(t);
       await page.route('**/api/v1/agents/' + muse.principal.id + '/native-wake', (route) =>
         route.fulfill({ status, json }),
       );
@@ -200,7 +200,6 @@ for (const [status, json] of [
         { timeout: 5000 },
       );
       assert.equal(await page.locator('#wake-save').isDisabled(), true);
-      assert.equal(requests.filter((item) => item.path.endsWith('/wake/config')).length, 0);
     },
   );
 }

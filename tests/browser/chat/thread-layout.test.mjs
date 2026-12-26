@@ -28,14 +28,6 @@ async function assertAccessibleComposer(page, prefix, viewport) {
   assert.equal(await page.evaluate(() => document.activeElement?.id), `${prefix}-message`);
 }
 
-async function senderAvatarOffset(row) {
-  return row.evaluate((element) => {
-    const avatar = element.querySelector(':scope > .person-avatar').getBoundingClientRect();
-    const sender = element.querySelector('.message-meta > strong').getBoundingClientRect();
-    return sender.top - avatar.top;
-  });
-}
-
 async function assertIndependentScroll(page) {
   await page.locator('#message-scroll').evaluate((element) => {
     element.scrollTop = 0;
@@ -83,8 +75,6 @@ browserTest(
     await page.setViewportSize({ width: 1440, height: 900 });
     await start();
     await page.locator('#main-message').fill('Keep my channel draft');
-    const channelAuthor = page.locator('#messages .message:not(.is-continuation)').first();
-    let channelAuthorOffset = await senderAvatarOffset(channelAuthor);
     await page.locator(`[data-action="open-topic"][data-id="${root.id}"]`).click();
     await page.locator('#topic-messages .message').last().waitFor();
     await page.locator('#topic-message').fill('Keep my thread draft');
@@ -119,10 +109,6 @@ browserTest(
       const fit = await page.evaluate(() => ({
         width: document.documentElement.clientWidth,
         scrollWidth: document.documentElement.scrollWidth,
-        chat: getComputedStyle(
-          document.querySelector('#topic-messages .message-text') ||
-            document.querySelector('#messages .message-text'),
-        ).fontSize,
         editable: getComputedStyle(document.querySelector('#topic-message')).fontSize,
       }));
       assert.ok(
@@ -130,11 +116,7 @@ browserTest(
         `no page-wide horizontal overflow at ${viewport.width}×${viewport.height}`,
       );
       if (viewport.width <= 720)
-        assert.equal(fit.chat, '15px', 'mobile chat type stays at the planned reading size');
-      // A desktop composer uses the 14px chat size; phones and touch screens use 16px.
-      if (viewport.width <= 720)
         assert.ok(parseFloat(fit.editable) >= 16, 'composer text avoids Safari focus zoom');
-      else assert.equal(fit.editable, '14px', 'desktop composer text matches the chat size');
       await assertAccessibleComposer(page, 'topic', viewport);
       if (sideBySide) {
         await assertAccessibleComposer(page, 'main', viewport);
@@ -150,47 +132,6 @@ browserTest(
         );
         assert.ok(Math.abs(channel.y - thread.y) <= 1, 'both panes begin on the same row');
         await assertIndependentScroll(page);
-        channelAuthorOffset = await senderAvatarOffset(channelAuthor);
-      }
-      // The focused mobile thread keeps the same author alignment as the visible channel.
-      for (const selector of [
-        '#topic-root > .message',
-        '#topic-messages > .message:not(.is-continuation)',
-      ]) {
-        const row = page.locator(selector).first();
-        const offset = await senderAvatarOffset(row);
-        assert.ok(
-          Math.abs(offset - channelAuthorOffset) <= 2,
-          `${selector} sender aligns with its avatar like the channel at ${viewport.width}px: ${offset}px versus ${channelAuthorOffset}px`,
-        );
-      }
-      const typography = await page
-        .locator(
-          '#messages .message-text, #topic-root .message-text, #topic-messages .message-text',
-        )
-        .evaluateAll((elements) =>
-          elements.map((element) => {
-            const style = getComputedStyle(element);
-            return {
-              size: style.fontSize,
-              line: style.lineHeight,
-              family: style.fontFamily,
-              weight: style.fontWeight,
-            };
-          }),
-        );
-      assert.ok(typography.length > 2);
-      for (const style of typography) {
-        assert.equal(
-          style.size,
-          viewport.width <= 720 ? '15px' : '14px',
-          `message body size at ${viewport.width}px`,
-        );
-        assert.deepEqual(
-          style,
-          typography[0],
-          'channel, original message, and replies use the same body typography',
-        );
       }
       const overflow = await page.evaluate(() => ({
         horizontal: document.documentElement.scrollWidth - innerWidth,

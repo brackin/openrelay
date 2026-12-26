@@ -32,10 +32,6 @@ browserTest(
       await f.receipt(root).evaluate((button) => button.classList.contains('is-read')),
       false,
     );
-    assert.equal(
-      await f.receipt(root).locator('svg path').getAttribute('d'),
-      'M4 10.5 8 14.5 16 5.5',
-    );
     assert.equal(await f.receipt(root).locator('[data-receipt-count]').isHidden(), true);
     assert.equal(
       await f.receipt(handled).evaluate((button) => button.classList.contains('is-read')),

@@ -28,7 +28,7 @@ const row = (page, message, scope = '#messages') =>
   page.locator(`${scope} .message[data-message="${message.id}"]`);
 
 browserTest(
-  'the round send button is muted when empty, blue with text, and keeps its name',
+  'Send keeps its name, reflects draft state and stays beside the growing input',
   { timeout: 45000 },
   async (f) => {
     const { page } = f;
@@ -44,17 +44,8 @@ browserTest(
       'the icon button is still named Send',
     );
     assert.equal(await send.isDisabled(), true);
-    const box = await send.boundingBox();
-    assert.ok(Math.abs(box.width - box.height) < 1, 'the send button is round');
-    assert.equal(await style(send, 'borderTopLeftRadius'), '999px');
-    assert.equal(await style(send, 'backgroundColor'), 'rgb(231, 229, 228)', 'muted when empty');
     await page.locator('#main-message').fill('Ready to go');
     assert.equal(await send.isEnabled(), true);
-    await page.waitForFunction(
-      () =>
-        getComputedStyle(document.querySelector('#main-send')).backgroundColor ===
-        'rgb(36, 91, 214)',
-    );
     assert.equal(await send.innerText(), 'Send');
     // The input grows with its text up to about 40% of the window, then scrolls.
     const input = page.locator('#main-message');

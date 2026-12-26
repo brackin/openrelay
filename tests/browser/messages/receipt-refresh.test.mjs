@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { jsonInit } from '../../helpers/http.mjs';
-import { browserTest, holdRequest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  holdRequest,
+  routeOnce,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 
 function requested(f) {
   return f.batches.splice(0).map((url) => url.searchParams.get('message_ids').split(','));
@@ -81,15 +86,7 @@ browserTest(
     const old = await f.send(owner, 'Read while another receipt loads');
     await f.start();
     requested(f);
-    // Keep interception active while parallel unread and notification requests are in flight.
-    // Drop one batch only, then let the retry reach the server.
     const receipts = '**/api/v1/threads/*/receipts?*';
-    let omitNext = false;
-    await page.route(receipts, (route) => {
-      if (!omitNext) return route.continue();
-      omitNext = false;
-      return route.fulfill({ json: { items: [] } });
-    });
     const held = await holdRequest(page, receipts, { afterFetch: true });
     const first = await f.send(muse, 'First update');
     try {
@@ -105,7 +102,7 @@ browserTest(
     assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Read by Grok Bot');
     assert.ok(requested(f).flat().includes(old.id));
 
-    omitNext = true;
+    await routeOnce(page, receipts, (route) => route.fulfill({ json: { items: [] } }));
     const lost = await f.send(muse, 'Missing from the response');
     await page
       .locator('[data-receipt-message="' + lost.id + '"][aria-label="No read receipt yet"]')

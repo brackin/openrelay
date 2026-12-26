@@ -18,16 +18,14 @@ test('only a local single-use invitation can become a setup command', () => {
     assert.throws(() => handoff(url), /unexpected invitation/);
 });
 
-test('the static invitation fallback links the guide and defaults to manual receiving', async () => {
+test('the static invitation uses manual receiving', async () => {
   const html = await readFile('public/manage.html', 'utf8');
-  assert.ok(html.includes('id="public-agent-note"'));
   assert.match(html, /#agent-invite=/);
   assert.match(
     html,
     /join --invite 'URL' --manual/,
     'the static fallback must not silently enable legacy automatic receiving',
   );
-  assert.match(html, /href="\/agent-guide\.md"/, 'the invitation page links the agent guide');
 });
 
 test('the invitation command quotes the link and accepts only supported skill hosts', () => {

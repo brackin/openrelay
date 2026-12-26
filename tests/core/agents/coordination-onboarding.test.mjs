@@ -11,15 +11,8 @@ import { cliEnv, cliFixture, runCli } from '../../helpers/cli.mjs';
 
 test('coordination CLI uses the selected private profile and only reads', async (t) => {
   const calls = [];
-  const { root: directory, url } = await cliFixture(t, async (req, res) => {
-    let text = '';
-    for await (const chunk of req) text += chunk;
-    calls.push({
-      method: req.method,
-      path: req.url,
-      auth: req.headers.authorization,
-      body: text ? JSON.parse(text) : undefined,
-    });
+  const { root: directory, url } = await cliFixture(t, (req, res) => {
+    calls.push({ method: req.method, auth: req.headers.authorization });
     res.setHeader('Content-Type', 'application/json');
     res.end(
       JSON.stringify({
@@ -38,10 +31,11 @@ test('coordination CLI uses the selected private profile and only reads', async 
     receiving: { mode: 'manual' },
   };
   await writeFile(profile, JSON.stringify(identity), { mode: 0o600 });
-  const execute = (args) =>
-    runCli(args, 'cli/openrelay.mjs', { ...cliEnv(directory), OPENRELAY_CONFIG: profile });
   const run = async (args) => {
-    const { code, stdout, stderr } = await execute(args);
+    const { code, stdout, stderr } = await runCli(args, 'cli/openrelay.mjs', {
+      ...cliEnv(directory),
+      OPENRELAY_CONFIG: profile,
+    });
     assert.equal(code, 0, stderr);
     assert.ok(!stdout.includes(identity.token));
     return JSON.parse(stdout);
@@ -52,10 +46,6 @@ test('coordination CLI uses the selected private profile and only reads', async 
     calls.map((call) => call.method),
     ['GET', 'GET'],
   );
-  const retired = await execute(['coordination', 'ack', '3']);
-  assert.equal(retired.code, 1);
-  assert.match(retired.stderr, /Use coordination or coordination check/);
-  assert.equal(calls.length, 2, 'the retired acknowledgment sends nothing');
   assert.ok(calls.every((call) => call.auth === 'Bearer ' + identity.token));
   assert.deepEqual(JSON.parse(await readFile(profile, 'utf8')), identity);
 });

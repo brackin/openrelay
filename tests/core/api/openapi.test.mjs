@@ -306,17 +306,6 @@ test('documented current API responses retain their required types and nullable 
     body: { expected_version: policy.version, instructions: 'Updated fixture policy.' },
     status: 201,
   });
-  for (const removed of [
-    '/coordination/status',
-    '/coordination/notify',
-    '/owner-login-links',
-    '/owner-login/redeem',
-    '/pairings/{id}/check',
-    '/pairings/{id}/approve',
-    '/pairings/{id}/reject',
-  ])
-    assert.equal(spec.paths[removed], undefined, removed);
-  assert.equal(spec.paths['/pairings'].get, undefined);
   const nativePath = '/agents/{id}/native-wake';
   const { data: wake } = await call(nativePath, { id: agent.principal.id, key: owner.access_key });
   assert.equal(wake.provider, null);

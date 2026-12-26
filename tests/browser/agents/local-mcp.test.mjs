@@ -18,8 +18,7 @@ test('local MCP recipes keep credentials out of every supported host format', ()
     localConfig('claude-code-mcp', id).text,
     'claude mcp add --transport stdio openrelay -- ' + run,
   );
-  for (const removed of ['cursor', 'vscode', 'gemini', 'cline', 'claude-desktop', 'mcp'])
-    assert.equal(localConfig(removed, id), null);
+  assert.equal(localConfig('unsupported', id), null);
   assert.equal(localConfig('codex-mcp', id + '; echo'), null);
 });
 

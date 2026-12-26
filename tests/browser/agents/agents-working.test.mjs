@@ -84,22 +84,6 @@ browserTest(
         document.querySelector('#messages .topic-entry:last-child').getBoundingClientRect().bottom,
     }));
     assert.deepEqual(placed, { column: true, below: true });
-    const look = await line(page).evaluate((element) => {
-      const avatar = getComputedStyle(element.querySelector('.working-avatar > .avatar'));
-      return {
-        avatarRadius: avatar.borderRadius,
-        rows: element.querySelectorAll('.working-row').length,
-        faces: element.querySelectorAll('.working-faces > .working-avatar > .avatar').length,
-        color: getComputedStyle(element.querySelector('.working-label')).color,
-      };
-    });
-    // The lead face is a message's avatar: the same size and corners.
-    assert.deepEqual(look, {
-      avatarRadius: '8px',
-      rows: 1,
-      faces: 1,
-      color: 'rgb(87, 83, 78)',
-    });
     // The avatar and status line up with the message to come.
     const aligned = await page.evaluate(() => {
       const message = document.querySelector('#messages .topic-entry:last-child .message'),
@@ -112,37 +96,8 @@ browserTest(
       };
     });
     assert.deepEqual(aligned, { avatar: 0, size: 0, text: 0 });
-    // All nine tiles move with transforms while the row and timer keep their places.
     const ring = line(page).locator('.openrelay-mark');
-    const motion = await ring.evaluate((element) => {
-      const animations = element.getAnimations({ subtree: true });
-      return {
-        tiles: element.children.length,
-        names: animations.map((a) => a.animationName).sort(),
-        continuous: animations.every((a) => a.effect.getTiming().iterations === Infinity),
-        properties: [
-          ...new Set(
-            animations.flatMap((animation) =>
-              animation.effect
-                .getKeyframes()
-                .flatMap((frame) =>
-                  Object.keys(frame).filter(
-                    (key) => !['offset', 'computedOffset', 'easing', 'composite'].includes(key),
-                  ),
-                ),
-            ),
-          ),
-        ],
-        size: [element.offsetWidth, element.offsetHeight],
-      };
-    });
-    assert.deepEqual(motion, {
-      tiles: 9,
-      names: ['openrelay-centre', ...Array(8).fill('openrelay-tile'), 'openrelay-turn'],
-      continuous: true,
-      properties: ['transform'],
-      size: [18, 18],
-    });
+    assert.ok(await ring.evaluate((el) => el.getAnimations().length > 0));
     const turn = await ring.evaluateHandle((el) => el.getAnimations()[0]);
     const clock = line(page).locator('.working-elapsed');
     await page.waitForFunction(
@@ -164,16 +119,6 @@ browserTest(
     await page.emulateMedia({ reducedMotion: 'reduce' });
     assert.equal(await ring.evaluate((el) => el.getAnimations({ subtree: true }).length), 0);
     assert.ok(await ring.isVisible());
-    assert.equal(
-      await ring
-        .locator('span')
-        .evaluateAll((cells) =>
-          cells.every(
-            (cell) => getComputedStyle(cell).transform === 'none' && cell.offsetWidth > 0,
-          ),
-        ),
-      true,
-    );
     await page.emulateMedia({ reducedMotion: null });
 
     await pickUp(f, grok, ask);

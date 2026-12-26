@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { nativeBrowserFixture, routeOnce, waitForAppIdle } from '../../helpers/native-browser.mjs';
 import { connectionPath } from '../../../web/settings/agent-setup.js';
 
 async function workspace(t) {
@@ -366,16 +366,12 @@ test('a lost invitation response recovers the exact identity across reload and a
   const lost = page.waitForEvent('requestfailed', (request) =>
     request.url().endsWith('/api/v1/pairings'),
   );
-  await page.route(
-    '**/api/v1/pairings',
-    async (route) => {
-      // Commit the actual request, then simulate losing the response in transit.
-      await api('/pairings', key, route.request().postDataJSON());
-      await api('/agents', key, { name: 'Alpha' });
-      await route.abort();
-    },
-    { times: 1 },
-  );
+  await routeOnce(page, '**/api/v1/pairings', async (route) => {
+    // Commit the actual request, then simulate losing the response in transit.
+    await api('/pairings', key, route.request().postDataJSON());
+    await api('/agents', key, { name: 'Alpha' });
+    await route.abort();
+  });
   await page.click('#create-agent');
   await lost;
   await page.waitForSelector('#setup-replace');
@@ -393,7 +389,7 @@ test('a lost invitation response recovers the exact identity across reload and a
   assert.ok(link.includes('#agent-invite='));
   assert.equal(await page.evaluate(() => JSON.stringify(sessionStorage).includes('agp_')), false);
   assert.equal((await api('/agents/receiving', key)).items.length, 2);
-  await page.route('**/api/v1/pairings/status/*', (route) => route.abort(), { times: 1 });
+  await routeOnce(page, '**/api/v1/pairings/status/*', (route) => route.abort());
   const token = await acceptInvite(api, link.split('#agent-invite=')[1]);
   await page.waitForSelector('#setup-test');
   assert.equal(await page.inputValue('#setup-agent'), agent.id);
@@ -401,7 +397,7 @@ test('a lost invitation response recovers the exact identity across reload and a
   assert.equal(await page.getAttribute('#open-invitation', 'href'), null);
   await page.click('#setup-test');
   await title(page, 'Send a test DM to Dot?');
-  await page.route('**/api/v1/messages/*/receipts', (route) => route.abort(), { times: 1 });
+  await routeOnce(page, '**/api/v1/messages/*/receipts', (route) => route.abort());
   await page.click('#test-send');
   await title(page, 'Status unavailable');
   await title(page, 'Delivered to inbox');

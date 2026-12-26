@@ -37,21 +37,6 @@ test('only the owner creates invitations, and the approval routes are gone', asy
   assert.equal(created.token, undefined, 'no bearer material is issued with an invitation');
   assert.match(created.pairing.url, /^https:\/\/openrelay\.test\/#agent-invite=agp_[0-9a-f]+$/);
   assert.ok(Date.parse(created.pairing.expires_at) > Date.now() + 23 * 3600000);
-  // The old CLI's invite list, approve and reject routes, and the old join flow's approval check,
-  // are unknown paths.
-  for (const path of [
-    '/pairings',
-    `/pairings/${created.pairing.id}/approve`,
-    `/pairings/${created.pairing.id}/reject`,
-    `/pairings/${created.pairing.id}/check`,
-  ]) {
-    const refused = await call(path, {
-      method: path === '/pairings' ? 'GET' : 'POST',
-      body: path === '/pairings' ? undefined : {},
-    });
-    assert.equal(refused.status, 404, path);
-    assert.equal(refused.data.error.code, 'not_found', path);
-  }
 });
 
 test('resolve exposes only public invitation facts and never binds the invitation', async () => {

@@ -51,7 +51,6 @@ test('release packaging is deterministic, excludes private paths and binds the c
   assert.match(listing, /release-manifest.json/);
   assert.match(listing, /public\/sw\.js/);
   assert.match(listing, /public\/openrelay\.mjs/);
-  assert.doesNotMatch(listing, /public\/agentgram\.mjs/);
   for (const name of [
     'LICENSE',
     'NOTICE',
@@ -127,9 +126,8 @@ test('deployment invokes content verification before extraction, configuration c
     assert.ok(guard >= 0 && guard < install.indexOf(action), action);
   assert.match(install, /actual\.get\("version"\) == expected/);
   const bootstrap = await readFile('deploy/google/bootstrap-vm.sh', 'utf8');
-  assert.ok(
-    bootstrap.indexOf('python3 "$SCRIPT_DIR/verify-release.py"') < bootstrap.indexOf('mkfs.ext4'),
-  );
+  const verify = bootstrap.indexOf('python3 "$SCRIPT_DIR/verify-release.py"');
+  assert.ok(verify >= 0 && verify < bootstrap.indexOf('mkfs.ext4'));
 });
 
 test('runtime folders reject stray config and backups and omit unrelated build files', async (t) => {
@@ -141,6 +139,7 @@ test('runtime folders reject stray config and backups and omit unrelated build f
   for (const name of [
     'public/.env',
     'public/private.json',
+    'public/unexpected.mjs',
     'server/backup.sqlite-wal',
     'migrations/0001.sql.bak',
   ]) {
@@ -149,10 +148,4 @@ test('runtime folders reject stray config and backups and omit unrelated build f
     await assert.rejects(f.pack(), /Unexpected runtime file/);
     await rm(path);
   }
-});
-
-test('packaging rejects unexpected legacy client files in public/', async (t) => {
-  const f = await fixture(t);
-  await writeFile(join(f.root, 'public/agentgram.mjs'), 'different client');
-  await assert.rejects(f.pack(), /Unexpected runtime file/);
 });

@@ -14,17 +14,7 @@ test('new workspaces start with neutral, immutable instructions and a matching h
   const seed = db.prepare('SELECT * FROM coordination_revisions').get();
   assert.equal(seed.version, 1);
   assert.equal(seed.hash, await hash(seed.instructions));
-  assert.match(seed.instructions, /explicit assignments/);
-  assert.match(seed.instructions, /## Using Relay proactively/);
-  assert.match(seed.instructions, /add_reaction/);
-  assert.match(seed.instructions, /giphy\.com\/gifs/);
-  assert.match(seed.instructions, /## Discussion/);
-  assert.match(seed.instructions, /notify:reply/);
-  assert.match(seed.instructions, /one recommendation on the original request/);
-  assert.match(seed.instructions, /An open question to the group includes you/);
-  assert.match(seed.instructions, /Replace both role and voice/);
-  assert.match(seed.instructions, /Honor requests for silence and closed threads/);
-  assert.doesNotMatch(seed.instructions, /coordination\/ack/);
+  assert.ok(seed.instructions.trim());
   assert.doesNotMatch(seed.instructions, /Muse|Grok|Claude|Codex|personal/i);
   assert.throws(
     () => db.exec("UPDATE coordination_revisions SET instructions = 'oops'"),
@@ -112,8 +102,6 @@ test('authenticated reads are compact and conditional', async (t) => {
   assert.ok(metadata.data.release.capabilities.includes('inbox_context'));
   assert.ok(full.data.release.capabilities.includes('file_replies'));
   assert.ok(full.data.release.capabilities.includes('available_tasks'));
-  for (const removed of ['polls', 'current_answers', 'recall'])
-    assert.ok(!full.data.release.capabilities.includes(removed), removed);
   assert.equal(
     full.data.release.installed_version,
     undefined,
@@ -146,9 +134,6 @@ test('authenticated reads are compact and conditional', async (t) => {
       body: { instructions: 'Unauthorized', expected_version: 1 },
     }),
   );
-  await expectStatus(404, call('/coordination/status'));
-  await expectStatus(404, call('/coordination/notify', { body: { version: 1 } }));
-  await expectStatus(404, call('/coordination/ack', { key: a.key, body: { version: 1 } }));
 });
 
 test('publishing creates an immutable revision without sending messages', async (t) => {

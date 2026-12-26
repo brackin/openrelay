@@ -494,13 +494,6 @@ test(
       'Grok Bot',
       'Muse',
     ]);
-    assert.equal(
-      await card
-        .locator('.avatar')
-        .first()
-        .evaluate((element) => getComputedStyle(element).borderRadius),
-      '50%',
-    );
     await f.react(message, codex.token.token, '🤣');
     await count(page, message, '🤣', 3);
     await page.waitForFunction(

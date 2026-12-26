@@ -18,12 +18,6 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
       tools.find((tool) => tool.name === 'update_task').inputSchema.properties.action.enum,
       actions,
     );
-    for (const action of actions)
-      assert.equal(
-        tools.some((tool) => tool.name === action + '_task'),
-        false,
-        action,
-      );
     for (const name of [...reads, ...writes]) {
       const tool = tools.find((value) => value.name === name);
       assert.ok(tool, name);

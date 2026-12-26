@@ -36,6 +36,12 @@ browserTest(
       const newer =
         stage === 'order' ? await holdFirst(page, transcriptOf(fromGrok.thread_id)) : null;
       await page.locator(museDm).click();
+      if (stage === 'metadata_only') {
+        // Known DMs include metadata with the transcript. Trigger reconciliation
+        // once it has opened instead of waiting for the 30-second background tick.
+        await page.locator(`#messages .message[data-message="${fromMuse.id}"]`).waitFor();
+        await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      }
       await late.reached;
       await page.locator(grokDm).click();
       if (newer) await newer.reached;
@@ -48,8 +54,8 @@ browserTest(
       };
       page.on('request', record);
       await late.release();
-      await page.evaluate(() => new Promise((done) => setTimeout(done, 250)));
       if (newer) {
+        await waitForAppIdle(page, await newer.reached);
         assert.equal(await page.locator('#messages').getAttribute('aria-busy'), 'true');
         assert.equal(await page.locator('#history-status').innerText(), 'Loading messages…');
         assert.equal(await page.locator('#more-messages').isDisabled(), true);

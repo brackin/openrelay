@@ -68,7 +68,8 @@ test(
     const scrollBefore = await page
       .locator('#message-scroll')
       .evaluate((element) => element.scrollTop);
-    await page.waitForTimeout(12500);
+    const update = await send(muse, 'Arrived while the owner was writing.');
+    await page.locator(`#messages .topic-entry[data-message="${update.id}"]`).waitFor();
     assert.equal(
       await page.locator('#main-message').inputValue(),
       'Draft that must survive a refresh.',

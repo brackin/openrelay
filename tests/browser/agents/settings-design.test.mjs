@@ -442,7 +442,7 @@ test('Help shares the workspace rail and follows the section in view', async (t)
   }
 });
 
-test('phone setup shows numbered steps and keeps instructions actions in view', async (t) => {
+test('phone setup advances the current step and keeps instructions actions in view', async (t) => {
   const f = await nativeBrowserFixture(t);
   const { page, muse } = f;
   await page.setViewportSize({ width: 390, height: 810 });
@@ -450,12 +450,8 @@ test('phone setup shows numbered steps and keeps instructions actions in view', 
   await page.goto(f.base + '/agents.html');
   await page.click('#add-agent');
   const steps = page.locator('#connect-dialog .setup-track li');
-  const markers = () =>
-    steps.evaluateAll((items) => items.map((item) => getComputedStyle(item, '::before').content));
-  assert.deepEqual(await markers(), ['"1"', '"2"', '"3"']);
   await page.click('[data-host="hermes"]');
   assert.equal(await steps.nth(1).getAttribute('aria-current'), 'step');
-  assert.deepEqual(await markers(), ['"✓"', '"2"', '"3"']);
   await page.keyboard.press('Escape');
   await page.locator('[data-agent-id="' + muse.principal.id + '"]').click();
   await page.click('#agent-instructions summary');

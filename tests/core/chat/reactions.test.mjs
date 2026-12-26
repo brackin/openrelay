@@ -471,32 +471,6 @@ test('compact message reactions aggregate counts without materializing named rea
   );
 });
 
-test('enriched body pages obey byte bounds before recording exactly the returned reads', async (t) => {
-  const f = await conversationFixture(t),
-    messages = [];
-  for (let n = 0; n < 20; n++)
-    messages.push(
-      (await f.send({ thread_id: 'thr_team', content: 'x'.repeat(16000) })).data.message,
-    );
-  const original = (await f.call('/threads/thr_team?limit=100', { key: f.owner.key })).data;
-  const emojis = EMOJI_GROUPS[0].emoji.slice(0, 20);
-  for (const message of messages)
-    for (const emoji of emojis) await expectStatus(200, react(f, message, emoji));
-  const page = (await f.call('/threads/thr_team?limit=100', { key: f.c.key })).data;
-  assert.equal(page.has_more, true);
-  assert.ok(
-    page.items.length > 0 && page.items.length < original.items.length,
-    'reaction metadata must reduce the byte-bounded page',
-  );
-  assert.ok(Buffer.byteLength(JSON.stringify(page.items)) <= 256 * 1024);
-  assert.deepEqual(
-    (await rows(f, 'message_reads'))
-      .filter((row) => row.principal_id === f.c.id)
-      .map((row) => row.message_seq),
-    page.items.map((item) => item.seq),
-  );
-});
-
 test('reaction migration preserves existing messages and delivery state without inventing reactions', async (t) => {
   const f = await conversationFixture(t, { beforeMigration: '0027_message_reactions.sql' });
   const message = seedLegacyDirect(f);

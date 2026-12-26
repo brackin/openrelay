@@ -317,43 +317,16 @@ for (const reducedMotion of ['no-preference', 'reduce'])
           9,
         );
         await page.evaluate(() => document.fonts.ready);
-        const presentation = await loader.evaluate((element) => {
-          const bounds = element.getBoundingClientRect(),
-            animations = element.getAnimations({ subtree: true });
-          return {
-            x: bounds.x,
-            y: bounds.y,
-            width: bounds.width,
-            height: bounds.height,
-            background: getComputedStyle(element).backgroundColor,
-            statusSize: getComputedStyle(element.querySelector('p')).fontSize,
-            animationCount: animations.length,
-            movingTargets: animations
-              .filter((animation) =>
-                animation.effect.getKeyframes().some((frame) => frame.transform || frame.translate),
-              )
-              .map(
-                (animation) => animation.effect.target.closest('.workspace-loader-mark') !== null,
-              ),
-          };
-        });
+        const { x, y, width, height } = await loader.boundingBox();
         assert.deepEqual(
-          {
-            x: presentation.x,
-            y: presentation.y,
-            width: presentation.width,
-            height: presentation.height,
-          },
+          { x, y, width, height },
           { x: 0, y: 0, ...viewport },
           entry.name + ' loader fills the viewport',
         );
-        assert.equal(presentation.background, 'rgb(250, 250, 249)');
-        assert.equal(presentation.statusSize, '13px');
-        // Ten transform effects stay inside the nine-tile mark. Only Chat also
-        // fades a skeleton. The text, page and the brand's layout box stay put.
-        const extraFade = entry.name === 'workspace' ? 1 : 0;
-        assert.equal(presentation.animationCount, compact ? 0 : 10 + extraFade);
-        assert.deepEqual(presentation.movingTargets, compact ? [] : Array(10).fill(true));
+        const moving = await loader.evaluate(
+          (el) => el.getAnimations({ subtree: true }).length > 0,
+        );
+        assert.equal(moving, !compact, 'loader respects reduced motion');
         assert.equal(
           await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
           false,

@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
+import { once } from 'node:events';
 import { TEAM_THREAD_ID } from '../../src/conversations/shared-channels.mjs';
 import { fixtureApi } from './http.mjs';
 import { nativeServer } from './native-server.mjs';
@@ -50,16 +51,19 @@ export function trackRequests(page) {
     finished(request);
     if (state.navigation === request) state.navigation = null;
   });
+  return state.active;
 }
 // A healthy event stream is intentionally never network-idle. Wait for ordinary
-// page requests to settle while preserving all the existing async UI checks.
+// page requests to settle across three polls. Use a UI assertion for delayed
+// work like a debounced search. The page clock can be paused in these tests.
 export async function waitForAppIdle(page, ignored) {
-  const state = requests.get(page),
+  const poll = 25,
+    state = requests.get(page),
     deadline = Date.now() + 15000;
   assert.ok(state, 'Use the native browser fixture to track app requests.');
   while (
     [...state.active].some((request) => request !== ignored) ||
-    Date.now() - state.changed < 500
+    Date.now() - state.changed < 3 * poll
   ) {
     if (Date.now() >= deadline) {
       // A stalled renderer must not also block the timeout diagnostic.
@@ -73,30 +77,53 @@ export async function waitForAppIdle(page, ignored) {
           ),
       );
     }
-    await new Promise((done) => setTimeout(done, 25));
+    await new Promise((done) => setTimeout(done, poll));
   }
+}
+
+// Keep interception enabled until teardown. Removing the last route can
+// strand unrelated requests when the page starts its next fetch.
+export function routeOnce(page, matcher, handle) {
+  let taken = false;
+  return page.route(matcher, (route) => {
+    if (taken) return route.fallback();
+    taken = true;
+    return handle(route);
+  });
 }
 
 // Hold one request before it reaches the server, or capture its response before a newer write.
 export async function holdRequest(page, matcher, { afterFetch = false } = {}) {
   const { promise: held, resolve: release } = Promise.withResolvers();
   const { promise: requested, resolve: arrived } = Promise.withResolvers();
-  await page.route(
-    matcher,
-    async (route) => {
-      const response = afterFetch && (await route.fetch());
-      arrived(response || route.request());
-      await held;
-      if (response) await route.fulfill({ response });
-      else await route.continue();
-    },
-    { times: 1 },
-  );
+  await routeOnce(page, matcher, async (route) => {
+    const response = afterFetch && (await route.fetch());
+    arrived(response || route.request());
+    await held;
+    if (response) await route.fulfill({ response });
+    else await route.continue();
+  });
   return { release, requested };
 }
 
 export function browserTest(name, options, run) {
   test(name, options, async (t) => run(await nativeBrowserFixture(t), t));
+}
+
+// The fixture needs its origin before starting SQLite. Another worker can
+// claim a released port in that gap. Only retry binding, never a test action.
+async function browserServer(t) {
+  for (let attempt = 0; ; attempt++) {
+    const socket = createServer().listen(0, '127.0.0.1');
+    await once(socket, 'listening');
+    const { port } = socket.address();
+    await new Promise((done) => socket.close(done));
+    try {
+      return await nativeServer(t, { port, publicUrl: 'http://127.0.0.1:' + port });
+    } catch (error) {
+      if (error.code !== 'EADDRINUSE' || attempt >= 2) throw error;
+    }
+  }
 }
 
 export async function nativeBrowserFixture(
@@ -105,20 +132,9 @@ export async function nativeBrowserFixture(
 ) {
   // Open the browser before reserving a port. Drop the live stream before server teardown.
   const { browser, page } = await testPage(t, pageOptions, launch);
-  const socket = createServer();
-  await new Promise((done) => socket.listen(0, '127.0.0.1', done));
-  const port = socket.address().port;
-  await new Promise((done) => socket.close(done));
   const errors = [],
     batches = [];
-  const {
-    app,
-    url: base,
-    secret: setupSecret,
-  } = await nativeServer(t, {
-    port,
-    publicUrl: 'http://127.0.0.1:' + port,
-  });
+  const { app, url: base, secret: setupSecret } = await browserServer(t);
   t.after(() => assert.deepEqual(errors, []));
   trackRequests(page);
   page.on('pageerror', (error) => errors.push(error.message));
