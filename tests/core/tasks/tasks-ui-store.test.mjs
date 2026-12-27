@@ -2,16 +2,46 @@ import { conversationFixture, origin } from '../../helpers/conversation-api.mjs'
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTasksStore } from '../../../web/tasks/tasks-store.js';
-import { appendPage } from '../../../web/chat/paged-feed.js';
+import { addTasks } from '../../../web/tasks/task-list.js';
+import { appendPage } from '../../../web/shared/pages.js';
 
 test('overlapping task pages retain existing rows and append unseen tasks in server order', () => {
   const saved = { id: 'tsk_current', title: 'Live title' };
   const next = { id: 'tsk_next' };
   const items = [saved];
-  const result = appendPage(items, [{ ...saved, title: 'Stale title' }, next]);
+  const result = appendPage(items, [{ ...saved, title: 'Stale title' }, next, { ...next }]);
   assert.deepEqual(result, [saved, next]);
   assert.equal(result[0], saved);
   assert.deepEqual(items, [saved]);
+});
+
+test('a task refresh validates the whole page and advances even above the safe integer range', () => {
+  const task = { id: 'tsk_one', revision: 1, title: 'First task', status: 'open' };
+  const page = { items: [task], has_more: true, next_cursor: '9007199254740993' };
+  const items = new Map();
+  const after = addTasks(items, page, '9007199254740992');
+  assert.equal(after, page.next_cursor);
+  const next = { ...task, id: 'tsk_two' };
+  for (const invalid of [
+    page,
+    { ...page, items: [] },
+    { ...page, items: [next, { ...task, revision: 0 }], next_cursor: '9007199254740994' },
+    { ...page, next_cursor: '9007199254740992' },
+    { ...page, next_cursor: 'broken' },
+    { ...page, has_more: undefined },
+  ]) {
+    assert.throws(() => addTasks(items, invalid, after), /complete task list/);
+    assert.deepEqual([...items.values()], [task]);
+  }
+  assert.equal(
+    addTasks(
+      items,
+      { ...page, items: [next], has_more: false, next_cursor: '9007199254740994' },
+      after,
+    ),
+    null,
+  );
+  assert.deepEqual([...items.values()], [task, next]);
 });
 
 function memory() {

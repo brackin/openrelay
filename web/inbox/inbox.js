@@ -5,7 +5,7 @@ import { getChatMotion } from '../chat/chat-motion.js';
 import { $, $$, button, reconcileChildren } from '../shared/dom.js';
 import { messageTime } from '../shared/time.js';
 import { dayDividers } from '../chat/chat-dom.js';
-import { appendPage } from '../chat/paged-feed.js';
+import { appendPage } from '../shared/pages.js';
 import { signedOut } from '../shared/api-client.js';
 import { showBadgeCount } from './inbox-badge.js';
 

@@ -382,6 +382,7 @@
   display: none;
 }
 .task-history-snapshot {
+  overflow-wrap: anywhere;
   padding: 0 0 var(--space-3) 30px;
   color: var(--ink);
 }

@@ -2,33 +2,19 @@
 // A history download includes its own directory, even if Settings is still loading or stale.
 import { api, state } from './settings-session.js';
 import { el } from '../shared/dom.js';
+import { forwardPage, validRows } from '../shared/pages.js';
 import { toast } from '../shared/modal.js';
 
 const incomplete = () =>
   new Error('Couldn’t confirm the complete history export. Please try again.');
 
 /** @typedef {{id:string, seq?:number}} Row */
-/** @param {Row[]} rows */
-function validRows(rows) {
-  return Array.isArray(rows) && rows.every((item) => typeof item?.id === 'string' && item.id);
-}
-
 /** Both lists use ascending numeric cursors. A partial page must never look like the last one.
  * @param {{items:Row[],has_more:boolean,next_cursor:string}} page @param {number} after */
 function nextCursor(page, after) {
-  if (
-    !validRows(page.items) ||
-    typeof page.has_more !== 'boolean' ||
-    typeof page.next_cursor !== 'string' ||
-    !/^\d+$/.test(page.next_cursor)
-  )
-    throw incomplete();
+  if (!forwardPage(page, String(after))) throw incomplete();
   const next = Number(page.next_cursor);
-  if (
-    !Number.isSafeInteger(next) ||
-    (page.items.length ? next <= after : next !== after || page.has_more)
-  )
-    throw incomplete();
+  if (!Number.isSafeInteger(next)) throw incomplete();
   return next;
 }
 

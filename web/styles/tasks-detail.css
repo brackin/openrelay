@@ -267,7 +267,8 @@
   font-size: var(--text-sm);
   color: var(--muted);
 }
-.task-load-more {
+.task-load-more,
+.task-history-more {
   margin: var(--space-2) auto;
   display: flex;
 }
@@ -299,6 +300,14 @@
   background: var(--danger-soft);
   color: var(--danger);
   border: 1px solid var(--danger-line);
+}
+.tasks-status .task-retry {
+  pointer-events: auto;
+  padding: var(--space-1);
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .tasks-status.is-fleeting {
   animation: tasks-status-fleeting 2.4s var(--ease-out-quint) forwards;

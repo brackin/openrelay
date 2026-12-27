@@ -49,6 +49,10 @@ Optional `due_at` identifies a real instant with an ISO date-time and explicit o
 
 The web Tasks page is deliberately smaller than the API: two lists, Open (grouped Needs you, In progress, Blocked, Not started) and Done (with Archived at its end), and a three-field New task form (task, details, assignee). It sets no deadline and offers no Mark blocked; a deadline or blocker an agent set still shows, and page edits omit `due_at` so they never clear one. CLI and MCP keep every operation.
 
+The browser refreshes the loaded range in task order. A refresh also follows the first new arrival after a previously complete page. Switching filters discards an unfinished read, while **Load more tasks** during a refresh extends that read. A row is reused until its task revision changes. Directory updates and time labels update independently.
+
+**Activity** reads the latest 30 entries on demand. **Show older activity** follows the descending revision cursor without replacing open entries. Expanding one entry reads its saved snapshot under current access rules.
+
 The browser saves edits per identity in session storage. Each existing task has its own draft. A draft created from a chat message keeps its source and conversation. **New task** resumes the standalone draft first, then an unfinished creation from chat. Editing an existing task never replaces a new task draft. Only a confirmed save consumes its own draft. An unconfirmed write retains its original revision and idempotency key for retry. A damaged request opens for review and copying only. Dismissing it preserves drafts, including any later edit in the same slot.
 
 Compact `task_updates` in agent identity/inbox/context reads contain up to five unfinished tasks requested from, accepted by, blocked on, or available for that identity to claim. They have no unread cursor or ACK. Agents check available work at natural starts or pauses, then accept before working. Offers do not add model polling or scheduling. Tasks reuse existing discussions for follow-ups; nested tasks, recurrence and autonomous scheduling are outside this implementation.

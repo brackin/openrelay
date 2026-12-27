@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  dispatchOnline,
+  holdRequest,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 
 // Background refreshes, closed dialogs and keyboard shortcuts must not lose what someone was doing.
 
@@ -62,6 +67,97 @@ browserTest(
     assert.equal(await page.evaluate(() => document.activeElement?.dataset.taskRow), id);
   },
 );
+
+const taskList = (url) => url.pathname === '/api/v1/tasks';
+const firstPage = (url) => taskList(url) && !url.searchParams.has('after');
+
+async function showTasks({ page, base, api, owner, signIn }, count) {
+  for (let index = 0; index < count; index++)
+    await api('/tasks', owner.access_key, { title: 'Plan ' + index, requested_to: null });
+  await signIn();
+  await page.goto(base + '/#view=tasks');
+  await page.locator('.task-row').first().waitFor();
+  await waitForAppIdle(page);
+}
+
+browserTest('a full last page shows new tasks without replacing existing rows', async (f) => {
+  const { page, owner, api } = f;
+  await showTasks(f, 50);
+  const rows = page.locator('.task-row');
+  const focus = await rows.nth(20).elementHandle();
+  await focus.focus();
+  const updated = page.waitForResponse((response) => firstPage(new URL(response.url())));
+  await api('/tasks', owner.access_key, { title: 'A new task', requested_to: null });
+  await updated;
+  await waitForAppIdle(page);
+  assert.equal(await rows.count(), 51);
+  assert.equal(await rows.last().locator('.task-row-title').innerText(), 'A new task');
+  assert.equal(await focus.evaluate((row) => document.activeElement === row), true);
+  assert.equal(await page.locator('.task-load-more').count(), 0);
+});
+
+browserTest('a deadline can pass while the same task row stays focused', async (f) => {
+  const { page, owner, api, base } = f;
+  const now = Date.now();
+  await api('/tasks', owner.access_key, {
+    title: 'Review today',
+    due_at: new Date(now + 60000).toISOString(),
+  });
+  await f.signIn();
+  await page.clock.setFixedTime(new Date(now));
+  await page.goto(base + '/#view=tasks');
+  const due = page.locator('.task-row-due');
+  await due.waitFor();
+  await waitForAppIdle(page);
+  assert.doesNotMatch(await due.getAttribute('class'), /is-overdue/);
+  const row = await page.locator('.task-row').elementHandle();
+  await row.focus();
+  await page.clock.setFixedTime(new Date(now + 120000));
+  await dispatchOnline(page);
+  await page.locator('.task-row-due.is-overdue').waitFor();
+  assert.equal(await row.evaluate((node) => document.activeElement === node), true);
+});
+
+browserTest('a live refresh during Load more keeps the requested page', async (f) => {
+  const { page } = f;
+  await showTasks(f, 53);
+  const held = await holdRequest(page, (url) => taskList(url) && url.searchParams.has('after'));
+  try {
+    await page.locator('.task-load-more').click();
+    await held.requested;
+    const updated = page.waitForResponse((response) => firstPage(new URL(response.url())));
+    await dispatchOnline(page);
+    await updated;
+  } finally {
+    held.release();
+  }
+  await waitForAppIdle(page);
+  assert.equal(await page.locator('.task-row').count(), 53);
+  assert.equal(await page.locator('.task-load-more').count(), 0);
+});
+
+browserTest('a stale response cannot hide a task created while opening Tasks', async (f) => {
+  const { page, owner, api } = f;
+  await f.start();
+  const hold = await holdRequest(page, firstPage, { afterFetch: true });
+  const first = page.waitForRequest((request) => firstPage(new URL(request.url())));
+  try {
+    await page.locator('#tasks-link').click();
+    await hold.requested;
+    const changed = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/v1/browser/changes',
+    );
+    await api('/tasks', owner.access_key, { title: 'Arrived while loading', requested_to: null });
+    await changed;
+    await waitForAppIdle(page, await first);
+  } finally {
+    hold.release();
+  }
+  await waitForAppIdle(page);
+  assert.deepEqual(await page.locator('.task-row-title').allTextContents(), [
+    'Arrived while loading',
+  ]);
+});
 
 browserTest('closing an agent asks before discarding unsaved instructions', async (f) => {
   const { page, base, muse } = f;

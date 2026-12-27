@@ -13,6 +13,18 @@ export function rowOwner(task, { name, who }) {
   if (task.requested_to) return { id: task.requested_to, text: name(task.requested_to) };
   return { id: null, text: 'Unassigned' };
 }
+/** An unchanged task can become overdue and completion labels are relative.
+ * @param {HTMLElement} row @param {TaskSummary} task */
+export function refreshRowTime(row, task) {
+  if (!task.due_at && !task.completed_at) return;
+  const label = row.querySelector('.task-row-due');
+  if (!label) return;
+  if (task.status === 'done' && task.completed_at) {
+    const elapsed = ago(task.completed_at);
+    if (label.textContent !== elapsed) label.textContent = elapsed;
+  } else label.classList.toggle('is-overdue', Boolean(isOverdue(task)));
+}
+
 /** @param {TaskSummary} task @param {{selectedId:string|null,claimed:boolean,onNavigate:(id:string)=>void,
  * face:(id:string|null,available?:boolean)=>HTMLElement, name:(id:string|null)=>string,who:(id:string|null)=>string}} view */
 export function taskRow(task, view) {
