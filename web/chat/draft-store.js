@@ -2,6 +2,7 @@
 // Clear one signed-in identity's local drafts and pending task edits on sign-out.
 const SESSION_KEYS = [
   'openrelay-agent-tests:',
+  'openrelay-credential-requests:',
   'openrelay-drafts:',
   'openrelay-skill-draft:',
   'openrelay.task-edits.v1:',

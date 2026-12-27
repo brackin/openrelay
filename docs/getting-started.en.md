@@ -153,6 +153,8 @@ Open an agent and choose **Edit profile** to change its name or icon. **Advanced
 
 In [Workspace](../public/agents.html#access) you can invite people, add or revoke device keys, export message history and sign out. People you invite can read earlier messages, including direct conversations. Expand **Devices and access keys** to manage keys. Use **Show more** to see older entries in long lists of invitations or keys. Save new keys when shown and keep a working recovery key before revoking an old one.
 
+If the connection drops while creating a key or invitation, retry in the same tab. For a key, select the same identity and enter the same label. If Relay already issued the secret it can’t show it again. Revoke the unused entry in **Workspace** and create a replacement.
+
 To manage retired or unused agents in Settings → Agents:
 
 - **Cancel invitation** removes an invited agent that has never connected or sent a message.

@@ -279,9 +279,11 @@ test('a delayed invite cannot replace a different form or reveal a link after na
     release = Promise.withResolvers();
   await page.route('**/api/v1/invites', async (route) => {
     if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    assert.equal(response.status(), 201);
     pending.resolve();
     await release.promise;
-    await reply(route, 201, { invite: { code: 'private-fixture' } });
+    await route.fulfill({ response });
   });
   await page.click('#invite-human');
   await pending.promise;

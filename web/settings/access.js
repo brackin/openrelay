@@ -2,6 +2,8 @@
 // Settings → Workspace and connection diagnostics. The Settings session owns identity.
 import { createAppExperience } from '../shared/pwa.js';
 import { disableControls, renderRows, tree } from './settings-content.js';
+import { issueCredential, restoreRequests } from './credential-requests.js';
+import { exportHistory } from './history-export.js';
 import { ReceivingPage } from './receiving-status.js';
 import { toast, openModal, field, closeModal, showSecret } from '../shared/modal.js';
 import { $, el, button, returnFocus } from '../shared/dom.js';
@@ -110,6 +112,7 @@ function leaveWorkspace() {
 export function reset() {
   leaveWorkspace();
   view = null;
+  restoreRequests();
   startingThread = false;
   receivingPage.reset();
   renderAccount(state.me);
@@ -289,21 +292,23 @@ function createKey() {
     'Create an access key',
     'Create a replacement or a key for another client.',
     async (data, current) => {
-      const epoch = state.epoch,
-        result = await api('/tokens', {
-          method: 'POST',
-          data: { principal_id: data.get('principal'), label: data.get('label') },
-        });
+      const epoch = state.epoch;
+      const principal_id = data.get('principal'),
+        label = data.get('label');
+      if (typeof principal_id !== 'string' || typeof label !== 'string')
+        throw new Error('Choose an identity and enter a label.');
+      const secret = await issueCredential('/tokens', { principal_id, label }).finally(() => {
+        if (epoch === state.epoch) void attempt(loadKeys);
+      });
       if (epoch !== state.epoch || !state.me) return;
       if (current())
         await showSecret({
           title: 'Save your new key',
           description: 'This key is shown only once.',
           label: 'Access key',
-          value: result.token.token,
+          value: secret,
         });
       else toast('Key created. Revoke the unused key in Workspace.');
-      if (epoch === state.epoch) await attempt(loadKeys);
     },
   );
   field(
@@ -325,50 +330,18 @@ function createKey() {
 async function inviteHuman() {
   const epoch = state.epoch,
     page = navigation;
-  const { invite } = await api('/invites', { method: 'POST', data: {} });
+  const code = await issueCredential('/invites', {}).finally(() => {
+    if (epoch === state.epoch) void attempt(loadInvites);
+  });
   if (epoch !== state.epoch) return;
   if (page === navigation && !$('dialog#modal').open)
     await showSecret({
       title: 'Invite someone in',
       description: 'Send this private link to a person you trust. Valid for 24 hours, once.',
       label: 'Invitation link',
-      value: `${location.origin}/#invite=${invite.code}`,
+      value: `${location.origin}/#invite=${code}`,
     });
   else toast('Invitation created. Revoke the unused invitation in Workspace.');
-  if (epoch === state.epoch) await loadInvites();
-}
-/** Reads every page of a list. @param {string} path */
-async function allPages(path) {
-  const items = [];
-  let cursor = '0',
-    last;
-  do {
-    last = await api(`${path}?after=${cursor}&limit=100`);
-    items.push(...last.items);
-    cursor = last.next_cursor;
-  } while (last.has_more);
-  return items;
-}
-
-async function exportHistory() {
-  const epoch = state.epoch,
-    directory = principals;
-  const [messages, threads] = await Promise.all([allPages('/export'), allPages('/threads')]);
-  if (epoch !== state.epoch || !state.me) return;
-  const history = {
-    instance: location.origin,
-    exported_at: new Date().toISOString(),
-    principals: directory,
-    threads,
-    messages,
-  };
-  const blob = new Blob([JSON.stringify(history, null, 2)], { type: 'application/json' });
-  const link = el('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = `openrelay-${new Date().toISOString().slice(0, 10)}.json`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  toast('Message history exported.');
 }
 /** @param {string} selector @param {() => Promise<void>} work */
 function singleClick(selector, work) {
