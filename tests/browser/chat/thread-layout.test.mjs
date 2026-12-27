@@ -280,8 +280,8 @@ browserTest(
   },
 );
 
-// The narrow case folds the long messages even on devices with overlay scrollbars.
-for (const width of [1440, 390, 320])
+// At 965px opening the split folds the posts. At 320px they start folded, even with overlay scrollbars.
+for (const width of [1440, 965, 390, 320])
   browserTest(
     `opening and closing a thread preserves the channel reading position at ${width}px`,
     async ({ page, send, muse, grok, start }) => {
@@ -316,11 +316,13 @@ for (const width of [1440, 390, 320])
             document.querySelector('#message-scroll').getBoundingClientRect().top,
         );
       const before = await position();
-      if (width === 320)
-        assert.equal(await entry.locator('.message-text').getAttribute('data-collapsed'), 'true');
+      const folded = () => entry.locator('.message-text').getAttribute('data-collapsed');
+      if (width === 320) assert.equal(await folded(), 'true');
+      if (width === 965) assert.equal(await folded(), null);
       await topicButton(page, selected).click();
       await page.locator('#topic-messages .message').waitFor();
       await settleLayout(page);
+      if (width === 965) assert.equal(await folded(), 'true');
       if (width >= 800)
         assert.ok(
           Math.abs((await position()) - before) <= 2,

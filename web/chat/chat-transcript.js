@@ -27,6 +27,7 @@ import {
   timeElement,
   title,
 } from './chat-people.js';
+import { refitMessages } from '../messages/message-collapse.js';
 import { renderMessageMedia } from '../messages/message-media.js';
 import { personAvatar } from './chat-presence.js';
 import { draft } from './chat-drafts.js';
@@ -317,7 +318,10 @@ function renderTranscript(chat, pane, options) {
   if (added) chat.unread.arrived(fresh);
   if (refresh) chat.unread.decorate();
   else chat.unread.rendered();
-  if (!position || scroll.getClientRects().length) finishScroll(scroll, anchor, pinned);
+  if (!position || scroll.getClientRects().length) {
+    if (position) refitMessages(list);
+    finishScroll(scroll, anchor, pinned);
+  }
   settleTranscript(chat, prefix, {
     list,
     added,
