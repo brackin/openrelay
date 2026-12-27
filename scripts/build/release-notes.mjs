@@ -12,6 +12,13 @@ export const minimumVersion = '0.1.75-simple.1';
 /** @type {{ version: string, changes: string[] }[]} */
 export const releaseNotes = [
   {
+    version: 'next',
+    changes: [
+      'Keep the listener running to reuse local workers for 15 minutes after the last turn without sending keep-alive prompts.',
+      'Use ACP with Hermes, OpenCode or a local OpenClaw Gateway to resume each conversation, and restore the same host if a saved ACP session is unavailable.',
+    ],
+  },
+  {
     version: '0.2.1',
     changes: [
       'For a packaged server, compare server.revision in openrelay doctor or release.server_revision in get_context with the runtime manifest.',
