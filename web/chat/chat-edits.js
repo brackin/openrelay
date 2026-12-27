@@ -1,31 +1,58 @@
 // @ts-check
-// Keeping edited messages current. The edits counter of /browser/changes advances when a sender
-// edits a message; the chat then reads /browser/edits after the last edit it applied and puts each
-// message's new text and edited_at into the loaded transcripts, wherever the message shows: the
-// conversation, the open reply thread and that thread's root. Messages not loaded need nothing:
-// they arrive current when they load. A save from this page is applied the same way.
+// Edits apply to both open transcripts and any page already on the way. A page
+// requested later will read the saved version directly from the server.
 /** @import { Changes, Chat } from './chat-state.js' */
+import { applyNewerEdit } from './paged-feed.js';
 import { renderBranch, renderFeed } from './chat-transcript.js';
 
 /** @typedef {{ id: string, content: unknown, edited_at: string }} Edit */
 
-/**
- * Puts the edits into every loaded copy of their messages, then renders the transcripts. With no
- * edits it still renders, so a row kept while its editor was open catches up.
- * @param {Chat} chat @param {Edit[]} edits
- */
-export function applyEdits(chat, edits) {
-  const { state } = chat;
-  for (const { id, content, edited_at } of edits)
-    for (const message of [
-      state.feed.items.get(id),
-      state.branch?.items.get(id),
-      state.branch?.root.id === id ? state.branch.root : null,
-    ])
-      if (message && (!message.edited_at || message.edited_at < edited_at))
-        Object.assign(message, { content, edited_at });
-  renderFeed(chat);
-  renderBranch(chat);
+// A read can already have captured the old text of a message we haven't loaded yet.
+// Keep edits for that request only. Navigation and errors release its buffer too.
+/** @param {Chat} chat @param {string} path */
+export async function readTranscript({ state, api }, path) {
+  const { reads } = state.edits;
+  /** @type {Map<string,Edit>} */
+  const pending = new Map();
+  reads.add(pending);
+  try {
+    const result = await api(path);
+    if (pending.size) {
+      for (const message of (result.topics ?? result).items)
+        applyNewerEdit(message, pending.get(message.id));
+      if (result.root) applyNewerEdit(result.root, pending.get(result.root.id));
+    }
+    return result;
+  } finally {
+    reads.delete(pending);
+  }
+}
+
+/** @param {Set<Map<string,Edit>>} reads @param {Edit} edit */
+function rememberEdit(reads, edit) {
+  for (const pending of reads) {
+    const previous = pending.get(edit.id);
+    if (!previous || previous.edited_at < edit.edited_at) pending.set(edit.id, edit);
+  }
+}
+
+/** Closing an editor always repaints its row, even on cancel. Live updates
+ * only repaint a pane if the changed message is actually in it.
+ * @param {Chat} chat @param {Edit[]} edits @param {boolean} [live] */
+export function applyEdits(chat, edits, live = false) {
+  const {
+    state: { feed, branch, edits: lane },
+  } = chat;
+  let main = !live,
+    topic = !live;
+  for (const edit of edits) {
+    rememberEdit(lane.reads, edit);
+    if (applyNewerEdit(feed.items.get(edit.id), edit)) main = true;
+    const message = branch?.root.id === edit.id ? branch.root : branch?.items.get(edit.id);
+    if (applyNewerEdit(message, edit)) topic = true;
+  }
+  if (main) renderFeed(chat);
+  if (topic) renderBranch(chat);
 }
 
 /** @param {unknown} value */
@@ -95,7 +122,7 @@ async function catchUp(chat, epoch) {
     const page = await chat.api(`/browser/edits?after=${lane.cursor}&limit=100`);
     if (epoch !== state.epoch) return;
     const next = editCursor(page, lane.cursor, covered);
-    if (page.items.length) applyEdits(chat, page.items);
+    if (page.items.length) applyEdits(chat, page.items, true);
     lane.cursor = next;
   }
 }

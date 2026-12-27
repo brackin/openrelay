@@ -1,10 +1,10 @@
 // @ts-check
 // The channel transcript and its reply thread share the same history cursors.
 
+/** @import {Message} from '../types.js' */
 /**
- * @typedef {{ id: string, seq?: number | string }} PagedItem
- * @typedef {{ items: PagedItem[], next_cursor: string, has_more: boolean }} Page
- * @typedef {{ items: Map<string, any>, olderCursor: string, hasOlder: boolean, latestSeq: number,
+ * @typedef {{ items: Message[], next_cursor: string, has_more: boolean }} Page
+ * @typedef {{ items: Map<string, Message>, olderCursor: string, hasOlder: boolean, latestSeq: number,
  *   loaded: boolean, busy: boolean, settled?: Promise<void>, root?: { seq: number } }} PagedHistory
  * @typedef {'initial' | 'latest' | 'older'} PageMode
  */
@@ -36,6 +36,26 @@ function pageQuery(view, mode, pageSize) {
     mode === 'initial' ? '0' : mode === 'older' ? view.olderCursor : String(view.latestSeq);
   return `order=${mode === 'latest' ? 'asc' : 'desc'}&after=${encodeURIComponent(after)}&limit=${pageSize}`;
 }
+/** Text edits and topic status have independent versions.
+ * @param {Partial<Message> | undefined} message @param {Partial<Message> | undefined} edit */
+export function applyNewerEdit(message, edit) {
+  if (!message || !edit?.edited_at || (message.edited_at && message.edited_at >= edit.edited_at))
+    return false;
+  message.content = edit.content;
+  message.edited_at = edit.edited_at;
+  return true;
+}
+
+/** @param {Map<string,Message>} items @param {Message[]} messages */
+export function mergeMessages(items, messages) {
+  const size = items.size;
+  for (const message of messages) {
+    applyNewerEdit(message, items.get(message.id));
+    items.set(message.id, message);
+  }
+  return items.size - size;
+}
+
 /**
  * Merges a page into the history by ID and returns how many of its items the history lacked.
  * Older and initial pages move the older cursor; newer and initial pages advance the latest
@@ -43,11 +63,7 @@ function pageQuery(view, mode, pageSize) {
  * @param {PagedHistory} view @param {PageMode} mode @param {Page} page
  */
 function mergePage(view, mode, page) {
-  let added = 0;
-  for (const item of page.items) {
-    if (!view.items.has(item.id)) added++;
-    view.items.set(item.id, item);
-  }
+  const added = mergeMessages(view.items, page.items);
   if (mode !== 'latest') {
     view.olderCursor = page.next_cursor;
     view.hasOlder = Boolean(page.has_more);
@@ -87,29 +103,16 @@ function releaseHistory(view, list, more) {
 }
 
 /**
- * Loads one mode of a paged history. 'initial' reads the newest page, 'older' follows the
- * older cursor, and 'latest' reads newer items by sequence, following has_more for up to
- * five pages. Messages merge by ID. finish runs before the history is released, and the
- * result is false when the view changed or more newer pages remain.
- * @param {PagedHistory} view
- * @param {PageMode} requested
- * @param {{ list: HTMLElement, more: HTMLButtonElement, pageSize: number, valid: () => boolean,
+ * @typedef {{ list: HTMLElement, more: HTMLButtonElement, pageSize: number, valid: () => boolean,
  *   request: (query: string) => Promise<any>, accept: (result: any) => Page,
- *   initial?: () => void, finish: (mode: PageMode, added: boolean) => unknown }} options
- * @returns {Promise<boolean>}
+ *   initial?: () => void, finish: (mode: PageMode, added: boolean) => unknown }} HistoryOptions
  */
-export async function loadPages(
-  view,
-  requested,
-  { list, more, pageSize, valid, request, accept, initial, finish },
-) {
-  const mode = loadMode(view, requested);
-  if (typeof mode === 'boolean') return mode;
-  const settled = holdHistory(view, mode, { list, more, initial });
+/** @param {PagedHistory} view @param {PageMode} mode @param {HistoryOptions} options */
+async function readBatch(view, mode, { pageSize, valid, request, accept, finish }) {
+  let added = 0,
+    pages = 0,
+    again = false;
   try {
-    let again = false,
-      pages = 0,
-      added = 0;
     do {
       const result = await request(pageQuery(view, mode, pageSize));
       if (!valid()) return false;
@@ -118,13 +121,37 @@ export async function loadPages(
       again = mode === 'latest' && page.has_more;
       pages++;
     } while (again && pages < 5);
-    await finish(mode, added > 0);
-    return valid() && !again;
   } catch (error) {
-    if (valid()) throw error;
+    // The cursor already covers successful pages. Show them now even if the
+    // connection drops, then let the next sync resume at the failed page.
+    if (added && valid()) await finish(mode, true);
+    throw error;
+  }
+  await finish(mode, added > 0);
+  return valid() && !again;
+}
+
+/**
+ * Loads one mode of a paged history. 'initial' reads the newest page, 'older' follows the
+ * older cursor, and 'latest' reads newer items by sequence, following has_more for up to
+ * five pages. Messages merge by ID. finish runs before the history is released, and the
+ * result is false when the view changed or more newer pages remain.
+ * @param {PagedHistory} view
+ * @param {PageMode} requested
+ * @param {HistoryOptions} options
+ * @returns {Promise<boolean>}
+ */
+export async function loadPages(view, requested, options) {
+  const mode = loadMode(view, requested);
+  if (typeof mode === 'boolean') return mode;
+  const settled = holdHistory(view, mode, options);
+  try {
+    return await readBatch(view, mode, options);
+  } catch (error) {
+    if (options.valid()) throw error;
     return false;
   } finally {
     settled();
-    if (valid()) releaseHistory(view, list, more);
+    if (options.valid()) releaseHistory(view, options.list, options.more);
   }
 }

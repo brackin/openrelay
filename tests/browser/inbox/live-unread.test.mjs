@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { captureProof, settleLayout, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
-import { browserTest, waitForAppIdle, topicButton } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  waitForAppIdle,
+  topicButton,
+  routeOnce,
+} from '../../helpers/native-browser.mjs';
 
 async function summary(f) {
   const response = await f.page.request.get(f.base + '/api/v1/browser/unread');
@@ -393,3 +398,35 @@ browserTest('a hidden tab marks nothing seen until it is shown', { timeout: 6000
     'showing the tab marks the open conversation seen',
   );
 });
+
+browserTest(
+  'an incomplete read confirmation retries the thread, including replies above the page',
+  async (f) => {
+    const { page } = f;
+    const root = await f.send(f.owner, 'Opened after a busy morning');
+    for (let i = 0; i < 31; i++) await f.send(f.muse, 'Earlier reply ' + i, { reply_to: root.id });
+    await f.start();
+    await waitForAppIdle(page);
+    const warnings = [],
+      marks = [];
+    page.on('console', (event) => {
+      if (event.text().includes('browser_read_sync_failed')) warnings.push(event.text());
+    });
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/api/v1/browser/read')
+        marks.push(request.postDataJSON());
+    });
+    await routeOnce(page, '**/api/v1/browser/read', (route) => route.fulfill({ json: {} }));
+    await topicButton(page, root).click();
+    await page.locator('#topic-messages .message').last().waitFor();
+    await waitForAppIdle(page);
+    assert.equal(warnings.length, 1);
+    await waitUntil(
+      () => summary(f),
+      (result) => result.conversations.length === 0,
+      'the hidden reply was marked too',
+    );
+    assert.equal(marks[0].topic_id, root.id);
+    assert.deepEqual(marks, [marks[0], marks[0]]);
+  },
+);

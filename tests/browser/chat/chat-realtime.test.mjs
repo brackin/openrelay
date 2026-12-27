@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, holdRequest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 browserTest(
   'a healthy native stream delivers messages, receipts and reactions without periodic refresh',
@@ -72,5 +72,114 @@ browserTest(
       .locator(`#messages .message[data-message="${message.id}"]`)
       .waitFor({ timeout: 6000 });
     assert.equal(await page.locator('#workspace-error').isHidden(), true);
+  },
+);
+
+browserTest(
+  'opening a thread batches the visible metadata and a late change echo only checks its count',
+  async (f) => {
+    const { page } = f;
+    const root = await f.send(f.muse, 'Group task');
+    const reply = await f.send(f.muse, 'One reply', { reply_to: root.id });
+    const now = Date.now();
+    await page.clock.install({ time: new Date(now) });
+    await page.clock.pauseAt(new Date(now + 5000));
+    await page.addInitScript(() => {
+      const Source = window.EventSource;
+      window.EventSource = class extends Source {
+        constructor(...args) {
+          super(...args);
+          window.echo = () => this.dispatchEvent(new MessageEvent('change'));
+        }
+      };
+    });
+    await f.start();
+    const advance = async () => {
+      await page.clock.fastForward(250);
+      await waitForAppIdle(page);
+    };
+    await waitForAppIdle(page);
+    await advance();
+    await advance();
+    const metadata = [],
+      marks = [];
+    page.on('request', (req) => {
+      const url = new URL(req.url());
+      if (url.pathname === '/api/v1/browser/read') marks.push(req.postDataJSON());
+      if (/\/(receipts|reactions)$/.test(url.pathname)) metadata.push(url);
+    });
+    const echo = async (ignore) => {
+      const probe = page.waitForResponse(
+        (response) => new URL(response.url()).pathname === '/api/v1/browser/changes',
+      );
+      await page.evaluate(() => window.echo());
+      await page.clock.fastForward(250);
+      await probe;
+      await waitForAppIdle(page, ignore);
+    };
+    const mark = await holdRequest(page, '**/api/v1/browser/read');
+    try {
+      await page.locator('[data-action="open-topic"][data-id="' + root.id + '"]').click();
+      await page.locator('#topic-messages .message').waitFor();
+      const request = await mark.requested;
+      await waitForAppIdle(page, request);
+      await echo(request);
+      assert.equal(await page.locator('#messages .reply-count .unread-badge').count(), 1);
+    } finally {
+      mark.release();
+    }
+    await waitForAppIdle(page);
+    await echo();
+    await advance();
+    assert.equal(await page.locator('#messages .reply-count .unread-badge').count(), 0);
+    assert.deepEqual(marks, [{ topic_id: root.id, through_seq: reply.seq }]);
+    for (const kind of ['receipts', 'reactions']) {
+      const batches = metadata.filter((url) => url.pathname.endsWith('/' + kind));
+      assert.equal(batches.length, 1, kind);
+      assert.deepEqual(
+        new Set(batches[0].searchParams.get('message_ids').split(',')),
+        new Set([root.id, reply.id]),
+      );
+    }
+  },
+);
+
+browserTest(
+  'a dropped connection on the next page still shows messages already received',
+  async (f) => {
+    const { page } = f;
+    const now = Date.now();
+    await page.clock.install({ time: new Date(now) });
+    await page.clock.pauseAt(new Date(now + 5000));
+    const start = await f.send(f.owner, 'Before losing the connection');
+    await f.start();
+    await waitForAppIdle(page);
+    const first = await f.send(f.owner, 'Delivered on the first page');
+    await f.send(f.owner, 'Delivered after reconnecting');
+    const cursors = [];
+    await page.route('**/api/v1/team?*', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get('order') !== 'asc') return route.continue();
+      cursors.push(url.searchParams.get('after'));
+      if (cursors.length === 2) return route.abort('connectionclosed');
+      // Ask the real server to break this batch across two responses.
+      url.searchParams.set('limit', '1');
+      return route.continue({ url: url.href });
+    });
+    const reconnect = async () => {
+      const response = page.waitForResponse('**/api/v1/browser/changes');
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await response;
+      await waitForAppIdle(page);
+    };
+    const rows = page.locator('#messages .message');
+    await reconnect();
+    assert.deepEqual(cursors, [String(start.seq), String(first.seq)]);
+    assert.equal(await rows.count(), 2);
+    assert.match(await rows.last().innerText(), /Delivered on the first page/);
+    await reconnect();
+    assert.equal(cursors[2], String(first.seq));
+    assert.equal(await rows.count(), 3);
+    assert.match(await rows.last().innerText(), /Delivered after reconnecting/);
   },
 );

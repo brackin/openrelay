@@ -390,10 +390,10 @@ function startBranch({ state, receipts, reactions }, id, position) {
   state.branchSelection++;
   state.rootStatusDirty = true;
   state.branch = {
+    ...emptyHistory(),
     channelPosition: position,
     root: state.feed.items.get(id) || { id, content: '', sender_id: '', seq: 0 },
     thread_id: state.selected,
-    ...emptyHistory(),
   };
 }
 // The thread panel while its first page loads. Opening it slides it in from the right; another
@@ -437,7 +437,8 @@ export async function openTopic(chat, id, { hash = true, focus = false } = {}) {
   const position = captureFeedPosition(state, id);
   startBranch(chat, id, position);
   showTopicLoading(chat, focus);
-  renderFeed(chat, { position });
+  // The branch render requests the channel and reply metadata in one batch.
+  renderFeed(chat, { position, deferMetadata: true });
   if (hash) updateHash(state);
   await loadOpenedTopic(chat, focus);
 }

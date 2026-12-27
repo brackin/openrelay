@@ -9,6 +9,8 @@ import { selectedThread } from './chat-people.js';
 import { messageRow } from './chat-dom.js';
 import { revealUnread } from './chat-scroll.js';
 import { renderBranch } from './chat-transcript.js';
+import { readTranscript } from './chat-edits.js';
+import { mergeMessages } from './paged-feed.js';
 import { loadFeed } from './chat-history.js';
 import { closeTopic, openTopic, selectConversation, setNavigationOpen } from './chat-navigation.js';
 
@@ -102,7 +104,7 @@ async function revealDirect(chat, target, jump) {
  * @param {{ root: string, jump: MessageJump }} thread
  */
 async function revealInThread(chat, target, { root, jump }) {
-  const { state, api } = chat;
+  const { state } = chat;
   // openTopic sets state.branch before its first await; read it before awaiting.
   const loading = openTopic(chat, root),
     branch = state.branch;
@@ -113,10 +115,13 @@ async function revealInThread(chat, target, { root, jump }) {
   if (!jump.current() || branch?.root.id !== root) return false;
   if (target.id !== root && !branch.items.has(target.id)) {
     const after = BigInt(target.seq) > 0n ? String(BigInt(target.seq) - 1n) : '0';
-    const page = await api(`/topics/${encodeURIComponent(root)}?after=${after}&limit=${PAGE_SIZE}`);
+    const page = await readTranscript(
+      chat,
+      `/topics/${encodeURIComponent(root)}?after=${after}&limit=${PAGE_SIZE}`,
+    );
     // A page that arrives after the user opened something else must not be merged and scrolled to.
     if (!jump.current()) return false;
-    for (const message of page.items) branch.items.set(message.id, message);
+    mergeMessages(branch.items, page.items);
     renderBranch(chat);
   }
   revealUnread(messageRow($('#topic-scroll'), target.id, '.message'));

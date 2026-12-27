@@ -9,7 +9,8 @@ import { unauthorized } from '../shared/api-client.js';
 /**
  * @typedef {import('../types.js').UnreadConversation} UnreadConversation
  * @typedef {{ conversations:UnreadConversation[], unread_message_ids:string[] }} UnreadPage
- * @typedef {{ id: string, through: number, current: () => boolean }} OpenedTopic
+ * @typedef {import('../chat/chat-state.js').Branch} Branch
+ * @typedef {{ id: string, through: number, current: () => boolean, replies: Branch['items'] }} OpenedTopic
  */
 
 /**
@@ -73,7 +74,7 @@ export class HumanUnread {
   /** @type {Set<string>} */ arrival = new Set();
   /** @type {Set<string>} */ known = new Set();
 
-  /** @param {{ api: import('../shared/api-client.js').Api, onChange: () => void, refreshInbox: () => Promise<boolean>, onMarked?: (cursor: string) => void }} options */
+  /** @param {{ api: import('../shared/api-client.js').Api, onChange: () => void, refreshInbox: () => Promise<boolean>, onMarked?: (cursor: string, topic: boolean) => void }} options */
   constructor(options) {
     this.options = options;
     document.addEventListener('visibilitychange', () => {
@@ -136,12 +137,14 @@ export class HumanUnread {
   arrived(ids) {
     if (this.enabled) for (const id of ids) this.arrival.add(id);
   }
-  // Opening a thread also marks its replies that are not loaded.
-  /** @param {string} id @param {number} through @param {() => boolean} current */
-  openedTopic(id, through, current) {
-    if (!this.enabled || !Number.isSafeInteger(through) || through < 1) return;
-    this.topic = { id, through, current };
-    void this.refresh();
+  // Register this before the first render. Opening a thread also covers replies on older pages.
+  /** @param {Branch} branch @param {() => boolean} current */
+  openedTopic(branch, current) {
+    const through = Number(branch.lastSeq || branch.latestSeq);
+    this.topic =
+      this.enabled && Number.isSafeInteger(through) && through > branch.root.seq
+        ? { id: branch.root.id, through, current, replies: branch.items }
+        : null;
   }
 
   // Prioritize visible messages, then unfamiliar rows, then rotate through the
@@ -253,23 +256,32 @@ export class HumanUnread {
   /** @param {Record<string, unknown>} data @param {number} token */
   async postRead(data, token) {
     let cursor = '';
-    await this.options.api('/browser/read', {
+    const result = await this.options.api('/browser/read', {
       method: 'POST',
       data,
       onResponse: (response) => {
         cursor = response.headers.get('X-OpenRelay-Browser-Reads') ?? '';
       },
     });
-    if (token === this.generation && /^\d+$/.test(cursor)) this.options.onMarked?.(cursor);
+    if (result?.ok !== true) throw new Error('Couldn’t confirm the read mark.');
+    if (token === this.generation && /^\d+$/.test(cursor))
+      this.options.onMarked?.(cursor, typeof data.topic_id === 'string');
+  }
+  // The server covers replies up to the snapshot. Roots and later arrivals still
+  // need the ordinary visibility check before they can be marked.
+  /** @param {OpenedTopic} opened @param {number} token */
+  async markReplies(opened, token) {
+    await this.postRead({ topic_id: opened.id, through_seq: opened.through }, token);
+    if (token !== this.generation) return;
+    for (const reply of opened.replies.values())
+      if (reply.seq <= opened.through) this.unread.delete(reply.id);
   }
   /** @param {number} token @param {OpenedTopic | null} opened */
   async markShown(token, opened) {
     if (document.hidden) return false;
     const markTopic = opened && opened === this.topic && opened.current();
-    if (markTopic) {
-      await this.postRead({ topic_id: opened.id, through_seq: opened.through }, token);
-      if (token !== this.generation) return false;
-    }
+    if (markTopic) await this.markReplies(opened, token);
+    if (token !== this.generation) return false;
     if (this.topic === opened) this.topic = null;
     // The tab can go into the background while a thread mark is in flight.
     const ids = this.visibleUnread();

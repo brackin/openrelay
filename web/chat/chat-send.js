@@ -14,6 +14,7 @@ import { selectedThread } from './chat-people.js';
 import { saveDrafts, draft, switchReplyDraft } from './chat-drafts.js';
 import { attentionChoice, part, renderComposer, sendable } from './chat-composer.js';
 import { renderBranch, renderFeed, renderPane } from './chat-transcript.js';
+import { applyNewerEdit } from './paged-feed.js';
 import { refresh } from './chat-sync.js';
 
 // A top-level message belongs in the open channel's transcript; in a DM every message does.
@@ -25,6 +26,15 @@ function inFeed(state, message) {
       (!message.topic_root_id && !message.reply_to))
   );
 }
+// A live update can beat the POST response and include newer text, replies or a
+// changed thread status. A receipt only confirms the send, never resets that state.
+/** @param {Map<string,Message>} items @param {Message} message */
+function addPosted(items, message) {
+  const existing = items.get(message.id);
+  if (existing) applyNewerEdit(existing, message);
+  else items.set(message.id, message);
+  return !existing;
+}
 // Shows a message this page just posted in its transcript, then syncs. The change snapshot
 // already marks the new message, so the sync reloads what it touched without forcing everything
 // else (directory, task cards) to load again.
@@ -32,12 +42,12 @@ function inFeed(state, message) {
 export function receivePostedMessage(chat, message) {
   const { state } = chat;
   if (message && inFeed(state, message)) {
-    state.feed.items.set(message.id, { reply_count: 0, unread_count: 0, ...message });
-    renderFeed(chat, { added: true });
+    const added = addPosted(state.feed.items, { reply_count: 0, unread_count: 0, ...message });
+    renderFeed(chat, { added });
   }
   if (message && state.branch && message.topic_root_id === state.branch.root.id) {
-    state.branch.items.set(message.id, message);
-    renderBranch(chat, { added: true });
+    const added = addPosted(state.branch.items, message);
+    renderBranch(chat, { added });
   }
   void refresh(chat);
 }
