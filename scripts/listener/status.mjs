@@ -40,6 +40,15 @@ function installation(ctx, managed, timer) {
     interval_seconds: settings?.every_seconds || null,
   };
 }
+/** @param {ListenerContext} ctx @param {boolean} active */
+async function streamStatus(ctx, active) {
+  const issue =
+    active &&
+    ctx.env.OPENRELAY_EVENT_STREAM !== '0' &&
+    (await identityState(ctx, ctx.at('stream.json')))?.issue;
+  return { active, ...(issue ? { issue } : {}) };
+}
+
 /**
  * listen status. The reads and systemctl calls run in the order of the reported fields.
  * @param {ListenerContext} ctx
@@ -49,16 +58,13 @@ export async function status(ctx) {
   const managed = ctx.processManaged ? await processStatus(ctx.root) : null,
     timer = timerState(ctx);
   const watchActive = watchRunning(ctx, managed);
-  const issue =
-    watchActive &&
-    ctx.env.OPENRELAY_EVENT_STREAM !== '0' &&
-    (await identityState(ctx, at('stream.json')))?.issue;
+  const realtime = await streamStatus(ctx, watchActive);
   return {
     manager: settings?.manager || 'systemd',
     persistence: ctx.processManaged ? 'host_lifetime' : 'service_manager',
     process: managed,
     receiving_transport: 'periodic',
-    realtime: { active: watchActive, ...(issue ? { issue } : {}) },
+    realtime,
     delivery_mode: settings?.delivery_mode || 'independent',
     ...installation(ctx, managed, timer),
     last_check: await identityState(ctx, ctx.paths.status),

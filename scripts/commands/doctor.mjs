@@ -259,7 +259,10 @@ function checkManualReceiving({ result, check, advise }) {
     'Follow the installed skill to verify the chosen native schedule, configure receiving once, or retain manual mode.',
   );
 }
-/** The listener's latest check finished (or ran) longer ago than twice its interval, with slack. */
+/** @typedef {Awaited<ReturnType<typeof import('../listener/status.mjs').status>>} ListenerStatus */
+/** The listener's latest check finished (or ran) longer ago than twice its interval, with slack.
+ * @param {ListenerStatus} status @param {number} now
+ */
 function staleListener(status, now) {
   const latest = status.last_check;
   const time = Date.parse(latest?.model_finished_at || latest?.checked_at || '');
@@ -268,13 +271,17 @@ function staleListener(status, now) {
     now - time > Math.max(120, (status.interval_seconds || 1800) * 2 + 1980) * 1000
   );
 }
-/** A finished model turn that acknowledged work. */
+/** A finished model turn that acknowledged work.
+ * @param {ListenerStatus['last_model_check']} model
+ */
 const acknowledgedTurn = (model) =>
   model?.success === true &&
   model?.model_started === true &&
   model.acknowledged > 0 &&
   Number.isFinite(Date.parse(model.model_finished_at || ''));
-/** The first problem with an installed listener, in diagnostic priority order. */
+/** The first problem with an installed listener, in diagnostic priority order.
+ * @param {ListenerStatus} status @param {number} now
+ */
 function listenerProblem(status, now) {
   if (!status.active || !status.enabled)
     return {
@@ -297,6 +304,7 @@ function listenerProblem(status, now) {
 /**
  * A new turn can be running while a previous turn proves successful processing.
  * @returns {{ mode: 'needs_attention' | 'checking' | 'verified' | 'unverified', verified: boolean, message: string, next?: string }}
+ * @param {ListenerStatus} status @param {number} now
  */
 function listenerOutcome(status, now) {
   const problem = listenerProblem(status, now);
@@ -321,9 +329,20 @@ function listenerOutcome(status, now) {
         message: 'The listener is active, but successful message processing has not been verified.',
       };
 }
+/** @param {ListenerStatus} status */
+function listenerDetails(status) {
+  return {
+    task_id: status.task_id,
+    interval_seconds: status.interval_seconds,
+    last_check_at: status.last_check?.checked_at || null,
+    last_model_at: status.last_model_check?.model_finished_at || null,
+    delivery_mode: status.delivery_mode || 'independent',
+  };
+}
 /**
  * Receiving through an installed CLI listener.
  * @param {Diagnosis} report
+ * @param {ListenerStatus} status @param {number} now
  */
 function checkListenerReceiving({ result, check, advise }, status, now) {
   const { mode, verified, message, next } = listenerOutcome(status, now);
@@ -333,15 +352,7 @@ function checkListenerReceiving({ result, check, advise }, status, now) {
       'warn',
       'Realtime delivery is unavailable. Periodic checks continue. Inspect listen status.',
     );
-  result.receiving = {
-    mode,
-    verified,
-    task_id: status.task_id,
-    interval_seconds: status.interval_seconds,
-    last_check_at: status.last_check?.checked_at || null,
-    last_model_at: status.last_model_check?.model_finished_at || null,
-    delivery_mode: status.delivery_mode || 'independent',
-  };
+  result.receiving = { mode, verified, ...listenerDetails(status) };
   check('receiving', mode === 'needs_attention' ? 'fail' : verified ? 'pass' : 'warn', message);
   if (next !== undefined) advise(next);
 }

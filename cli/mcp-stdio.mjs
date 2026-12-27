@@ -2,13 +2,18 @@
 // The CLI owns transport only. The instance owns protocol negotiation, tools,
 // access checks and results. stdout is reserved for newline-delimited JSON-RPC.
 import { once } from 'node:events';
+import { jsonObject } from '../scripts/commands/input.mjs';
 import { conflictingOverrides, readProfile } from '../scripts/shared/private-profile.mjs';
 import { instanceAddress, instanceApi } from '../scripts/shared/transport.mjs';
 import { route } from '../scripts/shared/routes.mjs';
 import { clientUpdateNotice } from '../scripts/update/update.mjs';
 import { scheduleUpdate } from '../scripts/update/auto-update.mjs';
 
+/** @import { Profile } from '../scripts/shared/private-profile.mjs' */
+/** @typedef {string | number} RequestId
+ * @typedef {{ jsonrpc: '2.0', method: string, id?: RequestId, params?: unknown }} RequestMessage */
 const maxBytes = 65536;
+/** @param {RequestId | null} id @param {number} code @param {string} message */
 const failure = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
 
 // Keep at most one request in memory, including when a broken host never sends LF.
@@ -40,9 +45,10 @@ const nameFields = new Map([
   ['tasks/update', 'taskId'],
   ['tasks/cancel', 'taskId'],
 ]);
+/** @param {RequestMessage} message */
 function headerName({ method, params }) {
   const field = nameFields.get(method);
-  if (!field) return;
+  if (!field || !jsonObject(params)) return;
   const value = params[field];
   if (typeof value !== 'string') return;
   const plain =
@@ -52,6 +58,7 @@ function headerName({ method, params }) {
 
 // Modern requests carry the version on each message. Older clients negotiate
 // once through initialize. Only mirror the defined transport fields as headers.
+/** @param {RequestMessage} message @param {string} version @param {Profile} profile */
 function headersFor(message, version, profile) {
   const headers = new Headers({
     'Content-Type': 'application/json',
@@ -59,7 +66,8 @@ function headersFor(message, version, profile) {
     Authorization: 'Bearer ' + profile.token,
     'X-OpenRelay-Expected-Principal': profile.principal_id,
   });
-  const claim = message.params?._meta?.['io.modelcontextprotocol/protocolVersion'];
+  const meta = jsonObject(message.params) ? message.params._meta : undefined;
+  const claim = jsonObject(meta) ? meta['io.modelcontextprotocol/protocolVersion'] : undefined;
   if (typeof claim === 'string' && 'id' in message) {
     headers.set('MCP-Protocol-Version', claim);
     headers.set('Mcp-Method', message.method);
@@ -69,15 +77,23 @@ function headersFor(message, version, profile) {
   return headers;
 }
 
+/** @param {unknown} request @returns {request is RequestMessage} */
 function validRequest(request) {
   return (
-    request?.jsonrpc === '2.0' &&
+    jsonObject(request) &&
+    request.jsonrpc === '2.0' &&
     typeof request.method === 'string' &&
     (!('id' in request) || typeof request.id === 'string' || Number.isSafeInteger(request.id))
   );
 }
+/** @param {unknown} data @param {RequestId} id @param {number} status @returns {Record<string,unknown>} */
 function responseBody(data, id, status) {
-  if (data?.jsonrpc === '2.0' && data.id === id && ('result' in data || 'error' in data))
+  if (
+    jsonObject(data) &&
+    data.jsonrpc === '2.0' &&
+    data.id === id &&
+    ('result' in data || 'error' in data)
+  )
     return data;
   return failure(
     id,
@@ -88,20 +104,29 @@ function responseBody(data, id, status) {
   );
 }
 
-/** @param {import('../scripts/shared/private-profile.mjs').Profile} profile */
+// Parse errors stay local. Notifications never receive a response.
+/** @param {string | null} line */
+function parseLine(line) {
+  if (line === null) return failure(null, -32600, 'MCP requests must fit in 64 KiB.');
+  try {
+    /** @type {unknown} */
+    const request = JSON.parse(line);
+    if (validRequest(request)) return { request, line };
+    return failure(null, -32600, 'Expected one MCP request or notification.');
+  } catch {
+    return failure(null, -32700, 'Invalid JSON.');
+  }
+}
+
+/** @param {Profile} profile */
 function bridge(profile) {
   const endpoint = profile.url.replace(/\/$/, '') + '/mcp';
   let version = '';
+  /** @param {string | null} line */
   return async (line) => {
-    if (line === null) return failure(null, -32600, 'MCP requests must fit in 64 KiB.');
-    let request;
-    try {
-      request = JSON.parse(line);
-    } catch {
-      return failure(null, -32700, 'Invalid JSON.');
-    }
-    if (!validRequest(request))
-      return failure(null, -32600, 'Expected one MCP request or notification.');
+    const parsed = parseLine(line);
+    if ('error' in parsed) return parsed;
+    const { request } = parsed;
     const { id } = request;
     if (id === undefined && request.method === 'tools/call') {
       console.warn(JSON.stringify({ code: 'mcp_tool_missing_id' }));
@@ -113,14 +138,18 @@ function bridge(profile) {
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: headersFor(request, version, profile),
-        body: line,
+        body: parsed.line,
         redirect: 'error',
         signal: AbortSignal.timeout(30000),
       });
       const data = await response.json().catch(() => null);
       if (id === undefined) return;
       const reply = responseBody(data, id, response.status);
-      if (request.method === 'initialize' && typeof reply.result?.protocolVersion === 'string')
+      if (
+        request.method === 'initialize' &&
+        jsonObject(reply.result) &&
+        typeof reply.result.protocolVersion === 'string'
+      )
         version = reply.result.protocolVersion;
       return reply;
     } catch {
@@ -134,6 +163,7 @@ function bridge(profile) {
   };
 }
 
+/** @param {string | undefined} selected @returns {Promise<Profile>} */
 async function savedProfile(selected) {
   const path = process.env.OPENRELAY_CONFIG;
   const profile = path && (await readProfile(path));
@@ -176,6 +206,7 @@ export async function serveStdio(args, clientPath, selected) {
   await pump(bridge(profile));
 }
 
+/** @param {ReturnType<typeof bridge>} forward */
 async function pump(forward) {
   for await (const line of lines()) {
     if (line === '') continue;
