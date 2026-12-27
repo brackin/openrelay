@@ -276,7 +276,7 @@ export function createReadReceipts({ api, popover }) {
     button.dataset.id = message.id;
     button.setAttribute('aria-controls', popover.id);
     button.setAttribute('aria-expanded', 'false');
-    const count = el('span', '', undefined, { 'aria-hidden': 'true' });
+    const count = el('span', { 'aria-hidden': 'true' });
     count.dataset.receiptCount = '';
     button.append(icon('M4 10.5 8 14.5 16 5.5', '0 0 20 20'), count);
     card.bind(button);

@@ -117,10 +117,11 @@ export class MessageReactions {
     row.dataset.reactionsWritable = String(writable);
     row.append(el('div', 'reaction-pills'));
     if (writable) {
-      const tools = el('div', 'reaction-tools', '', {
-        role: 'group',
-        'aria-label': 'Quick reactions',
-      });
+      const tools = el(
+        'div',
+        { class: 'reaction-tools', role: 'group', 'aria-label': 'Quick reactions' },
+        '',
+      );
       for (const emoji of QUICK) {
         const quick = button('React with ' + nameOf(emoji), 'reaction-quick', () => {
           this.toggle(message.id, emoji);
@@ -136,7 +137,7 @@ export class MessageReactions {
       tools.append(barAdd);
       row.append(this.popovers.addButton(message.id, 'reaction-add reaction-add-inline'), tools);
     }
-    const status = el('div', 'reaction-error', '', { role: 'status' });
+    const status = el('div', { class: 'reaction-error', role: 'status' }, '');
     row.append(status);
     this.updateRow(row);
     return row;
@@ -241,8 +242,8 @@ export class MessageReactions {
   }
 
   /** @param {string} id @param {Intent} intent */
-  async submit(id, { emoji, method, key = crypto.randomUUID() }) {
-    const { writes, batcher } = this;
+  beginWrite(id, { emoji, key, method }) {
+    const { writes } = this;
     /** @type {Write} */
     const write = {
       emoji,
@@ -252,6 +253,13 @@ export class MessageReactions {
     };
     writes.set(id, write);
     this.updateRows(new Set([id]));
+    return write;
+  }
+
+  /** @param {string} id @param {Intent} intent */
+  async submit(id, { emoji, method, key = crypto.randomUUID() }) {
+    const { writes, batcher } = this;
+    const write = this.beginWrite(id, { emoji, key, method });
     try {
       const data = await this.api(`/messages/${encodeURIComponent(id)}/reactions`, {
         method,

@@ -295,7 +295,13 @@ export class BrowserPush {
     });
   }
 
-  async removeBinding(token, { endpoint }, reportFailure = false, expected) {
+  /**
+   * @param {{id?:string}} token
+   * @param {{endpoint:string}} subscription
+   * @param {{reportFailure?:boolean,bound?:{endpoint:string,generation?:string}|null}} [options]
+   */
+  async removeBinding(token, { endpoint }, { reportFailure = false, bound } = {}) {
+    const expected = bound?.endpoint === endpoint ? bound.generation : undefined;
     try {
       await this.api('/push/subscriptions', {
         method: 'DELETE',
@@ -313,12 +319,17 @@ export class BrowserPush {
     else
       this.publish('error', error.message || 'Couldn’t turn off browser notifications. Try again.');
   }
+  /** @param {{id?:string}} token */
+  async currentSubscription(token) {
+    const registration = await this.device.ready();
+    if (token !== this.session) return null;
+    return this.device.subscriptionFor(registration);
+  }
+  /** @param {{id?:string}} token */
   async turnOff(token) {
     let removed = false;
     try {
-      const registration = await this.device.ready();
-      if (token !== this.session) return false;
-      const subscription = await this.device.subscriptionFor(registration);
+      const subscription = await this.currentSubscription(token);
       if (token !== this.session) return false;
       // Another tab may now belong to another identity. Turning this account
       // off must not remove that account's browser subscription.
@@ -333,12 +344,10 @@ export class BrowserPush {
         await this.device.unsubscribe(subscription);
         removed = true;
         if (token !== this.session) return false;
-        await this.removeBinding(
-          token,
-          subscription,
-          true,
-          bound?.endpoint === subscription.endpoint ? bound.generation : undefined,
-        );
+        await this.removeBinding(token, subscription, {
+          reportFailure: true,
+          bound,
+        });
       } else if (bound) this.device.clearOwner(bound.endpoint);
       if (token === this.session) this.publish('off');
       return true;

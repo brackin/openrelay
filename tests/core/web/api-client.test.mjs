@@ -147,3 +147,20 @@ test('browser sends and seen updates carry the active page identity', async (t) 
     ['human_a', 'human_b'],
   );
 });
+
+test('browser writes keep the supplied retry key and include a zero revision', async (t) => {
+  const calls = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
+  const api = createApiClient({ principal: () => 'human_a' });
+  const request = { method: 'POST', data: { idempotency_key: 'from-body' }, expected: 0 };
+  await api('/fixture', request);
+  await api('/fixture', { ...request, key: 'explicit' });
+  const headers = calls.mock.calls.map((call) => call.arguments[1].headers);
+  assert.deepEqual(
+    headers.map((h) => h['Idempotency-Key']),
+    ['from-body', 'explicit'],
+  );
+  for (const header of headers) {
+    assert.equal(header['If-Match'], '0');
+    assert.equal(header['X-OpenRelay-Expected-Principal'], 'human_a');
+  }
+});

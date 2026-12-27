@@ -18,20 +18,23 @@ export const $ = (selector, root = document) => /** @type {any} */ (root.querySe
 export const $$ = (selector, root = document) =>
   /** @type {any} */ (root.querySelectorAll(selector));
 
+/** @typedef {string | Record<string,string>} Attributes CSS class shorthand or named HTML attributes. */
 /**
- * An element with an optional class, text and attributes.
+ * Pass a class string for simple elements or a set of named attributes, including class.
  * @template {keyof HTMLElementTagNameMap} K
  * @param {K} tag
- * @param {string} [className]
+ * @param {Attributes} [attributes]
  * @param {string | null} [text]
- * @param {Record<string, string>} [attributes]
  * @returns {HTMLElementTagNameMap[K]}
  */
-export function el(tag, className = '', text, attributes = {}) {
+export function el(tag, attributes = '', text) {
   const node = document.createElement(tag);
-  if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
-  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  if (typeof attributes === 'string') {
+    if (attributes) node.className = attributes;
+  } else {
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  }
   return node;
 }
 
@@ -62,7 +65,7 @@ export function wireSkipLink() {
 
 /** The nine tiles of the app icon, animated only while a surface is busy. */
 export function openrelayMark() {
-  const mark = el('span', 'openrelay-logo openrelay-mark', undefined, { 'aria-hidden': 'true' });
+  const mark = el('span', { class: 'openrelay-logo openrelay-mark', 'aria-hidden': 'true' });
   for (let tile = 0; tile < 9; tile++) mark.append(el('span'));
   return mark;
 }
@@ -70,12 +73,11 @@ export function openrelayMark() {
 /**
  * A type="button" button that runs onClick.
  * @param {string} text
- * @param {string} className
+ * @param {Attributes} attributes
  * @param {(event: MouseEvent) => void} onClick
- * @param {Record<string, string>} [attributes]
  */
-export function button(text, className, onClick, attributes) {
-  const node = el('button', className, text, attributes);
+export function button(text, attributes, onClick) {
+  const node = el('button', attributes, text);
   node.type = 'button';
   node.addEventListener('click', onClick);
   return node;

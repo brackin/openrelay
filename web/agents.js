@@ -100,11 +100,16 @@ function handleError(error, scope = 'action') {
 /** @param {Agent} agent */
 function agentRow(agent) {
   const { label, help } = agentStatus(agent);
-  const row = button('', 'agent-name-button', () => details.openAgent(agent), {
-    'data-agent-id': agent.id,
-    'data-agent-action': 'details',
-    'aria-haspopup': 'dialog',
-  });
+  const row = button(
+    '',
+    {
+      class: 'agent-name-button',
+      'data-agent-id': agent.id,
+      'data-agent-action': 'details',
+      'aria-haspopup': 'dialog',
+    },
+    () => details.openAgent(agent),
+  );
   const subtitle = el(
     'span',
     'agent-activity',

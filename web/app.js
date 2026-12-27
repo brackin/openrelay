@@ -157,6 +157,7 @@ $('#auth-form').addEventListener('submit', async (event) => {
 // A page that rejects a session /me accepts would bounce back here forever, so an automatic return
 // to the same place within a few seconds stops on the sign-in form instead.
 const BOUNCE_MS = 10000;
+/** @param {string} target */
 function bounced(target) {
   try {
     const last = JSON.parse(sessionStorage.getItem('openrelay.return') ?? 'null');
@@ -171,6 +172,7 @@ async function enter() {
     navigation = state.navigation;
   await api('/me');
   if (epoch !== state.epoch || navigation !== state.navigation) return;
+  /** @param {boolean} automatic */
   continueSession(false);
 }
 function continueSession(automatic) {
@@ -190,18 +192,23 @@ function continueSession(automatic) {
 }
 
 // Other pages send signed-out people here with #return=<same-origin path>.
+/** @param {string|null} value */
 function returnPath(value) {
   if (!value?.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) return null;
   const url = new URL(value, location.origin);
   return url.origin === location.origin ? url.pathname + url.search + url.hash : null;
 }
+/** @param {URLSearchParams} params */
 function destination(params) {
   const target = new URLSearchParams();
-  for (const key of ['thread', 'topic', 'message'])
-    if (params.get(key)) target.set(key, params.get(key));
+  for (const key of ['thread', 'topic', 'message']) {
+    const value = params.get(key);
+    if (value) target.set(key, value);
+  }
   return '/' + (target.size ? '#' + target : '');
 }
 // The page a link names: a conversation, an agent, an agent to wake, or the network views.
+/** @param {URLSearchParams} params */
 function linkedDestination(params) {
   if (params.has('thread') || params.has('topic')) return destination(params);
   const agent = params.get('agent'),
@@ -214,6 +221,7 @@ function linkedDestination(params) {
   return null;
 }
 // The credentials a link may carry: an access key, an agent's invitation or a person's.
+/** @param {URLSearchParams} params */
 function linkCredentials(params) {
   const key = params.get('access_key') || params.get('key'),
     agentInvite = params.get('agent-invite'),
@@ -223,6 +231,7 @@ function linkCredentials(params) {
 // A link to another page goes there now, unless it carries a credential or a wake request to
 // handle first. Otherwise that page, or a return path, is where to go after signing in.
 // Returns whether the page is leaving.
+/** @param {URLSearchParams} params @param {boolean} credential */
 function leavesForLink(params, credential) {
   state.destination = linkedDestination(params) ?? state.destination;
   if (state.destination && !params.get('wake-agent') && !credential) {
@@ -233,6 +242,7 @@ function leavesForLink(params, credential) {
   return false;
 }
 // Without a link: first-run setup, or sign in with an existing session.
+/** @param {()=>boolean} current */
 async function startUnlinked(current) {
   // Resolve initialization and the session together, but setup always wins.
   const [status, session] = await Promise.allSettled([api('/status'), api('/me')]);
@@ -244,6 +254,15 @@ async function startUnlinked(current) {
   }
   if (session.status === 'rejected') throw session.reason;
   continueSession(true);
+}
+/** @param {import('./shared/api-client.js').ApiError} error */
+function showBootError(error) {
+  let resume = false;
+  try {
+    resume = Boolean(sessionStorage.getItem('openrelay.recovery.setup'));
+  } catch {}
+  authMode(resume ? 'setup' : 'login');
+  if (error.status !== 401) $('#auth-error').textContent = error.message;
 }
 async function boot() {
   const navigation = ++state.navigation,
@@ -270,14 +289,7 @@ async function boot() {
     }
     await startUnlinked(current);
   } catch (error) {
-    if (current()) {
-      let resume = false;
-      try {
-        resume = Boolean(sessionStorage.getItem('openrelay.recovery.setup'));
-      } catch {}
-      authMode(resume ? 'setup' : 'login');
-      if (error.status !== 401) $('#auth-error').textContent = error.message;
-    }
+    if (current()) showBootError(error);
   } finally {
     $('#boot-state').hidden = true;
   }

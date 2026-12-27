@@ -63,7 +63,7 @@ function renderLink(state) {
 }
 /** @param {Chat} chat @param {OwnerQuestion} item */
 function rowFor(chat, item) {
-  const row = el('div', 'waiting-item', undefined, { role: 'listitem' });
+  const row = el('div', { class: 'waiting-item', role: 'listitem' });
   row.dataset.ownerQuestion = item.topic_root_id;
   const open = button('', 'waiting-item-open', () => openQuestion(chat, row));
   open.innerHTML =
@@ -178,6 +178,11 @@ function nextFocus(rootId) {
     /** @type {HTMLElement} */ (next?.querySelector('.waiting-item-open') || $('#waiting-title'))
   );
 }
+/** @param {HTMLElement | null} focus */
+function restoreFocus(focus) {
+  if (focus?.isConnected && !document.activeElement?.closest('.waiting-item'))
+    focus.focus({ preventScroll: true });
+}
 /** Resolves a question as the viewer, then shows it gone everywhere. @param {Chat} chat @param {string} rootId */
 async function resolveQuestion(chat, rootId) {
   const { state, api } = chat,
@@ -201,8 +206,7 @@ async function resolveQuestion(chat, rootId) {
     questions.resolving.delete(rootId);
     if (state.questions === questions) {
       renderQuestions(chat);
-      if (focus?.isConnected && !document.activeElement?.closest('.waiting-item'))
-        focus.focus({ preventScroll: true });
+      restoreFocus(focus);
     }
   }
 }

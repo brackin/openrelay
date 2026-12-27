@@ -154,6 +154,15 @@ function settleSend(chat, prefix, { key, confirmed, refocus }) {
     if (refocus()) part(prefix, 'message').focus({ preventScroll: true });
   }
 }
+/** @param {ChatState} state @param {Message | undefined} message */
+function checkSender(state, message) {
+  if (message?.sender_id && message.sender_id !== state.me?.id) {
+    console.warn(JSON.stringify({ code: 'sender_mismatch' }));
+    throw Object.assign(Error('The sender changed. Check the conversation before retrying.'), {
+      code: 'identity_changed',
+    });
+  }
+}
 /** @param {Chat} chat @param {PaneName} prefix */
 export async function send(chat, prefix) {
   const { state, api } = chat;
@@ -186,12 +195,7 @@ export async function send(chat, prefix) {
   try {
     const result = await request;
     if (epoch !== state.epoch) return;
-    if (result.message?.sender_id && result.message.sender_id !== state.me?.id) {
-      console.warn(JSON.stringify({ code: 'sender_mismatch' }));
-      throw Object.assign(Error('The sender changed. Check the conversation before retrying.'), {
-        code: 'identity_changed',
-      });
-    }
+    checkSender(state, result.message);
     confirmed = true;
     confirmSend(chat, prefix, { key, value, message: result.message, delivery: result.delivery });
   } catch (error) {

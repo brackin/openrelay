@@ -268,9 +268,9 @@ const loadKeys = listLoader(
       visible.length
         ? [
             ...visible.map(tokenRow),
-            ...(more ? [tree(el('tr'), tree(el('td', '', '', { colspan: '4' }), more))] : []),
+            ...(more ? [tree(el('tr'), tree(el('td', { colspan: '4' }, ''), more))] : []),
           ]
-        : [tree(el('tr'), el('td', '', 'No keys to show.', { colspan: '4' }))],
+        : [tree(el('tr'), el('td', { colspan: '4' }, 'No keys to show.'))],
     );
   },
 );
@@ -309,7 +309,7 @@ function createKey() {
   field(
     'Key label',
     'label',
-    el('input', '', undefined, { placeholder: 'e.g. Laptop / nightly worker', maxlength: '80' }),
+    el('input', { placeholder: 'e.g. Laptop / nightly worker', maxlength: '80' }),
   );
   const select = field('Identity', 'principal', el('select'));
   select.append(

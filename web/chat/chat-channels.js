@@ -86,7 +86,8 @@ class ChannelDialog {
   get naming() {
     return this.mode === 'create' || this.mode === 'rename';
   }
-  get valid() {
+  get canSave() {
+    if (this.busy || !this.owner) return false;
     if (this.mode === 'add') return this.chosen.size > 0;
     if (!this.naming) return this.mode === 'delete';
     const title = this.name.value.trim();
@@ -102,7 +103,7 @@ class ChannelDialog {
       input.disabled = busy || (!input.checked && total >= 32);
     this.close.disabled = this.cancel.disabled = busy;
     this.name.disabled = busy || !this.naming;
-    submit.disabled = busy || !this.owner || !this.valid;
+    submit.disabled = !this.canSave;
     submit.textContent = busy ? 'Saving…' : labels[mode];
   }
 
@@ -139,7 +140,7 @@ class ChannelDialog {
         el('span', 'channel-kind', this.role(person)),
       );
       if (picking) {
-        const box = el('input', '', undefined, { type: 'checkbox', value: person.id });
+        const box = el('input', { type: 'checkbox', value: person.id });
         box.addEventListener('change', () => {
           if (box.checked) chosen.add(person.id);
           else chosen.delete(person.id);
@@ -294,8 +295,20 @@ class ChannelDialog {
     }
   }
 
+  /** @param {Thread|null} thread @param {Thread|null} channel @param {Mode} mode */
+  confirm(thread, channel, mode) {
+    const { chat } = this;
+    chat.state.channelVersion++;
+    this.dialog.close();
+    if (thread) applyChannel(chat, thread, mode === 'create');
+    else if (channel) {
+      forgetConversation(chat, channel.id);
+      $('#thread-title').focus({ preventScroll: true });
+    }
+    void refresh(chat, true);
+  }
   async commit() {
-    if (this.busy || !this.valid || !this.owner) return;
+    if (!this.canSave) return;
     const { chat, channel, mode } = this,
       { state } = chat;
     const epoch = state.epoch,
@@ -307,14 +320,7 @@ class ChannelDialog {
     try {
       const thread = await this.save();
       if (!current()) return;
-      state.channelVersion++;
-      this.dialog.close();
-      if (thread) applyChannel(chat, thread, mode === 'create');
-      else if (channel) {
-        forgetConversation(chat, channel.id);
-        $('#thread-title').focus({ preventScroll: true });
-      }
-      void refresh(chat, true);
+      this.confirm(thread, channel, mode);
     } catch (error) {
       if (!current()) return;
       if (mode === 'rename' && channel && error.code === 'version_conflict')

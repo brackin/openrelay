@@ -19,9 +19,11 @@ export function taskRow(task, view) {
   const { selectedId, onNavigate, face, claimed } = view;
   const row = domButton(
     '',
-    'task-row' + (selectedId === task.id ? ' selected' : ''),
+    {
+      class: 'task-row' + (selectedId === task.id ? ' selected' : ''),
+      'aria-current': String(selectedId === task.id),
+    },
     () => onNavigate(task.id),
-    { 'aria-current': String(selectedId === task.id) },
   );
   const owner = rowOwner(task, view),
     meta = el('span', 'task-row-meta');
@@ -40,7 +42,8 @@ export function taskRow(task, view) {
     excerpt = { done: task.result_excerpt, blocked: task.blocked_reason_excerpt }[task.status];
   text.append(el('strong', 'task-row-title', task.title));
   // The detail reads it out in full; here it is a glance, so the row's name stays its title.
-  if (excerpt) text.append(el('span', 'task-row-excerpt', excerpt, { 'aria-hidden': 'true' }));
+  if (excerpt)
+    text.append(el('span', { class: 'task-row-excerpt', 'aria-hidden': 'true' }, excerpt));
   row.classList.toggle('has-excerpt', Boolean(excerpt));
   row.append(statusMark(task), text, meta);
   return row;

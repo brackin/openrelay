@@ -191,25 +191,32 @@ async function saveEdit(editor) {
 
 /** The editor: the text, a hint, an error line, Cancel and Save. @param {Message} message */
 function editorForm(message) {
-  const form = el('form', 'message-editor', undefined, { 'aria-label': 'Edit message' });
+  const form = el('form', { class: 'message-editor', 'aria-label': 'Edit message' });
   const hint = el(
     'span',
     'message-editor-hint',
     'Enter to save, Shift+Enter for a new line, Escape to cancel',
   );
   hint.id = 'message-editor-hint-' + message.id;
-  const field = el('textarea', 'message-editor-field', null, {
-    'aria-label': 'Message text',
-    'aria-describedby': hint.id,
-    rows: '1',
-  });
+  const field = el(
+    'textarea',
+    {
+      class: 'message-editor-field',
+      'aria-label': 'Message text',
+      'aria-describedby': hint.id,
+      rows: '1',
+    },
+    null,
+  );
   field.value = field.defaultValue = typeof message.content === 'string' ? message.content : '';
-  const error = el('p', 'message-editor-error', undefined, { role: 'alert' });
+  const error = el('p', { class: 'message-editor-error', role: 'alert' });
   error.hidden = true;
-  const cancel = el('button', 'secondary small message-editor-cancel', 'Cancel', {
-    type: 'button',
-  });
-  const save = el('button', 'primary small message-editor-save', 'Save', { type: 'submit' });
+  const cancel = el(
+    'button',
+    { class: 'secondary small message-editor-cancel', type: 'button' },
+    'Cancel',
+  );
+  const save = el('button', { class: 'primary small message-editor-save', type: 'submit' }, 'Save');
   const footer = el('div', 'message-editor-footer');
   footer.append(hint, cancel, save);
   form.append(field, error, footer);

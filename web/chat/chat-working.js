@@ -115,7 +115,7 @@ function paintFace(state, face, agent) {
  */
 function workingLine() {
   const line = el('div', 'working-line'),
-    row = el('div', 'working-row', undefined, { 'aria-hidden': 'true' }),
+    row = el('div', { class: 'working-row', 'aria-hidden': 'true' }),
     faces = el('span', 'working-faces'),
     status = el('span', 'working-status'),
     copy = el('span', 'working-copy');
@@ -261,7 +261,7 @@ export function paintWorkingRow(row, working) {
   else if (!label) {
     const added = el('span', 'thread-working shimmer', 'Working…');
     added.append(
-      el('span', 'shimmer-band', undefined, { 'aria-hidden': 'true', 'data-text': 'Working…' }),
+      el('span', { class: 'shimmer-band', 'aria-hidden': 'true', 'data-text': 'Working…' }),
     );
     const when = row.querySelector(':scope > .thread-when');
     if (when) when.after(added);

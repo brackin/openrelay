@@ -59,9 +59,9 @@ function newPendingRow({ attempt, render, retry, entry }) {
   const row = el('article'),
     body = el('div', 'message-body'),
     meta = el('div', 'message-meta'),
-    state = el('span', 'message-receipt message-send-state', undefined, { role: 'status' }),
-    actions = el('div', 'message-reactions', undefined, { 'aria-hidden': 'true' }),
-    status = el('div', 'message-send-status', undefined, { role: 'alert' });
+    state = el('span', { class: 'message-receipt message-send-state', role: 'status' }),
+    actions = el('div', { class: 'message-reactions', 'aria-hidden': 'true' }),
+    status = el('div', { class: 'message-send-status', role: 'alert' });
   row.dataset.sendKey = attempt.key;
   state.append(el('span', 'message-send-label'));
   meta.append(...head, state);

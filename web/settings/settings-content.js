@@ -117,13 +117,17 @@ function iconButtons(name, selected, choose) {
   return options.map(([value, label]) => {
     const option = button(
       '',
-      'agent-icon-choice',
+      {
+        class: 'agent-icon-choice',
+        title: label,
+        'aria-label': label + ' icon',
+        'aria-pressed': String(selected === value),
+      },
       () => {
         for (const sibling of option.parentElement?.querySelectorAll('button') ?? [])
           sibling.setAttribute('aria-pressed', String(sibling === option));
         choose(value);
       },
-      { title: label, 'aria-label': label + ' icon', 'aria-pressed': String(selected === value) },
     );
     return tree(option, profileIcon({ name, avatar: value }), el('span', '', label));
   });

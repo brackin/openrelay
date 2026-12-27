@@ -154,13 +154,16 @@ export class AgentMailbox {
     return tree(
       button(
         '',
-        'mailbox-message' + (this.selected === m.id ? ' selected' : ''),
+        {
+          class: 'mailbox-message' + (this.selected === m.id ? ' selected' : ''),
+          'data-mailbox-message': m.id,
+          'aria-pressed': String(this.selected === m.id),
+        },
         () => {
           this.selected = m.id;
           this.render();
           this.reader.querySelector('button')?.focus();
         },
-        { 'data-mailbox-message': m.id, 'aria-pressed': String(this.selected === m.id) },
       ),
       tree(
         el('span', 'mailbox-message-top'),
@@ -211,7 +214,7 @@ export class AgentMailbox {
     if (items.length) return;
     const [heading, body] = this.emptyState();
     empty.append(
-      el('div', 'mailbox-empty-icon', loading ? '···' : '✓', { 'aria-hidden': 'true' }),
+      el('div', { class: 'mailbox-empty-icon', 'aria-hidden': 'true' }, loading ? '···' : '✓'),
       el('h3', '', loading ? 'Loading messages…' : heading),
       el('p', '', loading ? '' : body),
     );

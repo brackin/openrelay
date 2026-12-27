@@ -41,7 +41,7 @@ function restoreControls(node, uncertain) {
 function field({ error }, label, { input, id }) {
   const group = el('div', 'task-field');
   input.id = id;
-  group.append(el('label', '', label, { for: id }), input);
+  group.append(el('label', { for: id }, label), input);
   error.before(group);
 }
 /** @param {Dialog} parts @param {string} message */

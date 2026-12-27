@@ -16,7 +16,7 @@ const PAGE = 240;
  * @param {string} label @param {string} className @param {(event: MouseEvent) => void} run
  */
 export function button(label, className, run) {
-  return domButton('', className, run, { 'aria-label': label, title: label });
+  return domButton('', { class: className, 'aria-label': label, title: label }, run);
 }
 // Where a picker's message is on screen. A scroll closes the picker only once it moves this.
 /** @param {Element} anchor */

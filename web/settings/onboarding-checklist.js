@@ -84,7 +84,7 @@ function wakeStepDetail(agent) {
 function checklistRow({ done, label, detail }) {
   const row = el('li', done ? 'is-done' : 'is-pending');
   row.append(
-    el('span', 'check-mark', done ? '✓' : '○', { 'aria-hidden': 'true' }),
+    el('span', { class: 'check-mark', 'aria-hidden': 'true' }, done ? '✓' : '○'),
     el('span', 'check-copy', `${label} — ${detail}`),
   );
   return row;
