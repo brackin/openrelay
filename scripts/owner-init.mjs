@@ -38,6 +38,8 @@ const requestInit = (body, key) => ({
   },
   body: body ? JSON.stringify(body) : undefined,
 });
+/** @param {unknown} value @returns {value is Record<string,unknown>} */
+const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 /**
  * A call's JSON result. An instance that is still starting may answer without JSON, or with a
  * status that does not yet say whether it is initialized.
@@ -55,11 +57,13 @@ async function apiResult(r, path) {
     throw Object.assign(new Error('Owner initialization ' + path + ' returned ' + r.status), {
       status: r.status,
     });
-  if (path === '/status' && typeof d.initialized !== 'boolean')
+  if (!object(d) || (path === '/status' && typeof d.initialized !== 'boolean'))
     throw new Error('Instance API is not ready yet.');
   return d;
 }
-/** Reads are retried for a minute while the instance starts; writes and refused access are not. */
+/** Reads are retried for a minute while the instance starts; writes and refused access are not.
+ * @param {{status?:number}} error @param {object|undefined} body @param {number} deadline
+ */
 const retryable = (error, body, deadline) =>
   !body && Date.now() < deadline && !(error.status && [400, 401, 403].includes(error.status));
 /**
@@ -68,7 +72,7 @@ const retryable = (error, body, deadline) =>
  */
 const ownerApi =
   (origin) =>
-  /** @type {(path: string, body?: object, key?: string) => Promise<any>} */
+  /** @type {(path: string, body?: object, key?: string) => Promise<Record<string,unknown>>} */
   async (path, body, key) => {
     const deadline = Date.now() + 60000;
     for (let attempt = 1; ; attempt++) {
@@ -102,26 +106,15 @@ async function savedOwner(api, file, origin) {
   if (saved?.url !== origin || !saved.access_key)
     return { initialized: true, reused: false, requires_existing_login: true };
   const me = await api('/me', undefined, saved.access_key);
-  if (me.principal.kind !== 'owner') throw new Error('Saved key does not identify the owner.');
+  if (!object(me.principal) || me.principal.kind !== 'owner')
+    throw new Error('Saved key does not identify the owner.');
   return { initialized: true, reused: true, file };
 }
-// An agent-assisted deploy can finish owner creation and hand back a private sign-in link.
-export async function initializeOwner({ url, name = 'Owner', setupSecret, directory }) {
-  const origin = ownerOrigin(url);
-  const api = ownerApi(origin);
-  const file = join(directory, 'owner-access.json');
-  const pending = join(
-    directory,
-    '.owner-proof-' + createHash('sha256').update(origin).digest('hex'),
-  );
-  const initialized = (await api('/status')).initialized;
-  const proof = await readFile(pending, 'utf8').catch((error) => {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
-    throw error;
-  });
-  if (initialized && !proof) return savedOwner(api, file, origin);
-  if (typeof setupSecret !== 'string' || setupSecret.length < 24)
-    throw new Error('A valid deployment setup secret is required.');
+/**
+ * @param {{directory:string,file:string,pending:string}} destination
+ * @param {string|null} proof
+ */
+async function prepareRecovery({ directory, file, pending }, proof) {
   // Setup returns the owner's key once, so make sure there is a place to save it first.
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const target = await lstat(file).catch((error) => {
@@ -140,6 +133,47 @@ export async function initializeOwner({ url, name = 'Owner', setupSecret, direct
       await handle.close();
     }
   }
+  return recovery;
+}
+// Do not consume the local proof on a truncated or incomplete success response.
+/** @param {Record<string,unknown>} result @param {string} origin */
+function ownerAccess({ principal, access_key }, origin) {
+  if (
+    !object(principal) ||
+    typeof principal.id !== 'string' ||
+    !principal.id ||
+    typeof access_key !== 'string' ||
+    !access_key.trim()
+  )
+    throw new Error(
+      'Incomplete owner setup response. Retry from the same directory to recover access.',
+    );
+  return {
+    url: origin,
+    principal_id: principal.id,
+    access_key,
+    sign_in_url: origin + '/#access_key=' + encodeURIComponent(access_key),
+  };
+}
+// An agent-assisted deploy can finish owner creation and hand back a private sign-in link.
+/** @param {{url:string,name?:string,setupSecret?:string,directory:string}} options */
+export async function initializeOwner({ url, name = 'Owner', setupSecret, directory }) {
+  const origin = ownerOrigin(url);
+  const api = ownerApi(origin);
+  const file = join(directory, 'owner-access.json');
+  const pending = join(
+    directory,
+    '.owner-proof-' + createHash('sha256').update(origin).digest('hex'),
+  );
+  const initialized = (await api('/status')).initialized;
+  const proof = await readFile(pending, 'utf8').catch((error) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+    throw error;
+  });
+  if (initialized && !proof) return savedOwner(api, file, origin);
+  if (typeof setupSecret !== 'string' || setupSecret.length < 24)
+    throw new Error('A valid deployment setup secret is required.');
+  const recovery = await prepareRecovery({ directory, file, pending }, proof);
   const temporary = file + '.' + randomUUID() + '.tmp';
   const output = await open(temporary, 'wx', 0o600);
   let created = false;
@@ -149,13 +183,8 @@ export async function initializeOwner({ url, name = 'Owner', setupSecret, direct
       setup_secret: setupSecret,
       recovery_proof: recovery,
     });
+    const access = ownerAccess(result, origin);
     created = true;
-    const access = {
-      url: origin,
-      principal_id: result.principal.id,
-      access_key: result.access_key,
-      sign_in_url: origin + '/#access_key=' + encodeURIComponent(result.access_key),
-    };
     await output.writeFile(JSON.stringify(access, null, 2) + '\n');
     await output.sync();
   } finally {

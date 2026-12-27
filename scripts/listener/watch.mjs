@@ -49,8 +49,9 @@ function deliveries(stopped, check) {
         wake = new AbortController();
         try {
           const value = await check();
-          retry = value?.skipped || value?.more_available ? 1000 : null;
-          if (!value?.skipped) failures = 0;
+          const skipped = value?.skipped;
+          retry = skipped || value?.more_available ? 1000 : null;
+          if (!skipped) failures = 0;
         } catch (error) {
           // Only a person can settle an interrupted turn. Checking again soon would not help.
           retry = error instanceof InterruptedTurn ? null : backoff(failures++, 1000, 60000);

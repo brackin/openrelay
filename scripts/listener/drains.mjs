@@ -14,10 +14,17 @@ import { processRun, connectionEnv, probeMailbox, identityState } from './contex
 /** @import {CompletedCheck} from './check.mjs' */
 /**
  * The openrelay-wake-v1 input an independent recipe receives on stdin.
+ * @typedef {{ id:string, revision?:number, thread_id?:string }} PendingMessage
+ * @typedef {{ principal: {id:string, kind:string, avatar?:unknown, created_at?:unknown}, coordination:{version:number, instructions:string} }} WakeContext
+ * @typedef {{items: PendingMessage[], claims?:boolean, has_more?:boolean, context?: WakeContext}} PendingPage
+ * @typedef {{envelope:IndependentRecipe['input_protocol'], changed:boolean}} Turn
+ * @typedef {{message_id:string,state:string}} Claim
+ * @typedef {{recipients?:{recipient_id:string, settled?:boolean, acked_at?:string|null}[]}} Receipt
  * @typedef {{ protocol: 'openrelay-wake-v1', identity: { url: string, principal_id: string }, instruction: string, messages: unknown[], has_more: boolean }} OpenRelayWakeEnvelope
  */
 
 // The instructions an independent recipe receives for one model turn (details live in the skill).
+/** @param {boolean} changed */
 const independentPrompt = (changed) =>
   `This is your authorized recurring Relay check. Do not reschedule. ` +
   `Use the openrelay skill and openrelay on PATH with OPENRELAY_CONFIG. ` +
@@ -32,7 +39,7 @@ const RECEIPT_BATCH_SIZE = 4;
 const THREAD_RECEIPT_LIMIT = 50;
 const outstanding =
   'Pending deliveries are already claimed. Review the outstanding work before acknowledging or releasing it.';
-/** @param {{id:string,thread_id?:string}[]} messages */
+/** @param {PendingMessage[]} messages */
 function receiptGroups(messages) {
   /** @type {Map<string,string[]>} */
   const groups = new Map();
@@ -49,9 +56,10 @@ function receiptGroups(messages) {
   return { groups, singles };
 }
 // Only this identity's delivery ACK counts. A read or a peer's receipt is insufficient.
-/** @param {ListenerContext} ctx @param {{id:string,thread_id?:string}[]} messages */
+/** @param {ListenerContext} ctx @param {PendingMessage[]} messages */
 async function checkReceipts(ctx, messages) {
   const progress = { acknowledged: 0, pending: false };
+  /** @param {Receipt} row */
   function record(row) {
     const delivery = row.recipients?.find((r) => r.recipient_id === ctx.identity.principal_id);
     if (!delivery) throw new Error('Incomplete delivery receipt.');
@@ -108,6 +116,7 @@ async function native(ctx, runner) {
   }
 }
 // Validate every input before reserving work or invoking the runner.
+/** @param {PendingPage} page */
 function validatePage(page) {
   if (!Array.isArray(page.items) || page.items.length > 100)
     throw new Error('Invalid pending page.');
@@ -124,8 +133,8 @@ const oversizedWake = 'Relay wake input exceeds 256 KiB; messages remain pending
  * The recipe's stdin: the prompt, or with openrelay-wake-v1 an envelope that also carries the
  * pending page.
  * @param {ListenerContext} ctx
- * @param {any} inputs The pending page.
- * @param {{ envelope: 'openrelay-wake-v1'|undefined, changed: boolean }} turn
+ * @param {PendingPage} inputs The pending page.
+ * @param {Turn} turn
  */
 function runnerInput(ctx, inputs, { envelope, changed }) {
   const prompt = independentPrompt(changed);
@@ -144,6 +153,7 @@ function runnerInput(ctx, inputs, { envelope, changed }) {
 }
 // The server budgets the message array. The runner's budget also includes the
 // wrapper and instructions. Leave overflow unclaimed for the next check.
+/** @param {ListenerContext} ctx @param {PendingPage} page @param {Turn} turn */
 function fitWakePage(ctx, page, turn) {
   if (!turn.envelope) return;
   const empty = runnerInput(ctx, { items: [], has_more: page.has_more }, turn);
@@ -157,6 +167,7 @@ function fitWakePage(ctx, page, turn) {
     break;
   }
 }
+/** @param {ListenerContext} ctx @param {WakeContext} context */
 function wakeContext(ctx, context) {
   const { principal, coordination } = context;
   if (
@@ -171,7 +182,7 @@ function wakeContext(ctx, context) {
 /**
  * Private stdin only. Do not store the snapshot, ACK it or move the CLI reaction cursor.
  * @param {ListenerContext} ctx
- * @param {any} inputs
+ * @param {PendingPage} inputs
  * @param {boolean} changed
  */
 function preloadedInput(ctx, inputs, changed) {
@@ -209,6 +220,50 @@ async function recoverReservation(ctx) {
   await rm(path, { force: true });
 }
 
+/** @param {ListenerContext} ctx @param {PendingPage} page @param {Turn} turn */
+async function reservePage(ctx, page, turn) {
+  if (!page.claims || !page.items.length) return;
+  const path = ctx.at('reserving.json');
+  fitWakePage(ctx, page, turn);
+  const attempt = randomUUID();
+  const messages = page.items.map((m) => ({ message_id: m.id, revision: m.revision ?? 0 }));
+  const reservation = {
+    url: ctx.identity.url,
+    principal_id: ctx.identity.principal_id,
+    attempt,
+    messages,
+  };
+  await writeState(path, reservation);
+  /** @type {{items:Claim[]}} */
+  const { items } = await ctx.api(route('claim_delivery'), { body: { attempt, messages } });
+  const claimed = new Set(items.filter((m) => m.state === 'claimed').map((m) => m.message_id));
+  // A linked post may be a progress report. Only the worker or an operator
+  // reviewing it can confirm completion. Do not hide work beyond this page.
+  page.items = page.items.filter((m) => claimed.has(m.id));
+  if (claimed.size)
+    return {
+      ...reservation,
+      messages: messages.filter((m) => claimed.has(m.message_id)),
+      started: true,
+    };
+  await rm(path, { force: true });
+  if (items.some((m) => m.state === 'busy' || m.state === 'changed' || m.state === 'replied'))
+    throw Error('Reconcile the outstanding delivery before running its tools again.');
+}
+/** @param {ListenerContext} ctx @param {IndependentRecipe} runner */
+async function pendingPage(ctx, runner) {
+  const envelope = runner.input_protocol;
+  const preload = !envelope && runner.mode === undefined && runner.preload_start === true;
+  /** @type {PendingPage} */
+  const page = await ctx.api(route('check_inbox'), {
+    headers: { 'X-OpenRelay-Managed': '1' },
+    query: preload
+      ? '?after=0&limit=10&attention_only=1&compact=1&include_context=1&reaction_limit=5'
+      : '?after=0&limit=100&attention_only=1',
+  });
+  validatePage(page);
+  return { page, preload };
+}
 /**
  * A preflight read must leave reaction progress for the agent's own inbox read.
  * @param {ListenerContext} ctx
@@ -217,47 +272,9 @@ async function recoverReservation(ctx) {
  */
 async function independentInput(ctx, runner, changed) {
   await recoverReservation(ctx);
-  const envelope = runner.input_protocol;
-  const turn = { envelope, changed };
-  const preload = !envelope && runner.mode === undefined && runner.preload_start === true;
-  const page = await ctx.api(route('check_inbox'), {
-    headers: { 'X-OpenRelay-Managed': '1' },
-    query: preload
-      ? '?after=0&limit=10&attention_only=1&compact=1&include_context=1&reaction_limit=5'
-      : '?after=0&limit=100&attention_only=1',
-  });
-  let attempt, journal;
-  const path = ctx.at('reserving.json');
-  validatePage(page);
-  if (page.claims && page.items.length) {
-    fitWakePage(ctx, page, turn);
-    attempt = randomUUID();
-    const messages = page.items.map((m) => ({ message_id: m.id, revision: m.revision ?? 0 }));
-    const reservation = {
-      url: ctx.identity.url,
-      principal_id: ctx.identity.principal_id,
-      attempt,
-      messages,
-    };
-    await writeState(path, reservation);
-    const { items } = await ctx.api(route('claim_delivery'), { body: { attempt, messages } });
-    const claimed = new Set(items.filter((m) => m.state === 'claimed').map((m) => m.message_id));
-    // A linked post may be a progress report. Only the worker or an operator
-    // reviewing it can confirm completion. Do not hide work beyond this page.
-    page.items = page.items.filter((m) => claimed.has(m.id));
-    if (claimed.size)
-      journal = {
-        ...reservation,
-        messages: messages.filter((m) => claimed.has(m.message_id)),
-        started: true,
-      };
-    else await rm(path, { force: true });
-    if (
-      !claimed.size &&
-      items.some((m) => m.state === 'busy' || m.state === 'changed' || m.state === 'replied')
-    )
-      throw Error('Reconcile the outstanding delivery before running its tools again.');
-  }
+  const { page, preload } = await pendingPage(ctx, runner);
+  const turn = { envelope: runner.input_protocol, changed };
+  const journal = await reservePage(ctx, page, turn);
   if (!page.items.length)
     return { pending: page.claims === true && (await probeMailbox(ctx)).pending };
   const input =
@@ -265,12 +282,12 @@ async function independentInput(ctx, runner, changed) {
   const launch = journal ? ctx.at('turn-' + journal.attempt + '.json') : undefined;
   if (launch) {
     await writeState(launch, journal, { createOnly: true });
-    await rm(path, { force: true });
+    await rm(ctx.at('reserving.json'), { force: true });
   }
   return {
     messages: page.items,
     input,
-    attempt,
+    attempt: journal?.attempt,
     launch,
     more: page.claims === true && page.has_more === true,
   };
@@ -307,6 +324,14 @@ export async function drain(ctx, runner, state) {
     runner.result_protocol,
   );
   state.model_finished_at = new Date().toISOString();
+  await finishTurn(ctx, turn, state);
+}
+/**
+ * @param {ListenerContext} ctx
+ * @param {{messages:PendingMessage[], launch?:string, more:boolean}} turn
+ * @param {CompletedCheck} state
+ */
+async function finishTurn(ctx, turn, state) {
   const receipts = await checkReceipts(ctx, turn.messages);
   state.acknowledged = receipts.acknowledged;
   state.pending_after = (await probeMailbox(ctx)).pending;

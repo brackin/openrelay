@@ -76,23 +76,10 @@ async function connectOnce({ url, token, signal, onWork, fetchImpl, report, hear
   return sawReady ? 'reconnect' : 'retry';
 }
 
-/**
- * Starts the optional outbound SSE wake stream. Never throws; stops when `signal` aborts.
- * @param {{ identity: { url: string, token: string }, env?: NodeJS.ProcessEnv, signal: AbortSignal,
- *   onWork: () => unknown, fetchImpl?: typeof fetch, onIssue?:(issue:{code:string,status:number}|null)=>Promise<void> }} options
- */
-export function startEventStream({
-  identity,
-  env = process.env,
-  signal,
-  onWork,
-  onIssue,
-  fetchImpl = fetch,
-}) {
-  if (env.OPENRELAY_EVENT_STREAM === '0') return { close: async () => {} };
-  const url = identity.url.replace(/\/$/, '') + '/api/v1' + route('receiver_events').path;
-  const controller = new AbortController();
-  const combined = AbortSignal.any([signal, controller.signal]);
+/** @typedef {(issue:{code:string,status:number}|null)=>Promise<void>} SaveIssue */
+/** @param {SaveIssue | undefined} onIssue */
+function streamStatus(onIssue) {
+  /** @type {number | null | undefined} */
   let last;
   let saving = Promise.resolve();
   // Persist transitions in order even if the supervisor discards stderr.
@@ -110,6 +97,26 @@ export function startEventStream({
         .then(() => onIssue(issue))
         .catch(() => console.warn(JSON.stringify({ code: 'receiver_stream_status_failed' })));
   }
+  return { report, flush: () => saving };
+}
+/**
+ * Starts the optional outbound SSE wake stream. Never throws; stops when `signal` aborts.
+ * @param {{ identity: { url: string, token: string }, env?: NodeJS.ProcessEnv, signal: AbortSignal,
+ *   onWork: () => unknown, fetchImpl?: typeof fetch, onIssue?:SaveIssue }} options
+ */
+export function startEventStream({
+  identity,
+  env = process.env,
+  signal,
+  onWork,
+  onIssue,
+  fetchImpl = fetch,
+}) {
+  if (env.OPENRELAY_EVENT_STREAM === '0') return { close: async () => {} };
+  const url = identity.url.replace(/\/$/, '') + '/api/v1' + route('receiver_events').path;
+  const controller = new AbortController();
+  const combined = AbortSignal.any([signal, controller.signal]);
+  const { report, flush } = streamStatus(onIssue);
   const task = (async () => {
     for (let failures = 0; !combined.aborted;) {
       let outcome = 'retry';
@@ -142,7 +149,7 @@ export function startEventStream({
     async close() {
       controller.abort();
       await task;
-      await saving;
+      await flush();
     },
   };
 }

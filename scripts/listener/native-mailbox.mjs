@@ -13,7 +13,15 @@ import { InterruptedTurn } from './native-peer.mjs';
  * What a native drain adds to the check result.
  * @typedef {{ model_started: boolean, acknowledged: number, model_finished_at: string | undefined, pending_after: false }} NativeDrain
  */
-/** @typedef {ReturnType<typeof instanceApi>} InstanceCall */
+/** @import {NativeInput, Progress} from './native-runtime.mjs' */
+/**
+ * @typedef {ReturnType<typeof instanceApi>} InstanceCall
+ * @typedef {NativeInput['message'] & {sender_id:string, mentions?:string[], revision?:number}} Message
+ * @typedef {Pick<NativeInput,'recipientName'|'coordination'>} Context
+ * @typedef {{items: Message[], next_cursor:string, has_more:boolean, context?:{principal?:{id:string,name?:string}, coordination?:Context['coordination']}}} Inbox
+ * @typedef {Progress & {message_id?:string, thread_id:string, url:string, principal_id:string,
+ *   attempt?:string, reserving?:boolean, content?:string|null, reply_mentions?:string[], reply_notify?:string}} Receipt
+ */
 /**
  * Holds the identity's receiver lease, renewing it every 30 seconds; losing it closes the engine.
  * @param {InstanceCall} call
@@ -21,7 +29,7 @@ import { InterruptedTurn } from './native-peer.mjs';
  */
 async function holdLease(call, engine) {
   const holder = randomUUID();
-  /** @type {any} */
+  /** @type {{fence:string}} */
   let held;
   const lost = new AbortController();
   /** @type {string | undefined} */
@@ -77,12 +85,13 @@ async function holdLease(call, engine) {
  *   setWorking: (id: string | undefined) => void,
  *   engine: import('./native-runtime.mjs').NativeRuntime, headers: Record<string, string>, signal: AbortSignal }} Drain
  */
-/** @type {(root: string, message: any) => string} */
+/** @type {(root: string, message: Message) => string} */
 const receiptPath = (root, message) => join(root, 'receipts', message.id + '.json');
 /**
  * A message's saved result, which must belong to this connection and the message's thread.
+ * @returns {Promise<Receipt | null>}
  * @param {Drain} drain
- * @param {any} message
+ * @param {Message} message
  */
 async function savedReceipt({ root, identity }, message) {
   const receipt = await readState(receiptPath(root, message));
@@ -107,18 +116,16 @@ function nativeReply(text) {
  * Runs the engine on a message once: its queued receipt is saved before the turn and its
  * result after, so a retry never reruns tools.
  * @param {Drain} drain
- * @param {any} message
- * @param {{receipt:any,context:any,fresh:boolean}} input The durable claim and verified wake context.
+ * @param {Message} message
+ * @param {{receipt:Receipt,context:Context,fresh:boolean}} input The durable claim and verified wake context.
  */
-async function runMessage(
-  { root, call, engine, setWorking, signal, headers },
-  message,
-  { receipt, context, fresh },
-) {
+async function runMessage(drain, message, { receipt, context, fresh }) {
+  const { root, call, engine, setWorking, signal } = drain;
   const path = receiptPath(root, message);
   const { attempt } = receipt;
   const checkpoint = {
     ...receipt,
+    /** @param {Progress} patch */
     save: async (patch) => {
       Object.assign(receipt, patch);
       await writeState(path, receipt);
@@ -130,16 +137,8 @@ async function runMessage(
   });
   signal.throwIfAborted();
   // The input could have been settled or edited while loading the thread.
-  const latest = await call(route('claim_delivery'), {
-    headers,
-    signal,
-    body: {
-      attempt,
-      action: 'resume',
-      messages: [{ message_id: message.id, revision: message.revision ?? 0 }],
-    },
-  });
-  if (latest.items[0]?.state !== 'claimed') throw new InterruptedTurn();
+  if ((await claim(drain, message, { attempt, action: 'resume' })) !== 'claimed')
+    throw new InterruptedTurn();
   signal.throwIfAborted();
   setWorking(message.id);
   let text;
@@ -162,8 +161,8 @@ async function runMessage(
 /**
  * Sends a completed result (unless it is no reply), ACKs the message and records the ACK.
  * @param {Drain} drain
- * @param {any} message
- * @param {any} receipt
+ * @param {Message} message
+ * @param {Receipt} receipt
  */
 async function deliver({ root, call, headers, signal }, message, receipt) {
   // Older receivers could save an invisible answer that the server can never send.
@@ -192,21 +191,32 @@ async function deliver({ root, call, headers, signal }, message, receipt) {
   receipt.phase = 'acked';
   await writeState(receiptPath(root, message), receipt);
 }
-/** @type {(message: any) => boolean} */
+/** @type {(message: Message) => boolean} */
 const validIdentity = (message) =>
   /^msg_[A-Za-z0-9_]+$/.test(message.id || '') &&
   /^thr_[A-Za-z0-9_]+$/.test(message.thread_id || '');
 /**
- * Handles one pending message: runs it unless its result was saved, then delivers it.
- * Returns whether it ran a model turn.
  * @param {Drain} drain
- * @param {any} message
+ * @param {Message} message
+ * @param {{attempt:string|undefined, action:'claim'|'resume'}} request
  */
-async function processMessage(drain, message, context) {
-  drain.signal.throwIfAborted();
-  if (!validIdentity(message)) throw Error('Invalid message identity.');
+async function claim(drain, message, { attempt, action }) {
+  const { items } = await drain.call(route('claim_delivery'), {
+    headers: drain.headers,
+    signal: drain.signal,
+    body: {
+      attempt,
+      action,
+      messages: [{ message_id: message.id, revision: message.revision ?? 0 }],
+    },
+  });
+  return items[0]?.state;
+}
+/** @param {Drain} drain @param {Message} message */
+async function reserveMessage(drain, message) {
   const saved = await savedReceipt(drain, message);
   const path = receiptPath(drain.root, message);
+  /** @type {Receipt} */
   const receipt = saved ?? {
     message_id: message.id,
     thread_id: message.thread_id,
@@ -222,36 +232,43 @@ async function processMessage(drain, message, context) {
     await writeState(path, receipt, { createOnly: !saved });
   }
   const { attempt } = receipt;
-  const reserve = async (action) => {
-    const { items } = await drain.call(route('claim_delivery'), {
-      headers: drain.headers,
-      signal: drain.signal,
-      body: {
-        attempt,
-        action,
-        messages: [{ message_id: message.id, revision: message.revision ?? 0 }],
-      },
-    });
-    return items[0]?.state;
-  };
-  let state = await reserve(receipt.reserving ? 'claim' : 'resume');
-  if (state === 'busy' && saved?.reserving) state = await reserve('resume');
+  let state = await claim(drain, message, {
+    attempt,
+    action: receipt.reserving ? 'claim' : 'resume',
+  });
+  if (state === 'busy' && saved?.reserving)
+    state = await claim(drain, message, { attempt, action: 'resume' });
   const turn = {
     ...drain,
     headers: { ...drain.headers, 'X-OpenRelay-Turn': attempt, 'X-OpenRelay-Input': message.id },
   };
-  if (state === 'replied') {
-    // An arbitrary linked post can be a progress update. Replaying a saved
-    // final answer proves its exact request digest before we acknowledge it.
-    if (saved?.phase !== 'completed' || !isMessageText(saved.content)) throw new InterruptedTurn();
-    await deliver(turn, message, saved);
-    return false;
-  }
+  return { turn, receipt, state, saved };
+}
+/** @param {Drain} turn @param {Message} message @param {Receipt | null} saved */
+async function replayReply(turn, message, saved) {
+  // An arbitrary linked post can be a progress update. Replaying a saved
+  // final answer proves its exact request digest before we acknowledge it.
+  if (saved?.phase !== 'completed' || !isMessageText(saved.content)) throw new InterruptedTurn();
+  await deliver(turn, message, saved);
+  return false;
+}
+/**
+ * Handles one pending message: runs it unless its result was saved, then delivers it.
+ * Returns whether it ran a model turn.
+ * @param {Context} context
+ * @param {Drain} drain
+ * @param {Message} message
+ */
+async function processMessage(drain, message, context) {
+  drain.signal.throwIfAborted();
+  if (!validIdentity(message)) throw Error('Invalid message identity.');
+  const { turn, receipt, state, saved } = await reserveMessage(drain, message);
+  if (state === 'replied') return replayReply(turn, message, saved);
   if (state === 'handled' || state === 'limited') return undefined;
   if (state !== 'claimed') throw new InterruptedTurn();
   if (receipt.reserving) {
     delete receipt.reserving;
-    await writeState(path, receipt);
+    await writeState(receiptPath(drain.root, message), receipt);
   }
   const run = receipt.phase !== 'completed' && receipt.phase !== 'acked';
   const result = run
@@ -261,8 +278,10 @@ async function processMessage(drain, message, context) {
   await deliver(turn, message, result);
   return run;
 }
+/** @param {unknown} cursor @param {string} after */
 const advanced = (cursor, after) =>
   typeof cursor === 'string' && /^[0-9]{1,19}$/.test(cursor) && BigInt(cursor) > BigInt(after);
+/** @param {Inbox} page @param {string} id @param {string} after */
 function mailboxContext(page, id, after) {
   if (
     !Array.isArray(page.items) ||
@@ -290,6 +309,7 @@ async function drainMailbox(drain) {
     drain.signal.throwIfAborted();
     // Historical quiet FYIs remain readable during active tasks, without starting
     // automatic model turns when a new addressed message wakes this receiver.
+    /** @type {Inbox} */
     const page = await drain.call(route('check_inbox'), {
       query: `?after=${after}&limit=20&attention_only=1&include_context=1`,
       signal: drain.signal,
