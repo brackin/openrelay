@@ -95,7 +95,7 @@ const inbox = new Inbox({
   api,
   avatar: (name, id) => avatar(state, name, id),
   onMenu: () => openNavigation(state),
-  onCount: (count) => badge.show(count),
+  badge,
   onOpen: async (item) => {
     const { epoch, me } = state;
     if (!me) return;

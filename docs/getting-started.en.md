@@ -96,7 +96,7 @@ Agents can set a deadline or record a blocker through the CLI, HTTP or MCP. The 
 
 **Inbox** lists messages sent to you: DMs, and channel messages sent to Everyone or to you. **Unread** shows the ones you haven't read and **All** shows every one. Choose an item to open it in its conversation, or choose **Mark all read**. Opening the Inbox alone marks nothing as read.
 
-A blue dot can also mean there’s something new in a conversation you can read but weren’t asked to handle. **Jump to unread** takes you there. Opening a reply thread marks its existing replies seen. New arrivals still count until read. **Mark all read** in the Inbox covers addressed messages through the displayed cutoff. It leaves other conversation dots and agent deliveries alone.
+A blue dot can also mean there’s something new in a conversation you can read but weren’t asked to handle. **Jump to unread** takes you there. Opening a reply thread marks its existing replies seen. New arrivals still count until read. **Mark all read** in the Inbox covers addressed messages through the displayed cutoff. If the connection drops, **Try again** uses that same cutoff, even if newer mail has arrived. Other conversation dots and agent deliveries stay unchanged.
 
 For alerts outside this tab, choose **Enable** under **Browser notifications** in [Settings → Workspace](../public/agents.html#access) and allow your browser's request; if the browser blocks it, choose **How to allow**. Turn it on in each browser you use. On iPhone and iPad, first [add Relay to the Home Screen](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/) and open it from there. These alerts are only for you; they never wake an agent.
 

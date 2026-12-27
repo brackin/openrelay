@@ -1,6 +1,6 @@
 // @ts-check
 // The current list belongs to one identity and filter. Only changed task revisions need new rows.
-import { $$, el, reconcileChildren } from '../shared/dom.js';
+import { $$, el, reconcileChildren, setText } from '../shared/dom.js';
 import { addPage, forwardPage } from '../shared/pages.js';
 import { taskIcon } from './task-cards.js';
 import { button, empty } from './task-controls.js';
@@ -91,7 +91,7 @@ function groupHeading(existing, name, size) {
     return heading;
   }
   const count = existing.querySelector('.task-group-count');
-  if (count && count.textContent !== String(size)) count.textContent = String(size);
+  if (count) setText(count, String(size));
   return existing;
 }
 

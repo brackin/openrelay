@@ -13,7 +13,7 @@ import {
   canCompose,
   contentPreview,
   contentText,
-  members,
+  currentMembers,
   personName,
   plural,
   recipients,
@@ -94,7 +94,7 @@ export function renderHeading(chat, { loading = false } = {}) {
     label = title(state, thread),
     kind = kindLabel(thread),
     writable = canCompose(state, thread);
-  const participants = members(thread),
+  const participants = currentMembers(state, thread),
     names = participants.map((p) => p.name),
     count = plural(participants.length, 'member', 'members');
   $('#channel-options').hidden = !customChannel(thread.id);

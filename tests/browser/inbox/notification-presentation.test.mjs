@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomChannelFixture as fixture } from '../../helpers/chat-browser.mjs';
-import { waitForAppIdle, dispatchOnline } from '../../helpers/native-browser.mjs';
+import { waitForAppIdle, dispatchOnline, holdRequest } from '../../helpers/native-browser.mjs';
 import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 const inboxRow = (page, message) => page.locator(`[data-inbox-message="${message.id}"]`);
@@ -46,17 +46,30 @@ test(
       saved.id,
     );
     assert.equal(await inboxRow(page, fallback).locator('img').count(), 0);
-    const response = await page.request.patch(
-      `${f.base}/api/v1/principals/${f.muse.principal.id}`,
-      { headers: { Origin: f.base }, data: { avatar: 'preset:dots' } },
-    );
-    assert.equal(response.status(), 200);
-    await refresh(page);
-    await page.waitForFunction(
-      (id) =>
-        document.querySelector(`[data-inbox-message="${id}"] img`)?.getAttribute('src') ===
-        '/avatars/dots.svg',
-      saved.id,
+    // The list can finish refreshing before the directory has the new avatar.
+    await waitForAppIdle(page);
+    const now = Date.now();
+    await page.clock.install({ time: new Date(now) });
+    await page.clock.pauseAt(new Date(now + 5000));
+    const directory = await holdRequest(page, '**/api/v1/principals');
+    try {
+      const loaded = page.waitForResponse('**/api/v1/browser/notifications?*');
+      await dispatchOnline(page);
+      const pending = await directory.requested;
+      await loaded;
+      await waitForAppIdle(page, pending);
+      const response = await page.request.patch(
+        `${f.base}/api/v1/principals/${f.muse.principal.id}`,
+        { headers: { Origin: f.base }, data: { avatar: 'preset:dots' } },
+      );
+      assert.equal(response.status(), 200);
+    } finally {
+      directory.release();
+    }
+    await waitForAppIdle(page);
+    assert.equal(
+      await inboxRow(page, saved).locator('img').getAttribute('src'),
+      '/avatars/dots.svg',
     );
     const feed = await (await page.request.get(f.base + '/api/v1/browser/notifications')).json();
     assert.ok(
