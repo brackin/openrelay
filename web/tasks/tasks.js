@@ -97,6 +97,7 @@ export class Tasks {
       directory: this.directory,
       tell: (message, error) => this.tell(message, error),
       onConflict: () => void this.loadDetail(),
+      onReviewed: () => void this.refresh(),
       onSaved: (response) => {
         this.tell('Saved');
         // A pre-save read can no longer satisfy the list or detail. Navigation refreshes both.
@@ -186,10 +187,11 @@ export class Tasks {
     if (!unauthorized(error)) this.tell(error.message, true);
   }
   pendingNotice() {
-    return this.store?.pending()
+    const pending = this.store?.pending();
+    return pending
       ? [
           button(
-            'Finish an unconfirmed change',
+            'review' in pending ? 'Review an incomplete save' : 'Finish an unconfirmed change',
             (event) => this.dialogs.openRetry(event.currentTarget),
             'task-draft-notice',
           ),

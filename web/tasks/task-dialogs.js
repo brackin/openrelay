@@ -63,7 +63,7 @@ export class TaskDialogs {
   /** @type {HTMLElement|null} */ opener = null;
   /**
    * @param {{api:Api,getStore:()=>Store|null,directory:TaskDirectory,
-   * tell:(message:string,error?:boolean)=>void,onSaved:(response:SavedTask)=>void,onConflict:()=>void}} options
+   * tell:(message:string,error?:boolean)=>void,onReviewed:()=>void,onSaved:(response:SavedTask)=>void,onConflict:()=>void}} options
    */
   constructor(options) {
     this.options = options;
@@ -153,6 +153,10 @@ export class TaskDialogs {
       const run = store.pending() || !build ? () => store.retry() : build();
       if (run) void this.finishWrite(parts, run, review);
     });
+    this.present(parts, focus);
+  }
+  /** @param {Dialog} parts @param {HTMLElement} focus */
+  present(parts, focus) {
     parts.node.showModal();
     focus.focus({ preventScroll: true });
     getChatMotion().open(parts.node);
@@ -307,12 +311,48 @@ export class TaskDialogs {
           ),
     ]);
   }
+  /** @param {Dialog} parts @param {string | undefined} savedText */
+  savedText(parts, savedText) {
+    if (savedText) {
+      const saved = el('textarea');
+      saved.value = savedText;
+      saved.readOnly = true;
+      saved.rows = 4;
+      field(parts, 'Your saved text', { input: saved, id: 'task-retry-text' });
+    }
+  }
+  /** @param {Store} store @param {EventTarget|null} source @param {string} text */
+  reviewIncomplete(store, source, text) {
+    const parts = this.dialogShell('Check your last change', source, 'Dismiss retry');
+    parts.error.before(
+      el(
+        'p',
+        '',
+        'The saved request is incomplete. Check Tasks before starting another change. Copy any text you need. Dismissing this retry keeps your drafts.',
+      ),
+    );
+    this.savedText(parts, text);
+    parts.form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (store !== this.options.getStore() || parts.node !== this.dialog) return;
+      try {
+        store.dismissDamagedRetry();
+      } catch (error) {
+        explain(parts, error.message);
+        return;
+      }
+      this.dismiss();
+      this.options.onReviewed();
+    });
+    this.present(parts, parts.submit);
+  }
   /** @param {EventTarget | null} source */
   openRetry(source) {
     const store = this.options.getStore();
     if (!store || this.busy) return;
     const attempt = store.pending();
     if (!attempt) return;
+    if ('review' in attempt) return this.reviewIncomplete(store, source, attempt.review);
     const match = /^\/tasks\/(tsk_[\w-]+)\/(accept|release|unblock|complete|reopen|archive)$/.exec(
       attempt.path,
     );
@@ -324,14 +364,7 @@ export class TaskDialogs {
         'A previous save wasn’t confirmed. Retrying checks the same operation, without creating a duplicate.',
       ),
     );
-    const savedText = attempt.data.result || attempt.data.reason;
-    if (savedText) {
-      const saved = el('textarea');
-      saved.value = savedText;
-      saved.readOnly = true;
-      saved.rows = 4;
-      field(parts, 'Your saved text', { input: saved, id: 'task-retry-text' });
-    }
+    this.savedText(parts, attempt.data.result || attempt.data.reason);
     const action = /** @type {ActionName | undefined} */ (match?.[2]);
     const reviewLatest =
       match && action

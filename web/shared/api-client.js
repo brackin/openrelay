@@ -11,6 +11,17 @@ const session = new EventTarget();
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 export const isRecord = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 
+/** A restored write must keep its exact key when converted to a request header.
+ * @param {unknown} key @param {number} limit @returns {key is string} */
+export function retryKey(key, limit) {
+  return (
+    typeof key === 'string' &&
+    key.length <= limit &&
+    /^[\x20-\x7e]+$/.test(key) &&
+    key.trim() === key
+  );
+}
+
 /** Tells the page's one listener that a current request found the session ended or changed. @param {ApiError} [error] */
 export function signedOut(
   error = Object.assign(new Error('Your session has ended. Sign in again.'), { status: 401 }),

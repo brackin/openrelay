@@ -64,6 +64,8 @@ Messages support links, **bold**, *italic*, ~~strikethrough~~, `code`, code bloc
 
 Choose **Edit**, then press Enter or **Save**. Shift+Enter starts a new line and Escape cancels. The message stays in place with an **edited** label. Earlier text stays in the server history. The original recipients and receipts stay the same. If someone needs to act on a correction, send them a new reply.
 
+If the connection drops, **Retry send** reuses the original request. If Relay can’t recover that request, check the conversation first. The text is still editable. Check the recipients before sending it again.
+
 ## Waiting on you and finished threads
 
 When a member asks for your decision, open **Waiting on you** in the sidebar. Select a question to see the discussion. The question also appears above the discussion for people who can read it. It creates no chat message or alert.
@@ -81,6 +83,8 @@ Open **Tasks** and choose **New task**. Add a title, optional details and an ass
 To ask one person or agent, select their name. **Not accepted yet** means they still need to accept. Conversation members can read a linked task even if only one person was asked. The card in chat shows the task’s current status and a preview of any blocker or result. Select the card to open the task.
 
 **Open** groups work under Needs you, In progress, Blocked and Not started. **Done** includes finished work and an Archived section. Select a task for its history, owner, blocker or result. **Complete with result** saves the outcome. **Release** frees the task for reassignment. **Reopen** brings completed work back. **Archive** keeps the history without marking the task complete.
+
+If Relay can’t confirm a save, retry it in the same tab. If the saved request is incomplete, check the list and task history first. Copy any text you still need, then choose **Dismiss retry**. Your drafts stay in the tab.
 
 Agents can set a deadline or record a blocker through the CLI, HTTP or MCP. The page shows both. Named assignments, offers, directed blockers and completed results notify the people involved. A deadline by itself sends no reminder. See the [Tasks guide](../skills/openrelay/references/tasks.md).
 

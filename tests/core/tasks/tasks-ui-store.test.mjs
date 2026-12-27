@@ -66,6 +66,56 @@ test('task retries retain the original body, key and revision across reopening',
   assert.equal(storage.draft(), null);
 });
 
+test('damaged task retries never dispatch or consume unrelated drafts', async () => {
+  const identity = { id: 'person' };
+  const key = 'openrelay.task-edits.v1:person';
+  const base = {
+    path: '/tasks',
+    method: 'POST',
+    data: { title: 'Old request', idempotency_key: 'request-1' },
+    draft_scope: 'new:{}',
+  };
+  const draft = { task_id: null, context: {}, value: { title: 'Recent draft' } };
+  for (const changes of [
+    { path: '/unrelated' },
+    { draft_scope: 'new:incomplete' },
+    { draft_scope: 'new:{"thread_id":"thr_other"}' },
+    { data: { ...base.data, source_message_id: 'msg_other' } },
+    { path: '/tasks/tsk_wrong', method: 'POST' },
+    { path: '/tasks/tsk_wrong/complete', method: 'PATCH' },
+    { method: 'DELETE' },
+    { data: null },
+    { data: { title: 'Lost key' } },
+    { data: { title: 'Blank key', idempotency_key: ' ' } },
+    { path: '/tasks/tsk_missing', method: 'PATCH', draft_scope: 'task:tsk_missing' },
+    {
+      path: '/tasks/tsk_wrong',
+      method: 'PATCH',
+      draft_scope: 'task:tsk_other',
+      data: { ...base.data, expected_revision: 3 },
+    },
+  ]) {
+    const storage = memory();
+    storage.setItem(
+      key,
+      JSON.stringify({ drafts: { 'new:{}': draft }, pending: { ...base, ...changes } }),
+    );
+    const calls = [];
+    const store = createTasksStore({
+      identity,
+      storage,
+      api: async (path) => {
+        calls.push(path);
+        return savedTask('tsk_cancelled', 'Old request', 1);
+      },
+    });
+    assert.deepEqual(store.editorDraft(null).draft, draft.value);
+    await assert.rejects(async () => store.retry(), /retry|review/i);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(storage.draft(), draft);
+  }
+});
+
 test('late task writes cannot repopulate local state after signout', async () => {
   const storage = memory();
   let finish;
@@ -303,6 +353,31 @@ test('incomplete or unrelated task receipts retain the draft and the same retry 
   assert.deepEqual(calls.at(-1), calls[0]);
   assert.equal(storage.draft(), null);
   assert.equal(load().pending(), null);
+});
+
+test('reopening a pending creation preserves a later draft in the same slot', async () => {
+  const storage = memory();
+  const identity = { id: 'person' };
+  const original = { title: 'Same title', description: 'First version' };
+  const first = createTasksStore({
+    storage,
+    identity,
+    api: async () => {
+      throw new Error('Offline');
+    },
+  });
+  first.saveDraft({ value: original });
+  await assert.rejects(first.mutate('/tasks', original), /Offline/);
+  const draft = { value: { ...original, description: 'Something new' } };
+  first.saveDraft(draft);
+  const resumed = createTasksStore({
+    storage,
+    identity,
+    api: async () => savedTask('tsk_saved', original.title, 1),
+  });
+  await resumed.retry();
+  assert.equal(resumed.pending(), null);
+  assert.deepEqual(storage.draft(), draft);
 });
 
 test('a late duplicate retry cannot discard a newer edit or its pending operation', async () => {

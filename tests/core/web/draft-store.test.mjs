@@ -163,6 +163,61 @@ test('a reply switch saves its parent, recipients and parked root together, or n
   assert.ok(!state.drafts.has(key + ':root'));
 });
 
+test('broken retry data cannot change a draft’s destination or send a different body', (t) => {
+  const thread_id = 'thr_team',
+    text = 'Keep me',
+    key = 'previous-message-key';
+  const data = { thread_id, type: 'text', content: text, notify: 'all' };
+  const invalid = [
+    { key, data: { ...data, thread_id: 'thr_random' } },
+    { key, data: { ...data, reply_to: 'msg_unrelated' } },
+    { key, data: { ...data, content: 'Different text' } },
+    { key, data: { ...data, mentions: [false] } },
+    { key, data: { ...data, notify: undefined, mentions: ['someone_else'] } },
+    { key, data: { ...data, notify: undefined } },
+    { key: '', data },
+    { key },
+    { data },
+  ];
+  let stored;
+  installStorage(t, {
+    getItem: () => stored,
+    setItem: (_, s) => {
+      stored = s;
+    },
+  });
+  const state = { me: { id: 'owner' } };
+  for (const attempt of invalid) {
+    stored = JSON.stringify([['thread:' + thread_id, { text, targets: ['all'], attempt }]]);
+    loadDrafts(state);
+    const draft = state.drafts.get('thread:' + thread_id);
+    assert.equal(draft.text, text);
+    assert.ok(!draft.attempt);
+    assert.ok(draft.needsReview);
+    loadDrafts(state);
+    assert.ok(state.drafts.get('thread:' + thread_id).needsReview);
+  }
+});
+
+test('an incomplete saved reply cannot set the audience for its undamaged text', (t) => {
+  const topic = 'topic:root';
+  const broken = {
+    text: 'Keep me',
+    targets: [],
+    anchor: { id: 'parent', sender_id: 'writer', mentions: { length: 1 } },
+  };
+  const storage = { getItem: () => JSON.stringify([[topic, broken]]), setItem() {} };
+  installStorage(t, storage);
+  const state = { me: { id: 'owner' } };
+  loadDrafts(state);
+  const draft = state.drafts.get(topic);
+  assert.equal(draft.text, broken.text);
+  assert.ok(draft.needsReview);
+  assert.equal(draft.anchor.id, 'parent');
+  assert.equal(draft.anchor.mentions, undefined);
+  assert.equal(draft.manual, true);
+});
+
 test('a failed or interrupted split leaves the last committed array authoritative', (t) => {
   const { storage, state, writes } = draftFixture(t, parked);
   const { setItem } = storage;
