@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { requestJSON, instanceApi } from '../shared/transport.mjs';
 import { readState, writeState } from '../shared/private-state.mjs';
-import { hasVisibleText } from '../shared/message-text.mjs';
+import { isMessageText } from '../shared/message-text.mjs';
 import { route } from '../shared/routes.mjs';
 import { InterruptedTurn } from './native-peer.mjs';
 
@@ -148,7 +148,7 @@ async function runMessage(
   } finally {
     setWorking(undefined);
   }
-  if (!validAnswer(text)) throw new InterruptedTurn();
+  if (!isMessageText(text)) throw new InterruptedTurn();
   const completed = {
     ...receipt,
     phase: 'completed',
@@ -159,8 +159,6 @@ async function runMessage(
   await writeState(path, completed);
   return completed;
 }
-const validAnswer = (text) =>
-  typeof text === 'string' && hasVisibleText(text) && Buffer.byteLength(text) <= 16384;
 /**
  * Sends a completed result (unless it is no reply), ACKs the message and records the ACK.
  * @param {Drain} drain
@@ -169,7 +167,7 @@ const validAnswer = (text) =>
  */
 async function deliver({ root, call, headers, signal }, message, receipt) {
   // Older receivers could save an invisible answer that the server can never send.
-  if (receipt.content !== null && !validAnswer(receipt.content)) throw new InterruptedTurn();
+  if (receipt.content !== null && !isMessageText(receipt.content)) throw new InterruptedTurn();
   // Keep the saved audience on retries, including results completed by older clients.
   const mentions = receipt.reply_mentions ?? (message.mentions?.length ? [message.sender_id] : []);
   if (receipt.content !== null)
@@ -245,7 +243,7 @@ async function processMessage(drain, message, context) {
   if (state === 'replied') {
     // An arbitrary linked post can be a progress update. Replaying a saved
     // final answer proves its exact request digest before we acknowledge it.
-    if (saved?.phase !== 'completed' || !validAnswer(saved.content)) throw new InterruptedTurn();
+    if (saved?.phase !== 'completed' || !isMessageText(saved.content)) throw new InterruptedTurn();
     await deliver(turn, message, saved);
     return false;
   }

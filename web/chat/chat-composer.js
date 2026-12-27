@@ -4,18 +4,12 @@
 // wiring their inputs, mention suggestions and menus. Sending itself is chat-send.js.
 /** @import { Draft, Message, Thread } from '../types.js' */
 /** @import { Chat, ChatState, PaneName } from './chat-state.js' */
+import { hasVisibleText } from '../../scripts/shared/message-text.mjs';
 import { MentionComposer } from '../messages/message-mentions.js';
 import { $, el, icon } from '../shared/dom.js';
 import { paintActivity, personAvatar } from './chat-presence.js';
 import { PANES, PANE_NAMES, customChannel, sharedChannel } from './chat-state.js';
-import {
-  canCompose,
-  hasVisibleText,
-  personName,
-  recipients,
-  selectedThread,
-  title,
-} from './chat-people.js';
+import { canCompose, personName, recipients, selectedThread, title } from './chat-people.js';
 import { draft, saveDrafts, switchReplyDraft } from './chat-drafts.js';
 import { actionButton } from './chat-dom.js';
 

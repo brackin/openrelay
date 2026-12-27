@@ -2,7 +2,7 @@
 // Starter agent for any /chat/completions API: OpenAI, xAI, Ollama, OpenRouter or Gemini
 // (Node.js 22+, no dependencies).
 import { fileURLToPath } from 'node:url';
-import { NoAnswer, askModel, runRelayAgent } from '../shared/relay-agent.mjs';
+import { askModel, modelReply, runRelayAgent } from '../shared/relay-agent.mjs';
 
 /** @returns {import('../shared/relay-agent.mjs').Handler} */
 export function createOpenAiHandler({
@@ -18,9 +18,7 @@ export function createOpenAiHandler({
       apiKey ? { Authorization: 'Bearer ' + apiKey } : {},
       { model, messages: [{ role: 'system', content: system }, ...turns] },
     );
-    const text = data.choices?.[0]?.message?.content;
-    if (!text) throw new NoAnswer('The model returned no text');
-    return text;
+    return modelReply(data.choices?.[0]?.message?.content, 'The model');
   };
 }
 

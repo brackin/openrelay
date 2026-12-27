@@ -137,6 +137,7 @@ export const CoordinationVersion = component('CoordinationVersion', {
   updated_at: date,
   release: z.object({
     latest_cli_version: cliVersion,
+    server_revision: sha256.optional().describe('Runtime content revision for packaged servers.'),
     mcp_version: cliVersion.describe(
       'Current MCP server version. Refresh cached tool metadata on a change when supported.',
     ),

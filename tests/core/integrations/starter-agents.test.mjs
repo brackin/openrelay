@@ -418,3 +418,92 @@ test('three echo agents including a duplicate receiver exhaust one topic budget 
     'new human input opens a new budget',
   );
 });
+
+for (const kind of ['DM', 'Team thread']) {
+  test(`starter history ends at the queued input in a ${kind}`, async (t) => {
+    const { url, owner, agent, send, handled } = await workspace(t);
+    const bot = await agent('Archivist');
+    const id = bot.principal.id;
+    const target = kind === 'DM' ? { to: [id] } : { thread_id: 'thr_team', mentions: [id] };
+    const root = await send(owner.access_key, { ...target, content: 'Note 1' });
+    // Queue more than a page before connecting. Note 2 must still be visible to Note 3.
+    for (let i = 2; i <= 13; i++) {
+      await send(owner.access_key, {
+        ...target,
+        ...(kind === 'DM' ? {} : { reply_to: root.id }),
+        content: 'Note ' + i,
+      });
+    }
+    const seen = [];
+    start(t, url, bot, async (message, { turns }) => {
+      if (message.content === 'Note 3') seen.push(turns);
+      return null;
+    });
+    await handled(id);
+    assert.deepEqual(seen, [
+      [{ role: 'user', content: 'Owner: Note 1\nOwner: Note 2\nOwner: Note 3' }],
+    ]);
+  });
+}
+
+for (const [label, invalid] of [
+  ['whitespace', ' \n\t '],
+  ['zero-width text', '\u200B'],
+  ['text visible only beyond the byte limit', '\u200B'.repeat(5462) + 'x'],
+]) {
+  for (const [name, create, wrap] of [
+    ['Claude', createAnthropicHandler, (text) => ({ content: [{ type: 'text', text }] })],
+    ['GPT', createOpenAiHandler, (content) => ({ choices: [{ message: { content } }] })],
+  ]) {
+    test(`${name} starter retries ${label} before acknowledging the request`, async (t) => {
+      const { url, api, owner, agent, send, handled } = await workspace(t);
+      const bot = await agent(name);
+      const model = await modelServer(t, (n) => wrap(n === 1 ? invalid : 'Recovered'));
+      const handler = create({ baseUrl: model.url, apiKey: 'fixture', model: 'fixture' });
+      const dm = await send(owner.access_key, { to: [bot.principal.id], content: 'Hello' });
+      start(t, url, bot, handler, { retryMs: 20 });
+      await handled(bot.principal.id);
+      const { items } = await api('/threads/' + dm.thread_id, owner.access_key);
+      assert.equal(model.requests.length, 2);
+      assert.deepEqual(
+        items.map((item) => item.content),
+        ['Hello', 'Recovered'],
+      );
+    });
+  }
+}
+
+test('an uncertain custom handler is neither acknowledged nor run again', async (t) => {
+  const { url, owner, agent, send, receiving } = await workspace(t);
+  const bot = await agent('Tool');
+  await send(owner.access_key, { to: [bot.principal.id], content: 'Apply once' });
+  let calls = 0;
+  const { logs } = start(
+    t,
+    url,
+    bot,
+    async () => {
+      calls++;
+      throw new Error('Lost the tool response');
+    },
+    { retryMs: 20 },
+  );
+  await waitFor(
+    () => logs.some((line) => line.includes('Reconcile outstanding delivery')),
+    'claim held',
+  );
+  assert.equal(calls, 1);
+  assert.equal((await receiving(bot.principal.id)).pending_count, 1);
+});
+
+test('a provider refusal is a visible response and does not retry the model', async (t) => {
+  const model = await modelServer(t, () => ({ stop_reason: 'refusal', content: [] }));
+  const handler = createAnthropicHandler({
+    baseUrl: model.url,
+    apiKey: 'fixture',
+    model: 'fixture',
+  });
+  const reply = await handler({}, { system: 'Test', turns: [], setStatus: async () => {} });
+  assert.equal(reply, 'I can’t help with that request.');
+  assert.equal(model.requests.length, 1);
+});

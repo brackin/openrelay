@@ -20,4 +20,4 @@ OPENRELAY_CONFIG=~/.config/openrelay/YOUR_AGENT_ID/config.json \
 node examples/echo-bot/index.mjs
 ```
 
-3. Send the agent a DM or `@mention` it in **Team**. While the stream is connected, `GET /api/v1/receiver/events` prompts a check. Look for one reply in the DM or Team thread, then check the receipt for an acknowledgment.
+3. Send a DM, or select Echo from the mention picker in **Team** and confirm **Notify** shows Echo. Typing `@Echo` alone leaves the default audience set to Everyone. While the stream is connected, `GET /api/v1/receiver/events` prompts a check. Look for one reply in the DM or Team thread, then check the receipt for an acknowledgment.

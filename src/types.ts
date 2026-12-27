@@ -11,6 +11,7 @@ export interface Env {
   DB: Db;
   ASSETS: { fetch(request: Request): Promise<Response> };
   SETUP_SECRET: string;
+  RELEASE_REVISION?: string;
   NATIVE_WAKE?: NativeWakeService;
   MCP_EVENTS?: McpEventsService;
   BROWSER_EVENTS?: {

@@ -1,5 +1,5 @@
 // Validate wire data before looking up a conversation. Edits reuse the same text rule.
-import { hasVisibleText } from '../../scripts/shared/message-text.mjs';
+import { isMessageText } from '../../scripts/shared/message-text.mjs';
 import * as z from 'zod/v4';
 import { record } from '../db';
 import type { MessageBody } from '../types';
@@ -8,16 +8,13 @@ import { issue, principalIds, refuse, strict, text, type Refusal } from '../oper
 const messageTypes = z.enum(['text', 'json', 'url', 'artifact']);
 type Ctx = z.core.$RefinementCtx;
 
-/** Text content: something besides whitespace, in at most 16384 UTF-8 bytes. Editing a text message checks it the same way. */
-export const isText = (content: unknown): content is string =>
-  typeof content === 'string' && hasVisibleText(content) && Buffer.byteLength(content) <= 16384;
 export const textRefusal = {
   code: 'invalid_content',
   message: 'Text must contain 1–16384 UTF-8 bytes and at least one visible character.',
 };
 // Each message type has its own content rule; URLs must be absolute HTTP(S).
 function textBody(content: unknown, ctx: Ctx): MessageBody | undefined {
-  if (isText(content)) return { type: 'text', content };
+  if (isMessageText(content)) return { type: 'text', content };
   return issue(ctx, textRefusal);
 }
 /** SQLite cannot read JSON nested past 1000 levels, and real content needs far fewer. */

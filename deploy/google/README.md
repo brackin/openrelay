@@ -59,7 +59,7 @@ For a new dedicated Debian 12 x86_64 VM with an attached data disk named `openre
 
 ## Verify the release
 
-Check `https://HOSTNAME/api/v1/status` for the expected version and initialized state. Confirm HTTPS, the exact public asset bytes, MCP discovery, and protected API behavior. Inspect service health without printing the environment file or database contents.
+Check `https://HOSTNAME/api/v1/status` for the expected version and initialized state. On packaged servers from 0.2.1, compare `revision` with `dist/runtime/manifest.json` too. Confirm HTTPS, the exact public asset bytes, MCP discovery, and protected API behavior. Inspect service health without printing the environment file or database contents.
 
 For an existing instance, verify that access-key records, messages, private memberships, delivery acknowledgments, and coordination policy history survive the upgrade. Normal deployment should not create new agent identities or republish unchanged shared instructions.
 

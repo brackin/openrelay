@@ -74,7 +74,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | Module | Responsibility |
 | --- | --- |
 | `shared/executables.mjs` | Runtime choices and executable lookup for setup and native listeners. |
-| `shared/message-text.mjs` | Checks that text contains visible content. Shared by the CLI, listener and server. |
+| `shared/message-text.mjs` | Visible text and UTF-8 byte limit shared by the API, web app, CLI, listener and starter agents. |
 | `shared/private-profile.mjs` | Reads and saves the private credential profile with identity checks, so a target is never overwritten. |
 | `shared/private-state.mjs` | The one durable private JSON writer (atomic, mode 0600) for journals, cursors, profiles and supervisor state, plus native workspace locks, private runtime directories and the shared retry backoff. |
 | `shared/routes.mjs` | `ROUTES`: method and path (under `/api/v1`) of each operation the clients call, by name, and `route()` to fill in a path with encoded values. `WEBHOOK_STATES` lists the states the CLI and server both recognize. |

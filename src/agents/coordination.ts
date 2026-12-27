@@ -61,13 +61,16 @@ function current(env: Env) {
   if (!revision) fail(503, 'coordination_unavailable', 'Shared skill is not initialized.');
   return revision;
 }
-function visible(revision: Revision, metadataOnly = false) {
+function visible(env: Env, revision: Revision, metadataOnly = false) {
   return {
     version: revision.version,
     ...(!metadataOnly ? { instructions: revision.instructions, hash: revision.hash } : {}),
     sha256: revision.hash,
     updated_at: revision.updated_at,
-    release,
+    release:
+      env.RELEASE_REVISION === undefined
+        ? release
+        : { ...release, server_revision: env.RELEASE_REVISION },
   };
 }
 function conflict(): never {
@@ -131,7 +134,7 @@ export const heldVersion = refuse(
 /** Share the exact policy projection between a wake and a separate coordination read. */
 function sharedPolicy(env: Env, since?: number) {
   const revision = current(env);
-  if (since === revision.version) return visible(revision, true);
+  if (since === revision.version) return visible(env, revision, true);
   if (since !== undefined && since < revision.version) {
     const held = one(
       env.DB,
@@ -141,12 +144,12 @@ function sharedPolicy(env: Env, since?: number) {
     );
     if (held)
       return {
-        ...visible(revision, true),
+        ...visible(env, revision, true),
         since,
         ...changes(held.instructions, revision.instructions),
       };
   }
-  return visible(revision);
+  return visible(env, revision);
 }
 const isRole = shape({ version: num, instructions: text, voice: text });
 // Keep the original response shape for agents with no voice preference.
@@ -276,10 +279,15 @@ function policy({ env, request, p }: SignedIn, metadataOnly: boolean, since?: nu
       : { agent_instructions: role }
     : {};
   const revision = current(env),
-    etag = `"coordination-${revision.version}-${revision.hash}-${pkg.version}${suffix}"`;
+    build =
+      env.RELEASE_REVISION === undefined ? pkg.version : `${pkg.version}-${env.RELEASE_REVISION}`,
+    etag = `"coordination-${revision.version}-${revision.hash}-${build}${suffix}"`;
   const tags = (request.headers.get('If-None-Match') ?? '').split(',');
   if (tags.some((tag) => tag.trim() === etag)) return reply(null, 304, { ETag: etag, ...cache });
-  return reply({ ...visible(revision, metadataOnly), ...extra }, 200, { ETag: etag, ...cache });
+  return reply({ ...visible(env, revision, metadataOnly), ...extra }, 200, {
+    ETag: etag,
+    ...cache,
+  });
 }
 const revalidation = { 'If-None-Match': { schema: z.string().min(1) } };
 
@@ -356,7 +364,7 @@ const publishPolicy = operation({
       );
       return { revision: current(env), changed: true };
     });
-    return reply({ ...visible(revision), created: changed }, changed ? 201 : 200, cache);
+    return reply({ ...visible(env, revision), created: changed }, changed ? 201 : 200, cache);
   },
 });
 

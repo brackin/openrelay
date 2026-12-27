@@ -336,13 +336,14 @@ function requestHandler({ worker, environment, context, origin, streams }) {
  * The HTTP server, storage and wake and event services for one instance. `close()` stops
  * admission, then releases storage once every request and background task has finished.
  * @param {{ worker: Worker, databasePath: string, setupSecret: string | undefined, publicUrl: string,
- *   assetsDirectory: string, migrationsDirectory: string, wakeOptions?: ServiceOptions,
+ *   assetsDirectory: string, migrationsDirectory: string, releaseRevision?: string, wakeOptions?: ServiceOptions,
  *   eventsOptions?: ServiceOptions, browserEventsOptions?: object, agentEventsOptions?: object }} options
  */
 export async function createApplication({
   worker,
   databasePath,
   setupSecret,
+  releaseRevision,
   publicUrl,
   assetsDirectory,
   migrationsDirectory,
@@ -364,6 +365,7 @@ export async function createApplication({
   const environment = {
     DB: database,
     SETUP_SECRET: setupSecret,
+    RELEASE_REVISION: releaseRevision,
     NATIVE_WAKE: wake,
     MCP_EVENTS: events,
     BROWSER_EVENTS: browsers,

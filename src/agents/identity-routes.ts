@@ -67,12 +67,18 @@ const status = publicOperation({
   responses: z.object({
     name: z.string().min(1),
     version: z.string().min(1),
+    revision: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional()
+      .describe('Runtime content revision for packaged servers.'),
     initialized: z.boolean(),
   }),
   run: ({ env }) =>
     reply({
       name: 'openrelay',
       version: pkg.version,
+      ...(env.RELEASE_REVISION === undefined ? {} : { revision: env.RELEASE_REVISION }),
       initialized: exists(env.DB, "SELECT 1 FROM principals WHERE kind = 'owner'"),
     }),
 });

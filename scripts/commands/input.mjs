@@ -1,7 +1,7 @@
 // @ts-check
 // Shared parsing and input limits. Callers decide when a command may read stdin.
 import { createReadStream } from 'node:fs';
-import { hasVisibleText } from '../shared/message-text.mjs';
+import { isMessageText, MAX_TEXT_BYTES } from '../shared/message-text.mjs';
 import { idempotencyHeader } from '../shared/transport.mjs';
 
 // Count positional arguments after the shared switches have been removed.
@@ -90,8 +90,9 @@ export function nearestCommand(typed, names, prefixes = true) {
   return prefixed.length === 1 ? prefixed[0] : undefined;
 }
 
+/** @param {string} text */
 export function textContent(text) {
-  if (!hasVisibleText(text) || Buffer.byteLength(text, 'utf8') > 16384)
+  if (!isMessageText(text))
     throw new Error('Text must contain 1–16384 UTF-8 bytes and at least one visible character.');
   if (Buffer.byteLength(JSON.stringify({ type: 'text', content: text }), 'utf8') > 65536)
     throw new Error('Serialized request must fit in 64 KiB.');
@@ -136,7 +137,7 @@ function parseInput(text) {
  */
 export async function fileContent(type, path) {
   // The wire envelope is bounded to 64 KiB; whitespace in JSON input is bounded too.
-  const bytes = await readInput(path, type === 'text' ? 16384 : 65536);
+  const bytes = await readInput(path, type === 'text' ? MAX_TEXT_BYTES : 65536);
   let text;
   try {
     text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: type === 'text' }).decode(bytes);

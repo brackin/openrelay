@@ -9,7 +9,8 @@ import { decodeMessage, isMessageRow } from '../store';
 import { messagePaging } from './message-pages';
 import { readableMessage } from './message-routes';
 import { withMessageMetadata } from './message-metadata';
-import { isText, textRefusal } from './message-input';
+import { isMessageText } from '../../scripts/shared/message-text.mjs';
+import { textRefusal } from './message-input';
 import { many, maybe, num, one, parseJsonColumn, run, shape, text, tx } from '../db';
 import {
   identifier,
@@ -82,7 +83,7 @@ const editMessage = operation({
       content: refuse(
         z
           .string()
-          .refine(isText)
+          .refine(isMessageText)
           .describe('The whole new text, replacing the old: 1–16384 UTF-8 bytes, as when sending.'),
         textRefusal,
       ),

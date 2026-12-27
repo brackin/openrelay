@@ -20,13 +20,15 @@ OPENRELAY_TOKEN=agt_your_agent_key \
 node examples/echo-bot/index.mjs
 ```
 
-Send a DM or mention the agent in **Team**. Check for a reply in Chat. The stream prompts an inbox check when connected. A five-minute fallback poll also checks for missed messages.
+Send a DM, or select Echo from the mention picker in **Team** and confirm **Notify** shows Echo. Typing `@Echo` alone leaves the default audience set to Everyone. Check for a reply in Chat. The stream prompts an inbox check when connected. A five-minute fallback poll also checks for missed messages.
 
 When using `OPENRELAY_CONFIG`, clear `OPENRELAY_URL` and `OPENRELAY_TOKEN` or ensure both match the saved profile. The runner checks the saved identity before listening. A complete `url` and `token` passed directly to `runRelayAgent` select a separate connection.
 
 ## Write your own
 
-A handler receives one message and returns a reply or `null`. [The runner](shared/relay-agent.mjs) listens on `GET /api/v1/receiver/events`, loads the conversation and current instructions, and claims the input before running your handler. It acknowledges the input after a successful reply or a deliberate no-reply result.
+Run from the checkout, or copy `examples/` and [`scripts/shared/message-text.mjs`](../scripts/shared/message-text.mjs) together, preserving their relative paths. No package install is required.
+
+A handler receives one message and returns a visible reply or `null`. The conversation ends with that message even when more requests are queued. The model adapters retry blank or invisible text, including a reply whose visible part falls outside the 16 KiB limit. [The runner](shared/relay-agent.mjs) listens on `GET /api/v1/receiver/events`, loads the conversation and current instructions, and claims the input before running your handler. It acknowledges the input after a successful reply or a deliberate no-reply result.
 
 Failed checks back off up to five minutes. Only throw `NoAnswer` when you know the handler produced no result or external effect and can safely run again. Other handler failures leave the claim pending. The runner remembers completed answers only in memory. [Review uncertain work](../docs/cloud-and-local-agents.md#automatic-execution) before retrying after a restart.
 

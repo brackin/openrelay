@@ -8,7 +8,8 @@
 import { rejected, unauthorized } from '../shared/api-client.js';
 import { $ } from '../shared/dom.js';
 import { PANES, stillOpen } from './chat-state.js';
-import { messageTooLong, selectedThread } from './chat-people.js';
+import { messageTooLong } from '../../scripts/shared/message-text.mjs';
+import { selectedThread } from './chat-people.js';
 import { saveDrafts, draft, switchReplyDraft } from './chat-drafts.js';
 import { attentionChoice, part, renderComposer, sendable } from './chat-composer.js';
 import { renderBranch, renderFeed, renderPane } from './chat-transcript.js';

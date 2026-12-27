@@ -1,6 +1,6 @@
 // @ts-check
 // Local startup handles .dev.vars. Managed services supply their own environment.
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -61,7 +61,18 @@ const publicUrl =
   process.env.OPENRELAY_PUBLIC_URL ??
   process.env.AGENTGRAM_PUBLIC_URL ??
   `http://127.0.0.1:${port}`;
+// The release is installed beside the launcher. A service's working directory
+// may point at persistent data instead. Source checkouts have no release manifest.
+function packagedRevision() {
+  const path = new URL('../release-manifest.json', import.meta.url);
+  if (!existsSync(path)) return;
+  const { revision } = JSON.parse(readFileSync(path, 'utf8'));
+  if (typeof revision !== 'string' || !/^[0-9a-f]{64}$/.test(revision))
+    throw new Error('Invalid revision in release-manifest.json.');
+  return revision;
+}
 const application = await createApplication({
+  releaseRevision: packagedRevision(),
   worker,
   databasePath,
   setupSecret: process.env.SETUP_SECRET,

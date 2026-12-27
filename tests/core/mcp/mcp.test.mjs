@@ -651,6 +651,16 @@ test('MCP accepts structured sends, reuses DMs and creates groups only on fresh 
   );
 });
 
+test('context reports the packaged server revision on full and compact reads', async (t) => {
+  const f = await fixture(t);
+  f.env.RELEASE_REVISION = 'a7'.repeat(32);
+  const client = await f.connect(f.a);
+  const full = await client.call('get_context');
+  assert.equal(full.release.server_revision, f.env.RELEASE_REVISION);
+  const compact = await client.call('start', { known_version: full.coordination.version });
+  assert.equal(compact.release.server_revision, f.env.RELEASE_REVISION);
+});
+
 test('context discovers the owner without credentials, message reads or handling side effects', async (t) => {
   const f = await fixture(t),
     a = await f.connect(f.a),
