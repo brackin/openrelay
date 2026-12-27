@@ -16,7 +16,7 @@ Edit the page markup in [public/](../public/README.md). The Tasks panel and its 
 
 ## Conventions
 
-- Each page controller owns its identity and view lifetime. Match late responses to the session that started them. An Inbox filter change replaces the page request, while Mark all read belongs to the signed-in person. Leaving an agent mailbox cancels its search timer and discards its selection and outstanding reads.
+- Each page controller owns its identity and view lifetime. Match late responses to the session that started them. An Inbox filter change replaces the page request. Only the displayed page sets the cutoff for Mark all read. A retry keeps that cutoff even after another refresh. Leaving an agent mailbox cancels its search timer and discards its selection and outstanding reads.
 - Transport (`shared/api-client.js`, `chat/live-updates.js`) stays independent of page state. Reuse the receipt, unread, reaction and media helpers instead of re-reading message state.
 - Retain the original key, input and version while a write is uncertain. Keep damaged requests available for review without issuing a new write. Check a matching receipt before clearing a draft. An open editor must keep its original version even if another tab changes the record. Apply a question resolution only to the same `asked_at` and keep thread completion state per topic.
 - Render user content as DOM text: `messages/message-formatting.js` never interprets message HTML.
@@ -37,7 +37,8 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `app.js` | Entry point | The one sign-in page at `/manage.html` (`#return=` brings people back): owner setup, sign-in and invitation landings. Signed in, it opens Settings → Workspace. |
 | `mcp-connect.js` | Entry point | MCP browser consent at `/mcp-connect.html`: loads the request, sends a signed-out owner to sign in, then approves. |
 | `../public/sw.js` | Entry point | Service worker for browser push only: shows notifications and opens them after an identity check. It caches nothing and deletes old offline-shell caches. |
-| `inbox/inbox-badge.js` | Library | Shared Inbox unread count and browser push restore. |
+| `inbox/inbox-badge.js` | Library | Shared Inbox unread count and browser push restore. Hidden lists update only this badge. |
+| `inbox/notification-page.js` | Library | Reads and validates notification pages, appends older mail without moving the cutoff and verifies read confirmations. |
 | `help.js` | Entry point | Help section tracking and the shared Inbox badge. |
 | `settings/access.js` | Library | Workspace navigation, directory refresh, keys, invitations and connection diagnostics. |
 | `settings/credential-requests.js` | Library | Reuse a pending key or invitation request in this tab. The one-time secret stays out of storage. |
@@ -71,7 +72,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `chat/chat-messages.js` | Library | Chat: a message's row, reused while unchanged or being edited, its shared desktop and touch actions, the reply summary and, on a phone, which message shows its actions. |
 | `chat/chat-motion.js` | Library | Chat motion from the design-system motion tokens: arrivals, a confirmed send, panels, crossfades, the jump control, reactions and a quiet line fading out; the reduced-motion preference; and the guard that keeps updates from disturbing selection. |
 | `chat/chat-navigation.js` | Library | Chat view permissions for saved links and sidebar clicks, URL updates, selecting a conversation (showing its kept rows at once when opened again), opening and closing a reply thread, and the phone drawer. |
-| `chat/chat-people.js` | Library | Chat: the roster, names, conversation titles, membership, who a message can notify, avatars, times and message previews. |
+| `chat/chat-people.js` | Library | Conversation membership and the latest profile for each member. An older roster cannot restore a previous name, avatar or active state. |
 | `chat/chat-search.js` | Library | Quick full-text message search (`Cmd+K` / `Ctrl+K`) with debounced FTS5 queries, keyboard navigation, and direct jumps. |
 | `chat/chat-presence.js` | Library | Chat: the agent presence lookup and activity on avatars and conversation rows, including the Disabled label. |
 | `chat/chat-scroll.js` | Library | Chat: scroll anchors, pinning to the end, keeping the reader's place through a change outside a render, the channel's place beside a thread, jumping to a message or the latest activity, and recovering visible metadata after scrolling or resizing. |

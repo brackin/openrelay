@@ -2,14 +2,15 @@
 // Inbox badge: the unread count on every [data-inbox-badge] link to the Inbox, plus browser push
 // restore for the signed-in human.
 /** @import { Person } from '../types.js' */
-import { $, $$, setUnreadTitleCount } from '../shared/dom.js';
+import { $, $$, setText, setUnreadTitleCount } from '../shared/dom.js';
 import { signedOut } from '../shared/api-client.js';
+import { readNotifications } from './notification-page.js';
 import { BrowserPush } from './browser-push.js';
 
 /** @param {HTMLElement} label @param {number} count */
 export function showBadgeCount(label, count, enabled = true) {
   label.hidden = !enabled || !count;
-  label.textContent = count > 99 ? '99+' : String(count);
+  setText(label, count > 99 ? '99+' : String(count));
 }
 
 /**
@@ -28,6 +29,8 @@ export function createInboxBadge({ api, onPush, onPushChange }) {
   });
   /** @param {number} count */
   function show(count) {
+    // A displayed page supersedes an older background badge request.
+    order++;
     setUnreadTitleCount(identity ? count : 0);
     for (const badge of $$('[data-inbox-badge]')) {
       badge.hidden = !identity;
@@ -36,18 +39,18 @@ export function createInboxBadge({ api, onPush, onPushChange }) {
     }
   }
   async function refresh() {
-    if (!identity || document.hidden) return;
+    if (!identity || document.hidden) return true;
     const request = ++order;
     try {
-      const data = await api(
-        '/browser/notifications?limit=1&expected_principal_id=' + encodeURIComponent(identity.id),
-      );
+      const data = await readNotifications(api, identity.id);
       if (request === order) show(data.unread_count);
+      return true;
     } catch (error) {
       if (request === order && (error.status === 401 || error.status === 409)) {
         setIdentity(null);
         signedOut(error);
       }
+      return false;
     }
   }
   /** @param {Person | null} principal */
@@ -55,7 +58,6 @@ export function createInboxBadge({ api, onPush, onPushChange }) {
     const next = principal && principal.kind !== 'agent' ? principal : null;
     if (next?.id === identity?.id) return;
     identity = next;
-    order++;
     void push.setIdentity(next);
     show(0);
   }

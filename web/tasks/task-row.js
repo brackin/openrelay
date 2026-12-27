@@ -1,6 +1,6 @@
 // @ts-check
 // Task list rows show the current owner or blocker, a deadline and a short result.
-import { el, button as domButton } from '../shared/dom.js';
+import { el, button as domButton, setText } from '../shared/dom.js';
 import { celebrate, dueLabel, isOverdue, statusMark, taskOutcome } from './task-cards.js';
 import { ago } from '../shared/time.js';
 /** @import {TaskSummary} from '../types.js' */
@@ -20,8 +20,7 @@ export function refreshRowTime(row, task) {
   const label = row.querySelector('.task-row-due');
   if (!label) return;
   if (task.status === 'done' && task.completed_at) {
-    const elapsed = ago(task.completed_at);
-    if (label.textContent !== elapsed) label.textContent = elapsed;
+    setText(label, ago(task.completed_at));
   } else label.classList.toggle('is-overdue', Boolean(isOverdue(task)));
 }
 

@@ -7,6 +7,7 @@
 import { $, el } from '../shared/dom.js';
 import {
   avatar,
+  currentMembers,
   members,
   absorbPeople,
   absorbThread,
@@ -149,10 +150,10 @@ class ChannelDialog {
   renderRoster() {
     const { list, search, channel, mode, chosen, chat } = this,
       { state } = chat;
-    const current = members(channel),
+    const current = currentMembers(state, channel),
       picking = mode !== 'details';
     const available = availablePeople(chat, channel);
-    const people = picking ? available : [...current];
+    const people = picking ? available : current;
     people.sort((a, b) => a.name.localeCompare(b.name));
     $('#channel-roster-label').textContent = picking ? 'Invite people and agents' : 'Members';
     $('#channel-roster').hidden = picking && !people.length;

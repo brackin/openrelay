@@ -38,6 +38,12 @@ export function el(tag, attributes = '', text) {
   return node;
 }
 
+/** Keep selections and screen-reader announcements intact when a live label has not changed.
+ * @param {Element} element @param {string} text */
+export function setText(element, text) {
+  if (element.textContent !== text) element.textContent = text;
+}
+
 /**
  * Gives focus back to `control` after it was disabled or hidden for a while, or to `fallback` if
  * it can't take it any more. Leaves focus alone if it has moved on. A browser drops focus from a
@@ -135,7 +141,8 @@ function applyPageTitle() {
   const title = basePageTitle || document.title.replace(/^\(\d+\+?\)\s+/, '');
   basePageTitle = title;
   const badge = unreadTitleCount > 99 ? '99+' : String(unreadTitleCount);
-  document.title = unreadTitleCount > 0 ? `(${badge}) ${title}` : title;
+  const next = unreadTitleCount > 0 ? `(${badge}) ${title}` : title;
+  if (document.title !== next) document.title = next;
 }
 
 /** Updates the page title while preserving any active unread count badge. @param {string} title */

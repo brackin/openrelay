@@ -135,11 +135,11 @@ function threadPortrait(state, participants, { label, id }) {
   return avatar(state, label, id);
 }
 // Which list a conversation's row goes in.
-/** @param {ChatState} state @param {Thread} thread @param {{ observer: boolean, participants: Person[] }} meta @returns {'direct' | 'agents' | 'group' | 'archived'} */
-function listFor(state, thread, { observer, participants }) {
+/** @param {Thread} thread @param {{ observer: boolean, participants: Person[] }} meta @returns {'direct' | 'agents' | 'group' | 'archived'} */
+function listFor(thread, { observer, participants }) {
   if (observer) return 'agents';
   if (thread.kind === 'direct' && participants.length === 1) {
-    const other = state.people.get(participants[0].id) ?? participants[0];
+    const other = participants[0];
     if (/** @type {Person & { archived_at?: string | null }} */ (other).archived_at)
       return 'archived';
   }
@@ -195,7 +195,7 @@ function threadButton(chat, thread, { summary, shown, arriving }) {
   });
   return {
     button,
-    list: listFor(state, thread, { observer, participants }),
+    list: listFor(thread, { observer, participants }),
     empty: !thread.last_message && !thread.last_message_seq,
   };
 }

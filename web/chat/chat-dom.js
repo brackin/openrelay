@@ -4,7 +4,7 @@
 // what an empty conversation says.
 // Nothing here reads chat state.
 import { calendarDay } from '../shared/time.js';
-import { $, $$, button, el } from '../shared/dom.js';
+import { $, $$, button, el, setText } from '../shared/dom.js';
 import { plural } from './chat-people.js';
 
 // Each pass advances in display order, including a pending message. A reply thread
@@ -26,7 +26,7 @@ export function dayDividers(list, root) {
     const label = calendarDay(date, now, 'long');
     const divider = existing.get(day) || el('div', 'message-day-divider');
     if (!divider.firstElementChild) divider.append(el('span'));
-    divider.children[0].textContent = label;
+    setText(divider.children[0], label);
     divider.dataset.day = day;
     divider.setAttribute('role', 'separator');
     divider.setAttribute('aria-label', label);

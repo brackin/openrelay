@@ -41,10 +41,16 @@ export function contentPreview(message) {
 export function members(thread) {
   return thread?.members || thread?.participants || [];
 }
+// Conversations decide who belongs. The directory can already have a newer
+// name, avatar or active state for someone on that list.
+/** @param {ChatState} state @param {Thread | null | undefined} thread */
+export function currentMembers(state, thread) {
+  return members(thread).map((person) => state.people.get(person.id) ?? person);
+}
 // A viewer outside a direct conversation sees all its participants.
 /** @param {ChatState} state @param {Thread | null | undefined} thread */
 export function otherMembers(state, thread) {
-  return members(thread).filter((person) => person.id !== state.me?.id);
+  return currentMembers(state, thread).filter((person) => person.id !== state.me?.id);
 }
 // Roster reads must never fetch message bodies.
 /** @param {string} id */
@@ -53,8 +59,14 @@ export const threadMetadataPath = (id) => `/threads/${encodeURIComponent(id)}?me
 // Merges partial person records into the roster by ID.
 /** @param {ChatState} state @param {Person[]} people */
 export function absorbPeople(state, people = []) {
-  for (const person of people)
-    if (person?.id) state.people.set(person.id, { ...state.people.get(person.id), ...person });
+  for (const person of people) {
+    if (!person?.id) continue;
+    const saved = state.people.get(person.id);
+    // Activity pages only carry unversioned participant summaries. Use those
+    // until a full profile arrives, never to roll one back.
+    if (saved?.revision !== undefined && (person.revision ?? -1) < saved.revision) continue;
+    state.people.set(person.id, { ...saved, ...person });
+  }
 }
 // Store thread metadata and its partial roster together. Navigation keys a response by the requested ID.
 /** @param {ChatState} state @param {Thread} thread @param {string} [id] */
@@ -100,8 +112,8 @@ export function selectedThread(state, prefix = 'main') {
 // Active members other than me, who a message can notify.
 /** @param {ChatState} state @param {Thread | null | undefined} thread */
 export function recipients(state, thread) {
-  return members(thread).filter(
-    (person) => person.id !== state.me?.id && person.active !== 0 && person.active !== false,
+  return otherMembers(state, thread).filter(
+    (person) => person.active !== 0 && person.active !== false,
   );
 }
 // Whether I can write in a conversation: any I can see except someone else's DM.

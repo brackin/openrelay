@@ -106,6 +106,7 @@ async function refreshMetadata(chat, { includeThreads = true } = {}) {
   }
   state.metadataAt = Date.now();
   chat.tasks.refreshPeople();
+  chat.inbox.refreshPeople();
   renderCurrentChannel(chat);
   renderSidebar(chat);
   refreshActivity(state, { force: true });
