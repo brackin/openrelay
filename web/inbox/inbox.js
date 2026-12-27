@@ -2,13 +2,21 @@
 // Human Inbox: messages addressed to the signed-in human, with Unread/All filters, bounded
 // paging, Mark all read and opening the exact message in chat.
 import { getChatMotion } from '../chat/chat-motion.js';
-import { button, reconcileChildren } from '../shared/dom.js';
+import { $, $$, button, reconcileChildren } from '../shared/dom.js';
 import { messageTime } from '../shared/time.js';
 import { dayDividers } from '../chat/chat-dom.js';
 import { appendPage } from '../chat/paged-feed.js';
 import { signedOut } from '../shared/api-client.js';
 import { showBadgeCount } from './inbox-badge.js';
 
+/**
+ * @import { Person, NotificationItem } from '../types.js'
+ * @import { Api, ApiError } from '../shared/api-client.js'
+ * @typedef {{ items:NotificationItem[], next_cursor:string, has_more:boolean, unread_count:number, latest_seq:string }} NotificationPage
+ * @typedef {{ container:HTMLElement, api:Api, avatar:(name:string, id:string)=>HTMLElement,
+ *   onMenu:()=>void, onCount:(count:number)=>void, onOpen:(item:NotificationItem)=>Promise<unknown>,
+ *   onRead:()=>Promise<void> }} InboxOptions
+ */
 const LIMIT = 100;
 // What each filter says when it has no messages, and when it shows only the latest LIMIT.
 const FILTERS = {
@@ -25,6 +33,7 @@ const FILTERS = {
 };
 // Where an item was sent: the conversation, or "Direct message" for a DM named after its sender,
 // marked as a reply in a channel thread.
+/** @param {NotificationItem} item */
 function contextLabel(item) {
   const context =
     item.conversation.kind === 'direct' && item.conversation.title === item.sender.name
@@ -33,20 +42,21 @@ function contextLabel(item) {
   return context + (item.topic_root_id && item.conversation.kind !== 'direct' ? ' · Reply' : '');
 }
 // Shows an item in its row: sender, avatar, context, time, preview and unread state.
+/** @param {HTMLButtonElement} row @param {NotificationItem} item @param {InboxOptions['avatar']} avatar */
 function paintRow(row, item, avatar) {
-  const face = row.querySelector('.inbox-avatar');
+  const face = $('.inbox-avatar', row);
   row.classList.toggle('is-unread', !item.read_at);
   const icon = avatar(item.sender.name, item.sender.id);
   if (!face.firstElementChild?.isEqualNode(icon)) face.replaceChildren(icon);
-  row.querySelector('strong').textContent = item.sender.name;
-  row.querySelector('.inbox-context').textContent = contextLabel(item);
-  const time = row.querySelector('time');
+  $('strong', row).textContent = item.sender.name;
+  $('.inbox-context', row).textContent = contextLabel(item);
+  const time = $('time', row);
   time.textContent = messageTime(item.created_at);
   time.dateTime = item.created_at;
   time.title = new Date(item.created_at).toLocaleString();
-  const preview = row.querySelector('.inbox-preview');
+  const preview = $('.inbox-preview', row);
   if (preview.textContent !== item.preview) preview.textContent = item.preview;
-  row.querySelector('.inbox-unread-dot').hidden = Boolean(item.read_at);
+  $('.inbox-unread-dot', row).hidden = Boolean(item.read_at);
   return row;
 }
 
@@ -57,10 +67,11 @@ export class Inbox {
   identity = null;
   /** @type {Promise<boolean>|null} */
   loading = null;
-  /** @type {any[]|null} Null until the first page arrives. */
+  /** @type {NotificationItem[]|null} Null until the first page arrives. */
   items = null;
   /** @type {string|null} */
   cursor = null;
+  /** @type {keyof typeof FILTERS} */
   filter = 'unread';
   queued = false;
   count = 0;
@@ -69,30 +80,34 @@ export class Inbox {
   loadError = '';
   markError = '';
 
+  /** @param {InboxOptions} options */
   constructor(options) {
     this.options = options;
     const { container } = options;
     this.container = container;
-    this.find = (selector) => container.querySelector(selector);
+    /** @template {string} S @param {S} selector */
+    this.find = (selector) => $(selector, container);
     this.list = this.find('.inbox-list');
     this.title = this.find('h1');
-    this.filters = [...container.querySelectorAll('[data-inbox-filter]')];
+    this.filters = [...$$('button[data-inbox-filter]', container)];
     this.find('#inbox-open-nav').addEventListener('click', options.onMenu);
-    this.find('.inbox-mark').addEventListener('click', () => void this.markAll());
-    this.find('.inbox-more').addEventListener('click', () => void this.refresh(true));
+    this.find('button.inbox-mark').addEventListener('click', () => void this.markAll());
+    this.find('button.inbox-more').addEventListener('click', () => void this.refresh(true));
     this.find('.inbox-retry').addEventListener('click', () => {
       if (this.markError) void this.markAll();
       else void this.refresh();
     });
     for (const tab of this.filters)
       tab.addEventListener('click', () => {
-        if (this.filter === tab.dataset.inboxFilter) return;
-        this.filter = tab.dataset.inboxFilter;
+        const next = tab.dataset.inboxFilter;
+        if ((next !== 'unread' && next !== 'all') || next === this.filter) return;
+        this.filter = next;
         this.clearPage();
         void this.refresh();
       });
   }
 
+  /** @param {Person|null} principal */
   setIdentity(principal) {
     const next = principal && principal.kind !== 'agent' ? principal : null;
     if (next?.id === this.identity?.id) return;
@@ -105,6 +120,7 @@ export class Inbox {
     this.clearPage();
   }
 
+  /** @param {boolean} visible */
   setVisible(visible) {
     const opening = this.container.hidden && visible;
     this.container.hidden = !visible;
@@ -126,6 +142,7 @@ export class Inbox {
     this.render();
   }
 
+  /** @param {ApiError} error */
   sessionEnded(error) {
     if (error.status !== 401 && error.status !== 409) return false;
     this.setIdentity(null);
@@ -136,6 +153,7 @@ export class Inbox {
     return true;
   }
 
+  /** @param {boolean} more @param {number} size @param {string} principalId */
   pageParams(more, size, principalId) {
     // A hidden, previously loaded Inbox only needs its badge updated.
     const countOnly = !more && this.container.hidden && this.items !== null;
@@ -160,20 +178,24 @@ export class Inbox {
     this.loadError = '';
     const work = this.options
       .api('/browser/notifications?' + params)
-      .then((data) => {
-        if (this.loading !== work) return false;
-        // Older pages cannot advance the snapshot used by Mark all read.
-        if (!more) {
-          this.count = data.unread_count;
-          this.latest = data.latest_seq;
-          this.options.onCount(this.count);
-        }
-        if (!countOnly) {
-          this.items = more ? appendPage(this.items ?? [], data.items).slice(0, LIMIT) : data.items;
-          this.cursor = data.has_more ? data.next_cursor : null;
-        }
-        return true;
-      })
+      .then(
+        /** @param {NotificationPage} data */ (data) => {
+          if (this.loading !== work) return false;
+          // Older pages cannot advance the snapshot used by Mark all read.
+          if (!more) {
+            this.count = data.unread_count;
+            this.latest = data.latest_seq;
+            this.options.onCount(this.count);
+          }
+          if (!countOnly) {
+            this.items = more
+              ? appendPage(this.items ?? [], data.items).slice(0, LIMIT)
+              : data.items;
+            this.cursor = data.has_more ? data.next_cursor : null;
+          }
+          return true;
+        },
+      )
       .catch((error) => {
         if (this.loading === work && !this.sessionEnded(error))
           this.loadError = 'Couldn’t refresh your inbox.';
@@ -221,6 +243,7 @@ export class Inbox {
     }
   }
 
+  /** @param {string} id */
   rowFor(id) {
     const row = button('', 'inbox-item', async () => {
       const current = this.items?.find((item) => item.id === id);
@@ -240,14 +263,15 @@ export class Inbox {
     return row;
   }
 
+  /** @param {string} error */
   renderToolbar(error) {
     const { filters, filter, count, marking, loading, identity, find } = this;
     for (const button of filters)
       button.setAttribute('aria-pressed', String(button.dataset.inboxFilter === filter));
     showBadgeCount(find('.inbox-unread-total'), count);
-    const mark = find('.inbox-mark');
+    const mark = find('button.inbox-mark');
     mark.disabled = !count || marking;
-    mark.querySelector('.inbox-mark-label').textContent = marking ? 'Marking…' : 'Mark all read';
+    $('.inbox-mark-label', mark).textContent = marking ? 'Marking…' : 'Mark all read';
     const notice = error || (!this.items ? 'Loading your inbox…' : '');
     const status = find('.inbox-status');
     status.textContent = notice;
@@ -255,14 +279,15 @@ export class Inbox {
     find('.inbox-retry').hidden = !error || Boolean(loading) || marking;
   }
 
+  /** @param {string} error @param {number} shown */
   renderFooter(error, shown) {
     const { cursor, filter, loading, items, find } = this;
     const capped = !!cursor && shown >= LIMIT;
     const empty = find('.inbox-empty');
     empty.hidden = !items || Boolean(loading) || Boolean(error) || shown > 0;
-    empty.querySelector('h2').textContent = FILTERS[filter].title;
-    empty.querySelector('p').textContent = FILTERS[filter].empty;
-    const more = find('.inbox-more');
+    $('h2', empty).textContent = FILTERS[filter].title;
+    $('p', empty).textContent = FILTERS[filter].empty;
+    const more = find('button.inbox-more');
     more.hidden = !cursor || capped;
     more.disabled = Boolean(loading);
     more.textContent = loading ? 'Loading…' : 'Show earlier';
@@ -273,7 +298,9 @@ export class Inbox {
 
   renderRows() {
     const { list, items, options } = this;
-    const previous = new Map([...list.children].map((row) => [row.dataset.inboxMessage, row]));
+    const previous = new Map(
+      [...$$('button[data-inbox-message]', list)].map((row) => [row.dataset.inboxMessage, row]),
+    );
     const dividerFor = dayDividers(list);
 
     /** @type {Element[]} */

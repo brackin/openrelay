@@ -25,7 +25,9 @@ Edit the page markup in [public/](../public/README.md). The Tasks panel and its 
 
 ## Browser modules
 
-Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` catalog is shared by the reaction picker and API validation. Its [generator](../scripts/build/emoji-catalog.mjs) pins the Unicode input and checks that expanding repeated skin tone variants preserves every glyph, name and position. The [browser configuration](../config/tsconfig.browser.json) uses the catalog’s declaration file.
+[Shared browser types](types.d.ts) use type-only imports from the server’s response schemas. A field change there checks the pages that consume it. Keep the imports in declarations and JSDoc so the browser never loads server code or Zod. Check new response data before trusting it at runtime, especially before clearing a draft or retry key.
+
+The generated `messages/emoji-data.js` catalog is shared by the reaction picker and API validation. Its [generator](../scripts/build/emoji-catalog.mjs) pins the Unicode input and checks that expanding repeated skin tone variants preserves every glyph, name and position. The [browser configuration](../config/tsconfig.browser.json) uses the catalog’s declaration file.
 
 | File | Kind | Responsibility |
 | --- | --- | --- |

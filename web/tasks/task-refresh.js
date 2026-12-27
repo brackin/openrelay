@@ -2,7 +2,8 @@
 // Fetch once per task even when several messages link to it. A transient error
 // must never change whether another card (e.g. a revoked offer) can be retried.
 import { unauthorized } from '../shared/api-client.js';
-/** @typedef {(path:string) => Promise<any>} ReadTask */
+/** @import { Task } from '../types.js' */
+/** @typedef {(path:string) => Promise<{task:Task}>} ReadTask */
 /** @param {ReadTask} api @param {string} id */
 async function loadTask(api, id) {
   try {
@@ -54,6 +55,7 @@ export function createTaskRefresh(api, paint) {
   /** @type {string | null} */ let identity = null;
   /** @type {Promise<boolean> | null} */ let running = null;
   let epoch = 0;
+  /** @returns {Promise<boolean>} */
   async function refresh({ force = false } = {}) {
     if (!identity) return true;
     const generation = epoch;

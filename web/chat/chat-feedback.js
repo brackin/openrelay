@@ -1,9 +1,11 @@
 // @ts-check
 // Chat presentation: message grouping, pending-message rows, the jump control and highlight.
+/** @import { Message } from '../types.js' */
 import { getChatMotion } from './chat-motion.js';
 import { $, el, button } from '../shared/dom.js';
 
 // A run shares one visible notification label, including on small screens.
+/** @param {Message} a @param {Message} b */
 function sameAudience(a, b) {
   const first = a.mentions ?? [];
   const second = b.mentions ?? [];
@@ -16,9 +18,9 @@ function sameAudience(a, b) {
 }
 
 // A thread summary or recipient change breaks a run even if both messages have the same author.
+/** @param {Message} message @param {Message} previous */
 function continuesRun(message, previous) {
   return (
-    previous &&
     message.thread_id === previous.thread_id &&
     message.sender_id === previous.sender_id &&
     message.type === 'text' &&
@@ -29,9 +31,10 @@ function continuesRun(message, previous) {
 }
 
 // Presentation helpers never create message IDs, read receipts or deliveries.
+/** @param {Message} message @param {Message|null} [previous] */
 export function messageGrouping(message, previous) {
   const separate = { continuation: false, sameMinute: false };
-  if (!continuesRun(message, previous)) return separate;
+  if (!previous || !continuesRun(message, previous)) return separate;
   const date = new Date(message.created_at),
     before = new Date(previous.created_at),
     gap = date.getTime() - before.getTime();
@@ -142,7 +145,9 @@ export function setArrivalPill(button, count, { away = false } = {}) {
   getChatMotion(button.ownerDocument).arrivals(button, count);
 }
 
+/** @type {WeakMap<Element,number>} */
 const highlights = new WeakMap();
+/** @param {Element|null|undefined} element */
 export function highlightMessage(element) {
   if (!element) return;
   clearTimeout(highlights.get(element));

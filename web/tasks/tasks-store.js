@@ -2,19 +2,29 @@
 // Persist only drafts and exact uncertain writes. Server task records remain
 // authoritative, and a retry keeps its original revision and idempotency key.
 import { rejected } from '../shared/api-client.js';
-/** A write that may have reached the server: retrying sends it again unchanged. @typedef {{ path: string, method: string, data: Record<string, any>, draft_scope: string }} Attempt */
-/** @typedef {{ drafts: Record<string, any>, pending: Attempt | null }} State */
+/** @import { Api } from '../shared/api-client.js' */
+/** @import { Task, Message } from '../types.js' */
+/** @import { Context, Editor } from './task-editor.js' */
+/**
+ * Retry an uncertain write unchanged, even after reloading the page.
+ * @typedef {Record<string,unknown> & {result?:string,reason?:string,archived?:boolean}} Fields
+ * @typedef {{path:string,method:'POST'|'PATCH',data:Fields & {idempotency_key:string},draft_scope:string}} Attempt
+ * @typedef {{task:Task,message?:Message}} SavedTask
+ * @typedef {{task_id?:string|null, context?:Context, value:Editor['draft']}} SavedDraft
+ * @typedef {{ drafts: Record<string, SavedDraft>, pending: Attempt | null }} State
+ */
 // The task writes a saved pending attempt may repeat.
 const PENDING_PATH =
   /^\/tasks(?:\/tsk_[\w-]+(?:\/(?:accept|release|block|unblock|complete|reopen|archive))?)?$/;
 // Preserve the session keys used by earlier builds, including chat-linked drafts.
+/** @param {string|null|undefined} taskId @param {Context} [context] */
 function draftScope(taskId, context = {}) {
   return taskId ? 'task:' + taskId : 'new:' + JSON.stringify(context || {});
 }
 /**
  * A saved record's drafts. The former single draft is migrated without dropping its original
  * context.
- * @param {Record<string, any>} saved @returns {Record<string, any>}
+ * @param {Partial<State> & {draft?:SavedDraft}} saved @returns {State['drafts']}
  */
 function savedDrafts(saved) {
   const drafts = saved.drafts && typeof saved.drafts === 'object' ? saved.drafts : {};
@@ -49,6 +59,7 @@ function writeSaved(storage, key, state) {
 }
 // An explicit chat context only resumes its own draft. The generic New task button
 // prefers a standalone draft, then the first unfinished creation from a message.
+/** @param {State['drafts']} drafts @param {Context} context */
 function creationDraft(drafts, context) {
   const scope = draftScope(null, context);
   const exact = drafts[scope];
@@ -68,7 +79,7 @@ function creationDraft(drafts, context) {
   return { draft, draftScope: scope, context };
 }
 
-/** @param {State["drafts"]} drafts @param {{id:string} | null} task @param {Record<string, any>} [context] */
+/** @param {State["drafts"]} drafts @param {Task | null} task @param {Context} [context] */
 function editorDraft(drafts, task, context = {}) {
   if (!task) return creationDraft(drafts, context);
   const scope = draftScope(task.id);
@@ -89,7 +100,7 @@ function consumesDraft(state, attempt) {
 
 // Access to sessionStorage itself can throw in a restricted browser. Reads
 // still work, but no write may be sent if its retry record cannot be saved.
-/** @param {{api:(path:string,options:any)=>Promise<any>,identity:{id:string,name?:string},storage?:Pick<Storage,'getItem'|'setItem'>}} options */
+/** @param {{api:Api,identity:{id:string,name?:string},storage?:Pick<Storage,'getItem'|'setItem'>}} options */
 export function createTasksStore({ api, identity, storage }) {
   const key = 'openrelay.task-edits.v1:' + encodeURIComponent(identity.id);
   /** @type {State} */ let state = { drafts: {}, pending: null };
@@ -106,6 +117,7 @@ export function createTasksStore({ api, identity, storage }) {
     writeSaved(storage, key, next);
     state = next;
   }
+  /** @param {Attempt} attempt @returns {Promise<SavedTask>} */
   async function send(attempt) {
     try {
       const result = await api(attempt.path, { method: attempt.method, data: attempt.data });
@@ -120,17 +132,18 @@ export function createTasksStore({ api, identity, storage }) {
   }
   return {
     identity,
-    /** @param {{id:string} | null} task @param {Record<string, any>} [context] */
+    /** @param {Task | null} task @param {Context} [context] */
     editorDraft: (task, context) => editorDraft(state.drafts, task, context),
     pending: () => state.pending,
     invalidate: () => {
       active = false;
     },
+    /** @param {SavedDraft} draft */
     saveDraft(draft) {
       const scope = draftScope(draft.task_id, draft.context);
       persist({ ...state, drafts: { ...state.drafts, [scope]: draft } });
     },
-    /** @param {string} path @param {Record<string, any>} data @param {{method?:string, scope?:string}} [options] */
+    /** @param {string} path @param {Fields} data @param {{method?:Attempt["method"], scope?:string}} [options] */
     async mutate(path, data, { method = 'POST', scope } = {}) {
       if (state.pending)
         throw new Error('Retry your unconfirmed change before making another change.');

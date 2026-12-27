@@ -43,6 +43,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `api-schemas.ts` | Data | Shared scalar, account, conversation and message schemas. `component()` names response objects in OpenAPI. |
 | `http.ts` | Library | JSON responses and default cache headers. |
 | `agents/identity-routes.ts` | HTTP routes | Status, owner setup, browser sessions, invitation redemption, the caller (`me`, probe, rename, sign-out) and principal discovery. |
+| `agents/agent-schemas.ts` | Data | Presence, receiving and mailbox response schemas shared with the browser type checks. |
 | `agents/agent-routes.ts` | HTTP routes | Agent presence, the owner's receiving status and the read-only mailbox. |
 | `agents/access-lists.ts` | HTTP routes | Paged access key and human invitation metadata, scoped to the viewer. |
 | `agents/admin-routes.ts` | HTTP routes | Owner administration of Agents, principals and human invitations, and access key management; `findPrincipal()`. |

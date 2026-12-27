@@ -1,5 +1,6 @@
 // @ts-check
 // Keep a person copying text or choosing a reaction in place while updates land.
+/** @param {Element} pane */
 export function hasTranscriptInteraction(pane) {
   const selection = pane.ownerDocument.defaultView?.getSelection();
   return Boolean(
@@ -91,8 +92,11 @@ export function getChatMotion(doc = document) {
 // and opacity animate, and nothing does on a first render, a history page or a reload.
 
 export class ChatMotion {
+  /** @type {WeakMap<Element,{context:unknown,ids:Set<string|undefined>}>} */
   lists = new WeakMap();
+  /** @type {WeakMap<HTMLElement,{count:number,shown:boolean}>} */
   counts = new WeakMap();
+  /** @type {Map<Element,Animation>} */
   active = new Map();
   armed = false;
   /** @type {ReturnType<typeof readTokens> | null} */
@@ -128,6 +132,7 @@ export class ChatMotion {
     const selection = this.view.getSelection?.();
     return Boolean(selection && !selection.isCollapsed);
   }
+  /** @param {Element} element */
   stop(element) {
     this.active.get(element)?.cancel();
     this.active.delete(element);
@@ -137,6 +142,7 @@ export class ChatMotion {
     this.active.clear();
   }
 
+  /** @param {Element} element */
   visible(element) {
     if (this.doc.hidden || this.reduced || this.selecting() || !element?.isConnected) return false;
     return (
@@ -231,10 +237,12 @@ export class ChatMotion {
     if (pane && !hasTranscriptInteraction(pane))
       this.playContents(row, ENTER_FRAMES, this.timing.enter);
   }
+  /** @param {Element} panel */
   open(panel) {
     this.play(panel, [{ opacity: 0.65 }, { opacity: 1 }], this.timing.fast);
   }
   // A few pixels establish floating layers: menus settle toward their anchor as they fade in.
+  /** @param {Element} panel */
   surface(panel) {
     this.play(panel, entrance('translateY(4px)'), this.timing.base);
   }

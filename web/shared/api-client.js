@@ -8,6 +8,9 @@
  */
 const session = new EventTarget();
 
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
+export const isRecord = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+
 /** Tells the page's one listener that a current request found the session ended or changed. @param {ApiError} [error] */
 export function signedOut(
   error = Object.assign(new Error('Your session has ended. Sign in again.'), { status: 401 }),

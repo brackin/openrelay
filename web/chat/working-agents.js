@@ -8,8 +8,8 @@ const statusText = (value) => (typeof value === 'string' && value.trim()) || nul
 
 /**
  * One agent in the response, and one conversation's agents, earliest pickup first.
- * @typedef {{ principal_id: string, name: string, avatar?: string | null, since: string, expires_at: string, topic_root_id?: string | null, status?: string | null, status_at?: string | null }} WorkingRecord
- * @typedef {{ thread_id: string, agents: WorkingRecord[] }} WorkingThread
+ * @typedef {import('../types.js').WorkingThread} WorkingThread
+ * @typedef {WorkingThread['agents'][number]} WorkingRecord
  * An agent working, on this page's clock: when it picked the request up and when the entry ends,
  * with since kept on the server's clock to compare with message times (and postsFrom when a
  * conversation-scoped status outlasts an interim reply), the reply thread it picked the request
@@ -17,18 +17,18 @@ const statusText = (value) => (typeof value === 'string' && value.trim()) || nul
  * @typedef {{ id: string, name: string, avatar: string | null, since: number, postsFrom: number, pickedAt: number, expiresAt: number, topic: string | null, status: string | null }} WorkingAgent
  */
 
-/**
- * One agent on this page's clock, or null when malformed. The entry ends expires_at − server_time
- * after the response arrived, and was picked up server_time − since before it arrived, so the
- * two clocks never need to agree.
- * @param {any} record @param {{ server: number, receivedAt: number }} clock
- * @returns {WorkingAgent | null}
- */
-/** @param {any} record @param {number} since */
+/** @param {WorkingRecord} record @param {number} since */
 const postsFrom = (record, since) => {
   const at = typeof record?.status_at === 'string' ? Date.parse(record.status_at) : NaN;
   return Number.isFinite(at) && at > since ? at : since;
 };
+/**
+ * One agent on this page's clock, or null when malformed. The entry ends expires_at − server_time
+ * after the response arrived, and was picked up server_time − since before it arrived, so the
+ * two clocks never need to agree.
+ * @param {WorkingRecord} record @param {{ server: number, receivedAt: number }} clock
+ * @returns {WorkingAgent | null}
+ */
 function workingAgent(record, { server, receivedAt }) {
   const since = Date.parse(record?.since),
     expires = Date.parse(record?.expires_at);
@@ -48,11 +48,12 @@ function workingAgent(record, { server, receivedAt }) {
 /**
  * Each conversation's working agents from a response received at receivedAt, on this page's
  * clock. Malformed entries are left out.
- * @param {any} response @param {number} receivedAt @returns {Map<string, WorkingAgent[]>}
+ * @param {{threads:WorkingThread[],server_time:string}} response @param {number} receivedAt @returns {Map<string, WorkingAgent[]>}
  */
 export function workingEntries(response, receivedAt) {
-  const threads = new Map(),
-    server = Date.parse(response?.server_time);
+  /** @type {Map<string, WorkingAgent[]>} */
+  const threads = new Map();
+  const server = Date.parse(response?.server_time);
   if (!Number.isFinite(server) || !Array.isArray(response?.threads)) return threads;
   for (const thread of response.threads) {
     if (typeof thread?.thread_id !== 'string' || !Array.isArray(thread.agents)) continue;

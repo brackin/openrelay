@@ -34,7 +34,7 @@ export const SHARED_CHANNELS = [
  * @typedef {Record<string, unknown>} Changes The /browser/changes counters. A changed counter means that part needs reading again.
  * @typedef {'chat' | 'inbox' | 'tasks' | 'waiting'} ViewName The workspace shows a conversation, the Inbox, Tasks or what is waiting on the owner.
  * @typedef {keyof typeof PANES} PaneName
- * @typedef {Pick<Message, 'id' | 'thread_id' | 'seq' | 'topic_root_id'>} MessageTarget
+ * @typedef {Pick<Message, 'id' | 'thread_id'> & {seq:number|string, topic_root_id?:string|null}} MessageTarget
  */
 /**
  * The agents working on a request, by conversation, as last read from /browser/working, on this
@@ -45,8 +45,7 @@ export const SHARED_CHANNELS = [
  */
 /**
  * A question someone asked the owner about a discussion, as /owner-questions lists it.
- * @typedef {{ topic_root_id: string, thread_id: string, conversation: { title: string, kind: string }, excerpt: string,
- *   question: string, asked_by: string, asked_by_name: string, asked_at: string }} OwnerQuestion
+ * @typedef {import('../types.js').OwnerQuestion} OwnerQuestion
  * The open questions as last read for the signed-in person, the total, errors and pending resolutions.
  * @typedef {{ items: OwnerQuestion[], total: number, loaded: boolean, requests: number, error: string,
  *   resolving: Set<string> }} Questions
@@ -73,7 +72,7 @@ export const SHARED_CHANNELS = [
  * The page's own state, which outlives identities.
  * @typedef {{ epoch: number, selection: number, branchSelection: number, pending: Pending | null, changeQueued: boolean,
  *   snapshotRead: { controller: AbortController, interrupted: boolean } | null,
- *   liveTimer: number | null, rootStatusDirty: boolean, presence: Map<string, any>, presenceAvailable: boolean,
+ *   liveTimer: number | null, rootStatusDirty: boolean, presence: Map<string, import('../settings/agent-activity.js').Presence>, presenceAvailable: boolean,
  *   presenceObservedAt: string | null, presenceReceivedAt: number, activityRenderedAt: number,
  *   presencePending: { stale: boolean } | null, presenceRequestedAt: number }} PageState
  * @typedef {PageState & IdentityState} ChatState

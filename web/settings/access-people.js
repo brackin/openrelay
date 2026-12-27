@@ -6,6 +6,7 @@ import { $, el, button } from '../shared/dom.js';
 import { api, state, isOwner } from './settings-session.js';
 /** @import {Principal} from './settings-session.js' */
 
+/** @param {Pick<Principal,'id'|'name'|'avatar'>} person */
 export function personAvatar(person) {
   const avatar = profileIcon(person);
   avatar.classList.add('person-avatar');

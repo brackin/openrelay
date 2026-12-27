@@ -13,6 +13,7 @@ import {
   wideCursor,
 } from '../operations';
 import {
+  statuses,
   Task as TaskSchema,
   TaskCompact,
   TaskHistoryEntry,
@@ -22,15 +23,7 @@ import {
   taskRevision,
 } from './task-schemas';
 import { both, type Db, many, maybe, num, one, shape, text } from '../db';
-import {
-  access,
-  activeAssignments,
-  columns,
-  isTask,
-  present,
-  snapshot,
-  statuses,
-} from './task-records';
+import { access, activeAssignments, columns, isTask, present, snapshot } from './task-records';
 import {
   admitTask,
   taskCompact,

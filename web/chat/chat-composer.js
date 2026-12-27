@@ -335,7 +335,7 @@ export function renderComposer(chat, prefix, { restore = false } = {}) {
 function closeAttentionMenu(chat, menu) {
   menu.open = false;
   // The native toggle event is queued; cancel presentation in this input event.
-  chat.motion.stop(menu.querySelector('fieldset'));
+  chat.motion.stop($('fieldset', menu));
 }
 // A composer's mention suggestions, typing, submit and Enter. The mention composer is attached
 // first so its Enter and Tab choose a suggestion before Enter sends.
@@ -401,7 +401,7 @@ export function wireAttentionMenus(chat) {
       }
     });
     menu.addEventListener('toggle', () => {
-      const surface = menu.querySelector('fieldset');
+      const surface = $('fieldset', menu);
       if (menu.open) {
         for (const other of attentionMenus) if (other !== menu) closeAttentionMenu(chat, other);
         chat.motion.surface(surface);

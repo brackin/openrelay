@@ -4,22 +4,19 @@
 // Only absorbPeople and absorbThread write to the chat's directories.
 /** @import { Message, Person, Thread } from '../types.js' */
 /** @import { ChatState, PaneName } from './chat-state.js' */
+import { isRecord } from '../shared/api-client.js';
 import { messageTextPreview } from '../messages/message-formatting.js';
 import { profileIcon } from './conversation-view.js';
 import { clockTime } from '../shared/time.js';
 import { el } from '../shared/dom.js';
 import { PANES, sharedChannel } from './chat-state.js';
 
-/** @param {unknown} value @returns {Record<string, unknown> | null} */
-const contentRecord = (value) =>
-  value && typeof value === 'object' ? /** @type {Record<string, unknown>} */ (value) : null;
-
 /** @param {Partial<Message> | null | undefined} message */
 export function contentText(message) {
   if (!message) return '';
   if (typeof message.content === 'string') return message.content;
   if (message.type === 'artifact') {
-    const artifact = contentRecord(message.content);
+    const artifact = isRecord(message.content) ? message.content : null;
     const label = artifact?.name || artifact?.url;
     return typeof label === 'string' ? label : 'Attachment';
   }
@@ -28,7 +25,7 @@ export function contentText(message) {
 // The kind of a JSON message, such as 'task'.
 /** @param {Partial<Message> | null | undefined} message */
 export function jsonKind(message) {
-  return message?.type === 'json' ? contentRecord(message.content)?.kind : undefined;
+  return message?.type === 'json' && isRecord(message.content) ? message.content.kind : undefined;
 }
 /** @param {number} count @param {string} one @param {string} many */
 export function plural(count, one, many) {

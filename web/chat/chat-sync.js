@@ -4,6 +4,7 @@
 // (metadata, reply counts, receipts, reactions, unread, Inbox, tasks, task cards and who is
 // working) refresh on their own path so a slow one never holds up the next message. Each step
 // is fenced by the identity it started with; see docs/architecture.md, Chat sync.
+/** @import { Person, Thread } from '../types.js' */
 /** @import { Changes, Chat, ChatState } from './chat-state.js' */
 import { $ } from '../shared/dom.js';
 import { METADATA_BATCH_SIZE } from '../messages/message-metadata.js';
@@ -55,7 +56,10 @@ export function scheduleLive(chat, delay) {
 }
 // Keeps the shared channels, their errors and the roster; with no conversation chosen yet, the
 // chat opens Team.
-/** @param {ChatState} state @param {{ discovery: any, people: any }} directory */
+/**
+ * @param {ChatState} state
+ * @param {{ discovery: {items:Thread[], errors?:{thread_id:string, message:string}[]}, people: {items: Person[]} }} directory
+ */
 function absorbDirectory(state, { discovery, people }) {
   const channels = discovery.items;
   state.channelErrors = new Map((discovery.errors || []).map((error) => [error.thread_id, error]));

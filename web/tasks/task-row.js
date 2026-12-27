@@ -1,10 +1,10 @@
 // @ts-check
 // Task list rows show the current owner or blocker, a deadline and a short result.
 import { el, button as domButton } from '../shared/dom.js';
-import { celebrate, dueLabel, isOverdue, statusMark } from './task-cards.js';
+import { celebrate, dueLabel, isOverdue, statusMark, taskOutcome } from './task-cards.js';
 import { ago } from '../shared/time.js';
-/** @import {Task} from './task-actions.js' */
-/** @param {Task} task @param {{name:(id:string|null)=>string,who:(id:string|null)=>string}} directory */
+/** @import {TaskSummary} from '../types.js' */
+/** @param {TaskSummary} task @param {{name:(id:string|null)=>string,who:(id:string|null)=>string}} directory */
 export function rowOwner(task, { name, who }) {
   if (task.status === 'blocked' && task.blocked_on)
     return { id: task.blocked_on, text: `Needs ${who(task.blocked_on)}` };
@@ -13,7 +13,7 @@ export function rowOwner(task, { name, who }) {
   if (task.requested_to) return { id: task.requested_to, text: name(task.requested_to) };
   return { id: null, text: 'Unassigned' };
 }
-/** @param {Task} task @param {{selectedId:string|null,claimed:boolean,onNavigate:(id:string)=>void,
+/** @param {TaskSummary} task @param {{selectedId:string|null,claimed:boolean,onNavigate:(id:string)=>void,
  * face:(id:string|null,available?:boolean)=>HTMLElement, name:(id:string|null)=>string,who:(id:string|null)=>string}} view */
 export function taskRow(task, view) {
   const { selectedId, onNavigate, face, claimed } = view;
@@ -39,7 +39,7 @@ export function taskRow(task, view) {
   row.dataset.taskRow = task.id;
   if (claimed) celebrate(row);
   const text = el('span', 'task-row-text'),
-    excerpt = { done: task.result_excerpt, blocked: task.blocked_reason_excerpt }[task.status];
+    excerpt = taskOutcome(task);
   text.append(el('strong', 'task-row-title', task.title));
   // The detail reads it out in full; here it is a glance, so the row's name stays its title.
   if (excerpt)

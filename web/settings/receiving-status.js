@@ -101,8 +101,8 @@ export class ReceivingPage {
 
   /**
    * The owner's connection diagnostics: a filtered table of agents, a detail pane and each agent's mailbox.
-   * @param {{ api: import('../shared/api-client.js').Api, avatar: (person: Agent) => HTMLElement,
-   *   openConversation: (message: Agent['oldest_pending']) => Promise<void>, openWake: (agent: Agent) => void }} options
+   * @param {{ api: import('../shared/api-client.js').Api, avatar: (person: Pick<Agent,'id'|'name'|'avatar'>) => HTMLElement,
+   *   openConversation: (message: {id:string,thread_id:string,topic_root_id?:string|null}) => Promise<void>, openWake: (agent: Agent) => void }} options
    */
   constructor(options) {
     this.options = options;
@@ -131,15 +131,18 @@ export class ReceivingPage {
     this.stop();
     this.render();
   }
+  /** @param {boolean} shown */
   showList(shown) {
     $('.receiving-header').hidden = this.layout.hidden = !shown;
   }
+  /** @param {string|null} id */
   focusRow(id) {
     if (id)
       [...this.tbody.querySelectorAll('button')]
         .find((node) => node.dataset.receivingAgent === id)
         ?.focus();
   }
+  /** @param {Agent} p */
   openMailbox(p) {
     this.selected = p.id;
     this.showList(false);
@@ -151,6 +154,7 @@ export class ReceivingPage {
     if (value) node.title = new Date(value).toLocaleString();
     return node;
   }
+  /** @param {string|null} id */
   choose(id) {
     this.selected = id;
     this.render();
@@ -268,12 +272,11 @@ export class ReceivingPage {
     $('[data-last-check]', detail).replaceChildren(this.stamp(p.last_checked_at));
     $('[data-last-ack]', detail).replaceChildren(this.stamp(p.last_ack_at));
     const open = $('button[data-receiving-action="open"]', detail);
-    open.hidden = !p.oldest_pending;
-    open.onclick = p.oldest_pending
+    const pending = p.oldest_pending;
+    open.hidden = !pending;
+    open.onclick = pending
       ? () =>
-          void options
-            .openConversation(p.oldest_pending)
-            .catch((error) => say(this.error, error.message))
+          void options.openConversation(pending).catch((error) => say(this.error, error.message))
       : null;
     $('button[data-receiving-action="mailbox"]', detail).onclick = () => this.openMailbox(p);
     const setup = $('button[data-receiving-action="setup"]', detail);
