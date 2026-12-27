@@ -7,7 +7,8 @@ import { ACTIONS, permits } from './task-actions.js';
 import { button, iconButton } from './task-controls.js';
 import { appendMessageText } from '../messages/message-formatting.js';
 /** @import {Tasks} from './tasks.js' */
-/** @import {Task, ActionName} from './task-actions.js' */
+/** @import {Task, TaskHistoryEntry} from '../types.js' */
+/** @import {ActionName} from './task-actions.js' */
 /** @param {string} value @param {string} className */
 function prose(value, className) {
   const node = el('p', className);
@@ -34,7 +35,7 @@ function outcome(kind, heading, text) {
   box.append(title, prose(text, 'task-result-prose'));
   return box;
 }
-/** Fills `details` the first time it opens; after a failure it shows the error and loads again on the next opening. @param {HTMLDetailsElement} details @param {HTMLElement} into */
+/** Fills `details` the first time it opens; after a failure it shows the error and loads again on the next opening. @param {HTMLDetailsElement} details @param {HTMLElement} into @param {()=>Promise<void>} load */
 function lazily(details, into, load) {
   let started = false;
   /** @type {HTMLElement | undefined} */
@@ -54,7 +55,7 @@ function lazily(details, into, load) {
   });
 }
 
-/** @param {Tasks} tasks @param {string} taskId @param {Record<string,any>} entry */
+/** @param {Tasks} tasks @param {string} taskId @param {TaskHistoryEntry} entry */
 function historyRecord(tasks, taskId, entry) {
   const {
     directory: { personLabel, face },
@@ -118,12 +119,14 @@ function taskHistory(tasks, taskId) {
 function taskFacts(tasks, task, claimed) {
   const { personLabel, face } = tasks.directory;
   const facts = el('dl', 'task-facts');
+  /** @param {string} label @param {HTMLElement} node */
   function add(label, node) {
     const dd = el('dd');
     dd.append(node);
     facts.append(el('dt', '', label), dd);
     return dd;
   }
+  /** @param {string|null} id */
   function person(id, fallback = '') {
     const row = el('span', 'task-fact-person');
     const text = el('span', '', id ? personLabel(id) : fallback);
@@ -242,15 +245,15 @@ function taskBody(tasks, task, claimed) {
     );
   if (task.result && task.status === 'done') body.append(outcome('is-done', 'Result', task.result));
   if (actions.children.length) body.append(actions);
-  if (task.source_message_id && task.thread_id) {
+  const { source_message_id, thread_id } = task;
+  if (source_message_id && thread_id) {
     const links = el('div', 'task-context-links');
     body.append(links);
     links.append(
-      button(
-        'Original discussion',
-        () => onOpenMessage({ id: task.source_message_id, thread_id: task.thread_id }),
-        { className: 'task-context-link', symbol: 'message' },
-      ),
+      button('Original discussion', () => onOpenMessage({ id: source_message_id, thread_id }), {
+        className: 'task-context-link',
+        symbol: 'message',
+      }),
     );
   }
   body.append(...tasks.pendingNotice(), taskHistory(tasks, task.id));

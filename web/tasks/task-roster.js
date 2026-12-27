@@ -3,10 +3,15 @@ import { profileIcon } from '../chat/conversation-view.js';
 import { threadMetadataPath } from '../chat/chat-people.js';
 import { taskOwnerSymbol } from './task-cards.js';
 
+/** @import { Person, Thread } from '../types.js' */
+/** @typedef {{directoryReady:()=>boolean,getPeople:()=>Map<string, Person>,getThread:(id:string)=>Thread|undefined}} DirectorySource */
+/** @typedef {ReturnType<typeof taskDirectory>} TaskDirectory */
+/** @param {Person} p */
 function personVersion(p) {
   return [p.id, p.active, p.name, p.avatar];
 }
 
+/** @param {DirectorySource} source @param {()=>{id:string,name?:string}|undefined} getIdentity */
 export function taskDirectory({ directoryReady, getPeople, getThread }, getIdentity) {
   const people = () =>
     directoryReady() ? [...getPeople().values()].filter((person) => Boolean(person.active)) : [];
@@ -37,14 +42,15 @@ export function taskDirectory({ directoryReady, getPeople, getThread }, getIdent
 
 // A task linked to a conversation can be assigned to its active members or the owner.
 // An open draft may predate the sidebar. A direct metadata read supersedes that snapshot.
+/** @param {Person[]} roster @param {Thread|undefined} current */
 function rosterVersion(roster, current) {
   return JSON.stringify(
     [roster, current?.members ?? current?.participants].map((list) => list?.map(personVersion)),
   );
 }
 
-/** @param {{threadId?:string,fields:ReturnType<typeof import('./task-editor.js').taskFields>,
- * api:(path:string)=>Promise<any>, people:()=>any[], getThread:(id:string)=>any, isCurrent:()=>boolean, isBusy:()=>boolean, pending:()=>boolean}} options */
+/** @param {{threadId?:string|null,fields:ReturnType<typeof import('./task-editor.js').taskFields>,
+ * api:(path:string)=>Promise<any>, people:TaskDirectory["people"], getThread:TaskDirectory["getThread"], isCurrent:()=>boolean, isBusy:()=>boolean, pending:()=>boolean}} options */
 export function editorRoster({
   fields,
   threadId,
@@ -57,7 +63,9 @@ export function editorRoster({
 }) {
   let previous = '',
     loading = false;
+  /** @type {string|undefined} */
   let cachedVersion;
+  /** @param {Person[]} roster @param {Thread|undefined} thread */
   function populate(roster, thread) {
     const members = thread?.members ?? thread?.participants;
     if (!roster.length || (threadId && !members)) return false;
@@ -86,9 +94,10 @@ export function editorRoster({
       loading = false;
     }
   }
+  /** @param {boolean} reload */
   function useCachedRoster(reload) {
     const roster = people(),
-      current = threadId && getThread(threadId);
+      current = threadId ? getThread(threadId) : undefined;
     // After a rejected save a direct metadata read can be newer than the sidebar.
     // Don't replace that list with the same stale cached snapshot.
     const version = rosterVersion(roster, current);

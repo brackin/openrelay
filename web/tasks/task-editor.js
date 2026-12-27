@@ -1,11 +1,10 @@
 // @ts-check
 // Fields for creating and editing a task. The dialog handles submission and retries.
 import { $ } from '../shared/dom.js';
-/** @import {Person} from '../types.js' */
-/** @import {Task} from './task-actions.js' */
+/** @import {Person, Task} from '../types.js' */
 /**
  * @typedef {{accepted_by?:string|null,requested_to?:string|null,available_to_agents?:boolean}} Assignment
- * @typedef {{thread_id?:string|null,source_message_id?:string,post_to_chat?:boolean}} Context
+ * @typedef {{thread_id?:string|null,source_message_id?:string|null,post_to_chat?:{reply_to?:string}}} Context
  * @typedef {{task:Task|null,draft:Assignment & Context & {title:string,description?:string,expected_revision?:number},context:Context}} Editor
  * @typedef {{name:(id:string|null)=>string,face:(id:string|null,anyAgent?:boolean)=>HTMLElement,me?:string}} Directory
  */

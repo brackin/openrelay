@@ -10,7 +10,11 @@ import { unauthorized } from '../shared/api-client.js';
 import { button } from './task-controls.js';
 import { TaskDialogs } from './task-dialogs.js';
 import { renderTaskDetail } from './task-detail.js';
-/** @import {Task} from './task-actions.js' */
+/** @import { Task, TaskSummary, Person, Message } from '../types.js' */
+/** @import { DirectorySource } from './task-roster.js' */
+/** @import { Api, ApiError } from '../shared/api-client.js' */
+/** @import { Context } from './task-editor.js' */
+/** @typedef {{items:TaskSummary[], next_cursor:string, has_more:boolean}} TaskPage */
 /** @import {Click} from './task-controls.js' */
 /** @typedef {ReturnType<typeof createTasksStore>} Store */
 /** @param {...Node} children */
@@ -41,14 +45,14 @@ const FILTERS = {
     empty: ['No archived tasks', 'Archived tasks keep their result and links.'],
   },
 };
-/** Whether `after` is the moment someone picked up `before`. @param {Task | undefined | null} before @param {Task} after */
+/** Whether `after` is the moment someone picked up `before`. @param {Task | TaskSummary | undefined | null} before @param {Task | TaskSummary} after */
 const pickedUp = (before, after) => Boolean(before && !before.accepted_by && after.accepted_by);
 
-/** @param {Filter} filter @param {Task[]} items @param {string | undefined} me
- * @returns {[string, Task[]][]} */
+/** @param {Filter} filter @param {TaskSummary[]} items @param {string | undefined} me
+ * @returns {[string, TaskSummary[]][]} */
 function groups(filter, items, me) {
   if (filter !== 'open') return [[FILTERS[filter].label, items]];
-  /** @type {Record<string, Task[]>} */
+  /** @type {Record<string, TaskSummary[]>} */
   const buckets = { mine: [], accepted: [], blocked: [], open: [] };
   for (const task of items) {
     const mine =
@@ -71,7 +75,7 @@ export class Tasks {
   /** @type {Filter} */ filter = 'open';
   /** @type {Store | null} */ store = null;
   /** @type {Task | null} */ current = null;
-  /** @type {Task[] | null} */ items = null;
+  /** @type {TaskSummary[] | null} */ items = null;
   /** @type {string | null} */ selectedId = null;
   /** @type {string | null} */ cursor = null;
   /** @type {Promise<boolean> | null} */ refreshing = null;
@@ -79,8 +83,8 @@ export class Tasks {
   detailRequest = 0;
   directoryVersion = '';
   /**
-   * @param {{ panel: HTMLElement, api: (path: string, options?: any) => Promise<any>, getPeople: () => Map<string, import('../types.js').Person>, directoryReady:()=>boolean, getThread: (id:string)=>any, onNavigate: (id: string | null) => void,
-   *   onOpenNavigation: Click, onOpenMessage: (message: { id: string, thread_id: string }) => void, onPosted?: (message: any) => void, onChange?: () => void }} options
+   * @param {DirectorySource & { panel: HTMLElement, api: Api, onNavigate: (id: string | null) => void,
+   *   onOpenNavigation: Click, onOpenMessage: (message: { id: string, thread_id: string }) => void, onPosted?: (message: Message|undefined) => void, onChange?: () => void }} options
    */
   constructor(options) {
     this.options = options;
@@ -160,7 +164,7 @@ export class Tasks {
       blocked.textContent = 'Needs input from ' + who(this.current.blocked_on);
     if (this.items) this.refreshOwners(this.items);
   }
-  /** @param {Task[]} items */
+  /** @param {TaskSummary[]} items */
   refreshOwners(items) {
     const byId = new Map(items.map((task) => [task.id, task]));
     for (const row of this.view.list.querySelectorAll('[data-task-row]')) {
@@ -177,6 +181,7 @@ export class Tasks {
     if (message && !error)
       requestAnimationFrame(() => this.view.status.classList.add('is-fleeting'));
   }
+  /** @param {ApiError} error */
   fail(error) {
     if (!unauthorized(error)) this.tell(error.message, true);
   }
@@ -212,6 +217,7 @@ export class Tasks {
       tab.setAttribute('aria-pressed', String(tab.dataset.filter === shown));
     }
   }
+  /** @param {Map<string,TaskSummary>} before */
   renderList(before) {
     this.selectTab();
     const view = {
@@ -252,6 +258,7 @@ export class Tasks {
     this.view.list.scrollTop = scroll;
     restoreFocus?.focus({ preventScroll: true });
   }
+  /** @param {TaskPage} response @param {boolean} more */
   displayPage(response, more) {
     if (!this.items) this.tell();
     const before = new Map((this.items ?? []).map((task) => [task.id, task]));
@@ -264,7 +271,8 @@ export class Tasks {
   async readTasks(after, atLeast) {
     const query = new URLSearchParams({ limit: '50', ...FILTERS[this.filter].query });
     if (after) query.set('after', after);
-    /** @type {Task[]} */ let items = [];
+    /** @type {TaskSummary[]} */ let items = [];
+    /** @type {TaskPage} */
     let page;
     do {
       page = await this.options.api('/tasks?' + query);
@@ -288,8 +296,9 @@ export class Tasks {
       return false;
     }
   }
+  /** @param {ApiError} error */
   detailFailure(error) {
-    if ([403, 404].includes(error.status)) {
+    if (error.status === 403 || error.status === 404) {
       this.current = null;
       this.view.detail.replaceChildren(
         empty(
@@ -333,10 +342,11 @@ export class Tasks {
     }
   };
 
-  /** @param {Record<string, any>} [context] @param {EventTarget | null} [source] */
+  /** @param {Context} [context] @param {EventTarget | null} [source] */
   openCreate(context = {}, source = null) {
     this.dialogs.openEditor(null, context, source);
   }
+  /** @param {Person|null} value */
   setIdentity(value) {
     this.reset();
     if (value?.id) this.store = createTasksStore({ api: this.options.api, identity: value });

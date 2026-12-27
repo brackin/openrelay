@@ -10,8 +10,14 @@ import { editorRoster } from './task-roster.js';
 import { getChatMotion } from '../chat/chat-motion.js';
 import { unauthorized } from '../shared/api-client.js';
 import { submitKeys, submitKeyNames } from '../shared/submit-shortcut.js';
-/** @import {Task,ActionName} from './task-actions.js' */
+/** @import { Task } from '../types.js' */
+/** @import { ActionName } from './task-actions.js' */
+/** @import { Context } from './task-editor.js' */
+/** @import { Fields, SavedTask } from './tasks-store.js' */
+/** @import { TaskDirectory } from './task-roster.js' */
+/** @import { Api, ApiError } from '../shared/api-client.js' */
 /** @typedef {ReturnType<typeof import('./tasks-store.js').createTasksStore>} Store */
+/** @param {ApiError} reason @param {boolean} uncertain @param {boolean} canReview */
 function failureMessage(reason, uncertain, canReview) {
   if (uncertain) return 'The change wasn’t confirmed. Retry to finish the same change.';
   if (reason.code === 'invalid_task_context')
@@ -56,9 +62,8 @@ export class TaskDialogs {
   /** @type {HTMLDialogElement | null} */ dialog = null;
   /** @type {HTMLElement|null} */ opener = null;
   /**
-   * @param {{api:(path:string)=>Promise<any>,getStore:()=>Store|null,
-   * directory:{getThread:(id:string)=>any,me:()=>string|undefined,people:()=>any[],name:(id:string|null)=>string,face:(id:string|null,anyAgent?:boolean)=>HTMLElement},
-   * tell:(message:string,error?:boolean)=>void,onSaved:(response:any)=>void,onConflict:()=>void}} options
+   * @param {{api:Api,getStore:()=>Store|null,directory:TaskDirectory,
+   * tell:(message:string,error?:boolean)=>void,onSaved:(response:SavedTask)=>void,onConflict:()=>void}} options
    */
   constructor(options) {
     this.options = options;
@@ -113,7 +118,7 @@ export class TaskDialogs {
     document.body.append(node);
     return { node, form, error, submit };
   }
-  /** @param {Dialog} parts @param {any} reason @param {{uncertain:boolean, review?:()=>Promise<void>}} options */
+  /** @param {Dialog} parts @param {ApiError} reason @param {{uncertain:boolean, review?:()=>Promise<void>}} options */
   async recover(parts, reason, { uncertain, review }) {
     const { node, error, submit } = parts;
     if (!node.isConnected) return this.options.tell(reason.message, true);
@@ -133,7 +138,7 @@ export class TaskDialogs {
 
   // Capture the store when the form opens. A retry must reuse the exact saved payload and key.
   /** @param {Dialog} parts @param {HTMLElement} focus
-   * @param {{store: Store, build?:()=>void | (()=>Promise<any>), review?:()=>Promise<void>}} options */
+   * @param {{store: Store, build?:()=>void | (()=>Promise<SavedTask>), review?:()=>Promise<void>}} options */
   show(parts, focus, { store, build, review }) {
     if (parts.form.querySelector('input:not([readonly]), textarea:not([readonly])')) {
       const verb = parts.submit.textContent.split(' ')[0].toLowerCase();
@@ -154,7 +159,7 @@ export class TaskDialogs {
   }
 
   /**
-   * @param {Dialog} parts @param {() => Promise<any>} run @param {() => Promise<void>} [review]
+   * @param {Dialog} parts @param {() => Promise<SavedTask>} run @param {() => Promise<void>} [review]
    */
   async finishWrite(parts, run, review) {
     const store = this.options.getStore();
@@ -205,6 +210,7 @@ export class TaskDialogs {
     ]);
   }
   // A pending write must be retried using its exact payload before any other change.
+  /** @param {EventTarget|null} source */
   writableStore(source) {
     const store = this.options.getStore();
     if (!store || this.busy) return null;
@@ -212,6 +218,7 @@ export class TaskDialogs {
     this.openRetry(source);
     return null;
   }
+  /** @param {HTMLFormElement} form @param {Store} store @param {{task:Task|null,context:Context,fields:ReturnType<typeof taskFields>}} editor */
   watchDraft(form, store, { task, context, fields }) {
     const saveDraft = () => {
       try {
@@ -224,7 +231,7 @@ export class TaskDialogs {
     form.addEventListener('change', saveDraft);
     return saveDraft;
   }
-  /** @param {Task | null} task @param {Record<string, any>} initialContext @param {EventTarget | null} source */
+  /** @param {Task | null} task @param {Context} initialContext @param {EventTarget | null} source */
   openEditor(task, initialContext, source) {
     const store = this.writableStore(source);
     if (!store) return;
@@ -276,7 +283,7 @@ export class TaskDialogs {
       },
     });
   }
-  /** @param {Dialog} parts @param {{taskId:string,action:ActionName,archived:boolean}} options @param {(latest: any) => void} approved
+  /** @param {Dialog} parts @param {{taskId:string,action:ActionName,archived?:boolean}} options @param {(latest: Task) => void} approved
    */
   reviewAction(parts, { taskId, action, archived }, approved) {
     return this.review(parts, taskId, (latest, close) => [
@@ -317,9 +324,10 @@ export class TaskDialogs {
         'A previous save wasn’t confirmed. Retrying checks the same operation, without creating a duplicate.',
       ),
     );
-    if (attempt.data.result || attempt.data.reason) {
+    const savedText = attempt.data.result || attempt.data.reason;
+    if (savedText) {
       const saved = el('textarea');
-      saved.value = attempt.data.result || attempt.data.reason;
+      saved.value = savedText;
       saved.readOnly = true;
       saved.rows = 4;
       field(parts, 'Your saved text', { input: saved, id: 'task-retry-text' });
@@ -338,7 +346,7 @@ export class TaskDialogs {
 
     this.show(parts, parts.submit, { store, review: reviewLatest });
   }
-  /** @param {ActionName} action @param {EventTarget | null} source @param {{selected:Task,values?:Record<string,any>}} options */
+  /** @param {ActionName} action @param {EventTarget | null} source @param {{selected:Task,values?:Fields}} options */
   openAction(action, source, { selected, values = {} }) {
     const store = this.writableStore(source);
     if (!store) return;
