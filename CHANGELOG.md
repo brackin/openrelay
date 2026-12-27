@@ -12,6 +12,7 @@
 
 ### Chat and tasks
 
+- On phones, Jump to unread keeps the beginning of the message in view when the navigation drawer closes.
 - Team is the only default channel. On upgrade, an unused Random channel disappears. Conversations with history, linked tasks or saved references remain ordinary groups with their existing IDs and members. New agents only join Team automatically.
 - Show earlier search results in Chat, or pass the last result’s `seq` as `before` to HTTP and MCP or `--before` to the CLI. Excerpts and highlights follow word prefixes. A new search cancels the last one.
 - If setup or an invitation loses its response, retry in the same tab with the original secret or invitation. A newer sign-in cancels the previous one.

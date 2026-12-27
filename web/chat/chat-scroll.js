@@ -153,6 +153,17 @@ export function rememberChannel(state) {
   if (state.branch && $('#message-scroll').getClientRects().length)
     state.branch.channelPosition = captureFeedPosition(state);
 }
+// A jump can precede both the scroll event and the first resize after the mobile drawer
+// closes. Remember the new position immediately so the old conversation's end pin cannot win.
+/** @type {WeakSet<Element>} */
+const readingHistory = new WeakSet();
+/** @param {Element} scroll */
+function rememberEndPin(scroll) {
+  if (scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 2)
+    readingHistory.delete(scroll);
+  else readingHistory.add(scroll);
+}
+
 /** @param {Element | null} element */
 export function revealUnread(element) {
   if (!element) return;
@@ -167,6 +178,7 @@ export function revealUnread(element) {
       scroll.getBoundingClientRect().top -
       12,
   );
+  rememberEndPin(scroll);
   element.setAttribute('tabindex', '-1');
   /** @type {HTMLElement} Message rows are HTML elements. */ (element).focus({
     preventScroll: true,
@@ -187,8 +199,7 @@ function refreshShown(chat, programmaticScroll = false) {
 function observePaneSize(chat, pane, scroll) {
   const { state } = chat;
   // A transcript at its end stays there when it changes size, as when its composer grows.
-  let atEnd = true,
-    observedWidth = scroll.clientWidth,
+  let observedWidth = scroll.clientWidth,
     observedHeight = scroll.clientHeight;
   /** @type {(() => boolean) | null} */
   let missedDetails = null;
@@ -204,7 +215,7 @@ function observePaneSize(chat, pane, scroll) {
         current() && (!previous || previous !== state.detailsChanges || !!state.detailsRunning);
       return;
     }
-    if (atEnd) scroll.scrollTop = scroll.scrollHeight;
+    if (!readingHistory.has(scroll)) scroll.scrollTop = scroll.scrollHeight;
     if (missedDetails?.() && pane.view(state)?.loaded) refreshShown(chat);
     missedDetails = null;
   }).observe(scroll);
@@ -217,7 +228,7 @@ function observePaneSize(chat, pane, scroll) {
       !observedHeight
     )
       return false;
-    atEnd = scroll.scrollHeight - scroll.scrollTop - observedHeight <= 2;
+    rememberEndPin(scroll);
     return true;
   };
 }
