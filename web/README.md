@@ -53,6 +53,8 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `settings/agent-instructions.js` | Library | Owner editor for one agent’s role and voice. |
 | `settings/agent-test.js` | Library | Owner-confirmed test DMs. Each test keeps one retry key and polls its own delivery and reply status. |
 | `settings/agent-mailbox.js` | Library | The paged mailbox in Settings. Tabs stay mounted during reads. Message templates live in `public/agents.html`. |
+| `shared/account-recovery.js` | Library | Setup and invitation recovery. Store only a random proof per attempt, indexed by a digest for invitations. |
+| `shared/browser-session.js` | Library | Verify that a private key exchange and the restored cookie identify the same person in Chat and on the sign-in page. |
 | `shared/api-client.js` | Library | Shared fetch wrapper returning parsed JSON or readable errors, with an optional idempotency key and the signed-out signal. |
 | `inbox/browser-push.js` | Library | Per-account opt-in, permission prompts, server binding and stale-request checks. |
 | `inbox/push-device.js` | Library | Service worker and browser subscription, cross-tab lock, timeouts and storage fallback. |

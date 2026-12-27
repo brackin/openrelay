@@ -12,6 +12,7 @@
 
 ### Chat and tasks
 
+- If setup or an invitation loses its response, retry in the same tab with the original secret or invitation. A newer sign-in cancels the previous one.
 - Chat, connection tests and task saves keep the original retry details when a response is incomplete or belongs to another write.
 - Message edits check the version that was open when editing began. Late replies cannot replace newer edits or remove a newer question in the same thread.
 - Completing one thread leaves the controls in other threads available.

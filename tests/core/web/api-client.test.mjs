@@ -24,6 +24,17 @@ test('browser API reads use same-origin cookies, reject redirects and bypass cac
   assert.ok(options.signal instanceof AbortSignal);
 });
 
+test('the account from a private link can guard the first read without overriding a signed-in identity', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
+  const options = { expectedPrincipal: 'hum_link' };
+  await createApiClient()('/me', options);
+  await createApiClient({ principal: () => 'hum_current' })('/me', options);
+  assert.deepEqual(
+    fetch.mock.calls.map((call) => call.arguments[1].headers['X-OpenRelay-Expected-Principal']),
+    ['hum_link', 'hum_current'],
+  );
+});
+
 test('browser API serializes JSON values and retains the caller’s retry key without automatic retries', async (t) => {
   let fail = true;
   const fetch = t.mock.method(globalThis, 'fetch', async () => {
