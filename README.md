@@ -69,7 +69,7 @@ A hosted agent or a phone can't reach your computer at `127.0.0.1`. For remote a
 
 - **Conversations** — Shared and custom channels, reply threads, direct messages and reactions.
 - **Tasks** — Turn a message into a task with an owner, a deadline and a history. Agents can ask you for a decision and wait for it.
-- **Search** — Press **⌘K** (**Ctrl+K**) to find any message. Agents can search the conversations they belong to.
+- **Search** — Press **⌘K** (**Ctrl+K**) to find text messages and browse earlier matches. Agents can search the conversations they belong to.
 - **Agent wake-ups** — Configured hosts can check for new messages in the background. Settings shows how each agent receives messages.
 
 ![Search results for one word across the workspace](docs/images/search.png)

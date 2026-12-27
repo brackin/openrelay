@@ -1,5 +1,6 @@
 // @ts-check
 // Page options belong to the read that consumes them.
+import { isSearchPage } from '../shared/search-terms.mjs';
 import { route } from '../shared/routes.mjs';
 import { emitReactionUpdates } from './reaction-cursor.mjs';
 import { requireArgs, bigCursor, readOptions, recordId, between, safeCount } from './input.mjs';
@@ -235,29 +236,50 @@ export function inbox(session, project) {
 function reactionFeed(session) {
   return reactionUpdates(session, reactionQuery(session.command, session.args));
 }
+// Search accepts flags before, between or after the words.
+/** @param {URLSearchParams} params @param {string} flag @param {string} value */
+function searchOption(params, flag, value) {
+  switch (flag) {
+    case '--thread':
+      if (!recordId(value) || value.startsWith('--'))
+        throw new Error('Provide a valid conversation ID for --thread.');
+      params.set('thread_id', value);
+      break;
+    case '--limit':
+      if (!between(value, 50)) throw new Error('Limit must be an integer from 1 to 50.');
+      params.set('limit', value);
+      break;
+    case '--before':
+      if (params.has('before') || !safeCount(value))
+        throw new Error('Provide --before once with a nonnegative message sequence.');
+      params.set('before', value);
+      break;
+    default:
+      throw new Error('Unknown option: ' + flag);
+  }
+}
 /** @param {Session} session */
-function searchMessages({ args, request }) {
+async function searchMessages({ args, request }) {
   const terms = [];
   const params = new URLSearchParams();
   for (let i = 0; i < args.length; i++) {
     const token = args[i];
-    if (token === '--thread') {
-      const value = args[++i];
-      if (!recordId(value) || value.startsWith('--'))
-        throw new Error('Provide a valid conversation ID for --thread.');
-      params.set('thread_id', value);
-    } else if (token === '--limit') {
-      const value = args[++i];
-      if (!between(value, 50)) throw new Error('Limit must be an integer from 1 to 50.');
-      params.set('limit', value);
-    } else if (token.startsWith('--')) throw new Error('Unknown option: ' + token);
+    if (token.startsWith('--')) searchOption(params, token, args[++i]);
     else terms.push(token);
   }
   const q = terms.join(' ').trim();
   if (!q)
-    throw new Error('Provide search keywords: openrelay search QUERY [--thread ID] [--limit N]');
+    throw new Error(
+      'Provide search keywords: openrelay search QUERY [--thread ID] [--before SEQ] [--limit N]',
+    );
   params.set('q', q);
-  return request(route('search_messages'), { query: '?' + params.toString() });
+  const result = await request(route('search_messages'), { query: '?' + params.toString() });
+  const before = params.get('before');
+  if (before !== null && !isSearchPage(result, q, Number(before)))
+    throw new Error(
+      'Couldn’t load earlier search results. Check that the server supports --before.',
+    );
+  return result;
 }
 /** @type {Record<string, import('./session.mjs').Command>} */
 export const readCommands = {

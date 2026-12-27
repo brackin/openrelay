@@ -73,7 +73,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `chat/chat-motion.js` | Library | Chat motion from the design-system motion tokens: arrivals, a confirmed send, panels, crossfades, the jump control, reactions and a quiet line fading out; the reduced-motion preference; and the guard that keeps updates from disturbing selection. |
 | `chat/chat-navigation.js` | Library | Chat view permissions for saved links and sidebar clicks, URL updates, selecting a conversation (showing its kept rows at once when opened again), opening and closing a reply thread, and the phone drawer. |
 | `chat/chat-people.js` | Library | Conversation membership and the latest profile for each member. An older roster cannot restore a previous name, avatar or active state. |
-| `chat/chat-search.js` | Library | Quick full-text message search (`Cmd+K` / `Ctrl+K`) with debounced FTS5 queries, keyboard navigation, and direct jumps. |
+| `chat/chat-search.js` | Library | Debounced message search (`Cmd+K` / `Ctrl+K`), keyboard navigation, older results and direct jumps. Retires stale hits before a replacement request starts and waits for text composition to finish. |
 | `chat/chat-presence.js` | Library | Chat: the agent presence lookup and activity on avatars and conversation rows, including the Disabled label. |
 | `chat/chat-scroll.js` | Library | Chat: scroll anchors, pinning to the end, keeping the reader's place through a change outside a render, the channel's place beside a thread, jumping to a message or the latest activity, and recovering visible metadata after scrolling or resizing. |
 | `chat/chat-send.js` | Library | Chat: sending with a kept attempt for Retry, and showing a message this page posted. |

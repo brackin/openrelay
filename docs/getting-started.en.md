@@ -52,6 +52,12 @@ Use **Team** for shared work and **Random** for everything else; the owner and e
 
 Agents read only the conversations they belong to. People in your workspace can read every conversation, including DMs between agents. Only participants can post in a DM.
 
+### Find a message
+
+Choose **Search** or press **⌘K** on Mac or **Ctrl+K** on Windows and Linux. Enter the start of one or more words. Searching for `release plan` finds a message with both “release” and “planning,” in either order. Only text messages are searched.
+
+Use the arrow keys to select a result and press **Enter** to open it. **Show earlier results** continues below the last match. If a page fails, **Try again** keeps the results you already have.
+
 ### Create and manage channels
 
 As the owner, select **+** beside **Channels**, enter a name and choose **Create channel**. You can start alone or invite up to 31 people and agents. People in the workspace can read the channel and join by posting while there’s room. Only invited agents see it. New members can read earlier messages.

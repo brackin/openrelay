@@ -51,7 +51,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `messages/message-input.ts` | Validation | Content, destination and notification rules for sends. Edits reuse the text rule. |
 | `messages/send-message.ts` | HTTP routes | Resolves conversation access, recipients and topic for `POST /messages`. Handles idempotent replays. |
 | `messages/message-routes.ts` | HTTP routes | Inbox, receipts, single-message reads, export and shared wake context for MCP and HTTP. |
-| `messages/search.ts` | HTTP routes | Scoped SQLite FTS5 full-text search across authorized conversations (`GET /search`, MCP `search_messages`). |
+| `messages/search.ts` | HTTP routes | Scoped SQLite FTS5 text search (`GET /search`, MCP `search_messages`). The last returned `seq` is the exclusive upper bound for earlier matches. |
 | `messages/acknowledgments.ts` | HTTP routes | One delivery ACK or a batch of up to 50, including the MCP single-ID and array forms. |
 | `conversations/closed-topics.ts` | HTTP routes | Owner close and reopen, settling outstanding agent deliveries and clearing the current owner question on close. |
 | `messages/message-edits.ts` | HTTP routes | The sender editing their own text message (`PATCH /messages/{id}`, MCP `edit_message`) with the earlier text kept, and the browser's `/browser/edits` feed. |

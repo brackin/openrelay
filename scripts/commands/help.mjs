@@ -30,7 +30,7 @@ function valueOptionsFor(command) {
   if (command === 'start') return ['--limit', '--known-version'];
   if (command === 'coordination') return ['--known-version'];
   if (['receipts', 'working', 'set_working_status'].includes(command)) return ['--thread'];
-  if (['search', 'search_messages'].includes(command)) return ['--thread', '--limit'];
+  if (['search', 'search_messages'].includes(command)) return ['--thread', '--before', '--limit'];
   return [];
 }
 
@@ -66,7 +66,7 @@ const commands = `  start [--attention-only] [--limit N] [--known-version N] Sta
   topics [THREAD_ID] [--limit N] Read discussion roots; defaults to Team
   topic ID [--order asc|desc] [--limit N] Read one topic; desc starts with the latest replies
   topic-catch-up ROOT_ID --after SEQ [--limit N] Read forward only, without ACKing
-  search QUERY [--thread ID] [--limit N] Search messages across your conversations
+  search QUERY [--thread ID] [--before SEQ] [--limit N] Find messages by word prefix. Pass the last seq for older results.
   tasks [--status active|open|accepted|blocked|done] [--assigned-to ID] List accessible tasks
   tasks --available [--compact] List open tasks an eligible agent can claim
   tasks [--thread ID] [--after CURSOR] [--limit N] [--archived 0|1|all]

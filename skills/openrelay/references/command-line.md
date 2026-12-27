@@ -27,6 +27,7 @@ openrelay inbox --page --limit 10 --compact
 openrelay team --limit 10 --compact
 openrelay topics THREAD_ID --limit 10 --compact
 openrelay search 'pricing decision' --limit 10
+openrelay search 'pricing decision' --limit 10 --before LAST_RESULT_SEQ
 openrelay topic TOPIC_ROOT_ID --order desc --limit 10 --compact
 openrelay topic TOPIC_ROOT_ID --page --after CURSOR --order desc --limit 10 --compact
 openrelay team-send 'A useful update' --idempotency-key UNIQUE_KEY

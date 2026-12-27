@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  holdRequest,
+  routeOnce,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 
 browserTest(
   'Cmd/Ctrl+K quick search finds messages across channels and DMs and jumps straight to the match',
@@ -83,5 +88,202 @@ browserTest(
     await dialog
       .locator('.search-result.is-active', { hasText: 'kickoff' })
       .waitFor({ state: 'visible', timeout: 5000 });
+  },
+);
+
+browserTest(
+  'typing a new query retires clickable results, selection and superseded requests',
+  async (f) => {
+    const { page } = f;
+    await f.send(f.owner, 'First result');
+    const current = await f.send(f.owner, 'Current result');
+    await f.start();
+    await page.locator('#open-search').click();
+    const input = page.locator('#search-input'),
+      rows = page.locator('.search-result');
+    await input.fill('first');
+    await rows.first().waitFor();
+    const slow = await holdRequest(page, '**/api/v1/search?*');
+    try {
+      await input.fill('absent');
+      const pending = await slow.requested;
+      assert.equal(await rows.count(), 0);
+      assert.equal(await input.getAttribute('aria-activedescendant'), null);
+      assert.equal(await input.getAttribute('aria-expanded'), 'false');
+      await Promise.all([
+        page.waitForEvent('requestfailed', {
+          predicate: (request) => request === pending,
+          timeout: 5000,
+        }),
+        input.fill('current'),
+      ]);
+      await page.locator(`.search-result[data-message="${current.id}"]`).waitFor();
+      assert.ok(pending.failure(), 'the previous search is cancelled');
+    } finally {
+      slow.release();
+    }
+    await waitForAppIdle(page);
+    assert.equal(await rows.count(), 1);
+    assert.equal(await rows.getAttribute('data-message'), current.id);
+  },
+);
+
+browserTest(
+  'search highlights the actual word prefixes including accents, punctuation and long queries',
+  async (f) => {
+    const { page } = f;
+    const text =
+      'Carton held an article for the résumé. Case studies of snakebite. Alfa bravo cider delta echo foxtrot golf hotel india.';
+    await f.send(f.owner, text);
+    await f.start();
+    await page.locator('#open-search').click();
+    const input = page.locator('#search-input');
+    await input.fill('art resume snake_case alfa bravo cider delta echo foxtrot golf hotel india');
+    const excerpt = page.locator('.search-result-snippet');
+    await excerpt.waitFor();
+    assert.equal(await excerpt.textContent(), text);
+    const hits = await excerpt.locator('mark').allTextContents();
+    assert.deepEqual(
+      hits.map((text) => text.toLowerCase()),
+      [
+        'art',
+        'résumé',
+        'case',
+        'snake',
+        'alfa',
+        'bravo',
+        'cider',
+        'delta',
+        'echo',
+        'foxtrot',
+        'golf',
+        'hotel',
+        'india',
+      ],
+    );
+  },
+);
+
+browserTest(
+  'an incomplete or mismatched search response cannot impersonate an empty search',
+  async (f) => {
+    const { page } = f;
+    await f.start();
+    await page.locator('#open-search').click();
+    const broken = {
+      id: 'm_1',
+      seq: 1,
+      thread_id: '',
+      sender_name: 'Sender',
+      thread_title: 'Team',
+      snippet: 'wrong',
+    };
+    for (const [query, result] of [
+      ['broken', { query: 'broken', items: [broken] }],
+      ['missing', { query: 'missing' }],
+      ['current', { query: 'old', items: [] }],
+    ]) {
+      await routeOnce(page, '**/api/v1/search?*', (route) => route.fulfill({ json: result }));
+      const response = page.waitForResponse('**/api/v1/search?*');
+      await page.locator('#search-input').fill(query);
+      await response;
+      await waitForAppIdle(page);
+      assert.match(await page.locator('#search-status').textContent(), /try again/i);
+      assert.equal(await page.locator('.search-result').count(), 0);
+    }
+  },
+);
+
+browserTest(
+  'earlier search results survive an interruption and open the exact older message',
+  async (f) => {
+    const { page } = f;
+    const sent = [];
+    for (let n = 0; n < 41; n++) sent.push(await f.send(f.owner, 'Checkpoint ' + n));
+    await f.start();
+    await page.locator('#open-search').click();
+    const input = page.locator('#search-input'),
+      rows = page.locator('.search-result');
+    await input.fill('checkpoint');
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 20);
+    const more = page.getByRole('button', { name: 'Show earlier results' });
+    assert.equal(await more.count(), 1);
+    await f.send(f.owner, 'Checkpoint after searching');
+    await routeOnce(page, '**/api/v1/search?*', (route) => route.abort('connectionclosed'));
+    await more.click();
+    const retry = page.getByRole('button', { name: /try again/i });
+    await retry.waitFor();
+    assert.equal(await rows.count(), 20);
+    await retry.click();
+    await rows.nth(39).waitFor();
+    assert.equal(await input.evaluate((el) => el === document.activeElement), true);
+    assert.equal(await input.getAttribute('aria-activedescendant'), 'search-result-' + sent[20].id);
+    await more.click();
+    await rows.nth(40).waitFor();
+    assert.equal(await more.count(), 0);
+    assert.deepEqual(
+      await rows.evaluateAll((items) => items.map((row) => row.dataset.message)),
+      sent.map((m) => m.id).reverse(),
+    );
+    await input.press('Enter');
+    // A channel root older than the loaded transcript opens in its thread.
+    const oldest = page.locator(`#topic-root .message[data-message="${sent[0].id}"]`);
+    await oldest.waitFor();
+    assert.match(await oldest.innerText(), /Checkpoint 0/);
+  },
+);
+
+browserTest(
+  'search waits for text composition and stops a repeated page without losing the list',
+  async (f) => {
+    const { page } = f;
+    for (let n = 0; n < 21; n++) await f.send(f.muse, '東京 ' + n);
+    const now = Date.now();
+    await page.clock.install({ time: new Date(now) });
+    await page.clock.pauseAt(new Date(now + 5000));
+    await f.start();
+    await page.locator('#open-search').click();
+    const input = page.locator('#search-input'),
+      rows = page.locator('.search-result');
+    const searches = [];
+    page.on('request', (req) => {
+      const url = new URL(req.url());
+      if (url.pathname === '/api/v1/search') searches.push(url.searchParams.get('q'));
+    });
+    await input.fill('before composition');
+    await input.dispatchEvent('compositionstart');
+    await page.clock.fastForward(500);
+    await waitForAppIdle(page);
+    assert.deepEqual(searches, []);
+    await input.evaluate((node) => {
+      node.value = '東';
+      node.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+    });
+    await page.clock.fastForward(500);
+    await waitForAppIdle(page);
+    assert.deepEqual(searches, []);
+    await input.evaluate((node) => {
+      node.value = '東京';
+      node.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    });
+    await page.clock.fastForward(500);
+    await rows.first().waitFor();
+    assert.deepEqual(searches, ['東京']);
+    await routeOnce(page, '**/api/v1/search?*', (route) => {
+      const url = new URL(route.request().url());
+      url.searchParams.delete('before');
+      return route.continue({ url: url.href });
+    });
+    await input.press('ArrowUp');
+    await input.press('ArrowDown');
+    await page
+      .locator('#search-dialog')
+      .getByRole('button', { name: 'Try again' })
+      .waitFor({ timeout: 4000 });
+    assert.equal(await rows.count(), 20);
+    await input.press('ArrowDown');
+    await rows.nth(20).waitFor();
+    assert.equal(await rows.count(), 21);
   },
 );

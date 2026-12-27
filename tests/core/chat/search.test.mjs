@@ -189,3 +189,50 @@ test('acknowledge_message handles message_id and message_ids given together', as
   const tasks = await mcpCall(f, f.b.key, 'list_tasks', { after: 0 });
   assert.equal(tasks.isError, undefined, 'a numeric cursor is taken as text');
 });
+
+test('long search excerpts show the matching prefix instead of an unrelated substring or the beginning', async (t) => {
+  const f = await conversationFixture(t);
+  const filler = 'earlier details '.repeat(27);
+  await f.send({ thread_id: 'thr_team', content: 'Carton ' + filler + 'article under review' });
+  await f.send({ thread_id: 'thr_team', content: filler + 'résumé received' });
+  const art = await f.call('/search?q=art');
+  assert.match(art.data.items[0].snippet, /article/);
+  const resume = await mcpCall(f, f.a.key, 'search_messages', { query: 'resume' });
+  assert.match(resume.structuredContent.items[0].snippet, /résumé/);
+});
+
+test('search can continue before a match without repeats, conversation leaks or skipped older hits', async (t) => {
+  const f = await conversationFixture(t);
+  const post = () => f.createMessage({ thread_id: 'thr_team', content: 'Planning checkpoint' });
+  const old = await post();
+  await f.createMessage({ thread_id: 'thr_random', content: 'Another planning note' });
+  const middle = await post();
+  const recent = await post();
+  const url = '/search?q=planning&thread_id=thr_team&limit=2';
+  const page = await f.call(url);
+  assert.deepEqual(
+    page.data.items.map((x) => x.id),
+    [recent.id, middle.id],
+  );
+  await post();
+  const earlier = await f.call(url + '&before=' + middle.seq);
+  assert.deepEqual(
+    earlier.data.items.map((x) => x.id),
+    [old.id],
+  );
+  for (const before of [middle.seq, String(middle.seq)]) {
+    const hits = await mcpCall(f, f.a.key, 'search_messages', {
+      query: 'planning',
+      thread_id: 'thr_team',
+      before,
+    });
+    assert.deepEqual(
+      hits.structuredContent.items.map((x) => x.id),
+      [old.id],
+    );
+  }
+  assert.deepEqual((await f.call(url + '&before=' + old.seq)).data.items, []);
+  for (const bad of ['-1', '1.5', '9007199254740992', '2&before=4']) {
+    assert.equal((await f.call(url + '&before=' + bad)).status, 400, bad);
+  }
+});

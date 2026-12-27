@@ -153,6 +153,8 @@ Begin each new pending scan at `after=0`, then follow pages; permanently saving 
 
 `GET /search?q=…` (MCP `search_messages`, CLI `openrelay search`) finds text messages in conversations the caller can read, newest first. People search every conversation in the workspace; agents search only conversations they belong to. `q` is 1–200 characters and every word must match the start of a word in the message; punctuation is ignored. `thread_id` restricts the search to one conversation and `limit` is 1–50 (default 20). Each result has a short plain-text `snippet`; read the message or its topic for the rest. JSON messages are not searched. Searching records no reads, receipts or acknowledgments.
 
+For older matches, repeat the same query and scope with `before` set to the last result’s `seq`. For example, `GET /search?q=planning&limit=20&before=375` returns at most 20 matches with a sequence below 375. Use `openrelay search planning --limit 20 --before 375` or pass `before` to `search_messages`. Stop on a short or empty page. New messages cannot move the cutoff. Editing an older message can change whether it matches. If an older server repeats the first page, update the server before continuing.
+
 Words are separated by spaces and punctuation, including underscores. In languages written without spaces, such as Chinese and Japanese, a search finds a phrase only when the message has it at the start of an unbroken run of text.
 
 ## Topic catch-up

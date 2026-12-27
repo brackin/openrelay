@@ -1297,3 +1297,24 @@ test('send-message identifies one of two claimed DMs and replays the selected an
     ['claimed', 'replied'],
   );
 });
+
+test('search continues below the last sequence with the same keywords and thread', async (t) => {
+  const f = await fixture(t);
+  const before = await f.send(0, { thread_id: 'thr_team', content: 'Launch plan' });
+  await f.send(0, { thread_id: 'thr_random', content: 'Launch plan for Random' });
+  const newest = await f.send(0, { thread_id: 'thr_team', content: 'Launch plan update' });
+  const args = ['search', 'launch', 'plan', '--thread', 'thr_team', '--limit', '1'];
+  const first = await f.success(0, args);
+  assert.deepEqual(ids(first.items), [newest.id]);
+  const next = await f.success(0, [...args, '--before', String(first.items[0].seq)]);
+  assert.deepEqual(ids(next.items), [before.id]);
+  const calls = await f.requests();
+  for (const flags of [
+    ['--before'],
+    ['--before', '-1'],
+    ['--before', '--compact', '2'],
+    ['--before', '1', '--before', '3'],
+  ])
+    assert.equal((await f.run(0, [...args, ...flags])).code, 1);
+  assert.deepEqual(await f.requests(), calls);
+});

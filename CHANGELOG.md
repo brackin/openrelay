@@ -12,6 +12,7 @@
 
 ### Chat and tasks
 
+- Show earlier search results in Chat, or pass the last result’s `seq` as `before` to HTTP and MCP or `--before` to the CLI. Excerpts and highlights follow word prefixes. A new search cancels the last one.
 - If setup or an invitation loses its response, retry in the same tab with the original secret or invitation. A newer sign-in cancels the previous one.
 - Retrying a lost access key or invitation in the same tab checks the original request. Workspace flags a one-time secret that needs revoking.
 - History downloads fetch a fresh directory and stop if a page cursor stalls. Settings keeps instruction drafts when a save returns different text.

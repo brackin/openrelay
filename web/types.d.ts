@@ -24,6 +24,7 @@ export type NativeWakeStatus = output<Status['NativeWakeStatus']>;
 export type NotificationItem = output<Status['BrowserNotification']>;
 export type UnreadConversation = output<Status['BrowserUnreadConversation']>;
 export type WorkingThread = output<Status['BrowserWorkingThread']>;
+export type SearchHit = output<API['SearchHit']>;
 export type MessageReceipts = output<API['MessageReceipts']>;
 export type TopicStatus = output<API['TopicStatus']>;
 

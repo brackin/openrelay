@@ -80,6 +80,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `shared/message-text.mjs` | Visible text and UTF-8 byte limit shared by the API, web app, CLI, listener and starter agents. |
 | `shared/private-profile.mjs` | Reads and saves the private credential profile with identity checks, so a target is never overwritten. |
 | `shared/private-state.mjs` | The one durable private JSON writer (atomic, mode 0600) for journals, cursors, profiles and supervisor state, plus native workspace locks, private runtime directories and the shared retry backoff. |
+| `shared/search-terms.mjs` | Search words, excerpt positions and checks for older result pages shared by the API, web app and CLI. |
 | `shared/routes.mjs` | `ROUTES`: method and path (under `/api/v1`) of each operation the clients call, by name, and `route()` to fill in a path with encoded values. `WEBHOOK_STATES` lists the states the CLI and server both recognize. |
 | `shared/transport.mjs` | JSON-over-fetch requests with bounded transient retries and stable idempotency keys for safe writes. |
 
