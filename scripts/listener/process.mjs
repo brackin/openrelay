@@ -16,11 +16,15 @@ import {
   pause,
   takeLock,
 } from '../shared/private-state.mjs';
+/** @param {string} root */
 const stateFile = (root) => join(root, 'process.json');
 const socketDirectory = join(tmpdir(), 'openrelay-' + (process.getuid?.() ?? 'user'));
+/** @param {string} root @param {number} length */
 const digest = (root, length) => createHash('sha256').update(root).digest('hex').slice(0, length);
+/** @param {string} root */
 const runtimeSocket = (root) => join(socketDirectory, 'runtime-' + digest(root, 24) + '.sock');
 const forwarded = { forwarded: true, awaiting_processing: true };
+/** @param {boolean|undefined} system */
 export function systemdAvailable(system, env = process.env) {
   if (process.platform !== 'linux') return false;
   // A reachable manager still loads units from its own OS user's home, not a
@@ -47,14 +51,15 @@ function ask(path, line, { timeout, late }) {
   return new Promise((resolve) => {
     let data = '',
       done = false;
-    const client = connect(path),
-      finish = (value) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        client.destroy();
-        resolve(value);
-      };
+    const client = connect(path);
+    /** @param {unknown} value */
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      client.destroy();
+      resolve(value);
+    };
     const timer = setTimeout(() => finish(late), timeout);
     client.on('error', () => finish(null));
     client.on('connect', () => client.end(line + '\n'));
@@ -234,6 +239,7 @@ function terminate(children, signal) {
 
 /** @param {Workers} children @param {Parameters<typeof supervise>[0]} options @param {AbortSignal} signal */
 function runWorkers(children, { cli, profile, env, everySeconds }, signal) {
+  /** @param {'watch'|'run'} action @param {number} delay */
   async function repeat(action, delay) {
     // Watch immediately. Periodic checks wait one full period, including after a restart.
     if (action === 'run') await pause(delay, signal);

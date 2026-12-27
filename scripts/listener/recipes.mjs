@@ -80,13 +80,16 @@ export function checkRunnerFlags(f) {
       `Choose --runtime ${nativeHosts.join('|')} (no recipe needed), or --runner-file FILE for another runtime.`,
     );
 }
-/** @param {any} runner */
+/** @param {unknown} value @returns {value is string} */
+const validArg = (value) => typeof value === 'string' && !/[\n\r\0]/.test(value);
+/** @param {{argv?:unknown[],cwd?:string}} runner */
 const validArgv = (runner) =>
   Array.isArray(runner?.argv) &&
   runner.argv.length &&
-  runner.argv.every((x) => typeof x === 'string' && !/[\n\r\0]/.test(x)) &&
+  runner.argv.every(validArg) &&
   isAbsolute(runner.argv[0]) &&
   isAbsolute(runner.cwd || '');
+/** @param {{preload_start?:unknown,mode?:unknown,input_protocol?:unknown}} runner */
 function validatePreload(runner) {
   if (
     runner.preload_start !== undefined &&
@@ -141,7 +144,8 @@ export function runnerTimeout(runner) {
 }
 
 // Only persist generic diagnostics. Provider output can contain credentials.
-/** @type {(line: string) => any} */
+/** @typedef {{type:string,subtype?:string,is_error?:boolean,permission_denials?:unknown[]}} ResultEvent */
+/** @type {(line: string) => ResultEvent|undefined} */
 function jsonEvent(line) {
   try {
     const event = JSON.parse(line);
@@ -150,11 +154,14 @@ function jsonEvent(line) {
     return undefined;
   }
 }
-/** A failed turn, or a result that is an error or denied tools. */
+/** A failed turn, or a result that is an error or denied tools.
+ * @param {ResultEvent} event
+ */
 const failure = (event) =>
   (event.type === 'result' && (event.is_error || event.permission_denials?.length)) ||
   event.type === 'turn.failed';
-/** How each result protocol reports a successful turn. */
+/** How each result protocol reports a successful turn.
+ * @type {Record<string,(event:ResultEvent)=>boolean>} */
 const completions = {
   codex: (event) => event.type === 'turn.completed',
   claude: (event) =>

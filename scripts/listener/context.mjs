@@ -64,7 +64,7 @@ import { route } from '../shared/routes.mjs';
 /** @param {string} [value] */
 export function interval(value = '30m') {
   const m = /^(\d+)(s|m|h)$/.exec(value),
-    seconds = m ? Number(m[1]) * { s: 1, m: 60, h: 3600 }[m[2]] : NaN;
+    seconds = m ? Number(m[1]) * (m[2] === 'h' ? 3600 : m[2] === 'm' ? 60 : 1) : NaN;
   if (!Number.isSafeInteger(seconds) || seconds < 30 || seconds > 86400)
     throw new Error('Use an interval from 30s to 24h (default 30m).');
   return seconds;
@@ -277,7 +277,9 @@ export async function identityState({ identity }, path) {
   const value = await readJSON(path);
   return value?.principal_id === identity.principal_id && value.url === identity.url ? value : null;
 }
-/** Validate both mailbox probes against the saved identity. */
+/** Validate both mailbox probes against the saved identity.
+ * @param {{agent:{id:string},pending:boolean,membership_cursor:string}} answer @param {string} principalId
+ */
 function checkedProbe(answer, principalId) {
   if (answer?.agent?.id !== principalId)
     throw new Error('Connection key does not match the saved profile identity.');

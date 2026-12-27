@@ -193,6 +193,7 @@ export async function lockCursor(path) {
 }
 
 // One native turn per checkout, even when two listener processes share it.
+/** @template T @param {string} cwd @param {AbortSignal|undefined} signal @param {()=>Promise<T>} work */
 export async function workspaceTurn(cwd, signal, work) {
   const root = await privateDirectory(
     join(tmpdir(), 'openrelay-workspaces-' + (process.getuid?.() ?? 'user')),
