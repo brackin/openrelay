@@ -104,6 +104,7 @@ export function createApiClient({
     } catch {
       throw new Error(responseError);
     }
+    if (!isRecord(result)) throw new Error(responseError);
     if (!response.ok) throw failure(response, result);
     options.onResponse?.(response);
     return result;

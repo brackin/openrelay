@@ -112,6 +112,12 @@ test('an interrupted test send retries with the same key after reload without du
       assert.equal(saved.status(), 201);
       return route.abort();
     }
+    if (keys.length === 2) {
+      const response = await route.fetch();
+      const result = await response.json();
+      result.message.sender_id = 'another_person';
+      return route.fulfill({ response, json: result });
+    }
     await route.continue();
   });
   await row(f, muse).click();
@@ -123,14 +129,18 @@ test('an interrupted test send retries with the same key after reload without du
   await page.click('#agent-test');
   assert.equal(await page.innerText('#test-send'), 'Retry same DM');
   await page.click('#test-send');
+  await waitForAppIdle(page);
+  assert.equal(await page.innerText('#test-title'), 'Send unconfirmed');
+  assert.equal(await page.locator('#test-open').getAttribute('href'), null);
+  await page.click('#test-send');
   await status(page, 'Delivered to inbox');
   assert.ok(keys[0]);
-  assert.deepEqual(keys, [keys[0], keys[0]]);
+  assert.deepEqual(keys, [keys[0], keys[0], keys[0]]);
   assert.equal((await f.api('/inbox', muse.token.token)).items.length, 1);
   await page.click('#test-send');
   await status(page, 'Send a test DM to Muse?');
   await page.click('#test-cancel');
-  assert.equal(keys.length, 2);
+  assert.equal(keys.length, 3);
 });
 
 test('agent access opens scoped keys, owner profile editing and a reusable reconnect path', async (t) => {

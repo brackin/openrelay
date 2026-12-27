@@ -89,6 +89,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `chat/live-updates.js` | Library | Connects to the server event stream and reports invalidations; pages keep their own polling fallback. |
 | `messages/message-formatting.js` | Library | Text-to-DOM formatting, URL validation, compact source links and plain previews. Inline formatting and media detection share the same code and literal tag boundaries. |
 | `shared/code-copy.js` | Library | The copy button in the corner of a message's code block. |
+| `messages/send-receipt.js` | Checks that chat and agent-test responses match the attempted sender, key and destination before clearing retry state. |
 | `messages/message-editing.js` | Library | Editing your own text message: the Edit action in the floating bar, the inline editor (Enter saves, Shift+Enter adds a line, Escape cancels) and the quiet "edited" label beside the time. |
 | `messages/message-collapse.js` | Library | Folds a long text message to its first lines with Show more, measured by one ResizeObserver. |
 | `messages/message-media.js` | Library | Safe inline GIF and image previews and links, with per-image play and pause. |

@@ -152,13 +152,18 @@ test('a lost create response is safe to retry and new messages invalidate a dele
     { page, muse } = f;
   page.setDefaultTimeout(10000);
   await f.start();
-  let dropped = false;
+  const keys = [];
   await page.route('**/api/v1/channels', async (route) => {
-    if (dropped || route.request().method() !== 'POST') return route.continue();
-    dropped = true;
+    if (route.request().method() !== 'POST') return route.continue();
+    keys.push(route.request().headers()['idempotency-key']);
     const committed = await route.fetch();
-    assert.equal(committed.status(), 201);
-    await route.abort('failed');
+    if (keys.length === 1) {
+      assert.equal(committed.status(), 201);
+      return route.abort('failed');
+    }
+    assert.equal(committed.status(), 200);
+    if (keys.length === 2) return route.fulfill({ response: committed, json: {} });
+    return route.fulfill({ response: committed });
   });
   await page.click('#new-channel');
   await page.fill('#channel-name', 'Review');
@@ -166,7 +171,13 @@ test('a lost create response is safe to retry and new messages invalidate a dele
   await page.click('#channel-submit');
   await page.waitForSelector('#channel-error');
   await page.click('#channel-submit');
+  await waitForAppIdle(page);
+  assert.equal(await page.isVisible('#channel-error'), true);
+  assert.equal(await page.inputValue('#channel-name'), 'Review');
+  await page.click('#channel-submit');
   await open(page, 'Review');
+  assert.ok(keys[0]);
+  assert.deepEqual(keys, [keys[0], keys[0], keys[0]]);
   assert.equal(await page.locator('#custom-channels button').count(), 1);
   const id = new URLSearchParams(new URL(page.url()).hash.slice(1)).get('thread');
   await page.click('#channel-options');
