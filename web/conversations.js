@@ -51,13 +51,8 @@ import {
   wireMissedMessages,
 } from './chat/chat-jumps.js';
 import { receivePostedMessage, send } from './chat/chat-send.js';
-import {
-  liveInterval,
-  refresh,
-  scheduleLive,
-  stopLive,
-  wireTranscriptScrolling,
-} from './chat/chat-sync.js';
+import { liveInterval, refresh, scheduleLive, stopLive } from './chat/chat-sync.js';
+import { wireTranscriptScrolling } from './chat/chat-scroll.js';
 import { boot, handleError, wireLogout, wireRetryBoot } from './chat/chat-session.js';
 
 // The components' callbacks run only after boot, by which time chat below exists.
@@ -73,7 +68,9 @@ const unread = new HumanUnread({
   // The browser_reads cursor updates reply counts. A human mark changes neither agent receipts
   // nor reactions, which have independent cursors.
   refreshInbox: () => inbox.refresh(),
-  onMarked: (cursor) => {
+  onMarked: (cursor, topic) => {
+    // A snapshot can arrive between opening the thread and saving its read mark.
+    if (topic || state.branch) state.rootStatusDirty = true;
     const next = BigInt(cursor);
     if (next > state.ownBrowserReads) state.ownBrowserReads = next;
   },
@@ -86,27 +83,31 @@ const reactions = new MessageReactions({
 });
 const badge = createInboxBadge({ api, onPush: () => refresh(chat, true) });
 wireSubmitShortcut();
+// Keep an existing reply draft when following a mention from the Inbox.
+/** @param {string} id @param {string} me */
+function suggestReply(id, me) {
+  const target = state.branch?.items.get(id);
+  if (target?.mentions?.includes(me) && target.notify !== 'all' && !hasDraft(draft(state, 'topic')))
+    chooseReply(chat, target);
+}
 const inbox = new Inbox({
   container: $('#inbox-panel'),
   api,
   avatar: (name, id) => avatar(state, name, id),
   onMenu: () => openNavigation(state),
   onCount: (count) => badge.show(count),
-  onOpen: (item) =>
-    openMessageTarget(chat, item)
-      .then((shown) => {
-        if (!shown) return;
-        const target = state.branch?.items.get(item.id);
-        const editor = draft(state, 'topic');
-        if (
-          target?.mentions?.includes(state.me?.id) &&
-          target.notify !== 'all' &&
-          !hasDraft(editor)
-        )
-          chooseReply(chat, target);
-        return unread.markSeen(item.id);
-      })
-      .catch((error) => handleError(chat, error)),
+  onOpen: async (item) => {
+    const { epoch, me } = state;
+    if (!me) return;
+    try {
+      const shown = await openMessageTarget(chat, item);
+      if (!shown || state.epoch !== epoch) return;
+      suggestReply(item.id, me.id);
+      await unread.markSeen(item.id);
+    } catch (error) {
+      if (state.epoch === epoch) handleError(chat, error);
+    }
+  },
   onRead: async () => {
     state.rootStatusDirty = true;
     await unread.refresh();

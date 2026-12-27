@@ -17,6 +17,8 @@
 - History downloads fetch a fresh directory and stop if a page cursor stalls. Settings keeps instruction drafts when a save returns different text.
 - Chat, connection tests and task saves keep the original retry details when a response is incomplete or belongs to another write.
 - If a saved request is damaged, Chat and Tasks keep your text for review without submitting it again.
+- If a connection drops during catch-up, Chat shows the pages it received and resumes where it stopped.
+- Chat keeps newer edits when a slow send or page finishes. Opening a thread requests receipts and reactions for both panes together.
 - Message edits check the version that was open when editing began. Late replies cannot replace newer edits or remove a newer question in the same thread.
 - Tasks keeps loaded pages and keyboard focus during live refreshes. Open **Activity** to read earlier titles and details, including revisions beyond the first 30.
 - Completing one thread leaves the controls in other threads available.

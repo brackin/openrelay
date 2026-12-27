@@ -51,7 +51,8 @@ export const SHARED_CHANNELS = [
  *   resolving: Set<string> }} Questions
  * Where this page is in the edit history: the last edit applied (null until the first change
  * snapshot), the newest a snapshot reported, and whether a read of the edits is running.
- * @typedef {{ cursor: bigint | null, target: bigint, running: boolean }} EditsLane
+ * @typedef {{ cursor: bigint | null, target: bigint, running: boolean,
+ *   reads: Set<Map<string, import('./chat-edits.js').Edit>> }} EditsLane
  */
 /**
  * Page state for one signed-in identity, or for none. threads and sending are also read with the
@@ -73,7 +74,7 @@ export const SHARED_CHANNELS = [
  * The page's own state, which outlives identities.
  * @typedef {{ epoch: number, selection: number, branchSelection: number, pending: Pending | null, signIn: AbortController | null, changeQueued: boolean,
  *   snapshotRead: { controller: AbortController, interrupted: boolean } | null,
- *   liveTimer: number | null, rootStatusDirty: boolean, presence: Map<string, import('../settings/agent-activity.js').Presence>, presenceAvailable: boolean,
+ *   liveTimer: number | null, rootStatusDirty: boolean, visibleDirty: boolean, presence: Map<string, import('../settings/agent-activity.js').Presence>, presenceAvailable: boolean,
  *   presenceObservedAt: string | null, presenceReceivedAt: number, activityRenderedAt: number,
  *   presencePending: { stale: boolean } | null, presenceRequestedAt: number }} PageState
  * @typedef {PageState & IdentityState} ChatState
@@ -209,7 +210,7 @@ export function identityState(me, selected) {
       error: '',
       resolving: new Set(),
     },
-    edits: { cursor: null, target: 0n, running: false },
+    edits: { cursor: null, target: 0n, running: false, reads: new Set() },
     ownBrowserReads: 0n,
   };
 }
@@ -227,6 +228,7 @@ export function createChatState() {
     snapshotRead: null,
     liveTimer: null,
     rootStatusDirty: false,
+    visibleDirty: false,
     presence: new Map(),
     presenceAvailable: false,
     presenceObservedAt: null,

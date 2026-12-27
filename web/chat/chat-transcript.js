@@ -53,7 +53,7 @@ import { groupedView, messageView, updateTopicActions } from './chat-messages.js
  * @typedef {{ prefix: 'main', view: Feed, row: RowView, chrome: (preview: boolean) => void }
  *   | { prefix: 'topic', view: Branch, row: RowView, chrome: (preview: boolean) => void }} TranscriptPane
  * A position captured before a layout change replaces the transcript's current place.
- * @typedef {{ pin?: boolean, added?: boolean, position?: FeedPosition | null, pendingOnly?: boolean }} RenderOptions
+ * @typedef {{ pin?: boolean, added?: boolean, position?: FeedPosition | null, pendingOnly?: boolean, deferMetadata?: boolean }} RenderOptions
  */
 
 // The conversation's kind as its heading names it.
@@ -274,18 +274,24 @@ function settleTranscript(chat, prefix, { list, added, entered, settled }) {
   chat.motion.messages(list, { context: PANES[prefix].context(state), animate: added, settled });
   if (entered) chat.motion.enter(entered.querySelector('[data-send-key]') || entered);
 }
+// Appending a preview at the end reveals no saved rows. Pinning a reader who
+// scrolled away can bring other messages into view, so keep that metadata refresh.
+/** @param {ChatState} state @param {HTMLElement} scroll @param {RenderOptions} options */
+function needsMetadata(state, scroll, { pendingOnly, deferMetadata }) {
+  if (deferMetadata || state.syncing) return false;
+  return !pendingOnly || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight > 2;
+}
+
 // Renders a transcript in seq order (day dividers, a row per message, then the pending send)
 // and keeps the reader's place. Arrivals from others are marked new as they appear, so the
 // unread divider never moves rows after they show.
 /** @param {Chat} chat @param {TranscriptPane} pane @param {RenderOptions} options */
-function renderTranscript(chat, pane, { pin, added = false, position, pendingOnly }) {
+function renderTranscript(chat, pane, options) {
+  const { pin, added = false, position } = options;
   const { prefix, view } = pane,
     list = $(PANES[prefix].list),
     scroll = $(PANES[prefix].scroll);
-  // Appending a local preview at the end reveals no saved rows. Pinning a reader who
-  // scrolled away can bring other messages into view, so keep that metadata refresh.
-  const previewAtEnd =
-    pendingOnly && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 2;
+  const refresh = needsMetadata(chat.state, scroll, options);
   const { pinned, anchor } = readPlace(scroll, prefix, { pin, position }),
     focus = focusMark(list);
   const messages = [...view.items.values()].sort((a, b) => a.seq - b.seq);
@@ -300,7 +306,8 @@ function renderTranscript(chat, pane, { pin, added = false, position, pendingOnl
   markOwnLatest(list, mine);
   countArrivals(view, { pinned, added, fresh: fresh.length });
   if (added) chat.unread.arrived(fresh);
-  chat.unread.rendered();
+  if (refresh) chat.unread.decorate();
+  else chat.unread.rendered();
   if (!position || scroll.getClientRects().length) finishScroll(scroll, anchor, pinned);
   settleTranscript(chat, prefix, {
     list,
@@ -308,7 +315,7 @@ function renderTranscript(chat, pane, { pin, added = false, position, pendingOnl
     entered: preview && preview !== before ? preview : null,
     settled,
   });
-  if (!chat.state.syncing && !previewAtEnd) void refreshVisibleMetadata(chat);
+  if (refresh) void refreshVisibleMetadata(chat);
 }
 // A channel row: the message, and below it the reply button, which a DM has none of.
 /**
@@ -459,6 +466,6 @@ async function refreshVisibleMetadata(chat) {
   if (epoch !== state.epoch || !results.some((result) => result === false)) return;
   // Navigation can render outside the main refresh. A failed lookup still
   // needs its short retry rather than waiting for the next healthy-stream check.
-  state.rootStatusDirty = true;
+  state.visibleDirty = true;
   if (!state.syncing) chat.actions.scheduleLive(CHANGE_INTERVAL);
 }

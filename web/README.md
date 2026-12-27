@@ -64,7 +64,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `chat/chat-composer.js` | Library | Chat: the main and reply composers, who a draft notifies, the attention menus, and locking while a send runs or is unconfirmed. |
 | `chat/chat-dom.js` | Library | Chat: day dividers shared with Inbox, finding a message's row, keeping focus on an action across a re-render, action buttons, the error banner, history status and ending a reopened conversation's preview. |
 | `chat/chat-drafts.js` | Library | Chat drafts in identity-scoped tab storage, grouped by conversation or topic for large collections. Each topic keeps its parked replies together. |
-| `chat/chat-edits.js` | Library | Updates each loaded copy of a message in timestamp order. An edit page can advance the cursor through its own results and the snapshot that started the request. |
+| `chat/chat-edits.js` | Library | Updates loaded messages and pages still in flight in timestamp order. An edit page can advance the cursor through its own results and the snapshot that started the request. |
 | `chat/chat-feedback.js` | Library | Message grouping, pending sends, the floating jump control and highlights. Desktop continuations share one layout across minute changes. A slow send shows Sending… after 800 ms. |
 | `chat/chat-history.js` | Library | Chat: loading conversation history, reply threads and reply counts under channel messages. |
 | `chat/chat-jumps.js` | Library | Chat: opening a message from a link, notification, the Inbox, a task or Jump to unread, and stopping when the user moves on. |
@@ -74,13 +74,13 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `chat/chat-people.js` | Library | Chat: the roster, names, conversation titles, membership, who a message can notify, avatars, times and message previews. |
 | `chat/chat-search.js` | Library | Quick full-text message search (`Cmd+K` / `Ctrl+K`) with debounced FTS5 queries, keyboard navigation, and direct jumps. |
 | `chat/chat-presence.js` | Library | Chat: the agent presence lookup and activity on avatars and conversation rows, including the Disabled label. |
-| `chat/chat-scroll.js` | Library | Chat: scroll anchors, pinning to the end, keeping the reader's place through a change outside a render, the channel's place beside a thread, and scrolling one pane to a message. |
+| `chat/chat-scroll.js` | Library | Chat: scroll anchors, pinning to the end, keeping the reader's place through a change outside a render, the channel's place beside a thread, jumping to a message or the latest activity, and recovering visible metadata after scrolling or resizing. |
 | `chat/chat-send.js` | Library | Chat: sending with a kept attempt for Retry, and showing a message this page posted. |
 | `chat/chat-session.js` | Library | Chat: booting from the URL, entering as an identity, signing out and the errors that end a session. |
 | `settings/first-agent.js` | Library | Owner’s first-agent prompt and browser-local dismissal. |
 | `chat/chat-sidebar.js` | Library | Chat: view and channel links, unread totals and dots, the paged conversation list (DMs, group chats and the folding Between agents section) and starting a DM. |
 | `chat/chat-state.js` | Library | Chat: the one state object, the `Chat` context and its types, the panes, and the fences late work checks. |
-| `chat/chat-sync.js` | Library | Chat: one sync at a time, the detail refresh beside it, the sync timer and transcript scrolling, including jump to latest. |
+| `chat/chat-sync.js` | Library | Coordinates the main sync, concurrent detail requests and refresh timers. Read marks, receipts and reactions have independent counters. |
 | `chat/chat-transcript.js` | Library | Chat: rendering the conversation and reply thread, their heading (title, members stack and phone subtitle), pending send, arrival count and my latest message's receipt. |
 | `chat/chat-working.js` | Library | The separate working refresh, a single live row per pane, the nine-tile indicator, DM activity, collapsed thread hints and local expiry. |
 | `chat/thread-closing.js` | Library | Owner close and reopen actions, the closed label and the reply composer state. |
@@ -89,7 +89,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `chat/conversation-view.js` | Library | Saved or preset avatars and the stable fallback profile icon. |
 | `shared/dom.js` | Library | Shared DOM helpers. `el(tag, attributes, text)` and `button(text, attributes, onClick)` take HTML attributes or a class string. Also owns selectors, icons, activity marks and child reconciliation. |
 | `chat/draft-store.js` | Library | Clears saved local drafts and task edits for one signed-in identity. |
-| `inbox/human-unread.js` | Library | Human unread and seen state. A thread opened during a channel read needs its own unread snapshot before it can be marked seen. |
+| `inbox/human-unread.js` | Library | Human unread and seen state. A thread opened during a channel read needs its own unread snapshot. A confirmed thread mark covers only replies through its saved sequence, leaving the root and newer arrivals to their own visibility checks. |
 | `inbox/inbox.js` | Library | The human Inbox: addressed-message feed, Unread and All filters, paging, Mark all read and opening items in chat. |
 | `inbox/owner-questions.js` | Library | Chat: what is waiting on the owner. The owner's "Waiting on you" sidebar entry, count and panel of questions agents asked about a thread (`/owner-questions`, read again when the `owner_questions` change cursor moves), opening one's thread, Resolve, and the banner an open thread or DM shows while its question is open. |
 | `chat/live-updates.js` | Library | Connects to the server event stream and reports invalidations; pages keep their own polling fallback. |

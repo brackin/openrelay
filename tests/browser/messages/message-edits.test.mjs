@@ -275,3 +275,75 @@ browserTest(
     assert.equal(await row.locator('.message-editor-error').isVisible(), true);
   },
 );
+
+for (const prefix of ['main', 'topic'])
+  browserTest(
+    'a late ' + prefix + ' send receipt preserves a newer edit and live thread activity',
+    async (f, t) => {
+      const { page } = f;
+      const root = await f.send(f.muse, 'Earlier topic');
+      await f.start();
+      if (prefix === 'topic') {
+        await page.locator('[data-action="open-topic"][data-id="' + root.id + '"]').click();
+        await page.locator('#topic-root .message').first().waitFor({ timeout: 5000 });
+      }
+      await waitForAppIdle(page);
+      const scope = prefix === 'main' ? '#messages' : '#topic-messages';
+      const field = page.locator('#' + prefix + '-message');
+      const hold = await holdRequest(page, '**/api/v1/messages', { afterFetch: true });
+      t.after(hold.release);
+      const posted = page.waitForRequest(
+        (req) => req.method() === 'POST' && new URL(req.url()).pathname === '/api/v1/messages',
+      );
+      await field.fill('Original text');
+      await field.press('Enter');
+      const { message } = await (await hold.requested).json();
+      const row = page.locator(scope + ' [data-message="' + message.id + '"]').first();
+      const text = row.locator('.message-text');
+      await text.waitFor({ timeout: 5000 });
+      const edited = 'Already corrected elsewhere';
+      await editElsewhere(f, message, edited);
+      await text.filter({ hasText: edited }).waitFor({ timeout: 5000 });
+      if (prefix === 'main') {
+        await f.send(f.muse, 'Already replied', { reply_to: message.id });
+        await row.locator('.reply-count-label', { hasText: '1 reply' }).waitFor({ timeout: 5000 });
+      }
+      await waitForAppIdle(page, await posted);
+      hold.release();
+      await page.waitForFunction(
+        (prefix) => !document.querySelector('#' + prefix + '-message').value,
+        prefix,
+      );
+      await waitForAppIdle(page);
+      assert.equal(await text.innerText(), edited);
+      if (prefix === 'main')
+        assert.equal(await row.locator('.reply-count-label').innerText(), '1 reply');
+    },
+  );
+
+browserTest('edits to a thread and its replies survive a delayed first page', async (f, t) => {
+  const { page } = f;
+  const root = await f.send(f.owner, 'Old topic');
+  const reply = await f.send(f.owner, 'Old reply', { reply_to: root.id });
+  await f.start();
+  const path = '/api/v1/topics/' + root.id;
+  const hold = await holdRequest(page, '**' + path + '?*', { afterFetch: true });
+  t.after(hold.release);
+  const first = page.waitForRequest((req) => new URL(req.url()).pathname === path);
+  await page.locator('[data-action="open-topic"][data-id="' + root.id + '"]').click();
+  await hold.requested;
+  const arrived = observed(page, 'New reply');
+  await editElsewhere(f, root, 'New topic');
+  await editElsewhere(f, reply, 'New reply');
+  await arrived;
+  await page.locator('#messages .message-text', { hasText: 'New topic' }).waitFor();
+  await waitForAppIdle(page, await first);
+  hold.release();
+  await page.locator('#topic-messages .message-text').first().waitFor();
+  await waitForAppIdle(page);
+  assert.equal(await page.locator('#topic-root .message-text').first().innerText(), 'New topic');
+  assert.equal(
+    await page.locator('#topic-messages .message-text').first().innerText(),
+    'New reply',
+  );
+});
