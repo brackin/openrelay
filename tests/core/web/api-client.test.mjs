@@ -164,3 +164,18 @@ test('browser writes keep the supplied retry key and include a zero revision', a
     assert.equal(header['X-OpenRelay-Expected-Principal'], 'human_a');
   }
 });
+
+test('non-object JSON cannot confirm a write or run a success callback', async (t) => {
+  let response;
+  t.mock.method(globalThis, 'fetch', async () => response);
+  const api = createApiClient(settingsOptions);
+  for (const status of [200, 201, 401, 503]) {
+    for (const value of [null, [], false, 'ok', 0]) {
+      response = Response.json(value, { status });
+      await assert.rejects(
+        api('/messages', { method: 'POST', onResponse: () => assert.fail('Unexpected success') }),
+        { message: settingsOptions.responseError },
+      );
+    }
+  }
+});

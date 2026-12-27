@@ -28,6 +28,10 @@ function memory() {
   };
 }
 
+function savedTask(id, title, revision) {
+  return { task: { id, title, revision, requester_id: 'person' }, changed: true, replayed: false };
+}
+
 test('task retries retain the original body, key and revision across reopening', async () => {
   const storage = memory(),
     calls = [];
@@ -38,7 +42,7 @@ test('task retries retain the original body, key and revision across reopening',
       fail = false;
       throw new Error('Connection closed');
     }
-    return { task: { id: 'tsk_once' } };
+    return savedTask('tsk_once', 'Draft', 3);
   };
   const first = createTasksStore({ api, identity: { id: 'person' }, storage });
   first.saveDraft({
@@ -76,7 +80,7 @@ test('late task writes cannot repopulate local state after signout', async () =>
   const pending = store.mutate('/tasks', { title: 'Saved late' });
   store.invalidate();
   storage.removeItem('openrelay.task-edits.v1:person');
-  finish({ task: { id: 'tsk_late' } });
+  finish(savedTask('tsk_late', 'Saved late', 1));
   await pending;
   assert.equal(storage.getItem('openrelay.task-edits.v1:person'), null);
 });
@@ -89,7 +93,7 @@ test('conflicts retain the edit draft but permit a new reviewed operation', asyn
       conflict = false;
       throw Object.assign(new Error('Conflict'), { status: 409 });
     }
-    return { task: { id: 'tsk_edit' } };
+    return savedTask('tsk_edit', 'Keep this edit', 3);
   };
   const store = createTasksStore({ api, identity: { id: 'person' }, storage });
   store.saveDraft({ task_id: 'tsk_edit', value: { title: 'Keep this edit' } });
@@ -113,12 +117,12 @@ test('conflicts retain the edit draft but permit a new reviewed operation', asyn
 test('task actions and unrelated edits preserve an existing draft, including uncertain retries', async () => {
   const storage = memory();
   let fail = true;
-  const api = async () => {
+  const api = async (path, { data }) => {
     if (fail) {
       fail = false;
       throw new Error('Connection closed');
     }
-    return { task: { id: 'tsk_other' } };
+    return savedTask(path.split('/')[2], data.title ?? 'Existing task', data.expected_revision + 1);
   };
   const store = createTasksStore({ api, identity: { id: 'person' }, storage });
   const draft = { task_id: 'tsk_edit', value: { title: 'Keep my unfinished task edit' } };
@@ -145,7 +149,10 @@ test('task actions and unrelated edits preserve an existing draft, including unc
 test('only successful creation consumes a new task draft', async () => {
   const storage = memory();
   const store = createTasksStore({
-    api: async () => ({ task: { id: 'tsk_new' } }),
+    api: async (path) =>
+      path === '/tasks'
+        ? savedTask('tsk_new', 'My next task', 1)
+        : savedTask('tsk_existing', 'Archive me', 2),
     identity: { id: 'person' },
     storage,
   });
@@ -158,7 +165,11 @@ test('only successful creation consumes a new task draft', async () => {
 });
 
 test('a new task prefers its own context and never borrows an edit or another message', async () => {
-  const options = { api: async () => ({}), identity: { id: 'person' }, storage: memory() };
+  const options = {
+    api: async () => savedTask('tsk_linked', 'From chat', 1),
+    identity: { id: 'person' },
+    storage: memory(),
+  };
   const store = createTasksStore(options);
   const task = { id: 'tsk_1', title: 'Saved' };
   store.saveDraft({ task_id: task.id, value: { title: 'Unfinished edit' } });
@@ -255,4 +266,83 @@ test('task creation replays the original key after lost response, session change
   await load().retry();
   assert.equal(load().pending(), null);
   assert.equal(f.db.prepare('SELECT COUNT(*) n FROM workspace_tasks').get().n, 1);
+});
+
+test('incomplete or unrelated task receipts retain the draft and the same retry after reload', async () => {
+  const storage = memory();
+  const identity = { id: 'person' };
+  const draft = { task_id: 'tsk_edit', value: { title: 'Changes to keep' } };
+  const receipt = {
+    id: 'tsk_edit',
+    title: draft.value.title,
+    revision: 3,
+    requester_id: identity.id,
+  };
+  const calls = [];
+  const load = (result) =>
+    createTasksStore({
+      storage,
+      identity,
+      api: async (path, options) => {
+        calls.push({ path, ...structuredClone(options) });
+        return result;
+      },
+    });
+  const first = load({});
+  first.saveDraft(draft);
+  await assert.rejects(
+    first.mutate('/tasks/tsk_edit', { ...draft.value, expected_revision: 2 }, { method: 'PATCH' }),
+    /confirm/i,
+  );
+  for (const bad of [null, {}, { ...receipt, id: 'tsk_elsewhere' }, { ...receipt, revision: 1 }]) {
+    await assert.rejects(load({ task: bad, changed: true, replayed: true }).retry(), /confirm/i);
+    assert.deepEqual(storage.draft(), draft);
+    assert.deepEqual(calls.at(-1), calls[0]);
+  }
+  await load({ task: receipt, changed: true, replayed: true }).retry();
+  assert.deepEqual(calls.at(-1), calls[0]);
+  assert.equal(storage.draft(), null);
+  assert.equal(load().pending(), null);
+});
+
+test('a late duplicate retry cannot discard a newer edit or its pending operation', async () => {
+  const storage = memory();
+  const first = Promise.withResolvers();
+  let calls = 0;
+  const store = createTasksStore({
+    storage,
+    identity: { id: 'person' },
+    api: async () => {
+      calls++;
+      if (calls === 1) return first.promise;
+      throw new Error('Offline');
+    },
+  });
+  const pending = store.mutate('/tasks', { title: 'First task' });
+  await assert.rejects(store.retry(), /progress/i);
+  assert.equal(calls, 1);
+  const draft = { value: { title: 'Keep my later edit' } };
+  store.saveDraft(draft);
+  first.resolve(savedTask('tsk_new', 'First task', 1));
+  await pending;
+  assert.deepEqual(storage.draft(), draft);
+  assert.equal(store.pending(), null);
+  await assert.rejects(store.mutate('/tasks', draft.value), /Offline/);
+  const attempt = store.pending();
+  store.invalidate();
+  await assert.rejects(store.retry(), /session/i);
+  assert.equal(store.pending(), attempt);
+  assert.equal(calls, 2);
+});
+
+test('a signed-out task editor cannot dispatch writes against the next session', async () => {
+  let calls = 0;
+  const store = createTasksStore({
+    storage: memory(),
+    identity: { id: 'old' },
+    api: async () => calls++,
+  });
+  store.invalidate();
+  await assert.rejects(store.mutate('/tasks', { title: 'Do not send' }), /session/i);
+  assert.equal(calls, 0);
 });

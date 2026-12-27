@@ -153,6 +153,12 @@ async function enter(chat) {
   chat.liveUpdates.start(me.id);
   await refresh(chat, true, opening);
 }
+// A same-page sign-in may supersede a slow session exchange.
+/** @param {Chat} chat @param {string | null} key @param {number} epoch */
+async function openSession(chat, key, epoch) {
+  if (key) await chat.api('/session', { method: 'POST', data: { access_key: key } });
+  if (epoch === chat.state.epoch) await enter(chat);
+}
 // hash is the address's, or a same-page link's that a route update has since replaced.
 /** @param {Chat} chat @param {string} [hash] */
 export async function boot(chat, hash = location.hash) {
@@ -171,18 +177,13 @@ export async function boot(chat, hash = location.hash) {
     replyFrom: params.get('replyFrom'),
   };
   const key = params.get('access_key') || params.get('key');
-  if (key) {
-    history.replaceState(null, '', location.pathname + location.search);
-    // Fence old identity requests before exchanging a same-page private link.
-    leave(chat);
-  }
+  if (key) history.replaceState(null, '', location.pathname + location.search);
+  // Even an empty key link rechecks the cookie. Remove the previous view, including
+  // hidden reply editors, before a fresh session can start loading.
+  if (key || state.me) leave(chat);
   const epoch = state.epoch;
   try {
-    if (key) {
-      await chat.api('/session', { method: 'POST', data: { access_key: key } });
-      if (epoch !== state.epoch) return;
-    }
-    await enter(chat);
+    await openSession(chat, key, epoch);
   } catch (error) {
     if (epoch !== state.epoch) return;
     // The sign-in page already checks whether this instance needs its first owner.

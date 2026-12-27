@@ -18,6 +18,7 @@ Edit the page markup in [public/](../public/README.md). The Tasks panel and its 
 
 - Each page controller owns its identity and view lifetime. Match late responses to the session that started them. An Inbox filter change replaces the page request, while Mark all read belongs to the signed-in person. Leaving an agent mailbox cancels its search timer and discards its selection and outstanding reads.
 - Transport (`shared/api-client.js`, `chat/live-updates.js`) stays independent of page state. Reuse the receipt, unread, reaction and media helpers instead of re-reading message state.
+- Retain the original key, input and version while a write is uncertain. Check a matching receipt before clearing a draft. An open editor must keep its original version even if another tab changes the record. Apply a question resolution only to the same `asked_at` and keep thread completion state per topic.
 - Render user content as DOM text: `messages/message-formatting.js` never interprets message HTML.
 - New browser modules are picked up automatically by `config/tsconfig.browser.json`. The service worker uses `config/tsconfig.sw.json`. Add each module to the table below.
 - Chat actions take the `Chat` context from `chat/chat-state.js` as their first argument and hold no state of their own. A module calls one that imports it through `chat.actions`, which `conversations.js` binds.
@@ -59,7 +60,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `chat/chat-composer.js` | Library | Chat: the main and reply composers, who a draft notifies, the attention menus, and locking while a send runs or is unconfirmed. |
 | `chat/chat-dom.js` | Library | Chat: day dividers shared with Inbox, finding a message's row, keeping focus on an action across a re-render, action buttons, the error banner, history status and ending a reopened conversation's preview. |
 | `chat/chat-drafts.js` | Library | Chat drafts in identity-scoped tab storage, grouped by conversation or topic for large collections. Each topic keeps its parked replies together. |
-| `chat/chat-edits.js` | Library | Chat: keeping edited messages current: after a sync, reads `/browser/edits` when the `edits` counter moved and puts the new text into every loaded copy of a message, as it does with a save from this page. |
+| `chat/chat-edits.js` | Library | Updates each loaded copy of a message in timestamp order. An edit page can advance the cursor through its own results and the snapshot that started the request. |
 | `chat/chat-feedback.js` | Library | Message grouping, pending sends, the floating jump control and highlights. Desktop continuations share one layout across minute changes. A slow send shows Sending… after 800 ms. |
 | `chat/chat-history.js` | Library | Chat: loading conversation history, reply threads and reply counts under channel messages. |
 | `chat/chat-jumps.js` | Library | Chat: opening a message from a link, notification, the Inbox, a task or Jump to unread, and stopping when the user moves on. |
@@ -89,6 +90,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `chat/live-updates.js` | Library | Connects to the server event stream and reports invalidations; pages keep their own polling fallback. |
 | `messages/message-formatting.js` | Library | Text-to-DOM formatting, URL validation, compact source links and plain previews. Inline formatting and media detection share the same code and literal tag boundaries. |
 | `shared/code-copy.js` | Library | The copy button in the corner of a message's code block. |
+| `messages/send-receipt.js` | Checks that chat and agent-test responses match the attempted sender, key and destination before clearing retry state. |
 | `messages/message-editing.js` | Library | Editing your own text message: the Edit action in the floating bar, the inline editor (Enter saves, Shift+Enter adds a line, Escape cancels) and the quiet "edited" label beside the time. |
 | `messages/message-collapse.js` | Library | Folds a long text message to its first lines with Show more, measured by one ResizeObserver. |
 | `messages/message-media.js` | Library | Safe inline GIF and image previews and links, with per-image play and pause. |

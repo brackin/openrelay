@@ -609,21 +609,22 @@ test(
 );
 
 test(
-  'task writes retry once with the same payload, responsive details and dialogs keep focus',
+  'task retries preserve the payload across a dropped and mismatched response and dialogs keep focus',
   { timeout: 70000 },
   async (t) => {
     const f = await fixture(t),
       { page } = f;
     await tasks(page);
     const attempts = [];
-    let dropped = false;
     await page.route('**/api/v1/tasks', async (route) => {
       if (route.request().method() !== 'POST') return route.continue();
       attempts.push(route.request().postDataJSON());
       const response = await route.fetch();
-      if (!dropped) {
-        dropped = true;
-        return route.abort('failed');
+      if (attempts.length === 1) return route.abort('failed');
+      if (attempts.length === 2) {
+        const receipt = await response.json();
+        receipt.task.requester_id = 'another_person';
+        return route.fulfill({ response, json: receipt });
       }
       return route.fulfill({ response });
     });
@@ -631,9 +632,14 @@ test(
     await page.locator('#task-title-input').fill('Exactly one task');
     await dialogButton(page, 'Create task').click();
     await button(page, 'Retry save').click();
+    await waitForAppIdle(page);
+    assert.equal(await page.locator('.task-dialog').isVisible(), true);
+    assert.equal(await page.locator('#task-title-input').inputValue(), 'Exactly one task');
+    await button(page, 'Retry save').click();
     await page.locator('.task-detail h2').filter({ hasText: 'Exactly one task' }).waitFor();
-    assert.equal(attempts.length, 2);
+    assert.equal(attempts.length, 3);
     assert.deepEqual(attempts[1], attempts[0]);
+    assert.deepEqual(attempts[2], attempts[0]);
     for (const width of [1280, 960, 736, 390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       await page.emulateMedia({ reducedMotion: 'reduce' });

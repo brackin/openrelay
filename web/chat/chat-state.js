@@ -65,7 +65,8 @@ export const SHARED_CHANNELS = [
  *   channelErrors: Map<string, { thread_id: string, message: string }>, threadPages: { next: string, hasMore: boolean }[],
  *   threadBusy: boolean, threadRefreshQueued: boolean, threadListDirty: boolean, feed: Feed, transcripts: Map<string, Element[]>, branch: Branch | null, pollPage: number,
  *   drafts: Map<string, Draft>, draftGroups?: { saved: Map<string, string>, retry: boolean } | null,
- *   sending: Set<string | null>, syncing: boolean, forceSync: boolean, changes: Changes | null,
+ *   sending: Set<string | null>, closingTopics: Set<string>,
+ *   editor: import('../messages/message-editing.js').Editor | null, syncing: boolean, forceSync: boolean, changes: Changes | null,
  *   detailsRunning: boolean, detailsChanges: Changes | null,
  *   detailsPending: { snapshot: Changes, force: boolean, metadataFresh: boolean } | null, metadataAt: number, retryDelay: number,
  *   working: Working, questions: Questions, edits: EditsLane, ownBrowserReads: bigint }} IdentityState
@@ -189,6 +190,8 @@ export function identityState(me, selected) {
     drafts: new Map(),
     draftGroups: undefined,
     sending: new Set(),
+    closingTopics: new Set(),
+    editor: null,
     syncing: false,
     forceSync: false,
     changes: null,

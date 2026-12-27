@@ -7,6 +7,7 @@
 /** @import { Branch, Chat, ChatState, PaneName } from './chat-state.js' */
 import { rejected, unauthorized } from '../shared/api-client.js';
 import { $ } from '../shared/dom.js';
+import { confirmedText } from '../messages/send-receipt.js';
 import { PANES, stillOpen } from './chat-state.js';
 import { messageTooLong } from '../../scripts/shared/message-text.mjs';
 import { selectedThread } from './chat-people.js';
@@ -45,7 +46,12 @@ export function receivePostedMessage(chat, message) {
  * @param {{ key: string | null, value: Draft, thread: Thread | null | undefined }} send
  */
 function canSend(state, prefix, { key, value, thread }) {
-  return Boolean(key) && !state.sending.has(key) && sendable(state, prefix, { value, thread });
+  if (!key || state.sending.has(key) || !sendable(state, prefix, { value, thread })) return false;
+  if (!messageTooLong(value.text)) return true;
+  const status = part(prefix, 'send-error');
+  status.textContent = 'This message is too long. Shorten it before sending.';
+  status.hidden = false;
+  return false;
 }
 // A new attempt for the draft, to the people it notifies. A draft whose chosen people all left
 // opens the attention menu instead. Returns whether the attempt was made.
@@ -154,15 +160,6 @@ function settleSend(chat, prefix, { key, confirmed, refocus }) {
     if (refocus()) part(prefix, 'message').focus({ preventScroll: true });
   }
 }
-/** @param {ChatState} state @param {Message | undefined} message */
-function checkSender(state, message) {
-  if (message?.sender_id && message.sender_id !== state.me?.id) {
-    console.warn(JSON.stringify({ code: 'sender_mismatch' }));
-    throw Object.assign(Error('The sender changed. Check the conversation before retrying.'), {
-      code: 'identity_changed',
-    });
-  }
-}
 /** @param {Chat} chat @param {PaneName} prefix */
 export async function send(chat, prefix) {
   const { state, api } = chat;
@@ -171,11 +168,6 @@ export async function send(chat, prefix) {
     thread = selectedThread(state, prefix),
     status = part(prefix, 'send-error');
   if (!canSend(state, prefix, { key, value, thread })) return;
-  if (messageTooLong(value.text)) {
-    status.textContent = 'This message is too long. Shorten it before sending.';
-    status.hidden = false;
-    return;
-  }
   if (!value.attempt && !prepareAttempt(chat, prefix, { value, thread })) return;
   const epoch = state.epoch,
     attempt = /** @type {SendAttempt} Made above if there was none. */ (value.attempt),
@@ -195,9 +187,13 @@ export async function send(chat, prefix) {
   try {
     const result = await request;
     if (epoch !== state.epoch) return;
-    checkSender(state, result.message);
+    const message = confirmedText(result.message, {
+      ...attempt.data,
+      key: attempt.key,
+      sender: state.me?.id,
+    });
     confirmed = true;
-    confirmSend(chat, prefix, { key, value, message: result.message, delivery: result.delivery });
+    confirmSend(chat, prefix, { key, value, message, delivery: result.delivery });
   } catch (error) {
     if (epoch !== state.epoch) return;
     failSend(chat, prefix, { key, value, error });

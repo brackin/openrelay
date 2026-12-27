@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { browserTest, trackRequests, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  holdRequest,
+  trackRequests,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 
 // An agent asks the owner about a topic, or clears its question, as an agent would over HTTP.
 async function question(f, agent, root, text) {
@@ -173,5 +178,38 @@ browserTest(
     await banner.waitFor({ state: 'hidden' });
     await other.close();
     assert.deepEqual(errors, []);
+  },
+);
+
+browserTest(
+  'a delayed resolution never removes a newer question on the same thread',
+  async (f, t) => {
+    const { page } = f;
+    const root = await f.send(f.owner, 'The same decision thread');
+    await question(f, f.muse, root, 'First question?');
+    await f.start();
+    await page.click('#waiting-link');
+    const row = page.locator(`#waiting-panel [data-owner-question="${root.id}"]`);
+    await row.waitFor();
+    const hold = await holdRequest(page, '**/api/v1/topics/' + root.id + '/owner-question', {
+      afterFetch: true,
+    });
+    t.after(hold.release);
+    const pending = page.waitForRequest((req) => req.method() === 'DELETE');
+    await row.locator('.waiting-resolve').click();
+    assert.equal((await hold.requested).status(), 200);
+    await question(f, f.grok, root, 'New question after the first was resolved?');
+    await row.getByText('New question after the first was resolved?').waitFor();
+    await waitForAppIdle(page, await pending);
+    hold.release();
+    await waitForAppIdle(page);
+    assert.equal(await row.count(), 1);
+    assert.equal(
+      await row.locator('.waiting-question').innerText(),
+      'New question after the first was resolved?',
+    );
+    assert.equal(await page.locator('#waiting-count').innerText(), '1');
+    await row.locator('.waiting-resolve').click();
+    await row.waitFor({ state: 'detached' });
   },
 );

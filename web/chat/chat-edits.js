@@ -22,7 +22,8 @@ export function applyEdits(chat, edits) {
       state.branch?.items.get(id),
       state.branch?.root.id === id ? state.branch.root : null,
     ])
-      if (message) Object.assign(message, { content, edited_at });
+      if (message && (!message.edited_at || message.edited_at < edited_at))
+        Object.assign(message, { content, edited_at });
   renderFeed(chat);
   renderBranch(chat);
 }
@@ -56,17 +57,45 @@ export function refreshEdits(chat, snapshot) {
       if (epoch === state.epoch) lane.running = false;
     });
 }
+/** @param {{ items: Edit[], has_more:boolean }} page */
+function editPage(page) {
+  return (
+    typeof page.has_more === 'boolean' &&
+    Array.isArray(page.items) &&
+    page.items.every(
+      (item) =>
+        typeof item?.id === 'string' &&
+        typeof item.content === 'string' &&
+        typeof item.edited_at === 'string' &&
+        Number.isFinite(Date.parse(item.edited_at)),
+    )
+  );
+}
+
+/** @param {{ items: Edit[], has_more:boolean, next_cursor: string }} page
+ * @param {bigint} after @param {bigint} covered */
+function editCursor(page, after, covered) {
+  const next = cursor(page.next_cursor);
+  if (
+    next === null ||
+    !editPage(page) ||
+    (page.items.length ? next <= after : next !== after || page.has_more)
+  )
+    throw new Error('Couldn’t load the latest message edits. Try syncing again.');
+  return page.has_more || next > covered ? next : covered;
+}
+
 /** Reads and applies every page of edits up to the latest snapshot's. @param {Chat} chat @param {number} epoch */
 async function catchUp(chat, epoch) {
   const { state } = chat,
     lane = state.edits;
   while (lane.cursor !== null && lane.cursor < lane.target) {
+    // A snapshot that arrives during this request can name an edit the response never saw.
+    const covered = lane.target;
     const page = await chat.api(`/browser/edits?after=${lane.cursor}&limit=100`);
     if (epoch !== state.epoch) return;
+    const next = editCursor(page, lane.cursor, covered);
     if (page.items.length) applyEdits(chat, page.items);
-    const next = cursor(page.next_cursor) ?? lane.target;
-    if (page.has_more && next <= lane.cursor) return;
-    // The last page covers every edit so far, so the cursor can rest at the snapshot's.
-    lane.cursor = page.has_more || next > lane.target ? next : lane.target;
+    lane.cursor = next;
   }
 }

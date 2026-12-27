@@ -16,6 +16,7 @@ import {
 import { forgetConversation, renderCurrentChannel } from './chat-navigation.js';
 import { renderSidebar } from './chat-sidebar.js';
 import { refresh } from './chat-sync.js';
+import { customChannel } from './chat-state.js';
 
 const labels = {
   create: 'Create channel',
@@ -53,6 +54,31 @@ function applyChannel(chat, thread, created) {
   if (created) void chat.actions.selectConversation(thread.id);
   else if (state.selected === thread.id) renderCurrentChannel(chat);
   renderSidebar(chat);
+}
+
+/** @param {Thread['members']} people @param {string[]} invited */
+function checkInvites(people, invited) {
+  if (
+    !Array.isArray(people) ||
+    !people.every((person) => person?.id && typeof person.name === 'string') ||
+    !invited.every((id) => people.some((person) => person.id === id))
+  )
+    throw new Error('Couldn’t confirm the channel members. Check the list and try again.');
+}
+
+/** @param {{thread?:Thread, replayed?:boolean}} result @param {{title:string, members:string[]}} data */
+function createdChannel({ thread, replayed }, data) {
+  // A replay can refer to a channel renamed since the first attempt.
+  if (
+    !thread ||
+    !customChannel(thread.id) ||
+    thread.kind !== 'group' ||
+    !thread.title ||
+    (!replayed && thread.title !== data.title)
+  )
+    throw new Error('Couldn’t confirm the new channel. Try again with the same name and members.');
+  checkInvites(thread.members, data.members);
+  return thread;
 }
 
 // The dialog owns the pending edit. Only confirmed changes go into chat state.
@@ -226,22 +252,25 @@ class ChannelDialog {
     }
   }
 
+  /** @param {{title:string, members:string[]}} data */
+  async create(data) {
+    // Retrying a lost response must open the original channel.
+    const body = JSON.stringify(data);
+    if (this.createBody !== body) {
+      this.createBody = body;
+      this.createKey = crypto.randomUUID();
+    }
+    const result = await this.chat.api('/channels', { method: 'POST', data, key: this.createKey });
+    return createdChannel(result, data);
+  }
+
   /** @returns {Promise<Thread|null>} */
   async save() {
     const { mode, channel, chosen, name } = this,
       { api } = this.chat;
     const title = name.value.trim(),
       invited = [...chosen].sort();
-    if (mode === 'create') {
-      const data = { title, members: invited },
-        body = JSON.stringify(data);
-      // Retrying a lost response must open the original channel.
-      if (this.createBody !== body) {
-        this.createBody = body;
-        this.createKey = crypto.randomUUID();
-      }
-      return (await api('/channels', { method: 'POST', data, key: this.createKey })).thread;
-    }
+    if (mode === 'create') return this.create({ title, members: invited });
     if (!channel) throw new Error('Open the channel again.');
     const path = '/threads/' + encodeURIComponent(channel.id);
     if (mode === 'rename') {
@@ -249,20 +278,34 @@ class ChannelDialog {
         method: 'PATCH',
         data: { title, expected_title: channel.title },
       });
+      if (result.thread?.id !== channel.id || result.thread.title !== title)
+        throw new Error('Couldn’t confirm the new channel name. Check the name and try again.');
       return { ...channel, ...result.thread };
     }
     if (mode === 'add') {
       const result = await api(path + '/members', { method: 'POST', data: { members: invited } });
+      checkInvites(result.members, invited);
       return { ...channel, members: result.members };
     }
 
     if (mode !== 'delete') throw new Error('Choose a channel action.');
+    return this.remove(channel);
+  }
+
+  /** @param {Thread} channel */
+  async remove(channel) {
+    const { api } = this.chat;
     const data = {
       title: channel.title,
       revision: channel.revision ?? 0,
       last_message_seq: channel.last_message_seq ?? null,
     };
-    await api('/channels/' + encodeURIComponent(channel.id), { method: 'DELETE', data });
+    const result = await api('/channels/' + encodeURIComponent(channel.id), {
+      method: 'DELETE',
+      data,
+    });
+    if (result.deleted !== true)
+      throw new Error('Couldn’t confirm deletion. Check the channel before trying again.');
     return null;
   }
 

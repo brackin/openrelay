@@ -2,6 +2,7 @@
 // One explicit test per agent. Reuse the same send key until the server confirms
 // the DM. Only the selected test can update the dialog. No background sends.
 import { $ } from '../shared/dom.js';
+import { confirmedText } from '../messages/send-receipt.js';
 import { agentWake } from './wake-status.js';
 import { rejected, unauthorized } from '../shared/api-client.js';
 import { testMessage as message, testInstructions } from './agent-handoff.js';
@@ -328,9 +329,13 @@ export class AgentTest {
       data: { to: [id], type: 'text', content: message },
     });
     if (this.attempts.get(id) !== attempt) return;
-    if (!result.message?.id || !result.message.thread_id) throw new Error('Missing message ID');
-    attempt.message = result.message.id;
-    attempt.thread = result.message.thread_id;
+    const saved = confirmedText(result.message, {
+      sender: this.owner,
+      key: attempt.key,
+      content: message,
+    });
+    attempt.message = saved.id;
+    attempt.thread = saved.thread_id;
     this.persist();
     if (!this.panel.hidden && this.target?.id === id) this.show();
     this.options.onChange();
