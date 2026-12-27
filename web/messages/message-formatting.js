@@ -165,7 +165,7 @@ export function pastedLink(url, raw) {
   link.dir = 'ltr';
   link.title = raw;
   link.append(icon('M5.5 18.5 18 6M7.5 6H18v10.5'), el('span', 'source-host', host));
-  if (label) link.append(' ', el('span', 'source-label', label, { dir: 'auto' }));
+  if (label) link.append(' ', el('span', { class: 'source-label', dir: 'auto' }, label));
   return link;
 }
 

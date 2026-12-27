@@ -159,7 +159,7 @@ export class ReceivingPage {
   pendingCell(p) {
     // On a narrow screen the row has no column headings.
     const cell = tree(
-      el('td', '', undefined, { 'data-label': 'Pending: ' }),
+      el('td', { 'data-label': 'Pending: ' }),
       el('span', p.active && p.pending_count ? 'receiving-pending' : '', String(p.pending_count)),
     );
     if (p.oldest_pending)
@@ -168,15 +168,23 @@ export class ReceivingPage {
   }
   /** @param {Agent} p */
   agentRow(p) {
-    const name = button('', 'receiving-agent', () => this.choose(p.id), {
-      'data-receiving-agent': p.id,
-      'aria-expanded': String(this.selected === p.id),
-    });
+    const name = button(
+      '',
+      {
+        class: 'receiving-agent',
+        'data-receiving-agent': p.id,
+        'aria-expanded': String(this.selected === p.id),
+      },
+      () => this.choose(p.id),
+    );
     const mailboxButton = button(
       'View mailbox',
-      'secondary receiving-mailbox-button',
+      {
+        class: 'secondary receiving-mailbox-button',
+        'data-mailbox-agent': p.id,
+        'aria-label': `View mailbox for ${p.name}`,
+      },
       () => this.openMailbox(p),
-      { 'data-mailbox-agent': p.id, 'aria-label': `View mailbox for ${p.name}` },
     );
     return tree(
       el(

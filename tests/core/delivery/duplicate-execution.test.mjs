@@ -46,6 +46,52 @@ test('claiming twice starts only one worker per recipient, even if the job UUID 
     2,
   );
 });
+test('only the reserving worker can resume, release or settle an unanswered input', async (t) => {
+  const f = await conversationFixture(t);
+  const input = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+  const worker = crypto.randomUUID(),
+    other = crypto.randomUUID();
+  const act = (who, action) => claim(f, input, f.a, who, action);
+  for (const action of ['resume', 'release', 'quiet'])
+    assert.equal(await act(worker, action), 'busy');
+  assert.equal(await act(worker, 'confirm'), 'changed');
+  assert.equal(await act(worker, 'claim'), 'claimed');
+  for (const action of ['claim', 'resume', 'release', 'quiet'])
+    assert.equal(await act(other, action), 'busy', action);
+  assert.equal(await act(worker, 'claim'), 'busy');
+  assert.equal(await act(worker, 'confirm'), 'changed');
+  assert.equal(await act(worker, 'resume'), 'claimed');
+  assert.equal(await act(worker, 'release'), 'released');
+  assert.equal(await act(other, 'claim'), 'claimed');
+  assert.equal(await act(other, 'quiet'), 'handled');
+  assert.deepEqual((await f.call('/inbox')).data.items, []);
+  for (const action of ['resume', 'claim', 'release', 'quiet', 'confirm'])
+    assert.equal(await act(worker, action), 'handled', action);
+});
+
+test('release after an edit requires the original worker and the reviewed revision', async (t) => {
+  const f = await conversationFixture(t);
+  const input = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+  const worker = crypto.randomUUID(),
+    other = crypto.randomUUID();
+  assert.equal(await claim(f, input, f.a, worker), 'claimed');
+  await f.expectCall(200, '/messages/' + input.id, {
+    key: f.owner.key,
+    method: 'PATCH',
+    body: { content: 'Reviewed correction' },
+  });
+  const [edited] = (await f.call('/inbox')).data.items;
+  assert.ok(edited.revision > 0);
+  assert.equal(await claim(f, input, f.a, worker, 'release'), 'changed');
+  assert.equal(await claim(f, edited, f.a, other, 'release'), 'changed');
+  assert.equal(await claim(f, edited, f.a, worker, 'release'), 'released');
+  assert.equal(await claim(f, edited, f.a, other), 'claimed');
+  assert.equal((await sendReply(f, edited, f.a, other)).status, 201);
+  for (const action of ['resume', 'claim', 'release', 'quiet'])
+    assert.equal(await claim(f, edited, f.a, other, action), 'replied', action);
+  assert.equal(await claim(f, edited, f.a, worker, 'confirm'), 'handled');
+});
+
 test('an edit fences both the original reply and ACK, including MCP', async (t) => {
   const f = await conversationFixture(t);
   const message = await f.createMessage({ thread_id: 'thr_team' }, f.owner);

@@ -4,14 +4,14 @@ import { one, run, shape, text, maybe, type Db } from './db';
 import { hash, fail, sameRequest } from './security';
 import type { SignedIn } from './operations';
 
-export function reserve(
-  db: Db,
-  actor: string,
-  operation: string,
-  key: string,
-  body: unknown,
-  resource: string | null = null,
-) {
+type Receipt = {
+  actor: string;
+  operation: string;
+  key: string;
+  body: unknown;
+  resource?: string | null;
+};
+export function reserve(db: Db, { actor, operation, key, body, resource = null }: Receipt) {
   if (!key.trim() || key.length > 160)
     fail(400, 'invalid_field', 'Provide a nonempty operation key of up to 160 characters.');
   const params = [actor, operation, hash(key)];
@@ -40,7 +40,13 @@ export function reserve(
 export function beginWrite(c: SignedIn, body: unknown, resource: string | null = null) {
   const key = c.request.headers.get('Idempotency-Key');
   if (key === null) return null;
-  const prior = reserve(c.env.DB, c.p.id, c.request.method + ' ' + c.path, key, body, resource);
+  const prior = reserve(c.env.DB, {
+    actor: c.p.id,
+    operation: c.request.method + ' ' + c.path,
+    key,
+    body,
+    resource,
+  });
   if (prior && resource === null)
     fail(
       409,

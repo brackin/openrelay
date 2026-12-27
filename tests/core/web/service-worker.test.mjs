@@ -189,6 +189,21 @@ test('every push shows a private visible notification even in the focused conver
   assert.equal(client.signals[0].principal_id, 'own_fixture');
 });
 
+test('simultaneous pushes alert once per identity and keep both visible updates', async () => {
+  const client = windowClient(),
+    worker = pushWorker({ clients: [client] });
+  await Promise.all([worker.push(payload), worker.push(payload)]);
+  await worker.push({ ...payload, principal_id: 'human_other' });
+  assert.deepEqual(
+    worker.notifications.map((n) => !!n.options.silent),
+    [false, true, false],
+  );
+  assert.deepEqual(
+    client.signals.map((n) => n.principal_id),
+    ['own_fixture', 'human_other'],
+  );
+});
+
 test('malformed and older payloads still produce generic notifications without unsafe links', async () => {
   const f = pushWorker();
   await f.push(null, true);

@@ -17,7 +17,7 @@ export function profileIcon(person) {
       (sum, character) => sum + Number(character.codePointAt(0)),
       0,
     ) % 5;
-  const icon = el('span', `avatar tone-${tone}`, undefined, { 'aria-hidden': 'true' });
+  const icon = el('span', { class: `avatar tone-${tone}`, 'aria-hidden': 'true' });
   const src = avatarIcon(person);
   if (src) {
     const image = el('img');

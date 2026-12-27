@@ -12,10 +12,11 @@ export function requireArgs(args, count) {
 
 export const editCommands = ['edit', 'edit_message'];
 // Help, --profile and --compact must all skip the same values that message input consumes.
+/** @param {string} command */
 export const messageValueOptions = (command) =>
   editCommands.includes(command) ? ['--file'] : ['--file', '--mention', '--idempotency-key'];
 
-/** @param {unknown} value */
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
 export function jsonObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
@@ -53,9 +54,12 @@ export function unexpected(command, value, { allowed, usage }) {
   return new Error(`${command} takes no ${value}.${near ? ` Did you mean ${near}?` : ''} ${usage}`);
 }
 // Message, topic, task and linked record IDs share one shape.
+/** @param {unknown} value @returns {value is string} */
 export const recordId = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value);
+/** @param {string | number | bigint} value */
 export const bigCursor = (value) => BigInt(value) > 9223372036854775807n;
 // Canonical decimal text for a nonnegative SQLite integer, including values beyond 2^53.
+/** @param {unknown} value @returns {value is string} */
 export const decimalCursor = (value) =>
   typeof value === 'string' && /^(0|[1-9]\d{0,18})$/.test(value) && !bigCursor(value);
 
@@ -156,6 +160,7 @@ export async function fileContent(type, path) {
     throw new Error('JSON content must fit in 32 KiB.');
   return value;
 }
+/** @param {unknown} value */
 export function sendKey(value, maximum = 128) {
   if (
     typeof value !== 'string' ||
@@ -185,6 +190,7 @@ function messageArguments(command, values, usage) {
   const parsed = { text: [], mentions: [], all: false };
   const options = messageValueOptions(command);
   const switches = editCommands.includes(command) ? [] : ['--all'];
+  /** @param {string} flag @param {string | undefined} value */
   function take(flag, value) {
     if (!value || value.startsWith('--')) throw new Error(usage);
     if (flag === '--mention') parsed.mentions.push(value);
@@ -233,6 +239,7 @@ export async function messageInput(command, values, usage) {
   return { content: textContent(text.join(' ')), mentions, all, key };
 }
 
+/** @param {string | undefined} value */
 export const safeCount = (value) =>
   /^\d+$/.test(value ?? '') && Number.isSafeInteger(Number(value));
 /** @type {(value: string | undefined, maximum: number) => boolean} */

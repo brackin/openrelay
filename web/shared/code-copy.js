@@ -17,7 +17,7 @@ function show(copy, copied) {
 
 /** @param {HTMLElement} code */
 function copyButton(code) {
-  const copy = el('button', 'code-copy', undefined, { type: 'button', title: 'Copy code' });
+  const copy = el('button', { class: 'code-copy', type: 'button', title: 'Copy code' });
   show(copy, false);
   copy.addEventListener('click', async (event) => {
     event.stopPropagation();

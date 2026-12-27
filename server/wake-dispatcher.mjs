@@ -9,6 +9,7 @@ import { COALESCE_MS, LEASE_MS, MAX_ATTEMPTS, Outbox, WINDOW_MS, activeStates } 
 
 /**
  * @typedef {import('./outbox.mjs').QueueRow} QueueRow
+ * @typedef {import('./wake-target.mjs').WakeTarget} WakeTarget
  * @typedef {import('./outbox.mjs').Claim & { eventId: string, body:string }} WakeClaim
  * @typedef {{ start: number, attempts: number }} Window
  * @typedef {{ agent: { active: number }, target: { provider: string, revision: string } | undefined, queued: QueueRow | undefined, pending: number }} WakeFacts
@@ -42,6 +43,12 @@ const transport = {
   terminal: () => false,
 };
 
+/** @param {WakeTarget} target @param {Record<string,unknown>|undefined} prior */
+function sameTarget(target, prior) {
+  return (
+    prior?.provider === target.provider && prior.url === target.url && prior.token === target.token
+  );
+}
 /** @param {WakeFacts} facts */
 function wakeState({ agent, target, pending, queued }) {
   if (!agent.active) return 'disabled';
@@ -74,21 +81,23 @@ export class NativeWakeDispatcher extends Outbox {
     const facts = this.wakeFacts(principal);
     const { agent, target, pending } = facts;
     const state = wakeState(facts);
+    const { cooldownMs, perHour } = limits(target?.provider);
+    const connected = !!target && !!agent.active;
     return {
       supported: true,
       available_providers: WAKE_PROVIDERS,
       provider: target?.provider ?? null,
       configured: !!target,
       revision: target?.revision ?? '0',
-      automatic_wake: !!target && !!agent.active && !['failed', 'invalid'].includes(state),
+      automatic_wake: connected && !['failed', 'invalid'].includes(state),
       state,
-      stalled: !!target && !!agent.active && pending > 0 && this.stalled(principal, this.clock()),
+      stalled: connected && pending > 0 && this.stalled(principal, this.clock()),
       manual_retry_available: this.manualRetry(facts, state),
       pending_wake_count: pending,
       ...attemptHistory(facts.queued),
       next_attempt_at: nextAttempt(facts),
-      cooldown_seconds: limits(target?.provider).cooldownMs / 1000,
-      max_attempts_per_hour: limits(target?.provider).perHour,
+      cooldown_seconds: cooldownMs / 1000,
+      max_attempts_per_hour: perHour,
       accepted_means:
         'The app accepted a wake request; messages remain pending until the agent acknowledges them.',
     };
@@ -165,13 +174,7 @@ export class NativeWakeDispatcher extends Outbox {
         .prepare('SELECT provider,url,token,revision FROM native_wake_targets WHERE principal_id=?')
         .get(principal);
       approve?.(String(prior?.revision ?? '0'));
-      if (
-        target &&
-        prior?.provider === target.provider &&
-        prior.url === target.url &&
-        prior.token === target.token
-      )
-        return;
+      if (target && sameTarget(target, prior)) return;
       if (target)
         this.db
           .prepare(`INSERT INTO native_wake_targets(principal_id,provider,url,token,revision,updated_at) VALUES (?,?,?,?,?,?)
@@ -232,10 +235,8 @@ export class NativeWakeDispatcher extends Outbox {
     });
     return this.status(principal);
   }
-  /** @param {string} principal */
-  async dispatch(principal) {
-    if (this.stopped) return;
-    const stamp = this.clock();
+  /** @param {string} principal @param {number} stamp */
+  prepareWake(principal, stamp) {
     const record = /** @type {QueueRow | undefined} */ (
       this.db
         .prepare(`SELECT q.*,p.active,c.provider,c.url,c.token,c.revision
@@ -257,6 +258,14 @@ export class NativeWakeDispatcher extends Outbox {
     if (!window) return;
     const claim = this.claimIfCurrent(record, { principal, batchSeq, window }, stamp);
     if (!claim) return;
+    return { record, target, claim };
+  }
+  /** @param {string} principal */
+  async dispatch(principal) {
+    if (this.stopped) return;
+    const wake = this.prepareWake(principal, this.clock());
+    if (!wake) return;
+    const { record, target, claim } = wake;
     if (record.batch_seq != null)
       console.warn(
         JSON.stringify({
@@ -279,7 +288,7 @@ export class NativeWakeDispatcher extends Outbox {
           'UPDATE native_wake_queue SET lease_id=NULL,lease_until=NULL WHERE principal_id=? AND lease_id=?',
         )
         .run(principal, claim.lease);
-      this.fail(current, batchSeq, this.clock());
+      this.fail(current, claim.batchSeq, this.clock());
     } else this.settle(current, claim, attempt);
   }
   /**

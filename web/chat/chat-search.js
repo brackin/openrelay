@@ -38,19 +38,24 @@ function appendHighlighted(container, text, pattern) {
 
 /** Builds one selectable search result row; its ID is what the input names as the active one. @param {SearchHit} hit @param {RegExp | null} pattern @param {(hit: SearchHit) => void} choose */
 function resultRow(hit, pattern, choose) {
-  const item = el('li', '', null, { role: 'presentation' });
-  const control = button('', 'search-result', () => choose(hit), {
-    id: 'search-result-' + hit.id,
-    role: 'option',
-  });
+  const item = el('li', { role: 'presentation' }, null);
+  const control = button(
+    '',
+    { class: 'search-result', id: 'search-result-' + hit.id, role: 'option' },
+    () => choose(hit),
+  );
   control.dataset.message = hit.id;
   const meta = el('span', 'search-result-meta');
   const channel = hit.thread_kind === 'direct' ? hit.thread_title : '#' + hit.thread_title;
   meta.append(
     el('strong', 'search-result-sender', hit.sender_name),
-    el('span', '', '·', { 'aria-hidden': 'true' }),
+    el('span', { 'aria-hidden': 'true' }, '·'),
     el('span', 'search-result-thread', channel),
-    el('time', 'search-result-time', messageTime(hit.created_at), { dateTime: hit.created_at }),
+    el(
+      'time',
+      { class: 'search-result-time', dateTime: hit.created_at },
+      messageTime(hit.created_at),
+    ),
   );
   const snippet = el('span', 'search-result-snippet');
   appendHighlighted(snippet, hit.snippet, pattern);

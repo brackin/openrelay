@@ -79,7 +79,7 @@ Shared JSDoc types live in `types.d.ts`. The generated `messages/emoji-data.js` 
 | `chat/thread-closing.js` | Library | Owner close and reopen actions, the closed label and the reply composer state. |
 | `shared/time.js` | Library | Local clock times, short dates and elapsed labels for chat, tasks, questions, the Inbox and read receipts. |
 | `chat/conversation-view.js` | Library | Saved or preset avatars and the stable fallback profile icon. |
-| `shared/dom.js` | Library | Shared DOM helpers (`$`, `el`, `button`, `icon`, the nine-tile activity mark, child reconciliation); runs nothing at import. |
+| `shared/dom.js` | Library | Shared DOM helpers. `el(tag, attributes, text)` and `button(text, attributes, onClick)` take HTML attributes or a class string. Also owns selectors, icons, activity marks and child reconciliation. |
 | `chat/draft-store.js` | Library | Clears saved local drafts and task edits for one signed-in identity. |
 | `inbox/human-unread.js` | Library | Human unread and seen state. A thread opened during a channel read needs its own unread snapshot before it can be marked seen. |
 | `inbox/inbox.js` | Library | The human Inbox: addressed-message feed, Unread and All filters, paging, Mark all read and opening items in chat. |

@@ -5,7 +5,7 @@ import { mkdir, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
-import { decimalCursor, recordId } from './input.mjs';
+import { decimalCursor, recordId, jsonObject } from './input.mjs';
 import { readState, writeState, ownPrivate, lockCursor } from '../shared/private-state.mjs';
 
 const invalidPage = () =>
@@ -16,27 +16,40 @@ const stateError = () =>
   );
 
 const principalKinds = ['owner', 'human', 'agent'];
-/** A page envelope: at most `limit` items, a cursor and whether more follow. */
+/**
+ * @template [T=unknown]
+ * @typedef {Record<string, unknown> & {items: T[], next_cursor:string, has_more:boolean}} Page
+ */
+/** @typedef {Page<{seq:string}>} ReactionPage */
+/** A page envelope: at most `limit` items, a cursor and whether more follow.
+ * @param {unknown} page @param {number} limit @returns {page is Page} */
 const pageShape = (page, limit) =>
-  Boolean(page) &&
+  jsonObject(page) &&
   Array.isArray(page.items) &&
   page.items.length <= limit &&
   decimalCursor(page.next_cursor) &&
   typeof page.has_more === 'boolean';
+/** @param {unknown} value */
 const emojiText = (value) => typeof value === 'string' && value !== '' && value.length <= 64;
+/** @param {unknown} value */
 const timestamp = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value));
+/** @param {unknown} value */
 const actor = (value) =>
-  recordId(value?.principal_id) &&
+  jsonObject(value) &&
+  recordId(value.principal_id) &&
   typeof value.name === 'string' &&
+  typeof value.kind === 'string' &&
   principalKinds.includes(value.kind);
-/** A reaction update after `previous`, with well-formed IDs, action, emoji, time and actor. */
+/** A reaction update after `previous`, with well-formed IDs, action, emoji, time and actor.
+ * @param {unknown} item @param {string} previous @returns {item is {seq:string}}
+ */
 const reactionUpdate = (item, previous) =>
-  Boolean(item) &&
+  jsonObject(item) &&
   decimalCursor(item.seq) &&
   BigInt(item.seq) > BigInt(previous) &&
   recordId(item.message_id) &&
   recordId(item.thread_id) &&
-  ['added', 'removed'].includes(item.action) &&
+  (item.action === 'added' || item.action === 'removed') &&
   emojiText(item.emoji) &&
   timestamp(item.created_at) &&
   actor(item.actor);
@@ -44,11 +57,13 @@ const reactionUpdate = (item, previous) =>
 /**
  * A page's cursor is its last update's; a page with more to follow has updates and continued
  * from a cursor.
+ * @param {Page} page @param {string} last @param {string | undefined} after
  */
 const consistentEnd = (page, last, after) =>
   page.next_cursor === last && !(page.has_more && (!page.items.length || after === undefined));
 /**
- * @param {any} page
+ * @param {unknown} page
+ * @returns {asserts page is ReactionPage}
  * @param {string | undefined} after
  * @param {number} limit
  */
@@ -60,8 +75,16 @@ function validateReactionPage(page, after, limit) {
     previous = item.seq;
   }
   if (!consistentEnd(page, previous, after)) throw invalidPage();
+  if (page.history_truncated)
+    console.warn(
+      JSON.stringify({
+        code: 'reaction_history_truncated',
+        hint: 'Run reaction-updates --after 0 to read earlier events.',
+      }),
+    );
 }
 
+/** @param {string} path @param {boolean} directory */
 async function privatePath(path, directory) {
   const info = await ownPrivate(path, directory ? 'directory' : 'file');
   if (!info || (!directory && info.size > 4096)) throw stateError();
@@ -208,11 +231,13 @@ async function openCursor(instance, principalId) {
 export async function writeJSONOutput(value, output, compact) {
   const encoded = JSON.stringify(value, null, compact ? undefined : 2) + '\n';
   await new Promise((resolve, reject) => {
-    let failure;
+    /** @type {unknown} */ let failure;
+    /** @param {unknown} error */
     const onError = (error) => {
       failure = error;
     };
     output.on('error', onError);
+    /** @param {unknown} [error] */
     const complete = (error) =>
       setImmediate(() => {
         output.removeListener('error', onError);
@@ -235,7 +260,7 @@ export async function writeJSONOutput(value, output, compact) {
 /**
  * The reaction updates in a loaded page: the page itself, or a valid inbox page's
  * reaction_updates.
- * @param {any} value
+ * @param {unknown} value
  * @param {boolean} inbox
  */
 function reactionPage(value, inbox) {
@@ -260,6 +285,16 @@ export function confirmedPrincipal(me, expectedPrincipalId) {
     );
   return me.principal.id;
 }
+// The network reads may overlap. Recheck under the lock before printing so
+// a late page can never repeat already published events or move a cursor back.
+/** @param {ReactionPage} page @param {string|undefined} after @param {string|undefined} published */
+function excludePublished(page, after, published) {
+  if (published === undefined || published === after) return;
+  const cursor = BigInt(published);
+  page.items = page.items.filter((item) => BigInt(item.seq) > cursor);
+  if (BigInt(page.next_cursor) < cursor) page.next_cursor = published;
+}
+
 /**
  * Prints one validated page of reaction updates (alone, or inside an inbox page), then saves
  * the cursor only after the output was completely written.
@@ -287,30 +322,16 @@ export async function emitReactionUpdates({
   const value = await load(after);
   const page = reactionPage(value, inbox);
   validateReactionPage(page, after, limit);
-  if (page.history_truncated)
-    console.warn(
-      JSON.stringify({
-        code: 'reaction_history_truncated',
-        hint: 'Run reaction-updates --after 0 to read earlier events.',
-      }),
-    );
-  // Allow network reads to overlap. Recheck under the lock before publishing:
-  // another process may already have printed some or all of this page.
-  const unlock = state ? await lockCursor(state.directory) : null;
+  const emit = async () =>
+    writeJSONOutput(project ? await project(value, expectedPrincipalId) : value, output, compact);
+  if (!state) return emit();
+  const unlock = await lockCursor(state.directory);
   try {
-    const published = await state?.read();
-    if (published !== undefined && published !== after) {
-      page.items = page.items.filter((item) => BigInt(item.seq) > BigInt(published));
-      if (BigInt(page.next_cursor) < BigInt(published)) page.next_cursor = published;
-    }
+    excludePublished(page, after, await state.read());
     const nextCursor = page.next_cursor;
-    await writeJSONOutput(
-      project ? await project(value, expectedPrincipalId) : value,
-      output,
-      compact,
-    );
-    if (state) await state.save(nextCursor);
+    await emit();
+    await state.save(nextCursor);
   } finally {
-    await unlock?.();
+    await unlock();
   }
 }

@@ -10,7 +10,7 @@ export const EVENT = 'inbox.ready';
 const DEFAULT_TTL = 86400000,
   MAX_TTL = 7 * DEFAULT_TTL,
   MIN_TTL = 60000;
-/** @param {unknown} value @returns {value is Record<string, any>} */
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
 const plain = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 export class McpEventError extends Error {
   /** @param {number} code @param {string} reason @param {string} [message] */
@@ -33,7 +33,7 @@ export function denied() {
     'This connection cannot manage that event subscription.',
   );
 }
-/** @param {unknown} value @param {string[]} allowed @returns {value is Record<string, any>} */
+/** @param {unknown} value @param {string[]} allowed @returns {value is Record<string, unknown>} */
 function keys(value, allowed) {
   return (
     plain(value) && Object.keys(value).every((key) => allowed.includes(key) || key === '_meta')
@@ -53,10 +53,12 @@ function signingKey(secret) {
     invalid('invalid_secret');
   return bytes;
 }
+/** @param {Record<string,unknown>} params */
 const isInboxEvent = (params) =>
   params.name === EVENT &&
   keys(params.arguments ?? {}, []) &&
   !Object.keys(params.arguments ?? {}).length;
+/** @param {unknown} delivery @param {string[]} allowed @returns {delivery is Record<string,unknown>} */
 const isWebhook = (delivery, allowed) => keys(delivery, allowed) && delivery.mode === 'webhook';
 /** @param {unknown} value @returns {string} */
 function callbackUrl(value) {
@@ -67,17 +69,21 @@ function callbackUrl(value) {
   }
 }
 // A subscription also needs a valid signing secret, no cursor and a positive TTL.
-function checkSubscriptionTerms(params) {
-  signingKey(params.delivery.secret);
-  if (params.cursor !== undefined && params.cursor !== null) invalid('unsupported_cursor');
-  if (
-    params.ttlMs !== undefined &&
-    params.ttlMs !== null &&
-    (!Number.isSafeInteger(params.ttlMs) || params.ttlMs <= 0)
-  )
-    invalid('invalid_ttl');
+/**
+ * @param {Record<string,unknown>} params
+ * @param {unknown} secret
+ */
+function subscriptionTerms({ cursor, ttlMs }, secret) {
+  if (typeof secret !== 'string') invalid('invalid_secret');
+  signingKey(secret);
+  if (cursor != null) invalid('unsupported_cursor');
+  const ttl = ttlMs ?? DEFAULT_TTL;
+  if (typeof ttl !== 'number' || !Number.isSafeInteger(ttl) || ttl <= 0) invalid('invalid_ttl');
+  return { secret, ttl: Math.max(MIN_TTL, Math.min(MAX_TTL, ttl)) };
 }
-/** @param {any} params @param {boolean} subscribe @returns {Target} */
+/** @overload @param {unknown} params @param {true} subscribe @returns {Target} */
+/** @overload @param {unknown} params @param {false} subscribe @returns {{url:string,secret:undefined,ttl:number}} */
+/** @param {unknown} params @param {boolean} subscribe */
 export function parameters(params, subscribe) {
   if (
     !keys(
@@ -92,12 +98,9 @@ export function parameters(params, subscribe) {
   if (!isWebhook(params.delivery, subscribe ? ['mode', 'url', 'secret'] : ['mode', 'url']))
     invalid('invalid_delivery');
   const url = callbackUrl(params.delivery.url);
-  if (subscribe) checkSubscriptionTerms(params);
-  return {
-    url,
-    secret: params.delivery.secret,
-    ttl: Math.max(MIN_TTL, Math.min(MAX_TTL, params.ttlMs ?? DEFAULT_TTL)),
-  };
+  return subscribe
+    ? { url, ...subscriptionTerms(params, params.delivery.secret) }
+    : { url, secret: undefined, ttl: DEFAULT_TTL };
 }
 /**
  * Standard Webhooks headers. During a rotation, `previous` adds a second signature.
@@ -162,13 +165,13 @@ export async function checkEcho(response, challenge) {
   )
     throw challengeFailed();
 }
-/** @param {any} error */
+/** @param {unknown} error */
 export const verificationFailure = (error) =>
   error instanceof McpEventError
     ? error
     : new McpEventError(
         -32015,
-        error?.code === 'timeout' ? 'timeout' : 'callback_unreachable',
+        plain(error) && error.code === 'timeout' ? 'timeout' : 'callback_unreachable',
         'Callback verification failed.',
       );
 

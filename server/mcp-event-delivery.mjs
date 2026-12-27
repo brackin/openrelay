@@ -1,5 +1,5 @@
 // @ts-check
-// Durable delivery after a subscription is verified. Retry the exact event bytes until
+// Signed verification requests and durable inbox notifications. Retry the exact event bytes until
 // accepted or retired, and check authorization again before recording a response.
 import { randomUUID } from 'node:crypto';
 import { EVENT, signedHeaders } from './mcp-event-protocol.mjs';
@@ -63,6 +63,35 @@ function subscriptionState(row, { authorized, active, pending }) {
 }
 
 export class McpEventDelivery extends Outbox {
+  /**
+   * Verification POSTs a challenge signed with the new secret only, and reads the echo. The
+   * fetcher applies the time limit; the controller lets close() stop it.
+   * @param {{ id: string, url: string, secret: string }} subscription @param {string} body @param {string} eventId
+   */
+  async requestVerification(subscription, body, eventId) {
+    const controller = new AbortController();
+    this.controllers.add(controller);
+    try {
+      return await this.fetcher(subscription.url, {
+        method: 'POST',
+        redirect: 'error',
+        signal: controller.signal,
+        headers: signedHeaders(
+          {
+            id: eventId,
+            subscriptionId: subscription.id,
+            secret: subscription.secret,
+            previous: null,
+            body,
+          },
+          this.clock(),
+        ),
+        body,
+      });
+    } finally {
+      this.controllers.delete(controller);
+    }
+  }
   /** @param {import('node:sqlite').DatabaseSync} database @param {import('./outbox.mjs').Options} [options] */
   constructor(database, options = {}) {
     super(database, transport, options);

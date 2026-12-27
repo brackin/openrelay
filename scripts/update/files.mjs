@@ -181,6 +181,21 @@ async function rollback(done, keep) {
     : 'The previous files were restored.';
 }
 /**
+ * @param {Awaited<ReturnType<typeof stage>>} staged
+ * @param {Set<string>} keep
+ */
+async function cleanup(staged, keep) {
+  let failure;
+  // A cleanup error must not hide the recovery instructions or interrupt other cleanup.
+  for (const item of staged)
+    for (const path of [item.staged, item.backup])
+      if (!keep.has(path))
+        await rm(path, { force: true }).catch((error) => {
+          failure ??= error;
+        });
+  return failure;
+}
+/**
  * Move each staged file into place with one rename. Roll back in reverse order on failure,
  * retaining the previous version of any file that could not be restored.
  * @param {Awaited<ReturnType<typeof stage>>} staged
@@ -208,12 +223,7 @@ export async function replace(staged, journal) {
       `Replacing the installed files failed (${error.code ?? 'error'}). ${outcome}`,
     );
   }
-  // A cleanup error must not hide the recovery instructions or interrupt other cleanup.
-  for (const item of staged)
-    for (const path of [item.staged, item.backup])
-      if (!keep.has(path))
-        await rm(path, { force: true }).catch((error) => {
-          failure ??= error;
-        });
+  const cleanupError = await cleanup(staged, keep);
+  failure ??= cleanupError;
   if (failure) throw failure;
 }

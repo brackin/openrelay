@@ -15,7 +15,9 @@ For example, when working on task drafts, run `node --test tests/core/tasks/task
 
 ## Before opening a pull request
 
-The [test guide](docs/local-testing.md#checks) lists the prerequisites and individual suites. Run commands from the project root, one build at a time.
+Use a Git checkout with Node.js 24, npm, Git, Python 3 and `tar` on your path. After `npm ci`, install Chromium once with `npx playwright install --no-shell chromium`. The [test guide](docs/local-testing.md#checks) covers Linux dependencies and individual suites.
+
+Run commands from the project root, one build at a time. `npm run lint` checks formatting and runs type-aware Oxlint. Every warning fails, including unused disable comments. The type checker also rejects unused local declarations and parameters.
 
 ```sh
 npm run format

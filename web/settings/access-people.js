@@ -15,7 +15,7 @@ export function personAvatar(person) {
 /** @param {string | null | undefined} initial @param {HTMLInputElement} nameInput */
 function avatarPicker(initial, nameInput) {
   const choices = el('div', 'agent-icon-options'),
-    upload = el('input', '', undefined, {
+    upload = el('input', {
       type: 'file',
       accept: 'image/png,image/jpeg,image/webp',
     });
@@ -91,15 +91,17 @@ function manageControls(p, actions) {
 function principalCard(p, actions) {
   const footer = el('footer');
   if (p.active) {
-    const message = button('Send message', 'button secondary', () => actions.start(p.id), {
-      'data-start-thread': p.id,
-    });
+    const message = button(
+      'Send message',
+      { class: 'button secondary', 'data-start-thread': p.id },
+      () => actions.start(p.id),
+    );
     message.disabled = actions.starting;
     footer.append(message);
   }
   if (isOwner()) footer.append(manageControls(p, actions));
   return tree(
-    el('article', 'principal-card', undefined, { 'data-person': p.id }),
+    el('article', { class: 'principal-card', 'data-person': p.id }),
     tree(
       el('div', 'principal-top'),
       personAvatar(p),

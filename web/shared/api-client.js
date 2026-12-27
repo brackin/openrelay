@@ -35,34 +35,37 @@ export const rejected = (error) =>
   error.status < 500 &&
   ![401, 408, 429].includes(error.status) &&
   error.code !== 'identity_changed';
+/** @param {unknown} data */
+function bodyKey(data) {
+  if (!data || typeof data !== 'object' || !('idempotency_key' in data)) return;
+  if (typeof data.idempotency_key === 'string') return data.idempotency_key;
+}
+/** @param {RequestOptions} options @param {string} [principal] */
+function requestHeaders({ method = 'GET', data, key, expected }, principal) {
+  if (!key) key = bodyKey(data) ?? key;
+  return {
+    ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
+    ...(key || method !== 'GET' ? { 'Idempotency-Key': key ?? crypto.randomUUID() } : {}),
+    ...(expected === undefined ? {} : { 'If-Match': String(expected) }),
+    ...(principal ? { 'X-OpenRelay-Expected-Principal': principal } : {}),
+  };
+}
 /**
  * The fetch options for one request: JSON with a body, and an idempotency key when given.
  * @param {RequestOptions} options
  * @param {string} [principal]
  * @returns {RequestInit}
  */
-function requestInit({ method = 'GET', data, key, expected, signal }, principal) {
+function requestInit(options, principal) {
+  const { method = 'GET', data, signal } = options;
   const timeout = AbortSignal.timeout(15000);
-  if (
-    !key &&
-    data &&
-    typeof data === 'object' &&
-    'idempotency_key' in data &&
-    typeof data.idempotency_key === 'string'
-  )
-    key = data.idempotency_key;
   return {
     method,
     credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',
     signal: signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : timeout,
-    headers: {
-      ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
-      ...(key || method !== 'GET' ? { 'Idempotency-Key': key ?? crypto.randomUUID() } : {}),
-      ...(expected === undefined ? {} : { 'If-Match': String(expected) }),
-      ...(principal ? { 'X-OpenRelay-Expected-Principal': principal } : {}),
-    },
+    headers: requestHeaders(options, principal),
     ...(data === undefined ? {} : { body: JSON.stringify(data) }),
   };
 }

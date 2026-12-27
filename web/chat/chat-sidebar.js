@@ -81,7 +81,7 @@ function renderCustomChannels(chat, summary, arriving) {
       );
       row.title = title;
       row.append(
-        el('span', 'channel-symbol', '#', { 'aria-hidden': 'true' }),
+        el('span', { class: 'channel-symbol', 'aria-hidden': 'true' }, '#'),
         el('strong', '', title),
       );
     }
@@ -179,7 +179,7 @@ function threadButton(chat, thread, { summary, shown, arriving }) {
     const activity = el('span', 'thread-activity');
     activity.dataset.activityId = only.id;
     copy.append(activity);
-    button.append(copy, el('span', 'thread-when', undefined, { 'aria-hidden': 'true' }));
+    button.append(copy, el('span', { class: 'thread-when', 'aria-hidden': 'true' }));
     paintActivity(state, activity);
   } else {
     copy.append(el('p', 'thread-preview', preview));

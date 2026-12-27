@@ -29,7 +29,8 @@ export function taskIcon(kind = 'task') {
   return icon(TASK_ICONS[kind]);
 }
 export function taskOwnerSymbol(available = false) {
-  const node = el('span', 'task-owner-any' + (available ? ' is-available' : ''), undefined, {
+  const node = el('span', {
+    class: 'task-owner-any' + (available ? ' is-available' : ''),
     'aria-hidden': 'true',
   });
   node.append(taskIcon(available ? 'group' : 'person'));
@@ -71,14 +72,13 @@ export function isOverdue(task) {
  * @param {Task} task @param {{ decorative?: boolean }} [options]
  */
 export function statusMark(task, { decorative = false } = {}) {
-  return el(
-    'span',
-    'task-status-mark is-' +
+  return el('span', {
+    class:
+      'task-status-mark is-' +
       task.status +
       (task.status === 'open' && task.available_to_agents ? ' is-available' : ''),
-    undefined,
-    decorative ? { 'aria-hidden': 'true' } : { role: 'img', 'aria-label': taskStatus(task) },
-  );
+    ...(decorative ? { 'aria-hidden': 'true' } : { role: 'img', 'aria-label': taskStatus(task) }),
+  });
 }
 /** The task ID of a local app link without a query or credentials. @param {string} value */
 function taskURL(value) {

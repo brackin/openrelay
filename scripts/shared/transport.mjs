@@ -270,6 +270,12 @@ function uncertainFailure(error, key) {
   failure.idempotencyKey = key;
   return failure;
 }
+/** @param {number} attempts @param {RequestError | undefined} error */
+function reportRecovery(attempts, error) {
+  console.warn(
+    JSON.stringify({ code: 'request_recovered', attempts, status: error?.status ?? null }),
+  );
+}
 /**
  * Up to three attempts within one 30-second deadline, waiting between them.
  * @param {PreparedRequest} request
@@ -283,14 +289,7 @@ async function attempts(request, { fetchImpl, wait, now, random }) {
     request.signal?.throwIfAborted();
     const outcome = await attemptRequest(request, deadline, { fetchImpl, now });
     if ('data' in outcome) {
-      if (attempt > 0)
-        console.warn(
-          JSON.stringify({
-            code: 'request_recovered',
-            attempts: attempt + 1,
-            status: lastError?.status ?? null,
-          }),
-        );
+      if (attempt > 0) reportRecovery(attempt + 1, lastError);
       return outcome.data;
     }
     lastError = outcome.error;

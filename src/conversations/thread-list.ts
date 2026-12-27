@@ -104,20 +104,23 @@ function createdPaging(after: string, descending: boolean): ThreadPaging {
 }
 const activityFormat =
   /^activity:(0|[1-9][0-9]{0,18}):([1-9][0-9]{0,18})(?::(0|[1-9][0-9]{0,18}):(0|[1-9][0-9]{0,18}))?$/;
-// Activity sorting pages by a latest-sequence and row pair, so empty conversations also have deterministic pages.
-function activityPaging(
-  url: URL,
-  after: string,
-  descending: boolean,
-  snapshot: { seq: string; row: string },
-): ThreadPaging {
+function activityCursor(url: URL, after: string) {
   if (url.searchParams.getAll('after').length > 1)
     fail(400, 'invalid_cursor', 'Supply after once.');
-  const direction = descending ? 'DESC' : 'ASC';
   const parts: (string | undefined)[] | undefined =
     after === '0' ? [] : activityFormat.exec(after)?.slice(1);
   if (!parts || parts.some((value) => value !== undefined && BigInt(value) > 9223372036854775807n))
     fail(400, 'invalid_cursor', 'Use the next_cursor returned for activity sorting.');
+  return parts;
+}
+// Activity sorting pages by a latest-sequence and row pair, so empty conversations also have deterministic pages.
+function activityPaging(
+  { url, after }: { url: URL; after: string },
+  descending: boolean,
+  snapshot: { seq: string; row: string },
+): ThreadPaging {
+  const parts = activityCursor(url, after);
+  const direction = descending ? 'DESC' : 'ASC';
   const [, , seq = snapshot.seq, row = snapshot.row] = parts;
   // The snapshot values are canonical unsigned decimal integers checked above.
   // Only conversations with activity since the snapshot need an index lookup.
@@ -208,8 +211,7 @@ export const listThreads = operation({
     const paging =
       sort === 'activity'
         ? activityPaging(
-            url,
-            after,
+            { url, after },
             descending,
             one(
               env.DB,

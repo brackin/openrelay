@@ -48,7 +48,7 @@ function lazily(details, into, load) {
     } catch (error) {
       started = false;
       if (!details.isConnected) return;
-      failure = el('p', 'task-history-error', error.message, { role: 'alert' });
+      failure = el('p', { class: 'task-history-error', role: 'alert' }, error.message);
       into.append(failure);
     }
   });
@@ -65,12 +65,16 @@ function historyRecord(tasks, taskId, entry) {
     summary = el('summary', 'task-history-item');
   const actor = entry.actor_id,
     line = el('span', 'task-history-line'),
-    when = el('time', '', ago(entry.created_at), {
-      datetime: entry.created_at,
-      title: new Date(entry.created_at).toLocaleString(),
-    });
+    when = el(
+      'time',
+      {
+        datetime: entry.created_at,
+        title: new Date(entry.created_at).toLocaleString(),
+      },
+      ago(entry.created_at),
+    );
   line.append(
-    el('strong', '', personLabel(actor), { 'data-task-person': actor }),
+    el('strong', { 'data-task-person': actor }, personLabel(actor)),
     ' ' + (HISTORY[entry.action] || String(entry.action || 'updated it').replaceAll('_', ' ')),
   );
   summary.append(face(actor), line, when);
@@ -130,7 +134,7 @@ function taskFacts(tasks, task, claimed) {
   if (task.accepted_by) {
     const owner = add('Owner', person(task.accepted_by));
     if (claimed) {
-      owner.append(el('span', 'task-claim-note', 'just picked this up', { role: 'status' }));
+      owner.append(el('span', { class: 'task-claim-note', role: 'status' }, 'just picked this up'));
       celebrate(owner);
     }
   } else if (task.available_to_agents) add('Assigned to', person(null, 'Any agent can claim it'));

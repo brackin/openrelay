@@ -43,7 +43,7 @@ function messageMeta(chat, message) {
   meta.append(el('strong', '', name));
   meta.append(timeElement(message.created_at), ...editedLabel(message));
   const label = notificationLabel(chat, message);
-  if (label) meta.append(el('span', 'message-notified', label, { title: label }));
+  if (label) meta.append(el('span', { class: 'message-notified', title: label }, label));
   meta.append(receipts.element(message));
   return meta;
 }
@@ -61,9 +61,13 @@ function taskButton(tasks, message, thread) {
       },
       control,
     );
-  const control = button('', '', open, {
-    'aria-label': 'Create task from message',
-  });
+  const control = button(
+    '',
+    {
+      'aria-label': 'Create task from message',
+    },
+    open,
+  );
   control.append(taskIcon(), el('span', '', 'Create task'));
   return control;
 }
@@ -103,9 +107,13 @@ function messageActions(chat, message) {
     }
     if (thread.kind === 'group' && message.topic_root_id && !state.branch?.root.closed_at) {
       add('reply', 'Reply to message', () => {
-        const control = button('', '', () => chooseReply(chat, message), {
-          'aria-label': 'Reply to ' + personName(state, message.sender_id),
-        });
+        const control = button(
+          '',
+          {
+            'aria-label': 'Reply to ' + personName(state, message.sender_id),
+          },
+          () => chooseReply(chat, message),
+        );
         control.append(icon('M10 5 3 12l7 7v-5c5 0 8 1 11 5 0-7-3-10-11-10Z'));
         return control;
       });
@@ -163,7 +171,7 @@ function replyPortraits({ state }, message) {
     ? [...new Set(message.reply_participant_ids)].filter((id) => typeof id === 'string').slice(0, 3)
     : [];
   if (participants.length) {
-    const stack = el('span', 'reply-avatar-stack', undefined, { 'aria-hidden': 'true' });
+    const stack = el('span', { class: 'reply-avatar-stack', 'aria-hidden': 'true' });
     stack.append(
       ...participants.map((id) => {
         const name = personName(state, id);

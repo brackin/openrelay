@@ -121,7 +121,11 @@ function promptsFor(agent) {
 
 function subscriptionCard(subscription, index, { busy, change, formatDate }) {
   const action = (name, label, style) =>
-    button(label, style, () => void change(name, subscription.id), { 'data-wake-action': name });
+    button(
+      label,
+      { class: style, 'data-wake-action': name },
+      () => void change(name, subscription.id),
+    );
   const retry = action('retry', 'Ask agent to check now', 'button secondary small');
   const remove = action('disconnect', 'Disconnect', 'text-button');
   retry.disabled =
@@ -130,7 +134,7 @@ function subscriptionCard(subscription, index, { busy, change, formatDate }) {
     !canRetryWake({ ...subscription, configured: subscriptionActive(subscription) });
   remove.disabled = busy || !subscription.id;
   return tree(
-    el('article', 'wake-subscription', undefined, { 'data-subscription': subscription.id }),
+    el('article', { class: 'wake-subscription', 'data-subscription': subscription.id }),
     subscriptionDetails(subscription, index, formatDate),
     tree(el('div', 'wake-current-actions'), retry, remove),
   );

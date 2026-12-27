@@ -39,7 +39,7 @@ Use Node.js 24. Never run two builds in one checkout at once: a build replaces `
 | `npm ci` | Installs dependencies |
 | `npm run format` | Formats JavaScript and TypeScript with oxfmt (Markdown, HTML and JSON are skipped) |
 | `npm run check` | Type-checks `src/`, `server/`, `scripts/`, `cli/`, the browser modules and the service worker |
-| `npm run lint` | Runs oxlint and `oxfmt --check` |
+| `npm run lint` | Runs type-aware Oxlint with zero warnings and `oxfmt --check` |
 | `npm run build:server` | Runs `check`, then rebuilds every generated output: docs, CLI, OpenAPI, icons, browser bundles and the server bundle |
 | `node --test tests/core/AREA/NAME.test.mjs` | Runs one test file; build first |
 | `npm test` | Builds, then runs every `tests/core/**/*.test.mjs` |

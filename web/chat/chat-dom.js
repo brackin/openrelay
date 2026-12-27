@@ -143,7 +143,8 @@ export function setUnreadDot(host, { show, count, arriving = false }) {
   }
   const label = count ? plural(count, 'unread message', 'unread messages') : 'New messages';
   if (!dot) {
-    dot = el('span', 'conversation-unread' + (arriving ? ' is-arriving' : ''), undefined, {
+    dot = el('span', {
+      class: 'conversation-unread' + (arriving ? ' is-arriving' : ''),
       role: 'img',
     });
     host.append(dot);

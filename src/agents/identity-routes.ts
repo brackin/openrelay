@@ -44,7 +44,11 @@ const recoveryProof = z
   .regex(/^[0-9a-f]{64}$/)
   .optional()
   .meta({ writeOnly: true });
-function recover(env: Env, kind: 'owner' | 'human', credential: string, proof?: string) {
+function recover(
+  env: Env,
+  kind: 'owner' | 'human',
+  { credential, proof }: { credential: string; proof: string | undefined },
+) {
   if (proof === undefined) return;
   const token = 'agt_' + hash(JSON.stringify(['openrelay-recovery-v1', kind, credential, proof]));
   const prior = one(
@@ -105,7 +109,7 @@ const setup = publicOperation({
     const setupSecret = parse(text('setup_secret', 512), body.setup_secret);
     if (!equalsSecret(setupSecret, env.SETUP_SECRET))
       fail(403, 'invalid_setup_secret', 'Incorrect setup secret.');
-    const saved = recover(env, 'owner', setupSecret, body.recovery_proof);
+    const saved = recover(env, 'owner', { credential: setupSecret, proof: body.recovery_proof });
     if (saved?.prior)
       return reply(
         { principal: findPrincipal(env, saved.prior.principal_id), access_key: saved.token },
@@ -159,7 +163,10 @@ const signInBrowser = publicOperation({
       fail(403, 'invalid_key_type', 'Use a human access key to sign in.');
     const session = tx(env.DB, () => {
       const key = request.headers.get('Idempotency-Key');
-      if (key !== null && reserve(env.DB, identity.tokenId, 'session', key, {}))
+      if (
+        key !== null &&
+        reserve(env.DB, { actor: identity.tokenId, operation: 'session', key, body: {} })
+      )
         fail(409, 'operation_applied', 'Session already created. Check your current session.');
       return mintToken(env, {
         principal: identity.principal.id,
@@ -180,7 +187,7 @@ const redeemInvite = publicOperation({
   summary: 'Redeem a one-time invitation',
   responses: createdHuman,
   run({ env }, { body }) {
-    const saved = recover(env, 'human', body.code, body.recovery_proof);
+    const saved = recover(env, 'human', { credential: body.code, proof: body.recovery_proof });
     if (saved?.prior)
       return reply(
         { principal: findPrincipal(env, saved.prior.principal_id), access_key: saved.token },

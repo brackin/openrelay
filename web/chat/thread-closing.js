@@ -44,6 +44,20 @@ function remember(chat, rootId, snapshot) {
   chat.actions.renderThreadState(rootId);
 }
 
+/**
+ * @param {Chat} chat
+ * @param {{closed_at?:string|null,topic_revision?:number}} result
+ * @param {{rootId:string,button: HTMLButtonElement,closed:boolean}} change
+ */
+function showClosure(chat, result, { rootId, button, closed }) {
+  // Focus follows only while the reader is still at the button of this thread.
+  const focused = document.activeElement,
+    waiting = focused === button || focused === document.body;
+  remember(chat, rootId, result);
+  if (waiting && chat.state.branch?.root.id === rootId)
+    $(closed ? '#topic-reopen' : '#topic-message').focus({ preventScroll: true });
+}
+
 /** @param {Chat} chat @param {boolean} closed */
 async function setClosed(chat, closed) {
   const rootId = chat.state.branch?.root.id;
@@ -56,12 +70,7 @@ async function setClosed(chat, closed) {
       expected: chat.state.branch?.root.topic_revision,
       data: { closed },
     });
-    // Focus follows only while the reader is still at the button of this thread.
-    const focused = document.activeElement,
-      waiting = focused === button || focused === document.body;
-    remember(chat, rootId, result);
-    if (waiting && chat.state.branch?.root.id === rootId)
-      $(closed ? '#topic-reopen' : '#topic-message').focus({ preventScroll: true });
+    showClosure(chat, result, { rootId, button, closed });
   } catch (error) {
     if (error.code === 'version_conflict' && chat.state.branch?.root.id === rootId)
       await chat.actions.refreshThreadState().catch(chat.actions.handleError);

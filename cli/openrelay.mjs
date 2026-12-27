@@ -47,8 +47,8 @@ function clientLayout() {
 async function applyProfile(args, optionTokens) {
   const profileOptions = optionTokens.filter(({ value }) => value === '--profile');
   if (profileOptions.length > 1) throw new Error('Select one --profile AGENT_ID.');
-  const profileAt = profileOptions[0]?.index ?? -1;
-  if (profileAt === -1) return;
+  if (!profileOptions.length) return;
+  const profileAt = profileOptions[0].index;
   const id = args[profileAt + 1];
   if (!/^agt_[A-Za-z0-9_]+$/.test(id || ''))
     throw new Error('Provide a valid agent ID after --profile.');
@@ -72,7 +72,7 @@ async function applyProfile(args, optionTokens) {
  */
 async function savedProfiles(name) {
   const profiles = join(homedir(), '.config', name);
-  let entries = [];
+  /** @type {string[]} */ let entries = [];
   try {
     entries = await readdir(profiles);
   } catch (e) {

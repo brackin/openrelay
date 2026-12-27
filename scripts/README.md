@@ -40,6 +40,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `commands/doctor.mjs` | Combines client, server and receiving checks into the diagnostic report. |
 | `commands/help.mjs` | CLI help text and option-token parsing, plus the task, send and edit command groups shared by both entry points. |
 | `commands/input.mjs` | Shared options and literal text for edits and replies, typo suggestions, file and stdin limits, retry keys. |
+| `commands/invitations.mjs` | Resolves invitation links, binds pairing proofs to the instance and restores a verified identity after an interrupted join. |
 | `commands/messages.mjs` | Sends, recipients, edits, reactions, topic actions and acknowledgements. |
 | `commands/onboarding.mjs` | Parses setup options, detects the agent runtime, installs the skill and configures receiving. Calls listener setup directly so the installer can omit the long-running receiver and native model adapters. |
 | `commands/reaction-cursor.mjs` | Fetches and emits reaction updates, validating pages and persisting a monotonic cursor. |

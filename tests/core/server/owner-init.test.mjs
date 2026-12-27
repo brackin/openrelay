@@ -87,3 +87,29 @@ test('owner setup preflights its destination and keeps a private recovery file o
   });
   assert.equal((await me.json()).principal.id, saved.principal_id);
 });
+
+test('an incomplete success response keeps the setup proof until the owner key is recovered', async (t) => {
+  const { root, secret, url } = await nativeServer(t);
+  const setup = () => initializeOwner({ url, setupSecret: secret, directory: root });
+  const send = globalThis.fetch;
+  let ownerId;
+  const lostKey = t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const response = await send(input, init);
+    if (!String(input).endsWith('/api/v1/setup') || !response.ok) return response;
+    const { principal } = await response.json();
+    ownerId = principal.id;
+    return Response.json({ principal }, { status: 201 });
+  });
+  await assert.rejects(setup(), /incomplete.*setup/i);
+  lostKey.mock.restore();
+  assert.ok(ownerId);
+  const proof = (await readdir(root)).find((name) => name.startsWith('.owner-proof-'));
+  assert.ok(proof);
+  assert.equal((await stat(join(root, proof))).mode & 0o777, 0o600);
+  await assert.rejects(stat(join(root, 'owner-access.json')), { code: 'ENOENT' });
+  const { file } = await setup();
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(saved.principal_id, ownerId);
+  assert.equal((await setup()).reused, true);
+  await assert.rejects(stat(join(root, proof)), { code: 'ENOENT' });
+});

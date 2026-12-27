@@ -14,7 +14,7 @@
   "scripts": {
     "test": "node --test --test-concurrency=3 \"tests/core/**/*.test.mjs\"",
     "check": "tsc && tsc -p config/tsconfig.node.json && tsc -p config/tsconfig.browser.json && tsc -p config/tsconfig.sw.json",
-    "lint": "oxlint --type-aware --report-unused-disable-directives && oxfmt --check",
+    "lint": "oxlint --type-aware --report-unused-disable-directives --deny-warnings && oxfmt --check",
     "format": "oxfmt",
     "prestart": "node scripts/build/ensure-server.mjs",
     "start": "node server/start.mjs --local",

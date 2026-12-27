@@ -162,16 +162,15 @@ export const readInbox = operation({
   run(caller, { query }) {
     const { env, p } = caller;
     const turn = caller.request.headers.get('X-OpenRelay-Turn');
+    const managed = caller.request.headers.get('X-OpenRelay-Managed') === '1';
     const inbox = withPageMetadata(
       env,
       p,
-      listInbox(
-        env.DB,
-        p.id,
-        query,
-        turn === null ? undefined : hash(turn),
-        caller.request.headers.get('X-OpenRelay-Managed') === '1',
-      ),
+      listInbox(env.DB, p.id, {
+        ...query,
+        turn: turn === null ? undefined : hash(turn),
+        managed,
+      }),
     );
     const reaction_updates = reactionUpdates(env, p, {
       after: query.reaction_after ?? null,
@@ -181,7 +180,7 @@ export const readInbox = operation({
       env,
       {
         ...inbox,
-        ...(caller.request.headers.get('X-OpenRelay-Managed') === '1' ? { claims: true } : {}),
+        ...(managed ? { claims: true } : {}),
         ...(query.include_context ? { context: wakeContext(caller, query.since) } : {}),
         reaction_updates,
         ...(p.kind === 'agent' && query.include_updates

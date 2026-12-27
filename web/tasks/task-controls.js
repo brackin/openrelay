@@ -14,7 +14,7 @@ export function button(text, action, style = 'task-button') {
 }
 /** @param {string} label @param {Click} action @param {IconName} symbol */
 export function iconButton(label, action, symbol) {
-  const node = domButton('', 'task-icon-button', action, { 'aria-label': label });
+  const node = domButton('', { class: 'task-icon-button', 'aria-label': label }, action);
   node.append(icon(symbol), el('span', 'sr-only', label));
   return node;
 }
