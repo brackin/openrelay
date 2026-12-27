@@ -9,6 +9,12 @@
     padding-inline: var(--space-4);
   }
 }
+@keyframes show-conversations {
+  from {
+    transform: translateX(calc(-1 * var(--rail-inset)));
+    opacity: 0;
+  }
+}
 /* The inner display has room for the rail both in Safari and beside the Home Screen
    status strip. A rotated phone is still short enough to need the drawer. */
 @media (width < 840px),
@@ -37,6 +43,22 @@
   }
   .workspace.nav-open .sidebar {
     display: flex;
+    border-right: 0;
+  }
+  /* There is no hover title on a phone. Keep similar channel and chat names distinguishable. */
+  .thread-copy strong,
+  #custom-channels strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .thread-item,
+  #custom-channels .team-link {
+    padding-block: var(--space-1);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .workspace.nav-open .sidebar-lists {
+      animation: show-conversations var(--motion-base) var(--ease-out-quint);
+    }
   }
   .workspace.nav-open :is(.conversation, .topic-panel, .inbox-panel, .waiting-panel, .tasks-panel) {
     display: none;
@@ -72,12 +94,6 @@
     --pane-heading-y: 4px;
     --workspace-heading-height: 53px;
   }
-  .sidebar-top {
-    border-bottom: 1px solid var(--line-soft);
-  }
-  .sidebar-navigation {
-    padding-top: var(--space-2);
-  }
   .sidebar-footer {
     padding-bottom: max(var(--space-2), var(--safe-bottom));
   }
@@ -86,15 +102,11 @@
   .workspace.topic-open .conversation > .composer {
     padding-inline: var(--space-3);
   }
-  .workspace.topic-open .quiet-pill {
+  .workspace.topic-open .conversation-kind {
     display: none;
   }
   .workspace.topic-open .composer-bottom {
     gap: var(--space-1-5);
-    padding-inline: var(--space-2);
-  }
-  .workspace.topic-open .composer-note {
-    font-size: var(--text-2xs);
   }
   .workspace.topic-open .topic-heading {
     gap: var(--space-1);
@@ -105,17 +117,6 @@
   }
   .workspace.topic-open .reply-last {
     display: none;
-  }
-  /* The keyboard can leave less room than the fixed links and account footer need. */
-  @container workspace (max-height: 400px) {
-    .sidebar {
-      overflow-y: auto;
-      overscroll-behavior: contain;
-    }
-    .sidebar-lists {
-      flex: none;
-      overflow: visible;
-    }
   }
 }
 @media (max-width: 799px), (max-width: 960px) and (pointer: coarse) {
@@ -148,42 +149,73 @@
     grid-column: 1;
     border-left: 0;
   }
-  .topic-back span:last-child {
-    position: static;
-    width: auto;
-    height: auto;
-    clip-path: none;
-    text-overflow: ellipsis;
+  /* Keep Back on the same side as Chats, away from Complete. */
+  .topic-back {
+    order: -1;
+    max-width: none;
+    padding: 0;
   }
   .topic-close-icon {
     display: none;
   }
-  .topic-back {
-    padding: var(--space-1-5) var(--space-2);
+  .topic-back-short {
+    display: flex;
+    align-items: center;
+    padding-right: var(--space-2);
   }
 }
 @media (max-width: 720px) {
-  .topic-back {
-    max-width: 60%;
-  }
   .workspace {
     --pane-gutter: 12px;
-    --pane-heading-y: 5px;
     --avatar-message: 30px;
+    --message-gap: var(--space-2-5);
   }
-  .conversation-heading,
-  .topic-heading,
   .tasks-heading {
     gap: var(--space-2);
   }
-  .conversation-heading {
+  /* Equal side columns keep the title centered when the unread count changes or an
+     action isn't available. Reserve enough space for Chats and the largest badge (99+). */
+  .conversation-heading,
+  .topic-heading {
+    display: grid;
+    grid-template-columns: 68px minmax(0, 1fr) 68px;
+    gap: 0;
     padding-inline: var(--space-2);
   }
+  .topic-heading > div {
+    text-align: center;
+  }
+  .topic-back {
+    justify-self: start;
+  }
+  .topic-finish {
+    margin-right: var(--space-1-5);
+  }
+  .topic-context {
+    justify-content: center;
+  }
+  #topic-context-text {
+    flex: 0 1 auto;
+  }
+  @media (max-width: 359px) {
+    .conversation-heading,
+    .topic-heading {
+      padding-inline: var(--space-1);
+      grid-template-columns: 64px minmax(0, 1fr) 64px;
+    }
+    #open-nav {
+      padding-right: var(--space-1);
+    }
+    .mobile-inbox-badge {
+      padding-inline: var(--space-1);
+    }
+  }
   .conversation-title-line {
+    justify-content: center;
     flex-wrap: wrap;
     gap: 1px var(--space-1-5);
   }
-  .quiet-pill {
+  .conversation-kind {
     display: none;
   }
   /* A DM's "Working…" takes the subtitle's line. */
@@ -192,6 +224,7 @@
   }
   .conversation-summary {
     display: block;
+    text-align: center;
   }
   .topic-scroll {
     padding-top: var(--space-3);
@@ -203,19 +236,8 @@
   #topic-messages > .message {
     padding: var(--space-3) var(--space-2);
   }
-  .message {
-    gap: var(--space-2-5);
-  }
-  .message-meta strong {
-    font-size: var(--text-base);
-  }
-  .message-meta time {
-    font-size: var(--text-xs);
-  }
-  /* Working rows keep the narrower messages' layout, so a reply still lands where its row was. */
   .working-row,
   #topic-working .working-row {
-    gap: var(--space-2-5);
     padding: var(--space-2);
   }
   .working-label {
@@ -257,15 +279,9 @@
     min-height: 46px;
     padding: 11px var(--space-2-5) var(--space-1-5) 15px;
     border-radius: var(--radius-composer-phone) var(--radius-composer-phone) 0 0;
-    font-size: var(--text-lg);
   }
   .composer-bottom {
     grid-template-columns: minmax(0, max-content) minmax(4rem, 1fr) auto;
-    gap: 0 var(--space-2);
-    padding: 0 var(--space-2) var(--space-2) 15px;
-  }
-  .composer-note {
-    font-size: var(--text-2xs);
   }
 }
 @media (pointer: coarse), (max-width: 720px) {
@@ -296,6 +312,7 @@
   }
 }
 @media (max-width: 720px) {
+  .topic-scroll,
   #topic-root {
     padding-inline: var(--space-2);
   }
@@ -583,9 +600,6 @@
   .message-editor-hint {
     display: none;
   }
-  .message-editor-field {
-    font-size: var(--text-lg);
-  }
   .message-editor-footer > button {
     min-height: var(--touch-target);
     padding-inline: var(--space-4);
@@ -604,11 +618,44 @@
     margin-top: 0;
   }
 }
+/* Shortcuts share one row on phones so chats stay close to the top, even with unread work. */
+@media (max-width: 799px) and (min-height: 500px) {
+  .sidebar-primary {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+  .sidebar-primary .workspace-link {
+    position: relative;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--space-1-5);
+    min-height: 64px;
+    padding: var(--space-2) 0;
+    font-size: var(--text-sm);
+  }
+  .sidebar-primary .inbox-count {
+    position: absolute;
+    top: 2px;
+    left: calc(50% + 6px);
+  }
+  .sidebar-lists {
+    --rail-icon: 24px;
+  }
+  .thread-item,
+  .team-link {
+    min-height: 48px;
+  }
+  .sidebar-section-title {
+    margin-block: var(--space-2) var(--space-1);
+  }
+  .sidebar-navigation {
+    padding-block: var(--space-1);
+    border-bottom: 1px solid var(--line);
+  }
+}
 /* Preserve useful scroll areas in short windows and at browser zoom. */
 @media (max-height: 560px) {
-  .workspace {
-    --pane-heading-y: 5px;
-  }
   .sidebar-lists {
     padding-top: var(--space-1);
     padding-bottom: var(--space-2);
@@ -688,8 +735,27 @@
     right: 0;
   }
 }
+/* Scroll the whole rail when the fixed links and footer would squeeze out the list.
+   A keyboard can shrink the visible workspace while leaving full-height controls. */
+@container workspace (height < 400px) or ((height < 460px) and (height < 100dvh)) {
+  .sidebar {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .sidebar-lists {
+    flex: none;
+    overflow: visible;
+  }
+}
 /* Leave the middle of a short landscape menu available for scrolling channels and DMs. */
 @media (min-width: 500px) and (max-width: 960px) and (height < 500px) {
+  /* The compact links and footer still fit until the keyboard covers them. */
+  @container workspace (min-height: 300px) {
+    .sidebar-lists {
+      flex: 1;
+      overflow-y: auto;
+    }
+  }
   .sidebar-primary {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     margin-bottom: 0;
@@ -707,11 +773,6 @@
     min-width: 0;
     padding-block: 0;
     border-top: 0;
-  }
-  .sidebar-footer strong {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 }
 @media (pointer: coarse) {
@@ -759,9 +820,5 @@
   .sidebar-account > #logout {
     width: var(--touch-target);
     height: var(--touch-target);
-  }
-  /* 16px composer text, so focusing it never zooms a touch screen. */
-  .composer textarea {
-    font-size: var(--text-lg);
   }
 }

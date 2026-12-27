@@ -48,6 +48,16 @@ browserTest(
     const field = row.getByRole('textbox', { name: 'Message text' });
     await field.waitFor();
     assert.equal(await field.inputValue(), 'Fares: $$ $(oops)');
+    const actions = page.locator(
+      '.topic-entry:has(.message-editor) :is(.reaction-tools, .reply-count)',
+    );
+    assert.deepEqual(
+      await actions.evaluateAll((nodes) =>
+        nodes.map((node) => getComputedStyle(node).pointerEvents),
+      ),
+      ['none', 'none'],
+      'the floating tools yield to the active editor',
+    );
     assert.equal(await field.evaluate((element) => element === document.activeElement), true);
     // Its place in the row: the transcript, pinned to its end, may scroll as the row grows.
     assert.ok(

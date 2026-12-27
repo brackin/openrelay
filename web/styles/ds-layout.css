@@ -137,7 +137,7 @@
   flex: 0 0 var(--page-rail);
   height: calc(100% + 1px);
   align-self: flex-start;
-  padding-left: var(--space-4-5);
+  padding-left: var(--space-4);
   background: var(--canvas);
   border-right: 1px solid var(--line);
 }
@@ -195,9 +195,9 @@
 .settings-nav a[aria-current],
 .help-sidebar nav a[aria-current],
 :is(.workspace-link, .team-link, .thread-item).selected {
-  background: var(--accent-soft);
+  background: var(--selected);
   color: var(--ink-strong);
-  font-weight: 600;
+  font-weight: 550;
 }
 
 /* Keep mobile text metrics stable as Safari's browser chrome changes height. */

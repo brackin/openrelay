@@ -94,9 +94,7 @@ function renderUnreadTotal({ unread }, summary) {
   showBadgeCount($('#nav-unread'), total, unread.enabled);
   $('#open-nav').setAttribute(
     'aria-label',
-    total
-      ? 'Open conversations, ' + plural(total, 'unread message', 'unread messages')
-      : 'Open conversations',
+    total ? 'Chats, ' + plural(total, 'unread message', 'unread messages') : 'Chats',
   );
 }
 /** @param {Thread} thread @param {boolean} observer */
@@ -159,11 +157,10 @@ function threadButton(chat, thread, { summary, shown, arriving }) {
       () => void chat.actions.selectConversation(thread.id),
     );
   button.setAttribute('aria-pressed', String(selected));
-  // Show the avatar and name on one line. Keep the preview in the tooltip
-  // and the agent activity or conversation preview available to screen readers.
-  const copy = el('div', 'thread-copy');
-  copy.append(el('strong', '', label));
-  const preview = threadPreview(thread, observer);
+  // Hovering a shortened name reveals it in full alongside the row's preview.
+  const copy = el('div', 'thread-copy'),
+    preview = threadPreview(thread, observer);
+  copy.append(el('strong', { title: `${label}\n${preview}` }, label));
   button.title = preview;
   const participants = otherMembers(state, thread),
     [only] = participants;

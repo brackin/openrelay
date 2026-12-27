@@ -238,7 +238,7 @@ export function showWaiting(chat) {
 /** @param {Chat} chat @param {{ onMenu: () => void }} options */
 export function wireOwnerQuestions(chat, { onMenu }) {
   $('#waiting-panel').innerHTML =
-    '<header class="waiting-heading"><button id="waiting-open-nav" class="icon-button mobile-nav" type="button" aria-label="Open conversations" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>' +
+    '<header class="waiting-heading"><button id="waiting-open-nav" class="icon-button mobile-nav" type="button" aria-label="Open conversations" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>' +
     '<h1 id="waiting-title" tabindex="-1">Waiting on you</h1></header>' +
     '<div class="waiting-scroll"><div class="waiting-feed"><p id="waiting-status" class="waiting-status" role="status" aria-live="polite" hidden></p>' +
     '<button id="waiting-retry" class="waiting-retry" type="button" hidden>Try again</button>' +

@@ -221,12 +221,26 @@ function loadMetadata({ state, api }, id) {
   if (known && (known.kind === 'direct' || id === TEAM_THREAD_ID)) return null;
   return api(threadMetadataPath(id));
 }
+// A tap on the current chat in the phone list should only close the list. Pending jumps
+// (including search and unread results) must still navigate to the requested message.
+/** @param {ChatState} state @param {string} id @param {Pending | null} pending */
+function returningFromDrawer(state, id, pending) {
+  return (
+    !pending &&
+    viewingChat(state) &&
+    state.selected === id &&
+    state.feed.loaded &&
+    !state.branch &&
+    $('#workspace').classList.contains('nav-open')
+  );
+}
 // Opens a conversation and its latest page. Its kind picks the page's address, so an unknown
 // conversation's metadata comes first; a known group's loads beside the page. A failed load says
 // so in the transcript and leaves Retry to the sync.
 /** @param {Chat} chat @param {string} id @param {{ hash?: boolean, pending?: Pending | null }} [options] */
 export async function selectConversation(chat, id, { hash = true, pending = null } = {}) {
   const { state } = chat;
+  if (returningFromDrawer(state, id, pending)) return closeNavigation(state.view);
   leaveTranscript(chat, 'chat', { selected: id, pending });
   const current = stillOpen(state);
   showConversationLoading(chat, id);
@@ -316,8 +330,15 @@ function closeNavigation(view) {
 }
 /** @param {ChatState} state */
 export function openNavigation(state) {
+  const view = VIEWS[state.view];
+  const name = viewingChat(state)
+    ? $('#thread-title').textContent
+    : $(view.link + ' span').textContent;
+  $('#close-nav span').textContent = 'Back to ' + (name || 'chat');
   setNavigationOpen(true);
-  $(VIEWS[state.view].link).focus({ preventScroll: true });
+  // A long list may have been scrolled elsewhere. Reveal the active conversation or view.
+  const current = $('#sidebar .selected:not(:disabled)');
+  (current?.offsetHeight ? current : $('#close-nav')).focus();
 }
 // Resolve links and sidebar clicks against the same permissions. A deep link can name
 // any string, including a property inherited from Object.
@@ -459,6 +480,11 @@ export function wireNavigation(chat) {
   });
   $('#open-nav').addEventListener('click', () => openNavigation(chat.state));
   close.addEventListener('click', () => closeNavigation(chat.state.view));
+  $('#sidebar').addEventListener('keydown', (event) => {
+    // Let the new-DM picker or an input method take the first Escape.
+    if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing)
+      closeNavigation(chat.state.view);
+  });
   $('#close-topic').addEventListener('click', () => closeTopic(chat, { focus: true }));
   $('#topic-context').addEventListener('click', () => {
     $('#topic-scroll').scrollTop = 0;

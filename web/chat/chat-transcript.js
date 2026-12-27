@@ -27,6 +27,7 @@ import {
   timeElement,
   title,
 } from './chat-people.js';
+import { refitMessages } from '../messages/message-collapse.js';
 import { renderMessageMedia } from '../messages/message-media.js';
 import { personAvatar } from './chat-presence.js';
 import { draft } from './chat-drafts.js';
@@ -77,9 +78,12 @@ function kindLabel(thread) {
 export function blankHeading() {
   for (const id of ['#thread-title', '#thread-members', '#thread-kind', '#thread-summary'])
     $(id).textContent = '';
+  $('#thread-title').classList.remove('is-channel');
   $('#channel-options').hidden = true;
   $('#thread-avatars').replaceChildren();
   $('#thread-member-count').textContent = '';
+  $('#thread-member-count').removeAttribute('aria-label');
+  $('#thread-people').removeAttribute('title');
   $('#main-composer').hidden = true;
   $('#observer-note').hidden = true;
 }
@@ -108,7 +112,7 @@ export function renderHeading(chat, { loading = false } = {}) {
   $('#thread-title').classList.toggle('is-channel', Boolean(channel));
   $('#thread-members').textContent = names.join(' · ');
   $('#thread-kind').textContent = kind;
-  // A phone shows "4 members · Shared channel" under the title in place of the chip and stack.
+  // A phone shows "4 members · Shared channel" under the title in place of the member stack.
   $('#thread-summary').textContent = count + ' · ' + kind;
   $('#thread-avatars').replaceChildren(
     ...participants.slice(0, 4).map((person) => personAvatar(state, person.id)),
@@ -314,7 +318,10 @@ function renderTranscript(chat, pane, options) {
   if (added) chat.unread.arrived(fresh);
   if (refresh) chat.unread.decorate();
   else chat.unread.rendered();
-  if (!position || scroll.getClientRects().length) finishScroll(scroll, anchor, pinned);
+  if (!position || scroll.getClientRects().length) {
+    if (position) refitMessages(list);
+    finishScroll(scroll, anchor, pinned);
+  }
   settleTranscript(chat, prefix, {
     list,
     added,

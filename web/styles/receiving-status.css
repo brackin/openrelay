@@ -1,4 +1,4 @@
-/* Connection diagnostics: a filtered table of agents with a detail pane; phones stack each row. */
+/* Diagnostics and mailbox: adapt the reading layout to the space left by the rail and detail pane. */
 .receiving-actions {
   display: flex;
   align-items: center;
@@ -19,30 +19,69 @@
 .agent-mailbox {
   min-width: 0;
 }
-.receiving-filters {
-  display: flex;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  padding: var(--space-4-5);
-  border-bottom: 1px solid var(--line);
+.receiving-list,
+.agent-mailbox {
+  container: diagnostics / inline-size;
 }
-.receiving-filters button[aria-pressed='true'] {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--accent-soft);
+.receiving-list {
+  border: 0;
+  border-radius: 0;
+}
+.receiving-filters,
+.mailbox-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  width: fit-content;
+  max-width: 100%;
+  gap: var(--space-0-5);
+  padding: 3px;
+  background: var(--wash);
+  border-radius: var(--radius-card);
+}
+.receiving-filters {
+  margin-bottom: var(--space-4);
+}
+.receiving-filters button,
+.mailbox-tab {
+  min-width: 0;
+  padding: var(--space-1) var(--space-2-5);
+  overflow-wrap: anywhere;
+  color: var(--ink-secondary);
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
+.receiving-filters .secondary[aria-pressed='true'],
+.mailbox-tab[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 550;
+  border-color: var(--line);
+  box-shadow: var(--control-shadow);
+}
+.receiving-filters .secondary[aria-pressed='false']:hover,
+.mailbox-tab[aria-pressed='false']:hover {
+  color: var(--ink);
+  border-color: transparent;
+  background: var(--selected);
+}
+.receiving-filters button:focus-visible,
+.mailbox-tab:focus-visible {
+  z-index: var(--z-raised);
+  outline-offset: 0;
 }
 .receiving-scroll {
-  overflow: auto;
-  border-radius: 0 0 var(--radius-card) var(--radius-card);
+  border-top: 1px solid var(--line);
 }
 .receiving-list table {
   width: 100%;
   border-collapse: collapse;
   font-size: var(--text-sm);
-  min-width: 650px;
+  line-height: var(--leading-normal);
 }
 .receiving-list th {
-  padding: var(--space-4);
+  padding: var(--space-3);
   text-align: left;
   color: var(--muted);
   font-size: var(--text-xs);
@@ -51,17 +90,21 @@
   border-bottom: 1px solid var(--line);
 }
 .receiving-list td {
-  padding: var(--space-4-5) var(--space-4);
+  padding: var(--space-4) var(--space-3);
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
 .receiving-list td small {
   display: block;
-  margin-top: 7px;
+  margin-top: var(--space-1);
   color: var(--muted);
   font-size: var(--text-xs);
   line-height: var(--leading-normal);
+}
+.receiving-list :is(th, td):last-child {
+  text-align: right;
 }
 .receiving-agent {
   border: 0;
@@ -71,24 +114,36 @@
   text-align: left;
   background: transparent;
   padding: 0;
-  min-width: 130px;
+  min-width: 128px;
+  max-width: 100%;
+  border-radius: var(--radius-control);
 }
 .receiving-agent strong {
   display: block;
   max-width: 200px;
+  color: var(--ink);
+  font-size: var(--text-base);
+  letter-spacing: var(--tracking-heading);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+.receiving-agent:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.receiving-page button {
+  scroll-margin-block: var(--space-2);
+}
 .receiving-agent .avatar,
 .receiving-detail .avatar {
-  width: 38px;
-  height: 38px;
+  width: var(--space-9);
+  height: var(--space-9);
   flex-shrink: 0;
 }
 .receiving-transport {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   white-space: normal;
   color: var(--muted);
 }
@@ -111,13 +166,8 @@
   color: var(--warning);
 }
 .receiving-pending {
-  display: inline-block;
-  border: 1px solid var(--warning-mark);
   color: var(--warning);
-  background: var(--warning-soft);
-  border-radius: var(--radius-pill);
-  padding: var(--space-0-5) 9px;
-  font-size: var(--text-xs);
+  font-weight: 550;
 }
 .receiving-disabled {
   color: var(--muted);
@@ -127,10 +177,10 @@
   opacity: 0.65;
 }
 .receiving-empty {
-  padding: 42px var(--space-6);
+  padding: var(--space-10) var(--space-6);
 }
 .receiving-detail {
-  padding: var(--space-5-5);
+  padding: var(--space-5);
   display: flex;
   flex-direction: column;
   gap: var(--space-4-5);
@@ -143,6 +193,7 @@
   border-bottom: 1px solid var(--line);
 }
 .receiving-detail h2 {
+  margin: 0;
   font-size: var(--text-section);
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -152,42 +203,23 @@
   margin-left: auto;
   flex-shrink: 0;
 }
-.receiving-detail > .receiving-pending {
-  align-self: flex-start;
-}
 .receiving-timeline {
   margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5-5);
-  border-left: 1px solid var(--line);
-  padding-left: var(--space-4-5);
-  margin-left: 5px;
+  display: grid;
+  gap: var(--space-2);
 }
 .receiving-timeline > div {
-  position: relative;
   display: flex;
   justify-content: space-between;
-  gap: var(--space-3-5);
-  font-size: var(--text-xs);
-  line-height: var(--leading-relaxed);
-}
-.receiving-timeline > div:before {
-  content: '';
-  position: absolute;
-  width: 7px;
-  height: 7px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  border-radius: var(--radius-round);
-  left: -23px;
-  top: 5px;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
 }
 .receiving-timeline dd {
   margin: 0;
   color: var(--muted);
-  text-align: right;
-  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 .receiving-error {
   margin-bottom: var(--space-4-5);
@@ -196,11 +228,15 @@
   .receiving-layout.has-detail {
     grid-template-columns: minmax(0, 1fr);
   }
+  .receiving-layout.has-detail .receiving-detail {
+    grid-row: 1;
+  }
 }
 
 /* Mailbox stays in the same workspace; connection health remains above it. */
 .receiving-mailbox-button {
   white-space: nowrap;
+  box-shadow: none;
 }
 .mailbox-back {
   display: inline-flex;
@@ -257,39 +293,14 @@
   margin-bottom: var(--space-4);
   flex-wrap: wrap;
 }
-.mailbox-tabs {
-  display: flex;
-  gap: var(--space-1);
-  align-items: center;
-  padding: var(--space-1);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
-  background: var(--canvas);
-}
-.mailbox-tab {
-  gap: 9px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.mailbox-tab[aria-pressed='true'] {
-  background: var(--surface);
-  color: var(--ink);
-  border-color: var(--line);
-  box-shadow: var(--control-shadow);
-}
 .mailbox-tab-count {
-  padding: 1px var(--space-1-5);
-  border-radius: var(--radius-sm);
-  background: var(--wash);
-  font-variant-numeric: tabular-nums;
+  color: var(--muted);
   font-size: var(--text-xs);
-}
-.mailbox-tab[aria-pressed='true'] .mailbox-tab-count {
-  background: var(--accent-soft);
-  color: var(--accent);
+  font-weight: 400;
 }
 .mailbox-toolbar input {
   margin: 0;
+  text-overflow: ellipsis;
   max-width: 340px;
   min-width: 180px;
   flex: 1;
@@ -342,8 +353,10 @@
 }
 .receiving-list tr.selected,
 .mailbox-message.selected {
-  background: var(--accent-soft);
-  box-shadow: inset 3px 0 var(--accent);
+  background: var(--selected);
+}
+.mailbox-message:focus-visible {
+  outline-offset: -3px;
 }
 .mailbox-message-top,
 .mailbox-message-bottom {
@@ -393,9 +406,6 @@
   gap: var(--space-1-5);
   font-size: var(--text-xs);
   font-weight: 500;
-  border: 1px solid transparent;
-  border-radius: var(--radius-pill);
-  padding: 3px var(--space-2);
   white-space: nowrap;
 }
 .mailbox-badge:before {
@@ -407,13 +417,9 @@
 }
 .mailbox-badge.is-pending {
   color: var(--warning);
-  background: var(--warning-soft);
-  border-color: var(--warning-line);
 }
 .mailbox-badge.is-acked {
   color: var(--success);
-  background: var(--success-soft);
-  border-color: var(--success-line);
 }
 .mailbox-reader {
   min-width: 0;
@@ -423,27 +429,20 @@
 }
 .mailbox-reader-placeholder h3,
 .mailbox-empty h3 {
+  margin: 0;
   color: var(--ink);
   font-size: var(--text-lg);
   font-weight: 500;
 }
 .mailbox-reader-placeholder p,
 .mailbox-empty p {
+  margin: 0;
   font-size: var(--text-sm);
   line-height: var(--leading-reading);
   max-width: 290px;
 }
 .mailbox-empty-icon {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-line);
-  border-radius: var(--radius-card);
-  color: var(--accent);
   font-size: var(--glyph-md);
-  margin-bottom: var(--space-1);
 }
 .mailbox-reader-placeholder,
 .mailbox-empty {
@@ -569,14 +568,6 @@
     max-width: none;
     flex-basis: 100%;
   }
-  .mailbox-tabs {
-    width: 100%;
-    justify-content: space-between;
-  }
-  .mailbox-tab {
-    padding: var(--space-2);
-    gap: var(--space-1-5);
-  }
   .mailbox-workspace {
     display: block;
     min-height: 440px;
@@ -607,27 +598,26 @@
   .mailbox-preview {
     min-height: 0;
   }
-  .receiving-timeline > div {
-    flex-wrap: wrap;
-  }
-  .receiving-timeline dd {
-    text-align: left;
-  }
   .receiving-detail {
-    padding: var(--space-4-5);
+    padding: var(--space-4);
   }
   .receiving-header {
     align-items: flex-start;
     flex-direction: column;
     gap: var(--space-2);
   }
-  .receiving-filters {
-    padding: var(--space-3);
+  .receiving-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+@container diagnostics (width < 720px) {
+  .receiving-agent {
+    min-width: 0;
   }
   .receiving-list table,
   .receiving-list tbody {
     display: block;
-    min-width: 0;
   }
   .receiving-list thead {
     position: absolute;
@@ -645,7 +635,7 @@
     border-bottom: 1px solid var(--line);
   }
   .receiving-list td {
-    padding: 0 0 0 50px;
+    padding: 0 0 0 calc(var(--space-9) + var(--space-3));
     border: 0;
   }
   .receiving-list td:first-child {
@@ -661,14 +651,40 @@
   .receiving-list td[data-label]::before {
     content: attr(data-label);
   }
-  .receiving-list td small {
-    margin-top: var(--space-1);
+}
+@container diagnostics (500px <= width < 720px) {
+  .receiving-list tr {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
   }
-  .receiving-filters button {
-    padding: 7px;
+  .receiving-list td[data-label],
+  .receiving-list td[data-label] + td {
+    grid-column: auto;
+    align-self: start;
   }
-  .receiving-layout.has-detail .receiving-detail {
-    grid-row: 1;
+  .receiving-list td[data-label] + td {
+    padding-left: 0;
+  }
+}
+@container diagnostics (width < 420px) {
+  .receiving-filters,
+  .mailbox-tabs {
+    width: 100%;
+  }
+  .receiving-filters button,
+  .mailbox-tab {
+    padding-inline: var(--space-1);
+    font-size: var(--text-sm);
+    gap: var(--space-1);
+  }
+}
+@container diagnostics (width < 340px) {
+  .receiving-filters button,
+  .mailbox-tab {
+    font-size: var(--text-xs);
+  }
+  .mailbox-tab {
+    flex-direction: column;
+    gap: 0;
   }
 }
 @media (pointer: coarse), (max-width: 720px) {

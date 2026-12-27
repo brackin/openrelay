@@ -4,7 +4,7 @@
 // tech; only its height is limited. A message the reader opened stays open while the page lives,
 // even when its row is rebuilt. Sizes are measured by one ResizeObserver, so a message that grows
 // or a window that narrows is re-judged, and nothing is measured before it is laid out.
-import { el, icon } from '../shared/dom.js';
+import { $$, el, icon } from '../shared/dom.js';
 
 /** Taller than this many pixels (14 lines of 24px) folds; the fold shows 240px. */
 const LONG = 336;
@@ -59,20 +59,52 @@ function fit(content, height = content.scrollHeight) {
   ).textContent = open ? 'Show less' : 'Show more';
 }
 
+// Measure a whole batch before writing. A toggle inserted between reads would
+// force the browser to lay out the transcript again for each row.
+/** @param {HTMLElement} content */
+function measure(content) {
+  return { content, height: content.scrollHeight };
+}
+
+// A split can change the number of lines before the observer runs. Settle the
+// folds first, while the caller still has the selected message's scroll anchor.
+/** @param {Element} list */
+export function refitMessages(list) {
+  const messages = Array.from($$('[data-collapse-id]', list), measure);
+  for (const { content, height } of messages) fit(content, height);
+}
+
 // A row that left the page is let go, so rebuilt rows are not kept alive.
 /** @type {ResizeObserver | null} */
 const observer =
   typeof ResizeObserver === 'function'
     ? new ResizeObserver((entries, resize) => {
-        // Read every full height before folding any row. A write between reads
-        // would force the browser to lay out the transcript again for each row.
         const measurements = [];
         for (const entry of entries) {
           const content = /** @type {HTMLElement} Observed below. */ (entry.target);
-          if (content.isConnected) measurements.push({ content, height: content.scrollHeight });
-          else resize.unobserve(content);
+          if (!content.isConnected) {
+            resize.unobserve(content);
+            continue;
+          }
+          // A hidden channel has no width. Preserve its folds and reading position until it returns.
+          if (entry.contentRect.width > 0) measurements.push(measure(content));
         }
-        for (const { content, height } of measurements) fit(content, height);
+        // Folding changes the observed height. Resume only those rows next frame so the
+        // browser can paint the fold immediately without reporting a resize loop.
+        /** @type {HTMLElement[]} */
+        const changed = [];
+        for (const { content, height } of measurements) {
+          const folded = content.dataset.collapsed === 'true';
+          fit(content, height);
+          if (folded !== (content.dataset.collapsed === 'true')) {
+            resize.unobserve(content);
+            changed.push(content);
+          }
+        }
+        if (changed.length)
+          requestAnimationFrame(() => {
+            for (const content of changed) if (content.isConnected) resize.observe(content);
+          });
       })
     : null;
 

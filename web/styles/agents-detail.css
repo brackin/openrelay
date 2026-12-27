@@ -1,9 +1,16 @@
+#agent-dialog {
+  width: min(544px, calc(100vw - 32px));
+  /* When the keyboard leaves too little room for both sticky rows and the
+     editor, let the rows scroll away instead of covering the active field. */
+  --agent-sticky-edge: min(0px, 100dvh * sign(var(--dialog-height) - 400px));
+  scroll-padding-top: max(var(--space-2), 86px + var(--agent-sticky-edge));
+}
 #agent-dialog:has(#agent-instructions[open]) {
-  scroll-padding-bottom: 64px;
+  scroll-padding-bottom: max(var(--space-2), 64px + var(--agent-sticky-edge));
 }
 .agent-identity {
   position: sticky;
-  top: 0;
+  top: var(--agent-sticky-edge);
   z-index: var(--z-raised);
   background: var(--surface);
   padding-block: var(--space-4-5);
@@ -15,6 +22,11 @@
 .agent-identity .dialog-close {
   margin-left: auto;
   flex-shrink: 0;
+}
+/* A long, unbroken agent name must leave room for the controls below it. */
+#agent-detail-title {
+  max-height: 2lh;
+  overflow: auto;
 }
 #agent-detail-icon .avatar {
   width: 44px;
@@ -39,7 +51,7 @@
 }
 .agent-facts dt {
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
 }
 .agent-facts dd {
   color: var(--ink);
@@ -120,9 +132,9 @@ section.agent-detail-section:has(#agent-detail-update[hidden]) {
 #agent-detail-update:hover {
   color: var(--accent);
 }
-.table-card > summary::-webkit-details-marker,
-.agent-detail-section summary::-webkit-details-marker,
-.cli-updates summary::-webkit-details-marker {
+.contact-options summary::-webkit-details-marker,
+.setting-link::-webkit-details-marker,
+.agent-detail-section summary::-webkit-details-marker {
   display: none;
 }
 .setting-icon {
@@ -134,10 +146,12 @@ section.agent-detail-section:has(#agent-detail-update[hidden]) {
 }
 .agent-detail-section[open] .setting-icon,
 #agent-detail-update[aria-expanded='true'] .setting-icon,
-.table-card[open] .setting-icon {
+[open] > .setting-link .setting-icon {
   stroke: var(--accent);
 }
-.table-card > summary::after,
+.host-list button::after,
+.contact-options summary::after,
+.setting-link::after,
 .agent-detail-section summary::after,
 #agent-detail-wake::after,
 #agent-detail-update::after {
@@ -151,7 +165,8 @@ section.agent-detail-section:has(#agent-detail-update[hidden]) {
   border-bottom: 1.5px solid var(--muted);
   transform: rotate(-45deg);
 }
-.table-card[open] > summary::after,
+.contact-options[open] summary::after,
+[open] > .setting-link::after,
 .agent-detail-section[open] summary::after,
 #agent-detail-update[aria-expanded='true']::after {
   transform: rotate(45deg);

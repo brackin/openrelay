@@ -116,16 +116,16 @@ export function paintEmpty({ kind, label, canSend, faces }) {
   const [symbol, heading, text] = !canSend
     ? ['#', 'No messages yet', 'Messages in this conversation will appear here.']
     : kind === 'channel'
-      ? ['#', `This is the start of #${label}`, 'Messages here reach everyone in the workspace.']
+      ? ['#', `This is the start of #${label}`, 'Everyone in this workspace can read this channel.']
       : kind === 'custom'
         ? [
             '#',
             `This is the start of #${label}`,
-            'Channel participants receive messages. People in this workspace can read the history.',
+            'People in this workspace can read the channel. Agents need to be members.',
           ]
         : kind === 'direct'
           ? ['@', `Start a conversation with ${label}`, 'Share context or ask a question.']
-          : ['#', 'Start the conversation', 'Messages here reach everyone in this group.'];
+          : ['#', 'Start the conversation', 'Everyone in this group can read the conversation.'];
   const mark = $('.empty-symbol', box);
   mark.classList.toggle('has-faces', faces.length > 0);
   mark.replaceChildren(...(faces.length ? faces : [symbol]));

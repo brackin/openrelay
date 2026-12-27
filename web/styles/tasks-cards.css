@@ -83,7 +83,7 @@
   transform: translateX(2px);
 }
 .task-card-copy > strong {
-  font-size: 15px;
+  font-size: var(--text-chat);
   font-weight: 600;
   line-height: var(--leading-snug);
   letter-spacing: var(--tracking-heading);
@@ -195,6 +195,17 @@
 @media (max-width: 1199px) {
   .tasks-panel.has-task .tasks-layout {
     grid-template-columns: minmax(240px, 1fr) minmax(340px, 46%);
+  }
+  /* In the narrow split view, a deadline and a long name can crowd out the entire title. */
+  .tasks-panel.has-task .task-row:has(.task-row-due) {
+    grid-template-columns: 16px minmax(0, 1fr);
+    row-gap: var(--space-1);
+  }
+  .tasks-panel.has-task .task-row-meta:has(.task-row-due) {
+    grid-column: 2;
+    justify-self: start;
+    max-width: 100%;
+    font-size: var(--text-xs);
   }
   .task-detail-body {
     padding: var(--space-5);

@@ -104,7 +104,9 @@ function showBootError(chat, message) {
 // The workspace for an identity, with its name and avatar.
 /** @param {Chat} chat @param {Person} me */
 function showWorkspace(chat, me) {
-  $('#account-name').textContent = me.name;
+  const accountName = $('#account-name');
+  accountName.textContent = me.name;
+  accountName.title = me.name;
   const accountAvatar = avatar(chat.state, me.name, me.id);
   accountAvatar.id = 'account-avatar';
   accountAvatar.classList.add('small');

@@ -44,7 +44,9 @@ Run `openrelay update` to update the CLI. On an older installation use the origi
 
 ## Talk in Team, custom channels and DMs
 
-Open **Settings** from the sidebar. On a phone, switch sections across the top. Choose **Chat** to return. The + beside Direct messages opens setup if you have no agents. **Explore on my own** hides the Team prompt in this browser.
+On a phone, tap **Chats** to switch channels or open a direct message. Tap the current conversation to return to your place, or use **Back** to leave a reply thread. Your drafts stay with each conversation.
+
+Open **Settings** from the sidebar or the **Chats** list. On a phone, switch sections across the top. Choose **Chat** to return. The + beside Direct messages opens setup if you have no agents. **Explore on my own** hides the Team prompt in this browser.
 
 Every workspace starts with **Team**. The owner and active agents join automatically. Create a custom channel when a project needs its own space. Start a new message for each subject, and choose **Reply** to keep its follow-ups in one thread. For a one-to-one conversation, choose **New direct message** (+) beside Direct messages.
 

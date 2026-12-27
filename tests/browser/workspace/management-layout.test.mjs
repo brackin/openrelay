@@ -10,6 +10,57 @@ const capture = (page, name) =>
   );
 
 browserTest(
+  'Workspace starts with the profile and keeps sign out after the settings',
+  async ({ page, base, signIn }) => {
+    await signIn();
+    await page.goto(base + '/agents.html');
+    await page.locator('#access-tab').press('Enter');
+    await page.locator('#access:focus').waitFor();
+    await waitForAppIdle(page);
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'edit-account');
+    const logout = page.getByRole('button', { name: 'Sign out', exact: true });
+    await page.locator('#export-history').press('Tab');
+    assert.ok(await logout.evaluate((button) => document.activeElement === button));
+    await page.setViewportSize({ width: 320, height: 680 });
+    await logout.scrollIntoViewIfNeeded();
+    assert.ok(
+      await logout.evaluate((button) => {
+        const { left, top, width, height } = button.getBoundingClientRect();
+        return (
+          height >= 44 &&
+          button.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+        );
+      }),
+    );
+  },
+);
+
+browserTest(
+  'opening an agent’s keys keeps the focused disclosure below the Settings bar in a short window',
+  async ({ page, base, muse, signIn }) => {
+    await page.setViewportSize({ width: 1200, height: 330 });
+    await signIn();
+    await page.goto(base + '/agents.html');
+    await page.locator(`[data-agent-id="${muse.principal.id}"]`).click();
+    await page.locator('#agent-advanced summary').click();
+    await page.locator('#agent-keys').click();
+    await page.locator('#token-list tr').first().waitFor();
+    await waitForAppIdle(page);
+    assert.ok(
+      await page.locator('#access-keys summary').evaluate((summary) => {
+        const bounds = summary.getBoundingClientRect();
+        return (
+          document.activeElement === summary &&
+          bounds.top >= document.querySelector('.topbar').getBoundingClientRect().bottom &&
+          bounds.bottom <= innerHeight
+        );
+      }),
+    );
+  },
+);
+
+browserTest(
   'Access stays readable at narrow widths with long names and device labels, and its forms remain usable',
   async ({ page, api, owner, base, app }) => {
     const invitation = await api('/invites', owner.access_key, {});
@@ -22,6 +73,17 @@ browserTest(
     await page.goto(base + '/manage.html#access_key=' + owner.access_key);
     await page.locator('#access').waitFor();
     await waitForAppIdle(page);
+    const manage = page.locator('.contact-options summary');
+    const edit = page.locator('.contact-options').getByRole('button', { name: 'Edit profile' });
+    await page.evaluate(() => document.fonts.ready);
+    const left = await manage.evaluate((node) => node.offsetLeft);
+    await manage.press('Enter');
+    assert.equal(await manage.evaluate((node) => node.offsetLeft), left);
+    await page.keyboard.press('Tab');
+    assert.ok(await edit.evaluate((button) => button === document.activeElement));
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Space');
+    assert.ok(await edit.isHidden());
     await page.locator('.access-keys summary').click();
     await capture(page, 'desktop');
     await page.setViewportSize({ width: 390, height: 844 });

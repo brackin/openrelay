@@ -421,6 +421,16 @@ test(
       due_timezone: 'America/Los_Angeles',
     });
     await page.locator('.task-facts').getByText('Due', { exact: true }).waitFor();
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 965, height: 700 });
+    await page.locator('.task-row-due').waitFor();
+    assert.ok(
+      await page
+        .locator('.task-row-title')
+        .evaluate((title) => title.scrollWidth <= title.clientWidth),
+      'a deadline and assignee leave room for a short title beside the detail pane',
+    );
+    await page.setViewportSize(viewport);
     await button(page, 'Edit task').click();
     assert.equal(await page.locator('#task-due-input').count(), 0, 'the form asks for no deadline');
     await page.locator('#task-description-input').fill('Three checked sources.');

@@ -88,6 +88,20 @@ browserTest(
     await topicButton(page, root).click();
     await page.locator(`#topic-messages .message[data-message="${nested.id}"]`).waitFor();
     assert.equal(await page.locator('#topic-back-label').innerText(), 'Back to Team');
+    const back = await page
+      .getByRole('button', { name: 'Back to Team', exact: true })
+      .boundingBox();
+    const context = await page.locator('#topic-context').boundingBox();
+    const complete = await page.locator('#topic-finish').boundingBox();
+    assert.ok(back.width >= 44 && back.height >= 44, 'room to tap Back');
+    assert.ok(
+      back.x + back.width <= context.x && context.x + context.width <= complete.x,
+      'Back and Complete are on opposite sides of the phone heading',
+    );
+    assert.ok(
+      await page.locator('#topic-channel').evaluate((node) => node.scrollWidth <= node.clientWidth),
+      'a long preview does not squeeze the channel name',
+    );
     assert.equal(await page.locator('#topic-context-name').innerText(), 'Muse');
     assert.equal(await page.locator('#topic-context-text').innerText(), root.content);
     assert.equal(

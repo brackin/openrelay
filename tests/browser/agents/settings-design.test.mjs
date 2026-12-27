@@ -35,6 +35,15 @@ test('Settings follows the chat typography and navigation layout', async (t) => 
   const body = await type('#messages .message-text');
   await page.setViewportSize({ width: 390, height: 844 });
   const phoneBody = await type('#messages .message-text');
+  assert.deepEqual(phoneBody, body);
+  assert.deepEqual(await type('#thread-title'), title);
+  assert.equal(
+    title[1],
+    (await type('#team-link'))[1],
+    'the channel title uses the navigation size',
+  );
+  assert.equal((await type('#messages .message-meta strong'))[1], body[1]);
+  assert.equal((await type('#main-message'))[1], body[1], 'same reading and writing size');
 
   await page.goto(f.base + '/agents.html#instructions');
   await page.locator('.instruction-preview p').first().waitFor();
@@ -469,3 +478,78 @@ test('phone setup advances the current step and keeps instructions actions in vi
     await page.locator('#agent-dialog').evaluate((node) => node.scrollWidth <= node.clientWidth),
   );
 });
+
+browserTest(
+  'switching Settings sections starts at the heading and preserves instruction drafts',
+  async (f) => {
+    const { page, base, api, owner } = f;
+    for (let n = 0; n < 8; n++) await api('/agents', owner.access_key, { name: `Studio ${n}` });
+    await page.setViewportSize({ width: 1200, height: 640 });
+    await f.start();
+    await page.goto(base + '/agents.html');
+    await page.locator('.agent-card').first().waitFor();
+    const open = async (tab, section) => {
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      assert.ok(await page.evaluate(() => scrollY > 100));
+      await page.locator(tab).press('Enter');
+      await page.locator(section).waitFor();
+      assert.equal(await page.evaluate(() => scrollY), 0);
+      assert.ok(await page.locator(section).evaluate((panel) => panel === document.activeElement));
+    };
+    await open('#instructions-tab', '#instructions');
+    await open('#agents-tab', '#agents-section');
+    await open('#instructions-tab', '#instructions');
+    await page.locator('#edit-skill').click();
+    await page.locator('#skill-instructions').fill('Review new releases with the team.');
+    await page.locator('#agents-tab').click();
+    await page.locator('#agents-section').waitFor();
+    await open('#instructions-tab', '#instructions');
+    assert.equal(
+      await page.locator('#skill-instructions').inputValue(),
+      'Review new releases with the team.',
+    );
+  },
+);
+
+browserTest(
+  'agent tools stay under the pointer when expanded and short screens keep Save in view',
+  async (f) => {
+    const { page, base } = f;
+    await f.start();
+    await page.goto(base + '/agents.html');
+    await page.locator('.agent-card').first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [1280, 390, 320]) {
+      await page.setViewportSize({ width, height: 680 });
+      const toggle = page.locator('#cli-updates summary');
+      const before = await toggle.boundingBox();
+      await toggle.click();
+      await page.locator('#cli-self-update').waitFor();
+      const after = await toggle.boundingBox();
+      assert.ok(
+        Math.abs(after.x - before.x) <= 1 && Math.abs(after.y - before.y) <= 1,
+        `Stable disclosure at ${width}px`,
+      );
+      await toggle.click();
+    }
+    await page.locator('#instructions-tab').click();
+    await page.locator('#edit-skill').click();
+    await page.locator('#skill-instructions').fill('Review new releases with the team.');
+    for (const width of [320, 390, 1280]) {
+      await page.setViewportSize({ width, height: 680 });
+      await assertNoHorizontalOverflow(page);
+      for (const selector of ['#skill-instructions', '#save-skill', '#cancel-skill']) {
+        const field = page.locator(selector);
+        const visible = await field.evaluate((node) => {
+          const { top, bottom, left, width, height } = node.getBoundingClientRect();
+          return (
+            top >= 0 &&
+            bottom <= innerHeight &&
+            node.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+          );
+        });
+        assert.ok(visible, `${selector} is visible at ${width}px`);
+      }
+    }
+  },
+);

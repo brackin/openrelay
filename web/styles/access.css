@@ -1,97 +1,93 @@
-/* Settings → Workspace: people and invitations, device keys, history export, account and app. */
-.table-card,
-.info-banner {
-  min-width: 0;
-  padding-block: var(--space-6);
+/* Workspace: personal settings, people and invitations, device keys and history. */
+.access-footer .button {
+  grid-template-columns: var(--setting-track) auto;
+  padding-left: 0;
+  border: 0;
+  color: var(--ink-secondary);
 }
-.access-section > :first-child {
-  padding-top: 0;
+.access-footer .button:hover {
+  background: var(--wash);
+  color: var(--ink);
 }
-.access-section > * + * {
-  border-top: 1px solid var(--line-soft);
-}
-.table-card h2,
-.info-banner h3 {
+.access-title {
+  margin: var(--space-8) 0 var(--space-3);
   font-size: var(--text-section);
-  letter-spacing: var(--tracking-title);
-  line-height: var(--leading-normal);
-  margin: 0 0 var(--space-1);
   font-weight: 600;
-}
-#account-title {
-  font-size: var(--text-title-sm);
-  margin-bottom: var(--space-4);
-}
-#people-title,
-#browser-push-title,
-.access-export h3 {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  margin-bottom: 0;
-  font-size: var(--text-chat);
-  font-weight: 500;
   letter-spacing: var(--tracking-heading);
 }
-.people-section > p.owner-only,
-.access-export p,
-.table-card #browser-push p {
-  margin: var(--space-1) 0 0 calc(18px + var(--space-2-5));
-  text-wrap: pretty;
+.account-settings .setting-row,
+.people-section,
+.access-export,
+.access-footer {
+  padding-block: var(--space-4);
+  border-top: 1px solid var(--line-soft);
 }
+#account-avatar .avatar,
+.principal-top .avatar {
+  width: var(--setting-track);
+  height: var(--setting-track);
+}
+#account-name {
+  font-weight: 600;
+}
+.setting-row p {
+  grid-column: 2 / -1;
+}
+.setting-row p,
 .table-card p {
   margin: var(--space-1) 0 0;
   color: var(--muted);
   font-size: var(--text-sm);
   line-height: var(--leading-relaxed);
+  text-wrap: pretty;
 }
-.table-card > summary,
+.people-section > p,
+.show-disabled {
+  margin-left: calc(var(--setting-track) + var(--setting-gap));
+}
+.people-section #no-people {
+  margin-top: var(--space-3);
+}
+.people-section .principal-grid:empty {
+  display: none;
+}
+.show-disabled {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-height: var(--control-height);
+  margin-top: var(--space-2);
+  cursor: pointer;
+}
+.show-disabled input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.access-keys {
+  scroll-margin-top: var(--space-2);
+}
+.access-keys[open] {
+  padding-bottom: var(--space-4);
+}
 #key-filter,
-.account-profile,
-.invite-row {
+.invite-row,
+.card-toolbar {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-}
-.table-card > summary {
-  justify-content: space-between;
-  list-style: none;
-  font-size: var(--text-chat);
-  font-weight: 500;
-  line-height: var(--leading-normal);
-}
-.table-card[open] > summary {
-  margin-bottom: var(--space-3-5);
-}
-.card-toolbar,
-.setting-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-.card-toolbar {
-  margin-bottom: var(--space-3);
-}
-.card-toolbar p {
-  margin: 0;
-  max-width: 55ch;
 }
 #key-filter {
   flex-wrap: wrap;
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
-.account-settings > div.setting-row {
-  border: 0;
-  padding: 0;
-  margin-top: var(--space-2);
+.card-toolbar {
+  justify-content: space-between;
+  margin-bottom: var(--space-3);
 }
-#account-name {
-  font-size: var(--text-chat);
-  font-weight: 500;
-  letter-spacing: var(--tracking-heading);
-  overflow-wrap: anywhere;
+.card-toolbar p {
+  margin: 0;
+  max-width: 55ch;
 }
 .table-scroll {
   min-width: 0;
@@ -177,9 +173,9 @@
 }
 .principal-card {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) auto;
+  grid-template-columns: var(--setting-track) minmax(0, 1fr) auto;
   align-items: center;
-  column-gap: var(--space-3);
+  column-gap: var(--setting-gap);
   min-width: 0;
   padding: var(--space-4) 0 0;
   border-top: 1px solid var(--line);
@@ -220,6 +216,7 @@
 .principal-card footer {
   grid-column: 3;
   grid-row: 1 / span 2;
+  align-self: start;
   display: flex;
   align-items: flex-start;
   flex-wrap: wrap;
@@ -233,115 +230,43 @@
   padding-top: var(--space-2-5);
 }
 .contact-options summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  /* Leave room for Edit profile so opening Manage keeps the trigger still. */
+  min-width: 7rem;
   min-height: var(--control-height);
-  padding: var(--space-2) 0;
-  font-size: var(--text-xs);
-  line-height: 20px;
+  padding-block: var(--space-1-5);
+  list-style: none;
+  color: var(--ink-secondary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: var(--leading-normal);
+}
+.contact-options summary:hover {
+  color: var(--accent);
 }
 .person-avatar {
   position: relative;
 }
-.access-export,
-.card-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--space-5);
-}
-.show-disabled {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-height: 24px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.show-disabled input {
-  margin: 0;
-  accent-color: var(--accent);
-}
-.account-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-.account-actions .quiet {
-  color: var(--ink-secondary);
-}
-.account-actions .quiet:hover {
-  background: var(--wash);
-  color: var(--ink);
-}
-/* Account and app: one row per setting, its control on the right. */
-.setting-row {
-  margin-top: var(--space-5);
-  padding-top: var(--space-6);
-  border-top: 1px solid var(--line-soft);
-}
-.setting-row h3 {
-  margin: 0;
-  font-size: var(--text-base);
-  font-weight: 500;
-  line-height: var(--leading-normal);
-}
-.table-card .setting-row p {
-  margin: 0;
-}
-.people-section .principal-grid:empty {
-  display: none;
-}
-.people-section #no-people {
-  margin-top: var(--space-3-5);
-  margin-left: calc(18px + var(--space-2-5));
-}
-@media (max-width: 720px), (pointer: coarse) {
-  .table-card > summary,
-  #key-filter .text-button,
-  .show-disabled {
+@media (max-width: 720px), (any-pointer: coarse) {
+  .access-section :is(.button, .text-button, .show-disabled, .contact-options summary) {
     min-height: var(--touch-target);
   }
 }
 @media (max-width: 720px) {
-  .table-card,
-  .info-banner {
-    padding-block: var(--space-4);
-  }
-  .card-heading {
-    flex-wrap: wrap;
-    gap: var(--space-2-5);
+  .card-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
   }
   .principal-card {
-    grid-template-columns: 40px minmax(0, 1fr);
+    grid-template-columns: var(--setting-track) minmax(0, 1fr);
   }
   .principal-card footer {
-    grid-column: 1 / -1;
+    grid-column: 2;
     grid-row: auto;
     margin-top: var(--space-3);
     gap: var(--space-4-5);
-  }
-  #account-title {
-    font-size: var(--text-dialog);
-  }
-  #browser-push,
-  .access-export {
-    align-items: flex-start;
-    gap: var(--space-2);
-  }
-  .account-actions {
-    gap: var(--space-1);
-  }
-  .card-toolbar,
-  .account-settings > .setting-row:not(#browser-push) {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-  .access-export {
-    flex-wrap: wrap;
-  }
-  .access-export > div {
-    flex: 1 1 175px;
   }
   .access-keys table,
   .access-keys tbody {

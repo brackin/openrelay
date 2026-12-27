@@ -137,10 +137,9 @@ export class ReceivingPage {
   }
   /** @param {string|null} id */
   focusRow(id) {
-    if (id)
-      [...this.tbody.querySelectorAll('button')]
-        .find((node) => node.dataset.receivingAgent === id)
-        ?.focus();
+    if (!id) return;
+    const row = $(`button[data-receiving-agent="${CSS.escape(id)}"]`, this.tbody);
+    (row ?? $('.receiving-filters [aria-pressed="true"]')).focus();
   }
   /** @param {Agent} p */
   openMailbox(p) {
@@ -158,6 +157,8 @@ export class ReceivingPage {
   choose(id) {
     this.selected = id;
     this.render();
+    // The detail can open above the row. Move focus only on selection, never on a refresh.
+    if (id) $('button[data-receiving-action="close"]', this.detail).focus();
   }
   /** @param {Agent} p */
   pendingCell(p) {
@@ -233,8 +234,8 @@ export class ReceivingPage {
     empty.textContent = !state.observedAt
       ? 'Loading receiving status…'
       : current.length
-        ? 'No Agents match this filter.'
-        : 'No Agents connected yet. Connect an Agent in Settings.';
+        ? 'No agents match this filter.'
+        : 'No agents connected yet. Connect an agent in Settings.';
   }
   /** @param {Agent} p */
   backlog(p) {
