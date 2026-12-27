@@ -40,7 +40,7 @@ Running OpenRelay and verifying a release have different prerequisites.
 | Command | What it checks | Notes |
 | --- | --- | --- |
 | `npm run format` | Rewrites JavaScript and TypeScript with oxfmt | `.oxfmtrc.json` skips Markdown, HTML, JSON and generated files |
-| `npm run lint` | oxlint (type-aware, `.oxlintrc.json`) and `oxfmt --check` | No build |
+| `npm run lint` | Type-aware Oxlint (`.oxlintrc.json`), unused disable comments and `oxfmt --check`. Any warning fails the check. | No build |
 | `npm run check` | `tsconfig.json` checks the API. The three projects under `config/` check Node.js (server, CLI and scripts), browser pages and the service worker. | Runs before the build and emits nothing |
 | `npm run build:server` | `check`, then every generated output (see [build outputs](#build-outputs-and-source)) | Never run two builds in one checkout |
 | `npm test` | All `tests/core/**/*.test.mjs`: API, storage, MCP, CLI and build outputs | Runs `build:server` first |

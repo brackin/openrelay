@@ -36,7 +36,7 @@ node --test tests/core/release/cli-source-install.test.mjs tests/core/release/gi
 
 ## Check a refactor
 
-- Run `npm run lint` before and after. Compare the affected rules and files. The command can succeed with warnings.
+- Run `npm run lint` before and after. Warnings, errors, unused disable comments and formatting differences all fail the check. Fix the cause and keep the existing limits.
 - When splitting a module, update its directory README. Place client helpers in the [matching module directory](../scripts/README.md#files) covered by the `files` patterns in `package.json`. Check bundled and source installations. The Git install test uses committed files.
 - Run focused checks after a rebuild, then follow the [full verification steps](local-testing.md#checks). Record the revision that actually passed. A successful focused test does not cover a fresh install.
 

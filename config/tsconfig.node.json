@@ -5,6 +5,7 @@
     "target": "ES2024", "module": "NodeNext", "moduleResolution": "NodeNext",
     "lib": ["ES2024"], "types": ["node"],
     "allowJs": true, "checkJs": true, "noEmit": true, "skipLibCheck": true, "resolveJsonModule": true,
+    "noUnusedLocals": true, "noUnusedParameters": true,
     "strict": true, "noImplicitAny": false, "useUnknownInCatchVariables": false
   },
   "include": ["../scripts/**/*.mjs", "../scripts/*.d.ts", "../cli/*.mjs", "../server/*.mjs", "../examples/**/*.mjs"]
