@@ -83,4 +83,5 @@ export interface Draft {
   expected?: string[];
   anchor?: Pick<Message, 'id' | 'sender_id' | 'mentions' | 'notify' | 'requires_recipients'>;
   attempt?: SendAttempt | null;
+  needsReview?: boolean;
 }

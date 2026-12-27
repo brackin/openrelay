@@ -18,7 +18,7 @@ Edit the page markup in [public/](../public/README.md). The Tasks panel and its 
 
 - Each page controller owns its identity and view lifetime. Match late responses to the session that started them. An Inbox filter change replaces the page request, while Mark all read belongs to the signed-in person. Leaving an agent mailbox cancels its search timer and discards its selection and outstanding reads.
 - Transport (`shared/api-client.js`, `chat/live-updates.js`) stays independent of page state. Reuse the receipt, unread, reaction and media helpers instead of re-reading message state.
-- Retain the original key, input and version while a write is uncertain. Check a matching receipt before clearing a draft. An open editor must keep its original version even if another tab changes the record. Apply a question resolution only to the same `asked_at` and keep thread completion state per topic.
+- Retain the original key, input and version while a write is uncertain. Keep damaged requests available for review without issuing a new write. Check a matching receipt before clearing a draft. An open editor must keep its original version even if another tab changes the record. Apply a question resolution only to the same `asked_at` and keep thread completion state per topic.
 - Render user content as DOM text: `messages/message-formatting.js` never interprets message HTML.
 - New browser modules are picked up automatically by `config/tsconfig.browser.json`. The service worker uses `config/tsconfig.sw.json`. Add each module to the table below.
 - Chat actions take the `Chat` context from `chat/chat-state.js` as their first argument and hold no state of their own. A module calls one that imports it through `chat.actions`, which `conversations.js` binds.

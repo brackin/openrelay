@@ -107,7 +107,10 @@ export function chooseReply(chat, message) {
  */
 export function sendable(state, prefix, { value, thread }) {
   return (
-    hasVisibleText(value.text) && canCompose(state, thread) && PANES[prefix].view(state)?.loaded
+    !value.needsReview &&
+    hasVisibleText(value.text) &&
+    canCompose(state, thread) &&
+    PANES[prefix].view(state)?.loaded
   );
 }
 // Changes who a draft notifies, unless its send is under way.
@@ -292,6 +295,13 @@ function renderSendControls(state, { prefix, value, thread }, { attention, busy 
 // An uncertain attempt that is not running says so, unless its pending row already does.
 /** @param {ComposerView} view @param {boolean} busy */
 function renderUnconfirmed({ prefix, value }, busy) {
+  if (value.needsReview) {
+    const warning = part(prefix, 'send-error');
+    warning.hidden = false;
+    warning.textContent =
+      'This draft may already have been sent. Check the conversation and edit the text before sending.';
+    return;
+  }
   if (!value.attempt || busy) return;
   if (value.attempt.identityChanged) {
     const warning = part(prefix, 'send-error');
@@ -347,6 +357,7 @@ function wireComposer(chat, prefix) {
     const value = draft(state, prefix);
     if (value.attempt || state.sending.has(PANES[prefix].key(state))) return;
     value.text = input.value;
+    delete value.needsReview;
     if (!value.text) delete value.expected;
     else if (prefix === 'topic' && !value.expected)
       value.expected = attentionChoice(state, prefix, value).expected;

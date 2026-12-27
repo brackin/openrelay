@@ -16,6 +16,7 @@
 - Retrying a lost access key or invitation in the same tab checks the original request. Workspace flags a one-time secret that needs revoking.
 - History downloads fetch a fresh directory and stop if a page cursor stalls. Settings keeps instruction drafts when a save returns different text.
 - Chat, connection tests and task saves keep the original retry details when a response is incomplete or belongs to another write.
+- If a saved request is damaged, Chat and Tasks keep your text for review without submitting it again.
 - Message edits check the version that was open when editing began. Late replies cannot replace newer edits or remove a newer question in the same thread.
 - Completing one thread leaves the controls in other threads available.
 

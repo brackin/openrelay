@@ -1,7 +1,7 @@
 // @ts-check
 // Persist only drafts and exact uncertain writes. Server task records remain
 // authoritative, and a retry keeps its original revision and idempotency key.
-import { rejected } from '../shared/api-client.js';
+import { isRecord, rejected, retryKey } from '../shared/api-client.js';
 /** @import { Api } from '../shared/api-client.js' */
 /** @import { Task, Message } from '../types.js' */
 /** @import { Context, Editor } from './task-editor.js' */
@@ -11,11 +11,12 @@ import { rejected } from '../shared/api-client.js';
  * @typedef {{path:string,method:'POST'|'PATCH',data:Fields & {idempotency_key:string},draft_scope:string}} Attempt
  * @typedef {{task:Task,message?:Message,changed:boolean,replayed:boolean}} SavedTask
  * @typedef {{task_id?:string|null, context?:Context, value:Editor['draft']}} SavedDraft
- * @typedef {{ drafts: Record<string, SavedDraft>, pending: Attempt | null }} State
+ * @typedef {{review: string}} DamagedRetry
+ * @typedef {{ drafts: Record<string, SavedDraft>, pending: Attempt | DamagedRetry | null }} State
  */
 // The task writes a saved pending attempt may repeat.
 const PENDING_PATH =
-  /^\/tasks(?:\/tsk_[\w-]+(?:\/(?:accept|release|block|unblock|complete|reopen|archive))?)?$/;
+  /^\/tasks(?:\/(tsk_[\w-]+)(?:\/(accept|release|block|unblock|complete|reopen|archive))?)?$/;
 // Preserve the session keys used by earlier builds, including chat-linked drafts.
 /** @param {string|null|undefined} taskId @param {Context} [context] */
 function draftScope(taskId, context = {}) {
@@ -32,19 +33,63 @@ function savedDrafts(saved) {
     drafts[draftScope(saved.draft.task_id, saved.draft.context)] = saved.draft;
   return drafts;
 }
-/**
- * The drafts and pending write saved for an identity, or null when nothing valid is saved.
- * @param {Pick<Storage, 'getItem'|'setItem'>} storage @param {string} key @returns {State | null}
- */
+
+/** Only retry an intact write to its original resource. An absent key would generate a new one.
+ * @param {Attempt} attempt */
+function canRetry(attempt) {
+  const { path, method, data, draft_scope } = attempt;
+  if (typeof path !== 'string' || !retryKey(data?.idempotency_key, 160)) return false;
+  const match = PENDING_PATH.exec(path);
+  if (!match) return false;
+  const [, taskId, action] = match;
+  if (!taskId) return validCreation(attempt);
+  if (!validRevision(data.expected_revision)) return false;
+  return action
+    ? method === 'POST' && draft_scope === draftScope(null)
+    : method === 'PATCH' && draft_scope === draftScope(taskId);
+}
+/** @param {unknown} revision */
+function validRevision(revision) {
+  return typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0;
+}
+/** @param {Fields} context @param {Fields} data */
+function sameSource(context, data) {
+  return (
+    (context.thread_id ?? null) === (data.thread_id ?? null) &&
+    context.source_message_id === data.source_message_id &&
+    JSON.stringify(context.post_to_chat) === JSON.stringify(data.post_to_chat)
+  );
+}
+
+/** @param {Attempt} attempt */
+function validCreation({ method, data, draft_scope }) {
+  if (method !== 'POST' || typeof data.title !== 'string' || !data.title.trim()) return false;
+  if (typeof draft_scope !== 'string' || !draft_scope.startsWith('new:')) return false;
+  try {
+    const context = JSON.parse(draft_scope.slice(4));
+    return isRecord(context) && sameSource(context, data);
+  } catch {
+    return false;
+  }
+}
+
+/** Keep whatever text is available for copying, even if the request itself cannot be replayed.
+ * @param {any} saved @returns {State['pending']} */
+function restoredRetry(saved) {
+  if (!saved) return null;
+  if (canRetry(saved)) return saved;
+  const data = saved.data ?? {};
+  const text = [saved.review, data.title, data.description, data.result, data.reason].filter(
+    (value) => typeof value === 'string' && value,
+  );
+  return { review: text.join('\n\n') };
+}
+
+/** @param {Pick<Storage,'getItem'>} storage @param {string} key @returns {State | null} */
 function readSaved(storage, key) {
   const saved = JSON.parse(storage.getItem(key) || 'null');
-  if (
-    !saved ||
-    typeof saved !== 'object' ||
-    (saved.pending && !PENDING_PATH.test(saved.pending.path))
-  )
-    return null;
-  return { drafts: savedDrafts(saved), pending: saved.pending || null };
+  if (!saved || typeof saved !== 'object') return null;
+  return { drafts: savedDrafts(saved), pending: restoredRetry(saved.pending) };
 }
 /** @param {Pick<Storage,'setItem'> | undefined} storage @param {string} key @param {State} state */
 function writeSaved(storage, key, state) {
@@ -92,7 +137,10 @@ function editorDraft(drafts, task, context = {}) {
 function consumesDraft(state, attempt) {
   const draft = state.drafts[attempt.draft_scope];
   return (
-    draft &&
+    draft?.value &&
+    Object.entries(draft.value).every(
+      ([key, value]) => JSON.stringify(attempt.data[key]) === JSON.stringify(value),
+    ) &&
     ((attempt.method === 'POST' && attempt.path === '/tasks' && !draft.task_id) ||
       (attempt.method === 'PATCH' && attempt.path === '/tasks/' + draft.task_id))
   );
@@ -209,8 +257,13 @@ export function createTasksStore({ api, identity, storage }) {
       persist({ ...state, pending: attempt });
       return send(attempt);
     },
+    dismissDamagedRetry() {
+      if (state.pending && 'review' in state.pending) persist({ ...state, pending: null });
+    },
     retry() {
       if (!state.pending) throw new Error('No change to retry.');
+      if ('review' in state.pending)
+        throw new Error('Review the incomplete save before trying again.');
       return send(state.pending);
     },
   };
