@@ -45,8 +45,7 @@ export const SHARED_CHANNELS = [
  */
 /**
  * A question someone asked the owner about a discussion, as /owner-questions lists it.
- * @typedef {{ topic_root_id: string, thread_id: string, conversation: { title: string, kind: string }, excerpt: string,
- *   question: string, asked_by: string, asked_by_name: string, asked_at: string }} OwnerQuestion
+ * @typedef {import('../types.js').OwnerQuestion} OwnerQuestion
  * The open questions as last read for the signed-in person, the total, errors and pending resolutions.
  * @typedef {{ items: OwnerQuestion[], total: number, loaded: boolean, requests: number, error: string,
  *   resolving: Set<string> }} Questions

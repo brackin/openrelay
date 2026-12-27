@@ -1,12 +1,11 @@
 // @ts-check
 // Read receipt metadata is cached per message. Only the active button owns a popover.
-/** @import { Message, Person } from '../types.js' */
+/** @import { Message, Person, Reader } from '../types.js' */
 import { isRecord } from '../shared/api-client.js';
 import { clockTime, calendarDay } from '../shared/time.js';
 import { createMetadataBatcher } from './message-metadata.js';
 import { $$, $, el, icon } from '../shared/dom.js';
 import { fitPopover, watchMessageAnchor } from './message-popover.js';
-/** @typedef {{principal_id:string, name:string, read_at:string}} Reader */
 /** @typedef {{recipient_id:string, name:string, kind:string}} Recipient */
 /** @typedef {{readers:Reader[], recipients:Recipient[]}} Receipt */
 /** @typedef {ReturnType<typeof createMetadataBatcher<Receipt>>} Receipts */

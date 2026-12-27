@@ -1,6 +1,6 @@
 // @ts-check
 // Reaction rows share one metadata cache and one write per message across chat and thread views.
-/** @import { Message } from '../types.js' */
+/** @import { Message, Reaction as ApiReaction } from '../types.js' */
 import { createMetadataBatcher } from './message-metadata.js';
 import { keepMessagePosition } from '../chat/chat-scroll.js';
 import { getChatMotion } from '../chat/chat-motion.js';
@@ -11,8 +11,8 @@ import { isRecord, rejected, unauthorized } from '../shared/api-client.js';
 const rows = () => [...$$('[data-reactions-message]')];
 /** A reactions row's message ID, which element() sets. @param {HTMLElement} row */
 const messageOf = (row) => /** @type {string} */ (row.dataset.reactionsMessage);
-/** @typedef {{ principal_id: string, name: string }} Reactor */
-/** @typedef {{ emoji: string, count: number, reacted: boolean, reactors: Reactor[] }} Reaction */
+/** @typedef {Pick<ApiReaction['reactors'][number], 'principal_id'|'name'>} Reactor */
+/** @typedef {Omit<ApiReaction, 'reactors'> & {reactors:Reactor[]}} Reaction */
 /** @typedef {{ message_id: string, reactions: Reaction[] }} ReactionSummary */
 
 /** @param {unknown} person @returns {person is Reactor} */
