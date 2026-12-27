@@ -117,8 +117,11 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 
 | Module | Responsibility |
 | --- | --- |
+| `check-migrations.mjs` | Checks first-parent Git history and the index for edits, removals, renames, duplicate numbers or insertions before the latest migration. |
 | `check-repository-assets.mjs` | Repository guard run in CI: scans staged git blobs and fails on oversize or disallowed asset files. |
 | `owner-init.mjs` | Completes owner creation on a fresh deploy with the setup secret and returns a private sign-in link. |
 | `setup-local.mjs` | Creates a private `.dev.vars` once. Loaded by the `--local` launcher in both source and prebuilt installs. |
+| `smoke-docker.mjs` | Starts two containers on a disposable volume and checks that the original owner can sign in to the replacement. |
+| `smoke-workspace.mjs` | Shared status, private files, discovery, setup and sign-in checks for both release formats. |
 | `smoke-server-package.mjs` | Smoke test of the unpacked server release: checksum, verifier and boot with disposable storage. |
 | `verify.mjs` | `npm run verify`: lint, build, tests, package and smoke test for the chosen scope, with a report in `test-results/`. |

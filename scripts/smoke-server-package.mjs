@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv, promisify } from 'node:util';
+import { checkWorkspace } from './smoke-workspace.mjs';
 
 const exec = promisify(execFile);
 const archive = resolve(process.argv[2] || 'dist/runtime/openrelay-server.tar.gz');
@@ -84,16 +85,6 @@ try {
       reject(new Error('Packaged server exited ' + code + ': ' + output));
     });
   });
-  const status = /** @type {{ version: string, revision: string, initialized: boolean }} */ (
-    await fetch(base + '/api/v1/status').then((response) => response.json())
-  );
-  assert.equal(status.version, manifest.version);
-  assert.equal(status.revision, manifest.revision);
-  assert.equal((await fetch(base + '/release-manifest.json')).status, 404);
-  assert.equal(status.initialized, false);
-  assert.equal((await fetch(base + '/.dev.vars')).status, 404);
-  assert.equal((await fetch(base + '/api/v1/inbox')).status, 401);
-  assert.equal((await fetch(base + '/.well-known/oauth-protected-resource/mcp')).status, 200);
   const visited = new Set();
   /** @param {string} path */
   async function asset(path, file = path === '/' ? 'index.html' : path.slice(1)) {
@@ -140,17 +131,7 @@ try {
   // Prove the generated setup file is usable and the owner can sign in.
   const { SETUP_SECRET } = parseEnv(await readFile(join(directory, '.dev.vars'), 'utf8'));
   assert.ok(SETUP_SECRET && !output.includes(SETUP_SECRET), 'setup should be private');
-  const owner = await fetch(base + '/api/v1/setup', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: 'Taller Norte', setup_secret: SETUP_SECRET }),
-  });
-  assert.equal(owner.status, 201, 'owner creation');
-  const { access_key } = /** @type {{access_key:string}} */ (await owner.json());
-  const me = await fetch(base + '/api/v1/me', {
-    headers: { Authorization: 'Bearer ' + access_key },
-  });
-  assert.equal(me.status, 200, 'owner sign-in');
+  await checkWorkspace(base, manifest, SETUP_SECRET);
   assert.ok(visited.size > 15, 'app entry pages must reference generated assets');
   console.log(
     `Verified packaged ${manifest.version}: startup, protected API, discovery and ${visited.size} exact public assets.`,

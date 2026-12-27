@@ -41,6 +41,7 @@ Running OpenRelay and verifying a release have different prerequisites.
 | --- | --- | --- |
 | `npm run format` | Rewrites JavaScript and TypeScript with oxfmt | `.oxfmtrc.json` skips Markdown, HTML, JSON and generated files |
 | `npm run lint` | Type-aware Oxlint (`.oxlintrc.json`), unused disable comments and `oxfmt --check`. Any warning fails the check. | No build |
+| `npm run check:repository` | Checks staged assets and append-only migration history. Run after staging changes. | Needs a full Git checkout. CI runs it once per build. |
 | `npm run check` | `tsconfig.json` checks the API. The three projects under `config/` check Node.js (server, CLI, scripts, examples and the deployment smoke tool), browser pages and the service worker. | Runs before the build and emits nothing. Use JSDoc when TypeScript cannot infer a JavaScript parameter. The browser shares API shapes through type-only imports in `web/types.d.ts`. |
 | `npm run build:server` | `check`, then every generated output (see [build outputs](#build-outputs-and-source)) | Never run two builds in one checkout |
 | `npm test` | All `tests/core/**/*.test.mjs`: API, storage, MCP, CLI and build outputs | Runs `build:server` first |
@@ -62,11 +63,11 @@ node --test tests/browser/chat/realtime-resilience.test.mjs
 
 `npm test` and `npm run test:browser` run three test files at a time. For an already-built browser suite, use `node --test --test-concurrency=3 "tests/browser/**/*.test.mjs"`. Never build one checkout in parallel: builds replace `dist/`, rewrite HTML asset URLs and remove old hashes.
 
-CI runs three core shards and eight browser shards in separate checkouts. Node divides each suite's file glob with `--test-shard`, so adding or moving a test needs no workflow edit. Each check requires every shard in its matrix to pass. Core shard 1 also runs lint, packaging, the smoke test and the repository checks. Docker runs separately.
+CI runs three core shards and eight browser shards in separate checkouts. Node divides each suite's file glob with `--test-shard`, so adding or moving a test needs no workflow edit. Each check requires every shard in its matrix to pass. Core shard 1 also runs lint, the repository checks, packaging and smoke tests for the server archive and its Docker image. A separate job tests the default Docker build from source.
 
 To reproduce a shard, use the same commit and Node version as CI and copy the index and total from the job, for example `OPENRELAY_TEST_CONCURRENCY=2 npm run verify -- --scope browser --shard 2/8`. Its report is `test-results/verification-browser-2-of-8.json`. A shard only verifies its own files. Full verification and tag releases always run without sharding.
 
-Verification records the Node version, a fingerprint of the build, test inputs and served files, and the package identity when the package runs. A Git checkout also records the commit and working tree status. If the inputs change after the build, verify again. Source checkouts and ZIPs use a build fingerprint so `npm start` refreshes stale or incomplete outputs.
+Verification records the Node version, a fingerprint of the build, test inputs and served files, and the package identity when the package runs. This includes the notices shipped with the server, release workflows, lint and container settings, deployment checks, and the CLI archives. The tests compare the archives in `dist/` with their public downloads. A Git checkout also records the commit and working tree status. If the inputs change after the build, verify again. Source checkouts and ZIPs use a build fingerprint so `npm start` refreshes stale or incomplete outputs.
 
 Verification atomically writes `test-results/verification-all.json`, `verification-core.json` or `verification-browser.json`. Each run starts as `running`; only a finished `passed` report verifies that source, and later edits invalidate it. Don't rerun suites a passing verification already covered. A browser-only pass covers just that scope. After a failure, retain the failed report and record isolated reruns separately. Rerun `npm run verify` on the final source before calling it fully verified.
 
@@ -107,6 +108,21 @@ The emoji catalog is a checked-in input to normal builds. The browser matches gl
 **Rebuild after changing browser sources, before previewing.** HTML loads the bundles, not the modules. Reload the page after the build, and restart the local server if the API changed. There is no watcher. Deploy and roll back the browser and server together. Refresh open tabs after a rollback. Chat requires the channel list and browser change feed from the matching server.
 
 Full and `core` verification package and smoke-test the release archive; reuse those outputs for deployment. Packaging needs Python 3. To work on packaging alone, `npm run build:release` builds without tests and `node scripts/smoke-server-package.mjs dist/runtime/openrelay-server.tar.gz` boots that archive with disposable storage; neither replaces verification or deploys anything. The [Google guide](../deploy/google/README.md#release-contents) covers transfer and installation.
+
+### Test the Docker images
+
+With a local Docker Engine and BuildKit, run the following from the repository root. The second build needs `dist/runtime/` from `npm run verify` or `npm run build:release`.
+
+```sh
+docker build -t openrelay:ci .
+node scripts/smoke-docker.mjs openrelay:ci
+docker build --target verified -t openrelay:release -f Dockerfile dist/runtime
+node scripts/smoke-docker.mjs openrelay:release dist/runtime/manifest.json
+```
+
+Each test creates a private workspace on a disposable volume with a random loopback port. A replacement container must accept the same owner key and report the expected version. The packaged image also has to report the archive revision. The script removes both containers and the volume.
+
+A matching `v` tag runs the repository checks, dependency audit, full verification, generated HTML check and both Docker tests. The publish job checks the transferred files against the verification job's checksums and pushes the tested image. The GitHub release contains the CLI, server archive and manifest. A prerelease tag leaves the `latest` image in place.
 
 ## Where to make changes
 
