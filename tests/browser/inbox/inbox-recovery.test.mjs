@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import {
   browserTest,
@@ -45,12 +46,13 @@ browserTest('retrying a lost Mark all read response never includes newer mail', 
 browserTest(
   'refreshing only the badge leaves the displayed Inbox and its read cutoff intact',
   async (f) => {
+    seedProjectChannel(f.app.database);
     const { page } = f;
     const first = await note(f, 'Visible to the reader');
     await f.start();
     await open(page);
     await row(page, first).waitFor();
-    await page.locator('#random-link').click();
+    await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
     await waitForAppIdle(page);
     await page.evaluate(() => {
       window.updates = 0;

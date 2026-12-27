@@ -294,7 +294,7 @@ const revalidation = { 'If-None-Match': { schema: z.string().min(1) } };
 export const readPolicy = operation({
   client: 'read_coordination',
   auth: 'signed-in',
-  mcpChannels: 'context',
+  mcpTeam: 'context',
   headers: revalidation,
   query: z.object({
     since: heldVersion,

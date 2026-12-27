@@ -15,7 +15,7 @@ node tests/performance/history-cursor.mjs ../baseline/dist/server/worker.mjs
 node --test tests/core/chat/thread-history.test.mjs
 ```
 
-The benchmark signs in as the owner and calls the built API in process against migrated in-memory SQLite. The mixed fixture puts four replies under each root and assigns every fifth topic to Random, leaving 80% of messages in Team. A separate fixture puts all messages in one Team topic to measure a deep reply page. Both include four senders, partial seen state and deliveries. Each request asks for 30 items in descending order. The first page omits `after`. The deep page sets `after=201`. The benchmark checks the exact sequences, next cursor and `has_more` on every response.
+The benchmark signs in as the owner and calls the built API in process against migrated in-memory SQLite. The mixed fixture puts four replies under each root and assigns every fifth topic to Projects, leaving 80% of messages in Team. A separate fixture puts all messages in one Team topic to measure a deep reply page. Both include four senders, partial seen state and deliveries. Each request asks for 30 items in descending order. The first page omits `after`. The deep page sets `after=201`. The benchmark checks the exact sequences, next cursor and `has_more` on every response.
 
 ## Measurements
 

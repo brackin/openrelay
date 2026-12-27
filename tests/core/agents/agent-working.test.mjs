@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatus } from '../../helpers/http.mjs';
@@ -43,6 +44,7 @@ async function workingFixture(t) {
 
 test('a human message shows its agent working from pickup, with server times, and only working entries', async (t) => {
   const f = await workingFixture(t);
+  seedProjectChannel(f.db);
   assert.deepEqual(await f.working().then((data) => data.threads), []);
   const asked = await f.post(
     { thread_id: 'thr_team', content: 'Secret plan, please review' },
@@ -74,18 +76,18 @@ test('a human message shows its agent working from pickup, with server times, an
   // A human message counts however it was addressed: a mention of someone else still reached
   // codex through notify:all.
   await f.post(
-    { thread_id: 'thr_random', content: 'Anyone?', mentions: [f.a.id], notify: 'all' },
+    { thread_id: 'thr_channel_projects', content: 'Anyone?', mentions: [f.a.id], notify: 'all' },
     f.owner,
   );
   await f.pickUp(f.c);
-  assert.deepEqual((await f.who()).thr_random, [f.c.id]);
+  assert.deepEqual((await f.who()).thr_channel_projects, [f.c.id]);
 });
 
 test('a DM, a group DM and a mention ask an agent; an agent broadcast through the channel default does not', async (t) => {
   const f = await workingFixture(t);
-  // An agent's Team and Random messages without a mention reach everyone by default.
+  // An agent's Team messages can reach everyone by default or with notify:all.
   await f.post({ thread_id: 'thr_team', content: 'Status: deployed' }, f.a);
-  await f.post({ thread_id: 'thr_random', content: 'Lunch?', notify: 'all' }, f.a);
+  await f.post({ thread_id: 'thr_team', content: 'Lunch?', notify: 'all' }, f.a);
   await f.pickUp(f.b);
   await f.pickUp(f.c);
   assert.deepEqual(await f.who(), {}, 'agent broadcasts are not requests');
@@ -167,7 +169,8 @@ test('acknowledging one of several picked-up messages keeps working until all ar
 
 test('adding a reaction in the same conversation ends working, while reacting elsewhere or removing does not', async (t) => {
   const f = await workingFixture(t);
-  const other = await f.post({ thread_id: 'thr_random', content: 'Elsewhere' }, f.owner);
+  seedProjectChannel(f.db);
+  const other = await f.post({ thread_id: 'thr_channel_projects', content: 'Elsewhere' }, f.owner);
   const asked = await f.post({ thread_id: 'thr_team', content: 'Got it?' }, f.owner);
   await f.pickUp(f.b);
   await f.expectCall(200, `/messages/${other.id}/reactions`, {
@@ -240,8 +243,9 @@ test('a pickup older than 180 seconds no longer shows, and since is the latest p
 
 test('native renewals extend only the active pickup, preserve custom status and stop at release or ACK', async (t) => {
   const f = await workingFixture(t);
+  seedProjectChannel(f.db);
   const asked = await f.post({ thread_id: 'thr_team', content: 'Compare plans' }, f.owner);
-  await f.post({ thread_id: 'thr_random', content: 'Other question' }, f.owner);
+  await f.post({ thread_id: 'thr_channel_projects', content: 'Other question' }, f.owner);
   await f.pickUp(f.b);
   const since = new Date(Date.now() - 240_000).toISOString();
   f.db.prepare('UPDATE message_reads SET read_at=? WHERE principal_id=?').run(since, f.b.id);
@@ -373,9 +377,10 @@ test('a status is a heartbeat: it keeps long work showing, and a post after it s
 
 test('unscoped heartbeats resolve tied pickups separately for each agent and follow new reads', async (t) => {
   const f = await workingFixture(t);
+  seedProjectChannel(f.db);
   const root = await f.post({ thread_id: 'thr_team' }, f.owner);
   const reply = await f.post({ reply_to: root.id }, f.owner);
-  const other = await f.post({ thread_id: 'thr_random' }, f.owner);
+  const other = await f.post({ thread_id: 'thr_channel_projects' }, f.owner);
   const read = (agent, message) => f.expectCall(200, '/messages/' + message.id, { key: agent.key });
   // The descending read-time index visits the last inserted read first on a tie.
   // Within Team the highest message sequence still determines the topic.
@@ -403,9 +408,9 @@ test('unscoped heartbeats resolve tied pickups separately for each agent and fol
         status,
       ]),
     );
-  const random = (agent) => ['thr_random', agent.id, null, 'Checking ' + agent.id];
+  const projects = (agent) => ['thr_channel_projects', agent.id, null, 'Checking ' + agent.id];
   assert.deepEqual(await shown(), [
-    random(f.b),
+    projects(f.b),
     ['thr_team', f.a.id, root.id, 'Checking ' + f.a.id],
   ]);
 
@@ -414,10 +419,10 @@ test('unscoped heartbeats resolve tied pickups separately for each agent and fol
   f.db
     .prepare('UPDATE message_reads SET read_at=? WHERE principal_id=? AND message_seq=?')
     .run(ago(5), f.a.id, other.seq);
-  assert.deepEqual(await shown(), [random(f.b), random(f.a)]);
+  assert.deepEqual(await shown(), [projects(f.b), projects(f.a)]);
   await f.expectCall(200, '/messages/' + other.id + '/ack', { key: f.a.key, body: {} });
-  assert.deepEqual(await shown(), [random(f.b)]);
-  await f.post({ thread_id: 'thr_random' }, f.b);
+  assert.deepEqual(await shown(), [projects(f.b)]);
+  await f.post({ thread_id: 'thr_channel_projects' }, f.b);
   assert.deepEqual(await shown(), []);
 });
 
@@ -610,6 +615,7 @@ test('a pickup in a reply thread names that thread, and the latest pickup decide
 
 test('an agent says what it is doing: shown after its pickup, scoped, replaced, cleared, and refused safely', async (t) => {
   const f = await workingFixture(t);
+  seedProjectChannel(f.db);
   const say = (body, key = f.b.key) => f.call('/me/working', { method: 'PUT', key, body });
   const shown = async () =>
     Object.fromEntries(
@@ -638,7 +644,7 @@ test('an agent says what it is doing: shown after its pickup, scoped, replaced, 
   assert.deepEqual(await shown(), { thr_team: ['Comparing flight options'] });
   assert.notEqual(await cursor(), first, 'a status advances the change cursor');
   // Scoped to another conversation it does not show here; scoped here it does.
-  await expectStatus(200, say({ text: 'Elsewhere', thread_id: 'thr_random' }));
+  await expectStatus(200, say({ text: 'Elsewhere', thread_id: 'thr_channel_projects' }));
   assert.deepEqual(await shown(), { thr_team: [null] });
   await expectStatus(200, say({ text: 'Drafting it', thread_id: 'thr_team' }));
   assert.deepEqual(await shown(), { thr_team: ['Drafting it'] });

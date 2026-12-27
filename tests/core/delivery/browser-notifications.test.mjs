@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatusFor } from '../../helpers/http.mjs';
@@ -102,14 +103,15 @@ test('only addressed attention messages appear, with correct direct titles, boun
 
 test('notification pagination retains replies and stable sequence cursors during newer arrivals', async (t) => {
   const f = await fixture(t);
-  const root = await f.createMessage({ thread_id: 'thr_random', content: 'A root' });
+  seedProjectChannel(f.db);
+  const root = await f.createMessage({ thread_id: 'thr_channel_projects', content: 'A root' });
   const reply = await f.createMessage({
-    thread_id: 'thr_random',
+    thread_id: 'thr_channel_projects',
     reply_to: root.id,
     content: 'A reply\n  with spacing',
   });
   const third = await f.createMessage({
-    thread_id: 'thr_random',
+    thread_id: 'thr_channel_projects',
     reply_to: reply.id,
     content: 'A nested API reply',
   });

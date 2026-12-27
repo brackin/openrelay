@@ -19,7 +19,6 @@ import { Thread } from '../api-schemas';
 import { columns, isTask } from '../tasks/task-records';
 import { recordOperation } from '../tasks/task-writes';
 import type { Env, Principal } from '../types';
-import { SHARED_CHANNELS } from './shared-channels.mjs';
 
 export const channelSummary = Thread.pick({ id: true, title: true, kind: true });
 
@@ -52,7 +51,7 @@ function checkedName(db: Db, title: string, except = '') {
       'Use a channel name of up to 64 characters without # or control characters.',
     );
   if (
-    SHARED_CHANNELS.some((channel) => channel.title.toLowerCase() === name) ||
+    name === 'team' ||
     exists(db, 'SELECT 1 FROM custom_channels WHERE name_key=? AND thread_id<>?', name, except)
   )
     fail(409, 'channel_name_taken', 'That channel name is already in use.');

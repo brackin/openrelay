@@ -62,7 +62,6 @@ test('activity pagination has deterministic empty-conversation ties and supports
       .reverse()
       .filter((item) => ![created[0].id, created[4].id].includes(item.id))
       .map((item) => item.id),
-    'thr_random',
     'thr_team',
   ];
   for (const order of ['desc', 'asc']) {
@@ -102,7 +101,7 @@ test('activity cursors validate their sort and preserve exact large row IDs', as
   assert.equal(page.items[0].id, 'large_row');
   assert.deepEqual(
     (await list(f, '&after=' + page.next_cursor)).items.map((item) => item.id),
-    ['thr_random', 'thr_team'],
+    ['thr_team'],
   );
   for (const after of [
     '1',

@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { captureProof, settleLayout } from '../../helpers/browser.mjs';
@@ -226,7 +227,8 @@ browserTest(
 browserTest(
   'switching between Chat, Inbox, Tasks and Waiting on you retains the header baseline on desktop and short phones',
   { timeout: 60000 },
-  async ({ page, start, base }) => {
+  async ({ app, page, start, base }) => {
+    seedProjectChannel(app.database);
     await start();
     for (const viewport of [
       { width: 1440, height: 900 },
@@ -259,7 +261,7 @@ browserTest(
         await page.locator('#tasks-open-nav').click();
         for (const selector of [
           '#team-link',
-          '#random-link',
+          '#custom-channels [data-id="thr_channel_projects"]',
           '#tasks-link',
           '#inbox-link',
           '#waiting-link',

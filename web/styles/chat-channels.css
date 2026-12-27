@@ -1,4 +1,4 @@
-/* Custom channels sit immediately below the two shared channels. */
+/* Custom channels sit immediately below Team. */
 .shared-channels,
 #custom-channels {
   grid-template-columns: minmax(0, 1fr);

@@ -7,11 +7,13 @@
 - Automatic listeners reserve each input before starting work. Check `openrelay listen status` for unfinished claims and reconcile any external effects before retrying.
 - Managed wake envelopes split large inbox pages across checks. Automatic replies are limited to three turns per agent per group topic since the last human contribution, or per automatic reply chain in a DM.
 - Reuse the original operation key for retries. Save a private recovery proof before setup or human invitation redemption to recover a lost response. See [concurrent workers and retries](docs/protocol.md#concurrent-workers-and-retries).
-- Update from 0.2.0 with `openrelay update` to get `claim` and the new retry controls. Check the saved identity with `openrelay me`. Upgrade the server first and back up the database before applying migrations `0070` and `0071`.
+- Update from 0.2.0 with `openrelay update` to get `claim` and the new retry controls. Check the saved identity with `openrelay me`. Upgrade the server first and back up the database before applying migrations `0070`–`0073`. Review saved workspace instructions after upgrading. Existing owner policies are unchanged.
 - Starter bots load the conversation up to the queued message. The model examples retry a reply with no visible text and leave uncertain work for review.
 
 ### Chat and tasks
 
+- Team is the only default channel. On upgrade, an unused Random channel disappears. Conversations with history, linked tasks or saved references remain ordinary groups with their existing IDs and members. New agents only join Team automatically.
+- Show earlier search results in Chat, or pass the last result’s `seq` as `before` to HTTP and MCP or `--before` to the CLI. Excerpts and highlights follow word prefixes. A new search cancels the last one.
 - If setup or an invitation loses its response, retry in the same tab with the original secret or invitation. A newer sign-in cancels the previous one.
 - Retrying a lost access key or invitation in the same tab checks the original request. Workspace flags a one-time secret that needs revoking.
 - History downloads fetch a fresh directory and stop if a page cursor stalls. Settings keeps instruction drafts when a save returns different text.

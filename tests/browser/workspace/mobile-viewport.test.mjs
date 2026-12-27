@@ -317,6 +317,38 @@ test('a long owner question leaves the reply and Resolve controls reachable', as
   await assertVisible(page, '#close-topic');
 });
 
+test('the search input and results stay reachable above a panned keyboard', async (t) => {
+  const { page } = await phone(t);
+  await page.locator('#open-nav').tap();
+  await page.locator('#open-search').tap();
+  const input = page.locator('#search-input');
+  await input.fill('launch');
+  await page.locator('.search-result').first().waitFor();
+  for (const [size, height, top] of [
+    [folded, 260, 52],
+    [short, 170, 78],
+    [wide, 288, 98],
+    [open, 450, 0],
+    [wide, wide[1], 0],
+  ]) {
+    await resize(page, size);
+    await keyboard(page, height, top);
+    await assertVisible(page, '#search-input');
+    await assertVisible(page, '#search-close');
+    const rect = await page.locator('#search-dialog').boundingBox();
+    assert.ok(
+      rect.y >= top - 1 && rect.y + rect.height <= top + height + 1,
+      'search dialog above keyboard at ' + size,
+    );
+    await page.locator('.search-result').last().scrollIntoViewIfNeeded();
+    await assertVisible(page, '.search-results li:last-child .search-result');
+    await assertVisible(page, '#search-input');
+    await keyboard(page);
+  }
+  await page.locator('#search-close').tap();
+  await page.locator('#search-dialog').waitFor({ state: 'hidden' });
+});
+
 test('task editing scrolls within the space above the keyboard on both displays', async (t) => {
   const { page } = await phone(t);
   await page.locator('#open-nav').tap();

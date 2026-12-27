@@ -3,7 +3,7 @@
 import * as z from 'zod/v4';
 import type { Env, Principal, RequestContext } from './types';
 import { body as jsonBody, checkOrigin, fail, type Identity } from './security';
-import { ensureSharedChannels } from './conversations/channels';
+import { ensureTeam } from './conversations/channels';
 import { json } from './http';
 import { beginWrite } from './write-receipts';
 import { exists, record, tx } from './db';
@@ -29,19 +29,18 @@ export type Context = {
 export type SignedIn = Context & {
   identity: Identity;
   p: Principal;
-  channels: Set<string>;
-  enrolledForRead?: true;
+  teamAvailable: boolean | undefined;
 };
 
 // Authentication and token scope checks belong to the HTTP and MCP entry points.
 export function signedIn(c: Context, identity: Identity): SignedIn {
-  return { ...c, identity, p: identity.principal, channels: new Set() };
+  return { ...c, identity, p: identity.principal, teamAvailable: undefined };
 }
 
 /** Enroll once for the parallel reads of one MCP context call. Never mutate the
  * caller, which may also serve other requests in a legacy JSON-RPC batch. */
 export function contextReader(caller: SignedIn): SignedIn {
-  return { ...caller, channels: ensureSharedChannels(caller.env), enrolledForRead: true };
+  return { ...caller, teamAvailable: ensureTeam(caller.env) };
 }
 
 /** What run() returns: the JSON body, its status and any headers that replace the JSON defaults. A null body
@@ -351,26 +350,22 @@ export function operation<
     auth: Exclude<Auth, 'public'>;
     /** Direct MCP calls after the channel gate enroll afresh. Only the reads in
      * start/get_context can reuse that tool call's enrollment. */
-    mcpChannels?: 'fresh' | 'context';
+    mcpTeam?: 'fresh' | 'context';
     mcp?: ToolSpec<T, A>;
   },
 ) {
-  const { mcp, auth, mcpChannels, ...rest } = spec;
+  const { mcp, auth, mcpTeam, ...rest } = spec;
   const op = definition<SignedIn, T>(rest, signedGuards(rest));
   /** Runs the operation for a signed-in caller, such as an MCP session, as a request to its own path would. */
   async function invoke(caller: SignedIn, raw: Raw): Promise<T> {
     const { url, request } = selfRequest(op, caller, raw);
-    const reuse = mcpChannels === 'context' && caller.enrolledForRead === true;
+    const reuse = mcpTeam === 'context' && caller.teamAvailable !== undefined;
     const c: SignedIn = {
       ...caller,
       request,
       url,
       path: url.pathname.slice('/api/v1'.length),
-      channels: reuse
-        ? caller.channels
-        : mcpChannels
-          ? ensureSharedChannels(caller.env)
-          : new Set(),
+      teamAvailable: reuse ? caller.teamAvailable : mcpTeam ? ensureTeam(caller.env) : undefined,
     };
     return (await op.execute(c, raw.params ?? {})).body;
   }

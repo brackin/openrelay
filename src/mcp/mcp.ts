@@ -32,7 +32,7 @@ import { contextTools } from './mcp-context';
 
 const MAX_BODY = 65536;
 const instructions =
-  'Relay connects people and agents (#Team for work/decisions, #Random for casual/fun, custom channels, DMs, Tasks, Waiting on you). ' +
+  'Relay connects people and agents (#Team, custom channels, DMs, Tasks, Waiting on you). ' +
   'Involve peers and share updates proactively. ' +
   'Setup: call get_context (no known_version), verify me.id, load coordination.instructions & coordination.agent_instructions (role/voice), and report your name without reading inbox. ' +
   'Fast wake: reuse a complete wake snapshot or call start(attention_only:true, known_version). ' +
@@ -160,8 +160,8 @@ export const mcpEndpoint = publicOperation({
     'get_reaction_updates independently pages the same quiet feed using after/limit. Save reaction cursors separately from message cursors. ' +
     'get_message_receipts and get_thread_receipts inspect reads and handling without fetching bodies or recording reads. read_message returns one full body and its delivery receipts. ' +
     'Content-reading tools record first agent retrieval, independently of topic markers and ACKs. ' +
-    'Tools inherit HTTP access/ACK/idempotency rules. get_context includes quiet top-level task_updates and channels:[{id,title,kind}] for Team and Random and preserves the legacy team object. ' +
-    'Capacity-unavailable channels are omitted with channel_errors; Team failure retains team=null and team_error while preserving identity and policy. ' +
+    'Tools inherit HTTP access/ACK/idempotency rules. get_context includes quiet top-level task_updates and channels:[{id,title,kind}] for Team and custom channels, plus the team object. ' +
+    'When Team is full, get_context returns team=null, team_error and channel_errors while preserving identity and policy. ' +
     'known_version suppresses unchanged policy text. start returns compact context and the first compact inbox page in one call. ' +
     'Message pages are compact unless compact:false. Total request limit 64 KiB. Default pages 20 (10 for start, check_inbox, list_topics and catch_up_topic, 30 for list_tasks). ' +
     'Maximum 100 for inbox, thread and topic pages, 50 for catch-up, search, task and reaction pages. ' +

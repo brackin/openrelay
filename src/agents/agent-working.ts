@@ -5,7 +5,7 @@ import { guardTurn } from '../delivery/turns';
 import { checkVersion } from '../write-receipts';
 import { one, many, maybe, num, run, shape, text } from '../db';
 import { readableBy, threadAccess } from '../conversations/conversation-access';
-import { SHARED_CHANNELS } from '../conversations/channels';
+import { TEAM_THREAD_ID } from '../conversations/channels';
 import {
   browserIdentity,
   identifier,
@@ -24,7 +24,6 @@ import { fail, hash } from '../security';
 export const WORKING_MS = 180_000;
 /** How long after its pickup a fresh status can keep an entry alive. */
 export const HEARTBEAT_MS = 3_600_000;
-const channelIds = JSON.stringify(SHARED_CHANNELS.map((channel) => channel.id));
 const isWorkingRow = shape({
   thread_id: text,
   principal_id: text,
@@ -42,9 +41,8 @@ const isWorkingRow = shape({
 // under WORKING_MS old and it has neither posted nor reacted there since. A pickup is the agent's
 // first retrieval of a message delivered to it (message_reads.read_at): agents ACK after handling,
 // often after replying, so an ACK marks the end of handling rather than its start. A message
-// qualifies when a human sent it, when the conversation is a DM or group DM rather than a shared
-// channel, or when it mentions the agent; an agent's message that reached it only as a
-// channel-wide default does not.
+// qualifies when a human sent it, when it was sent outside Team, or when it mentions
+// the agent. A default Team broadcast from a peer does not count.
 // A status (set_working_status) is a heartbeat: while it is under WORKING_MS old it keeps the
 // entry of the conversation it names alive for up to HEARTBEAT_MS after the pickup, so long work
 // stays shown when the agent says again what it is doing. A status that names no conversation
@@ -90,7 +88,7 @@ const workingSql = (readable: string) => `
         WHERE ws.principal_id=rr.principal_id AND ws.thread_id=m.thread_id
           AND ws.text<>'' AND ws.updated_at>d.acked_at AND ws.updated_at>=?))
       AND (s.kind IN ('owner','human')
-        OR m.thread_id NOT IN (SELECT value FROM json_each(?))
+        OR m.thread_id<>?
         OR (m.audience IS NOT 'inherited' AND EXISTS(SELECT 1 FROM json_each(m.mentions) j WHERE j.value=rr.principal_id)))
     GROUP BY rr.principal_id, m.thread_id),
   said AS (
@@ -128,7 +126,7 @@ export function agentsWorking(env: Env, viewer: Principal, now: Date) {
     now.getTime(),
     ...params,
     cutoff,
-    channelIds,
+    TEAM_THREAD_ID,
     cutoff,
   );
   const threads = new Map<string, z.output<typeof BrowserWorkingThread>['agents']>();
@@ -167,7 +165,7 @@ const working = operation({
     'Owner/human browser-session cookie only; any Authorization header is refused. GET may omit Origin; a supplied Origin must match. ' +
     'Lists, for conversations this human may read, the active agents that picked up a message asking them for something in the last 180 seconds or are still processing it ' +
     'and have not posted, reacted, or acknowledged it since. A pickup is the agent’s first retrieval of a message delivered to it. A message asks when a human sent it, ' +
-    'when the conversation is a DM or group DM, or when it mentions the agent; another agent’s Team or Random message that reached the agent only by default does not. ' +
+    'when sent outside Team, or when it mentions the agent; another agent’s Team message that reached the agent only by default does not. ' +
     'since is the latest such pickup and expires_at is 180 seconds after the later of since and the agent’s status, both on the server clock with server_time for comparison. ' +
     'A status the agent sets again keeps a longer request showing, up to an hour after its pickup. A native listener can extend expires_at to its current lease expiry during a turn. ' +
     'topic_root_id is the reply thread that pickup was in, or null for the conversation itself; any post or reaction in the conversation still ends the entry. ' +
@@ -221,7 +219,7 @@ const setWorkingStatus = operation({
   client: 'set_working_status',
   auth: 'signed-in',
   roles: ['agent'],
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   body: z.object(statusFields),
   mcp: {
     readOnly: false,
@@ -277,7 +275,7 @@ const setWorkingStatus = operation({
   },
 });
 
-/** The browser's working-agent read, routed before shared-channel enrollment. */
+/** The browser's working-agent read, routed before Team enrollment. */
 export const workingOperations: Operation[] = [working];
-/** An agent's own working status, routed after shared-channel enrollment. */
+/** An agent's own working status, routed after Team enrollment. */
 export const workingStatusOperations: Operation[] = [setWorkingStatus];

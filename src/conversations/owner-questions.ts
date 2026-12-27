@@ -172,7 +172,7 @@ const askOwner = operation({
   headers: ifMatch('question asked_at, or 0 if absent'),
   client: 'ask_owner',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   params: pathId,
   body: z.object({ question: questionText }),
   mcp: {
@@ -241,7 +241,7 @@ const clearOwnerQuestion = operation({
   headers: ifMatch('question asked_at, or 0 if absent'),
   client: 'clear_owner_question',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   params: pathId,
   mcp: {
     readOnly: false,

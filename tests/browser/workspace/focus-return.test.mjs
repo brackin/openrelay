@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 // Controls that are disabled, hidden or redrawn while they work must not drop keyboard focus.
@@ -130,12 +131,13 @@ browserTest(
   'choosing a view in the phone drawer moves focus to its menu button',
   { timeout: 60000 },
   async (f) => {
+    seedProjectChannel(f.app.database);
     const { page } = f;
     await f.start();
     await page.setViewportSize({ width: 390, height: 844 });
     await press(page.locator('#open-nav'));
-    await press(page.locator('#random-link'));
-    await page.locator('#thread-title', { hasText: 'Random' }).waitFor();
+    await press(page.locator('#custom-channels [data-id="thr_channel_projects"]'));
+    await page.locator('#thread-title', { hasText: 'Projects' }).waitFor();
     await focused(page, '#open-nav');
   },
 );

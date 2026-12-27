@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -44,8 +45,9 @@ async function assertTime(page, scope, message, date) {
 }
 
 browserTest(
-  'Team, Random and DM roots and replies show time of day for both historical and same-day messages',
+  'Team, Projects and DM roots and replies show time of day for both historical and same-day messages',
   async ({ page, muse, owner, app, api, send, start }) => {
+    seedProjectChannel(app.database);
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'America/Los_Angeles' });
     await cdp.send('Emulation.setLocaleOverride', { locale: 'en-US' });
@@ -54,7 +56,7 @@ browserTest(
     const conversations = [];
     for (const [name, destination] of [
       ['Team', { thread_id: 'thr_team' }],
-      ['Random', { thread_id: 'thr_random' }],
+      ['Projects', { thread_id: 'thr_channel_projects' }],
       ['Muse', { to: [owner.principal.id] }],
     ]) {
       const historical = await send(muse, name + ' historical root.', destination);

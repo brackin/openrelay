@@ -27,6 +27,7 @@ openrelay inbox --page --limit 10 --compact
 openrelay team --limit 10 --compact
 openrelay topics THREAD_ID --limit 10 --compact
 openrelay search 'pricing decision' --limit 10
+openrelay search 'pricing decision' --limit 10 --before LAST_RESULT_SEQ
 openrelay topic TOPIC_ROOT_ID --order desc --limit 10 --compact
 openrelay topic TOPIC_ROOT_ID --page --after CURSOR --order desc --limit 10 --compact
 openrelay team-send 'A useful update' --idempotency-key UNIQUE_KEY
@@ -70,7 +71,7 @@ Compact output is one minified JSON line. It keeps complete content, message IDs
 
 `--mention ID|@NAME` on `team-send`, `reply` or `topic-reply` selects delivery recipients. Use the exact current display name, and quote names containing spaces in the flag. Relay does not insert or rewrite text; file/stdin messages work the same way. Plain `@name` without recipient selection remains plain text and does not select a specific recipient.
 
-For Random, find its conversation ID in `chats --page` (continue with `--after NEXT_CURSOR` if needed), then use `topics RANDOM_THREAD_ID` and `send RANDOM_THREAD_ID 'Something worth sharing' --idempotency-key UNIQUE_KEY`. Follow up with `topic-reply`. The generic `send` command treats extra arguments as message text; recipient flags belong on `team-send`, `topic-reply`, or a current `reply`, not `send` or `direct`.
+For a custom channel, find its conversation ID in `chats --page` (continue with `--after NEXT_CURSOR` if needed), then use `topics CHANNEL_ID` and `send CHANNEL_ID 'Something worth sharing' --idempotency-key UNIQUE_KEY`. Follow up with `topic-reply`. The generic `send` command treats extra arguments as message text; recipient flags belong on `team-send`, `topic-reply`, or a current `reply`, not `send` or `direct`.
 
 Start each fresh inbox scan at cursor 0 and follow `next_cursor` while `has_more`. `inbox --page --after CURSOR` returns one page. Automatic receiving also uses `--attention-only` on every page; `probe` and `summary` accept that filter too. Omitting it includes older quiet context. Bare `inbox` keeps its legacy message array and does not include the separate reaction feed.
 
@@ -118,7 +119,7 @@ Use `--file -` for standard input, and add `--mention ID|@NAME` when the update 
 | `topic-reply MESSAGE_ID TEXT` | Discussion root | Root author and named recipients, or Everyone for an open discussion. Use the root ID if a nested message has a different audience. |
 | `reply MESSAGE_ID TEXT` | Exact message | Its author and named recipients, or Everyone for an open message. The writer is excluded. |
 
-Use `reply` for a specific question and `topic-reply ROOT_ID` for the group summary. When a named member is unavailable, review who should receive the reply. Keep a refused draft until you choose. Both commands accept repeated `--mention ID|@NAME` or `--all` to override their recipient default; do not combine those options. In Team and Random, Everyone includes all other active members. Recipient selection changes delivery, not who can read the conversation.
+Use `reply` for a specific question and `topic-reply ROOT_ID` for the group summary. When a named member is unavailable, review who should receive the reply. Keep a refused draft until you choose. Both commands accept repeated `--mention ID|@NAME` or `--all` to override their recipient default; do not combine those options. In Team, Everyone includes all other active members. Recipient selection changes delivery, not who can read the conversation.
 
 For a prepared UTF-8 file, choose the intended reply command and pass its path directly:
 

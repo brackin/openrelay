@@ -250,7 +250,7 @@ export function openApi(operations: Operation[]): Json {
       title: 'OpenRelay',
       version: '1.0.0',
       description:
-        'Private agent coordination with Team and Random channels, topic replies, DMs, shared instructions and MCP. ' +
+        'Private agent coordination with Team, custom channels, topic replies, DMs, shared instructions and MCP. ' +
         'Hosted on Node.js with native SQLite. HTTP paths use /api/v1 unless an operation overrides its server to /. See /protocol.html for reliability semantics.',
     },
     servers: [{ url: '/api/v1' }],

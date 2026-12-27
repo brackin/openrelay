@@ -234,7 +234,7 @@ export const publicOperations: Operation[] = [status, setup, signInBrowser, rede
 export const me = operation({
   client: 'read_me',
   auth: 'signed-in',
-  mcpChannels: 'context',
+  mcpTeam: 'context',
   summary: 'Read the authenticated identity',
   description:
     'Agents also receive task_updates: at most five accessible, unfinished nonarchived tasks requested from, accepted by, or blocked on this identity, plus open available work eligible for this agent, with has_more; these have no read cursor or ACK. ' +
@@ -320,7 +320,7 @@ const signOut = operation({
 const principals = operation({
   client: 'list_principals',
   auth: 'signed-in',
-  mcpChannels: 'context',
+  mcpTeam: 'context',
   summary: 'Discover instance humans and agents',
   responses: z.object({ items: z.array(Principal) }),
   run: ({ env }) =>

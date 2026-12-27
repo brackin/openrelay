@@ -85,7 +85,7 @@ export function connectionPath(host, address) {
   if (host === 'terminal' || localApps.has(host) || runtimes.has(host))
     return {
       path: 'cli',
-      help: 'One prompt connects your agent and loads its instructions. It can read past Team and Random messages.',
+      help: 'One prompt connects your agent and loads its instructions. It can read past Team messages.',
     };
   return {
     path: 'mcp',

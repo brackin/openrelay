@@ -11,9 +11,8 @@ import { $$, $, el, reconcileChildren } from '../shared/dom.js';
 import {
   CHANGE_INTERVAL,
   PAGE_SIZE,
-  SHARED_CHANNELS,
+  TEAM_THREAD_ID,
   customChannel,
-  sharedChannel,
   viewingChat,
 } from './chat-state.js';
 import {
@@ -43,25 +42,19 @@ function shownDots() {
     ].map((row) => [row.dataset.id || '', Boolean(row.querySelector('.conversation-unread'))]),
   );
 }
-// Team always shows; Random shows once listed or when it failed to load, which disables it.
+// A full Team stays visible, with its capacity message. Private chats remain available.
 /** @param {ChatState} state @param {UnreadSummary} summary @param {boolean} arriving */
-function renderChannelLinks(state, summary, arriving) {
-  for (const channel of SHARED_CHANNELS) {
-    const button = /** @type {HTMLButtonElement} Channel links are buttons. */ ($(channel.link)),
-      selected = viewingChat(state) && state.selected === channel.id,
-      error = state.channelErrors.get(channel.id);
-    button.hidden = !state.channels.has(channel.id) && !error && channel.id !== 'thr_team';
-    button.disabled = Boolean(error);
-    button.title = error?.message || '';
-    if (error) button.setAttribute('aria-describedby', 'channel-status');
-    else button.removeAttribute('aria-describedby');
-    markCurrent(button, selected);
-    setUnreadDot(button, { show: summary.get(channel.id)?.unread_count, arriving });
-  }
-  $('#channel-status').hidden = !state.channelErrors.size;
-  $('#channel-status').textContent = [...state.channelErrors.values()]
-    .map((error) => error.message)
-    .join(' ');
+function renderTeamLink(state, summary, arriving) {
+  const button = $('button#team-link');
+  button.disabled = Boolean(state.teamError);
+  button.title = state.teamError;
+  if (state.teamError) button.setAttribute('aria-describedby', 'channel-status');
+  else button.removeAttribute('aria-describedby');
+  markCurrent(button, viewingChat(state) && state.selected === TEAM_THREAD_ID);
+  setUnreadDot(button, { show: summary.get(TEAM_THREAD_ID)?.unread_count, arriving });
+  const status = $('#channel-status');
+  status.hidden = !state.teamError;
+  status.textContent = state.teamError;
 }
 // Names from discovery stay visible even when a channel has no activity.
 /** @param {Chat} chat @param {UnreadSummary} summary @param {boolean} arriving */
@@ -245,7 +238,7 @@ function renderThreadLists(chat, summary, arriving) {
   for (const thread of [...state.threads.values()].sort(
     (a, b) => Number(b.last_message_seq || 0) - Number(a.last_message_seq || 0),
   )) {
-    if (sharedChannel(thread.id) || customChannel(thread.id)) continue;
+    if (thread.id === TEAM_THREAD_ID || customChannel(thread.id)) continue;
     const { button, list, empty } = threadButton(chat, thread, { summary, shown, arriving });
     if (list === 'archived' && empty && state.selected !== thread.id) continue;
     paintWorkingRow(button, working.has(thread.id));
@@ -287,7 +280,7 @@ export function renderSidebar(chat) {
   const summary = chat.unread.conversations;
   // Dots appear without motion until the person has used the page.
   const arriving = chat.motion.armed;
-  renderChannelLinks(state, summary, arriving);
+  renderTeamLink(state, summary, arriving);
   renderCustomChannels(chat, summary, arriving);
   renderUnreadTotal(chat, summary);
   renderThreadLists(chat, summary, arriving);

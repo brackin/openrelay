@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { holdFirst, savedDrafts } from '../../helpers/chat-browser.mjs';
 import { browserTest, topicButton, waitForAppIdle } from '../../helpers/native-browser.mjs';
@@ -70,6 +71,7 @@ browserTest(
 browserTest(
   'an edit that saves after its conversation was left shows as saved on return',
   async (f) => {
+    seedProjectChannel(f.app.database);
     const { page } = f;
     const mine = await f.send(f.owner, 'Before');
     await f.start();
@@ -79,7 +81,7 @@ browserTest(
     const save = await holdFirst(page, (request) => request.method() === 'PATCH');
     await page.locator('.message-editor-field').press('Enter');
     const held = await save.reached;
-    await page.locator('#random-link').click();
+    await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
     await waitForAppIdle(page, held);
     const saved = page.waitForResponse((response) => response.request().method() === 'PATCH');
     await save.release();

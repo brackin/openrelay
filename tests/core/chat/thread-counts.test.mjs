@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 // Conversation counts on existing databases and through live write paths.
 import assert from 'node:assert/strict';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
@@ -52,6 +53,7 @@ test('sender index backfills retained message counts after later migrations alre
 
 test('conversation totals and indexed sender counts include replies and task cards exactly once', async (t) => {
   const { db, call, expectCall, send, b } = await conversationFixture(t);
+  seedProjectChannel(db);
   const root = () => send({ thread_id: 'thr_team' }, { idempotencyKey: 'first' });
   const first = (await root()).data.message;
   await expectStatus(200, root());
@@ -70,7 +72,7 @@ test('conversation totals and indexed sender counts include replies and task car
   const { status, data } = await call('/threads?sort=activity&order=desc');
   assert.equal(status, 200);
   assert.equal(data.items.find((item) => item.id === 'thr_team').message_count, 3);
-  assert.equal(data.items.find((item) => item.id === 'thr_random').message_count, 0);
+  assert.equal(data.items.find((item) => item.id === 'thr_channel_projects').message_count, 0);
   const count = db.prepare('SELECT COUNT(*) AS n FROM messages WHERE thread_id=?');
   const sent = db.prepare('SELECT COUNT(*) AS n FROM messages WHERE thread_id=? AND sender_id=?');
   for (const thread of data.items) {

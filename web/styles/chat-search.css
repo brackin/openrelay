@@ -12,8 +12,12 @@
 }
 #search-dialog {
   width: min(560px, calc(100% - 24px));
-  max-height: min(520px, calc(var(--app-height, 100dvh) - 48px));
-  margin: min(12vh, 88px) auto auto;
+  /* Keep the input in the visible area even when the keyboard pans the page. */
+  top: var(--viewport-top, 0px);
+  bottom: auto;
+  --search-height: min(520px, calc(var(--app-height, 100dvh) - 24px));
+  max-height: var(--search-height);
+  margin: min(12vh, 88px, calc(var(--app-height, 100dvh) - var(--search-height) - 12px)) auto auto;
   padding: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-dialog);
@@ -57,7 +61,7 @@
   display: none;
 }
 .search-body {
-  flex: 1;
+  flex: auto;
   min-height: 0;
   overflow-y: auto;
   padding: var(--space-2);

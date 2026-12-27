@@ -79,6 +79,19 @@ export const Message = component('Message', {
   acked_at: nullableDate.optional(),
   reactions: z.array(ReactionSummary).optional(),
 });
+export const SearchHit = z.object({
+  id,
+  seq: z.int(),
+  thread_id: id,
+  topic_root_id: nullableId,
+  sender_id: id,
+  sender_name: z.string(),
+  thread_title: z.string(),
+  thread_kind: threadKind,
+  snippet: z.string(),
+  created_at: date,
+});
+
 export const Thread = component('Thread', {
   revision: nonnegativeInteger.optional(),
   id,

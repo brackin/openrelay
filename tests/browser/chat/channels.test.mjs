@@ -53,7 +53,7 @@ test('a full page of custom channels stays in the directory and Load more still 
   await page.click('#more-threads');
   assert.deepEqual(
     (await more).items.map((row) => row.id),
-    [dm.thread_id, 'thr_random', 'thr_team'],
+    [dm.thread_id, 'thr_team'],
   );
   await page.locator(`#dm-list [data-id="${dm.thread_id}"]`).waitFor();
   const refresh = listing();

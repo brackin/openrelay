@@ -5,7 +5,7 @@ import type { Env, Principal } from '../types';
 import { decodeMessage, isHistoryRow, isMessageRow, listInbox } from '../store';
 import { fail, hash } from '../security';
 import { readableBy } from '../conversations/conversation-access';
-import { readableSharedChannels } from '../conversations/channels';
+import { teamDirectory } from '../conversations/channels';
 import { principalSummary } from '../conversations/thread-list';
 import { customChannels } from '../conversations/custom-channels';
 import { recordInboxCheck } from '../delivery/receiving';
@@ -61,9 +61,9 @@ export function wakePeers({ env, p }: SignedIn) {
   ).map((peer) => principalSummary({ ...peer, kind: 'agent' }));
 }
 
-/** Wake reads omit rosters. MCP also reports capacity errors for unavailable shared channels. */
-export function wakeChannels({ env, p, channels: available }: SignedIn) {
-  const { items, errors = [] } = readableSharedChannels(env, p, available);
+/** Wake reads omit rosters. MCP also reports when Team is at capacity. */
+export function wakeChannels({ env, p, teamAvailable }: SignedIn) {
+  const { items, errors = [] } = teamDirectory(env, p, teamAvailable);
   const channels = [
     ...items.map(({ id, title, kind }) => ({ id, title, kind })),
     ...customChannels(env, p),
@@ -122,7 +122,7 @@ export const readInbox = operation({
     },
   },
   auth: 'signed-in',
-  mcpChannels: 'context',
+  mcpTeam: 'context',
   mcp: {
     readOnly: true,
     description:
@@ -198,7 +198,7 @@ export const readInbox = operation({
 const readMessageReceipts = operation({
   client: 'get_message_receipts',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   params: pathId,
   mcp: {
     readOnly: true,
@@ -221,7 +221,7 @@ const readMessageReceipts = operation({
 const readMessage = operation({
   client: 'read_message',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   params: pathId,
   mcp: {
     readOnly: true,

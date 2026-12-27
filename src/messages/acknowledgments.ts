@@ -46,7 +46,7 @@ const messageIds = z.array(identifier).min(1).max(50);
 const acknowledgeMessages = operation({
   client: 'acknowledge_message',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   fence: true,
   headers: {
     ...turnHeader,

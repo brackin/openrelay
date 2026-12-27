@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
@@ -77,9 +78,10 @@ test('private participant metadata respects conversation access and status polli
 test('participant metadata preserves bounded root pages, stable cursors and receipts only for returned roots', async (t) => {
   const f = await conversationFixture(t),
     roots = [];
+  seedProjectChannel(f.db);
   for (let index = 0; index < 6; index++) {
     const result = await f.send({
-      thread_id: 'thr_random',
+      thread_id: 'thr_channel_projects',
       type: 'artifact',
       content: { url: 'https://example.test/context', payload: 'x'.repeat(60000) },
     });
@@ -87,7 +89,9 @@ test('participant metadata preserves bounded root pages, stable cursors and rece
     roots.push(result.data.message);
     await reply(f, result.data.message, f.b);
   }
-  const first = await f.call('/threads/thr_random/topics?order=desc&limit=100', { key: f.c.key });
+  const first = await f.call('/threads/thr_channel_projects/topics?order=desc&limit=100', {
+    key: f.c.key,
+  });
   assert.equal(first.status, 200);
   assert.equal(first.data.items.length, 4);
   assert.equal(first.data.has_more, true);
@@ -117,7 +121,7 @@ test('participant metadata preserves bounded root pages, stable cursors and rece
     'reply avatar metadata does not fetch reply bodies',
   );
   const older = await f.call(
-    '/threads/thr_random/topics?order=desc&after=' + first.data.next_cursor,
+    '/threads/thr_channel_projects/topics?order=desc&after=' + first.data.next_cursor,
     { key: f.c.key },
   );
   assert.deepEqual(
@@ -129,15 +133,18 @@ test('participant metadata preserves bounded root pages, stable cursors and rece
   );
   assert.equal(older.data.has_more, false);
   assert.equal(older.data.next_cursor, String(roots[0].seq));
-  const one = await f.call('/threads/thr_random/topics?limit=1', { key: f.owner.key });
+  const one = await f.call('/threads/thr_channel_projects/topics?limit=1', { key: f.owner.key });
   assert.deepEqual(
     one.data.items.map((item) => item.id),
     [roots[0].id],
   );
   assert.equal(one.data.has_more, true);
-  const next = await f.call('/threads/thr_random/topics?limit=1&after=' + one.data.next_cursor, {
-    key: f.owner.key,
-  });
+  const next = await f.call(
+    '/threads/thr_channel_projects/topics?limit=1&after=' + one.data.next_cursor,
+    {
+      key: f.owner.key,
+    },
+  );
   assert.deepEqual(
     next.data.items.map((item) => item.id),
     [roots[1].id],
@@ -146,10 +153,11 @@ test('participant metadata preserves bounded root pages, stable cursors and rece
 
 test('questions count toward the final topic page before advancing the cursor or writing receipts', async (t) => {
   const f = await conversationFixture(t);
+  seedProjectChannel(f.db);
   const ids = [];
   for (let i = 0; i < 5; i++) {
     const result = await f.send({
-      thread_id: 'thr_random',
+      thread_id: 'thr_channel_projects',
       type: 'artifact',
       content: { url: 'https://example.test/context', payload: 'x'.repeat(51800) },
     });
@@ -164,7 +172,7 @@ test('questions count toward the final topic page before advancing the cursor or
     [f.b, 0],
     [f.c, 1],
   ]) {
-    const path = '/threads/thr_random/topics?compact=' + compact;
+    const path = '/threads/thr_channel_projects/topics?compact=' + compact;
     const page = (await f.call(path, who)).data;
     assert.ok(Buffer.byteLength(JSON.stringify(page.items)) <= 256 * 1024);
     assert.equal(page.has_more, true);

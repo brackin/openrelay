@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
-import { TEAM_THREAD_ID } from '../../src/conversations/shared-channels.mjs';
 import { fixtureApi } from './http.mjs';
 import { nativeServer } from './native-server.mjs';
 import { testPage } from './browser.mjs';
@@ -165,7 +164,7 @@ export async function nativeBrowserFixture(
   const api = fixtureApi(base);
   async function send(sender, content, options = {}) {
     const key = sender.access_key ?? sender.token.token;
-    const destination = options.to ? options : { thread_id: TEAM_THREAD_ID, ...options };
+    const destination = options.to ? options : { thread_id: 'thr_team', ...options };
     return (await api('/messages', key, { type: 'text', content, ...destination })).message;
   }
   if (!initialize) return { app, browser, page, base, api, send, setupSecret };

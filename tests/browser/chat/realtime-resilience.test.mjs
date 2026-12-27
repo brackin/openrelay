@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { messagePosted, savedDrafts } from '../../helpers/chat-browser.mjs';
 import assert from 'node:assert/strict';
 import {
@@ -103,7 +104,8 @@ for (const prefix of ['main', 'topic'])
 
 browserTest(
   'slow presence never blocks chat and an old identity response cannot expire a new session',
-  async ({ page, owner, muse, send, base }, t) => {
+  async ({ app, page, owner, muse, send, base }, t) => {
+    seedProjectChannel(app.database);
     const root = await send(muse, 'Ready before activity metadata');
     let release,
       requests = 0;
@@ -125,9 +127,9 @@ browserTest(
     assert.equal(requests, 1, 'messages load while the activity lookup is still pending');
     await page.locator('#main-message').fill('A useful draft');
     for (let index = 0; index < 3; index++) await dispatchOnline(page);
-    await page.locator('#random-link').click();
+    await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
     await page.waitForFunction(
-      () => document.querySelector('#thread-title').textContent === 'Random',
+      () => document.querySelector('#thread-title').textContent === 'Projects',
     );
     assert.equal(requests, 1, 'forced checks and navigation do not overlap activity requests');
     // A private sign-in link replaces the identity inside this same page.

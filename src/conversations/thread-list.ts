@@ -169,7 +169,7 @@ const briefThread = CompactThread.extend({
 export const listThreads = operation({
   client: 'list_threads',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   query: z.object({
     sort: refuse(
       z.enum(['created', 'activity']),

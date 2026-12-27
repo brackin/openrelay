@@ -100,7 +100,7 @@ function catchUpContext(env: Env, root: ReturnType<typeof rootAccess>, viewer: s
 
 const topicAccess = {
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   params: pathId,
 } as const;
 const catchUp = operation({

@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { row, open, feed, refresh, untilFeed, holdMarkRead } from '../../helpers/inbox.mjs';
 import assert from 'node:assert/strict';
 import { browserTest } from '../../helpers/native-browser.mjs';
@@ -8,11 +9,12 @@ async function settings(f) {
   await f.page.goto(f.base + '/agents.html#access');
   await f.page.locator('#browser-push').waitFor({ state: 'visible' });
 }
-async function random(f) {
+async function openProjects(f) {
+  seedProjectChannel(f.app.database);
   await f.start();
-  await f.page.locator('#random-link').click();
+  await f.page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
   await f.page.waitForFunction(
-    () => document.querySelector('#thread-title').textContent === 'Random',
+    () => document.querySelector('#thread-title').textContent === 'Projects',
   );
 }
 async function addressed(f) {
@@ -41,7 +43,7 @@ browserTest(
   'the Inbox includes only addressed messages and opening it does not record reads',
   async (f) => {
     const { page } = f;
-    await random(f);
+    await openProjects(f);
     const messages = await addressed(f);
     await refresh(page, 3);
     const before = await feed(f);
@@ -89,7 +91,7 @@ browserTest(
   'Mark all read uses its snapshot, preserves later messages and does not acknowledge agent work',
   async (f) => {
     const { page } = f;
-    await random(f);
+    await openProjects(f);
     const messages = await addressed(f);
     await refresh(page, 3);
     await open(page);
@@ -128,7 +130,7 @@ browserTest(
   { timeout: 60000 },
   async (f) => {
     const { page } = f;
-    await random(f);
+    await openProjects(f);
     const root = await f.send(f.muse, 'Earlier shared discussion', {
       notify: 'all',
     });
@@ -171,7 +173,7 @@ browserTest(
   'the mobile conversation header shows the Inbox badge, which opens the Inbox',
   async (f) => {
     const { page } = f;
-    await random(f);
+    await openProjects(f);
     const direct = await f.send(
       f.muse,
       'A mobile notification with enough preview to wrap neatly',
@@ -209,7 +211,7 @@ browserTest(
 
 browserTest('Settings and Help show the Inbox badge, which opens the Inbox in Chat', async (f) => {
   const { page } = f;
-  await random(f);
+  await openProjects(f);
   const message = await f.send(f.muse, 'A message waiting while I read another page', {
     to: [f.owner.principal.id],
   });
@@ -270,7 +272,7 @@ browserTest(
   'loading earlier Inbox messages preserves keyboard context through live refresh and clearing unread',
   async (f) => {
     const { page } = f;
-    await random(f);
+    await openProjects(f);
     const messages = [];
     for (let index = 0; index < 25; index++)
       messages.push(

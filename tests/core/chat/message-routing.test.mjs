@@ -119,7 +119,7 @@ test('a named discussion, focused aside and lead summary stay in one topic with 
 
 test('replies respect frozen names, open broadcasts, changed previews and exact retries', async (t) => {
   const f = await conversationFixture(t);
-  const fields = { thread_id: 'thr_random', mentions: [f.b.id, f.c.id, f.owner.id] };
+  const fields = { thread_id: 'thr_team', mentions: [f.b.id, f.c.id, f.owner.id] };
   const named = await f.createMessage(fields);
   const open = await f.createMessage({ ...fields, notify: 'all' });
   assert.equal(open.notify, 'all');
@@ -136,7 +136,7 @@ test('replies respect frozen names, open broadcasts, changed previews and exact 
     { reply_to: named.id, notify: 'reply', mentions: [] },
     { reply_to: named.id, notify: 'topic', mentions: [f.b.id] },
   ]) {
-    await expectStatus(400, f.send({ thread_id: 'thr_random', ...invalid }));
+    await expectStatus(400, f.send({ thread_id: 'thr_team', ...invalid }));
   }
   f.db.prepare('UPDATE principals SET active=0 WHERE id=?').run(f.b.id);
   const count = () => f.db.prepare('SELECT count(*) n FROM messages').get().n;

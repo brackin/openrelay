@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { browserTest, waitForAppIdle, topicButton } from '../../helpers/native-browser.mjs';
 import { settleLayout } from '../../helpers/browser.mjs';
@@ -186,7 +187,8 @@ browserTest(
 
 browserTest(
   'quiet metadata refresh preserves a reading position just above the bottom in either pane',
-  async ({ page, send, muse, grok, start, base }) => {
+  async ({ app, page, send, muse, grok, start, base }) => {
+    seedProjectChannel(app.database);
     await page.setViewportSize({ width: 900, height: 900 });
     const root = await send(muse, 'A discussion with independent reading positions.');
     for (let index = 0; index < 18; index++) {
@@ -198,7 +200,9 @@ browserTest(
     const gaps = [82, 40, 0],
       unseen = [];
     for (const gap of gaps)
-      unseen.push(await send(muse, 'Read in another tab ' + gap, { thread_id: 'thr_random' }));
+      unseen.push(
+        await send(muse, 'Read in another tab ' + gap, { thread_id: 'thr_channel_projects' }),
+      );
     await start();
     await topicButton(page, root).click();
     await page.locator('#topic-messages .message').last().waitFor();
@@ -217,14 +221,14 @@ browserTest(
         before.every((pane) => pane.maximum > 100),
         'both panes have enough scrolling space',
       );
-      // Another tab marks one Random message seen. Wait for that exact update without
+      // Another tab marks one Projects message seen. Wait for that exact update without
       // changing either transcript or relying on a scroll to start a metadata request.
       const refreshed = page.waitForResponse(async (response) => {
         if (new URL(response.url()).pathname !== '/api/v1/browser/unread') return false;
-        const random = (await response.json()).conversations.find(
-          (item) => item.thread_id === 'thr_random',
+        const projects = (await response.json()).conversations.find(
+          (item) => item.thread_id === 'thr_channel_projects',
         );
-        return (random?.unread_count ?? 0) === unseen.length - index - 1;
+        return (projects?.unread_count ?? 0) === unseen.length - index - 1;
       });
       const mark = await page.request.post(base + '/api/v1/browser/read', {
         headers: { Origin: base },
