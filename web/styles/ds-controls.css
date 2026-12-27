@@ -21,7 +21,7 @@
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   font-weight: 500;
   line-height: var(--leading-snug);
   text-align: center;
@@ -95,7 +95,7 @@
   border: 0;
   background: transparent;
   color: var(--accent);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   font-weight: 500;
   line-height: var(--leading-tight);
 }
@@ -272,6 +272,8 @@ dialog textarea:focus-visible,
 .task-field :focus-visible,
 .receiving-page input:focus-visible,
 .emoji-search:focus-visible,
+/* For inline editors, frame the writing surface. Its buttons retain individual focus rings. */
+:is(.composer-surface, .message-editor):has(> textarea:focus-visible),
 .skill-editor:focus-visible {
   outline: 2px solid var(--accent-line);
   outline-offset: 1px;
@@ -310,14 +312,25 @@ textarea::placeholder {
   border-radius: var(--radius-card);
   background: var(--canvas);
 }
-/* Dialogs share one raised shell; each sets its own width and padding. */
+/* Top-layer dialogs sit outside the keyboard-sized workspace. Center them in
+   the visible area, allowing for browser panning and the device's safe edges. */
 #channel-dialog,
 #connect-dialog,
 #agent-dialog,
 #wake-dialog,
 #modal,
 .task-dialog {
-  max-height: calc(100dvh - 32px);
+  --dialog-top: max(var(--safe-top), var(--viewport-top, 0px));
+  --dialog-bottom: max(
+    var(--safe-bottom),
+    100dvh - var(--app-height, 100dvh) - var(--viewport-top, 0px)
+  );
+  --dialog-height: calc(100dvh - var(--dialog-top) - var(--dialog-bottom) - var(--space-8));
+  inset: var(--dialog-top) var(--safe-right) var(--dialog-bottom) var(--safe-left);
+  max-width: calc(100% - var(--safe-left) - var(--safe-right) - var(--space-6));
+  max-height: var(--dialog-height);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--line);
   border-radius: var(--radius-modal);
   background: var(--surface);

@@ -80,11 +80,6 @@ export class SharedInstructions {
     $('#save-skill').addEventListener('click', () => void this.save());
   }
 
-  start() {
-    $('#editor-help').textContent = isOwner()
-      ? 'Edit here, then save a new version for your agents.'
-      : 'Only the owner can update these instructions.';
-  }
   reset() {
     this.saveDraft();
     this.current = this.original = null;
@@ -156,6 +151,7 @@ export class SharedInstructions {
     $('#skill-editing').hidden = !editing;
     $('#skill-preview').hidden = editing;
     $('#edit-skill').hidden = !owner || editing;
+    $('#skill-readonly').hidden = owner;
   }
   /** @param {Skill} skill */
   display(skill, replace = false) {
@@ -171,6 +167,8 @@ export class SharedInstructions {
     if (!this.original || replace) {
       this.original = skill;
       this.editor.value = skill.instructions;
+      this.editor.setSelectionRange(0, 0);
+      this.editor.scrollTop = 0;
       if (replace) this.saveDraft();
       else this.restoreDraft();
     }

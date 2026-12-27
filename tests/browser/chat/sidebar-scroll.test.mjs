@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, topicButton, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 async function wheel(page, selector, deltaY, scrollTarget) {
   const box = await page.locator(selector).boundingBox();
@@ -128,6 +128,59 @@ browserTest(
     await wheel(page, '#topic-scroll', 500, '#topic-scroll');
     assert.ok(await page.locator('#topic-scroll').evaluate((element) => element.scrollTop > 0));
     await assertAppFits(page, 'mobile replies');
+  },
+);
+
+browserTest(
+  'long desktop names stay distinguishable in the rail and beside an open thread',
+  async ({ page, app, owner, muse, grok, codex, api, send, start }) => {
+    const account = 'Alexandra Campbell-Wright',
+      name = 'Market Research Analyst · Americas',
+      title = 'Product launch · Americas';
+    app.database
+      .prepare('UPDATE principals SET name=? WHERE id=?')
+      .run(account, owner.principal.id);
+    const agent = await api('/agents', owner.access_key, { name });
+    const { thread } = await api('/channels', owner.access_key, {
+      title,
+      members: [muse, grok, codex].map((person) => person.principal.id),
+    });
+    const root = await send(muse, 'Ready for review?', { thread_id: thread.id });
+    await send(agent, 'Launch notes', { to: [owner.principal.id] });
+    await page.setViewportSize({ width: 1024, height: 690 });
+    await start('thread=' + thread.id);
+    const clipped = (element) => element.scrollWidth > element.clientWidth;
+    const ownerName = page.locator('#account-name');
+    assert.equal(await ownerName.getAttribute('title'), account);
+    assert.ok(await ownerName.evaluate(clipped), 'the footer keeps one line');
+
+    const channel = page.locator('#custom-channels strong');
+    assert.ok(await channel.evaluate(clipped));
+    await page.locator('#team-link').press('Tab');
+    assert.equal(await channel.evaluate(clipped), false, 'Tab reveals the full channel name');
+
+    const label = page.locator('#dm-list .thread-copy strong');
+    await label.hover();
+    assert.ok(await label.evaluate(clipped), 'hover keeps the row compact');
+    assert.equal(await label.getAttribute('title'), name + '\nLaunch notes');
+    await page.locator('#new-dm').press('Tab');
+    assert.equal(await label.evaluate(clipped), false, 'keyboard focus reveals the name');
+
+    await topicButton(page, root).click();
+    await page.locator('#topic-root .message').waitFor();
+    assert.equal(await page.locator('#thread-title').innerText(), title);
+    assert.equal(await page.locator('#thread-title').evaluate(clipped), false);
+    assert.equal(await page.getByRole('group', { name: '4 members' }).isVisible(), true);
+
+    await page.locator('#close-topic').click();
+    await page.setViewportSize({ width: 320, height: 690 });
+    await page.locator('#open-nav').click();
+    assert.equal(await channel.evaluate(clipped), false);
+    assert.equal(
+      await label.evaluate(clipped),
+      false,
+      'a phone has no hover to reveal a long name',
+    );
   },
 );
 

@@ -175,7 +175,7 @@ browserTest(
     const { page } = f;
     await openProjects(f);
     const direct = await f.send(
-      f.muse,
+      f.grok,
       'A mobile notification with enough preview to wrap neatly',
       { to: [f.owner.principal.id] },
     );
@@ -195,6 +195,11 @@ browserTest(
           element.querySelector('svg').getBoundingClientRect().right,
       }));
       assert.ok(box.gap > 0, 'the unread count must leave the bell visible');
+      const heading = await page.locator('.conversation-title').boundingBox();
+      assert.ok(
+        Math.abs(heading.x + heading.width / 2 - width / 2) <= 1,
+        'an unread badge keeps the title centered',
+      );
       assert.ok(
         box.height >= 44 && box.width >= 44,
         'the badge has a 44px touch target: ' + JSON.stringify(box),
@@ -205,6 +210,15 @@ browserTest(
     await page.locator('#inbox-panel').waitFor({ state: 'visible' });
     await row(page, direct).waitFor();
     assert.match(page.url(), /#view=inbox$/);
+    await page.setViewportSize({ width: 320, height: 720 });
+    const labels = row(page, direct).locator('.inbox-item-heading :is(strong, .inbox-context)');
+    assert.deepEqual(await labels.allInnerTexts(), ['Grok Bot', 'Direct message']);
+    assert.ok(
+      await labels.evaluateAll((nodes) =>
+        nodes.every((node) => node.scrollWidth <= node.clientWidth),
+      ),
+      'the sender and conversation fit together on a small phone',
+    );
     assert.equal((await feed(f)).unread_count, 1, 'opening the Inbox records no reads');
   },
 );

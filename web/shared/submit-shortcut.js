@@ -6,7 +6,7 @@
 // already presses.
 
 /** Whether this is a Mac, iPhone or iPad keyboard. */
-const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform);
+export const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform);
 /** The shortcut as a hint shows it. */
 export const submitKeys = () => (isMac() ? '⌘↵' : 'Ctrl+Enter');
 /** The shortcut as aria-keyshortcuts names it. */

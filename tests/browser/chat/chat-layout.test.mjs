@@ -236,6 +236,19 @@ browserTest(
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await people.isVisible(), false);
     assert.equal(await page.locator('#thread-kind').isVisible(), false);
-    assert.equal(await page.locator('#thread-summary').innerText(), '4 members · Shared channel');
+    const summary = page.locator('#thread-summary');
+    assert.equal(await summary.innerText(), '4 members · Shared channel');
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 720 });
+      const heading = await page.locator('#thread-title').boundingBox();
+      assert.ok(
+        Math.abs(heading.x + heading.width / 2 - width / 2) <= 1,
+        'center the channel name without a count',
+      );
+      assert.ok(
+        await summary.evaluate((node) => node.scrollWidth <= node.clientWidth),
+        'the member summary fits',
+      );
+    }
   },
 );

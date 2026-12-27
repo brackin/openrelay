@@ -21,13 +21,12 @@
 }
 #channel-dialog {
   width: min(420px, calc(100vw - var(--space-6)));
-  max-width: none;
   padding: 0;
 }
 #channel-form {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - var(--space-9));
+  max-height: calc(var(--dialog-height) - 2px);
 }
 .channel-heading,
 .channel-footer,
@@ -60,9 +59,9 @@
   flex: none;
 }
 .channel-body {
-  min-height: 0;
+  /* Let the whole dialog scroll if the heading and actions would hide the fields. */
+  min-height: calc(var(--touch-target) + var(--space-8));
   overflow: auto;
-  overscroll-behavior: contain;
   padding: var(--space-1) var(--space-5-5) var(--space-4-5);
 }
 #channel-name-field,

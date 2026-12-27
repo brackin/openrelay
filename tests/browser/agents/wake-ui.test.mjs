@@ -1,7 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { captureProof, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
-import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  dispatchOnline,
+  nativeBrowserFixture,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 
 async function fixture(t) {
   const mutations = [],
@@ -172,6 +176,70 @@ async function fixture(t) {
     },
   };
 }
+
+test('diagnostic actions and mailbox filters fit their pane on touch screens', async (t) => {
+  const { page, base, signIn, muse, owner, send } = await nativeBrowserFixture(t, {
+    pageOptions: { viewport: { width: 840, height: 669 }, hasTouch: true, isMobile: true },
+  });
+  await send(owner, 'Review this message.', { to: [muse.principal.id] });
+  await signIn();
+  await page.goto(base + '/agents.html#receiving');
+  const mailbox = page.locator(`[data-mailbox-agent="${muse.principal.id}"]`);
+  await mailbox.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const fits = async (selector) => {
+    const overflow = await page.locator(selector).evaluate((el) => el.scrollWidth - el.clientWidth);
+    assert.ok(overflow <= 1, selector + ' overflows by ' + overflow + 'px');
+  };
+  await fits('.receiving-scroll');
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.locator(`[data-receiving-agent="${muse.principal.id}"]`).click();
+  await page.locator('.receiving-detail').waitFor();
+  await fits('.receiving-scroll');
+  await page.setViewportSize({ width: 320, height: 680 });
+  await fits('.receiving-filters');
+  await mailbox.click();
+  await page.locator('.mailbox-message').first().waitFor();
+  await fits('.mailbox-tabs');
+  await fits('.mailbox-toolbar');
+});
+
+test('opening diagnostics moves focus to the detail once and closing returns to the row', async (t) => {
+  const { page, origin } = await fixture(t);
+  await page.setViewportSize({ width: 840, height: 400 });
+  await page.goto(origin + '/agents.html#receiving');
+  const row = page.locator('[data-receiving-agent="work"]');
+  const close = page.getByRole('button', { name: 'Close details' });
+  const mailbox = page.locator('[data-receiving-action="mailbox"]');
+  const focused = async (control) => {
+    assert.ok(
+      await control.evaluate((el) => {
+        const { top, bottom } = el.getBoundingClientRect();
+        return el === document.activeElement && top >= 0 && bottom <= innerHeight + 1;
+      }),
+      String(control) + ' should have visible focus',
+    );
+  };
+  await row.waitFor();
+  await waitForAppIdle(page);
+  await row.press('Enter');
+  await focused(close);
+  await mailbox.focus();
+  const offset = await page.evaluate(() => scrollY);
+  const refreshed = page.waitForResponse('**/api/v1/agents/receiving*');
+  await dispatchOnline(page);
+  await refreshed;
+  await waitForAppIdle(page);
+  await focused(mailbox);
+  assert.equal(await page.evaluate(() => scrollY), offset);
+  await close.press('Enter');
+  await focused(row);
+  await row.press('Enter');
+  const disabled = page.locator('[data-receiving-filter="disabled"]');
+  await disabled.click();
+  await close.press('Enter');
+  await focused(disabled);
+});
 
 test(
   'wake settings separate host capabilities, keep credentials private, and request checks only explicitly',

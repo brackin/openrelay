@@ -102,15 +102,17 @@ kbd {
   --text-xs: 12px;
   --text-sm: 13px;
   --text-base: 14px;
-  --text-chat: 14px;
   --text-lg: 16px;
-  --text-section: 16px;
+  --text-chat: var(--text-lg);
+  --text-section: var(--text-lg);
   --text-dialog: 18px;
-  --text-title-sm: 22px;
+  --text-title-sm: 20px;
   --text-title: 24px;
   --glyph-md: 22px;
   --glyph-lg: 24px;
-  /* Weights are 400, 500 for labels and controls, and 600 for names and headings. Only headings
+  /* Use one reading size for chat and writing, including on touch screens. Labels use 14px,
+     supporting copy 13px, with smaller type reserved for compact times, initials and counts.
+     Weights are 400, 500 for labels and controls, and 600 for names and headings. Only headings
      are tracked: -0.02em for titles, -0.01em for names and small headings. */
   --tracking-title: -0.02em;
   --tracking-heading: -0.01em;
@@ -118,7 +120,7 @@ kbd {
   --leading-tight: 1.25;
   --leading-snug: 1.4;
   --leading-normal: 1.5;
-  /* Chat prose: 14px text on a 21px line. */
+  /* Shared by conversations, their composers and the instruction preview. */
   --leading-chat: 1.5;
   --leading-relaxed: 1.6;
   --leading-loose: 1.7;
@@ -165,9 +167,8 @@ kbd {
   --shadow-dialog: 0 2px 6px #1c19170a, 0 16px 48px -12px #1c191729;
   --shadow-raised: 0 1px 2px rgba(28, 25, 23, 0.06), 0 4px 12px rgba(28, 25, 23, 0.08);
   --shadow-popover: 0 8px 28px rgba(28, 25, 23, 0.1);
-  /* A writing surface: a hairline edge and a soft layered lift; focus darkens the edge. */
+  /* A writing surface: a hairline edge and a soft layered lift. */
   --line-hairline: rgba(28, 25, 23, 0.1);
-  --line-hairline-focus: rgba(28, 25, 23, 0.22);
   --shadow-composer: 0 1px 3px #1c19170a, 0 6px 24px -6px #1c191714;
   --shadow-float: 0 1px 2px rgba(28, 25, 23, 0.06), 0 6px 16px rgba(28, 25, 23, 0.1);
   --shadow-tools: 0 1px 2px rgba(28, 25, 23, 0.05), 0 10px 28px -6px rgba(28, 25, 23, 0.16);
@@ -183,7 +184,8 @@ kbd {
   /* Sizes and motion */
   --app-header-height: 48px;
   --rail-width: 232px;
-  --rail-row: 34px;
+  --rail-row: 36px;
+  --rail-icon: 20px;
   --rail-inset: var(--space-2-5);
   --rail-hover: color-mix(in srgb, var(--selected) 55%, var(--canvas));
   --safe-top: env(safe-area-inset-top, 0px);
@@ -215,11 +217,6 @@ kbd {
 @media (max-width: 960px) {
   :root {
     --rail-width: 196px;
-  }
-}
-@media (max-width: 720px) {
-  :root {
-    --text-chat: 15px;
   }
 }
 @media (max-height: 560px) {

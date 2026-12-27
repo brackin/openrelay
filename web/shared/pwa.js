@@ -17,12 +17,19 @@ export const appleTouchDevice = (nav) =>
   (nav?.platform === 'MacIntel' && nav?.maxTouchPoints > 1);
 
 export function wireAppViewport() {
+  let previousHeight = 0;
   const viewport = () => {
     // Follow the keyboard, but let the browser pan and magnify an existing layout on zoom.
     if ((window.visualViewport?.scale ?? 1) > 1.01) return;
     const { top, height } = viewportBox();
     document.documentElement.style.setProperty('--app-height', `${height}px`);
     document.documentElement.style.setProperty('--viewport-top', `${Math.max(0, top)}px`);
+    // Focus can precede the keyboard. Reveal the field as its dialog shrinks,
+    // then leave scrolling and panning to the user.
+    const field = document.activeElement;
+    if (height < previousHeight && field?.matches('dialog[open] :read-write'))
+      field.scrollIntoView({ block: 'nearest' });
+    previousHeight = height;
   };
   window.addEventListener('pageshow', viewport);
   window.addEventListener('resize', viewport);

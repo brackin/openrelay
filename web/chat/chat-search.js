@@ -5,6 +5,7 @@
 import { isSearchPage, searchTerms, prefixMatches } from '../../scripts/shared/search-terms.mjs';
 import { $, button, el } from '../shared/dom.js';
 import { messageTime } from '../shared/time.js';
+import { isMac } from '../shared/submit-shortcut.js';
 import { validRows } from '../shared/pages.js';
 import { openMessageTarget } from './chat-jumps.js';
 import { plural } from './chat-people.js';
@@ -244,7 +245,11 @@ class SearchDialog {
 /** Wires the Cmd/Ctrl+K shortcut, sidebar Search button, and live search dialog. @param {Chat} chat */
 export function wireSearch(chat) {
   const search = new SearchDialog(chat);
-  $('#open-search').addEventListener('click', () => search.open());
+  const trigger = $('#open-search');
+  const shortcut = isMac() ? '⌘K' : 'Ctrl K';
+  $('kbd', trigger).textContent = shortcut;
+  trigger.title = 'Search messages (' + shortcut + ')';
+  trigger.addEventListener('click', () => search.open());
   $('#search-close').addEventListener('click', () => search.dialog.close());
   search.dialog.addEventListener('click', (event) => {
     if (event.target === search.dialog) search.dialog.close();

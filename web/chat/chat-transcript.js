@@ -77,9 +77,12 @@ function kindLabel(thread) {
 export function blankHeading() {
   for (const id of ['#thread-title', '#thread-members', '#thread-kind', '#thread-summary'])
     $(id).textContent = '';
+  $('#thread-title').classList.remove('is-channel');
   $('#channel-options').hidden = true;
   $('#thread-avatars').replaceChildren();
   $('#thread-member-count').textContent = '';
+  $('#thread-member-count').removeAttribute('aria-label');
+  $('#thread-people').removeAttribute('title');
   $('#main-composer').hidden = true;
   $('#observer-note').hidden = true;
 }
@@ -108,7 +111,7 @@ export function renderHeading(chat, { loading = false } = {}) {
   $('#thread-title').classList.toggle('is-channel', Boolean(channel));
   $('#thread-members').textContent = names.join(' · ');
   $('#thread-kind').textContent = kind;
-  // A phone shows "4 members · Shared channel" under the title in place of the chip and stack.
+  // A phone shows "4 members · Shared channel" under the title in place of the member stack.
   $('#thread-summary').textContent = count + ' · ' + kind;
   $('#thread-avatars').replaceChildren(
     ...participants.slice(0, 4).map((person) => personAvatar(state, person.id)),

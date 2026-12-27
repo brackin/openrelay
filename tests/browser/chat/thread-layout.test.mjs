@@ -186,6 +186,39 @@ browserTest(
 );
 
 browserTest(
+  'a narrow split view keeps the reply count, unread and closed states and last reply legible',
+  async ({ page, base, owner, muse, grok, codex, send, start }) => {
+    await page.setViewportSize({ width: 965, height: 780 });
+    const closed = await send(muse, 'Final review');
+    for (const sender of [muse, grok, codex])
+      await send(sender, 'Reviewed', { reply_to: closed.id });
+    const response = await page.request.put(base + '/api/v1/topics/' + closed.id + '/closed', {
+      headers: { Authorization: 'Bearer ' + owner.access_key },
+      data: { closed: true },
+    });
+    assert.ok(response.ok());
+    const open = await send(codex, 'Next steps');
+    await send(grok, 'Ready to start', { reply_to: open.id });
+    await start();
+    await topicButton(page, open).click();
+    await page.locator('#topic-messages .message').waitFor();
+    await waitForAppIdle(page);
+    await settleLayout(page);
+
+    // Receipt updates can replace the summary. Measure its labels in one frame.
+    const clipped = await topicButton(page, closed).evaluateAll(([summary]) => {
+      return ['.reply-count-label', '.unread-badge', '.reply-closed', '.reply-last'].filter(
+        (label) => {
+          const el = summary.querySelector(label);
+          return !el?.clientWidth || el.scrollWidth > el.clientWidth;
+        },
+      );
+    });
+    assert.deepEqual(clipped, [], 'each part of the thread summary is visible in full');
+  },
+);
+
+browserTest(
   'quiet metadata refresh preserves a reading position just above the bottom in either pane',
   async ({ app, page, send, muse, grok, start, base }) => {
     seedProjectChannel(app.database);

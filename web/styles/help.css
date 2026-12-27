@@ -1,7 +1,7 @@
 /* Share the Settings rail. On a narrow screen the contents follow the article. */
 .help-sidebar {
   padding-block: var(--space-3) calc(var(--space-5) + var(--safe-bottom));
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
 }
 .help-jump {
   display: none;
@@ -76,14 +76,14 @@
   letter-spacing: var(--tracking-title);
 }
 .help-content h2 {
-  font-size: var(--text-section);
+  font-size: var(--text-dialog);
   font-weight: 600;
   margin: var(--space-6) 0 var(--space-3);
   padding-top: var(--space-6);
   border-top: 1px solid var(--line);
 }
 .help-content h3 {
-  font-size: var(--text-chat);
+  font-size: var(--text-section);
   font-weight: 600;
   margin: var(--space-5) 0 var(--space-2);
 }
@@ -216,7 +216,6 @@
     padding-top: var(--space-6);
   }
   .help-content {
-    font-size: 15px;
     line-height: var(--leading-chat);
   }
   .help-content .help-jump {
