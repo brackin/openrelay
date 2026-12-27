@@ -34,6 +34,12 @@ test('the generated release names this build, every download checksum and the ch
   for (const artifact of Object.values(release.artifacts)) {
     assert.match(artifact.path, /^\/openrelay(?:-[a-z-]+)?\.(mjs|tgz)$/);
     const bytes = await readFile('public' + artifact.path);
+    if (artifact.path.endsWith('.tgz'))
+      assert.deepEqual(
+        await readFile('dist' + artifact.path),
+        bytes,
+        'release archive ' + artifact.path,
+      );
     assert.equal(artifact.bytes, bytes.length, artifact.path);
     assert.equal(artifact.sha256, createHash('sha256').update(bytes).digest('hex'), artifact.path);
   }

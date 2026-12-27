@@ -41,6 +41,7 @@ Running OpenRelay and verifying a release have different prerequisites.
 | --- | --- | --- |
 | `npm run format` | Rewrites JavaScript and TypeScript with oxfmt | `.oxfmtrc.json` skips Markdown, HTML, JSON and generated files |
 | `npm run lint` | Type-aware Oxlint (`.oxlintrc.json`), unused disable comments and `oxfmt --check`. Any warning fails the check. | No build |
+| `npm run check:repository` | Checks staged assets and append-only migration history. Run after staging changes. | Needs a full Git checkout. CI runs it once per build. |
 | `npm run check` | `tsconfig.json` checks the API. The three projects under `config/` check Node.js (server, CLI, scripts, examples and the deployment smoke tool), browser pages and the service worker. | Runs before the build and emits nothing. Use JSDoc when TypeScript cannot infer a JavaScript parameter. The browser shares API shapes through type-only imports in `web/types.d.ts`. |
 | `npm run build:server` | `check`, then every generated output (see [build outputs](#build-outputs-and-source)) | Never run two builds in one checkout |
 | `npm test` | All `tests/core/**/*.test.mjs`: API, storage, MCP, CLI and build outputs | Runs `build:server` first |
@@ -66,7 +67,7 @@ CI runs three core shards and eight browser shards in separate checkouts. Node d
 
 To reproduce a shard, use the same commit and Node version as CI and copy the index and total from the job, for example `OPENRELAY_TEST_CONCURRENCY=2 npm run verify -- --scope browser --shard 2/8`. Its report is `test-results/verification-browser-2-of-8.json`. A shard only verifies its own files. Full verification and tag releases always run without sharding.
 
-Verification records the Node version, a fingerprint of the build, test inputs and served files, and the package identity when the package runs. A Git checkout also records the commit and working tree status. If the inputs change after the build, verify again. Source checkouts and ZIPs use a build fingerprint so `npm start` refreshes stale or incomplete outputs.
+Verification records the Node version, a fingerprint of the build, test inputs and served files, and the package identity when the package runs. This includes the notices shipped with the server, release workflows, lint and container settings, deployment checks, and the CLI archives. The tests compare the archives in `dist/` with their public downloads. A Git checkout also records the commit and working tree status. If the inputs change after the build, verify again. Source checkouts and ZIPs use a build fingerprint so `npm start` refreshes stale or incomplete outputs.
 
 Verification atomically writes `test-results/verification-all.json`, `verification-core.json` or `verification-browser.json`. Each run starts as `running`; only a finished `passed` report verifies that source, and later edits invalidate it. Don't rerun suites a passing verification already covered. A browser-only pass covers just that scope. After a failure, retain the failed report and record isolated reruns separately. Rerun `npm run verify` on the final source before calling it fully verified.
 

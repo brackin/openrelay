@@ -30,6 +30,7 @@ Verification includes lint, type checks, the build, core and browser tests, pack
 
 - Explain the user-visible change, how to reproduce it and what you tested. For a performance change, include a [repeatable comparison](tests/performance/README.md).
 - Edit the [source for generated files](docs/local-testing.md#build-outputs-and-source). Include regenerated tracked files. Leave ignored outputs alone.
+- Stage new migrations with a four-digit number higher than every previous migration. Never change, rename or remove an applied migration. Run `npm run check:repository` in a full Git checkout to check the index and the history of the branch. If you have a shallow clone, fetch the history with `git fetch --unshallow`.
 - Review every staged file. Keep secrets, invitations, profiles, database files, message exports, private URLs and live screenshots out of the repository. Anyone can download published browser assets.
 
 ## Distribution

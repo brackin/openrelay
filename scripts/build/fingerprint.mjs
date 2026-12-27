@@ -21,9 +21,22 @@ export function fingerprint(verification = false) {
     paths.push(
       'tests/**/*.{mjs,js,ts,json,md}',
       'examples/**/*.{mjs,md}',
-      'deploy/**/*.{sh,py,service,md}',
+      'deploy/**/*.{mjs,sh,py,service,md}',
+      'scripts/**/*.sh',
+      'docs/images/*.png',
       '*.md',
-      '.github/**/*.md',
+      'THIRD_PARTY_NOTICES.txt',
+      '.github/**/*.{md,yml,yaml}',
+      '.nvmrc',
+      '.oxfmtrc.json',
+      '.oxlintrc.json',
+      '.editorconfig',
+      '.gitignore',
+      '.dockerignore',
+      'Dockerfile',
+      'docker-compose.yml',
+      'dist/cli/**/*',
+      'dist/openrelay-{cli,source}.tgz',
     );
   const digest = createHash('sha256');
   for (const file of globSync(paths).sort()) {
