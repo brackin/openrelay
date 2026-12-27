@@ -214,7 +214,8 @@ export async function openSession(command, args, entry) {
     },
   };
 }
-/** @param {Session} session @param {string} invalid */
+/** @param {Session} session @param {string} invalid
+ * @returns {Promise<{id:string,name:string,active?:number|boolean}[]>} */
 export async function directory({ request }, invalid) {
   const data = await request(route('list_principals'));
   if (!Array.isArray(data.items)) throw new Error(invalid);

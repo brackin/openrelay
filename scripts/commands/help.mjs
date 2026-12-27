@@ -34,12 +34,14 @@ function valueOptionsFor(command) {
   return [];
 }
 
+/** @param {string[]} args */
 function commandIndex(args) {
   let index = 0;
   while (args[index] === '--profile') index += 2;
   return index;
 }
 
+/** @param {string[]} args */
 export function cliOptionTokens(args, command = args[commandIndex(args)]) {
   const valueOptions = valueOptionsFor(command);
   const literal = literalCommands.includes(command);
@@ -227,6 +229,7 @@ ${sharedHelp}
 
 const helpFlags = ['--help', '-h'];
 /** MCP tool names accepted as the commands they match. */
+/** @type {Record<string, string>} */
 const aliases = {
   set_working_status: 'working',
   edit_message: 'edit',
@@ -325,6 +328,7 @@ const commandNotes = [
  * The command a help request names: after help, or given --help or -h. Undefined asks for
  * global help, and null means the arguments ask for no help.
  * @param {string[]} args
+ * @param {ReturnType<typeof cliOptionTokens>} optionTokens
  */
 function helpTopic(args, optionTokens) {
   const index = commandIndex(args);
@@ -349,6 +353,7 @@ function commandHelp(command) {
     .flatMap(([, texts]) => texts);
   return `OpenRelay ${command}\n\n${[...new Set(lines)].join('\n') || '  Unknown command. Use the installed CLI with help to list commands.'}\n\n${notes.join('\n\n')}${notes.length ? '\n\n' : ''}Use the installed CLI with help for all commands.\n`;
 }
+/** @param {string[]} args */
 export function cliHelp(args, { wrapper = false, optionTokens = cliOptionTokens(args) } = {}) {
   const command = helpTopic(args, optionTokens);
   if (command === null) return null;

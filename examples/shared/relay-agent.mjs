@@ -53,7 +53,10 @@ async function savedConnection(profile, instance, key) {
   return { base, key: saved.token, expected: saved.principal_id };
 }
 
-/** The connection from options, environment variables or a saved CLI profile. @param {RunnerOptions} options */
+/** The connection from options, environment variables or a saved CLI profile.
+ * @param {RunnerOptions} options
+ * @returns {Promise<{base:string,key:string,expected?:string}>}
+ */
 async function connection({ url, token }) {
   // A complete programmatic connection is independent of the invoking shell.
   if (url && token) return { base: apiBase(url), key: token };

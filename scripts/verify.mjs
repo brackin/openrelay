@@ -37,6 +37,7 @@ async function saveReport() {
 }
 const npm = process.env.npm_execpath;
 if (!npm) throw new Error('Run this check with npm run verify.');
+/** @param {string} name @param {string} command @param {string[]} arguments_ */
 async function run(name, command, arguments_) {
   const phase = { name, status: 'running', duration_ms: 0 };
   report.phases.push(phase);
@@ -62,6 +63,7 @@ async function run(name, command, arguments_) {
     await saveReport();
   }
 }
+/** @param {string} name @param {string[]} arguments_ */
 const node = (name, arguments_) => run(name, process.execPath, arguments_);
 const parsedConcurrency = Number(process.env.OPENRELAY_TEST_CONCURRENCY);
 const concurrency =
@@ -77,6 +79,7 @@ try {
   await saveReport();
   report.node = process.version;
   if (existsSync('.git')) {
+    /** @param {...string} args */
     const git = (...args) => spawnSync('git', args, { encoding: 'utf8' });
     const head = git('rev-parse', 'HEAD'),
       status = git('status', '--porcelain');

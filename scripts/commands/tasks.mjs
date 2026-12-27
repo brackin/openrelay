@@ -22,6 +22,7 @@ const taskSwitches = [
   '--available',
 ];
 
+/** @param {string | number | undefined} value */
 function taskRevision(value) {
   if (
     !/^[1-9]\d*$/.test(String(value ?? '')) ||
@@ -52,6 +53,7 @@ function taskOptions(command, values, allowed) {
     throw new Error('Choose one input: --file, --stdin, --body-file, or --body-stdin.');
   return options;
 }
+/** @param {unknown} value */
 function taskId(value) {
   if (!recordId(value)) throw new Error('Provide a valid task or linked record ID.');
   return value;
@@ -88,6 +90,7 @@ function taskQuery(options) {
   }
   return query.toString();
 }
+/** @param {Map<string,unknown>} options */
 const compactSuffix = (options) => (options.has('--compact') ? '?compact=1' : '');
 const taskInputs = ['--file', '--stdin', '--body-file', '--body-stdin'];
 const taskFields = [
@@ -146,7 +149,9 @@ const taskOptionFields = {
   ...linkedRecords,
   '--blocked-on': 'blocked_on',
 };
-/** Sets a Task input field from an option; a value the JSON input already has must agree. */
+/** Sets a Task input field from an option; a value the JSON input already has must agree.
+ * @param {Record<string,unknown>} target @param {string} key @param {unknown} value
+ */
 function assign(target, key, value) {
   if (Object.hasOwn(target, key) && JSON.stringify(target[key]) !== JSON.stringify(value))
     throw new Error('JSON ' + key + ' differs from the selected option.');
@@ -362,6 +367,7 @@ function checkTaskOutcome(input, action) {
  * else the JSON key or a new one.
  * @param {Record<string, any>} input
  * @param {Map<string, any>} options
+ * @param {[string, string | undefined]} operation
  */
 function taskKey(input, options, operation) {
   const explicit = options.get('--idempotency-key') ?? process.env.OPENRELAY_IDEMPOTENCY_KEY;

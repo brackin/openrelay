@@ -23,7 +23,9 @@ assert.equal(
 const verifier = fileURLToPath(new URL('../deploy/google/verify-release.py', import.meta.url));
 await exec('python3', [verifier, archive, manifest.revision]);
 const directory = await mkdtemp(join(tmpdir(), 'openrelay-release-smoke-'));
-let child, closed;
+// The stop handler closes over the exact child even on failed startup.
+/** @type {(() => Promise<void>) | undefined} */
+let stop;
 try {
   await exec('tar', ['-xzf', archive, '-C', directory]);
   await exec('python3', [verifier, archive, manifest.revision, '--existing', directory]);
@@ -34,7 +36,7 @@ try {
   await new Promise((done) => socket.close(done));
   const base = 'http://127.0.0.1:' + port;
   // Do not inherit production configuration, Node preload hooks or proxy settings.
-  child = spawn(process.execPath, ['server/start.mjs', '--local'], {
+  const child = spawn(process.execPath, ['server/start.mjs', '--local'], {
     cwd: directory,
     env: {
       PATH: process.env.PATH,
@@ -52,14 +54,22 @@ try {
   child.stderr.on('data', (bytes) => {
     output += bytes;
   });
-  closed = new Promise((done) => child.once('close', (code) => done(code)));
+  const closed = new Promise((done) => child.once('close', done));
+  stop = async () => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    child.kill('SIGTERM');
+    const timer = setTimeout(() => child.kill('SIGKILL'), 12000);
+    timer.unref();
+    await closed;
+    clearTimeout(timer);
+  };
   await new Promise((done, reject) => {
     const timer = setTimeout(
       () => reject(new Error('Packaged server did not start: ' + output)),
       15000,
     );
-    const ready = (bytes) => {
-      if (String(bytes).includes('server ready at')) {
+    const ready = () => {
+      if (output.includes('server ready at')) {
         clearTimeout(timer);
         done(undefined);
       }
@@ -85,6 +95,7 @@ try {
   assert.equal((await fetch(base + '/api/v1/inbox')).status, 401);
   assert.equal((await fetch(base + '/.well-known/oauth-protected-resource/mcp')).status, 200);
   const visited = new Set();
+  /** @param {string} path */
   async function asset(path, file = path === '/' ? 'index.html' : path.slice(1)) {
     if (visited.has(path)) return;
     visited.add(path);
@@ -145,12 +156,6 @@ try {
     `Verified packaged ${manifest.version}: startup, protected API, discovery and ${visited.size} exact public assets.`,
   );
 } finally {
-  if (child && child.exitCode === null) {
-    child.kill('SIGTERM');
-    const timer = setTimeout(() => child.kill('SIGKILL'), 12000);
-    timer.unref();
-    await closed;
-    clearTimeout(timer);
-  }
+  await stop?.();
   await rm(directory, { recursive: true, force: true });
 }

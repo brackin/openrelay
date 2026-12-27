@@ -1,6 +1,7 @@
 // @ts-check
 // Inspect staged blobs, not working files: force-adding an ignored file still fails.
 import { execFileSync } from 'node:child_process';
+/** @param {...string} args */
 const git = (...args) => execFileSync('git', args, { maxBuffer: 16 * 1024 * 1024 });
 const limit = 1024 * 1024;
 const problems = [];
