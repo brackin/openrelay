@@ -20,13 +20,15 @@ import { check } from './check.mjs';
 export function parseAutomationFlags(args) {
   /** @type {ReturnType<typeof parseAutomationFlags>} */
   const result = { positionals: [] };
+  const valued = /** @type {const} */ (['every', 'runner-file', 'runtime', 'workspace', 'manager']);
   for (let i = 0; i < args.length; i++) {
     const key = args[i];
+    const option = valued.find((name) => key === '--' + name);
     if (key === '--system') result.system = true;
-    else if (['--every', '--runner-file', '--runtime', '--workspace', '--manager'].includes(key)) {
+    else if (option) {
       if (!args[i + 1] || args[i + 1].startsWith('--'))
         throw new Error('Missing ' + key + ' value.');
-      result[key.slice(2)] = args[++i];
+      result[option] = args[++i];
     } else if (key.startsWith('--')) throw new Error('Unknown option ' + key);
     else result.positionals.push(key);
   }

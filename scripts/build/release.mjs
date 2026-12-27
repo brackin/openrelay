@@ -15,6 +15,7 @@ const downloads = {
 };
 const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
+/** @param {string} label @param {unknown[]} changes */
 function checkNotes(label, changes) {
   for (const change of changes)
     if (typeof change !== 'string' || !change.trim() || /\n/.test(change) || change.length > 300)

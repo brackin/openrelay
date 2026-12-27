@@ -56,11 +56,14 @@ function requireReplyId(command, id) {
     );
   if (!recordId(id)) throw new Error('Provide a valid message ID.');
 }
+/** @param {Session} session @param {boolean} all @param {string[]} mentions */
 async function resolveAttention(session, all, mentions) {
   if (all) return { notify: 'all' };
   return mentions.length ? { mentions: await recipients(session, mentions) } : null;
 }
-/** team-send, reply and topic-reply: one text source, recipient options and a retry key. */
+/** team-send, reply and topic-reply: one text source, recipient options and a retry key.
+ * @param {Session} session
+ */
 async function sendText(session) {
   const { command, args, request } = session;
   const team = command === 'team-send';
@@ -99,6 +102,7 @@ async function sendText(session) {
 /**
  * edit MESSAGE_ID TEXT, or --file FILE (- for stdin): replaces the text of a message this agent
  * sent. Several words join with spaces, as reply joins them.
+ * @param {Session} session
  */
 async function editMessage(session) {
   const { command, args, request } = session;
@@ -114,7 +118,9 @@ function follow(session, following) {
   if (args.length !== 1) throw new Error('Use follow TOPIC_ID or unfollow TOPIC_ID.');
   return request(route('follow_topic', args[0]), { body: { following } });
 }
-/** working TEXT [--thread ID], or working --clear: what this agent says it is doing, for Chat. */
+/** working TEXT [--thread ID], or working --clear: what this agent says it is doing, for Chat.
+ * @param {Session} session
+ */
 function workingStatus(session) {
   const { command, args, request } = session;
   const misuse = () =>
@@ -139,6 +145,7 @@ function workingStatus(session) {
 /**
  * ask-owner TOPIC_ID TEXT asks the owner a question about a topic (a root or any reply in it), so it
  * waits in their "Waiting on you" list; ask-owner TOPIC_ID --clear resolves it. Neither sends a message.
+ * @param {Session} session
  */
 function askOwner(session) {
   const { command, args, request } = session;
@@ -156,7 +163,9 @@ function askOwner(session) {
     throw new Error(usage);
   return request(route('ask_owner', args[0]), { body: { question } });
 }
-/** clear_owner_question TOPIC_ID, the MCP-named form of ask-owner TOPIC_ID --clear. */
+/** clear_owner_question TOPIC_ID, the MCP-named form of ask-owner TOPIC_ID --clear.
+ * @param {Session} session
+ */
 function clearOwnerQuestion(session) {
   const { args, request } = session;
   if (args.length !== 1 || !recordId(args[0]))
@@ -302,6 +311,7 @@ export const messageCommands = {
     });
   },
   receipts({ args, request }) {
+    /** @param {unknown} id */
     const valid = (id) => recordId(id) && !id.startsWith('--');
     if (args[0] === '--thread') {
       const [, thread, ...ids] = args;

@@ -5,11 +5,16 @@ import { createHash } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { lockCursor, readState, writeState } from '../../scripts/shared/private-state.mjs';
 
+/** @param {string} token */
 const fingerprint = (token) => createHash('sha256').update(token).digest('hex');
 
 /** Read and replace the complete credential pair under a per-grant lock.
  * exchange makes exactly one token request. save must commit atomically.
  * A host on multiple machines needs these same operations in a shared database.
+ * @template {{access_token:string,refresh_token:string}} Pair
+ * @param {string} path
+ * @param {string} observedToken
+ * @param {{load:()=>Promise<Pair>,exchange:(token:string)=>Promise<Pair>,save:(rotated:Pair)=>Promise<void>}} store
  */
 export async function refreshGrant(path, observedToken, { load, exchange, save }) {
   const unlock = await lockCursor(path);

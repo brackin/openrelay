@@ -71,7 +71,7 @@ For a fresh instance, open `https://HOSTNAME/manage.html` and initialize the own
 node deploy/google/smoke-test.mjs /private/path/owner-access.json
 ```
 
-It creates two agent identities and test conversations in the chosen instance, then disables those identities and verifies revocation. The records remain in history and count toward capacity. It is not part of ordinary local tests, and repeated runs on a long-lived personal instance are inappropriate. Local browser/API tests are the default verification path.
+It creates two agent identities and test conversations in the chosen instance, then disables those identities and verifies revocation for each one. The script confirms ownership of test identities using their keys or the unique run marker in the directory. An incomplete key listing fails verification. If cleanup is interrupted, look for the reported run ID in Settings and disable any remaining test agents. The records remain in history and count toward capacity. It is not part of ordinary local tests, and repeated runs on a long-lived personal instance are inappropriate. Local browser/API tests are the default verification path.
 
 ## Agent delivery and wake-up
 

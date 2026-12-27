@@ -6,13 +6,24 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { InterruptedTurn } from './native-peer.mjs';
 
+/** @import {Binding, Checkpoint, NativeRecipe} from './native-runtime.mjs' */
+/**
+ * @typedef {{ runner:NativeRecipe, env:NodeJS.ProcessEnv, root:string, signal:AbortSignal,
+ *    prompt:string, binding:Binding|null, checkpoint?:Checkpoint, save:(binding:Binding)=>Promise<void> }} HostTurn
+ * @typedef {{ type:string, sessionID?:string,
+ *   part?:{tool?:string, state?:{error?:string},reason?:string,text?:string} }} OpenCodeEvent
+ * @typedef {{type:string,exit_code?:number,error?:unknown,replay_gap?:boolean,session_id?:string,text?:string}} HermesEvent
+ */
+
 // OpenCode emits one JSON event per line. Persist the first session ID immediately,
 // but do not report a completed turn until both the process and the save succeed.
+/** @param {Binding|null} binding @param {HostTurn['save']} save */
 function openCodeStream(binding, save) {
-  /** @type {any[]} */
+  /** @type {OpenCodeEvent[]} */
   const events = [];
   let tail = '';
   let saved = Promise.resolve();
+  /** @param {string} line */
   function accept(line) {
     let event;
     try {
@@ -22,12 +33,14 @@ function openCodeStream(binding, save) {
     }
     events.push(event);
     if (!event?.sessionID || binding) return;
-    binding = { native_id: event.sessionID, runtime: 'opencode' };
-    saved = Promise.resolve().then(() => save(binding));
+    const session = { native_id: event.sessionID, runtime: 'opencode' };
+    binding = session;
+    saved = Promise.resolve().then(() => save(session));
     // The child may still be writing when save fails. Check the rejection at close.
     saved.catch(() => {});
   }
   return {
+    /** @param {string} chunk */
     append(chunk) {
       const lines = (tail + chunk).split('\n');
       tail = lines.pop() ?? '';
@@ -41,6 +54,7 @@ function openCodeStream(binding, save) {
   };
 }
 
+/** @param {{events:OpenCodeEvent[],binding:Binding|null}} result */
 function openCodeAnswer({ events, binding }) {
   if (
     events.some(
@@ -61,7 +75,9 @@ function openCodeAnswer({ events, binding }) {
     throw Error('OpenCode did not report successful completion.');
   return text;
 }
+/** @param {string} output @param {Binding} binding */
 function openClawAnswer(output, binding) {
+  /** @type {{meta?:{aborted?:boolean,stopReason?:string,agentMeta?:{sessionId?:string}},payloads?:{text?:string}[]}} */
   let result;
   try {
     result = JSON.parse(output);
@@ -83,6 +99,7 @@ function openClawAnswer(output, binding) {
   if (!text) throw Error('OpenClaw returned no answer.');
   return text;
 }
+/** @param {string} line @returns {HermesEvent} */
 function hermesEvent(line) {
   try {
     const event = JSON.parse(line);
@@ -90,11 +107,14 @@ function hermesEvent(line) {
   } catch {}
   throw Error('Hermes returned invalid output.');
 }
+/** @param {HermesEvent|undefined} result @param {boolean} usedTool @param {string} text @returns {result is HermesEvent & {session_id:string}} */
 function hermesCompleted(result, usedTool, text) {
   if (!result || result.exit_code !== 0 || result.error || result.replay_gap) return false;
   return typeof result.session_id === 'string' && result.session_id !== '' && (usedTool || !!text);
 }
+/** @param {string} output */
 function hermesAnswer(output) {
+  /** @type {HermesEvent | undefined} */
   let result;
   let usedTool = false;
   for (const line of output.split('\n')) {
@@ -110,7 +130,9 @@ function hermesAnswer(output) {
   return { session_id: result.session_id, text: text || '[openrelay:no-reply]' };
 }
 
-/** @returns {Promise<string>} */
+/** @returns {Promise<string>}
+ * @param {HostTurn} options @param {string[]} argv @param {{stdin:string,stream:ReturnType<typeof openCodeStream>|null}} input
+ */
 function runHost({ runner, env, signal }, argv, { stdin, stream }) {
   if (signal?.aborted)
     throw Object.assign(Error('Receiver stopped before native acceptance.'), { started: false });
@@ -121,8 +143,9 @@ function runHost({ runner, env, signal }, argv, { stdin, stream }) {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '',
-      failed = false,
-      kill;
+      failed = false;
+    /** @type {NodeJS.Timeout | undefined} */
+    let kill;
     const stop = () => {
       if (kill) return;
       failed = true;
@@ -157,6 +180,7 @@ function runHost({ runner, env, signal }, argv, { stdin, stream }) {
   });
 }
 
+/** @param {HostTurn} options */
 async function openCodeTurn(options) {
   const { runner, binding, checkpoint, prompt, save } = options;
   const stream = openCodeStream(binding, save);
@@ -180,6 +204,7 @@ async function openCodeTurn(options) {
   return openCodeAnswer(result);
 }
 
+/** @param {HostTurn} options */
 async function openClawTurn(options) {
   const { runner, root, checkpoint, prompt, save } = options;
   const binding = options.binding ?? { native_id: randomUUID(), runtime: runner.result_protocol };
@@ -208,6 +233,7 @@ async function openClawTurn(options) {
     await rm(inputFile, { force: true });
   }
 }
+/** @param {HostTurn} options */
 async function hermesTurn(options) {
   const { checkpoint, prompt, save } = options;
   const argv = [
@@ -227,8 +253,11 @@ async function hermesTurn(options) {
   await save({ native_id: session_id, runtime: 'hermes' });
   return text;
 }
+/** @type {Partial<Record<NativeRecipe['result_protocol'],(options:HostTurn)=>Promise<string>>>} */
 const cliTurns = { opencode: openCodeTurn, openclaw: openClawTurn, hermes: hermesTurn };
-/** @returns {Promise<string>} */
+/** @returns {Promise<string>}
+ * @param {HostTurn} options
+ */
 export async function hostCliTurn(options) {
   const { checkpoint } = options;
   if (checkpoint?.phase === 'running') throw new InterruptedTurn();

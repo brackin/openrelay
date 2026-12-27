@@ -12,8 +12,11 @@ const source = await readFile(sourcePath, 'utf8'),
   license = await readFile(licensePath, 'utf8');
 assert.match(source, /^# Version: 17\.0$/m);
 assert.match(license, /UNICODE LICENSE/);
+/** @typedef {{id:string,name:string,emoji:string[]}} EmojiGroup */
+/** @type {EmojiGroup[]} */
 const groups = [];
 const names = [];
+/** @type {EmojiGroup | undefined} */
 let group;
 for (const line of source.split('\n')) {
   if (line.startsWith('# group: ')) {
@@ -42,6 +45,7 @@ const hash = createHash('sha256').update(source).digest('hex');
 const header = `// Generated from ${sourceURL}\n// Source SHA-256: ${hash}\n// Copyright © 2025 Unicode, Inc. Licensed under Unicode License V3; see Unicode-LICENSE.txt.\n`;
 // Fold only complete runs whose five values round-trip exactly. Mixed tones,
 // flags, and any future exceptions stay literal and retain their catalog order.
+/** @param {string[]} values @param {string[]} tones @param {string} helper */
 function series(values, tones, helper) {
   const entries = [];
   for (let i = 0; i < values.length; i++) {

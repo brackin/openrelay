@@ -46,10 +46,12 @@ export async function buildIcons(root = process.cwd()) {
   if (!match) throw new Error('OpenRelay mark must use a 0 0 24 24 SVG viewBox.');
   const glyph = match[1].trim();
   const seen = { lit: 0, half: 0, dim: 0 };
-  const moving = glyph.replace(/class="(lit|half|dim)"/g, (_, tier) => {
-    const [duration, start] = RHYTHM[/** @type {keyof typeof RHYTHM} */ (tier)][seen[tier]++];
+  const moving = glyph.replace(/class="(lit|half|dim)"/g, (_, name) => {
+    const tier = /** @type {keyof typeof RHYTHM} */ (name);
+    const [duration, start] = RHYTHM[tier][seen[tier]++];
     return `class="${tier}" style="animation-duration:${duration}s;animation-delay:-${start}s"`;
   });
+  /** @param {string} art @param {number} size @param {number} offset */
   const mark = (art, size, offset) =>
     `<g transform="translate(${offset} ${offset}) scale(${size / 24})">${art}</g>`;
   // The grid fills the source box. On the 64 tile a 56 mark puts every cell on whole pixels at

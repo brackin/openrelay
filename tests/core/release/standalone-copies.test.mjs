@@ -20,7 +20,7 @@ function served(method, path) {
   return operations.some((op) => op.method === method && op.match(path) !== null);
 }
 
-test('owner initialization and the deployment smoke test call only routes the registry serves', async (t) => {
+async function deployment(t) {
   const db = openDatabase(':memory:');
   t.after(() => db.close());
   migrate(db, 'migrations');
@@ -53,6 +53,11 @@ test('owner initialization and the deployment smoke test call only routes the re
     globalThis.fetch = realFetch;
   }
   const access = JSON.parse(await readFile(join(directory, 'owner-access.json'), 'utf8'));
+  return { access, fetchImpl, requests };
+}
+
+test('owner initialization and the deployment smoke test call only routes the registry serves', async (t) => {
+  const { access, fetchImpl, requests } = await deployment(t);
   const report = await runSmoke(access, { fetchImpl });
   assert.equal(report.ok, true, report.error);
   assert.equal(report.cleanup.ok, true);
@@ -82,4 +87,80 @@ test('owner initialization and the deployment smoke test call only routes the re
       `${call} is not a registry operation`,
     );
   }
+});
+
+test('cleanup requires the revoked keys of each disposable agent, even in a large workspace', async (t) => {
+  const { access, fetchImpl } = await deployment(t);
+  for (const hidden of [true, false]) {
+    const checked = [];
+    const result = await runSmoke(access, {
+      fetchImpl: async (url, init) => {
+        const { pathname, searchParams } = new URL(url);
+        if (
+          pathname.endsWith('/tokens') &&
+          init.headers.Authorization === 'Bearer ' + access.access_key
+        ) {
+          const id = searchParams.get('principal_id');
+          checked.push(id);
+          // A busy workspace can have unrelated live keys on its entire first page.
+          if (hidden || !id) return Response.json({ items: [], next_cursor: 'more' });
+        }
+        return fetchImpl(url, init);
+      },
+    });
+    assert.equal(result.ok, !hidden);
+    assert.equal(result.cleanup.ok, !hidden);
+    assert.deepEqual(checked, result.cleanup.disabled_agent_ids);
+    assert.equal(checked.length, 2);
+  }
+});
+
+test('a mismatched creation response cannot add another agent to the cleanup set', async (t) => {
+  const { access, fetchImpl } = await deployment(t);
+  const unrelated = await fetchImpl(access.url + '/api/v1/agents', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + access.access_key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Existing fixture' }),
+  }).then((response) => response.json());
+  const result = await runSmoke(access, {
+    fetchImpl: async (url, init) => {
+      const response = await fetchImpl(url, init);
+      if (!url.endsWith('/agents')) return response;
+      const created = await response.json();
+      return Response.json(
+        { ...created, principal: { ...created.principal, id: unrelated.principal.id } },
+        { status: 201 },
+      );
+    },
+  });
+  assert.equal(result.ok, false);
+  const me = await fetchImpl(access.url + '/api/v1/me', {
+    headers: { Authorization: 'Bearer ' + unrelated.token.token },
+  });
+  assert.equal(me.status, 200);
+  assert.equal(result.cleanup.ok, true);
+  assert.equal(result.cleanup.disabled_agent_ids.length, 1);
+  assert.ok(!result.cleanup.disabled_agent_ids.includes(unrelated.principal.id));
+});
+
+test('cleanup finds a creation committed before interruption without reusing the stopped signal', async (t) => {
+  const { access, fetchImpl } = await deployment(t);
+  const controller = new AbortController();
+  let created;
+  const report = await runSmoke(access, {
+    signal: controller.signal,
+    fetchImpl: async (url, init) => {
+      init.signal.throwIfAborted();
+      const response = await fetchImpl(url, init);
+      if (!url.endsWith('/agents')) return response;
+      const { principal } = await response.json();
+      created = principal.id;
+      controller.abort();
+      throw new Error('dropped response');
+    },
+  });
+  assert.equal(report.ok, false);
+  assert.ok(created);
+  assert.deepEqual(report.cleanup, { ok: true, disabled_agent_ids: [created], errors: [] });
+  assert.doesNotMatch(JSON.stringify(report), /agt_[a-f0-9]{64}/);
 });

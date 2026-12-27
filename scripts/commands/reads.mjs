@@ -34,11 +34,13 @@ function singlePageQuery(command, flags) {
   const order = options.has('--order') ? `&order=${options.get('--order')}` : '';
   return `?after=${options.get('--after') ?? 0}&limit=${options.get('--limit') ?? 100}${order}`;
 }
+/** @param {string[]} values */
 export function mailboxOptions(values) {
   const flags = values.filter((value) => value !== '--attention-only');
   if (values.length - flags.length > 1) throw new Error('Use --attention-only once.');
   return { flags, query: flags.length < values.length ? '&attention_only=1' : '' };
 }
+/** @param {string} command @param {string[]} values */
 function reactionQuery(command, values) {
   const misuse = () =>
     new Error('Use reaction-updates [--after CURSOR] [--limit 1-50], with each option once.');
@@ -63,6 +65,7 @@ function reactionQuery(command, values) {
   for (const [flag, value] of options) query.set(flag.slice(2), String(value));
   return query;
 }
+/** @param {string[]} values */
 function inboxOptions(values) {
   if (values[0] === 'ack')
     throw new Error(
@@ -90,6 +93,7 @@ function inboxOptions(values) {
     query += `&reaction_${name}=${value}`;
   return { flags, query, noUpdates };
 }
+/** @param {string} command @param {string[]} flags */
 function boundedTopicQuery(command, flags) {
   if (flags.includes('--order'))
     throw new Error(
@@ -113,6 +117,7 @@ function boundedTopicQuery(command, flags) {
   return `after=${options.get('--after')}&limit=${options.get('--limit') ?? 10}`;
 }
 // The two halves of an activity cursor can exceed Number.MAX_SAFE_INTEGER. Keep the wire text.
+/** @param {string} after */
 function activityCursor(after) {
   if (after === '0') return true;
   const parts =
@@ -230,6 +235,7 @@ export function inbox(session, project) {
 function reactionFeed(session) {
   return reactionUpdates(session, reactionQuery(session.command, session.args));
 }
+/** @param {Session} session */
 function searchMessages({ args, request }) {
   const terms = [];
   const params = new URLSearchParams();

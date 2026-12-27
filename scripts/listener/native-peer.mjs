@@ -12,6 +12,7 @@ export class InterruptedTurn extends Error {
   }
 }
 
+/** @param {unknown} value */
 const packet = (value) => value && typeof value === 'object' && !Array.isArray(value);
 
 /** A JSON-lines peer process with request/response correlation. */
@@ -61,10 +62,12 @@ export class NativePeer {
     this.child.on('error', failed);
     this.child.on('close', failed);
   }
+  /** @param {object} m */
   send(m) {
     if (this.closed) throw Error('Native runtime disconnected.');
     this.child.stdin.write(JSON.stringify(m) + '\n');
   }
+  /** @param {string} method @param {unknown} params */
   request(method, params) {
     return new Promise((resolve, reject) => {
       const id = ++this.seq,
@@ -99,29 +102,41 @@ export class NativePeer {
     this.lines.close();
   }
 }
+/**
+ * @template Event, Result
+ * @param {NativePeer} peer
+ * @param {(message: Event) => Result | undefined} accept
+ * @param {{timeout: number, signal?: AbortSignal}} options
+ * @returns {Promise<Result>}
+ */
 export function awaitResult(peer, accept, { timeout, signal }) {
   return new Promise((resolve, reject) => {
     let done = false;
-    const finish = (error, value) => {
+    /** @param {{error: unknown}|{value: Result}} outcome */
+    const finish = (outcome) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       peer.listeners.delete(listener);
       signal?.removeEventListener('abort', abort);
-      if (error) reject(error);
-      else resolve(value);
+      if ('error' in outcome) reject(outcome.error);
+      else resolve(outcome.value);
     };
-    const abort = () => finish(Error('Native turn interrupted; pending work is retained.'));
+    const abort = () =>
+      finish({ error: Error('Native turn interrupted; pending work is retained.') });
     const timer = setTimeout(() => {
-      finish(Error('Native turn timed out; reconcile its saved session before retrying.'));
+      finish({
+        error: Error('Native turn timed out; reconcile its saved session before retrying.'),
+      });
       void peer.close();
     }, timeout);
+    /** @param {Event} m */
     const listener = (m) => {
       try {
         const value = accept(m);
-        if (value !== undefined) finish(null, value);
+        if (value !== undefined) finish({ value });
       } catch (e) {
-        finish(e);
+        finish({ error: e });
       }
     };
     peer.listeners.add(listener);

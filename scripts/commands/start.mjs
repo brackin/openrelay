@@ -6,7 +6,11 @@ import { clientReleaseMetadata } from '../update/version.mjs';
 import { scheduleUpdate } from '../update/auto-update.mjs';
 import { confirmedPrincipal } from './reaction-cursor.mjs';
 import { readOptions, between } from './input.mjs';
-/** @typedef {import('./session.mjs').Session} Session */
+/** @import {Session} from './session.mjs' */
+/**
+ * @typedef {{ principal: {id:string,kind:string}, coordination:{version:number}, channels?:unknown[], peers?:unknown[] }} WakeContext
+ * @typedef {()=>Promise<{allowed:boolean|null,latest_version:string}|null>} NoticeFor
+ */
 /**
  * Include client metadata and omit the full policy only when the caller already has it.
  * @param {Session} session @param {any} policy @param {number} [knownVersion]
@@ -26,6 +30,7 @@ export function compactPrincipal({ created_at: _created, avatar: _avatar, ...pri
 }
 // Keep the exact executable and profile. The child revalidates the agent, release
 // and workspace switch before downloading any files from the saved instance.
+/** @param {Session} session @param {string} principalId @param {string} latest */
 function scheduleAgentUpdate({ config, profileIdentity, instance, entry }, principalId, latest) {
   if (
     !latest ||
@@ -72,6 +77,7 @@ function startOptions(values) {
       : undefined,
   };
 }
+/** @param {WakeContext} context */
 function startContext(context) {
   return {
     me: { principal: compactPrincipal(context.principal) },
@@ -79,6 +85,7 @@ function startContext(context) {
     ...(Array.isArray(context.peers) ? { peers: context.peers } : {}),
   };
 }
+/** @param {Session} session @param {{context?:WakeContext,[field:string]:unknown}} page @param {{principalId?:string,knownVersion?:number,noticeFor:NoticeFor}} options */
 async function startResult(
   session,
   { context, ...inbox },
@@ -108,7 +115,9 @@ async function startResult(
   }
   return notice ? { ...result, client_update: notice } : result;
 }
-/** @param {Session} session */
+/** @param {Session} session
+ * @param {NoticeFor} noticeFor
+ */
 export async function start(session, noticeFor) {
   const { query, knownVersion } = startOptions(session.args);
   return reactionUpdates(session, new URLSearchParams(query), {

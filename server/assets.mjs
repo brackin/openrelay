@@ -49,6 +49,7 @@ function acceptedVariants(header) {
       );
     if (match) weights.set(match[1].toLowerCase(), Number(match[2] ?? 1));
   }
+  /** @param {string} encoding */
   const score = (encoding) => weights.get(encoding) ?? weights.get('*') ?? 0;
   return variants
     .filter(
