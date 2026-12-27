@@ -2,16 +2,17 @@
 // The one sign-in page (/manage.html): owner setup, sign-in, human and agent invitations.
 // Signed in, it opens #return=<path>, a saved destination, or Settings → Workspace.
 import { createApiClient } from './shared/api-client.js';
+import { exchangeKey, restoreAccount } from './shared/browser-session.js';
+import { createAccount, SETUP_PROOF } from './shared/account-recovery.js';
 import { inviteCommand } from './settings/agent-handoff.js';
 import { closeModal, showSecret } from './shared/modal.js';
 import { $, wireSkipLink } from './shared/dom.js';
 import { wireSubmitShortcut } from './shared/submit-shortcut.js';
-/** @type {{ authMode: keyof typeof AUTH_MODES, destination: string | null, epoch: number, navigation: number }} */
+/** @type {{ authMode: keyof typeof AUTH_MODES, destination: string | null, flow: AbortController }} */
 const state = {
   authMode: 'login',
   destination: null,
-  epoch: 0,
-  navigation: 0,
+  flow: new AbortController(),
 };
 const api = createApiClient();
 wireSubmitShortcut();
@@ -44,6 +45,17 @@ const AUTH_MODES = {
     'auth-switch': 'I have an invitation',
   },
 };
+// A new link supersedes the previous form, its cookie exchange and any open key dialog.
+function beginFlow() {
+  state.flow.abort();
+  closeModal();
+  state.flow = new AbortController();
+  return state.flow.signal;
+}
+/** @param {boolean} busy */
+function submitting(busy) {
+  $('button#auth-submit').disabled = $('button#auth-switch').disabled = busy;
+}
 /** @param {keyof typeof AUTH_MODES | 'agent-invite'} mode */
 function showOnboarding(mode) {
   const agentInvite = mode === 'agent-invite';
@@ -61,8 +73,6 @@ function showOnboarding(mode) {
 }
 /** @param {keyof typeof AUTH_MODES} mode */
 function authMode(mode) {
-  state.epoch++;
-  closeModal();
   state.authMode = mode;
   showOnboarding(mode);
   $('#invite-command').textContent = '';
@@ -89,7 +99,7 @@ $('#auth-switch').addEventListener('click', () => {
 /** @param {import('./shared/api-client.js').ApiError} error */
 function showSignInError(error) {
   if (state.authMode === 'setup' && error.code === 'already_initialized') {
-    sessionStorage.removeItem('openrelay.recovery.setup');
+    sessionStorage.removeItem(SETUP_PROOF);
     authMode('login');
     $('#auth-error').textContent =
       'This workspace already has an owner. Use the access key saved during setup.';
@@ -101,57 +111,50 @@ function showSignInError(error) {
       : error.message;
   if (state.authMode === 'setup') $('details#setup-help').open = true;
 }
+// Accept a pasted .dev.vars line as well as a raw setup secret.
+function formCredential() {
+  const credential = $('input#auth-key').value.trim();
+  if (state.authMode !== 'setup') return credential;
+  return credential
+    .replace(/^SETUP_SECRET\s*=\s*/, '')
+    .replace(/^(['"])(.*)\1$/, '$2')
+    .trim();
+}
+
+/** @param {AbortSignal} signal */
+async function submitForm(signal) {
+  const credential = formCredential();
+  let account;
+  if (state.authMode !== 'login') {
+    const name = $('input#auth-name').value.trim();
+    account = await createAccount(api, { mode: state.authMode, name, credential }, signal);
+    if (signal.aborted) return;
+    await showSecret({
+      title: 'Save your access key',
+      description: 'Save this sign-in key in a password manager. You’ll only see it once.',
+      label: 'Access key',
+      value: account.key,
+    });
+    if (signal.aborted) return;
+    account.forget();
+    // Setup and invitations are single-use. A failed session needs the saved key.
+    authMode('login');
+    state.destination ||= '/';
+  }
+  await signIn(account?.key ?? credential, signal, account?.id);
+}
 $('#auth-form').addEventListener('submit', async (event) => {
   event.preventDefault();
+  if ($('button#auth-submit').disabled) return;
+  const signal = beginFlow();
   $('#auth-error').textContent = '';
-  $('button#auth-submit').disabled = true;
-  $('button#auth-switch').disabled = true;
+  submitting(true);
   try {
-    let accessKey = $('input#auth-key').value.trim();
-    if (state.authMode === 'setup')
-      accessKey = accessKey
-        .replace(/^SETUP_SECRET\s*=\s*/, '')
-        .replace(/^(['"])(.*)\1$/, '$2')
-        .trim();
-    const named = state.authMode !== 'login';
-    if (named) {
-      const name = $('input#auth-name').value.trim();
-      // Keep only a random device proof in this tab. Recovery also requires
-      // the original invitation or setup secret, which is never stored.
-      const slot = 'openrelay.recovery.' + state.authMode;
-      const recovery_proof =
-        sessionStorage.getItem(slot) ??
-        Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) =>
-          b.toString(16).padStart(2, '0'),
-        ).join('');
-      sessionStorage.setItem(slot, recovery_proof);
-      const result = await api(state.authMode === 'setup' ? '/setup' : '/invites/redeem', {
-        method: 'POST',
-        data:
-          state.authMode === 'setup'
-            ? { name, setup_secret: accessKey, recovery_proof }
-            : { name, code: accessKey, recovery_proof },
-      });
-      accessKey = result.access_key;
-      await showSecret({
-        title: 'Save your access key',
-        description: 'Save this sign-in key in a password manager. You’ll only see it once.',
-        label: 'Access key',
-        value: accessKey,
-      });
-      sessionStorage.removeItem(slot);
-      // Setup and invitations are single-use. A failed session needs the saved key.
-      authMode('login');
-      state.destination ||= '/';
-    }
-    await api('/session', { method: 'POST', data: { access_key: accessKey } });
-    $('input#auth-key').value = '';
-    await enter();
+    await submitForm(signal);
   } catch (error) {
-    showSignInError(error);
+    if (!signal.aborted) showSignInError(error);
   } finally {
-    $('button#auth-submit').disabled = false;
-    $('button#auth-switch').disabled = false;
+    if (!signal.aborted) submitting(false);
   }
 });
 // A page that rejects a session /me accepts would bounce back here forever, so an automatic return
@@ -167,12 +170,13 @@ function bounced(target) {
     return false;
   }
 }
-async function enter() {
-  const epoch = state.epoch,
-    navigation = state.navigation;
-  await api('/me');
-  if (epoch !== state.epoch || navigation !== state.navigation) return;
-  continueSession(false);
+/** @param {string} key @param {AbortSignal} signal @param {string} [expected] */
+async function signIn(key, signal, expected) {
+  const id = await exchangeKey(api, key, { signal, expected });
+  if (signal.aborted) return;
+  $('input#auth-key').value = '';
+  await restoreAccount(api, signal, id);
+  if (!signal.aborted) continueSession(false);
 }
 /** @param {boolean} automatic */
 function continueSession(automatic) {
@@ -242,12 +246,17 @@ function leavesForLink(params, credential) {
   return false;
 }
 // Without a link: first-run setup, or sign in with an existing session.
-/** @param {()=>boolean} current */
-async function startUnlinked(current) {
+/** @param {AbortSignal} signal */
+async function startUnlinked(signal) {
   // Resolve initialization and the session together, but setup always wins.
-  const [status, session] = await Promise.allSettled([api('/status'), api('/me')]);
-  if (!current()) return;
+  const [status, session] = await Promise.allSettled([
+    api('/status', { signal }),
+    restoreAccount(api, signal),
+  ]);
+  if (signal.aborted) return;
   if (status.status === 'rejected') throw status.reason;
+  if (typeof status.value.initialized !== 'boolean')
+    throw new Error('Couldn’t confirm workspace setup. Please try again.');
   if (!status.value.initialized) {
     authMode('setup');
     return;
@@ -259,23 +268,24 @@ async function startUnlinked(current) {
 function showBootError(error) {
   let resume = false;
   try {
-    resume = Boolean(sessionStorage.getItem('openrelay.recovery.setup'));
+    resume = Boolean(sessionStorage.getItem(SETUP_PROOF));
   } catch {}
   authMode(resume ? 'setup' : 'login');
   if (error.status !== 401) $('#auth-error').textContent = error.message;
 }
 async function boot() {
-  const navigation = ++state.navigation,
-    epoch = state.epoch;
-  const current = () => navigation === state.navigation && epoch === state.epoch;
+  const signal = beginFlow();
+  const current = () => !signal.aborted;
+  invitation = '';
+  $('#onboarding').hidden = true;
+  submitting(false);
   try {
     const params = new URLSearchParams(location.hash.slice(1));
     const { key, agentInvite, invite, credential } = linkCredentials(params);
     if (leavesForLink(params, credential)) return;
     if (credential) history.replaceState(null, '', location.pathname + location.search);
     if (key) {
-      await api('/session', { method: 'POST', data: { access_key: key } });
-      if (current()) await enter();
+      await signIn(key, signal);
       return;
     }
     if (agentInvite) {
@@ -287,7 +297,7 @@ async function boot() {
       $('input#auth-key').value = invite;
       return;
     }
-    await startUnlinked(current);
+    await startUnlinked(signal);
   } catch (error) {
     if (current()) showBootError(error);
   } finally {
@@ -323,7 +333,10 @@ async function showAgentInvitation(code, host, current) {
         : error.message;
   }
 }
-$('#invite-back').addEventListener('click', () => authMode('login'));
+$('#invite-back').addEventListener('click', () => {
+  beginFlow();
+  authMode('login');
+});
 $('#copy-invite-command').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText($('#invite-command').textContent);

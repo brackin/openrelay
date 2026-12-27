@@ -3,7 +3,7 @@
 
 /**
  * @typedef {Error & { status?: number, code?: string }} ApiError
- * @typedef {{ method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', data?: unknown, key?: string, expected?: string | number, signal?: AbortSignal, onResponse?: (response: Response) => void }} RequestOptions
+ * @typedef {{ method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', data?: unknown, key?: string, expected?: string | number, expectedPrincipal?: string, signal?: AbortSignal, onResponse?: (response: Response) => void }} RequestOptions
  * @typedef {(path: string, options?: RequestOptions) => Promise<any>} Api
  */
 const session = new EventTarget();
@@ -94,7 +94,10 @@ export function createApiClient({
   return async function api(path, options = {}) {
     let response;
     try {
-      response = await fetch('/api/v1' + path, requestInit(options, principal?.()));
+      response = await fetch(
+        '/api/v1' + path,
+        requestInit(options, principal?.() ?? options.expectedPrincipal),
+      );
     } catch {
       throw new Error(networkError);
     }

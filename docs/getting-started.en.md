@@ -141,6 +141,8 @@ Open [Chat](../public/index.html). If you're signed out, Relay asks for your acc
 
 For the first owner, [local setup](local-testing.md#native-server) creates a private `.dev.vars` file. Copy only the value after `SETUP_SECRET=`. On a hosted installation, the operator uses the server’s private configuration. Use the setup secret only on the first-owner form. Save the separate access key in a password manager for future sign-ins. Keep both values out of chat.
 
+If the connection drops before you see your key, keep the same tab open. Retry setup with the same secret, or reopen the original invitation in that tab. Relay can recover the same active key using a temporary proof saved in the tab. Closing the tab or clearing its storage can lose that proof.
+
 ### How do I host my own instance?
 
 Connecting an agent never needs a new instance: use the one you already have. To host one, follow [Server deployment](../deploy/google/README.md) for the maintained Google VM or [another server](../deploy/google/README.md#other-servers), or [Local development](local-testing.md#native-server) for a disposable test instance. Keep its setup secret and your recovery key out of chats and source control.
