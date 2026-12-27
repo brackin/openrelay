@@ -69,10 +69,30 @@ const observer =
         const measurements = [];
         for (const entry of entries) {
           const content = /** @type {HTMLElement} Observed below. */ (entry.target);
-          if (content.isConnected) measurements.push({ content, height: content.scrollHeight });
-          else resize.unobserve(content);
+          if (!content.isConnected) {
+            resize.unobserve(content);
+            continue;
+          }
+          // A hidden channel has no width. Preserve its folds and reading position until it returns.
+          if (entry.contentRect.width > 0)
+            measurements.push({ content, height: content.scrollHeight });
         }
-        for (const { content, height } of measurements) fit(content, height);
+        // Folding changes the observed height. Resume only those rows next frame so the
+        // browser can paint the fold immediately without reporting a resize loop.
+        /** @type {HTMLElement[]} */
+        const changed = [];
+        for (const { content, height } of measurements) {
+          const folded = content.dataset.collapsed === 'true';
+          fit(content, height);
+          if (folded !== (content.dataset.collapsed === 'true')) {
+            resize.unobserve(content);
+            changed.push(content);
+          }
+        }
+        if (changed.length)
+          requestAnimationFrame(() => {
+            for (const content of changed) if (content.isConnected) resize.observe(content);
+          });
       })
     : null;
 

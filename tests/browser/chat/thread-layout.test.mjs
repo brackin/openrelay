@@ -280,7 +280,8 @@ browserTest(
   },
 );
 
-for (const width of [1440, 390])
+// The narrow case folds the long messages even on devices with overlay scrollbars.
+for (const width of [1440, 390, 320])
   browserTest(
     `opening and closing a thread preserves the channel reading position at ${width}px`,
     async ({ page, send, muse, grok, start }) => {
@@ -315,6 +316,8 @@ for (const width of [1440, 390])
             document.querySelector('#message-scroll').getBoundingClientRect().top,
         );
       const before = await position();
+      if (width === 320)
+        assert.equal(await entry.locator('.message-text').getAttribute('data-collapsed'), 'true');
       await topicButton(page, selected).click();
       await page.locator('#topic-messages .message').waitFor();
       await settleLayout(page);

@@ -219,6 +219,13 @@ browserTest(
       ),
       'the sender and conversation fit together on a small phone',
     );
+    assert.ok(
+      await labels.evaluateAll(
+        ([name, location]) =>
+          location.getBoundingClientRect().top >= name.getBoundingClientRect().bottom,
+      ),
+      'the location has its own line when the time and scrollbar need room',
+    );
     assert.equal((await feed(f)).unread_count, 1, 'opening the Inbox records no reads');
   },
 );
