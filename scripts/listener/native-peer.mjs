@@ -1,5 +1,5 @@
 // @ts-check
-// JSON-lines transport for resident Codex and Claude processes.
+// JSON-lines transport for resident Codex, Claude and ACP processes.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 /**
@@ -19,9 +19,12 @@ const packet = (value) => value && typeof value === 'object' && !Array.isArray(v
 export class NativePeer {
   /**
    * @param {string[]} argv
-   * @param {{ cwd: string, env: NodeJS.ProcessEnv, timeout?: number }} options
+   * @param {{ cwd: string, env: NodeJS.ProcessEnv, timeout?: number, jsonrpc?: boolean }} options
    */
-  constructor(argv, { cwd, env, timeout = 300000 }) {
+  constructor(argv, { cwd, env, timeout = 300000, jsonrpc = false }) {
+    this.jsonrpc = jsonrpc;
+    /** @type {Promise<void>|undefined} */
+    this.closing = undefined;
     this.timeout = timeout;
     this.waiters = new Map();
     this.listeners = new Set();
@@ -40,7 +43,7 @@ export class NativePeer {
       } catch {
         return;
       }
-      if (!packet(m)) return;
+      if (!this.accepts(m)) return;
       if (m.id !== undefined && this.waiters.has(m.id) && !m.method) {
         const w = this.waiters.get(m.id);
         this.waiters.delete(m.id);
@@ -62,19 +65,27 @@ export class NativePeer {
     this.child.on('error', failed);
     this.child.on('close', failed);
   }
+  /** @param {{jsonrpc?:unknown}} m */
+  accepts(m) {
+    return !this.closing && packet(m) && (!this.jsonrpc || m.jsonrpc === '2.0');
+  }
   /** @param {object} m */
   send(m) {
-    if (this.closed) throw Error('Native runtime disconnected.');
-    this.child.stdin.write(JSON.stringify(m) + '\n');
+    if (this.closed || this.closing) throw Error('Native runtime disconnected.');
+    this.child.stdin.write(JSON.stringify(this.jsonrpc ? { jsonrpc: '2.0', ...m } : m) + '\n');
   }
-  /** @param {string} method @param {unknown} params */
-  request(method, params) {
+  /** @param {string} method @param {unknown} params @param {number} [timeout] */
+  request(method, params, timeout = this.timeout) {
     return new Promise((resolve, reject) => {
       const id = ++this.seq,
         timer = setTimeout(() => {
           this.waiters.delete(id);
-          reject(Error('Native RPC timed out; acceptance is unknown.'));
-        }, this.timeout);
+          reject(
+            Object.assign(Error('Native RPC timed out; acceptance is unknown.'), {
+              code: 'ETIMEDOUT',
+            }),
+          );
+        }, timeout);
       this.waiters.set(id, { resolve, reject, timer, method });
       try {
         this.send({ id, method, params });
@@ -85,16 +96,23 @@ export class NativePeer {
       }
     });
   }
-  async close() {
+  close() {
+    return (this.closing ??= this.stop());
+  }
+  async stop() {
     if (this.closed) return;
     this.child.stdin.end();
-    this.child.kill('SIGTERM');
+    // Let ACP read its final cancellation and EOF before escalating shutdown.
+    const terminate = () => this.child.kill('SIGTERM');
+    const grace = this.jsonrpc ? setTimeout(terminate, 250) : undefined;
+    if (!grace) terminate();
     await new Promise((r) => {
       const t = setTimeout(() => {
         this.child.kill('SIGKILL');
         r(undefined);
       }, 3000);
       this.child.once('close', () => {
+        clearTimeout(grace);
         clearTimeout(t);
         r(undefined);
       });
