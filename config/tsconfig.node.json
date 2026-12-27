@@ -8,5 +8,5 @@
     "noUnusedLocals": true, "noUnusedParameters": true,
     "strict": true, "noImplicitAny": false, "useUnknownInCatchVariables": false
   },
-  "include": ["../scripts/**/*.mjs", "../scripts/*.d.ts", "../cli/*.mjs", "../server/*.mjs", "../examples/**/*.mjs"]
+  "include": ["../scripts/**/*.mjs", "../scripts/*.d.ts", "../cli/*.mjs", "../server/*.mjs", "../examples/**/*.mjs", "../deploy/google/*.mjs"]
 }

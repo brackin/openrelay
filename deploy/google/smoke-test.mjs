@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @ts-check
 // Post-deploy smoke test for a Google VM install: creates two disposable agents, checks API flows,
 // disables them.
 // Runs against the real API from an owner access file; the fetch override allows in-process tests.
@@ -8,43 +9,55 @@ import { readFile, stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
+/**
+ * @typedef {{url:string,access_key:string,principal_id:string}} Owner
+ * @typedef {{id:string,key:string}} Agent
+ * @typedef {{id:string,thread_id:string,reply_to?:string}} Message
+ * @typedef {{id:string,members:{id:string}[]}} Thread
+ * @typedef {{id:string,kind?:string,name?:string,description?:string,active?:number}} Principal
+ * @typedef {Principal & {content?:string,sender_id?:string,principal_id?:string,revoked_at?:string|null}} Item
+ * @typedef {{name?:string,initialized?:boolean,principal?:Principal,token?:{token?:string},
+ *   message?:Message,replayed?:boolean,thread?:Thread,items?:Item[],has_more?:boolean,next_cursor?:string,
+ *   message_id?:string,acked_at?:string,receipts?:{recipient_id:string,acked_at:string}[]}} Reply
+ * @typedef {{key?:string|null,method?:string,body?:object,idempotency?:string,cleanup?:boolean,status?:number}} Options
+ * @typedef {{fetchImpl?: typeof fetch, signal?:AbortSignal}} Transport
+ * @typedef {{ok:boolean,run_id:string,checks:string[],error?:string,retained_artifacts?:string,
+ *   cleanup:{ok:boolean,disabled_agent_ids:string[],errors:string[]}}} Report
+ * @typedef {{owner:Owner, run:string, names:string[], description:string, agents:Map<string,{id:string,key?:string}>,
+ *   report:Report, creationAttempted:boolean, api:ReturnType<typeof apiClient>}} Smoke
+ */
+
 class SmokeFailure extends Error {}
-const requireThat = (value, message) => {
+/** @param {unknown} value @param {string} message @returns {asserts value} */
+function requireThat(value, message) {
   if (!value) throw new SmokeFailure(message);
-};
+}
+/** @param {unknown} value */
 const principalId = (value) => typeof value === 'string' && /^agt_[a-f0-9]{32}$/.test(value);
-const ACCESS_KEY = /^agt_[a-f0-9]{64}$/;
+/** @param {unknown} key @returns {key is string} */
+const accessKey = (key) => typeof key === 'string' && /^agt_[a-f0-9]{64}$/.test(key);
 const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
 
 // The instance origin from the owner access file, or a SmokeFailure.
+/** @param {Owner} owner */
 function ownerOrigin(owner) {
-  try {
-    const url = new URL(owner.url);
-    requireThat(
-      !url.username && !url.password && !url.search && !url.hash && url.pathname === '/',
-      'Use an instance origin without a path or credentials.',
-    );
-    requireThat(
-      url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK.includes(url.hostname)),
-      'Use HTTPS (HTTP is allowed only on loopback).',
-    );
-    requireThat(
-      typeof owner.access_key === 'string' && ACCESS_KEY.test(owner.access_key),
-      'The owner access file has no valid access key.',
-    );
-    requireThat(
-      typeof owner.principal_id === 'string',
-      'The owner access file has no principal ID.',
-    );
-    return url.origin;
-  } catch (error) {
-    throw new SmokeFailure(
-      error instanceof SmokeFailure ? error.message : 'The owner access file is invalid.',
-    );
-  }
+  const url = typeof owner?.url === 'string' && URL.parse(owner.url);
+  requireThat(url, 'The owner access file is invalid.');
+  requireThat(
+    !url.username && !url.password && !url.search && !url.hash && url.pathname === '/',
+    'Use an instance origin without a path or credentials.',
+  );
+  requireThat(
+    url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK.includes(url.hostname)),
+    'Use HTTPS (HTTP is allowed only on loopback).',
+  );
+  requireThat(accessKey(owner.access_key), 'The owner access file has no valid access key.');
+  requireThat(typeof owner.principal_id === 'string', 'The owner access file has no principal ID.');
+  return url.origin;
 }
 
 // Fetch options for one API call. Cleanup calls ignore the caller's interrupt.
+/** @param {Owner} owner @param {Options} options @param {AbortSignal|undefined} signal @returns {RequestInit} */
 function requestInit(
   owner,
   { key = owner.access_key, method = 'GET', body, idempotency, cleanup = false },
@@ -65,8 +78,10 @@ function requestInit(
 }
 
 // An API caller that requires the expected status and a JSON body.
+/** @param {Owner} owner @param {string} origin @param {{fetchImpl:typeof fetch,signal?:AbortSignal}} transport */
 function apiClient(owner, origin, { fetchImpl, signal }) {
-  return async (label, path, options = {}) => {
+  /** @param {string} label @param {string} path @param {Options} [options] @returns {Promise<Reply>} */
+  return async function api(label, path, options = {}) {
     let response;
     try {
       response = await fetchImpl(origin + '/api/v1' + path, requestInit(owner, options, signal));
@@ -79,13 +94,16 @@ function apiClient(owner, origin, { fetchImpl, signal }) {
       `${label}: expected HTTP ${status}, received HTTP ${response.status}.`,
     );
     try {
-      return await response.json();
+      const data = await response.json();
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
+      return data;
     } catch {
       throw new SmokeFailure(`${label}: invalid JSON response.`);
     }
   };
 }
 
+/** @param {Message|undefined} value @param {string} label */
 function message(value, label) {
   requireThat(
     value && /^msg_[a-f0-9]{32}$/.test(value.id) && typeof value.thread_id === 'string',
@@ -96,9 +114,11 @@ function message(value, label) {
 
 // The fetch override lets tests/core/release/standalone-copies.test.mjs exercise the actual API and SQLite
 // in process, without contacting a deployment or opening a port.
+/** @param {Owner} owner @param {Transport} [options] */
 export async function runSmoke(owner, { fetchImpl = fetch, signal } = {}) {
   const origin = ownerOrigin(owner),
     run = randomUUID();
+  /** @type {Smoke} */
   const smoke = {
     owner,
     run,
@@ -128,30 +148,29 @@ export async function runSmoke(owner, { fetchImpl = fetch, signal } = {}) {
   return smoke.report;
 }
 
+/** @param {Smoke} smoke */
 async function verifyDeployment(smoke) {
-  const { api, report } = smoke;
+  const {
+    api,
+    report: { checks },
+  } = smoke;
   await checkInstance(smoke);
   const [a, b] = await createAgents(smoke);
   await api('Agent administration rejected', '/tokens', { key: a.key, status: 403 });
   await api('Agent history export rejected', '/export', { key: b.key, status: 403 });
-  report.checks.push('Agents cannot read access-token administration or export message history');
+  checks.push('Agents cannot read access-token administration or export message history');
 
   const first = await checkDelivery(smoke, { sender: a, recipient: b });
   const reply = await checkDelivery(smoke, { sender: b, recipient: a }, first);
-  report.checks.push(
-    'Message delivery, duplicate prevention, reply relationship and return delivery',
-  );
+  checks.push('Message delivery, duplicate prevention, reply relationship and return delivery');
   await checkAcknowledgement(smoke, b, first);
   await checkAcknowledgement(smoke, a, reply);
-  report.checks.push(
-    'Both deliveries acknowledged; acknowledgements repeat safely; owner receipts agree',
-  );
+  checks.push('Both deliveries acknowledged; acknowledgements repeat safely; owner receipts agree');
   await checkPrivacy(smoke, a, b);
-  report.checks.push(
-    'Private conversation hidden from unrelated agent in reads, listings, inbox and ACK',
-  );
+  checks.push('Private conversation hidden from unrelated agent in reads, listings, inbox and ACK');
 }
 
+/** @param {Smoke} smoke */
 async function checkInstance({ api, owner, report }) {
   const status = await api('Instance status', '/status', { key: null });
   requireThat(
@@ -167,34 +186,40 @@ async function checkInstance({ api, owner, report }) {
   report.checks.push('Initialized instance; owner authenticated; anonymous access rejected');
 }
 
+/** @param {Smoke} smoke */
 async function createAgents(smoke) {
   const { api, names, description, agents } = smoke;
+  /** @type {Agent[]} */
+  const active = [];
   for (const name of names) {
     smoke.creationAttempted = true;
-    // Agent creation has no idempotency support: never retry this mutation.
+    // A lost creation response can be recovered by its unique run marker during cleanup.
     const created = await api('Create disposable agent', '/agents', {
       method: 'POST',
       body: { name, description },
       status: 201,
     });
-    requireThat(principalId(created.principal?.id), 'Agent creation returned an invalid ID.');
-    const agent = { id: created.principal.id, key: created.token?.token };
-    agents.set(agent.id, agent);
     requireThat(
-      typeof agent.key === 'string' && ACCESS_KEY.test(agent.key),
-      'Agent creation returned an invalid access key.',
+      created.principal && created.principal.name === name && isRunAgent(created.principal, smoke),
+      'Agent creation returned an unexpected identity.',
     );
+    const agent = { id: created.principal.id, key: created.token?.token };
+    requireThat(accessKey(agent.key), 'Agent creation returned an invalid access key.');
     const identity = await api('Agent authentication', '/me', { key: agent.key });
     requireThat(
       identity.principal?.id === agent.id && identity.principal.kind === 'agent',
       'Agent identity does not match its key.',
     );
+    // Only the authenticated identity or an independent directory lookup can authorize cleanup.
+    agents.set(agent.id, agent);
+    active.push({ id: agent.id, key: agent.key });
   }
   smoke.report.checks.push('Two disposable agents created and authenticated');
-  return [...agents.values()];
+  return active;
 }
 
 // Exercise both directions with the same inbox check. Only the initial send is replayed.
+/** @param {Smoke} smoke @param {{sender:Agent,recipient:Agent}} pair @param {Message} [parent] */
 async function checkDelivery({ api, run }, { sender, recipient }, parent) {
   const [kind, label, key] = parent
     ? ['reply', 'Agent reply', '-reply']
@@ -235,6 +260,7 @@ async function checkDelivery({ api, run }, { sender, recipient }, parent) {
 }
 
 // A missing or incomplete page cannot prove that a record is absent.
+/** @param {Reply} page @param {string} id @param {string} failure */
 function checkAbsent(page, id, failure) {
   requireThat(
     Array.isArray(page.items) && !page.has_more && !page.items.some((item) => item.id === id),
@@ -242,8 +268,10 @@ function checkAbsent(page, id, failure) {
   );
 }
 
+/** @param {Smoke} smoke @param {Agent} recipient @param {Message} sent */
 async function checkAcknowledgement({ api }, recipient, sent) {
   const path = `/messages/${sent.id}`;
+  /** @param {string} label */
   const ackCall = (label) => api(label, path + '/ack', { key: recipient.key, method: 'POST' });
   const ack = await ackCall('Acknowledge delivery');
   requireThat(
@@ -267,6 +295,7 @@ async function checkAcknowledgement({ api }, recipient, sent) {
 }
 
 // A private owner-and-A conversation that B must not see.
+/** @param {Smoke} smoke @param {Agent} a @param {Agent} b */
 async function checkPrivacy(smoke, a, b) {
   const fixture = await createPrivateFixture(smoke, a);
   await checkHiddenFrom(smoke, b, fixture);
@@ -276,6 +305,7 @@ async function checkPrivacy(smoke, a, b) {
   });
 }
 
+/** @param {Smoke} smoke @param {Agent} a */
 async function createPrivateFixture({ api, run, owner }, a) {
   const { thread } = await api('Create private fixture', '/threads', {
     method: 'POST',
@@ -299,33 +329,35 @@ async function createPrivateFixture({ api, run, owner }, a) {
   return { thread, message: secretFixture };
 }
 
+/** @param {Smoke} smoke @param {Agent} b @param {{thread:Thread,message:Message}} fixture */
 async function checkHiddenFrom({ api }, b, { thread, message: secretFixture }) {
+  /** @param {string} label @param {string} path @param {string} [method] */
   const denied = (label, path, method = 'GET') =>
     api(label, path, { key: b.key, status: 404, method });
   const path = `/messages/${secretFixture.id}`;
   await denied('Unrelated agent thread denied', `/threads/${encodeURIComponent(thread.id)}`);
   await denied('Unrelated agent message denied', path);
   await denied('Unrelated agent acknowledgement denied', path + '/ack', 'POST');
-  const visible = await api('Unrelated agent thread listing', '/threads?after=0&limit=100', {
-    key: b.key,
-  });
+  const credentials = { key: b.key };
+  const threads = await api('Unrelated agent threads', '/threads?after=0&limit=100', credentials);
   checkAbsent(
-    visible,
+    threads,
     thread.id,
-    'Could not verify private thread exclusion from the unrelated agent listing.',
+    'Could not verify thread exclusion from the unrelated agent listing.',
   );
-  const deliveries = await api(
-    'Unrelated agent inbox privacy',
+  const inbox = await api(
+    'Unrelated agent inbox',
     '/inbox?after=0&limit=100&include_acked=1',
-    { key: b.key },
+    credentials,
   );
   checkAbsent(
-    deliveries,
+    inbox,
     secretFixture.id,
-    'Could not verify private message exclusion from the unrelated agent inbox.',
+    'Could not verify message exclusion from the unrelated inbox.',
   );
 }
 
+/** @param {Smoke} smoke */
 async function cleanUp(smoke) {
   const { report } = smoke;
   if (smoke.creationAttempted) {
@@ -339,20 +371,21 @@ async function cleanUp(smoke) {
     'Upstream has no hard-delete API: disabled test identities, synthetic conversations and receipts remain as history.';
 }
 
+/** @param {Principal} agent @param {Smoke} smoke */
 const isRunAgent = (agent, { names, description }) =>
   agent.kind === 'agent' &&
+  typeof agent.name === 'string' &&
   names.includes(agent.name) &&
   agent.description === description &&
   principalId(agent.id);
 
 // Recover a committed creation whose response was lost. Only exact names,
 // kind and the unique per-run marker can add an identity to this cleanup.
+/** @param {Smoke} smoke */
 async function recoverCreatedAgents(smoke) {
   const { api, agents, report } = smoke;
   try {
-    const directory = await api('Discover this run for cleanup', '/principals', {
-      cleanup: true,
-    });
+    const directory = await api('Discover agents for cleanup', '/principals', { cleanup: true });
     requireThat(Array.isArray(directory.items), 'Cleanup directory response was malformed.');
     for (const agent of directory.items)
       if (isRunAgent(agent, smoke) && !agents.has(agent.id)) agents.set(agent.id, { id: agent.id });
@@ -363,6 +396,7 @@ async function recoverCreatedAgents(smoke) {
   }
 }
 
+/** @param {Smoke} smoke @param {{id:string,key?:string}} agent */
 async function disableAgent({ api, report }, agent) {
   try {
     const disabled = await api('Disable disposable agent', `/principals/${agent.id}`, {
@@ -370,7 +404,10 @@ async function disableAgent({ api, report }, agent) {
       body: { active: false },
       cleanup: true,
     });
-    requireThat(disabled.principal?.active === 0, 'Disposable agent was not disabled.');
+    requireThat(
+      disabled.principal?.id === agent.id && disabled.principal.active === 0,
+      'Disposable agent was not disabled.',
+    );
     if (agent.key)
       await api('Revoked agent key rejected', '/me', {
         key: agent.key,
@@ -383,16 +420,29 @@ async function disableAgent({ api, report }, agent) {
   }
 }
 
+/** @param {Smoke} smoke */
 async function verifyTokensRevoked({ api, agents, report }) {
-  try {
-    const tokens = await api('Verify test token revocation', '/tokens', { cleanup: true });
-    requireThat(
-      Array.isArray(tokens.items) &&
-        tokens.items.filter((t) => agents.has(t.principal_id)).every((t) => t.revoked_at),
-      'Disposable agent tokens remain active.',
-    );
-  } catch {
-    report.cleanup.errors.push('Could not verify all disposable agent tokens are revoked.');
+  // Unrelated active keys sort ahead of revoked keys on the workspace-wide list.
+  // A new fixture has a single initial key. An empty or partial page proves nothing.
+  for (const id of agents.keys()) {
+    try {
+      const tokens = await api(
+        'Verify test token revocation',
+        '/tokens?principal_id=' + encodeURIComponent(id),
+        { cleanup: true },
+      );
+      requireThat(
+        Array.isArray(tokens.items) &&
+          tokens.items.length > 0 &&
+          !tokens.next_cursor &&
+          tokens.items.every(
+            (t) => t.principal_id === id && typeof t.revoked_at === 'string' && t.revoked_at,
+          ),
+        'Disposable agent key revocation was not confirmed.',
+      );
+    } catch {
+      report.cleanup.errors.push(`Could not verify key revocation for ${id}.`);
+    }
   }
 }
 
@@ -405,20 +455,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       process.argv.length === 3,
       'Usage: node deploy/google/smoke-test.mjs /private/path/owner-access.json',
     );
-    const file = process.argv[2],
-      details = await stat(file);
+    const file = process.argv[2];
+    const details = await stat(file);
     requireThat(
       details.isFile() && (details.mode & 0o077) === 0,
       'The owner access file must be private (chmod 600).',
     );
-    const raw = await readFile(file, 'utf8').catch(() => '');
-    const owner = (() => {
-      try {
-        return JSON.parse(raw);
-      } catch {
-        throw new SmokeFailure('Cannot read the owner access file as JSON.');
-      }
-    })();
+    let owner;
+    try {
+      owner = JSON.parse(await readFile(file, 'utf8'));
+    } catch {
+      throw new SmokeFailure('Cannot read the owner access file as JSON.');
+    }
     const report = await runSmoke(owner, { signal: controller.signal });
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.ok ? 0 : 1;
