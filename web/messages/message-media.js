@@ -1,6 +1,8 @@
 // @ts-check
 // Message media previews: GIF and image URLs from allowed hosts, pause state, up to four per
 // message.
+/** @import { Message } from '../types.js' */
+/** @typedef {string | HTMLElement | null} Part */
 import { keepMessagePosition } from '../chat/chat-scroll.js';
 import {
   appendMessageBlocks,
@@ -9,6 +11,7 @@ import {
   pastedLink,
   safeMessageURL,
 } from './message-formatting.js';
+import { isRecord } from '../shared/api-client.js';
 import { el, icon } from '../shared/dom.js';
 
 const GIF_HOSTS = new Set([
@@ -34,14 +37,21 @@ const CONTROLS = {
 };
 // Reconciliation can recreate nodes. A paused image stays paused independently
 // of other images in the same message; the cache is presentation state only.
+/** @type {Map<string, boolean>} */
 const playback = new Map();
+/** @type {Map<string, typeof DEFAULT_SIZE>} */
 const dimensions = new Map();
+/** @type {Map<string, boolean>} */
 const unavailableShares = new Map();
 
+/** @template T @param {Map<string,T>} cache @param {string} key @param {T} value */
 function remember(cache, key, value) {
   cache.delete(key);
   cache.set(key, value);
-  if (cache.size > 200) cache.delete(cache.keys().next().value);
+  if (cache.size > 200) {
+    const oldest = cache.keys().next();
+    if (!oldest.done) cache.delete(oldest.value);
+  }
 }
 
 // GIPHY share pages end in the public GIF ID. Resolve only that known shape
@@ -73,9 +83,11 @@ function gifPreview(sourceURL) {
       : (giphyShareURL(sourceURL) ?? tenorShareURL(sourceURL));
   return url && { url, sourceURL };
 }
+/** @param {HTMLElement} media @param {()=>void} update */
 function preserveMediaPosition(media, update) {
   keepMessagePosition(update, { within: media, pin: (distance) => distance < 60 });
 }
+/** @param {HTMLElement} media @param {typeof DEFAULT_SIZE} size */
 function sizePreview(media, size) {
   preserveMediaPosition(media, () => {
     const scale = Math.min(1, 320 / size.width, 240 / size.height);
@@ -141,6 +153,7 @@ function gifImage(url, caption) {
     referrerPolicy: 'no-referrer',
   });
 }
+/** @param {HTMLImageElement} image @param {URL} url @param {HTMLElement} media */
 function gifLoaded(image, url, media) {
   const size = { width: image.naturalWidth, height: image.naturalHeight };
   if (size.width > 0 && size.height > 0) {
@@ -150,7 +163,7 @@ function gifLoaded(image, url, media) {
   image.classList.remove('message-media-loading');
 }
 
-/** @param {any} message @param {GifPreview} preview */
+/** @param {Message} message @param {GifPreview} preview */
 function gifCard(message, { url, sourceURL }, caption = '') {
   const provider = url.hostname.endsWith('.giphy.com') ? 'GIPHY' : 'Tenor';
   const key = message.id ? `${message.id}:${url.href}` : null;
@@ -233,6 +246,7 @@ function joiningSpace(last, after) {
     ? ' '
     : '';
 }
+/** @param {string} before @param {string} after */
 function closeTextGap(before, after, preceding = '') {
   // Remove only punctuation that wrapped the expanded URL, and whitespace at
   // that boundary. Keep the author's line breaks and all unrelated prose.
@@ -243,16 +257,19 @@ function closeTextGap(before, after, preceding = '') {
   return [before, joiningSpace(before.at(-1) || preceding.at(-1), after) + after];
 }
 // Trims text fragments in the order given until one keeps some text or a link is reached.
+/** @param {Part[]} parts @param {number[]} indexes @param {(part:string)=>string} trim */
 function trimEdge(parts, indexes, trim) {
   for (const index of indexes) {
-    if (parts[index] === null) continue;
-    if (typeof parts[index] !== 'string') break;
-    parts[index] = trim(parts[index]);
+    const part = parts[index];
+    if (part === null) continue;
+    if (typeof part !== 'string') break;
+    parts[index] = trim(part);
     if (parts[index]) break;
   }
 }
 // The URL a match starts, without trailing punctuation. Inside parentheses it ends before the
 // closing parenthesis that balances the one just before it.
+/** @param {string} text @param {RegExpExecArray} match */
 function matchedURL(text, match) {
   let candidate = match[0];
   if (text[match.index - 1] === '(') {
@@ -291,10 +308,10 @@ function addPreview(urls, preview) {
  */
 function splitGifURLs(text) {
   /** @type {Map<string, GifPreview>} */
-  const urls = new Map(),
-    /** @type {(string | HTMLElement | null)[]} */
-    parts = [],
-    literal = literalTextRanges(text);
+  const urls = new Map();
+  /** @type {Part[]} */
+  const parts = [];
+  const literal = literalTextRanges(text);
   let end = 0;
   for (const match of text.matchAll(/https:\/\/[^\s<>"'\x60]+/g)) {
     if (literal.some((range) => match.index >= range.start && match.index < range.end)) continue;
@@ -319,22 +336,26 @@ function splitGifURLs(text) {
   return { urls, parts };
 }
 // Joins the prose either side of each bare URL removed from the text.
-/** @param {any[]} parts */
+/** @param {Part[]} parts */
 function closeGaps(parts) {
   let preceding = '';
   for (let index = 1; index < parts.length; index += 2) {
-    if (parts[index] === null)
-      [parts[index - 1], parts[index + 1]] = closeTextGap(
-        parts[index - 1],
-        parts[index + 1],
-        preceding,
-      );
+    const link = parts[index],
+      before = parts[index - 1],
+      after = parts[index + 1];
+    if (typeof before !== 'string' || typeof after !== 'string' || typeof link === 'string')
+      continue;
+    let left = before;
+    if (link === null) {
+      [left, parts[index + 1]] = closeTextGap(before, after, preceding);
+      parts[index - 1] = left;
+    }
     // Only the last nonempty piece can supply the character before the next gap.
-    preceding = parts[index]?.textContent || parts[index - 1] || preceding;
+    preceding = link?.textContent || left || preceding;
   }
 }
 // The message's prose with its Markdown-labelled GIF links, formatted as message text.
-/** @param {any[]} parts */
+/** @param {Part[]} parts */
 function proseParagraph(parts) {
   const prose = el('div', 'message-text');
   for (const part of parts) {
@@ -354,6 +375,7 @@ function proseParagraph(parts) {
   }
   return prose;
 }
+/** @param {Message} message @param {string} label */
 function textMedia(message, label) {
   const text = typeof message.content === 'string' ? message.content : label;
   const split = text.includes('https://') && splitGifURLs(text);
@@ -378,6 +400,7 @@ function textMedia(message, label) {
 
 const LEGACY_KEYS = ['type', 'content', 'reply_to', 'idempotency_key', 'thread_id', 'mentions'];
 // Whether an envelope has only the legacy keys, and its artifact only a URL and optional name.
+/** @param {object} envelope @param {Record<string,unknown>} artifact @returns {artifact is {name?:string}} */
 function legacyShape(envelope, artifact) {
   return (
     Object.keys(envelope).every((key) => LEGACY_KEYS.includes(key)) &&
@@ -387,10 +410,11 @@ function legacyShape(envelope, artifact) {
 }
 // Earlier clients sometimes sent an artifact envelope as JSON content. Only recognize this
 // shallow display shape; its embedded routing is never used.
+/** @param {Message} message @param {string} label */
 function jsonMedia(message, label) {
-  const envelope = message.content,
-    artifact = envelope?.type === 'artifact' ? envelope.content : null;
-  if (artifact && !Array.isArray(artifact)) {
+  const envelope = message.content;
+  if (isRecord(envelope) && envelope.type === 'artifact' && isRecord(envelope.content)) {
+    const artifact = envelope.content;
     const preview = gifPreview(safeMessageURL(artifact.url));
     if (preview && legacyShape(envelope, artifact))
       return gifCard(message, preview, artifact.name || '');
@@ -398,18 +422,19 @@ function jsonMedia(message, label) {
   return el('pre', 'message-code', label);
 }
 // A URL or artifact message: a GIF card for a GIF, else a link; text when it is not a safe URL.
+/** @param {Message} message @param {string} label */
 function linkMedia(message, label) {
-  const raw = message.type === 'artifact' ? message.content?.url : message.content;
-  const url = ['url', 'artifact'].includes(message.type) ? safeMessageURL(raw) : null;
+  const artifact =
+    message.type === 'artifact' && isRecord(message.content) ? message.content : null;
+  const raw = message.type === 'url' ? message.content : artifact?.url;
+  const url = safeMessageURL(raw);
   if (!url) return el('p', 'message-text', label);
   const preview = gifPreview(url);
   if (!preview) return label === raw ? pastedLink(url, raw) : messageLink(url, label);
-  const caption =
-    message.type === 'artifact' && typeof message.content?.name === 'string'
-      ? message.content.name
-      : '';
+  const caption = typeof artifact?.name === 'string' ? artifact.name : '';
   return gifCard(message, preview, caption);
 }
+/** @param {Message} message @param {string} label */
 export function renderMessageMedia(message, label) {
   if (message.type === 'text') return textMedia(message, label);
   if (message.type === 'json') return jsonMedia(message, label);

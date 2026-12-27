@@ -2,12 +2,15 @@
 // A small chat-formatting subset. Build DOM nodes, never interpret message HTML.
 import { addCopyButtons } from '../shared/code-copy.js';
 import { el, icon } from '../shared/dom.js';
+
+/** @param {string} text @param {number} at */
 const escaped = (text, at) => {
   let count = 0;
   while (at > 0 && text[--at] === '\\') count++;
   return count % 2 === 1;
 };
 
+/** @param {unknown} value */
 export function safeMessageURL(value) {
   try {
     if (typeof value !== 'string' || /[\u0000-\u0020\u007f]/.test(value)) return null;
@@ -21,6 +24,7 @@ export function safeMessageURL(value) {
 }
 
 // The next run of exactly marker's backticks from index on, or -1.
+/** @param {string} text @param {string} marker @param {number} index */
 function closingRun(text, marker, index) {
   let end = text.indexOf(marker, index);
   while (end >= 0 && (text[end - 1] === '`' || text[end + marker.length] === '`'))
@@ -29,6 +33,7 @@ function closingRun(text, marker, index) {
 }
 // Media detection and formatting must agree on which text is literal. HTML-looking
 // tags stay text. Only a code fence at the start of a line can run to the end.
+/** @param {string} text @param {number} start */
 function literalAt(text, start) {
   if (text[start] === '<') {
     const tag = /^<\/?[A-Za-z][^>\n]*>/.exec(text.slice(start));
@@ -45,6 +50,7 @@ function literalAt(text, start) {
 }
 
 // Skip the language line and the final newline. The block supplies its own spacing.
+/** @param {string} text @param {number} from @param {{close:number,length:number}} fence */
 function fencedCode(text, from, { close, length }) {
   let to = close < 0 ? text.length : close;
   let end = close < 0 ? text.length : close + length;
@@ -55,6 +61,7 @@ function fencedCode(text, from, { close, length }) {
   return { end, block: true, content: text.slice(from, to) };
 }
 
+/** @param {string} text */
 export function literalTextRanges(text) {
   const ranges = [];
   const starts = /[<`]/g;
@@ -72,6 +79,7 @@ const LABEL = { open: '[', close: ']', limit: 2048 },
   TARGET = { open: '(', close: ')', limit: 8192 };
 // The index of the bracket that closes one opened just before from, or -1 when it stays open.
 // Escaped brackets do not count.
+/** @param {string} text @param {number} from @param {{open:string,close:string,limit:number}} pair */
 function closingBracket(text, from, { open, close, limit }) {
   let depth = 1;
   for (let index = from; index < Math.min(text.length, from + limit); index++) {
@@ -82,6 +90,7 @@ function closingBracket(text, from, { open, close, limit }) {
   return -1;
 }
 // A Markdown link at start, [label](url) or an image's ![label](url), with its URL if safe.
+/** @param {string} text @param {number} start */
 function linkAt(text, start) {
   const image = text[start] === '!' && text[start + 1] === '[';
   const labelStart = start + (image ? 2 : 1);
@@ -96,6 +105,7 @@ function linkAt(text, start) {
   return { labelStart, labelEnd, end: end + 1, url };
 }
 
+/** @param {string} text @param {number} start */
 function bareLinkAt(text, start) {
   if (start && /[\p{L}\p{N}_@]/u.test(text[start - 1])) return null;
   const match = /^https?:\/\/[^\s<>"'`]+/i.exec(text.slice(start));
@@ -114,6 +124,7 @@ function bareLinkAt(text, start) {
   return { raw, url: safeMessageURL(raw), end: start + raw.length };
 }
 
+/** @param {URL} url @param {string} [label] */
 export function messageLink(url, label) {
   const link = el('a', 'message-link');
   link.href = url.href;
@@ -169,6 +180,7 @@ export function pastedLink(url, raw) {
   return link;
 }
 
+/** @param {string} text */
 export function messageTextPreview(text) {
   const fragment = document.createDocumentFragment();
   // Keep the original address in plain-text previews without building a visual source.
@@ -178,8 +190,10 @@ export function messageTextPreview(text) {
 
 /** @typedef {{ depth: number, links: boolean, preview?: boolean }} FormatContext */
 const EMPHASIS = ['***', '___', '**', '__', '~~', '*', '_'];
+/** @param {string} text @param {number} index */
 const wordAt = (text, index) => /[\p{L}\p{N}]/u.test(text[index] || '');
 // An emphasis marker opens before text, and an underscore marker never inside a word.
+/** @param {string} text @param {number} index @param {string} marker */
 function opensEmphasis(text, index, marker) {
   return (
     !/\s/.test(text[index + marker.length] || ' ') &&
@@ -187,6 +201,7 @@ function opensEmphasis(text, index, marker) {
   );
 }
 // A closing marker is not escaped, follows text, and an underscore marker ends a word.
+/** @param {string} text @param {number} close @param {string} marker */
 function closesEmphasis(text, close, marker) {
   return (
     !escaped(text, close) &&
@@ -219,11 +234,15 @@ function emphasisAt(text, index, { depth, links, preview }) {
   return { node, end: close + marker.length };
 }
 // A Markdown link, or a bare URL. A Markdown link to an unsafe URL stays literal.
+/** @param {string} text @param {number} index @param {FormatContext} context */
 function linkToken(text, index, context) {
   const link = linkAt(text, index);
   if (link)
     return link.url
-      ? { node: labelledLink(text, link, context), end: link.end }
+      ? {
+          node: labelledLink(link.url, text.slice(link.labelStart, link.labelEnd), context),
+          end: link.end,
+        }
       : { end: link.end };
   const bare = bareLinkAt(text, index);
   if (!bare?.url) return null;
@@ -248,9 +267,10 @@ function tokenAt(text, index, context) {
   return (context.links && linkToken(text, index, context)) || emphasisAt(text, index, context);
 }
 // A link whose label keeps its formatting, without nested links.
-function labelledLink(text, link, { depth }) {
-  const node = messageLink(link.url);
-  appendFormatted(node, text.slice(link.labelStart, link.labelEnd), {
+/** @param {URL} url @param {string} label @param {FormatContext} context */
+function labelledLink(url, label, { depth }) {
+  const node = messageLink(url);
+  appendFormatted(node, label, {
     depth: depth + 1,
     links: false,
   });
@@ -258,6 +278,7 @@ function labelledLink(text, link, { depth }) {
 }
 /** @param {ParentNode} parent @param {string} text @param {FormatContext} context */
 function appendFormatted(parent, text, context) {
+  /** @param {number} start @param {number} end */
   function plain(start, end) {
     if (end > start) parent.append(text.slice(start, end));
   }
@@ -307,6 +328,7 @@ function listAt(lines, start, first) {
     list = el(ordered ? 'ol' : 'ul', 'message-list');
   const number = Number(first[2] ?? 1);
   if (number !== 1) list.setAttribute('start', String(number));
+  /** @param {string} line @param {RegExpExecArray} match */
   function addItem(line, match) {
     const item = el('li');
     appendMessageText(item, line.slice(match[0].length));

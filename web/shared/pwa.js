@@ -3,11 +3,15 @@
 // Each page bundle registers the push service worker.
 import { viewportBox } from './dom.js';
 
-/** @param {any} environment */
+/**
+ * @typedef {{settingsButton: HTMLElement, banner: HTMLElement, showHelp:(title:string,body:string)=>void}} AppExperience
+ * @typedef {Event & {prompt:()=>Promise<unknown>}} InstallPrompt
+ */
+/** @param {{matchMedia?:typeof matchMedia,navigator?:Navigator & {standalone?:boolean}}} environment */
 export const standaloneApp = (environment) =>
   environment.matchMedia?.('(display-mode: standalone)').matches ||
   environment.navigator?.standalone === true;
-/** @param {any} nav */
+/** @param {Navigator} nav */
 export const appleTouchDevice = (nav) =>
   /iPhone|iPad|iPod/.test(nav?.userAgent || '') ||
   (nav?.platform === 'MacIntel' && nav?.maxTouchPoints > 1);
@@ -27,14 +31,16 @@ export function wireAppViewport() {
   viewport();
 }
 
+/** @param {AppExperience} options */
 function wireInstall({ settingsButton, showHelp }) {
-  let deferred;
+  /** @type {InstallPrompt | null} */
+  let deferred = null;
   const labels = () => {
     settingsButton.textContent = standaloneApp(window) ? 'App installed' : 'Install app';
   };
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
-    deferred = e;
+    deferred = /** @type {InstallPrompt} */ (e);
   });
   window.addEventListener('appinstalled', () => {
     deferred = null;
@@ -62,6 +68,7 @@ function wireInstall({ settingsButton, showHelp }) {
   labels();
 }
 
+/** @param {AppExperience} options */
 export function createAppExperience(options) {
   const { banner } = options;
   wireAppViewport();

@@ -5,6 +5,13 @@ import { PushDevice, OWNER_KEY, PREFERENCE_PREFIX } from './push-device.js';
 
 const NOTHING = () => {};
 const SIGNED_OUT = 'Sign in to enable browser notifications.';
+/**
+ * @typedef {{id?: string}} Session
+ * @typedef {{id: string}} ActiveSession
+ * @typedef {'on'|'off'|'blocked'|'enabling'|'error'} PushState
+ */
+/** @param {Session} token @returns {token is ActiveSession} */
+const signedIn = (token) => !!token.id;
 /** The usual text for each state. */
 const MESSAGES = {
   off: 'Browser notifications are off.',
@@ -22,7 +29,9 @@ const SETUP_ERRORS = new Map([
   ],
 ]);
 
+/** @param {ActiveSession} token */
 const keyPath = (token) => '/push/key?expected_principal_id=' + encodeURIComponent(token.id);
+/** @param {Error} error */
 const setupError = (error) =>
   SETUP_ERRORS.get(error.name) ??
   (error.message || 'Couldn’t enable browser notifications. Try again.');
@@ -30,14 +39,14 @@ const setupError = (error) =>
 export class BrowserPush {
   // The session object is also the cancellation token. Replace it on every
   // identity change or disable, even if the next account has the same id.
-  /** @type {{id?: string}} */ session = {};
+  /** @type {Session} */ session = {};
   /** @type {Promise<boolean> | null} */ operation = null;
   /** @type {'enable' | 'disable'} */ retryAction = 'enable';
   current = { state: 'off', message: SIGNED_OUT };
 
   /**
    * @param {{ api: import('../shared/api-client.js').Api, onChange?: (status: { state: string, message: string }) => void,
-   *   onPush?: (data: any) => void, onUnauthorized?: (error: Error) => void, environment?: any }} options
+   *   onPush?: (data: {type:"mailbox_changed", principal_id?:string}) => void, onUnauthorized?: (error: Error) => void, environment?: typeof globalThis }} options
    */
   constructor({
     api,
@@ -56,7 +65,8 @@ export class BrowserPush {
     this.lastPermission = this.permissions?.permission;
     this.listen();
   }
-  publish(state, message = MESSAGES[state]) {
+  /** @param {PushState} state @param {string} [message] */
+  publish(state, message = state === 'error' || state === 'enabling' ? '' : MESSAGES[state]) {
     this.current = { state, message };
     this.onChange(this.status());
   }
@@ -78,6 +88,7 @@ export class BrowserPush {
       return { state: 'blocked', message: MESSAGES.blocked };
     return this.lapsed(permission) ? { state: 'off', message: MESSAGES.off } : { ...this.current };
   }
+  /** @param {import('../shared/api-client.js').ApiError} error @param {Session} token */
   unauthorized(error, token) {
     if (
       token !== this.session ||
@@ -93,7 +104,9 @@ export class BrowserPush {
       ),
     );
   }
-  /** Another identity's saved binding that this controller may retire, or null. */
+  /** Another identity's saved binding that this controller may retire, or null.
+   * @param {Session} token @param {string|undefined} previousId
+   */
   otherBinding(token, previousId) {
     const previous = this.device.owner();
     if (!previous || previous.principal_id === token.id || this.device.support()) return null;
@@ -102,6 +115,7 @@ export class BrowserPush {
     if (!token.id && (!previousId || previous.principal_id !== previousId)) return null;
     return previous;
   }
+  /** @param {Session} token @param {string|undefined} previousId */
   async retireOtherIdentity(token, previousId) {
     if (token !== this.session) return;
     const previous = this.otherBinding(token, previousId);
@@ -116,6 +130,7 @@ export class BrowserPush {
   }
 
   // Keep an existing subscription only when both its owner and application key match.
+  /** @param {ActiveSession} token @param {ServiceWorkerRegistration} registration @param {Uint8Array} key */
   async existing(token, registration, key) {
     const subscription = await this.device.subscriptionFor(registration);
     if (!subscription || token !== this.session) return null;
@@ -127,7 +142,9 @@ export class BrowserPush {
     await this.device.unsubscribe(subscription);
     return null;
   }
-  /** Saves the binding in this browser and on the server, then reports on. */
+  /** Saves the binding in this browser and on the server, then reports on.
+   * @param {ActiveSession} token @param {PushSubscription} subscription
+   */
   async bind(token, subscription) {
     this.device.saveOwner(token.id, subscription.endpoint);
     this.publish('enabling', 'Saving notification settings…');
@@ -146,11 +163,13 @@ export class BrowserPush {
   }
 
   // Only roll back a subscription created here. Existing bindings can be retried.
+  /** @param {ActiveSession} token @param {PushSubscription} subscription */
   async discardCreated(token, subscription) {
     await this.device.unsubscribe(subscription).catch(NOTHING);
     if (token === this.session) await this.removeBinding(token, subscription);
   }
 
+  /** @param {ActiveSession} token */
   async configure(token) {
     let created;
     try {
@@ -179,6 +198,7 @@ export class BrowserPush {
     }
     return false;
   }
+  /** @param {()=>Promise<boolean>} work */
   run(work) {
     const promise = this.device.enqueue(work);
     this.operation = promise;
@@ -189,7 +209,9 @@ export class BrowserPush {
       .catch(NOTHING);
     return promise;
   }
-  /** Another identity holds the browser binding, and this one is not about to take it over. */
+  /** Another identity holds the browser binding, and this one is not about to take it over.
+   * @param {ActiveSession} token
+   */
   yieldsToOther(token) {
     if (this.device.preference(token.id) && this.permissions.permission === 'granted') return false;
     const principal = this.device.owner()?.principal_id;
@@ -198,10 +220,11 @@ export class BrowserPush {
   /**
    * Retires another identity's binding that this one won't replace, once the server confirms
    * who is signed in. False when nothing more should happen.
+   * @param {Session} token @param {string|undefined} previousId
    */
   async retireStaleBinding(token, previousId) {
     try {
-      if (!token.id) {
+      if (!signedIn(token)) {
         await this.retireOtherIdentity(token, previousId);
         return false;
       }
@@ -217,7 +240,9 @@ export class BrowserPush {
       return false;
     }
   }
-  /** Restores an opted-in identity's subscription, or finishes turning off one that failed to. */
+  /** Restores an opted-in identity's subscription, or finishes turning off one that failed to.
+   * @param {ActiveSession} token
+   */
   async restore(token) {
     if (!this.device.preference(token.id)) {
       // A failed local unsubscribe must not become a false “off” on reload.
@@ -230,8 +255,10 @@ export class BrowserPush {
     return this.configure(token);
   }
 
+  /** @param {{id?:string,kind?:string}|null} principal */
   setIdentity(principal) {
     const previousId = this.session.id;
+    /** @type {Session} */
     const token = principal && principal.kind !== 'agent' ? { id: principal.id } : {};
     this.session = token;
     this.operation = null;
@@ -241,12 +268,12 @@ export class BrowserPush {
     return this.run(async () => {
       if (token !== this.session || !(await this.retireStaleBinding(token, previousId)))
         return false;
-      if (token !== this.session) return false;
+      if (token !== this.session || !signedIn(token)) return false;
       return this.restore(token);
     });
   }
   enable() {
-    if (!this.session.id || this.device.support()) {
+    if (!signedIn(this.session) || this.device.support()) {
       this.onChange(this.status());
       return Promise.resolve(false);
     }
@@ -275,7 +302,7 @@ export class BrowserPush {
       try {
         const answer = await permission;
         if (token !== this.session) return false;
-        if (answer.error) throw answer.error;
+        if ('error' in answer) throw answer.error;
         const result = answer.value;
         if (result !== 'granted') {
           this.device.setPreference(token.id, false);
@@ -296,7 +323,7 @@ export class BrowserPush {
   }
 
   /**
-   * @param {{id?:string}} token
+   * @param {Session} token
    * @param {{endpoint:string}} subscription
    * @param {{reportFailure?:boolean,bound?:{endpoint:string,generation?:string}|null}} [options]
    */
@@ -312,20 +339,22 @@ export class BrowserPush {
       if (reportFailure) this.unauthorized(error, token);
     }
   }
-  /** A removed subscription is off even if a later step failed. */
+  /** A removed subscription is off even if a later step failed.
+   * @param {Session} token @param {boolean} removed @param {Error} error
+   */
   reportTurnOffFailure(token, removed, error) {
     if (token !== this.session) return;
     if (removed) this.publish('off');
     else
       this.publish('error', error.message || 'Couldn’t turn off browser notifications. Try again.');
   }
-  /** @param {{id?:string}} token */
+  /** @param {Session} token */
   async currentSubscription(token) {
     const registration = await this.device.ready();
     if (token !== this.session) return null;
     return this.device.subscriptionFor(registration);
   }
-  /** @param {{id?:string}} token */
+  /** @param {Session} token */
   async turnOff(token) {
     let removed = false;
     try {

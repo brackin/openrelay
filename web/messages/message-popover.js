@@ -2,6 +2,7 @@
 // Shared viewport and anchor lifetime for message controls. Each control decides which side to open.
 import { $, viewportBox } from '../shared/dom.js';
 
+/** @param {HTMLElement} anchor @param {DOMRect} rect */
 function outsidePane(anchor, rect) {
   const pane = anchor.closest('.message-scroll,.topic-scroll')?.getBoundingClientRect();
   return pane && (rect.bottom <= pane.top || rect.top >= pane.bottom);
