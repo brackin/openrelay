@@ -84,6 +84,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `chat/chat-transcript.js` | Library | Chat: rendering the conversation and reply thread, their heading (title, members stack and phone subtitle), pending send, arrival count and my latest message's receipt. |
 | `chat/chat-working.js` | Library | The separate working refresh, a single live row per pane, the nine-tile indicator, DM activity, collapsed thread hints and local expiry. |
 | `chat/thread-closing.js` | Library | Owner close and reopen actions, the closed label and the reply composer state. |
+| `shared/pages.js` | Library | Validates forward cursors and combines overlapping pages by ID for Tasks, history exports, the Inbox and agent mailboxes. |
 | `shared/time.js` | Library | Local clock times, short dates and elapsed labels for chat, tasks, questions, the Inbox and read receipts. |
 | `chat/conversation-view.js` | Library | Saved or preset avatars and the stable fallback profile icon. |
 | `shared/dom.js` | Library | Shared DOM helpers. `el(tag, attributes, text)` and `button(text, attributes, onClick)` take HTML attributes or a class string. Also owns selectors, icons, activity marks and child reconciliation. |
@@ -104,7 +105,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `messages/message-reactions.js` | Library | Message reaction rows, metadata cache and per-message writes and retries. |
 | `messages/reaction-popovers.js` | Library | Emoji search, picker and the list of people who reacted. |
 | `shared/modal.js` | Library | The shared form dialog, one-time secret display and toast for the sign-in page and Access. |
-| `chat/paged-feed.js` | Library | Paged history shared by the chat transcript, its reply thread, Tasks, the Inbox and the agent mailbox: cursors, older pages, merging and de-duplication. |
+| `chat/paged-feed.js` | Library | Paged history for chat and reply threads, including older pages and live arrivals. |
 | `shared/pwa.js` | Library | Install action, offline banner, viewport sizing and visibility-aware refresh for chat, Settings, Help and the Inbox badge. |
 | `messages/read-receipts.js` | Library | Fetches and shows who has read a message in a hover or pinned popover. |
 | `settings/receiving-status.js` | Library | Connection diagnostics and wake status, using the same observations and refresh timer as the Agents tab. Keep filters and detail actions mounted across refreshes so keyboard focus stays put. |
@@ -116,6 +117,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `settings/settings-content.js` | Library | Settings content and controls: instruction text, the profile icon picker, status text, copy fields and focus-keeping re-renders. |
 | `tasks/task-actions.js` | Library | Task action labels, allowed transitions and permission checks shared by the detail pane and conflict review. |
 | `tasks/task-roster.js` | Library | Task names, avatars and eligible assignees. Refreshes membership from conversation metadata without loading messages. |
+| `tasks/task-list.js` | Library | Validates and groups pages. Reuses rows by task ID and revision, with current due and completion labels. |
 | `tasks/task-row.js` | Library | Renders task rows and formats assignee and blocker labels. |
 | `tasks/task-refresh.js` | Library | Groups visible task links by ID, limits concurrency and discards results after an identity change. |
 | `tasks/task-cards.js` | Library | Task cards in chat, plus the task DOM, icon, status and due helpers shared with the Tasks section. |
@@ -124,7 +126,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `tasks/task-dialogs.js` | Library | Editor, action and retry dialogs share one submission path. Pending saves reuse the original payload and key. Changing accounts invalidates the open form. |
 | `tasks/task-editor.js` | Library | Title, details, assignment and the fields to save after an edit or reviewed conflict. |
 | `tasks/tasks-store.js` | Library | Session-stored task drafts and exact uncertain writes, keyed by identity. |
-| `tasks/tasks.js` | Library | Task navigation, grouping and refreshes. The panel owns visibility and the store owns identity. A null list means the first page has yet to load. |
+| `tasks/tasks.js` | Library | Task navigation, page reads and refreshes. The panel owns visibility and the store owns identity. A null list means the first page has yet to load. |
 | `settings/wake-dialog.js` | Library | Settings dialog for agent wake notifications. Each opening uses fresh connection details to select the saved method. Refreshes preserve the owner’s choice. |
 | `settings/wake-status.js` | Library | Wake and subscription status summaries for Settings and the wake dialog. |
 | `chat/working-agents.js` | Library | Pure helpers for agents working: entries moved onto the page's clock, expiry, the "Muse and Grok Bot are working" sentence and the picked-up count. |

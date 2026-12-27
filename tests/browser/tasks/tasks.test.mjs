@@ -1016,7 +1016,7 @@ test('a failed filter change clears rows and pagination from the previous filter
     const response = await route.fetch();
     await route.fulfill({
       response,
-      json: { ...(await response.json()), has_more: true, next_cursor: 'open-only' },
+      json: { ...(await response.json()), has_more: true },
     });
   });
   await tasks(page);

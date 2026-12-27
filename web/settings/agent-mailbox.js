@@ -2,7 +2,7 @@
 // Settings agent mailbox view: paged list of an agent's messages with detail pane and back
 // navigation.
 import { $, $$, el, button } from '../shared/dom.js';
-import { appendPage } from '../chat/paged-feed.js';
+import { appendPage } from '../shared/pages.js';
 import { unauthorized } from '../shared/api-client.js';
 import { keepFocus, tree, say } from './settings-content.js';
 

@@ -1,6 +1,5 @@
 // @ts-check
-// Paged history shared by the chat transcript, its reply thread and the paged lists
-// (Tasks, Inbox, agent mailbox): cursors, older pages, merging and de-duplication.
+// The channel transcript and its reply thread share the same history cursors.
 
 /**
  * @typedef {{ id: string, seq?: number | string }} PagedItem
@@ -19,17 +18,6 @@ export const emptyHistory = () => ({
   loaded: false,
   busy: false,
 });
-
-/**
- * Appends a later page to a list, skipping items it already holds.
- * @template {{ id: string }} T
- * @param {T[]} items
- * @param {T[]} page
- */
-export const appendPage = (items, page) => {
-  const existing = new Set(items.map((item) => item.id));
-  return [...items, ...page.filter((item) => !existing.has(item.id))];
-};
 
 /**
  * The mode a load runs in, or its result when there is nothing to load: false while another load

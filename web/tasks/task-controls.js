@@ -18,3 +18,10 @@ export function iconButton(label, action, symbol) {
   node.append(icon(symbol), el('span', 'sr-only', label));
   return node;
 }
+
+/** @param {...Node} children */
+export function empty(...children) {
+  const node = el('div', 'tasks-empty');
+  node.append(...children);
+  return node;
+}
