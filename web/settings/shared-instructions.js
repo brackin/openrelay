@@ -23,8 +23,26 @@ function draftProblem(text, changed) {
 
 /** @param {Skill} skill */
 function validateSkill(skill) {
-  if (!Number.isSafeInteger(skill.version) || typeof skill.instructions !== 'string')
+  if (
+    !Number.isSafeInteger(skill.version) ||
+    skill.version < 1 ||
+    typeof skill.instructions !== 'string' ||
+    !skill.instructions.trim()
+  )
     throw new Error('The shared instructions are unavailable. Please try again.');
+}
+
+/** Published text is trimmed. An unchanged save returns the original revision.
+ * @param {Skill & {created:boolean}} result @param {Skill} original @param {string} draft */
+function confirmPublication(result, original, draft) {
+  validateSkill(result);
+  const changed = draft.trim() !== original.instructions.trim();
+  if (
+    result.created !== changed ||
+    result.version !== original.version + Number(changed) ||
+    result.instructions.trim() !== draft.trim()
+  )
+    throw new Error('Couldn’t confirm the shared instructions. Your draft is unchanged.');
 }
 
 export class SharedInstructions {
@@ -200,12 +218,15 @@ export class SharedInstructions {
     setBusy(true);
     setError();
     showResult('');
+    const original = this.original,
+      instructions = this.editor.value;
     try {
       const result = await api('/coordination', {
         method: 'PUT',
-        data: { instructions: this.editor.value, expected_version: this.original.version },
+        data: { instructions, expected_version: original.version },
       });
       if (!current()) return;
+      confirmPublication(result, original, instructions);
       this.editing = false;
       this.display(result, true);
       showResult(

@@ -1,7 +1,7 @@
 // @ts-check
 // Recovery also needs the original setup secret or invitation. Never keep either in browser storage.
 /** @import { Api } from './api-client.js' */
-import { humanAccount } from './browser-session.js';
+import { humanAccount, issuedCredential } from './browser-session.js';
 
 export const SETUP_PROOF = 'openrelay.recovery.setup';
 const LEGACY_INVITE = 'openrelay.recovery.invite';
@@ -26,7 +26,7 @@ function savedProof(slot) {
 function issuedAccount(result, kind) {
   const person = humanAccount(result);
   const key = result.access_key;
-  if (person.kind !== kind || typeof key !== 'string' || !/^agt_[0-9a-f]{64}$/.test(key))
+  if (person.kind !== kind || !issuedCredential(key, 'access'))
     throw new Error(
       'Couldn’t confirm your access key. Try again in this tab with the same details.',
     );

@@ -19,6 +19,7 @@ test('explicit sign-out removes only that identity’s current and legacy privat
     ['openrelay.drafts.owner', 'legacy'],
     ['openrelay-drafts:owner', 'chat'],
     ['openrelay-agent-tests:owner', 'test IDs'],
+    ['openrelay-credential-requests:owner', 'operation IDs'],
     ['openrelay-skill-draft:owner', 'instructions'],
     ['openrelay-drafts:other', 'another identity'],
     ['unrelated-setting', 'keep'],

@@ -39,7 +39,9 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `../public/sw.js` | Entry point | Service worker for browser push only: shows notifications and opens them after an identity check. It caches nothing and deletes old offline-shell caches. |
 | `inbox/inbox-badge.js` | Library | Shared Inbox unread count and browser push restore. |
 | `help.js` | Entry point | Help section tracking and the shared Inbox badge. |
-| `settings/access.js` | Library | Workspace navigation, directory refresh, keys, invitations, export and connection diagnostics. |
+| `settings/access.js` | Library | Workspace navigation, directory refresh, keys, invitations and connection diagnostics. |
+| `settings/credential-requests.js` | Library | Reuse a pending key or invitation request in this tab. The one-time secret stays out of storage. |
+| `settings/history-export.js` | Library | Fetch a fresh directory, threads and messages. Verify each page before creating a download. |
 | `settings/access-people.js` | Library | Workspace contact cards, signed-in profile and profile editor. |
 | `settings/agent-activity.js` | Library | Derives the activity dot, label and tooltip from the last recorded action. |
 | `settings/invitation-watch.js` | Library | Follows one owner invitation through retries and reloads using a non-secret request ID. |

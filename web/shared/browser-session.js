@@ -3,6 +3,13 @@
 /** @import { Person } from '../types.js' */
 /** @import { Api } from './api-client.js' */
 
+/** Only newly minted credentials use this format. Keep accepting existing keys for sign-in.
+ * @param {unknown} secret @param {'access' | 'invite'} kind @returns {secret is string} */
+export function issuedCredential(secret, kind) {
+  const pattern = kind === 'access' ? /^agt_[0-9a-f]{64}$/ : /^agi_[0-9a-f]{64}$/;
+  return typeof secret === 'string' && pattern.test(secret);
+}
+
 /** @param {{principal?: Person}} result @param {string} [expected] */
 export function humanAccount({ principal }, expected) {
   if (
