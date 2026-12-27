@@ -131,9 +131,9 @@ const eventStreamStatus = (env: Env, id: string, active: number) => {
   return { supported: true, connected: connections > 0, connections };
 };
 
-export async function receivingStatus(env: Env) {
+function receivingAgents(env: Env) {
   // Without the partial index SQLite 3.54 can count by scanning the recipient's entire ACK history.
-  const results = many(
+  return many(
     env.DB,
     shape({
       id: text,
@@ -159,6 +159,10 @@ export async function receivingStatus(env: Env) {
     LEFT JOIN agent_context_activity ctx ON ctx.principal_id=p.id
     WHERE p.kind='agent' ORDER BY p.active DESC, p.created_at, p.id LIMIT 200`,
   );
+}
+
+export async function receivingStatus(env: Env) {
+  const results = receivingAgents(env);
   // Use the sequence already selected per agent. Several agents can share the same oldest message.
   const oldest = results.flatMap(({ oldest_pending_seq }) =>
     oldest_pending_seq === null ? [] : [oldest_pending_seq],

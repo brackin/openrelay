@@ -109,14 +109,11 @@ export type Raw = {
   attempt?: string;
   expected?: string | number;
 };
-type Spec<
-  C,
+type Route<
   P extends z.ZodObject,
   Q extends z.ZodObject,
   B extends z.ZodType,
   K extends KeySource | undefined,
-  T,
-  V,
 > = Docs &
   Endpoint & {
     params?: P;
@@ -136,10 +133,21 @@ type Spec<
     /** The 409 identity_changed message when expected_principal_id names someone other than the caller. A read
      * takes it from the query after refusing repeated parameters; a write from the body. Either is checked before other fields. */
     identity?: string;
-    /** Access checks that must pass before the body is read; run() receives what they return. */
-    admit?: (c: C, params: z.output<P>) => V;
-    run: (c: C, input: Input<P, Q, B, K>, admitted: Awaited<V>) => Reply<T> | Promise<Reply<T>>;
   };
+
+type Spec<
+  C,
+  P extends z.ZodObject,
+  Q extends z.ZodObject,
+  B extends z.ZodType,
+  K extends KeySource | undefined,
+  T,
+  V,
+> = Route<P, Q, B, K> & {
+  /** Access checks that must pass before the body is read; run() receives what they return. */
+  admit?: (c: C, params: z.output<P>) => V;
+  run: (c: C, input: Input<P, Q, B, K>, admitted: Awaited<V>) => Reply<T> | Promise<Reply<T>>;
+};
 /** A registry entry with its types closed over. */
 export type Operation = Docs & {
   method: Method;
@@ -232,56 +240,58 @@ function matcher(template: string, params: z.ZodObject) {
   };
 }
 /** Checks a signed-in caller before its body is read, and its identity fence. */
-type Guards<C> = { before(c: C): void; identity(c: C, expected: unknown): void };
-function definition<
-  C extends Context,
-  P extends z.ZodObject,
-  Q extends z.ZodObject,
-  B extends z.ZodType,
-  K extends KeySource | undefined,
-  T,
-  V,
->(spec: Spec<C, P, Q, B, K, T, V>, guards: Guards<C>) {
-  // TypeScript cannot relate an omitted part to its generic default, so the defaults are typed once here.
-  const params = (spec.params ?? empty) as P,
-    query = (spec.query ?? empty) as Q,
-    body = (spec.body ?? none) as B;
-  const { run, read = jsonBody, admit: checkAccess, identity, ...route } = spec;
-  const admit = (checkAccess ?? (() => undefined)) as (c: C, params: z.output<P>) => V;
-  const { key, origin = false, fence = false } = route;
+type Guards<C> = {
+  before(c: C): void;
+  identity(c: C, expected: unknown): void;
+  write?: <T>(c: C, body: unknown, run: () => T) => T;
+};
+function hasReceiverFence(request: Request) {
+  return (
+    request.headers.has('X-OpenRelay-Receiver') || request.headers.has('X-AgentPeerChat-Receiver')
+  );
+}
+// At registration, Spec checks each handler against its own inferred schema
+// outputs. Dispatch keeps the schemas and handlers together and parses before calling.
+type RegisteredSpec<C, T> = Route<z.ZodObject, z.ZodObject, z.ZodType, KeySource | undefined> & {
+  admit?(this: void, c: C, params: Record<string, unknown>): unknown;
+  run(
+    this: void,
+    c: C,
+    input: Input<z.ZodObject, z.ZodObject, z.ZodType, KeySource | undefined>,
+    admitted: unknown,
+  ): Reply<T> | Promise<Reply<T>>;
+};
+function definition<C extends Context, T>(spec: RegisteredSpec<C, T>, guards: Guards<C>) {
+  const { run, read = jsonBody, admit, identity, ...route } = spec;
+  const { params = empty, query = empty, body = none } = spec;
+  const { key } = route;
+  const origin = route.origin === true,
+    fence = route.fence === true;
   const { method, path } = route.client === undefined ? route : ROUTES[route.client];
-  type Key = Input<P, Q, B, K>['key'];
   const readQuery = queryReader(query);
   const readKey = key && keyReader(key);
+  const identityInQuery = identity !== undefined && spec.body === undefined;
+  const recheck = (request: Request) => fence || (method !== 'GET' && hasReceiverFence(request));
+  const write = spec.once === true ? guards.write : undefined;
   // HTTP and MCP must reject the same request at the same step. Check access, origin
   // and receiver fencing before reading the body, then identity and key before parsing it.
   async function execute(c: C, raw: Record<string, string>) {
     const search = c.url.searchParams;
-    const checkIdentity =
-      identity !== undefined && spec.body === undefined
-        ? () => guards.identity(c, search.get('expected_principal_id') ?? undefined)
-        : undefined;
+    const checkIdentity = identityInQuery
+      ? () => guards.identity(c, search.get('expected_principal_id') ?? undefined)
+      : undefined;
     const values = readQuery(search, checkIdentity);
     const found = parse(params, raw);
-    const admitted = await admit(c, found);
+    const admitted = await admit?.(c, found);
     if (origin) checkOrigin(c.request);
     guards.before(c);
     const input = await readBody(c.request, spec.body, read);
     if (identity !== undefined && record(input)) guards.identity(c, input.expected_principal_id);
     // Parsing can yield. Revalidate immediately before the synchronous write.
-    if (
-      fence ||
-      (method !== 'GET' &&
-        (c.request.headers.has('X-OpenRelay-Receiver') ||
-          c.request.headers.has('X-AgentPeerChat-Receiver')))
-    )
-      guards.before(c);
-    const idempotency = readKey?.(c.request, input) as Key;
-    return run(
-      c,
-      { params: found, query: values, body: parse(body, input), key: idempotency },
-      admitted,
-    );
+    if (recheck(c.request)) guards.before(c);
+    const key = readKey?.(c.request, input);
+    const parsed = { params: found, query: values, body: parse(body, input), key };
+    return write ? write(c, parsed.body, () => run(c, parsed, admitted)) : run(c, parsed, admitted);
   }
   return {
     ...route,
@@ -300,6 +310,31 @@ function definition<
     },
     operationId: `${method.toLowerCase()}_${path.replace(/[^a-zA-Z0-9]/g, '_')}`,
     match: matcher(path, params),
+  };
+}
+function signedGuards({
+  fence,
+  identity,
+}: {
+  fence?: boolean;
+  identity?: string;
+}): Guards<SignedIn> {
+  return {
+    before: (c) => {
+      if (fence === true || c.request.method !== 'GET') checkReceiverFence(c.request, c.env, c.p);
+    },
+    identity: (c, expected) => {
+      if (expected !== undefined && expected !== c.p.id)
+        fail(409, 'identity_changed', identity ?? '');
+    },
+    write(c, body, run) {
+      return receiverWrite(c, () => {
+        beginWrite(c, body);
+        const result = run();
+        if (result instanceof Promise) throw Error('A guarded write must be synchronous');
+        return result;
+      });
+    },
   };
 }
 /** A signed-in operation. HTTP enrollment is handled by the route table. */
@@ -321,30 +356,7 @@ export function operation<
   },
 ) {
   const { mcp, auth, mcpChannels, ...rest } = spec;
-  const op = definition<SignedIn, P, Q, B, K, T, V>(
-    {
-      ...rest,
-      run(c, input, admitted) {
-        if (rest.once !== true) return rest.run(c, input, admitted);
-        return receiverWrite(c, () => {
-          beginWrite(c, input.body);
-          const result = rest.run(c, input, admitted);
-          if (result instanceof Promise) throw Error('A guarded write must be synchronous');
-          return result;
-        });
-      },
-    },
-    {
-      before: (c) => {
-        if (rest.fence === true || c.request.method !== 'GET')
-          checkReceiverFence(c.request, c.env, c.p);
-      },
-      identity: (c, expected) => {
-        if (expected !== undefined && expected !== c.p.id)
-          fail(409, 'identity_changed', rest.identity ?? '');
-      },
-    },
-  );
+  const op = definition<SignedIn, T>(rest, signedGuards(rest));
   /** Runs the operation for a signed-in caller, such as an MCP session, as a request to its own path would. */
   async function invoke(caller: SignedIn, raw: Raw): Promise<T> {
     const { url, request } = selfRequest(op, caller, raw);

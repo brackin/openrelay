@@ -59,6 +59,15 @@ export function mentionTargets(stored: string | null | undefined): string[] {
   const targets = parseJsonColumn(present(stored) ? stored : '[]');
   return isTargets(targets) ? targets : [];
 }
+function messageAudience(mentions: StoredMessage['mentions'], audience: unknown) {
+  const targets = mentionTargets(mentions);
+  return {
+    ...(targets.length > 0 ? { mentions: targets } : {}),
+    ...(audience === 'all' && targets.length ? { notify: 'all' as const } : {}),
+    ...(audience === 'inherited' ? { inherited: true as const } : {}),
+    ...(audience === 'review' ? { requires_recipients: true as const } : {}),
+  };
+}
 // Keep metadata selected by each caller, but never expose the private retry hash.
 export function decodeMessage<T extends StoredMessage>(row: T) {
   const {
@@ -73,16 +82,12 @@ export function decodeMessage<T extends StoredMessage>(row: T) {
     revision,
     ...message
   } = row;
-  const targets = mentionTargets(mentions);
   return {
     ...message,
     ...(typeof revision === 'number' ? { revision } : {}),
     ...(present(reply_to) ? { reply_to } : {}),
     ...(present(topic_root_id) ? { topic_root_id } : {}),
-    ...(targets.length > 0 ? { mentions: targets } : {}),
-    ...(audience === 'all' && targets.length ? { notify: 'all' as const } : {}),
-    ...(audience === 'inherited' ? { inherited: true as const } : {}),
-    ...(audience === 'review' ? { requires_recipients: true as const } : {}),
+    ...messageAudience(mentions, audience),
     ...(typeof edited_at === 'string' && present(edited_at) ? { edited_at } : {}),
     content: parseJsonColumn(content),
   };
@@ -210,14 +215,29 @@ function getMessage(db: Db, id: string) {
 }
 
 type PageOptions = { after: string; limit: number };
-export function listInbox(
-  db: Db,
-  principal: string,
-  options: PageOptions & { include_acked: boolean; attention_only: boolean },
-  turn?: string,
-  managed = false,
-) {
-  const { after, limit, include_acked, attention_only } = options;
+type InboxOptions = PageOptions & {
+  include_acked: boolean;
+  attention_only: boolean;
+  turn: string | undefined;
+  managed: boolean;
+};
+
+function warnSkippedPending(db: Db, principal: string, options: InboxOptions) {
+  const cursor = Number(options.after);
+  if (cursor <= 0 || options.include_acked || options.turn !== undefined || options.managed) return;
+  if (
+    exists(
+      db,
+      `SELECT 1 FROM deliveries WHERE recipient_id=? AND acked_at IS NULL AND message_seq<=? ${options.attention_only ? 'AND wake_requested=1' : ''}`,
+      principal,
+      cursor,
+    )
+  )
+    console.warn(JSON.stringify({ code: 'inbox_cursor_skipped_pending', principal_id: principal }));
+}
+
+export function listInbox(db: Db, principal: string, options: InboxOptions) {
+  const { after, limit, include_acked, attention_only, turn, managed } = options;
   const cursor = Number(after);
   const rows = many(
     db,
@@ -239,20 +259,7 @@ export function listInbox(
     ...(turn === undefined ? [] : [turn]),
     limit + 1,
   );
-  if (
-    cursor > 0 &&
-    !rows.length &&
-    !include_acked &&
-    turn === undefined &&
-    !managed &&
-    exists(
-      db,
-      `SELECT 1 FROM deliveries WHERE recipient_id=? AND acked_at IS NULL AND message_seq<=? ${attention_only ? 'AND wake_requested=1' : ''}`,
-      principal,
-      cursor,
-    )
-  )
-    console.warn(JSON.stringify({ code: 'inbox_cursor_skipped_pending', principal_id: principal }));
+  if (!rows.length) warnSkippedPending(db, principal, options);
   return messagePage(rows, cursor, limit);
 }
 

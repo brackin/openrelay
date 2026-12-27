@@ -218,6 +218,15 @@ function updateNotices(written: Written, current: Task, notice: TaskEvent | null
   if (available && !wasAvailable) postEvent(written, 'available');
   else if (notice) postEvent(written, notice);
   if (wasAvailable && !available) withdrawNotices(written, 'available');
+  withdrawReplacedNotices(written, current, notice);
+}
+
+function withdrawReplacedNotices(
+  written: Written,
+  current: Task,
+  notice: TaskEvent | null | undefined,
+) {
+  const { task } = written;
   if (
     current.requested_to !== null &&
     (task.archived || task.requested_to !== current.requested_to || task.status === 'done')

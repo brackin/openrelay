@@ -6,11 +6,12 @@ import { importSource } from '../../../scripts/build/source-bundle.mjs';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { migrate, openDatabase } from '../../../server/sqlite.mjs';
 
-const { worker, handleMcp, hash, toolInput, z } = await importSource(`
+const { worker, handleMcp, hash, toolInput, selfRequest, z } = await importSource(`
   export {default as worker} from './src/index.ts';
   export {handleMcp} from './src/mcp/mcp.ts';
   export {hash} from './src/security.ts';
   export {toolInput} from './src/operations.ts';
+  export {selfRequest} from './src/operation-mcp.ts';
   export {z} from 'zod/v4';
 `);
 const origin = 'https://mcp.example.test';
@@ -24,6 +25,41 @@ const initialize = {
     capabilities: {},
   },
 };
+
+test('nested MCP requests inherit fences and allow explicit operation values to take precedence', () => {
+  const headers = {
+    Authorization: 'Bearer fixture',
+    'X-OpenRelay-Receiver': 'lease',
+    'X-AgentPeerChat-Receiver': 'retired',
+    'X-OpenRelay-Turn': 'outer',
+    'X-OpenRelay-Input': 'input',
+    'Idempotency-Key': 'parent-key',
+    'If-Match': '5',
+    Cookie: 'private',
+  };
+  const caller = { url: new URL(origin), request: new Request(origin, { headers }) };
+  const nested = (method, raw = {}) =>
+    selfRequest({ method, path: '/messages' }, caller, raw).request.headers;
+  const read = nested('GET');
+  assert.equal(read.get('Idempotency-Key'), null);
+  assert.equal(read.get('Cookie'), null);
+  for (const name of [
+    'Authorization',
+    'X-OpenRelay-Receiver',
+    'X-AgentPeerChat-Receiver',
+    'X-OpenRelay-Turn',
+    'X-OpenRelay-Input',
+    'If-Match',
+  ])
+    assert.equal(read.get(name), headers[name], name);
+  assert.equal(nested('POST').get('Idempotency-Key'), 'parent-key');
+  const write = nested('PATCH', { attempt: 'own', key: 'child-key', expected: 0 });
+  assert.equal(write.get('Idempotency-Key'), 'child-key');
+  assert.equal(write.get('If-Match'), '0');
+  assert.equal(write.get('X-OpenRelay-Turn'), 'own');
+  assert.equal(caller.request.headers.get('X-OpenRelay-Turn'), 'outer');
+  assert.throws(() => nested('POST', { key: 'invalid\nkey' }), /printable ASCII/);
+});
 
 async function fixture(t) {
   const db = openDatabase(':memory:');

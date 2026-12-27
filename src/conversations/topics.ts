@@ -192,6 +192,53 @@ const catchUp = operation({
   },
 });
 
+// Viewer-specific follow and read state comes from the same snapshot as the topic revision.
+function topicState(env: Env, p: Principal, root: ReturnType<typeof rootAccess>) {
+  const state = one(
+    env.DB,
+    shape({
+      following_revision: num,
+      topic_revision: num,
+      last_seq: num,
+      closed_at: maybe(text),
+      following: num,
+      read_seq: num,
+    }),
+    `SELECT COALESCE((SELECT revision FROM topic_versions WHERE root=?),0) topic_revision,${latestSequence} AS last_seq,
+        (SELECT closed_at FROM closed_topics WHERE topic_root_id=?) AS closed_at,
+        COALESCE((SELECT revision FROM topic_followers WHERE topic_root_id=? AND principal_id=?),0) AS following_revision,
+        EXISTS(SELECT 1 FROM topic_followers WHERE topic_root_id=? AND principal_id=? AND following<>0) AS following,
+        COALESCE((SELECT read_seq FROM topic_read_state WHERE topic_root_id=? AND principal_id=?),0) AS read_seq`,
+    root.id,
+    root.seq,
+    root.id,
+    root.id,
+    root.id,
+    p.id,
+    root.id,
+    p.id,
+    root.id,
+    p.id,
+  );
+  const {
+    topic_revision = 0,
+    following_revision = 0,
+    following,
+    last_seq = root.seq,
+    read_seq = 0,
+    closed_at = null,
+  } = state ?? {};
+  return {
+    topic_revision,
+    ...(following_revision > 0 ? { following_revision } : {}),
+    following: following === 1,
+    last_seq,
+    read_seq,
+    peer_reads: peerReads(env.DB, p.id, root.thread_id, root.id),
+    ...(closed_at === null ? {} : { closed_at }),
+  };
+}
+
 const readTopic = operation({
   client: 'read_topic',
   ...topicAccess,
@@ -229,46 +276,14 @@ const readTopic = operation({
       WHERE f.topic_root_id=? AND f.following=1 ORDER BY p.created_at,p.id`,
           root.id,
         );
-    const state = one(
-      env.DB,
-      shape({
-        following_revision: num,
-        topic_revision: num,
-        last_seq: num,
-        closed_at: maybe(text),
-        following: num,
-        read_seq: num,
-      }),
-      `SELECT COALESCE((SELECT revision FROM topic_versions WHERE root=?),0) topic_revision,${latestSequence} AS last_seq,
-        (SELECT closed_at FROM closed_topics WHERE topic_root_id=?) AS closed_at,
-        COALESCE((SELECT revision FROM topic_followers WHERE topic_root_id=? AND principal_id=?),0) AS following_revision,
-        EXISTS(SELECT 1 FROM topic_followers WHERE topic_root_id=? AND principal_id=? AND following<>0) AS following,
-        COALESCE((SELECT read_seq FROM topic_read_state WHERE topic_root_id=? AND principal_id=?),0) AS read_seq`,
-      root.id,
-      root.seq,
-      root.id,
-      root.id,
-      root.id,
-      p.id,
-      root.id,
-      p.id,
-      root.id,
-      p.id,
-    );
+    const { topic_revision, ...state } = topicState(env, p, root);
     const result = {
-      ...(p.kind === 'owner' ? { topic_revision: state?.topic_revision ?? 0 } : {}),
+      ...(p.kind === 'owner' ? { topic_revision } : {}),
       root: withMessageMetadata(env, p, [decodeMessage(root)])[0],
       thread_id: root.thread_id,
       ...withPageMetadata(env, p, page),
       followers,
-      ...((state?.following_revision ?? 0) > 0
-        ? { following_revision: state?.following_revision }
-        : {}),
-      following: state?.following === 1,
-      last_seq: state?.last_seq ?? root.seq,
-      read_seq: state?.read_seq ?? 0,
-      peer_reads: peerReads(env.DB, p.id, root.thread_id, root.id),
-      ...(state?.closed_at == null ? {} : { closed_at: state.closed_at }),
+      ...state,
       ...ownerQuestionField(env, root.id),
     };
     const output = projectMessagePage(env, result, query.compact);

@@ -14,6 +14,7 @@ import {
   operation,
   reply,
   type Operation,
+  type SignedIn,
 } from '../operations';
 import { date, nullableId } from '../api-schemas';
 import { BrowserWorkingThread } from '../status-schemas';
@@ -197,6 +198,23 @@ const statusFields = {
     .describe('The conversation it is about; omit to show it wherever you are working.'),
 };
 
+function workingAttempt({ env, p, request }: SignedIn, clearing: boolean) {
+  const turn = request.headers.get('X-OpenRelay-Turn');
+  const prior = one(
+    env.DB,
+    shape({ attempt: maybe(text), updated_at: text }),
+    'SELECT attempt,updated_at FROM agent_working_status WHERE principal_id=?',
+    p.id,
+  );
+  checkVersion(request, prior?.updated_at ?? '0');
+  if (turn === null) return null;
+  guardTurn(env.DB, p.id, turn);
+  const attempt = hash(turn);
+  if (clearing && prior && prior.attempt !== attempt)
+    fail(409, 'version_conflict', 'The current working status belongs to another turn.');
+  return attempt;
+}
+
 const setWorkingStatus = operation({
   once: true,
   headers: { ...turnHeader, ...ifMatch('working status updated_at, or 0 if absent') },
@@ -239,23 +257,12 @@ const setWorkingStatus = operation({
     thread_id: nullableId,
     updated_at: date,
   }),
-  run({ env, p, request }, { body }) {
+  run(c, { body }) {
+    const { env, p } = c;
     if (p.kind !== 'agent') fail(403, 'agent_required', 'Only an agent has a working status.');
     const threadId = body.thread_id ?? null;
     if (threadId !== null) threadAccess(env, threadId, p);
-    const turn = request.headers.get('X-OpenRelay-Turn');
-    const prior = one(
-      env.DB,
-      shape({ attempt: maybe(text), updated_at: text }),
-      'SELECT attempt,updated_at FROM agent_working_status WHERE principal_id=?',
-      p.id,
-    );
-    checkVersion(request, prior?.updated_at ?? '0');
-    if (turn !== null) {
-      guardTurn(env.DB, p.id, turn);
-      if (!body.text && prior && prior.attempt !== hash(turn))
-        fail(409, 'version_conflict', 'The current working status belongs to another turn.');
-    }
+    const attempt = workingAttempt(c, !body.text);
     const updatedAt = new Date().toISOString();
     run(
       env.DB,
@@ -264,7 +271,7 @@ const setWorkingStatus = operation({
       threadId,
       body.text,
       updatedAt,
-      turn === null ? null : hash(turn),
+      attempt,
     );
     return reply({ text: body.text, thread_id: threadId, updated_at: updatedAt });
   },

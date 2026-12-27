@@ -251,7 +251,7 @@ const createPairing = operation({
     const principal = tx(env.DB, () => {
       if (
         body.request_id !== undefined &&
-        (reserve(env.DB, p.id, 'pairing', body.request_id, body) ||
+        (reserve(env.DB, { actor: p.id, operation: 'pairing', key: body.request_id, body }) ||
           exists(
             env.DB,
             'SELECT 1 FROM pairings WHERE created_by=? AND request_id=?',

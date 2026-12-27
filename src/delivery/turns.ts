@@ -56,18 +56,17 @@ export function bindManagedReply(
   answer: { id: string; thread_id: string; replay?: boolean },
 ) {
   const turn = c.request.headers.get('X-OpenRelay-Turn');
-  const replay = answer.replay === true;
   const supplied = c.request.headers.get('X-OpenRelay-Input');
   if (inputId !== undefined && supplied !== null && inputId !== supplied) return changed();
-  const input = inputId ?? supplied ?? replyTo;
+  const explicit = inputId ?? supplied;
   if (turn === null) {
-    if (inputId !== undefined || supplied !== null)
-      fail(400, 'missing_turn', 'Supply the claim attempt with its input ID.');
+    if (explicit !== null) fail(400, 'missing_turn', 'Supply the claim attempt with its input ID.');
     return;
   }
-  if (input != null) return guardDelivery(c, input, answer.id, replay);
+  const input = explicit ?? replyTo;
+  if (input !== undefined) return guardDelivery(c, input, answer);
   const matched = directInput(c, turn, answer.thread_id);
-  if (matched) guardDelivery(c, matched.id, answer.id, replay);
+  if (matched) guardDelivery(c, matched.id, answer);
 }
 function directInput(c: SignedIn, turn: string, thread: string) {
   const candidates = many(
@@ -159,7 +158,22 @@ type Claim = {
   attempt: string;
   action: z.output<typeof fields.action>;
 };
-function claim(c: SignedIn, { item, attempt, action }: Claim): z.output<typeof result> {
+type Delivery = NonNullable<ReturnType<typeof claimInput>>;
+type ClaimState = z.output<typeof result>;
+
+// A release is the one way to reconcile a stale reservation after reading an
+// edit. A linked reply still needs confirmation and must never be discarded.
+function canRelease({ action, item, attempt }: Claim, message: Delivery) {
+  return (
+    action === 'release' &&
+    message.attempt === attempt &&
+    message.reply_id === null &&
+    item.revision === message.revision
+  );
+}
+
+function claim(c: SignedIn, request: Claim): ClaimState {
+  const { item, attempt } = request;
   const db = c.env.DB,
     recipient = c.p.id;
   const message = claimInput(db, recipient, item.message_id);
@@ -173,13 +187,7 @@ function claim(c: SignedIn, { item, attempt, action }: Claim): z.output<typeof r
     )
   )
     return 'changed';
-  // An operator can reconcile an interrupted turn after reading the new input.
-  if (
-    action === 'release' &&
-    message.attempt === attempt &&
-    message.reply_id === null &&
-    item.revision === message.revision
-  ) {
+  if (canRelease(request, message)) {
     run(
       db,
       'DELETE FROM delivery_turns WHERE recipient_id=? AND message_seq=? AND attempt=? AND reply_id IS NULL',
@@ -194,6 +202,17 @@ function claim(c: SignedIn, { item, attempt, action }: Claim): z.output<typeof r
     (message.prior !== null && message.prior !== item.revision)
   )
     return 'changed';
+  return claimCurrent(c, request, message);
+}
+
+// All decisions run inside the same receiverWrite transaction as the lookup.
+function claimCurrent(
+  c: SignedIn,
+  { item, attempt, action }: Claim,
+  message: Delivery,
+): ClaimState {
+  const db = c.env.DB,
+    recipient = c.p.id;
   if (message.reply_id !== null) {
     checkAnswer(c, item.message_id, message.reply_id);
     if (action !== 'confirm') return 'replied';
@@ -212,8 +231,8 @@ function claim(c: SignedIn, { item, attempt, action }: Claim): z.output<typeof r
 function reserveTurn(
   { env: { DB: db }, p: { id: recipient } }: SignedIn,
   { item, attempt }: Pick<Claim, 'item' | 'attempt'>,
-  message: NonNullable<ReturnType<typeof claimInput>>,
-): z.output<typeof result> {
+  message: Delivery,
+): ClaimState {
   const { conversation, epoch } = turnBudget(db, message, item.message_id);
   if (
     exists(
@@ -321,13 +340,22 @@ function guardManualAck(c: SignedIn, id: string) {
   console.warn(JSON.stringify({ code: 'ack_without_turn', recipient: c.p.id, message_id: id }));
 }
 
-// Run inside the reply or acknowledgment transaction, before the protected write.
-export function guardDelivery(c: SignedIn, id: string, answer?: string, replay = false) {
-  const attempt = c.request.headers.get('X-OpenRelay-Turn');
-  const db = c.env.DB;
-  if (attempt === null) return guardManualAck(c, id);
+// Adopt an exact pre-upgrade native reply only after send-message verified its
+// request digest. A matching key alone is never evidence of a reply.
+function legacyReply(c: SignedIn, input: string, answer: string) {
+  return exists(
+    c.env.DB,
+    'SELECT 1 FROM messages WHERE id=? AND sender_id=? AND reply_to=? AND idempotency_key=?',
+    answer,
+    c.p.id,
+    input,
+    'native-reply-' + input,
+  );
+}
+
+function claimedDelivery(c: SignedIn, id: string, attempt: string) {
   const delivery = one(
-    db,
+    c.env.DB,
     shape({ seq: num, revision: num, prior: num, acked_at: maybe(text), reply_id: maybe(text) }),
     `SELECT m.seq,${version} revision,w.revision prior,d.acked_at,w.reply_id FROM messages m
  JOIN deliveries d ON d.message_seq=m.seq JOIN delivery_turns w USING(recipient_id,message_seq)
@@ -337,36 +365,29 @@ export function guardDelivery(c: SignedIn, id: string, answer?: string, replay =
     hash(attempt),
   );
   if (!delivery || delivery.revision !== delivery.prior) return changed();
-  if (answer !== undefined) checkAnswer(c, id, answer);
-  else checkVersion(c.request, delivery.revision);
-  if (replay) {
-    if (delivery.reply_id === answer) return;
-    // Adopt an exact pre-upgrade native reply only after send-message verified
-    // its request digest. A matching key alone is never evidence of a reply.
-    if (
-      delivery.revision !== 0 ||
-      answer === undefined ||
-      !exists(
-        db,
-        'SELECT 1 FROM messages WHERE id=? AND sender_id=? AND reply_to=? AND idempotency_key=?',
-        answer,
-        c.p.id,
-        id,
-        'native-reply-' + id,
-      )
-    )
-      changed();
+  return delivery;
+}
+
+// Run inside the reply or acknowledgment transaction, before the protected write.
+export function guardDelivery(c: SignedIn, id: string, answer?: { id: string; replay?: boolean }) {
+  const attempt = c.request.headers.get('X-OpenRelay-Turn');
+  const db = c.env.DB;
+  if (attempt === null) return guardManualAck(c, id);
+  const delivery = claimedDelivery(c, id, attempt);
+  if (answer === undefined) return checkVersion(c.request, delivery.revision);
+  checkAnswer(c, id, answer.id);
+  if (answer.replay === true) {
+    if (delivery.reply_id === answer.id) return;
+    if (delivery.revision !== 0 || !legacyReply(c, id, answer.id)) return changed();
   }
-  if (answer !== undefined) {
-    if (delivery.acked_at !== null || delivery.reply_id !== null) return changed();
-    run(
-      db,
-      'UPDATE delivery_turns SET reply_id=? WHERE recipient_id=? AND message_seq=?',
-      answer,
-      c.p.id,
-      delivery.seq,
-    );
-  }
+  if (delivery.acked_at !== null || delivery.reply_id !== null) return changed();
+  run(
+    db,
+    'UPDATE delivery_turns SET reply_id=? WHERE recipient_id=? AND message_seq=?',
+    answer.id,
+    c.p.id,
+    delivery.seq,
+  );
 }
 export function guardTurn(db: Db, principal: string, attempt: string) {
   if (
