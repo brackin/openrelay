@@ -19,15 +19,17 @@ export async function readReceiving() {
     expected_principal_id: state.me.id,
     known_items: version ?? 'full',
   });
-  const { items, observed_at, items_version, unchanged } = await api('/agents/receiving?' + query);
+  const { items, observed_at, items_version, unchanged, full_channels } = await api(
+    '/agents/receiving?' + query,
+  );
   const observedAt = Date.parse(observed_at);
   if (Array.isArray(items)) {
     if (typeof items_version === 'string') receivingVersions.set(items, items_version);
-    return { items, observedAt };
+    return { items, observedAt, full_channels };
   }
   if (previous !== state.agents) return null;
   if (version && unchanged === true && version === items_version && Number.isFinite(observedAt))
-    return { items: previous, observedAt };
+    return { items: previous, observedAt, full_channels };
   throw new Error('The agent list is unavailable.');
 }
 

@@ -244,7 +244,10 @@ class ChannelDialog {
     if (!channel) throw new Error('Open the channel again.');
     const path = '/threads/' + encodeURIComponent(channel.id);
     if (mode === 'rename') {
-      const result = await api(path, { method: 'PATCH', data: { title } });
+      const result = await api(path, {
+        method: 'PATCH',
+        data: { title, expected_title: channel.title },
+      });
       return { ...channel, ...result.thread };
     }
     if (mode === 'add') {
@@ -253,7 +256,11 @@ class ChannelDialog {
     }
 
     if (mode !== 'delete') throw new Error('Choose a channel action.');
-    const data = { title: channel.title, last_message_seq: channel.last_message_seq ?? null };
+    const data = {
+      title: channel.title,
+      revision: channel.revision ?? 0,
+      last_message_seq: channel.last_message_seq ?? null,
+    };
     await api('/channels/' + encodeURIComponent(channel.id), { method: 'DELETE', data });
     return null;
   }
@@ -271,6 +278,20 @@ class ChannelDialog {
       void refresh(chat, true);
     } else if (error.status === 401) chat.actions.handleError(error);
     else this.showError(error.message);
+  }
+
+  /** @param {string} id @param {()=>boolean} current */
+  async reviewRename(id, current) {
+    try {
+      const result = await this.chat.api(threadMetadataPath(id));
+      if (!current()) return;
+      this.channel = result.thread;
+      this.showError(
+        `This channel is now “${result.thread.title}”. Review your proposed name and save again.`,
+      );
+    } catch (error) {
+      if (current()) this.failed(error);
+    }
   }
 
   async commit() {
@@ -295,7 +316,10 @@ class ChannelDialog {
       }
       void refresh(chat, true);
     } catch (error) {
-      if (current()) this.failed(error);
+      if (!current()) return;
+      if (mode === 'rename' && channel && error.code === 'version_conflict')
+        await this.reviewRename(channel.id, current);
+      else this.failed(error);
     } finally {
       if (current()) {
         this.busy = false;

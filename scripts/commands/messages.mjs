@@ -225,7 +225,11 @@ async function changeGroup(session) {
   requireArgs(args, 2);
   const members = await recipients(session, args.slice(1));
   return session.command === 'group'
-    ? request(route('create_thread'), { body: { title: args[0], members } })
+    ? request(route('create_thread'), {
+        send: true,
+        key: session.sendKey,
+        body: { title: args[0], members },
+      })
     : request(route('add_participants', args[0]), { body: { members } });
 }
 /** @param {Session} session */
@@ -251,6 +255,10 @@ async function acknowledge(session) {
   const receipt = await (args.length === 1
     ? request(route('ack_message', args[0]))
     : request(route('acknowledge_message'), { body: { message_ids: args } }));
+  if (receipt.not_delivered?.length)
+    console.warn(
+      JSON.stringify({ code: 'ack_partial', not_delivered: receipt.not_delivered.length }),
+    );
   // A receipt is one line whether or not it is piped, as send receipts are.
   session.compactOutput = true;
   return receipt;

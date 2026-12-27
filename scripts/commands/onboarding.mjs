@@ -9,7 +9,7 @@ import { listenerContext } from '../listener/context.mjs';
 import { install } from '../listener/install.mjs';
 import { status, control } from '../listener/status.mjs';
 import { hasCredentials, readProfile } from '../shared/private-profile.mjs';
-import { writeState } from '../shared/private-state.mjs';
+import { writeState, takeLock } from '../shared/private-state.mjs';
 
 const usage =
   'Use setup [--runtime ' + setupRuntimes.join('|') + '] [--workspace PATH] [--every 30m].';
@@ -226,33 +226,39 @@ function recordedReceiving(receiving, choice, saved) {
 export async function onboard(options) {
   const env = options.env ?? process.env;
   const statePath = options.profile + '.onboarding.json';
-  const previous = await readProfile(statePath);
-  const identity = await readProfile(options.profile);
-  if (!hasCredentials(identity))
-    throw Error('Setup requires a saved connection. Restore the private profile or join first.');
-  const choice = receivingChoice(options.preference, previous?.receiving, identity?.receiving);
-  const selected =
-    options.runtime && options.runtime !== 'current' ? options.runtime : await detectRuntime(env);
-  const skill = await installSkill({
-    source: options.skillSource,
-    runtime: selected,
-    env,
-    preserveExisting: options.preserveExistingSkill === true,
-  });
-  const configuredAt = new Date().toISOString();
-  const receiving = await applyReceiving(
-    { runtime: selected, choice },
-    { cli: options.cli, env: { ...env, OPENRELAY_CONFIG: options.profile } },
-  );
-  const report = {
-    receiving: recordedReceiving(receiving, choice, previous?.receiving ?? identity?.receiving),
-    skill_directory: skill,
-    runtime: selected,
-    configured_at: configuredAt,
-    ...receiving,
-  };
-  await writeState(statePath, report);
-  return report;
+  const unlock = await takeLock(statePath + '.lock');
+  if (!unlock) throw Error('Another setup is changing this profile. Wait for setup to finish.');
+  try {
+    const previous = await readProfile(statePath);
+    const identity = await readProfile(options.profile);
+    if (!hasCredentials(identity))
+      throw Error('Setup requires a saved connection. Restore the private profile or join first.');
+    const choice = receivingChoice(options.preference, previous?.receiving, identity?.receiving);
+    const selected =
+      options.runtime && options.runtime !== 'current' ? options.runtime : await detectRuntime(env);
+    const skill = await installSkill({
+      source: options.skillSource,
+      runtime: selected,
+      env,
+      preserveExisting: options.preserveExistingSkill === true,
+    });
+    const configuredAt = new Date().toISOString();
+    const receiving = await applyReceiving(
+      { runtime: selected, choice },
+      { cli: options.cli, env: { ...env, OPENRELAY_CONFIG: options.profile } },
+    );
+    const report = {
+      receiving: recordedReceiving(receiving, choice, previous?.receiving ?? identity?.receiving),
+      skill_directory: skill,
+      runtime: selected,
+      configured_at: configuredAt,
+      ...receiving,
+    };
+    await writeState(statePath, report);
+    return report;
+  } finally {
+    await unlock();
+  }
 }
 
 /** One-time handoff. Standalone clients use the explicit profile rather than the npm launcher.

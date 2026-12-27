@@ -253,6 +253,46 @@ async function standaloneInstall(t) {
   return { state, place, cli };
 }
 
+// Use this build's distribution and its real manifest. Only the installed version is
+// simulated so this regression runs offline, including from a source ZIP.
+test('0.2.0 discovers the claim upgrade, installs it and keeps its identity', async (t) => {
+  const { state, place, cli } = await standaloneInstall(t);
+  state.release = JSON.parse(await readFile('public/openrelay-release.json', 'utf8'));
+  state.advertised = state.release.version;
+  for (const { path } of Object.values(state.release.artifacts))
+    state.files[path] = await readFile('public' + path);
+  const previous = '0.2.0';
+  await writeFile(
+    cli,
+    (await readFile(cli, 'utf8')).replaceAll(JSON.stringify(current), JSON.stringify(previous)),
+  );
+  await writeFile(
+    join(place.directory, 'openrelay-client.json'),
+    JSON.stringify({ version: previous }),
+  );
+  const profile = await readFile(place.profile);
+  const check = await run(cli, ['update', '--check'], place.env);
+  assert.equal(check.code, 0, check.stderr);
+  const report = JSON.parse(check.stdout);
+  assert.equal(report.status, 'update_available');
+  assert.equal(report.current_version, previous);
+  assert.equal(report.latest_version, current);
+  const changes = report.changes.flatMap((note) => note.changes);
+  assert.ok(changes.some((line) => line.includes('openrelay claim ')));
+  for (const line of state.release.notes.find((note) => note.version === previous).changes)
+    assert.ok(!changes.includes(line), `already shipped: ${line}`);
+  assert.ok(!changes.some((line) => line.includes('openrelay receipts --thread')));
+  const update = await run(cli, ['update'], place.env);
+  assert.equal(update.code, 0, update.stderr);
+  assert.equal(JSON.parse(update.stdout).status, 'updated');
+  assert.deepEqual(await readFile(cli), state.files['/openrelay.mjs']);
+  assert.match((await run(cli, ['claim', '--help'], place.env)).stdout, /claim MESSAGE_ID/);
+  const me = await run(cli, ['me'], place.env);
+  assert.equal(me.code, 0, me.stderr);
+  assert.equal(JSON.parse(me.stdout).principal.id, 'agt_fixture');
+  assert.deepEqual(await readFile(place.profile), profile);
+});
+
 test('update --check reports the newer release and its changes without downloading or changing anything', async (t) => {
   const { state, place, cli } = await standaloneInstall(t);
   const before = await readFile(cli);
@@ -686,4 +726,40 @@ test('a successful listener check updates an installed package without a model t
   );
   assert.deepEqual(downloads(state), ['GET /openrelay-cli.tgz']);
   assert.equal((await run(cli, ['--version'], place.env)).stdout.trim(), newer);
+});
+
+test('an interrupted replacement stays repairable even when the executable already reports the new version', async (t) => {
+  const { place, cli } = await standaloneInstall(t);
+  const intercept = join(place.root, 'interrupt.mjs');
+  await writeFile(
+    intercept,
+    `
+ import fs from 'node:fs/promises';
+ import {syncBuiltinESMExports} from 'node:module';
+ const rename=fs.rename;
+ fs.rename=async(from,to)=>{
+   await rename(from,to);
+   if(String(from).includes('.openrelay-update-')&&to===await fs.realpath(process.env.TEST_INSTALLED_ENTRY))
+       process.kill(process.pid,'SIGKILL');
+ };
+ syncBuiltinESMExports();`,
+  );
+  const child = spawn(process.execPath, ['--import', intercept, cli, 'update'], {
+    env: { ...place.env, TEST_INSTALLED_ENTRY: cli },
+    stdio: 'ignore',
+  });
+  const [code, signal] = await once(child, 'close');
+  assert.equal(signal, 'SIGKILL', 'updater exit ' + code);
+  assert.equal((await run(cli, ['--version'], place.env)).stdout.trim(), newer);
+  const check = await run(cli, ['update', '--check'], place.env);
+  assert.equal(JSON.parse(check.stdout).status, 'update_available');
+  assert.equal(JSON.parse(await readFile(cli + '.update.pending', 'utf8')).version, newer);
+  const repaired = await run(cli, ['update'], place.env);
+  assert.equal(repaired.code, 0, repaired.stderr);
+  assert.equal(JSON.parse(repaired.stdout).status, 'updated');
+  await assert.rejects(stat(cli + '.update.pending'), { code: 'ENOENT' });
+  assert.equal(
+    JSON.parse((await run(cli, ['update', '--check'], place.env)).stdout).status,
+    'current',
+  );
 });

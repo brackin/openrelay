@@ -400,3 +400,41 @@ browserTest(
     );
   },
 );
+
+browserTest(
+  'a changed sign-in warns visibly and keeps the original send key until the account is verified',
+  async (f) => {
+    const { page, owner, team } = f;
+    await f.start();
+    const keys = [];
+    await page.route('**/api/v1/messages', async (route) => {
+      const request = route.request();
+      if (request.method() !== 'POST') return route.continue();
+      const headers = request.headers();
+      assert.equal(headers['x-openrelay-expected-principal'], owner.principal.id);
+      keys.push(headers['idempotency-key']);
+      // Exercise the real server refusal while leaving other reads on the original account.
+      if (keys.length === 1) headers['x-openrelay-expected-principal'] = 'another_human';
+      await route.continue({ headers });
+    });
+    const content = 'Keep this under my original account.';
+    await page.locator('#main-message').fill(content);
+    const first = page.waitForResponse(messagePosted);
+    await page.locator('#main-send').click();
+    assert.equal((await first).status(), 409);
+    await waitForAppIdle(page);
+    const alert = page.locator('#main-send-error');
+    assert.equal(await alert.isVisible(), true);
+    assert.match(await alert.innerText(), /account/i);
+    const draft = (await savedDrafts(page, owner)).get('thread:' + team.id);
+    assert.equal(draft.text, content);
+    assert.equal(draft.attempt.key, keys[0]);
+    assert.equal(savedCount(f, content), 0);
+    const retry = page.waitForResponse(messagePosted);
+    await page.locator('#main-send').click();
+    assert.equal((await retry).status(), 201);
+    assert.equal(keys.length, 2);
+    assert.equal(keys[1], keys[0]);
+    assert.equal(savedCount(f, content), 1);
+  },
+);

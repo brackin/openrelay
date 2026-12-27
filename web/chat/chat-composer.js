@@ -4,18 +4,12 @@
 // wiring their inputs, mention suggestions and menus. Sending itself is chat-send.js.
 /** @import { Draft, Message, Thread } from '../types.js' */
 /** @import { Chat, ChatState, PaneName } from './chat-state.js' */
+import { hasVisibleText } from '../../scripts/shared/message-text.mjs';
 import { MentionComposer } from '../messages/message-mentions.js';
 import { $, el, icon } from '../shared/dom.js';
 import { paintActivity, personAvatar } from './chat-presence.js';
 import { PANES, PANE_NAMES, customChannel, sharedChannel } from './chat-state.js';
-import {
-  canCompose,
-  hasVisibleText,
-  personName,
-  recipients,
-  selectedThread,
-  title,
-} from './chat-people.js';
+import { canCompose, personName, recipients, selectedThread, title } from './chat-people.js';
 import { draft, saveDrafts, switchReplyDraft } from './chat-drafts.js';
 import { actionButton } from './chat-dom.js';
 
@@ -144,6 +138,7 @@ function chooseTarget(chosen, id, checked) {
 }
 /** @param {PaneName} prefix */
 function clearFeedback(prefix) {
+  delete part(prefix, 'send-note').dataset.delivery;
   part(prefix, 'send-error').hidden = true;
   part(prefix, 'send-result').textContent = '';
 }
@@ -286,12 +281,20 @@ function renderSendControls(state, { prefix, value, thread }, { attention, busy 
   label.textContent = busy ? 'Sending…' : value.attempt ? 'Retry send' : PANES[prefix].action;
   button.dataset.state = busy ? 'busy' : value.attempt ? 'retry' : 'ready';
   part(prefix, 'send-note').textContent =
+    (!value.text && part(prefix, 'send-note').dataset.delivery) ||
     visibility(state, thread) + (attention.needsRecipient ? ' Choose who to notify.' : '');
 }
 // An uncertain attempt that is not running says so, unless its pending row already does.
 /** @param {ComposerView} view @param {boolean} busy */
 function renderUnconfirmed({ prefix, value }, busy) {
   if (!value.attempt || busy) return;
+  if (value.attempt.identityChanged) {
+    const warning = part(prefix, 'send-error');
+    warning.hidden = false;
+    warning.textContent =
+      'Your sign-in changed. Check the account and conversation before retrying.';
+    return;
+  }
   const preview = /** @type {HTMLElement | null} Rows are HTML elements. */ (
     $(PANES[prefix].list).querySelector('[data-send-key]')
   );

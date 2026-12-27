@@ -313,6 +313,7 @@ test('quiet pages span gaps without leaking excluded reactions through cursors o
   assert.equal(inbox.reaction_updates.next_cursor, String(middle));
   assert.equal(inbox.reaction_updates.has_more, true);
   const recent = (await f.call('/reactions/updates?limit=2')).data;
+  assert.equal(recent.history_truncated, true);
   assert.deepEqual(
     recent.items.map((item) => item.seq),
     [String(middle), String(last - 3n)],
@@ -470,6 +471,7 @@ test('reaction migration preserves existing messages and delivery state without 
     edited_at: null,
     audience: null,
   }));
+  before.native_wake_queue = before.native_wake_queue.map((row) => ({ ...row, event_body: null }));
   before.deliveries = before.deliveries.map((delivery) => ({ ...delivery, settled: 0 }));
   assert.deepEqual(await unchangedState(f), before);
   assert.deepEqual((await get(f, message)).data, { message_id: message.id, reactions: [] });

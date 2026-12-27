@@ -7,10 +7,15 @@ import { $ } from '../shared/dom.js';
 
 /** Whether the open thread is closed. @param {Chat} chat */
 export const isClosed = ({ state }) => Boolean(state.branch?.root.closed_at);
-/** A message carries closed_at only while its thread is closed. @param {{ closed_at?: string }} message @param {string | null | undefined} closedAt */
-export function setClosedAt(message, closedAt) {
-  if (closedAt) message.closed_at = closedAt;
+/** Apply the timestamp and the owner's write precondition as one snapshot.
+ * @param {{closed_at?:string,topic_revision?:number}} message
+ * @param {{closed_at?:string|null,topic_revision?:number}} snapshot */
+export function applyClosure(message, snapshot) {
+  if ((snapshot.topic_revision ?? -1) < (message.topic_revision ?? -1)) return false;
+  if (snapshot.topic_revision !== undefined) message.topic_revision = snapshot.topic_revision;
+  if (snapshot.closed_at) message.closed_at = snapshot.closed_at;
   else delete message.closed_at;
+  return true;
 }
 
 /**
@@ -30,11 +35,11 @@ export function renderThreadClosing(chat, writable) {
   return writable && !closed;
 }
 
-/** Records the thread's new state everywhere it shows: the panel and the root's row. @param {Chat} chat @param {string} rootId @param {string | null} closedAt */
-function remember(chat, rootId, closedAt) {
+/** Records the thread's new state everywhere it shows: the panel and the root's row. @param {Chat} chat @param {string} rootId @param {{closed_at?:string|null,topic_revision?:number}} snapshot */
+function remember(chat, rootId, snapshot) {
   const { state } = chat;
   for (const message of [state.branch?.root, state.feed.items.get(rootId)]) {
-    if (message?.id === rootId) setClosedAt(message, closedAt);
+    if (message?.id === rootId) applyClosure(message, snapshot);
   }
   chat.actions.renderThreadState(rootId);
 }
@@ -48,15 +53,18 @@ async function setClosed(chat, closed) {
   try {
     const result = await chat.api(`/topics/${encodeURIComponent(rootId)}/closed`, {
       method: 'PUT',
+      expected: chat.state.branch?.root.topic_revision,
       data: { closed },
     });
     // Focus follows only while the reader is still at the button of this thread.
     const focused = document.activeElement,
       waiting = focused === button || focused === document.body;
-    remember(chat, rootId, result.closed_at);
+    remember(chat, rootId, result);
     if (waiting && chat.state.branch?.root.id === rootId)
       $(closed ? '#topic-reopen' : '#topic-message').focus({ preventScroll: true });
   } catch (error) {
+    if (error.code === 'version_conflict' && chat.state.branch?.root.id === rootId)
+      await chat.actions.refreshThreadState().catch(chat.actions.handleError);
     chat.actions.handleError(error);
   } finally {
     button.disabled = false;

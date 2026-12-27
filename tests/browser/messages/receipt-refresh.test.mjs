@@ -11,11 +11,19 @@ function requested(f) {
   return f.batches.splice(0).map((url) => url.searchParams.get('message_ids').split(','));
 }
 
+// The row can be visible while its receipt is still loading. Network idle
+// alone can also fall between rendering Team and starting the first batch.
+async function waitForReceipt(f, message, label = 'No read receipt yet') {
+  await f.page
+    .locator(`#messages button[data-receipt-message="${message.id}"][aria-label="${label}"]`)
+    .waitFor({ state: 'attached' });
+  await waitForAppIdle(f.page);
+  assert.equal(await f.receipt(message).getAttribute('aria-label'), label);
+}
+
 async function arrive(f, content) {
   const message = await f.send(f.muse, content);
-  await f.receipt(message).waitFor({ state: 'attached' });
-  await waitForAppIdle(f.page);
-  assert.equal(await f.receipt(message).getAttribute('aria-label'), 'No read receipt yet');
+  await waitForReceipt(f, message);
   return message;
 }
 
@@ -24,6 +32,7 @@ browserTest('Team reuses the current receipt page only across plain arrivals', a
   const old = await f.send(owner, 'Earlier message');
   await f.api('/messages/' + old.id, muse.token.token);
   await f.start();
+  await waitForReceipt(f, old, 'Read by Muse');
   assert.deepEqual(requested(f), [[old.id]]);
   const first = await arrive(f, 'First arrival');
   assert.deepEqual(requested(f), [[first.id]]);
@@ -80,6 +89,7 @@ browserTest(
     const { page, muse, grok, owner } = f;
     const old = await f.send(owner, 'Read while another receipt loads');
     await f.start();
+    await waitForReceipt(f, old);
     requested(f);
     const receipts = '**/api/v1/threads/*/receipts?*';
     const held = await holdRequest(page, receipts, { afterFetch: true });
@@ -115,11 +125,11 @@ browserTest('a standalone ACK prevents reuse on the next DM arrival', async (f) 
   const old = await f.send(owner, 'DM for an agent', { to: [muse.principal.id] });
   const send = (content) => f.send(muse, content, { thread_id: old.thread_id });
   await f.start('thread=' + old.thread_id);
+  await waitForReceipt(f, old);
   await f.refresh();
   requested(f);
   const first = await send('Before handling');
-  await f.receipt(first).waitFor({ state: 'attached' });
-  await waitForAppIdle(page);
+  await waitForReceipt(f, first);
   assert.deepEqual(requested(f), [[first.id]]);
 
   const working = page.waitForResponse(
@@ -130,8 +140,7 @@ browserTest('a standalone ACK prevents reuse on the next DM arrival', async (f) 
   await waitForAppIdle(page);
   assert.deepEqual(requested(f), [], 'working alone still has its own refresh');
   const second = await send('Already handled');
-  await f.receipt(second).waitFor({ state: 'attached' });
-  await waitForAppIdle(page);
+  await waitForReceipt(f, second);
   assert.ok(requested(f).some((ids) => ids.includes(second.id) && ids.includes(old.id)));
   assert.equal(await f.receipt(old).getAttribute('aria-label'), 'No read receipt yet');
 });

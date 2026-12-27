@@ -60,9 +60,19 @@ export async function cliApi(
   async function run(
     index,
     args,
-    { entry = entries[distribution], loseResponse = false, key, input, cwd } = {},
+    {
+      entry = entries[distribution],
+      loseResponse = false,
+      key,
+      input,
+      cwd,
+      operationId,
+      turn,
+    } = {},
   ) {
     const childEnv = { ...baseEnv, OPENRELAY_CONFIG: profiles.paths[index] };
+    if (operationId) childEnv.OPENRELAY_OPERATION_ID = operationId;
+    if (turn) childEnv.OPENRELAY_TURN = turn;
     if (loseResponse) childEnv.OPENRELAY_TEST_LOSE_RESPONSE = '1';
     if (key !== undefined) childEnv.OPENRELAY_IDEMPOTENCY_KEY = key;
     const result = await runCli(args, entry, childEnv, input, cwd);

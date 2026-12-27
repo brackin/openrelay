@@ -3,7 +3,7 @@
 import * as z from 'zod/v4';
 import { hasVisibleText } from '../../scripts/shared/message-text.mjs';
 import { activePrincipals, readableBy, threadAccess, threadMembers } from './conversation-access';
-import { exists, many, maybe, one, run, shape, text as column, tx, type Db } from '../db';
+import { num, exists, many, maybe, one, run, shape, text as column, tx, type Db } from '../db';
 import {
   operation,
   principalIds,
@@ -119,7 +119,17 @@ const createChannel = operation({
     const { thread, replayed } = tx(c.env.DB, () => create(c, key, body));
     return reply(
       {
-        thread: { ...threadAccess(c.env, thread, c.p), members: threadMembers(c.env, thread) },
+        thread: {
+          ...threadAccess(c.env, thread, c.p),
+          members: threadMembers(c.env, thread),
+          revision:
+            one(
+              c.env.DB,
+              shape({ revision: num }),
+              'SELECT revision FROM custom_channels WHERE thread_id=?',
+              thread,
+            )?.revision ?? 0,
+        },
         replayed,
       },
       replayed ? 200 : 201,
@@ -195,11 +205,16 @@ function clearHistory(db: Db, thread: string) {
 }
 
 const deleteChannel = operation({
+  once: true,
   method: 'DELETE',
   path: '/channels/{id}',
   auth: 'owner',
   params: pathId,
-  body: z.object({ title: text('title', 64), last_message_seq: z.int().positive().nullable() }),
+  body: z.object({
+    title: text('title', 64),
+    revision: z.int().nonnegative().default(0),
+    last_message_seq: z.int().positive().nullable(),
+  }),
   summary: 'Permanently delete a custom channel and its message history',
   description:
     'Owner only. Confirm the current name and latest message sequence. Linked tasks survive as standalone tasks. Built-in channels, groups and DMs are protected.',
@@ -209,7 +224,16 @@ const deleteChannel = operation({
     return tx(db, () => {
       if (!isCustomChannel(db, thread)) fail(404, 'not_found', 'Custom channel not found.');
       const current = threadAccess(c.env, thread, c.p);
-      if (current.title !== body.title || current.last_message_seq !== body.last_message_seq)
+      if (
+        current.title !== body.title ||
+        current.last_message_seq !== body.last_message_seq ||
+        !exists(
+          db,
+          'SELECT 1 FROM custom_channels WHERE thread_id=? AND revision=?',
+          thread,
+          body.revision,
+        )
+      )
         fail(
           409,
           'channel_changed',

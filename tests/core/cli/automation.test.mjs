@@ -661,3 +661,10 @@ test('without a listener, status reports nothing installed and every listener ac
   });
   await assert.rejects(automation(['bogus'], context), /Usage|listen/);
 });
+
+test('a deadline also closes stdout inherited by a runner descendant', async () => {
+  const script = `require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},12000)'],{stdio:['ignore','inherit','ignore']});setInterval(()=>{},2000)`;
+  const start = Date.now();
+  await assert.rejects(processRun([process.execPath, '-e', script], { timeout: 400 }), /timed out/);
+  assert.ok(Date.now() - start < 9000, 'inherited stdout exceeded termination grace');
+});

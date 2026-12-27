@@ -6,7 +6,7 @@
 // message shows a quiet "edited" beside its time for everyone, with when in its tooltip.
 /** @import { Message } from '../types.js' */
 /** @import { Chat } from '../chat/chat-state.js' */
-import { hasVisibleText, messageTooLong } from '../chat/chat-people.js';
+import { hasVisibleText, messageTooLong } from '../../scripts/shared/message-text.mjs';
 import { unauthorized } from '../shared/api-client.js';
 import { actionButton, actionSelector } from '../chat/chat-dom.js';
 import { $, el, icon } from '../shared/dom.js';
@@ -173,6 +173,7 @@ async function saveEdit(editor) {
   try {
     const result = await chat.api(`/messages/${encodeURIComponent(message.id)}`, {
       method: 'PATCH',
+      expected: message.edited_at ?? '0',
       data: { content: text },
     });
     editor.busy = false;

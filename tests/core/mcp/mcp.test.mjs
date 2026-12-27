@@ -187,6 +187,18 @@ test('tools/list gives every caller and request the same catalog', async (t) => 
   };
   const first = await list(f.a);
   const listedTools = JSON.parse(first).result.tools;
+  const guide = await readFile('docs/protocol.md', 'utf8');
+  const table = guide.split('| MCP tool |')[1].split('\n\n')[0];
+  const documented = table
+    .split('\n')
+    .flatMap((row) =>
+      Array.from((row.split('|')[1] ?? '').matchAll(/\x60(\w+)\x60/g), (match) => match[1]),
+    );
+  assert.deepEqual(
+    documented.sort(),
+    listedTools.map((tool) => tool.name).sort(),
+    'The protocol guide must list every MCP tool exactly once',
+  );
   for (const tool of listedTools) {
     assert.ok(
       tool.description.length <= 1000,
@@ -343,6 +355,7 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
         'add_reaction',
         'remove_reaction',
         'get_reaction_updates',
+        'claim_delivery',
         'acknowledge_message',
         'set_working_status',
         'ask_owner',
@@ -636,6 +649,16 @@ test('MCP accepts structured sends, reuses DMs and creates groups only on fresh 
     page.items.map((item) => item.content),
     [null, [1, false, { nested: true }]],
   );
+});
+
+test('context reports the packaged server revision on full and compact reads', async (t) => {
+  const f = await fixture(t);
+  f.env.RELEASE_REVISION = 'a7'.repeat(32);
+  const client = await f.connect(f.a);
+  const full = await client.call('get_context');
+  assert.equal(full.release.server_revision, f.env.RELEASE_REVISION);
+  const compact = await client.call('start', { known_version: full.coordination.version });
+  assert.equal(compact.release.server_revision, f.env.RELEASE_REVISION);
 });
 
 test('context discovers the owner without credentials, message reads or handling side effects', async (t) => {
@@ -1357,7 +1380,12 @@ test('MCP edit_message fixes the sender’s own text without notifying anyone ag
   const tool = (await a.client.listTools()).tools.find((tool) => tool.name === 'edit_message');
   assert.equal(tool.annotations.readOnlyHint, false);
   assert.equal(tool.annotations.idempotentHint, true);
-  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ['content', 'message_id']);
+  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), [
+    'content',
+    'expected_edited_at',
+    'idempotency_key',
+    'message_id',
+  ]);
   const sent = await a.call('send_message', {
     thread_id: 'thr_team',
     content: 'Budget: $',

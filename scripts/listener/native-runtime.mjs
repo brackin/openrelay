@@ -12,6 +12,19 @@ import { clientMetadata } from '../update/version.mjs';
  * @typedef {{ mode: 'native', argv: string[], cwd: string, timeout_seconds: number, result_protocol: 'codex' | 'claude' | 'hermes' | 'opencode' | 'openclaw', agent_id?: string }} NativeRecipe
  * @typedef {{ url: string, principal_id: string, token: string }} Identity A saved connection profile.
  */
+/**
+ * @typedef {{phase?:string,native_id?:string,native_turn_id?:string}} Progress
+ * @typedef {Progress & {save?:(patch:Progress)=>Promise<void>}} Checkpoint
+ * @typedef {{native_id:string,runtime:string,peer_id?:string,process_id?:number,resumed?:boolean}} Binding
+ * @typedef {{path:string,binding:Binding|null,checkpoint?:Checkpoint,prompt:string,signal?:AbortSignal}} Session
+ * @typedef {{message:{id:string,thread_id:string},thread:unknown,checkpoint?:Checkpoint,coordination?:{instructions?:unknown,agent_instructions?:unknown},recipientName?:string,signal?:AbortSignal,fresh?:boolean}} NativeInput
+ * @typedef {{type:string,text?:string,content?:string|{type:string,text?:string}[]}} HostItem
+ * @typedef {{id:string,status:string,items?:HostItem[]}} HostTurn
+ * @typedef {{threadId:string,turnId?:string,item:HostItem}} CompletedItem
+ * @typedef {{type?:string,method?:undefined}|{type?:string,method:'item/completed',params:CompletedItem}|{type?:string,method:'turn/completed',params:{threadId:string,turn:HostTurn}}} CodexEvent
+ * @typedef {{type:string,session_id:string,request_id?:string,message?:{content?:{type:string}[]},permission_denials?:unknown[],is_error?:boolean,subtype?:string,result?:unknown}} ClaudeEvent
+ */
+/** @param {HostTurn} turn */
 const finalText = (turn) =>
   (turn.items || [])
     .filter((i) => i.type === 'agentMessage')
@@ -19,6 +32,7 @@ const finalText = (turn) =>
     .join('\n')
     .trim();
 
+/** @param {ClaudeEvent} message @param {Binding} binding */
 function claudeAnswer(message, binding) {
   if (message.session_id !== binding.native_id)
     throw Error('Claude returned a different session identity.');
@@ -26,6 +40,7 @@ function claudeAnswer(message, binding) {
     throw Error('Claude returned no final answer.');
   return message.result;
 }
+/** @param {ClaudeEvent} message */
 function usedTool(message) {
   return (
     message.type === 'assistant' &&
@@ -59,6 +74,7 @@ export class NativeRuntime {
     /** @type {Promise<unknown>} */
     this.serial = Promise.resolve();
   }
+  /** @param {NativeInput} task */
   run(task) {
     const signal = task.signal ?? this.signal;
     const work = this.serial.then(() =>
@@ -67,6 +83,7 @@ export class NativeRuntime {
     this.serial = work.catch(() => {});
     return work;
   }
+  /** @param {'claude'|'codex'} runtime @param {string[]} args */
   async peer(runtime, args) {
     const env = { ...this.env };
     // This is a dedicated worker, not an injected turn in the installer's temporary session.
@@ -86,16 +103,18 @@ export class NativeRuntime {
     if (this.codex && !this.codex.closed) return this.codex;
     const p = await this.peer('codex', ['app-server', '--listen', 'stdio://']);
     // Retain the host's configured approval/sandbox policies. Do not silently grant more.
-    p.listeners.add((m) => {
-      if (m.method && m.id !== undefined)
-        p.send({
-          id: m.id,
-          error: {
-            code: -32000,
-            message: 'No interactive operator is attached to this background receiver.',
-          },
-        });
-    });
+    p.listeners.add(
+      /** @param {{id?:string|number,method?:string}} m */ (m) => {
+        if (m.method && m.id !== undefined)
+          p.send({
+            id: m.id,
+            error: {
+              code: -32000,
+              message: 'No interactive operator is attached to this background receiver.',
+            },
+          });
+      },
+    );
     try {
       await p.request('initialize', {
         clientInfo: {
@@ -114,6 +133,7 @@ export class NativeRuntime {
     this.codex = p;
     return p;
   }
+  /** @param {NativeInput} task */
   async perform({ message, thread, checkpoint, coordination, recipientName, signal, fresh }) {
     const key = createHash('sha256')
       .update(
@@ -154,6 +174,7 @@ export class NativeRuntime {
     }
   }
 
+  /** @param {Session} session */
   async hostTurn({ path, binding, prompt, checkpoint, signal }) {
     const controller = new AbortController();
     const job = hostCliTurn({
@@ -161,6 +182,7 @@ export class NativeRuntime {
       root: this.root,
       prompt,
       binding,
+      /** @param {Binding} value */
       save: (value) => writeState(path, value),
       checkpoint,
       env: this.env,
@@ -170,12 +192,14 @@ export class NativeRuntime {
     return job;
   }
 
+  /** @param {NativePeer} p @param {string} threadId @param {{marker:string,checkpoint?:Checkpoint,fresh?:boolean}} options */
   async codexHistory(p, threadId, { marker, checkpoint, fresh }) {
     // Only the drain that created the durable queued receipt can omit a full
     // transcript. Every acceptance writes 'running' before sending the prompt.
     if (fresh && checkpoint?.phase === 'queued') return undefined;
     const turnId = checkpoint?.native_turn_id;
     // A crash between native completion and result persistence is resolved from the exact thread.
+    /** @type {{thread:{id?:string,turns?:HostTurn[]}}} */
     let history;
     try {
       history = await p.request('thread/read', { threadId, includeTurns: true });
@@ -199,7 +223,9 @@ export class NativeRuntime {
     });
   }
 
+  /** @param {NativePeer} p */
   async codexSkill(p) {
+    /** @type {{data?:{skills?:{name:string,path:string,enabled?:boolean}[]}[]}} */
     const skillList = await p.request('skills/list', {
       cwds: [this.runner.cwd],
       forceReload: true,
@@ -212,6 +238,7 @@ export class NativeRuntime {
     return skill;
   }
 
+  /** @param {NativePeer} p @param {Pick<Session,'binding'|'path'|'checkpoint'>} options */
   async codexSession(p, { binding, path, checkpoint }) {
     if (checkpoint?.native_id && checkpoint.native_id !== binding?.native_id)
       throw new InterruptedTurn();
@@ -229,6 +256,7 @@ export class NativeRuntime {
     await writeState(path, binding);
     return binding;
   }
+  /** @param {Session & {marker:string,fresh?:boolean}} session */
   async codexTurn({ path, binding, prompt, checkpoint, marker, signal, fresh }) {
     const p = await this.codexPeer();
     // Skill discovery only needs the workspace. Start it while the host opens or resumes
@@ -253,6 +281,7 @@ export class NativeRuntime {
   }
 
   // Until the host accepts the prompt, an interrupted turn can safely go back in the queue.
+  /** @param {Checkpoint|undefined} checkpoint @param {string} nativeId @param {AbortSignal|undefined} signal */
   async beginTurn(checkpoint, nativeId, signal) {
     await taskCheckpoint(checkpoint, { phase: 'running', native_id: nativeId });
     if (signal?.aborted) {
@@ -261,11 +290,14 @@ export class NativeRuntime {
     }
   }
 
+  /** @param {NativePeer} p @param {{binding:Binding,prompt:string,checkpoint?:Checkpoint,skill:{name:string,path:string},signal?:AbortSignal}} options */
   async runCodex(p, { binding, prompt, checkpoint, skill, signal }) {
     let nativeTurn;
+    /** @type {CompletedItem[]} */
     const items = [];
     const completed = awaitResult(
       p,
+      /** @param {CodexEvent} m */
       (m) => {
         if (m.type === 'native_disconnected') throw Error('Codex disconnected before completion.');
         if (m.method === 'item/completed' && m.params.threadId === binding.native_id)
@@ -313,14 +345,17 @@ export class NativeRuntime {
     return text;
   }
 
+  /** @param {Pick<Session,'binding'|'path'> & {key:string}} options */
   async claudePeer({ key, binding, path }) {
     let p = this.claude.get(key);
     const fresh = !binding;
+    if (!binding) {
+      // Never send into a resident session whose durable identity was lost.
+      if (p && !p.closed) throw new InterruptedTurn();
+      binding = { native_id: randomUUID(), runtime: 'claude' };
+      await writeState(path, binding);
+    }
     if (!p || p.closed) {
-      if (fresh) {
-        binding = { native_id: randomUUID(), runtime: 'claude' };
-        await writeState(path, binding);
-      }
       p = await this.peer('claude', [
         '-p',
         '--input-format',
@@ -358,6 +393,7 @@ export class NativeRuntime {
     return { peer: p, binding, fresh };
   }
 
+  /** @param {Session & {key:string}} session */
   async claudeTurn({ key, path, binding: previous, checkpoint, prompt, signal }) {
     if (checkpoint?.phase === 'running') throw new InterruptedTurn();
     const { peer: p, binding, fresh } = await this.claudePeer({ key, binding: previous, path });
@@ -366,6 +402,7 @@ export class NativeRuntime {
       safeFailure = false;
     const completed = awaitResult(
       p,
+      /** @param {ClaudeEvent} m */
       (m) => {
         if (m.type === 'native_disconnected') throw Error('Claude disconnected before completion.');
         if (usedTool(m)) toolActivity = true;
@@ -422,6 +459,7 @@ export class NativeRuntime {
     ]);
   }
 }
+/** @param {Checkpoint|undefined} checkpoint @param {Progress} patch */
 async function taskCheckpoint(checkpoint, patch) {
   if (checkpoint?.save) {
     Object.assign(checkpoint, patch);

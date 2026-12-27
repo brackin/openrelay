@@ -282,7 +282,17 @@ async function attempts(request, { fetchImpl, wait, now, random }) {
   for (let attempt = 0; ; attempt++) {
     request.signal?.throwIfAborted();
     const outcome = await attemptRequest(request, deadline, { fetchImpl, now });
-    if ('data' in outcome) return outcome.data;
+    if ('data' in outcome) {
+      if (attempt > 0)
+        console.warn(
+          JSON.stringify({
+            code: 'request_recovered',
+            attempts: attempt + 1,
+            status: lastError?.status ?? null,
+          }),
+        );
+      return outcome.data;
+    }
     lastError = outcome.error;
     if (!request.retryable || attempt === 2) break;
     const delay = retryDelay(attempt, outcome.retryAfter, { random, now });

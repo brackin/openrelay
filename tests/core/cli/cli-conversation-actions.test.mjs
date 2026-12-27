@@ -1243,3 +1243,57 @@ test('agent feedback: one-line receipts, --compact anywhere, newest-first thread
   assert.match(sentReceipt.message.id, /^msg_/);
   assert.equal(sentReceipt.message.content, undefined);
 });
+
+test('concurrent CLI copies of one job share message, group and task keys', async (t) => {
+  const f = await fixture(t);
+  const copy = async (args, operationId) =>
+    Promise.all([1, 2].map(() => f.success(0, args, { operationId })));
+  const [left, right] = await copy(['send', 'thr_team', 'Status'], 'job-1');
+  assert.equal(left.message.id, right.message.id);
+  const [a, b] = await copy(['group', 'Planning', f.agents[1].principal.id], 'job-2');
+  assert.equal(a.thread.id, b.thread.id);
+  const [one, two] = await copy(['task-create', 'Check the schedule'], 'job-3');
+  assert.equal(one.task.id, two.task.id);
+  const fresh = await f.success(0, ['send', 'thr_team', 'Status'], { operationId: 'new-job' });
+  assert.notEqual(fresh.message.id, left.message.id);
+});
+
+test('a batch ACK retains its machine-readable partial result and warns on stderr', async (t) => {
+  const f = await fixture(t);
+  const m = await f.send(0, { to: [f.agents[1].principal.id] });
+  const result = await f.run(1, ['ack', m.id, 'msg_unknown']);
+  assert.equal(result.code, 0);
+  assert.deepEqual(JSON.parse(result.stdout).not_delivered, ['msg_unknown']);
+  assert.match(result.stderr, /ack_partial/);
+});
+
+test('send-message identifies one of two claimed DMs and replays the selected answer', async (t) => {
+  const f = await fixture(t);
+  const first = await f.send(0, { to: [f.agents[1].principal.id] });
+  const second = await f.send(0, { thread_id: first.thread_id });
+  const turn = crypto.randomUUID();
+  const inspect = (action) =>
+    f.api('/receiver/claim', f.agents[1].token.token, {
+      attempt: turn,
+      action,
+      messages: [first, second].map((m) => ({ message_id: m.id, revision: 0 })),
+    });
+  assert.deepEqual(
+    (await inspect('claim')).items.map((m) => m.state),
+    ['claimed', 'claimed'],
+  );
+  const args = ['send-message', '-'];
+  const data = { thread_id: first.thread_id, type: 'text', content: 'For the second request' };
+  const ambiguous = await f.run(1, args, { turn, input: JSON.stringify(data) });
+  assert.equal(ambiguous.code, 1);
+  assert.match(ambiguous.stderr, /ambiguous_input|input_id/);
+  const input = JSON.stringify({ ...data, input_id: second.id });
+  const answer = await f.success(1, args, { turn, input });
+  const again = await f.success(1, args, { turn, input });
+  assert.equal(again.replayed, true);
+  assert.equal(answer.message.id, again.message.id);
+  assert.deepEqual(
+    (await inspect('resume')).items.map((m) => m.state),
+    ['claimed', 'replied'],
+  );
+});

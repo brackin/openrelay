@@ -131,7 +131,7 @@ export class BrowserPush {
   async bind(token, subscription) {
     this.device.saveOwner(token.id, subscription.endpoint);
     this.publish('enabling', 'Saving notification settings…');
-    await this.api('/push/subscriptions', {
+    const result = await this.api('/push/subscriptions', {
       method: 'POST',
       data: { ...subscription.toJSON(), expected_principal_id: token.id },
     });
@@ -139,6 +139,8 @@ export class BrowserPush {
       await this.device.unsubscribe(subscription);
       return false;
     }
+    if (result?.generation)
+      this.device.saveOwner(token.id, subscription.endpoint, result.generation);
     this.publish('on');
     return true;
   }
@@ -293,10 +295,11 @@ export class BrowserPush {
     });
   }
 
-  async removeBinding(token, { endpoint }, reportFailure = false) {
+  async removeBinding(token, { endpoint }, reportFailure = false, expected) {
     try {
       await this.api('/push/subscriptions', {
         method: 'DELETE',
+        ...(expected ? { expected } : {}),
         data: { endpoint, expected_principal_id: token.id },
       });
     } catch (error) {
@@ -330,7 +333,12 @@ export class BrowserPush {
         await this.device.unsubscribe(subscription);
         removed = true;
         if (token !== this.session) return false;
-        await this.removeBinding(token, subscription, true);
+        await this.removeBinding(
+          token,
+          subscription,
+          true,
+          bound?.endpoint === subscription.endpoint ? bound.generation : undefined,
+        );
       } else if (bound) this.device.clearOwner(bound.endpoint);
       if (token === this.session) this.publish('off');
       return true;

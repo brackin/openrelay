@@ -148,3 +148,84 @@ test('hourly app keys never crowd the keys a person can revoke out of the list',
     'tok_owner',
   ]);
 });
+
+test('lost setup and invite responses are recoverable only with the initiating device proof and a live key', async (t) => {
+  const { call, db } = setupApi();
+  t.after(() => db.close());
+  const setupBody = { name: 'Owner', setup_secret: setup, recovery_proof: 'a'.repeat(64) };
+  const owner = await call('/setup', { body: setupBody });
+  assert.equal(owner.status, 201);
+  assert.deepEqual((await call('/setup', { body: setupBody })).data, owner.data);
+  await expectStatus(
+    409,
+    call('/setup', { body: { ...setupBody, recovery_proof: 'b'.repeat(64) } }),
+  );
+  const invite = await call('/invites', { method: 'POST', key: owner.data.access_key });
+  const body = { name: 'Friend', code: invite.data.invite.code, recovery_proof: 'c'.repeat(64) };
+  const redeemed = await call('/invites/redeem', { body });
+  assert.equal(redeemed.status, 201);
+  assert.deepEqual((await call('/invites/redeem', { body })).data, redeemed.data);
+  await expectStatus(
+    410,
+    call('/invites/redeem', { body: { ...body, recovery_proof: 'd'.repeat(64) } }),
+  );
+  db.prepare("UPDATE tokens SET revoked_at='revoked' WHERE principal_id=?").run(
+    redeemed.data.principal.id,
+  );
+  await expectStatus(410, call('/invites/redeem', { body }));
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM tokens').get().n, 2);
+});
+
+test('credential pages retain live access ahead of history, even with tied timestamps', async (t) => {
+  const f = await conversationFixture(t, { onlyOwner: true });
+  const key = f.owner.key;
+  for (const [path, limit, field] of [
+    ['/tokens', 200, 'token'],
+    ['/invites', 100, 'invite'],
+  ]) {
+    const create = async () => {
+      const r = await f.call(path, {
+        key,
+        body: path === '/tokens' ? { label: 'Test' } : {},
+        headers: { 'Idempotency-Key': crypto.randomUUID() },
+      });
+      assert.equal(r.status, 201);
+      return r.data[field].id;
+    };
+    const live = await create();
+    const created = new Set([live]);
+    for (let i = 0; i <= limit; i++) {
+      const id = await create();
+      created.add(id);
+      assert.equal((await f.call(path + '/' + id, { method: 'DELETE', key })).status, 200);
+    }
+    const table = path.slice(1);
+    f.db.exec('UPDATE ' + table + " SET created_at='2026-01-01T00:00:00.000Z'");
+    const first = (await f.call(path, { key })).data;
+    assert.equal(first.items.length, limit);
+    assert.ok(first.items.some((entry) => entry.id === live));
+    assert.ok(first.next_cursor);
+    const last = (await f.call(path + '?cursor=' + encodeURIComponent(first.next_cursor), { key }))
+      .data;
+    assert.equal(last.next_cursor, undefined);
+    const all = [...first.items, ...last.items];
+    assert.equal(new Set(all.map((item) => item.id)).size, all.length);
+    for (const item of all) {
+      assert.ok(!('token' in item || 'code' in item || 'hash' in item || 'live' in item));
+      created.delete(item.id);
+    }
+    assert.equal(created.size, 0);
+    assert.equal((await f.call(path + '/' + live, { method: 'DELETE', key })).status, 200);
+  }
+  const other = await f.identity('another', 'human');
+  assert.equal(
+    (await f.call('/tokens?principal_id=' + f.owner.id, { key: other.key })).status,
+    403,
+  );
+  const filtered = await f.call('/tokens?principal_id=' + other.id, { key });
+  assert.deepEqual(
+    filtered.data.items.map((item) => item.principal_id),
+    [other.id],
+  );
+  assert.equal((await f.call('/invites?cursor=bad', { key })).status, 400);
+});

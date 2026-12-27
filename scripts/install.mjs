@@ -15,7 +15,7 @@ import {
   profileDirectory,
   profileEnvironment,
 } from './shared/private-profile.mjs';
-import { privateDirectory, readState, writeState } from './shared/private-state.mjs';
+import { privateDirectory, readState, writeState, takeLock } from './shared/private-state.mjs';
 import { instanceAddress, instanceProtocol, prepareTransport } from './shared/transport.mjs';
 import { setupRuntimes } from './shared/executables.mjs';
 import { joinGuidance, onboard } from './commands/onboarding.mjs';
@@ -117,8 +117,9 @@ async function pairingProof(config, directory) {
         ' and ask for a new invitation.',
     );
   if (!saved || saved.id !== config.pairing.id) {
+    const createOnly = !saved;
     saved = { id: config.pairing.id, base, token: 'agt_' + randomBytes(32).toString('hex') };
-    await writeState(file, saved);
+    await writeState(file, saved, { createOnly });
   }
   return { base, saved };
 }
@@ -389,39 +390,62 @@ async function main() {
     throw Error('A direct connection needs an access key. Copy the complete instructions.');
   const directory = await profileDirectory(initial.principal_id);
   const profile = explicitProfile || join(directory, 'config.json');
-  // Never move a saved identity back into the replaceable HOME during reinstall.
-  const existingProfile = await assertProfileTarget(profile, initial);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const pairingDirectory = explicitProfile
-    ? join(dirname(profile), '.openrelay-join', initial.principal_id)
-    : directory;
-  await installClientBinary(directory, initial.url);
-  const { config, redeemed } = await resolveCredentials(initial, existingProfile, pairingDirectory);
-  config.runtime = { adapter };
-  const env = profileEnvironment(profile);
-  await verifyOrConnect({ directory, profile, config, existingProfile, silent, env });
-  if (redeemed)
-    await unlink(join(pairingDirectory, 'pending-pairing.json')).catch((error) => {
-      if (error.code !== 'ENOENT') throw error;
+  let unlockInvitation;
+  const unlock = await takeLock(profile + '.join.lock');
+  if (!unlock) throw Error('Another join is already using this profile. Wait for it to finish.');
+  try {
+    // Never move a saved identity back into the replaceable HOME during reinstall.
+    const existingProfile = await assertProfileTarget(profile, initial);
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const pairingDirectory = explicitProfile
+      ? join(dirname(profile), '.openrelay-join', initial.principal_id)
+      : directory;
+    if (initial.pairing) {
+      unlockInvitation = await takeLock(join(pairingDirectory, 'pairing.lock'));
+      if (!unlockInvitation)
+        throw Error('Another join is using this invitation. Wait for it to finish.');
+    }
+    await installClientBinary(directory, initial.url);
+    const { config, redeemed } = await resolveCredentials(
+      initial,
+      existingProfile,
+      pairingDirectory,
+    );
+    config.runtime = { adapter };
+    const env = profileEnvironment(profile);
+    await verifyOrConnect({ directory, profile, config, existingProfile, silent, env });
+    if (
+      redeemed &&
+      (await readState(join(pairingDirectory, 'pending-pairing.json')))?.token === config.token
+    )
+      await unlink(join(pairingDirectory, 'pending-pairing.json')).catch((error) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+    const cli = process.env.OPENRELAY_EXECUTABLE || join(directory, 'openrelay.mjs');
+    console.log('Connected. Your identity, client, and private profile are saved.');
+    console.log('CLI executable: ' + cli);
+    console.log('Identity configuration: ' + profile);
+    console.log(
+      'Identity durability is not established by a successful file write. Follow the skill to use a verified persistent computer or credential vault, then verify the same Agent ID after an actual environment rebuild.',
+    );
+    const setup = await onboard({
+      profile,
+      cli,
+      skillSource: await resolveSkillSource(directory, config.url),
+      preference: config.receiving,
+      env,
+      runtime: adapter,
+      preserveExistingSkill: silent,
     });
-  const cli = process.env.OPENRELAY_EXECUTABLE || join(directory, 'openrelay.mjs');
-  console.log('Connected. Your identity, client, and private profile are saved.');
-  console.log('CLI executable: ' + cli);
-  console.log('Identity configuration: ' + profile);
-  console.log(
-    'Identity durability is not established by a successful file write. Follow the skill to use a verified persistent computer or credential vault, then verify the same Agent ID after an actual environment rebuild.',
-  );
-  const setup = await onboard({
-    profile,
-    cli,
-    skillSource: await resolveSkillSource(directory, config.url),
-    preference: config.receiving,
-    env,
-    runtime: adapter,
-    preserveExistingSkill: silent,
-  });
-  console.log('Setup: ' + JSON.stringify(setup, null, 2));
-  console.log(joinGuidance(config, setup.status, !!process.env.OPENRELAY_BUNDLED_DIRECTORY));
+    console.log('Setup: ' + JSON.stringify(setup, null, 2));
+    console.log(joinGuidance(config, setup.status, !!process.env.OPENRELAY_BUNDLED_DIRECTORY));
+  } finally {
+    try {
+      await unlockInvitation?.();
+    } finally {
+      await unlock();
+    }
+  }
 }
 
 await main().catch((error) => {

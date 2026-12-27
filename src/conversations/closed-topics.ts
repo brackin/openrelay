@@ -3,12 +3,20 @@
 // its messages are let go, so no one carries on its work.
 import * as z from 'zod/v4';
 import type { Env } from '../types';
+import { checkVersion } from '../write-receipts';
 import { fail } from '../security';
-import { exists, one, run, shape, text, tx } from '../db';
-import { operation, refuse, reply, pathId, type Operation } from '../operations';
+import { exists, num, one, run, shape, text, tx } from '../db';
+import { ifMatch, operation, refuse, reply, pathId, type Operation } from '../operations';
 import { id, nullableDate } from '../api-schemas';
 import { rootAccess } from './topics';
 import { resolveOwnerQuestion } from './owner-questions';
+
+function revision(env: Env, root: string) {
+  return (
+    one(env.DB, shape({ revision: num }), 'SELECT revision FROM topic_versions WHERE root=?', root)
+      ?.revision ?? 0
+  );
+}
 
 /** When the thread was closed, or null while it is open. */
 const closedAt = (env: Env, rootId: string) =>
@@ -56,6 +64,8 @@ function close(env: Env, rootId: string, ownerId: string) {
 }
 
 const closeTopic = operation({
+  once: true,
+  headers: ifMatch('topic_revision'),
   method: 'PUT',
   path: '/topics/{id}/closed',
   auth: 'owner',
@@ -72,14 +82,21 @@ const closeTopic = operation({
     topic_root_id: id,
     closed: z.boolean(),
     closed_at: nullableDate,
+    topic_revision: z.int().nonnegative(),
   }),
-  run({ env, p }, { params, body: { closed } }) {
+  run({ env, p, request }, { params, body: { closed } }) {
     const root = rootAccess(env, params.id, p);
-    tx(env.DB, () => {
+    return tx(env.DB, () => {
+      checkVersion(request, revision(env, root.id));
       if (closed) close(env, root.id, p.id);
       else run(env.DB, 'DELETE FROM closed_topics WHERE topic_root_id=?', root.id);
+      return reply({
+        topic_root_id: root.id,
+        closed,
+        closed_at: closedAt(env, root.id),
+        topic_revision: revision(env, root.id),
+      });
     });
-    return reply({ topic_root_id: root.id, closed, closed_at: closedAt(env, root.id) });
   },
 });
 

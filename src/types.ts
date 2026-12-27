@@ -7,9 +7,11 @@ export interface RequestContext {
   waitUntil(promise: Promise<unknown>): void;
 }
 export interface Env {
+  onMessageRead?: () => void;
   DB: Db;
   ASSETS: { fetch(request: Request): Promise<Response> };
   SETUP_SECRET: string;
+  RELEASE_REVISION?: string;
   NATIVE_WAKE?: NativeWakeService;
   MCP_EVENTS?: McpEventsService;
   BROWSER_EVENTS?: {
@@ -28,6 +30,7 @@ export const isPrincipal = shape({
   kind: principalKind,
   description: text,
   avatar: maybe(text),
+  revision: optional(num),
   active: num,
   archived_at: optional(maybe(text)),
   created_at: text,
@@ -63,6 +66,7 @@ export type NewThread = { title: string; members: string[]; kind: 'group' | 'dir
 export type MessageOrder = 'asc' | 'desc';
 /** The conversation and audience resolved before writing a message. */
 export interface MessagePlan {
+  inactive_skipped?: number;
   thread_id: string;
   reply_to?: string | undefined;
   mentions?: string[] | undefined;

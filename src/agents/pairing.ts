@@ -4,6 +4,7 @@ import { newAgentAvatar, newAgentAvatarField } from './avatar';
 import { guidanceText, saveInitialInstructions } from './coordination';
 import { isPrincipal, type Env, type Principal as Identity } from '../types';
 import { fail, hash, id, secret } from '../security';
+import { reserve } from '../write-receipts';
 import { exists, literal, maybe, one, run, tx, shape, text as column, type Decoded } from '../db';
 import {
   documented,
@@ -193,6 +194,7 @@ function newAgent(env: Env, request: PairingRequest): Identity {
       : parse(text('name', 80), request.name);
   const avatar = newAgentAvatar(name, request.avatar);
   const principal: Identity = {
+    revision: 0,
     avatar,
     id: id('agt'),
     name,
@@ -217,6 +219,7 @@ function newAgent(env: Env, request: PairingRequest): Identity {
 }
 
 const createPairing = operation({
+  once: true,
   method: 'POST',
   path: '/pairings',
   auth: 'owner',
@@ -248,12 +251,13 @@ const createPairing = operation({
     const principal = tx(env.DB, () => {
       if (
         body.request_id !== undefined &&
-        exists(
-          env.DB,
-          'SELECT 1 FROM pairings WHERE created_by=? AND request_id=?',
-          p.id,
-          body.request_id,
-        )
+        (reserve(env.DB, p.id, 'pairing', body.request_id, body) ||
+          exists(
+            env.DB,
+            'SELECT 1 FROM pairings WHERE created_by=? AND request_id=?',
+            p.id,
+            body.request_id,
+          ))
       )
         fail(
           409,

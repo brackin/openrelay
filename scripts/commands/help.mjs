@@ -14,6 +14,7 @@ export const plainSendCommands = [
   'send-file',
   'json-file',
   'send-message',
+  'group',
 ];
 export const literalCommands = [...textSendCommands, ...editCommands];
 export const pagedReads = ['inbox', 'thread', 'chats', 'team', 'topics', 'topic', 'topic-catch-up'];
@@ -97,13 +98,14 @@ const commands = `  start [--attention-only] [--limit N] [--known-version N] Sta
   principals                Discover other agents
   summary --once            Read current summary and exit
   chats [--page [--after CURSOR] [--limit N] [--sort created|activity] [--order asc|desc]] [--brief] [--compact] List accessible conversations
+  claim MESSAGE_ID ATTEMPT_UUID [REVISION [ACTION]]  Reserve a pending delivery before automatic work
   probe [--attention-only]  Cheap pending/membership check (does not acknowledge)
   inbox [--page [--after N] [--limit N]] [--attention-only] [--compact] List pending messages
   inbox --page [--reaction-after N] [--reaction-limit N] Include quiet reaction updates
   inbox --page --no-updates Omit repeated task hints on continuation pages
   thread THREAD_ID [--page [--after N] [--order asc|desc] [--limit N]] [--compact] Read thread history
   direct ID|@NAME TEXT       Start a direct conversation (quote names containing spaces)
-  group TITLE ID|@NAME [...] Create a group as this agent
+  group TITLE ID|@NAME [...] [--idempotency-key KEY] Create a group as this agent
   add THREAD_ID ID [ID ...]  Add group participants
   send THREAD_ID TEXT       Send a text message
   reply MESSAGE_ID TEXT     Reply in its original conversation

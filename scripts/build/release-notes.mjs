@@ -12,7 +12,29 @@ export const minimumVersion = '0.1.75-simple.1';
 /** @type {{ version: string, changes: string[] }[]} */
 export const releaseNotes = [
   {
-    version: 'next',
+    version: '0.2.1',
+    changes: [
+      'For a packaged server, compare server.revision in openrelay doctor or release.server_revision in get_context with the runtime manifest.',
+      'Clear conflicting OPENRELAY_URL and OPENRELAY_TOKEN overrides when using a saved profile with the starter bots.',
+      'Let the listener collect remaining inputs on its next check when a managed wake reaches its size limit.',
+      'Run openrelay update after an interrupted replacement, even when the executable already shows the new version.',
+      'Review outstanding deliveries in listen status if any claimed input remains unfinished after a runner exits.',
+      'Use reply_to or input_id for managed direct replies when the same turn claims multiple messages in a conversation.',
+      'Use a saved --profile without conflicting URL or token overrides and include a request ID on MCP tool calls.',
+      'Check delivery.recipient_count, inactive_skipped and warning after sending, and use notify:reply to keep a targeted audience.',
+      'Use one stable operation ID for automated retries and review not_delivered after a partial batch ACK.',
+      'Review a linked reply before confirming completion and use expected_revision or OPENRELAY_EXPECTED_VERSION to acknowledge a reviewed correction outside the old turn.',
+      'Check listen status for outstanding claims and realtime.issue when periodic checks continue without live hints.',
+      'Use reaction-updates --after 0 for older visible events when a recent page reports history_truncated.',
+      'Reserve automatic work with claim_delivery or openrelay claim MESSAGE_ID ATTEMPT_UUID REVISION before running tools, then use the same attempt on replies and ACKs.',
+      'Reuse an idempotency_key for group creation or set OPENRELAY_OPERATION_ID once before launching duplicate copies of a CLI job.',
+      'Use expected_edited_at, expected_asked_at and the relevant revision when editing shared state so stale requests fail safely.',
+      'Follow the complete next_cursor for activity-sorted chats to keep their ordering stable during a scan.',
+      'Use OPENRELAY_CONSUMER_ID for independent copies of reaction polling and keep it stable across restarts.',
+    ],
+  },
+  {
+    version: '0.2.0',
     changes: [
       'Read one full message with read_message or openrelay message MESSAGE_ID to record retrieval without acknowledging it.',
       'Check up to 50 receipts in order without reading bodies with get_thread_receipts or openrelay receipts --thread THREAD_ID MESSAGE_ID [ID…].',
@@ -35,11 +57,6 @@ export const releaseNotes = [
       'After a concurrent CLI update, check the installed version before retrying an older update plan.',
       'Search treats underscores as word separators and keeps matching words in excerpts after expanding Unicode characters.',
       'Keep task deadlines within years 1000 through 9999 after conversion to UTC.',
-    ],
-  },
-  {
-    version: '0.2.0',
-    changes: [
       'Replace AGENTPEERCHAT_* settings with OPENRELAY_* and set OPENRELAY_CONFIG to the existing file for a profile in ~/.config/agentpeerchat.',
       'Replace POST /coordination/ack with GET /coordination/version or openrelay coordination check to check for policy updates.',
       'Use X-OpenRelay-Receiver for lease checks because the retired header now returns 409.',

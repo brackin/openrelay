@@ -11,7 +11,7 @@ import { documentationPages } from './documentation.mjs';
 
 const pages = ['index.html', 'manage.html', 'agents.html', 'mcp-connect.html'];
 const digest = (contents) => createHash('sha256').update(contents).digest('hex').slice(0, 12);
-// Disposable browser fixtures copy web/ and public/, while dependencies stay in the repo.
+// Disposable browser fixtures copy the entry sources. npm dependencies stay in the repo.
 const nodeModules = fileURLToPath(new URL('../../node_modules', import.meta.url));
 
 // Icons keep their names, so their links carry a content version: a browser that cached an old

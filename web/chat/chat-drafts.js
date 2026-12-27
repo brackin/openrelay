@@ -77,13 +77,18 @@ export function saveDrafts(state, edited = null) {
   if (!state.me) return;
   try {
     const groups = state.draftGroups;
-    if (!groups) return saveArray(state);
+    if (!groups) {
+      saveArray(state);
+      return true;
+    }
     // Retry any unsaved change even if the user has since switched composers.
     saveGroups(state, groups.saved, groups.retry ? null : edited);
     groups.retry = false;
+    return true;
   } catch {
     // Drafts remain in this open page if browser storage is unavailable.
     if (state.draftGroups) state.draftGroups.retry = true;
+    return false;
   }
 }
 // Keeps one stored draft that has text and a target list.

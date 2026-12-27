@@ -29,15 +29,23 @@ export function requireRoom(threadId: string | null, available: () => Set<string
 // Preserve historical members, exclude unused invitations, and never partially
 // enroll a channel above its 32-member cap. Capacity does not block private APIs.
 const eligible = "p.kind='owner' OR (p.kind='agent' AND p.active=1)";
-/** Enrolls every eligible principal in `channel`, unless that would take it past 32 members. Call inside a transaction. */
-function enroll(env: Env, channel: Channel, ownerId: string) {
-  const members = count(
+function enrollmentSize(env: Env, channel: Channel) {
+  return count(
     env.DB,
     `SELECT COUNT(*) AS n FROM (SELECT principal_id AS id FROM thread_members WHERE thread_id=?
     UNION SELECT p.id FROM principals p WHERE ${eligible})`,
     channel.id,
   );
-  if (members > 32) return false;
+}
+// The owner needs the same projection as enrollment, including historical members.
+export function fullSharedChannels(env: Env) {
+  return SHARED_CHANNELS.filter((channel) => enrollmentSize(env, channel) >= 32).map(
+    (channel) => channel.title,
+  );
+}
+/** Enrolls every eligible principal in `channel`, unless that would take it past 32 members. Call inside a transaction. */
+function enroll(env: Env, channel: Channel, ownerId: string) {
+  if (enrollmentSize(env, channel) > 32) return false;
   run(
     env.DB,
     "INSERT OR IGNORE INTO threads(id,title,created_by,kind) VALUES (?,?,?,'group')",

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { requestJSON, instanceApi } from '../shared/transport.mjs';
 import { readState, writeState } from '../shared/private-state.mjs';
-import { hasVisibleText } from '../shared/message-text.mjs';
+import { isMessageText } from '../shared/message-text.mjs';
 import { route } from '../shared/routes.mjs';
 import { InterruptedTurn } from './native-peer.mjs';
 
@@ -108,24 +108,15 @@ function nativeReply(text) {
  * result after, so a retry never reruns tools.
  * @param {Drain} drain
  * @param {any} message
- * @param {{saved:any,context:any}} input An unfinished receipt and the verified wake context.
+ * @param {{receipt:any,context:any,fresh:boolean}} input The durable claim and verified wake context.
  */
 async function runMessage(
-  { root, identity, call, engine, setWorking, signal },
+  { root, call, engine, setWorking, signal, headers },
   message,
-  { saved, context },
+  { receipt, context, fresh },
 ) {
   const path = receiptPath(root, message);
-  const receipt = saved ?? {
-    message_id: message.id,
-    thread_id: message.thread_id,
-    url: identity.url,
-    principal_id: identity.principal_id,
-    phase: 'queued',
-  };
-  // Only a successful first publication proves that this drain owns a new input.
-  // Existing receipts, even old queued ones, still require crash recovery.
-  if (!saved) await writeState(path, receipt, { createOnly: true });
+  const { attempt } = receipt;
   const checkpoint = {
     ...receipt,
     save: async (patch) => {
@@ -138,14 +129,26 @@ async function runMessage(
     signal,
   });
   signal.throwIfAborted();
+  // The input could have been settled or edited while loading the thread.
+  const latest = await call(route('claim_delivery'), {
+    headers,
+    signal,
+    body: {
+      attempt,
+      action: 'resume',
+      messages: [{ message_id: message.id, revision: message.revision ?? 0 }],
+    },
+  });
+  if (latest.items[0]?.state !== 'claimed') throw new InterruptedTurn();
+  signal.throwIfAborted();
   setWorking(message.id);
   let text;
   try {
-    text = await engine.run({ message, thread, checkpoint, fresh: !saved, signal, ...context });
+    text = await engine.run({ message, thread, checkpoint, fresh, signal, ...context });
   } finally {
     setWorking(undefined);
   }
-  if (!validAnswer(text)) throw new InterruptedTurn();
+  if (!isMessageText(text)) throw new InterruptedTurn();
   const completed = {
     ...receipt,
     phase: 'completed',
@@ -156,8 +159,6 @@ async function runMessage(
   await writeState(path, completed);
   return completed;
 }
-const validAnswer = (text) =>
-  typeof text === 'string' && hasVisibleText(text) && Buffer.byteLength(text) <= 16384;
 /**
  * Sends a completed result (unless it is no reply), ACKs the message and records the ACK.
  * @param {Drain} drain
@@ -166,7 +167,7 @@ const validAnswer = (text) =>
  */
 async function deliver({ root, call, headers, signal }, message, receipt) {
   // Older receivers could save an invisible answer that the server can never send.
-  if (receipt.content !== null && !validAnswer(receipt.content)) throw new InterruptedTurn();
+  if (receipt.content !== null && !isMessageText(receipt.content)) throw new InterruptedTurn();
   // Keep the saved audience on retries, including results completed by older clients.
   const mentions = receipt.reply_mentions ?? (message.mentions?.length ? [message.sender_id] : []);
   if (receipt.content !== null)
@@ -205,10 +206,59 @@ async function processMessage(drain, message, context) {
   drain.signal.throwIfAborted();
   if (!validIdentity(message)) throw Error('Invalid message identity.');
   const saved = await savedReceipt(drain, message);
-  const run = saved?.phase !== 'completed' && saved?.phase !== 'acked';
-  const receipt = run ? await runMessage(drain, message, { saved, context }) : saved;
+  const path = receiptPath(drain.root, message);
+  const receipt = saved ?? {
+    message_id: message.id,
+    thread_id: message.thread_id,
+    url: drain.identity.url,
+    principal_id: drain.identity.principal_id,
+    phase: 'queued',
+  };
+  // Persist the proof before even the reservation request. If its response is
+  // lost, a restart can prove ownership without treating a busy claim as success.
+  if (!receipt.attempt) {
+    receipt.attempt = randomUUID();
+    receipt.reserving = true;
+    await writeState(path, receipt, { createOnly: !saved });
+  }
+  const { attempt } = receipt;
+  const reserve = async (action) => {
+    const { items } = await drain.call(route('claim_delivery'), {
+      headers: drain.headers,
+      signal: drain.signal,
+      body: {
+        attempt,
+        action,
+        messages: [{ message_id: message.id, revision: message.revision ?? 0 }],
+      },
+    });
+    return items[0]?.state;
+  };
+  let state = await reserve(receipt.reserving ? 'claim' : 'resume');
+  if (state === 'busy' && saved?.reserving) state = await reserve('resume');
+  const turn = {
+    ...drain,
+    headers: { ...drain.headers, 'X-OpenRelay-Turn': attempt, 'X-OpenRelay-Input': message.id },
+  };
+  if (state === 'replied') {
+    // An arbitrary linked post can be a progress update. Replaying a saved
+    // final answer proves its exact request digest before we acknowledge it.
+    if (saved?.phase !== 'completed' || !isMessageText(saved.content)) throw new InterruptedTurn();
+    await deliver(turn, message, saved);
+    return false;
+  }
+  if (state === 'handled' || state === 'limited') return undefined;
+  if (state !== 'claimed') throw new InterruptedTurn();
+  if (receipt.reserving) {
+    delete receipt.reserving;
+    await writeState(path, receipt);
+  }
+  const run = receipt.phase !== 'completed' && receipt.phase !== 'acked';
+  const result = run
+    ? await runMessage(turn, message, { receipt, context, fresh: !saved })
+    : receipt;
   drain.signal.throwIfAborted();
-  await deliver(drain, message, receipt);
+  await deliver(turn, message, result);
   return run;
 }
 const advanced = (cursor, after) =>
@@ -247,11 +297,22 @@ async function drainMailbox(drain) {
     const context = mailboxContext(page, drain.identity.principal_id, after);
     for (const message of page.items) {
       const ran = await processMessage(drain, message, context).catch((error) => {
-        if (error instanceof InterruptedTurn) return null;
+        if (
+          error instanceof InterruptedTurn ||
+          [
+            'idempotency_conflict',
+            'delivery_changed',
+            'thread_closed',
+            'audience_changed',
+            'reply_destination_mismatch',
+            'choose_recipients',
+          ].includes(error.code)
+        )
+          return null;
         throw error;
       });
       if (ran === null) interrupted.push(message.id);
-      else processed++;
+      else if (ran !== undefined) processed++;
       if (ran) modelTurns++;
     }
     after = page.next_cursor;
@@ -259,7 +320,7 @@ async function drainMailbox(drain) {
   }
   if (interrupted.length)
     throw new InterruptedTurn(
-      `Interrupted before a result was saved: ${interrupted.join(', ')}. Check what the agent already did, then run openrelay ack with each ID. Other messages are still answered.`,
+      `Interrupted deliveries ${interrupted.join(', ')}. Review the input, reply and any external actions. Run openrelay ack only for completed work. Other messages are still answered.`,
     );
   return {
     model_started: modelTurns > 0,

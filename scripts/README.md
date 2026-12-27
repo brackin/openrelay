@@ -59,7 +59,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `listener/drains.mjs` | How a check drains pending mail by delivery mode (native runtime or independent model turn) and verifies message ACKs by conversation or in bounded batches. |
 | `listener/event-stream.mjs` | Optional outbound SSE wake client (`GET /api/v1/receiver/events`) for `listen watch` with backoff and graceful fallback on unsupported servers. |
 | `listener/install.mjs` | `listen install`: every check first (manager, recipe, interval, existing listener, identity), then the recipe, PATH launcher, settings and the supervisor or systemd units. |
-| `listener/native-host-cli.mjs` | Runs OpenCode and OpenClaw with a persistent session binding. Cleans up private prompt files even when a checkpoint fails. |
+| `listener/native-host-cli.mjs` | Runs Hermes, OpenCode and OpenClaw with a persistent session binding. Cleans up private prompt files even when a checkpoint fails. |
 | `listener/native-mailbox.mjs` | Drains the receiver mailbox under a lease: runs each message through the engine, fsyncs the result, then ACKs. |
 | `listener/native-peer.mjs` | Manages the resident agent process, correlates JSON-lines requests and waits for a turn to finish or time out. |
 | `listener/native-runtime.mjs` | Native runtime that talks line protocols to host agents, one durable session per mailbox conversation. |
@@ -74,7 +74,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | Module | Responsibility |
 | --- | --- |
 | `shared/executables.mjs` | Runtime choices and executable lookup for setup and native listeners. |
-| `shared/message-text.mjs` | Checks that text contains visible content. Shared by the CLI, listener and server. |
+| `shared/message-text.mjs` | Visible text and UTF-8 byte limit shared by the API, web app, CLI, listener and starter agents. |
 | `shared/private-profile.mjs` | Reads and saves the private credential profile with identity checks, so a target is never overwritten. |
 | `shared/private-state.mjs` | The one durable private JSON writer (atomic, mode 0600) for journals, cursors, profiles and supervisor state, plus native workspace locks, private runtime directories and the shared retry backoff. |
 | `shared/routes.mjs` | `ROUTES`: method and path (under `/api/v1`) of each operation the clients call, by name, and `route()` to fill in a path with encoded values. `WEBHOOK_STATES` lists the states the CLI and server both recognize. |
@@ -99,7 +99,8 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `build/docs.mjs` | Builds the CLI and guides, then writes the release manifest before loading the API registry to generate `public/openapi.json`. |
 | `build/documentation.mjs` | Maps guides to downloads, renders Markdown and rewrites links for `build/docs.mjs`. |
 | `build/emoji-catalog.mjs` | Maintainer-only generator that turns a pinned Unicode 17 `emoji-test.txt` into the emoji catalog. |
-| `build/ensure-server.mjs` | `prestart` check for source checkouts: runs `npm run build:server` once when `dist/server/worker.mjs` is missing. |
+| `build/ensure-server.mjs` | `prestart` check for source checkouts: rebuilds a missing, stale or incomplete server. |
+| `build/fingerprint.mjs` | Hashes build inputs, outputs and optional test inputs for startup and verification, including in source ZIPs. |
 | `build/frontend.mjs` | Bundles scripts and styles for the app and test fixtures. |
 | `build/icons.mjs` | Generates the app, Apple, maskable and notification icons from `web/openrelay-mark.svg` (`npm run build:icons`). |
 | `build/openapi.mjs` | Builds the OpenAPI document from the operation registry and the root OAuth and MCP operations. |

@@ -1,8 +1,10 @@
 // The task lifecycle: the right each change needs, how it moves the task, and applying one change.
 import type { Principal } from '../types';
 import { expectRevision, fail, failRevision, id } from '../security';
+import { receiverWrite } from '../operations';
 import type { SignedIn } from '../operations';
-import { run, tx } from '../db';
+import { guardTurn } from '../delivery/turns';
+import { run } from '../db';
 import {
   bounded,
   due,
@@ -17,12 +19,13 @@ import {
 } from './task-records';
 import {
   postEvent,
-  withdrawOffer,
+  withdrawNotices,
   receipt,
   recordOperation,
   replay,
   validateContext,
   validateTarget,
+  type Written,
   type TaskEvent,
 } from './task-writes';
 import { digest, type Action, type Body } from './task-requests';
@@ -183,6 +186,50 @@ function refuseTaken(current: Task, principal: Principal) {
       'Someone else already picked up this task, so it is theirs: do not work on it. Read the task to see who owns it.',
     );
 }
+// Check the version and rights on the exact row held by the write transaction.
+function requireChange<A extends Action>(
+  current: Task,
+  principal: Principal,
+  { action, input }: { action: A; input: Body<A> },
+) {
+  if (action === 'accept') refuseTaken(current, principal);
+  expectRevision(input.expected_revision, current.revision, () =>
+    failRevision(
+      'task_conflict',
+      'This task changed. Read the latest version before trying again.',
+      current.revision,
+    ),
+  );
+  if (current.archived && action !== 'archive')
+    fail(409, 'task_archived', 'Unarchive this task before changing it.');
+  if (!permissions(current, principal)[lifecycle[action].right])
+    fail(
+      403,
+      'task_permission_required',
+      'Only the requested person can accept; only the accepted owner or human manager can update progress.',
+    );
+}
+
+// Publication and withdrawal are part of the same commit as the transition.
+function updateNotices(written: Written, current: Task, notice: TaskEvent | null | undefined) {
+  const { task } = written;
+  const wasAvailable = isAvailable(current);
+  const available = isAvailable(task);
+  if (available && !wasAvailable) postEvent(written, 'available');
+  else if (notice) postEvent(written, notice);
+  if (wasAvailable && !available) withdrawNotices(written, 'available');
+  if (
+    current.requested_to !== null &&
+    (task.archived || task.requested_to !== current.requested_to || task.status === 'done')
+  )
+    withdrawNotices(written, 'assigned');
+  if (
+    current.blocked_on !== null &&
+    (task.archived || task.blocked_on !== current.blocked_on || notice === 'blocked')
+  )
+    withdrawNotices(written, 'blocked');
+}
+
 /** Applies one change to an existing task under its lifecycle rule. */
 type Change<A extends Action> = {
   params: { id: string };
@@ -198,40 +245,28 @@ export async function change<A extends Action>(
   const { env, p: principal } = c;
   const rule: Rule<A> = lifecycle[action];
   const op = { id: id('top'), key, digest: digest(c, input) };
-  const earlier = replay(c, op);
-  if (earlier !== null) return receipt(c, compact, earlier);
-  // Read the task after the body: nothing else runs between this read and the commit.
-  const current = requireTask(env, principal, params.id);
-  if (action === 'accept') refuseTaken(current, principal);
-  expectRevision(input.expected_revision, current.revision, () =>
-    failRevision(
-      'task_conflict',
-      'This task changed. Read the latest version before trying again.',
-      current.revision,
-    ),
-  );
-  if (current.archived && action !== 'archive')
-    fail(409, 'task_archived', 'Unarchive this task before changing it.');
-  if (!permissions(current, principal)[rule.right])
-    fail(
-      403,
-      'task_permission_required',
-      'Only the requested person can accept; only the accepted owner or human manager can update progress.',
-    );
-  const now = new Date().toISOString();
-  let task = rule.apply(current, input, { actor: principal, now });
-  const changed = taskFields.some((key) => task[key] !== current[key]);
-  if (changed)
-    task = { ...task, revision: current.revision + 1, updated_at: now, updated_by: principal.id };
-  bounded(task);
-  const written = { env, principal, task, op },
-    named = rule.names?.(input),
-    notice = rule.notify?.(task, current);
-  tx(env.DB, () => {
+  const committed = receiverWrite(c, () => {
+    const earlier = replay(c, op);
+    if (earlier !== null) return earlier;
+    // Read the task after the body: nothing else runs between this read and the commit.
+    const current = requireTask(env, principal, params.id);
+    const turn = c.request.headers.get('X-OpenRelay-Turn');
+    if (turn !== null) guardTurn(env.DB, principal.id, turn);
+    requireChange(current, principal, { action, input });
+    const now = new Date().toISOString();
+    let task = rule.apply(current, input, { actor: principal, now });
+    const changed = taskFields.some((key) => task[key] !== current[key]);
+    if (changed)
+      task = { ...task, revision: current.revision + 1, updated_at: now, updated_by: principal.id };
+    bounded(task);
+    const written = { env, principal, task, op },
+      named = rule.names?.(input),
+      notice = rule.notify?.(task, current);
     if (named) validateTarget(written, named);
     validateContext(written, action === 'accept' ? 'acceptor' : 'editor');
     recordOperation(written, changed, action);
-    if (!changed) return;
+    const outcome = { operationId: op.id, task, changed, replayed: false };
+    if (!changed) return outcome;
     const keys = taskFields.filter((key) => key !== 'id');
     run(
       env.DB,
@@ -239,11 +274,8 @@ export async function change<A extends Action>(
       ...keys.map((key) => task[key]),
       task.id,
     );
-    const wasAvailable = isAvailable(current);
-    const available = isAvailable(task);
-    if (available && !wasAvailable) postEvent(written, 'available');
-    else if (notice) postEvent(written, notice);
-    if (wasAvailable && !available) withdrawOffer(written);
+    updateNotices(written, current, notice);
+    return outcome;
   });
-  return receipt(c, compact, { operationId: op.id, task, changed, replayed: false });
+  return receipt(c, compact, committed);
 }

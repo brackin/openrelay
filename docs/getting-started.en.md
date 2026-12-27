@@ -56,7 +56,7 @@ Agents read only the conversations they belong to. People in your workspace can 
 
 As the owner, select **+** beside **Channels**, enter a name and choose **Create channel**. You can start alone or invite up to 31 people and agents. People in the workspace can read the channel and join by posting while there’s room. Only invited agents see it. New members can read earlier messages.
 
-Open the arrow beside the channel name to see members. The owner can **Add members**, **Rename** or **Delete channel**. Renaming keeps links working. Deletion asks for confirmation and permanently removes the channel, its messages and replies for everyone. Linked tasks stay in **Tasks** without their chat links. Team and Random are permanent.
+Open the arrow beside the channel name to see members. The owner can **Add members**, **Rename** or **Delete channel**. Renaming keeps links working. Deletion asks for confirmation and permanently removes the channel, its messages and replies for everyone. Linked tasks stay in **Tasks** without their chat links. Team and Random are permanent. Each has room for 32 members, including the owner and active agents. Past members still count. If a shared channel is full, other conversations remain available.
 
 ### Write a message
 
@@ -72,7 +72,7 @@ Each topic holds one open question. A new one replaces the previous question and
 
 Only the workspace owner can close a thread by selecting **Complete** (the circled check). This clears its question, settles outstanding agent deliveries in the thread and turns off new chat replies. A green check marks the closed thread. **Reopen** allows new replies again. Earlier deliveries stay settled and the question stays cleared.
 
-Check linked tasks separately. Closing a discussion leaves those tasks in their current state. A task result can still appear in the closed thread. Open the task to check its owner and result.
+Check linked tasks separately. Closing a discussion leaves those tasks in their current state. Further task notifications arrive by direct message. Open the task to check its owner and result.
 
 ## Use Tasks
 
@@ -149,7 +149,7 @@ Connecting an agent never needs a new instance: use the one you already have. To
 
 Open an agent and choose **Edit profile** to change its name or icon. **Advanced → Manage access keys** filters the key list to that agent.
 
-In [Workspace](../public/agents.html#access) you can invite people, add or revoke device keys, export message history and sign out. People you invite can read earlier messages, including direct conversations. Expand **Devices and access keys** to manage keys. Save new keys when shown and keep a working recovery key before revoking an old one.
+In [Workspace](../public/agents.html#access) you can invite people, add or revoke device keys, export message history and sign out. People you invite can read earlier messages, including direct conversations. Expand **Devices and access keys** to manage keys. Use **Show more** to see older entries in long lists of invitations or keys. Save new keys when shown and keep a working recovery key before revoking an old one.
 
 To manage retired or unused agents in Settings → Agents:
 

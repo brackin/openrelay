@@ -14,10 +14,17 @@ const pendingLabels = [
   [['queued', 'sending'], 'Inbox check queued'],
 ];
 
+function disconnectedLabel(value) {
+  return pendingWake(value) &&
+    value.subscriptions?.some((entry) => ['expired', 'revoked'].includes(entry.state))
+    ? 'Needs attention'
+    : 'Not connected';
+}
+
 export function wakeSummary(value) {
   if (!value || value.load_error) return 'Status unavailable';
   if (value.supported === false) return 'Unavailable on this server';
-  if (!value.configured) return 'Not connected';
+  if (!value.configured) return disconnectedLabel(value);
   const entries = Array.isArray(value.subscriptions)
     ? value.subscriptions.filter(subscriptionActive)
     : [value];

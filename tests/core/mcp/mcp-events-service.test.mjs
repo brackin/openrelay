@@ -1039,3 +1039,65 @@ test('a replacement OAuth grant can reclaim a revoked callback but cannot replac
   await f.events.runOnce();
   assert.equal(f.calls.length, 3);
 });
+
+test('late unsubscribe and key rotation cannot remove a replacement callback', async (t) => {
+  const f = await fixture(t);
+  const sub = await f.events.subscribe({ ...f.context(), requestKey: 'first' }, input());
+  const before = sub._meta['openrelay/revision'];
+  const stale = { ...f.context(), requestKey: 'disconnect', expected: before };
+  await f.events.unsubscribe(stale, unsubscribe());
+  const next = await f.events.subscribe({ ...f.context(), requestKey: 'second' }, input());
+  assert.notEqual(next._meta['openrelay/revision'], before);
+  await assert.rejects(
+    f.events.unsubscribe(stale, unsubscribe()),
+    error(-32000, 'version_conflict'),
+  );
+  await assert.rejects(
+    f.events.unsubscribe({ ...stale, expected: null }, unsubscribe()),
+    error(-32000, 'operation_applied'),
+  );
+  await assert.rejects(
+    f.events.subscribe({ ...stale, requestKey: 'rotation' }, input(callback, replacement)),
+    error(-32000, 'version_conflict'),
+  );
+  assert.equal(
+    f.db.prepare('SELECT revision FROM mcp_event_subscriptions').get().revision,
+    next._meta['openrelay/revision'],
+  );
+});
+
+test('MCP wake stall follows outstanding work across fresh HTTP acceptances', async (t) => {
+  const f = await fixture(t);
+  await f.events.subscribe(f.context(), input());
+  for (let i = 0; i < 9; i++) {
+    await f.send();
+    f.advance(60000);
+    await f.events.runOnce();
+  }
+  const status = await f.events.status('a');
+  assert.equal(status.pending_count, 9);
+  assert.equal(status.subscriptions[0].state, 'accepted');
+  assert.equal(status.subscriptions[0].stalled, true);
+  await f.ack();
+  assert.equal((await f.events.status('a')).subscriptions[0].stalled, false);
+});
+
+test('an accepted webhook expiring with pending work reports once, even with no new events', async (t) => {
+  const f = await fixture(t);
+  const warnings = t.mock.method(console, 'warn', () => {});
+  const sub = await f.events.subscribe(f.context(), input(callback, secret, { ttlMs: 180000 }));
+  await f.send();
+  f.advance(60000);
+  await f.events.runOnce();
+  assert.equal((await f.events.status('a')).subscriptions[0].state, 'accepted');
+  f.advance(Date.parse(sub.refreshBefore) - f.clock() + 1);
+  await f.events.runOnce();
+  f.advance(60000);
+  await f.events.runOnce();
+  const stopped = warnings.mock.calls
+    .map((call) => JSON.parse(call.arguments[0]))
+    .filter((w) => w.code === 'wake_delivery_stopped');
+  assert.equal(stopped.length, 1);
+  assert.equal(stopped[0].reason, 'expired');
+  assert.equal(stopped[0].principal_id, 'a');
+});

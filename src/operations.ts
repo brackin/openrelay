@@ -5,7 +5,8 @@ import type { Env, Principal, RequestContext } from './types';
 import { body as jsonBody, checkOrigin, fail, type Identity } from './security';
 import { ensureSharedChannels } from './conversations/channels';
 import { json } from './http';
-import { exists, record } from './db';
+import { beginWrite } from './write-receipts';
+import { exists, record, tx } from './db';
 import { ROUTES, type RouteName } from '../scripts/shared/routes.mjs';
 import { parse, queryReader } from './validation';
 import { text } from './operation-fields';
@@ -105,6 +106,8 @@ export type Raw = {
   query?: Record<string, string | undefined>;
   body?: unknown;
   key?: string;
+  attempt?: string;
+  expected?: string | number;
 };
 type Spec<
   C,
@@ -126,6 +129,8 @@ type Spec<
     read?: (request: Request) => Promise<unknown>;
     /** Check the optional X-OpenRelay-Receiver lease fence before reading the body. */
     fence?: boolean;
+    /** Synchronous writes with an optional Idempotency-Key. Never retain a secret result. */
+    once?: boolean;
     /** Require a same-origin Origin header before reading the body. */
     origin?: boolean;
     /** The 409 identity_changed message when expected_principal_id names someone other than the caller. A read
@@ -145,6 +150,7 @@ export type Operation = Docs & {
   query: z.ZodObject | undefined;
   body: z.ZodType | undefined;
   key: KeySource | undefined;
+  once?: boolean;
   fence: boolean;
   origin: boolean;
   tool: RegisteredTool | undefined;
@@ -186,7 +192,7 @@ function checkReceiverFence(request: Request, env: Env, p: Principal) {
     fail(409, 'receiver_lease_lost', 'Update the listener to use X-OpenRelay-Receiver.');
   const fence = request.headers.get('X-OpenRelay-Receiver') ?? '';
   if (
-    fence !== '' &&
+    request.headers.has('X-OpenRelay-Receiver') &&
     !exists(
       env.DB,
       'SELECT 1 FROM receiver_leases WHERE principal_id=? AND fence=? AND expires_at>?',
@@ -196,6 +202,14 @@ function checkReceiverFence(request: Request, env: Env, p: Principal) {
     )
   )
     fail(409, 'receiver_lease_lost', 'This receiver no longer owns the processing lease.');
+}
+// The fence and the mutation must observe the same lease, including when
+// another connection wins the write lock while the request body is arriving.
+export function receiverWrite<T>(c: SignedIn, write: () => T): T {
+  return tx(c.env.DB, () => {
+    checkReceiverFence(c.request, c.env, c.p);
+    return write();
+  });
 }
 /** The request body, when the operation reads one: always, if its schema refuses a missing body. */
 async function readBody(
@@ -254,6 +268,14 @@ function definition<
     guards.before(c);
     const input = await readBody(c.request, spec.body, read);
     if (identity !== undefined && record(input)) guards.identity(c, input.expected_principal_id);
+    // Parsing can yield. Revalidate immediately before the synchronous write.
+    if (
+      fence ||
+      (method !== 'GET' &&
+        (c.request.headers.has('X-OpenRelay-Receiver') ||
+          c.request.headers.has('X-AgentPeerChat-Receiver')))
+    )
+      guards.before(c);
     const idempotency = readKey?.(c.request, input) as Key;
     return run(
       c,
@@ -299,15 +321,30 @@ export function operation<
   },
 ) {
   const { mcp, auth, mcpChannels, ...rest } = spec;
-  const op = definition(rest, {
-    before: (c) => {
-      if (rest.fence === true) checkReceiverFence(c.request, c.env, c.p);
+  const op = definition<SignedIn, P, Q, B, K, T, V>(
+    {
+      ...rest,
+      run(c, input, admitted) {
+        if (rest.once !== true) return rest.run(c, input, admitted);
+        return receiverWrite(c, () => {
+          beginWrite(c, input.body);
+          const result = rest.run(c, input, admitted);
+          if (result instanceof Promise) throw Error('A guarded write must be synchronous');
+          return result;
+        });
+      },
     },
-    identity: (c, expected) => {
-      if (expected !== undefined && expected !== c.p.id)
-        fail(409, 'identity_changed', rest.identity ?? '');
+    {
+      before: (c) => {
+        if (rest.fence === true || c.request.method !== 'GET')
+          checkReceiverFence(c.request, c.env, c.p);
+      },
+      identity: (c, expected) => {
+        if (expected !== undefined && expected !== c.p.id)
+          fail(409, 'identity_changed', rest.identity ?? '');
+      },
     },
-  });
+  );
   /** Runs the operation for a signed-in caller, such as an MCP session, as a request to its own path would. */
   async function invoke(caller: SignedIn, raw: Raw): Promise<T> {
     const { url, request } = selfRequest(op, caller, raw);

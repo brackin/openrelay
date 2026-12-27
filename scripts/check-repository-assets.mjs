@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 const git = (...args) => execFileSync('git', args, { maxBuffer: 16 * 1024 * 1024 });
 const limit = 1024 * 1024;
 const problems = [];
-let count = 0;
+const blobs = [];
 for (const entry of git('ls-files', '--stage', '-z').toString().split('\0').filter(Boolean)) {
   const match = /^(\d+) ([a-f0-9]+) (\d+)\t([\s\S]+)$/.exec(entry);
   if (!match) throw new Error('Cannot parse Git index.');
@@ -14,8 +14,22 @@ for (const entry of git('ls-files', '--stage', '-z').toString().split('\0').filt
     continue;
   }
   if (mode === '160000') continue; // A submodule is a commit, not a file blob.
-  count++;
-  const size = Number(git('cat-file', '-s', oid));
+  blobs.push({ path, oid });
+}
+// Ask Git about the staged objects in one process. Only object IDs go through
+// the line protocol so filenames may still contain tabs and newlines.
+const sizes = execFileSync('git', ['cat-file', '--batch-check=%(objectname) %(objectsize)'], {
+  input: blobs.map(({ oid }) => oid + '\n').join(''),
+  encoding: 'utf8',
+  maxBuffer: 16 * 1024 * 1024,
+})
+  .trimEnd()
+  .split('\n');
+for (const [index, { path, oid }] of blobs.entries()) {
+  const [object, bytes] = sizes[index]?.split(' ') ?? [];
+  const size = Number(bytes);
+  if (object !== oid || !Number.isSafeInteger(size) || size < 0)
+    throw new Error('Cannot read staged object for ' + path);
   if (size > limit) problems.push(`${path}: ${size} bytes exceeds the 1 MiB limit`);
   if (/\.(mp4|m4v|mov|webm|mkv|avi|zip|tgz|tar|gz)$/i.test(path)) {
     problems.push(`${path}: video and archive files belong outside Git`);
@@ -33,5 +47,5 @@ if (problems.length) {
   process.exitCode = 1;
 } else
   console.log(
-    `Checked ${count} staged files: no video, archives, embedded video or files over 1 MiB.`,
+    `Checked ${blobs.length} staged files: no video, archives, embedded video or files over 1 MiB.`,
   );

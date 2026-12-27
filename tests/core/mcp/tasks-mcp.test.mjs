@@ -345,8 +345,12 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
         )
         .all()
         .map((row) => ({ ...row })),
-      [{ task: offered.task.id, event: 'available' }],
-      'task actions settle only offers that ended, never other inbox deliveries',
+      [
+        { task: task_id, event: 'assigned' },
+        { task: task_id, event: 'blocked' },
+        { task: offered.task.id, event: 'available' },
+      ],
+      'task actions settle only superseded actionable notices',
     );
   });
 

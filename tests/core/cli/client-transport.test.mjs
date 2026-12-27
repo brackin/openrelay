@@ -29,7 +29,14 @@ function harness(replies) {
   };
 }
 
-test('uncertain sends retry identical serialized content and one generated key', async () => {
+test('uncertain sends retry identical serialized content and one generated key', async (t) => {
+  const warnings = t.mock.method(console, 'warn', () => {});
+  t.after(() =>
+    assert.deepEqual(
+      warnings.mock.calls.map((c) => JSON.parse(c.arguments[0]).code),
+      ['request_recovered'],
+    ),
+  );
   const h = harness([
     new Error('private-provider-details'),
     new Response('<html>unavailable</html>', { status: 502 }),

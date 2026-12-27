@@ -4,9 +4,17 @@ import type { Principal } from '../types';
 import { fail, id } from '../security';
 import { ensureSharedChannels, requireRoom } from '../conversations/channels';
 import { queryReader } from '../validation';
-import { identifier, mcpTool, operation, type Operation, type SignedIn } from '../operations';
+import {
+  receiverWrite,
+  identifier,
+  mcpTool,
+  turnHeader,
+  operation,
+  type Operation,
+  type SignedIn,
+} from '../operations';
 import { TaskMutation } from './task-schemas';
-import { run, tx } from '../db';
+import { run } from '../db';
 import {
   bounded,
   due,
@@ -40,6 +48,7 @@ import {
   toolTaskWrite,
   writes,
 } from './task-requests';
+import { guardTurn } from '../delivery/turns';
 import { change, requireOneAudience } from './task-lifecycle';
 import { listTasks, readHistory, readRevision, readTask } from './task-reads';
 
@@ -89,6 +98,7 @@ const createTask = operation({
   body: createBody,
   key: taskKey,
   fence: true,
+  headers: turnHeader,
   summary: 'Create a durable task and optional live chat card',
   description:
     'One outcome with one requested owner, distinct from accepted ownership. ' +
@@ -111,13 +121,15 @@ const createTask = operation({
   async run(c, { query: { compact }, body: input, key }) {
     const { env, p: principal } = c;
     const op = { id: id('top'), key, digest: digest(c, input) };
-    const earlier = replay(c, op);
-    if (earlier !== null) return receipt(c, compact, earlier);
-    const task = draft(principal, input);
-    requireRoom(task.thread_id, () => ensureSharedChannels(env));
-    bounded(task);
-    const written = { env, principal, task, op };
-    tx(env.DB, () => {
+    const committed = receiverWrite(c, () => {
+      const earlier = replay(c, op);
+      if (earlier !== null) return earlier;
+      const turn = c.request.headers.get('X-OpenRelay-Turn');
+      if (turn !== null) guardTurn(env.DB, principal.id, turn);
+      const task = draft(principal, input);
+      requireRoom(task.thread_id, () => ensureSharedChannels(env));
+      bounded(task);
+      const written = { env, principal, task, op };
       validateTarget(written, 'requested_to');
       validateContext(written, 'creator');
       const placed = input.post_to_chat === undefined ? undefined : card(input.post_to_chat, task);
@@ -134,14 +146,15 @@ const createTask = operation({
           ? 'created'
           : 'assigned';
       postEvent(written, event, placed);
+      return {
+        operationId: op.id,
+        task,
+        changed: true,
+        replayed: false,
+        status: 201 as const,
+      };
     });
-    return receipt(c, compact, {
-      operationId: op.id,
-      task,
-      changed: true,
-      replayed: false,
-      status: 201,
-    });
+    return receipt(c, compact, committed);
   },
   mcp: {
     readOnly: false,
@@ -177,6 +190,7 @@ function taskChange(action: Action, summary: string, description = ownership) {
     body: bodies[action],
     key: taskKey,
     fence: true,
+    headers: turnHeader,
     summary,
     description: description + writes,
     responses: TaskMutation,

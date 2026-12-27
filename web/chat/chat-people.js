@@ -127,11 +127,3 @@ export function timeElement(value) {
   element.textContent = clockTime(date);
   return element;
 }
-
-/** Match the message API without altering whitespace or joiners in valid text.
- * @param {string} text */
-export function hasVisibleText(text) {
-  return /[^\s\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\u2800]/u.test(text);
-}
-/** Sends and edits share the API's 16 KiB text limit. @param {string} text */
-export const messageTooLong = (text) => new TextEncoder().encode(text).length > 16384;

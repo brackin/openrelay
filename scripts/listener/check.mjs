@@ -46,7 +46,9 @@ async function observe(ctx, native, probePath) {
     next,
     pending: answer.pending,
     dirty,
-    changed: dirty && Boolean(previous || next.membership_cursor !== '0'),
+    changed: Boolean(
+      previous?.unreported || (dirty && (previous || next.membership_cursor !== '0')),
+    ),
   };
 }
 function checkResident({ nativeEngine: engine, identity }, runner) {
@@ -96,8 +98,21 @@ async function checkMailbox(ctx, runnerFile) {
     validateInputProtocol(runner);
     if (pending) await drain(ctx, runner, state);
     // Commit discovery only after successful processing; no pending-message cursor is persisted.
-    if (dirty) await writeState(probePath, next);
-    state.success = true;
+    if (dirty || changed)
+      await writeState(
+        probePath,
+        changed && (!state.model_started || state.acknowledged === 0)
+          ? { ...next, unreported: true }
+          : next,
+      );
+    state.success = !state.error;
+    if (state.error) {
+      const previous = await readJSON(ctx.paths.status).catch(() => null);
+      if (previous?.error !== state.error)
+        console.warn(
+          JSON.stringify({ code: 'managed_mailbox_stuck', principal_id: initial.principal_id }),
+        );
+    }
     if (state.model_started) await writeState(ctx.at('last-model.json'), state);
     await writeState(ctx.paths.status, state);
     return state;

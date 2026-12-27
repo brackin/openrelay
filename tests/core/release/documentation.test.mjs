@@ -128,18 +128,32 @@ test('packaged skill links stay within the standalone bundle', async () => {
   }
 });
 
-function linksIn(markdown) {
+function linksIn(markdown, { downloads = false } = {}) {
   const links = [];
   void marked.walkTokens(marked.lexer(markdown), (token) => {
     if (token.type === 'link' || token.type === 'image') links.push(token.href);
+    // Operator instructions often give a download as a literal path to copy.
+    if (
+      downloads &&
+      token.type === 'codespan' &&
+      /^\/[\w./-]+\.(?:md|html|json|mjs|tgz)(?:[?#]\S*)?$/.test(token.text)
+    )
+      links.push(token.text);
   });
   return links;
 }
 
 test('maintained source documentation has no missing local link targets', async () => {
-  // The unpacked source also runs this check. Skip generated downloads.
+  // The unpacked source also runs this check. Scan the sources rather than generated copies.
   const files = (await readdir('.')).filter((file) => file.endsWith('.md'));
-  for (const directory of ['docs', 'skills/openrelay', 'deploy', 'tests/performance', '.github']) {
+  for (const directory of [
+    'docs',
+    'skills/openrelay',
+    'deploy',
+    'tests/performance',
+    '.github',
+    'examples',
+  ]) {
     const contents = await readdir(directory, { recursive: true });
     for (const name of contents) {
       if (name.endsWith('.md')) files.push(directory + '/' + name);
@@ -149,7 +163,8 @@ test('maintained source documentation has no missing local link targets', async 
     files.push(directory + '/README.md');
   }
   for (const source of files) {
-    for (const link of linksIn(await readFile(source, 'utf8'))) await assertTarget(link, source);
+    for (const link of linksIn(await readFile(source, 'utf8'), { downloads: true }))
+      await assertTarget(link, source);
   }
 });
 

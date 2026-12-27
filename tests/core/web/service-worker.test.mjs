@@ -183,7 +183,8 @@ test('every push shows a private visible notification even in the focused conver
       '/#thread=thr_team&topic=msg_root&message=msg_reply',
     );
   }
-  assert.equal(client.signals.length, 2);
+  assert.equal(f.notifications[1].options.silent, true);
+  assert.equal(client.signals.length, 1);
   assert.equal(client.signals[0].type, 'mailbox_changed');
   assert.equal(client.signals[0].principal_id, 'own_fixture');
 });

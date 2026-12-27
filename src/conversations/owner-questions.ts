@@ -4,11 +4,21 @@
 // closing the thread resolves it too. Asking sends no message and wakes no one.
 import * as z from 'zod/v4';
 import type { Env, Principal } from '../types';
+import { checkVersion } from '../write-receipts';
 import { fail } from '../security';
 import { both, count, exists, literal, many, one, run, shape, text, tx, type Decoded } from '../db';
 import { directTitleSql, memberOf, readableBy, requireThreadMember } from './conversation-access';
 import { storedNotificationPreview } from '../delivery/notification-preview';
-import { identifier, limit, operation, refuse, reply, pathId, type Operation } from '../operations';
+import {
+  identifier,
+  limit,
+  ifMatch,
+  operation,
+  refuse,
+  reply,
+  pathId,
+  type Operation,
+} from '../operations';
 import { OwnerQuestionItem, OwnerQuestionState } from '../api-schemas';
 
 const isOpenQuestion = shape({
@@ -81,7 +91,19 @@ function ask(env: Env, rootId: string, asked: { by: string; question: string }) 
     rootId,
     asked.question,
     asked.by,
-    new Date().toISOString(),
+    new Date(
+      Math.max(
+        Date.now(),
+        Date.parse(
+          one(
+            env.DB,
+            shape({ asked_at: text }),
+            'SELECT asked_at FROM owner_questions WHERE topic_root_id=?',
+            rootId,
+          )?.asked_at ?? '1970-01-01',
+        ) + 1,
+      ),
+    ).toISOString(),
   );
 }
 /** Resolves the open question as `p`, who must be the owner or whoever asked it. */
@@ -146,6 +168,8 @@ const where =
   'The ID may be a topic root or any reply in its thread, which resolves to the root; missing, unreadable and other IDs return 404. ';
 
 const askOwner = operation({
+  once: true,
+  headers: ifMatch('question asked_at, or 0 if absent'),
   client: 'ask_owner',
   auth: 'signed-in',
   mcpChannels: 'fresh',
@@ -160,8 +184,18 @@ const askOwner = operation({
       'no private details. One question per topic: asking again replaces it and makes you the asker. It sends no message and wakes no one, ' +
       'so also post the details in the thread. It stays open until the owner resolves it, you clear it with clear_owner_question, ' +
       'or the owner closes the thread; topic reads show it as owner_question. A closed thread returns 409 thread_closed.',
-    args: { topic_root_id: topicArg, question: questionText },
-    request: (args) => ({ params: { id: args.topic_root_id }, body: { question: args.question } }),
+    args: {
+      topic_root_id: topicArg,
+      question: questionText,
+      expected_asked_at: z.string().optional(),
+      idempotency_key: z.string().min(1).max(128).optional(),
+    },
+    request: (args) => ({
+      ...(args.expected_asked_at !== undefined ? { expected: args.expected_asked_at } : {}),
+      ...(args.idempotency_key !== undefined ? { key: args.idempotency_key } : {}),
+      params: { id: args.topic_root_id },
+      body: { question: args.question },
+    }),
   },
   summary: 'Ask the owner a question about a topic',
   description:
@@ -171,7 +205,11 @@ const askOwner = operation({
     'A thread the owner closed returns 409 thread_closed, and closing a thread resolves its question. ' +
     where,
   responses: OwnerQuestionState,
-  run({ env, p }, { params, body }) {
+  admit: ({ env, p }, { id }) => {
+    const root = topicOf(env, id, p);
+    return openQuestions(env, [root.id]).get(root.id)?.asked_at ?? '0';
+  },
+  run({ env, p, request }, { params, body }, observed) {
     const root = topicOf(env, params.id, p);
     requireThreadMember(env, root.thread_id, p);
     tx(env.DB, () => {
@@ -181,6 +219,17 @@ const askOwner = operation({
           'thread_closed',
           'The owner closed this thread as complete, so there is nothing left to ask about it. Start a new message if something new comes up.',
         );
+      const current = openQuestions(env, [root.id]).get(root.id);
+      checkVersion(request, current?.asked_at ?? '0');
+      if (
+        observed !== (current?.asked_at ?? '0') &&
+        (current?.asked_by !== p.id || current.question !== body.question)
+      )
+        fail(
+          409,
+          'version_conflict',
+          'A question changed. Read the current question before replacing it.',
+        );
       ask(env, root.id, { by: p.id, question: body.question });
     });
     return reply(state(env, root));
@@ -188,6 +237,8 @@ const askOwner = operation({
 });
 
 const clearOwnerQuestion = operation({
+  once: true,
+  headers: ifMatch('question asked_at, or 0 if absent'),
   client: 'clear_owner_question',
   auth: 'signed-in',
   mcpChannels: 'fresh',
@@ -199,8 +250,16 @@ const clearOwnerQuestion = operation({
     description:
       'Clear the question you asked the owner about a topic (ask_owner) once it no longer needs them, such as when you found the answer. ' +
       'Only whoever asked, or the owner, can clear it. Safe to repeat; sends no message and wakes no one.',
-    args: { topic_root_id: topicArg },
-    request: (args) => ({ params: { id: args.topic_root_id } }),
+    args: {
+      topic_root_id: topicArg,
+      expected_asked_at: z.string().optional(),
+      idempotency_key: z.string().min(1).max(128).optional(),
+    },
+    request: (args) => ({
+      ...(args.expected_asked_at !== undefined ? { expected: args.expected_asked_at } : {}),
+      ...(args.idempotency_key !== undefined ? { key: args.idempotency_key } : {}),
+      params: { id: args.topic_root_id },
+    }),
   },
   summary: 'Resolve the question waiting on the owner about a topic',
   description:
@@ -208,9 +267,12 @@ const clearOwnerQuestion = operation({
     'Idempotent: with no open question it changes nothing and returns owner_question:null. A reply from the owner does not resolve it. ' +
     where,
   responses: OwnerQuestionState,
-  run({ env, p }, { params }) {
+  run({ env, p, request }, { params }) {
     const root = topicOf(env, params.id, p);
-    tx(env.DB, () => clear(env, root.id, p));
+    tx(env.DB, () => {
+      checkVersion(request, openQuestions(env, [root.id]).get(root.id)?.asked_at ?? '0');
+      clear(env, root.id, p);
+    });
     return reply(state(env, root));
   },
 });

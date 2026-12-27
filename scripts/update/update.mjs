@@ -308,9 +308,16 @@ async function applyUpdate(install, release, { origin, executable, principalId, 
     origin,
     needSkill: skills.length > 0,
   });
+  // Write the version-bearing file last. A killed update must stay visible
+  // even when the installed executable already reports the new version.
+  const last = install.kind === 'source' ? join(install.root, 'package.json') : install.file;
+  const entry = targets.get(last);
+  if (!entry) throw wrong();
+  targets.delete(last);
+  targets.set(last, entry);
   const staged = await stage(targets, install.file);
   const applied = await finishing(async () => {
-    await replace(staged);
+    await replace(staged, { path: install.file + '.update.pending', version: release.version });
     return {
       files_replaced: targets.size,
       skills_refreshed: await refreshSkills(skill, skills, env).catch(() => null),
@@ -372,7 +379,20 @@ async function updatePlan(args, options) {
   const release = await readRelease(request);
   if (options.automatic && release.version !== options.automaticVersion)
     throw new Error('The advertised release changed. Retry on the next check.');
-  return { install, release, origin, report: updateReport(current, release, install.kind) };
+  const report = updateReport(current, release, install.kind);
+  const pending = await optionalJSON(install.file + '.update.pending');
+  if (pending?.version === release.version && current === release.version) {
+    report.status = 'update_available';
+    report.changes = [
+      {
+        version: release.version,
+        changes: [
+          'An interrupted installation needs repair. Run openrelay update to reapply the verified files.',
+        ],
+      },
+    ];
+  }
+  return { install, release, origin, report };
 }
 /** Doctor can report optional setup problems even after a successful update.
  * @param {ReturnType<typeof followUp>} checks */
@@ -398,6 +418,8 @@ export async function updateCommand(args, options) {
     // Another worker can have replaced this executable since Node loaded it.
     if (!current || (await installedVersion(install)) !== current)
       throw new Error('The installed CLI changed. Check the current version before retrying.');
+    if (current === release.version && !(await exists(install.file + '.update.pending')))
+      throw new Error('Another process completed the repair. Check the current version.');
     return applyUpdate(install, release, { ...options, origin, env: options.env ?? process.env });
   });
   if ('skipped' in applied)

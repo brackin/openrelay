@@ -13,9 +13,18 @@ import { recipientsIn } from './reply-audience';
 import { requireRoom } from '../conversations/channels';
 import { broadcastSequences } from './message-metadata';
 import { signalMessage } from './message-delivery';
-import { identifier, toolMembers, operation, reply, type SignedIn } from '../operations';
+import {
+  receiverWrite,
+  identifier,
+  toolMembers,
+  turnHeader,
+  operation,
+  reply,
+  type SignedIn,
+} from '../operations';
 import { sendBody, type Send } from './message-input';
-import { both, exists, one, shape, text as column, tx } from '../db';
+import { both, exists, num, one, shape, text as column } from '../db';
+import { bindManagedReply, guardTurn } from '../delivery/turns';
 import { refuseClosed } from '../conversations/closed-topics';
 import { Message } from '../api-schemas';
 
@@ -95,6 +104,7 @@ function sendHash({
   destination,
   message: { type, content },
   replyTo,
+  inputId,
   mentions,
   notify,
   expected,
@@ -104,6 +114,7 @@ function sendHash({
       destination,
       type,
       content,
+      ...(inputId === undefined ? {} : { input_id: inputId }),
       ...(replyTo === undefined ? {} : { reply_to: replyTo }),
       ...(mentions.length ? { mentions } : {}),
       ...(notify ? { notify } : {}),
@@ -117,10 +128,55 @@ async function resend(c: SignedIn, message: Stored) {
   const saved = broadcastSequences(c.env, [message]).has(message.seq)
     ? { ...message, notify: 'all' as const }
     : message;
-  return reply({ message: saved, replayed: true });
+  const count =
+    one(
+      c.env.DB,
+      shape({ n: num }),
+      'SELECT COUNT(*) n FROM deliveries WHERE message_seq=?',
+      message.seq,
+    )?.n ?? 0;
+  return reply({ message: saved, replayed: true, delivery: { recipient_count: count } });
 }
+const deliverySummary = z.object({
+  recipient_count: z.int().nonnegative(),
+  inactive_skipped: z.int().nonnegative().optional(),
+  warning: z.enum(['implicit_broadcast', 'reply_audience_expanded']).optional(),
+});
+
+// Preserve the legacy default audience but surface surprising implicit broadcasts.
+function deliverySummaryFor(env: Env, send: Send, plan: MessagePlan) {
+  const summary: z.infer<typeof deliverySummary> = {
+    recipient_count: plan.recipients.length,
+    inactive_skipped: plan.inactive_skipped ?? 0,
+  };
+  if (send.notify || send.mentions.length || plan.recipients.length < 2) return summary;
+  if (
+    send.replyTo !== undefined &&
+    exists(
+      env.DB,
+      `SELECT 1 FROM messages m WHERE m.id=? AND m.audience IN ('selected','inherited')
+      AND EXISTS(SELECT 1 FROM json_each(?) j WHERE j.value<>m.sender_id AND NOT EXISTS
+        (SELECT 1 FROM deliveries d WHERE d.message_seq=m.seq AND d.recipient_id=j.value))`,
+      send.replyTo,
+      JSON.stringify(plan.recipients),
+    )
+  )
+    summary.warning = 'reply_audience_expanded';
+  else if (send.message.type === 'text' && /(?:^|\s)@[\p{L}\p{N}_]/u.test(send.message.content))
+    summary.warning = 'implicit_broadcast';
+  return summary;
+}
+
 export const sendMessage = operation({
   client: 'send_message',
+  headers: {
+    ...turnHeader,
+    'X-OpenRelay-Input': {
+      schema: identifier,
+      description:
+        'Claimed input ID. Requires X-OpenRelay-Turn and must match input_id if supplied.',
+    },
+  },
   auth: 'signed-in',
   mcpChannels: 'fresh',
   fence: true,
@@ -135,35 +191,40 @@ export const sendMessage = operation({
   responses: {
     200: {
       description: 'Identical send replay',
-      schema: z.object({ message: Message, replayed: z.literal(true) }),
+      schema: z.object({ message: Message, replayed: z.literal(true), delivery: deliverySummary }),
     },
-    201: { schema: z.object({ message: Message, replayed: z.boolean() }) },
+    201: {
+      schema: z.object({ message: Message, replayed: z.boolean(), delivery: deliverySummary }),
+    },
   },
   async run(c, { body: send, key }) {
     const { env, p } = c;
     const requestHash = sendHash(send);
     // Compare before resolving participants so retries remain valid after an agent is disabled.
     // Retries retain their original deliveries, including historical quiet flags.
-    const existing = one(
-      env.DB,
-      both(isMessageRow, shape({ request_hash: column })),
-      'SELECT * FROM messages WHERE sender_id = ? AND idempotency_key = ?',
-      p.id,
-      key,
-    );
-    if (existing !== null) {
-      sameRequest(existing, requestHash, 'This key was already used for a different request.');
-      return resend(c, decodeMessage(existing));
-    }
-    if (send.nullParent)
-      fail(
-        400,
-        'invalid_field',
-        'Provide a message ID for reply_to or omit it to start a conversation.',
+    const committed = receiverWrite(c, () => {
+      const existing = one(
+        env.DB,
+        both(isMessageRow, shape({ request_hash: column })),
+        'SELECT * FROM messages WHERE sender_id = ? AND idempotency_key = ?',
+        p.id,
+        key,
       );
-    const { sent, plan } = tx(env.DB, () => {
+      if (existing !== null) {
+        sameRequest(existing, requestHash, 'This key was already used for a different request.');
+        bindManagedReply(c, send, { id: existing.id, thread_id: existing.thread_id, replay: true });
+        return { existing: decodeMessage(existing) };
+      }
+      if (send.nullParent)
+        fail(
+          400,
+          'invalid_field',
+          'Provide a message ID for reply_to or omit it to start a conversation.',
+        );
       if (!exists(env.DB, 'SELECT 1 FROM principals WHERE id=? AND active=1', p.id))
         fail(403, 'inactive_sender', 'The sender is no longer active.');
+      const attempt = c.request.headers.get('X-OpenRelay-Turn');
+      if (attempt !== null) guardTurn(env.DB, p.id, attempt);
       const plan = planMessage(c, send);
       const sent = putMessage(env.DB, {
         ...send.message,
@@ -173,14 +234,25 @@ export const sendMessage = operation({
         idempotency_key: key,
         request_hash: requestHash,
       });
-      return { sent, plan };
+      bindManagedReply(c, send, sent);
+      return { sent, plan, delivery: deliverySummaryFor(env, send, plan) };
     });
+    if (committed.existing !== undefined) return resend(c, committed.existing);
+    const { sent, plan, delivery } = committed;
+    if (delivery.warning)
+      console.warn(
+        JSON.stringify({
+          code: delivery.warning,
+          message_id: sent.id,
+          recipient_count: delivery.recipient_count,
+        }),
+      );
     await signalMessage(c, {
       message: sent,
       recipients: plan.recipients,
       replayed: false,
     });
-    return reply({ message: sent, replayed: false }, 201);
+    return reply({ message: sent, replayed: false, delivery }, 201);
   },
   mcp: {
     readOnly: false,
@@ -233,13 +305,24 @@ export const sendMessage = operation({
       expected_recipients: toolMembers
         .optional()
         .describe('Optional reply guard. Reject a changed recipient set.'),
+      attempt: z.uuid().optional(),
+      input_id: identifier
+        .optional()
+        .describe(
+          'Claimed input for a managed reply. Supply with attempt when multiple inputs share a DM.',
+        ),
       idempotency_key: z.string().min(1).max(128),
     },
-    request: ({ idempotency_key, ...body }) => ({
+    request: ({ idempotency_key, attempt, ...body }) => ({
+      ...(attempt !== undefined ? { attempt } : {}),
       body,
       key: idempotency_key,
     }),
     // The sender has its content already; echoing it back only spends context.
-    present: ({ message: { content: _content, ...message }, replayed }) => ({ message, replayed }),
+    present: ({ message: { content: _content, ...message }, replayed, delivery }) => ({
+      message,
+      replayed,
+      delivery,
+    }),
   },
 });

@@ -49,6 +49,20 @@ export function selfRequest(op: { method: Method; path: string }, caller: Signed
   const headers = new Headers({
     Authorization: caller.request.headers.get('Authorization') ?? '',
   });
+  for (const name of [
+    'X-OpenRelay-Receiver',
+    'X-AgentPeerChat-Receiver',
+    'X-OpenRelay-Turn',
+    'X-OpenRelay-Input',
+    'If-Match',
+  ]) {
+    const value = caller.request.headers.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  if (raw.attempt !== undefined) headers.set('X-OpenRelay-Turn', raw.attempt);
+  if (raw.key === undefined && op.method !== 'GET' && caller.request.headers.has('Idempotency-Key'))
+    headers.set('Idempotency-Key', caller.request.headers.get('Idempotency-Key') ?? '');
+  if (raw.expected !== undefined) headers.set('If-Match', String(raw.expected));
   if (raw.key !== undefined) {
     if (!/^[\x20-\x7e]*$/.test(raw.key))
       fail(400, 'invalid_field', 'idempotency_key must use printable ASCII characters.');

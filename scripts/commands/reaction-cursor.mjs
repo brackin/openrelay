@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { decimalCursor, recordId } from './input.mjs';
-import { readState, writeState, ownPrivate } from '../shared/private-state.mjs';
+import { readState, writeState, ownPrivate, lockCursor } from '../shared/private-state.mjs';
 
 const invalidPage = () =>
   new Error('Invalid reaction updates response. Saved reaction progress was not advanced.');
@@ -92,7 +92,13 @@ async function cursorDirectory({ instance, principalId }) {
   // The normal CLI configuration root also works for environment-only connections.
   const base = join(homedir(), '.config');
   const key = createHash('sha256')
-    .update(JSON.stringify([instance, principalId]))
+    .update(
+      JSON.stringify([
+        instance,
+        principalId,
+        ...(process.env.OPENRELAY_CONSUMER_ID ? [process.env.OPENRELAY_CONSUMER_ID] : []),
+      ]),
+    )
     .digest('hex');
   const root = join(base, 'openrelay', 'reaction-cursors');
   const directory = join(root, key);
@@ -182,6 +188,8 @@ async function openCursor(instance, principalId) {
     const owner = { instance: cursorInstance(instance), principalId };
     const directory = await cursorDirectory(owner);
     return {
+      directory,
+      read: () => savedCursor(directory, owner),
       after: await savedCursor(directory, owner),
       /** @param {string} next */
       save: (next) => saveCheckpoint(directory, owner, next),
@@ -197,7 +205,7 @@ async function openCursor(instance, principalId) {
  * @param {Output} output
  * @param {boolean} compact
  */
-async function writeJSONOutput(value, output, compact) {
+export async function writeJSONOutput(value, output, compact) {
   const encoded = JSON.stringify(value, null, compact ? undefined : 2) + '\n';
   await new Promise((resolve, reject) => {
     let failure;
@@ -279,11 +287,30 @@ export async function emitReactionUpdates({
   const value = await load(after);
   const page = reactionPage(value, inbox);
   validateReactionPage(page, after, limit);
-  const nextCursor = page.next_cursor;
-  await writeJSONOutput(
-    project ? await project(value, expectedPrincipalId) : value,
-    output,
-    compact,
-  );
-  if (state) await state.save(nextCursor);
+  if (page.history_truncated)
+    console.warn(
+      JSON.stringify({
+        code: 'reaction_history_truncated',
+        hint: 'Run reaction-updates --after 0 to read earlier events.',
+      }),
+    );
+  // Allow network reads to overlap. Recheck under the lock before publishing:
+  // another process may already have printed some or all of this page.
+  const unlock = state ? await lockCursor(state.directory) : null;
+  try {
+    const published = await state?.read();
+    if (published !== undefined && published !== after) {
+      page.items = page.items.filter((item) => BigInt(item.seq) > BigInt(published));
+      if (BigInt(page.next_cursor) < BigInt(published)) page.next_cursor = published;
+    }
+    const nextCursor = page.next_cursor;
+    await writeJSONOutput(
+      project ? await project(value, expectedPrincipalId) : value,
+      output,
+      compact,
+    );
+    if (state) await state.save(nextCursor);
+  } finally {
+    await unlock?.();
+  }
 }

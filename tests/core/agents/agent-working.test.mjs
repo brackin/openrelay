@@ -284,11 +284,12 @@ test('native renewals extend only the active pickup, preserve custom status and 
   await lease({ fence: first.fence }, undefined, 'DELETE');
   assert.ok(cursor() > during);
   assert.deepEqual(await f.who(), {});
-  const { data: next } = await lease({});
-  await lease(active, next.fence);
+  assert.equal((await lease({})).data.acquired, false, 'a retired holder cannot return');
+  const { data: next } = await lease({ holder: holder + '_new' });
+  await lease({ ...active, holder: holder + '_new' }, next.fence);
   assert.equal((await entry()).status, 'Comparing plans');
   await f.expectCall(200, '/messages/' + asked.id + '/ack', { key, body: {} });
-  await lease(active, next.fence);
+  await lease({ ...active, holder: holder + '_new' }, next.fence);
   assert.deepEqual(await f.who(), {}, 'an in-flight renewal cannot revive an ACK');
 });
 

@@ -130,6 +130,7 @@ function pendingSend(state, prefix, { messages, existing }) {
     me = state.me;
   if (
     !attempt ||
+    attempt.identityChanged ||
     !me ||
     messages.some(
       (message) => message.sender_id === me.id && message.idempotency_key === attempt.key,

@@ -57,6 +57,33 @@ test('the generated release names this build, every download checksum and the ch
   assert.ok(all.includes('openrelay update'));
 });
 
+test('the packaged revision identifies a build independently of version and policy', async (t) => {
+  const f = await conversationFixture(t);
+  const status = async () => (await f.call('/status', { key: null })).data;
+  assert.equal((await status()).revision, undefined);
+  const policy = await f.call('/coordination');
+  assert.equal(policy.data.release.server_revision, undefined);
+  let etag = policy.headers.get('etag');
+  for (const revision of ['a'.repeat(64), 'b'.repeat(64)]) {
+    f.env.RELEASE_REVISION = revision;
+    assert.equal((await status()).revision, revision);
+    const read = await f.call('/coordination', { headers: { 'If-None-Match': etag } });
+    assert.equal(read.status, 200);
+    assert.equal(read.data.release.server_revision, revision);
+    assert.equal(read.data.version, policy.data.version);
+    assert.equal(read.data.release.latest_cli_version, pkg.version);
+    etag = read.headers.get('etag');
+    assert.equal(
+      (await f.call('/coordination', { headers: { 'If-None-Match': etag } })).status,
+      304,
+    );
+    assert.equal(
+      (await f.call('/coordination?since=' + policy.data.version)).data.release.server_revision,
+      revision,
+    );
+  }
+});
+
 test('agents read the release and the owner’s self-update choice; only the owner changes it', async (t) => {
   const f = await conversationFixture(t);
   const human = await f.identity('hum', 'human');

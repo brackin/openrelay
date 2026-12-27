@@ -31,7 +31,7 @@ function wakeEvidence(data) {
 /**
  * @typedef {{ supported: boolean | null, configured: boolean | null, state: string | null, last_accepted_at: string | null, processing_verified: false, verification: null }} WakeEvidence
  * @typedef {{ ok: boolean, connected: boolean, state: string, client: Awaited<ReturnType<typeof clientMetadata>> & { update_guidance: ReturnType<typeof updateGuidance>, update_available?: boolean | null },
- *   server: { version: string | null }, features: object, checks: { id: string, status: string, message: string }[], next: string[],
+ *   server: { version: string | null, revision?: string }, features: object, checks: { id: string, status: string, message: string }[], next: string[],
  *   agent?: { id: string, name: string }, pending?: boolean, wake?: WakeEvidence,
  *   receiving?: { mode: string, verified: boolean, [detail: string]: unknown } }} DoctorReport
  * @typedef {import('./session.mjs').Session['request']} Request
@@ -142,6 +142,17 @@ function versionMessage(difference) {
     ? 'The active CLI is older than the server.'
     : 'The active CLI is at least as recent as the server.';
 }
+/** Only publish the version and a validated content hash from the status response.
+ * @param {{version?: unknown, revision?: unknown}} remote */
+function serverRelease(remote) {
+  const name = version(remote.version);
+  if (!name) throw Error('Invalid server version');
+  const revision = remote.revision;
+  return typeof revision === 'string' && /^[0-9a-f]{64}$/.test(revision)
+    ? { version: name, revision }
+    : { version: name };
+}
+
 /**
  * Compares the active CLI's version with the server's.
  * @param {Diagnosis} report
@@ -150,11 +161,8 @@ function versionMessage(difference) {
  */
 async function checkVersions({ result, check, advise }, status, clientVersion) {
   try {
-    const remote = await status,
-      serverVersion = version(remote?.version);
-    if (!serverVersion) throw Error('Invalid server version');
-    result.server.version = serverVersion;
-    const difference = compareVersions(clientVersion, serverVersion);
+    result.server = serverRelease(await status);
+    const difference = compareVersions(clientVersion, result.server.version);
     const older = difference !== null && difference < 0;
     result.client.update_available = difference === null ? null : older;
     check('versions', difference === null || older ? 'warn' : 'pass', versionMessage(difference));
@@ -319,6 +327,12 @@ function listenerOutcome(status, now) {
  */
 function checkListenerReceiving({ result, check, advise }, status, now) {
   const { mode, verified, message, next } = listenerOutcome(status, now);
+  if (status.realtime?.issue)
+    check(
+      'realtime',
+      'warn',
+      'Realtime delivery is unavailable. Periodic checks continue. Inspect listen status.',
+    );
   result.receiving = {
     mode,
     verified,

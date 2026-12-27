@@ -1,9 +1,19 @@
 // Browser Web Push API: the public VAPID key and human subscriptions. Delivery is in push-delivery.ts.
+import { beginWrite, checkVersion } from '../write-receipts';
+import type { SignedIn } from '../operations';
 import * as z from 'zod/v4';
 import type { Env } from '../types';
 import { fail, hash, validKey } from '../security';
 import { count, exists, many, one, run, tx, shape, text, record } from '../db';
-import { documented, expectedPrincipal, operation, reply, type Operation } from '../operations';
+import {
+  documented,
+  expectedPrincipal,
+  ifMatch,
+  receiptHeader,
+  operation,
+  reply,
+  type Operation,
+} from '../operations';
 import { id, Ok } from '../api-schemas';
 import { configuration, pushEndpoint } from './push-delivery';
 
@@ -72,17 +82,28 @@ type NewSubscription = {
   token: string;
 };
 /** Saves a human's new subscription, or refreshes an existing one even at the limit. */
-function saveSubscription(env: Env, principal: string, subscription: NewSubscription) {
+function saveSubscription(c: SignedIn, subscription: NewSubscription, observed: string | null) {
+  const {
+    env,
+    p: { id: principal },
+  } = c;
   const digest = hash(subscription.endpoint);
-  tx(env.DB, () => {
+  return tx(env.DB, () => {
+    if (!validKey(env, 'session', { principal, token: subscription.token }))
+      fail(401, 'unauthorized', changed);
+    beginWrite(c, subscription);
     const existing = one(
       env.DB,
-      shape({ principal_id: text }),
-      'SELECT principal_id FROM push_subscriptions WHERE endpoint_hash=?',
+      shape({ principal_id: text, generation: text }),
+      'SELECT principal_id,generation FROM push_subscriptions WHERE endpoint_hash=?',
       digest,
     );
     if (existing && existing.principal_id !== principal)
       fail(409, 'subscription_conflict', 'This browser subscription belongs to another identity.');
+    if ((existing?.generation ?? null) !== observed)
+      fail(409, 'version_conflict', 'This subscription changed. Refresh notification settings.');
+    checkVersion(c.request, observed ?? '0');
+    const generation = crypto.randomUUID();
     pruneInvalidSubscriptions(env, principal);
     // Pruning may have removed this endpoint's stale row, which then counts as new.
     if (
@@ -100,8 +121,8 @@ function saveSubscription(env: Env, principal: string, subscription: NewSubscrip
       );
     run(
       env.DB,
-      `INSERT INTO push_subscriptions(endpoint_hash,principal_id,token_id,endpoint,p256dh,auth,updated_at) VALUES (?,?,?,?,?,?,?)
-        ON CONFLICT(endpoint_hash) DO UPDATE SET token_id=excluded.token_id,p256dh=excluded.p256dh,auth=excluded.auth,updated_at=excluded.updated_at`,
+      `INSERT INTO push_subscriptions(endpoint_hash,principal_id,token_id,endpoint,p256dh,auth,updated_at,generation) VALUES (?,?,?,?,?,?,?,?)
+        ON CONFLICT(endpoint_hash) DO UPDATE SET generation=excluded.generation,token_id=excluded.token_id,p256dh=excluded.p256dh,auth=excluded.auth,updated_at=excluded.updated_at`,
       digest,
       principal,
       subscription.token,
@@ -109,7 +130,9 @@ function saveSubscription(env: Env, principal: string, subscription: NewSubscrip
       subscription.p256dh,
       subscription.auth,
       new Date().toISOString(),
+      generation,
     );
+    return generation;
   });
 }
 
@@ -136,6 +159,7 @@ const publicKey = operation({
   run: async ({ env }) => reply({ public_key: (await configuration(env)).public_key }),
 });
 const subscribe = operation({
+  headers: { ...receiptHeader, ...ifMatch('subscription generation, or 0 if absent') },
   method: 'POST',
   path: '/push/subscriptions',
   auth: 'browser',
@@ -163,20 +187,34 @@ const subscribe = operation({
     ' At most 16 subscriptions per human; invalid session bindings are reclaimed before checking this limit, while live devices remain registered. ' +
     'A new endpoint beyond the limit returns 409 subscription_limit; an endpoint owned by another human returns 409 subscription_conflict. ' +
     'Existing endpoints may be refreshed at the limit.',
-  responses: { 201: { schema: Ok } },
-  async run({ env, p, identity }, { body: input }) {
+  responses: { 201: { schema: Ok.extend({ generation: z.uuid() }) } },
+  async run(c, { body: input }) {
+    const { env, identity } = c;
     const endpoint = pushEndpoint(input.endpoint);
+    const observed =
+      one(
+        env.DB,
+        shape({ generation: text }),
+        'SELECT generation FROM push_subscriptions WHERE endpoint_hash=?',
+        hash(endpoint),
+      )?.generation ?? null;
     const keys = await subscriptionKeys(input.keys);
     await configuration(env);
-    saveSubscription(env, p.id, {
-      endpoint,
-      ...keys,
-      token: identity.tokenId,
-    });
-    return reply({ ok: true as const }, 201);
+    const generation = saveSubscription(
+      c,
+      {
+        endpoint,
+        ...keys,
+        token: identity.tokenId,
+      },
+      observed,
+    );
+    return reply({ ok: true as const, generation }, 201);
   },
 });
 const unsubscribe = operation({
+  headers: ifMatch('subscription generation'),
+  once: true,
   method: 'DELETE',
   path: '/push/subscriptions',
   auth: 'browser',
@@ -188,12 +226,23 @@ const unsubscribe = operation({
   description:
     cookieWrites + identityCheck + ' Signing out also removes the session’s subscriptions.',
   responses: Ok,
-  run({ env, p }, { body }) {
+  run({ env, p, identity, request }, { body }) {
+    const endpoint = hash(pushEndpoint(body.endpoint));
+    const current = one(
+      env.DB,
+      shape({ generation: text }),
+      'SELECT generation FROM push_subscriptions WHERE endpoint_hash=? AND principal_id=? AND token_id=?',
+      endpoint,
+      p.id,
+      identity.tokenId,
+    );
+    if (current) checkVersion(request, current.generation);
     run(
       env.DB,
-      'DELETE FROM push_subscriptions WHERE endpoint_hash=? AND principal_id=?',
-      hash(pushEndpoint(body.endpoint)),
+      'DELETE FROM push_subscriptions WHERE endpoint_hash=? AND principal_id=? AND token_id=?',
+      endpoint,
       p.id,
+      identity.tokenId,
     );
     return reply({ ok: true as const });
   },

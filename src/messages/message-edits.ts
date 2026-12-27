@@ -3,15 +3,18 @@
 // open page catch up on edits it has not shown.
 import * as z from 'zod/v4';
 import type { Env, Principal } from '../types';
+import { checkVersion } from '../write-receipts';
 import { fail } from '../security';
 import { decodeMessage, isMessageRow } from '../store';
 import { messagePaging } from './message-pages';
 import { readableMessage } from './message-routes';
 import { withMessageMetadata } from './message-metadata';
-import { isText, textRefusal } from './message-input';
+import { isMessageText } from '../../scripts/shared/message-text.mjs';
+import { textRefusal } from './message-input';
 import { many, maybe, num, one, parseJsonColumn, run, shape, text, tx } from '../db';
 import {
   identifier,
+  ifMatch,
   operation,
   refuse,
   reply,
@@ -39,8 +42,8 @@ function ownText(env: Env, p: Principal, messageId: string) {
 function replaceContent(env: Env, messageId: string, content: string) {
   const stored = one(
     env.DB,
-    shape({ content: text }),
-    'SELECT content FROM messages WHERE id=?',
+    shape({ content: text, edited_at: maybe(text) }),
+    'SELECT content,edited_at FROM messages WHERE id=?',
     messageId,
   );
   const next = JSON.stringify(content);
@@ -48,9 +51,12 @@ function replaceContent(env: Env, messageId: string, content: string) {
   const edited = one(
     env.DB,
     shape({ edited_at: text }),
-    `UPDATE messages SET content=?, edited_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?
+    `UPDATE messages SET content=?, edited_at=? WHERE id=?
     RETURNING edited_at`,
     next,
+    new Date(
+      Math.max(Date.now(), stored.edited_at !== null ? Date.parse(stored.edited_at) + 1 : 0),
+    ).toISOString(),
     messageId,
   );
   if (edited === null) return false;
@@ -65,6 +71,8 @@ function replaceContent(env: Env, messageId: string, content: string) {
 }
 
 const editMessage = operation({
+  once: true,
+  headers: ifMatch('edited_at timestamp, or 0 if unedited'),
   client: 'edit_message',
   auth: 'signed-in',
   mcpChannels: 'fresh',
@@ -75,7 +83,7 @@ const editMessage = operation({
       content: refuse(
         z
           .string()
-          .refine(isText)
+          .refine(isMessageText)
           .describe('The whole new text, replacing the old: 1–16384 UTF-8 bytes, as when sending.'),
         textRefusal,
       ),
@@ -98,8 +106,26 @@ const editMessage = operation({
       .boolean()
       .describe('false when the content was already this text, so nothing changed.'),
   }),
-  run({ env, p }, { body: { content } }, message) {
-    const changed = tx(env.DB, () => replaceContent(env, message.id, content));
+  run({ env, p, request }, { body: { content } }, message) {
+    const changed = tx(env.DB, () => {
+      const current = ownText(env, p, message.id);
+      if (current.content !== message.content && current.content !== JSON.stringify(content))
+        fail(
+          409,
+          'version_conflict',
+          'This message changed while the edit was being submitted. Read it again.',
+        );
+      checkVersion(
+        request,
+        one(
+          env.DB,
+          shape({ edited_at: maybe(text) }),
+          'SELECT edited_at FROM messages WHERE id=?',
+          message.id,
+        )?.edited_at ?? '0',
+      );
+      return replaceContent(env, message.id, content);
+    });
     const saved =
       one(env.DB, isMessageRow, 'SELECT * FROM messages WHERE id=?', message.id) ?? message;
     const [decorated] = withMessageMetadata(env, p, [decodeMessage(saved)]);
@@ -114,9 +140,19 @@ const editMessage = operation({
       'and the message then shows as edited. Sending the same content again changes nothing. The result leaves out the content you sent.',
     args: {
       message_id: identifier.describe('The ID of a message you sent.'),
+      expected_edited_at: z
+        .string()
+        .optional()
+        .describe('Prior edited_at, or 0 for an original message.'),
+      idempotency_key: z.string().min(1).max(128).optional(),
       content: z.string().describe('The whole new Markdown text, 1–16384 UTF-8 bytes.'),
     },
-    request: ({ message_id, content }) => ({ params: { id: message_id }, body: { content } }),
+    request: ({ message_id, content, expected_edited_at, idempotency_key }) => ({
+      ...(expected_edited_at !== undefined ? { expected: expected_edited_at } : {}),
+      ...(idempotency_key !== undefined ? { key: idempotency_key } : {}),
+      params: { id: message_id },
+      body: { content },
+    }),
     // The sender has its content already; echoing it back only spends context.
     present: ({ message, changed }) => {
       if (!message) return { changed };

@@ -1,6 +1,7 @@
 // Emoji reactions: catalog validation, identity-scoped mutations, summaries and quiet updates.
 import * as z from 'zod/v4';
 import { principalKind, type Env, type Principal } from '../types';
+import { checkVersion, beginWrite } from '../write-receipts';
 import { fail } from '../security';
 import { bySequence, messageIds } from './read-receipts';
 import {
@@ -14,6 +15,8 @@ import {
   identifier,
   issue,
   limit,
+  ifMatch,
+  receiptHeader,
   operation,
   refuse,
   reply,
@@ -148,17 +151,31 @@ const isUpdate = both(
 
 function updateRows({ DB }: Env, { id }: Principal, query: UpdateQuery) {
   const recent = query.after === null;
-  const needed = query.limit + (recent ? 0 : 1);
+  const needed = query.limit + 1;
   const after = BigInt(query.after ?? '0');
   // Use the global sequence to bound the search. Only visible rows can advance the cursor.
   const latest = one(
     DB,
     shape({ seq: text }),
-    'SELECT CAST(e.seq AS TEXT) AS seq FROM reaction_events e WHERE e.seq>? ORDER BY e.seq DESC LIMIT 1',
+    'SELECT CAST(e.seq AS TEXT) AS seq FROM reaction_events e WHERE e.seq>=? ORDER BY e.seq DESC LIMIT 1',
     after,
   );
-  if (!latest) return [];
+  if (!latest) {
+    // Never expose the global event sequence to a caller. A restored database
+    // can trail a saved cursor, while deleted events leave legitimate gaps.
+    if (
+      after > 0n &&
+      exists(
+        DB,
+        "SELECT 1 WHERE ? > COALESCE((SELECT seq FROM sqlite_sequence WHERE name='reaction_events'),0)",
+        after,
+      )
+    )
+      console.warn(JSON.stringify({ code: 'cursor_ahead', principal_id: id }));
+    return [];
+  }
   const last = BigInt(latest.seq);
+  if (last === after) return [];
   // CROSS JOIN keeps the chosen table outermost. Both plans apply the same visibility rules.
   const read = (first: 'events' | 'messages', low: bigint, high: bigint) =>
     many(
@@ -202,7 +219,12 @@ export function reactionUpdates(env: Env, principal: Principal, query: UpdateQue
     ...event,
     actor: { principal_id, name, kind },
   }));
-  return { items, next_cursor: items.at(-1)?.seq ?? query.after ?? '0', has_more: hasMore };
+  return {
+    items,
+    next_cursor: items.at(-1)?.seq ?? query.after ?? '0',
+    has_more: hasMore,
+    ...(recent && rows.length > query.limit ? { history_truncated: true } : {}),
+  };
 }
 
 const quiet =
@@ -266,7 +288,8 @@ const writes =
   'Returns 200 and current counts even when already present or absent. Accepts one official Unicode 17 emoji, including supported skin tones, ZWJ sequences, flags and keycaps; optional variation selectors are canonicalized. ' +
   'Unknown fields or invalid emoji return 400. Maximum 20 different emoji per person per message and 50 distinct emoji per message; a new reaction above a limit returns 409 reaction_limit. ' +
   'No Idempotency-Key needed.';
-function react({ env, p, request }: SignedIn, id: string, emoji: string) {
+function react(c: SignedIn, id: string, emoji: string) {
+  const { env, p, request } = c;
   const message = messageReference(env, p, id);
   tx(env.DB, () => {
     // Reading is not enough: a human may watch an agents-only DM, and membership or the
@@ -283,6 +306,9 @@ function react({ env, p, request }: SignedIn, id: string, emoji: string) {
       if (p.kind === 'agent') fail(404, 'not_found', 'Message not found.');
       fail(403, 'reaction_member_required', 'Only conversation participants can react.');
     }
+    // A retry returns current counts, even when a later action removed the emoji.
+    if (beginWrite(c, { emoji }, id)) return;
+    if (request.headers.has('If-Match')) checkVersion(request, reactionRevision(env, message.seq));
     if (request.method === 'DELETE')
       run(
         env.DB,
@@ -313,6 +339,14 @@ function react({ env, p, request }: SignedIn, id: string, emoji: string) {
   return reply(messageReactions(env, [message], p)[0]);
 }
 
+const reactionRevision = (env: Env, seq: number) =>
+  one(
+    env.DB,
+    shape({ revision: text }),
+    'SELECT CAST(COALESCE(MAX(seq),0) AS TEXT) revision FROM reaction_events WHERE message_seq=?',
+    seq,
+  )?.revision ?? '0';
+
 const readMessageReactions = operation({
   client: 'get_message_reactions',
   auth: 'signed-in',
@@ -330,8 +364,12 @@ const readMessageReactions = operation({
     access +
     'reacted is scoped to the authenticated caller. Empty reactions is an empty array.',
   responses: MessageReactionsSchema,
-  run: ({ env, p }, { params }) =>
-    reply(messageReactions(env, [messageReference(env, p, params.id)], p)[0]),
+  run: ({ env, p }, { params }) => {
+    const message = messageReference(env, p, params.id);
+    return reply(messageReactions(env, [message], p)[0], 200, {
+      ETag: '"' + reactionRevision(env, message.seq) + '"',
+    });
+  },
 });
 
 function reactionWrite(
@@ -341,6 +379,10 @@ function reactionWrite(
 ) {
   return operation({
     client: name,
+    headers: {
+      ...receiptHeader,
+      ...ifMatch('latest reaction event sequence for this message, or 0 if absent'),
+    },
     auth: 'signed-in',
     params: pathId,
     body: emojiBody,
@@ -349,8 +391,18 @@ function reactionWrite(
       idempotent: true,
       destructive: name === 'remove_reaction',
       description,
-      args: { message_id: identifier, emoji: z.string().min(1).max(64) },
-      request: (args) => ({ params: { id: args.message_id }, body: { emoji: args.emoji } }),
+      args: {
+        message_id: identifier,
+        emoji: z.string().min(1).max(64),
+        expected_revision: z.string().optional(),
+        idempotency_key: z.string().optional(),
+      },
+      request: (args) => ({
+        ...(args.expected_revision !== undefined ? { expected: args.expected_revision } : {}),
+        ...(args.idempotency_key !== undefined ? { key: args.idempotency_key } : {}),
+        params: { id: args.message_id },
+        body: { emoji: args.emoji },
+      }),
     },
     summary,
     description: quiet + access + writes,

@@ -187,7 +187,10 @@ async function resolveQuestion(chat, rootId) {
   questions.resolving.add(rootId);
   renderQuestions(chat);
   try {
-    await api(`/topics/${encodeURIComponent(rootId)}/owner-question`, { method: 'DELETE' });
+    await api(`/topics/${encodeURIComponent(rootId)}/owner-question`, {
+      method: 'DELETE',
+      expected: questions.items.find((item) => item.topic_root_id === rootId)?.asked_at,
+    });
     if (state.questions !== questions) return;
     const before = questions.items.length;
     questions.items = questions.items.filter((item) => item.topic_root_id !== rootId);

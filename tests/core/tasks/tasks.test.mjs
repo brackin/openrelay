@@ -421,8 +421,8 @@ test('additive migration preserves existing identities and message deliveries', 
     ['principals', 'tokens', 'messages', 'deliveries'].map((table) => rows(f, table)),
   );
   // Migration 0064 adds archived_at, null for existing principals.
-  assert.ok(after[0].every((row) => row.archived_at === null));
-  after[0] = after[0].map(({ archived_at: _archived, ...row }) =>
+  assert.ok(after[0].every((row) => row.archived_at === null && row.revision === 0));
+  after[0] = after[0].map(({ archived_at: _archived, revision: _revision, ...row }) =>
     Object.assign(Object.create(null), row),
   );
   // Migration 0043 adds edited_at, null until the sender edits a message.
@@ -688,4 +688,48 @@ test('the shared JSON reader accepts media type parameters but refuses a differe
   assert.equal((await send('application/json-seq')).status, 415);
   assert.equal((await rows(f, 'workspace_tasks')).length, 0);
   assert.equal((await send('Application/JSON; charset=utf-8')).status, 201);
+});
+
+test('reassigning back to the original recipient keeps just one actionable notice', async (t) => {
+  const f = await conversationFixture(t);
+  let task = okay(await create(f, { requested_to: f.b.id }));
+  for (const recipient of [f.c, f.b])
+    task = okay(await change(f, task, '', { requested_to: recipient.id }));
+  const notices = f.db
+    .prepare(`SELECT d.recipient_id,d.settled,d.acked_at
+   FROM task_publications p JOIN deliveries d USING(message_seq) WHERE p.event='assigned' ORDER BY message_seq`)
+    .all();
+  assert.deepEqual(
+    notices.map((n) => [n.recipient_id, n.settled, !!n.acked_at]),
+    [
+      [f.b.id, 1, true],
+      [f.c.id, 1, true],
+      [f.b.id, 0, false],
+    ],
+  );
+});
+test('tasks cannot publish a reply into a closed conversation', async (t) => {
+  const f = await conversationFixture(t);
+  const message = await f.createMessage({ thread_id: 'thr_team' });
+  await expectStatus(
+    200,
+    f.call('/topics/' + message.id + '/closed', {
+      method: 'PUT',
+      key: f.owner.key,
+      body: { closed: true },
+    }),
+  );
+  const context = {
+    thread_id: message.thread_id,
+    source_message_id: message.id,
+    requested_to: f.b.id,
+  };
+  const result = await create(f, context);
+  assert.equal(result.status, 201);
+  assert.notEqual(result.data.message.thread_id, message.thread_id);
+  assert.equal(
+    f.db.prepare('SELECT COUNT(*) n FROM messages WHERE topic_root_id=?').get(message.id).n,
+    0,
+  );
+  await expectStatus(409, create(f, { ...context, post_to_chat: { reply_to: message.id } }));
 });

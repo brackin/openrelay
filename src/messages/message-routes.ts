@@ -3,7 +3,7 @@ import * as z from 'zod/v4';
 import { taskUpdates } from '../tasks/task-records';
 import type { Env, Principal } from '../types';
 import { decodeMessage, isHistoryRow, isMessageRow, listInbox } from '../store';
-import { fail } from '../security';
+import { fail, hash } from '../security';
 import { readableBy } from '../conversations/conversation-access';
 import { readableSharedChannels } from '../conversations/channels';
 import { principalSummary } from '../conversations/thread-list';
@@ -21,6 +21,7 @@ import {
   flagValue,
   identifier,
   limit,
+  turnHeader,
   operation,
   pageQuery,
   reply,
@@ -112,6 +113,14 @@ export function inboxRequest(args: z.output<z.ZodObject<typeof inboxArgs>>) {
 
 export const readInbox = operation({
   client: 'check_inbox',
+  headers: {
+    ...turnHeader,
+    'X-OpenRelay-Managed': {
+      schema: z.literal('1'),
+      description:
+        'Exclude reserved inputs and return claims: true. With X-OpenRelay-Turn, return only matching claims at their original revision.',
+    },
+  },
   auth: 'signed-in',
   mcpChannels: 'context',
   mcp: {
@@ -152,7 +161,18 @@ export const readInbox = operation({
   responses: InboxPage,
   run(caller, { query }) {
     const { env, p } = caller;
-    const inbox = withPageMetadata(env, p, listInbox(env.DB, p.id, query));
+    const turn = caller.request.headers.get('X-OpenRelay-Turn');
+    const inbox = withPageMetadata(
+      env,
+      p,
+      listInbox(
+        env.DB,
+        p.id,
+        query,
+        turn === null ? undefined : hash(turn),
+        caller.request.headers.get('X-OpenRelay-Managed') === '1',
+      ),
+    );
     const reaction_updates = reactionUpdates(env, p, {
       after: query.reaction_after ?? null,
       limit: query.reaction_limit,
@@ -161,6 +181,7 @@ export const readInbox = operation({
       env,
       {
         ...inbox,
+        ...(caller.request.headers.get('X-OpenRelay-Managed') === '1' ? { claims: true } : {}),
         ...(query.include_context ? { context: wakeContext(caller, query.since) } : {}),
         reaction_updates,
         ...(p.kind === 'agent' && query.include_updates

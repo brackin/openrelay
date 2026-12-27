@@ -61,13 +61,13 @@ function setControlState(control, busy, loaded) {
 /**
  * An uncertain write keeps the exact PUT or DELETE for retry. An explicit rejection
  * allows a different reaction immediately.
- * @typedef {{ emoji:string, method:'PUT'|'DELETE' }} Intent
+ * @typedef {{ emoji:string, method:'PUT'|'DELETE',key?:string }} Intent
  * @typedef {(Intent & {state:'sending'|'uncertain'|'retrying'}) | {state:'rejected',reason:string}} Write
  */
 
 /** @param {Intent} intent @param {Error} error @returns {Write} */
-function failure({ emoji, method }, error) {
-  if (!rejected(error)) return { state: 'uncertain', emoji, method };
+function failure({ emoji, method, key }, error) {
+  if (!rejected(error)) return { state: 'uncertain', emoji, method, key };
   const verb = method === 'DELETE' ? 'removed' : 'added';
   return {
     state: 'rejected',
@@ -241,11 +241,12 @@ export class MessageReactions {
   }
 
   /** @param {string} id @param {Intent} intent */
-  async submit(id, { emoji, method }) {
+  async submit(id, { emoji, method, key = crypto.randomUUID() }) {
     const { writes, batcher } = this;
     /** @type {Write} */
     const write = {
       emoji,
+      key,
       method,
       state: writes.get(id)?.state === 'uncertain' ? 'retrying' : 'sending',
     };
@@ -254,6 +255,7 @@ export class MessageReactions {
     try {
       const data = await this.api(`/messages/${encodeURIComponent(id)}/reactions`, {
         method,
+        key,
         data: { emoji },
       });
       if (!valid(data) || data.message_id !== id) throw new Error('Unexpected reaction response.');

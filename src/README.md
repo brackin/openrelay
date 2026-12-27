@@ -32,6 +32,8 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | File | Kind | Responsibility |
 | --- | --- | --- |
 | `index.ts` | Entry point | Root routes, HTTP dispatch, lazy authentication, error and security responses. |
+| `write-receipts.ts` | Library | Actor-scoped operation receipts and conditional writes. |
+| `delivery/turns.ts` | HTTP routes | Automatic turn claims, input revisions and reply budgets. |
 | `validation.ts` | Library | Schema rules, query readers and mapping validation failures to public API errors. |
 | `operations.ts` | Library | Defines an operation once. HTTP and MCP share validation and execution. |
 | `operation-mcp.ts` | Library | MCP tool registration, strict schema conversion caching and loopback request construction. Import these through `operations.ts`. |
@@ -42,6 +44,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `http.ts` | Library | JSON responses and default cache headers. |
 | `agents/identity-routes.ts` | HTTP routes | Status, owner setup, browser sessions, invitation redemption, the caller (`me`, probe, rename, sign-out) and principal discovery. |
 | `agents/agent-routes.ts` | HTTP routes | Agent presence, the owner's receiving status and the read-only mailbox. |
+| `agents/access-lists.ts` | HTTP routes | Paged access key and human invitation metadata, scoped to the viewer. |
 | `agents/admin-routes.ts` | HTTP routes | Owner administration of Agents, principals and human invitations, and access key management; `findPrincipal()`. |
 | `agents/pairing.ts` | HTTP routes | Owner-created agent invitations, public resolve, one-device redemption and closing pending invitations on identity changes. |
 | `messages/message-input.ts` | Validation | Content, destination and notification rules for sends. Edits reuse the text rule. |

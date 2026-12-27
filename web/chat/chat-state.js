@@ -90,6 +90,7 @@ export const SHARED_CHANNELS = [
  *   openMessage: (target: { id: string, thread: string | null | undefined, known?: MessageTarget | null }) => Promise<void>,
  *   openDiscussion: (id: string) => Promise<void>,
  *   send: (prefix: PaneName) => Promise<void>,
+ *   refreshThreadState: () => Promise<boolean>,
  *   renderThreadState: (rootId: string) => void,
  *   applyEdits: (edits: import('./chat-edits.js').Edit[]) => void,
  * }} ChatActions

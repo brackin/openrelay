@@ -76,7 +76,7 @@ test('activity pagination has deterministic empty-conversation ties and supports
       assert.equal(response.status, 200, JSON.stringify(response.data));
       const page = response.data;
       found.push(...page.items.map((item) => item.id));
-      assert.match(page.next_cursor, /^activity:\d+:\d+$/);
+      assert.match(page.next_cursor, /^activity:\d+:\d+:\d+:\d+$/);
       assert.notEqual(page.next_cursor, after);
       after = page.next_cursor;
       more = page.has_more;
@@ -98,7 +98,7 @@ test('activity cursors validate their sort and preserve exact large row IDs', as
     "INSERT INTO threads(rowid,id,title,created_by,kind) VALUES (9007199254740993,'large_row','Large row','muse','group'); INSERT INTO thread_members(thread_id,principal_id) VALUES ('large_row','muse');",
   );
   const page = await list(f, '&limit=1');
-  assert.equal(page.next_cursor, 'activity:0:9007199254740993');
+  assert.equal(page.next_cursor, 'activity:0:9007199254740993:0:9007199254740993');
   assert.equal(page.items[0].id, 'large_row');
   assert.deepEqual(
     (await list(f, '&after=' + page.next_cursor)).items.map((item) => item.id),
@@ -175,7 +175,15 @@ test('every activity page matches the visible summaries, including empty ties an
       .sort((a, b) => (a.last_message_seq ?? 0) - (b.last_message_seq ?? 0) || a.cursor - b.cursor)
       .map((row) => ({
         ...row,
-        cursor: 'activity:' + (row.last_message_seq ?? 0) + ':' + row.cursor,
+        cursor:
+          'activity:' +
+          (row.last_message_seq ?? 0) +
+          ':' +
+          row.cursor +
+          ':' +
+          f.db.prepare('SELECT MAX(seq) s FROM messages').get().s +
+          ':' +
+          f.db.prepare('SELECT MAX(rowid) r FROM threads').get().r,
       }));
     for (const order of ['asc', 'desc']) {
       const expected = order === 'asc' ? ordered : ordered.slice().reverse();
@@ -295,4 +303,17 @@ test('MCP and brief HTTP listings keep visibility, DM titles and page cursors in
     f.db.prepare('SELECT count(*) n FROM deliveries WHERE acked_at IS NOT NULL').get().n,
     0,
   );
+});
+
+test('a chat moving ahead of an activity cursor is still listed once on the next page', async (t) => {
+  const f = await conversationFixture(t);
+  const quiet = await group(f, 'Quiet');
+  await f.createMessage({ thread_id: quiet.id });
+  await f.createMessage({ thread_id: 'thr_team' });
+  const page = await list(f, '&limit=1');
+  assert.equal(page.items[0].id, 'thr_team');
+  await f.createMessage({ thread_id: quiet.id });
+  const rest = await list(f, '&after=' + page.next_cursor);
+  assert.equal(rest.items.filter((item) => item.id === quiet.id).length, 1);
+  assert.ok(!rest.items.some((item) => item.id === 'thr_team'));
 });

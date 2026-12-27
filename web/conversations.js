@@ -62,7 +62,7 @@ import { boot, handleError, wireLogout, wireRetryBoot } from './chat/chat-sessio
 
 // The components' callbacks run only after boot, by which time chat below exists.
 const state = createChatState();
-const api = createApiClient();
+const api = createApiClient({ principal: () => state.me?.id });
 onSignedOut((error) => handleError(chat, error));
 const receipts = createReadReceipts({ api, popover: $('#read-receipts-popover') });
 const unread = new HumanUnread({
@@ -160,6 +160,7 @@ const actions = {
   openMessage: (target) => openMessage(chat, target),
   openDiscussion: (id) => openTaskDiscussion(chat, { id }),
   send: (prefix) => send(chat, prefix),
+  refreshThreadState: () => refreshRootStatus(chat),
   renderThreadState: (rootId) => {
     renderBranch(chat);
     const message = state.feed.items.get(rootId),

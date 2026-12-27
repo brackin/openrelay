@@ -137,6 +137,7 @@ export const CoordinationVersion = component('CoordinationVersion', {
   updated_at: date,
   release: z.object({
     latest_cli_version: cliVersion,
+    server_revision: sha256.optional().describe('Runtime content revision for packaged servers.'),
     mcp_version: cliVersion.describe(
       'Current MCP server version. Refresh cached tool metadata on a change when supported.',
     ),
@@ -201,6 +202,7 @@ const wakeLimits = {
   accepted_means: z.string().min(1).optional(),
 };
 export const NativeWakeStatus = component('NativeWakeStatus', {
+  revision: z.string().optional(),
   supported: z.boolean(),
   configured: z.boolean(),
   available_providers: z.array(z.enum(['grokbot', 'claude', 'webhook'])),
@@ -279,6 +281,7 @@ export const EventWakeStatus = component('EventWakeStatus', {
   ...wakeLimits,
 });
 export const InboxPage = component('InboxPage', {
+  claims: z.literal(true).optional(),
   context: z
     .object({
       principal: Principal,

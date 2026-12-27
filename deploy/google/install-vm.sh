@@ -52,7 +52,28 @@ install -d -o openrelay -g openrelay -m 0700 /var/lib/openrelay /var/lib/openrel
 
 INCOMING_DIR=$(mktemp -d /opt/openrelay/releases/.incoming.XXXXXX)
 CADDY_CANDIDATE=$(mktemp /etc/caddy/.openrelay.XXXXXX)
-trap 'rm -rf -- "$INCOMING_DIR"; rm -f -- "$CADDY_CANDIDATE"' EXIT
+ENV_CANDIDATE=$(mktemp /etc/openrelay/.app.env.XXXXXX)
+BACKUP_TEMP=
+PHASE=preflight
+WAS_ACTIVE=false
+cleanup_install() {
+  local result=$?
+  rm -rf -- "$INCOMING_DIR"
+  rm -f -- "$CADDY_CANDIDATE" "$ENV_CANDIDATE"
+  if [[ -n $BACKUP_TEMP ]]; then rm -f -- "$BACKUP_TEMP"; fi
+  if (( result != 0 )); then
+    case "$PHASE" in
+      backup)
+        printf 'Backup failed before switching releases. The previous configuration is intact.\n' >&2
+        if $WAS_ACTIVE; then
+          systemctl start openrelay.service || printf 'Could not restart the previous service. Inspect journalctl -u openrelay.service.\n' >&2
+        fi ;;
+      switch) printf 'Installation stopped during the release switch. Inspect current, app.env and the service unit before restarting.\n' >&2 ;;
+      startup) printf 'The new server may have migrated the database. Inspect journalctl -u openrelay.service and follow the rollback guide before changing releases.\n' >&2 ;;
+    esac
+  fi
+}
+trap cleanup_install EXIT
 tar --extract --gzip --file "$ARCHIVE" --directory "$INCOMING_DIR" --no-same-owner --no-same-permissions
 for required in server/start.mjs server/app.mjs server/sqlite.mjs dist/server/worker.mjs public/index.html; do
   [[ -f $INCOMING_DIR/$required ]] || { printf 'Missing release file: %s\n' "$required" >&2; exit 1; }
@@ -75,9 +96,9 @@ printf '# Managed by OpenRelay Google VM installer.\n%s {\n\tencode zstd gzip\n\
 caddy validate --config "$CADDY_CANDIDATE" --adapter caddyfile
 
 # Create the setup secret once; on an update preserve it and any existing extra settings.
-python3 - "$PUBLIC_HOSTNAME" <<'PY'
+python3 - "$PUBLIC_HOSTNAME" "$ENV_CANDIDATE" <<'PY'
 from pathlib import Path
-import os, secrets, sys, tempfile
+import secrets, sys
 target = Path('/etc/openrelay/app.env')
 values = {}
 if target.exists():
@@ -92,35 +113,44 @@ else:
 values.update(HOST='127.0.0.1', PORT='3000', NODE_ENV='production',
               OPENRELAY_PUBLIC_URL='https://' + sys.argv[1],
               OPENRELAY_DATABASE='/var/lib/openrelay/data/openrelay.sqlite')
-fd, name = tempfile.mkstemp(dir=target.parent, prefix='.app.env.')
-try:
-    os.fchmod(fd, 0o600)
-    with os.fdopen(fd, 'w') as out:
-        out.write(''.join(f'{key}={value}\n' for key, value in values.items()))
-    os.replace(name, target)
-finally:
-    if os.path.exists(name):
-        os.unlink(name)
+Path(sys.argv[2]).write_text(''.join(f'{key}={value}\n' for key, value in values.items()))
 PY
 
-# Stop an installed service even while it restarts after a crash, so nothing writes during the backup.
-if systemctl cat openrelay.service >/dev/null 2>&1; then
-  systemctl stop openrelay.service
-fi
+# Check the backup filesystem before downtime. The archive must include SQLite's WAL.
 if [[ -f /var/lib/openrelay/data/openrelay.sqlite ]]; then
   install -d -m 0700 /var/lib/openrelay-backups
-  BACKUP_FILE=/var/lib/openrelay-backups/before-$RELEASE_SHA-$(date -u +%Y%m%dT%H%M%SZ).tar.gz
-  (umask 077; tar --create --gzip --file "$BACKUP_FILE" --directory /var/lib/openrelay data)
+  DATA_BYTES=$(du -sb /var/lib/openrelay/data | cut -f1)
+  AVAILABLE_BYTES=$(df -B1 --output=avail /var/lib/openrelay-backups | tail -1)
+  if (( AVAILABLE_BYTES < DATA_BYTES + DATA_BYTES / 20 + 1048576 )); then
+    printf 'Insufficient backup space. Free space in /var/lib/openrelay-backups before stopping the service.\n' >&2
+    exit 1
+  fi
+fi
+if systemctl cat openrelay.service >/dev/null 2>&1; then
+  if systemctl is-active --quiet openrelay.service; then WAS_ACTIVE=true; fi
+  systemctl stop openrelay.service
+fi
+PHASE=backup
+if [[ -f /var/lib/openrelay/data/openrelay.sqlite ]]; then
+  BACKUP_TEMP=$(mktemp /var/lib/openrelay-backups/.incoming.XXXXXX)
+  tar --create --gzip --file "$BACKUP_TEMP" --directory /var/lib/openrelay data
+  tar --list --gzip --file "$BACKUP_TEMP" >/dev/null
+  mv -- "$BACKUP_TEMP" "/var/lib/openrelay-backups/before-$RELEASE_SHA-$(date -u +%Y%m%dT%H%M%SZ)-${BACKUP_TEMP##*.}.tar.gz"
+  BACKUP_TEMP=
   printf 'Saved a private pre-upgrade database backup.\n'
 fi
+PHASE=switch
+mv -- "$ENV_CANDIDATE" /etc/openrelay/app.env
 ln -sfn -- "$NODE_BIN" /opt/openrelay/node
 ln -sfn -- "$RELEASE_DIR" /opt/openrelay/current
 install -m 0644 "$SCRIPT_DIR/openrelay.service" /etc/systemd/system/openrelay.service
 install -m 0644 "$CADDY_CANDIDATE" /etc/caddy/Caddyfile
 systemctl daemon-reload
+PHASE=startup
 systemctl enable --now openrelay.service
 STATUS_JSON=$(curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 2 --max-time 5 http://127.0.0.1:3000/api/v1/status)
 python3 -c 'import json,sys; actual=json.loads(sys.argv[1]); expected=sys.argv[2]; sys.exit(0 if actual.get("version") == expected else "Running application version does not match the verified release.")' "$STATUS_JSON" "$EXPECTED_VERSION"
+PHASE=proxy
 systemctl enable --now caddy.service
 systemctl reload caddy.service
 printf '\nOpenRelay is running locally. Verify HTTPS at https://%s/api/v1/status before handoff.\n' "$PUBLIC_HOSTNAME"

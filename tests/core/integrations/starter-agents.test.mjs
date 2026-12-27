@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { conversationTurns, runRelayAgent } from '../../../examples/shared/relay-agent.mjs';
@@ -19,6 +22,33 @@ async function waitFor(check, label) {
   }
   assert.fail('Timed out waiting for ' + label);
 }
+
+test('a starter with a saved profile rejects mixed credentials before fetching and checks its identity before listening', async (t) => {
+  const profile = join(await tempDirectory(t, 'relay-starter-'), 'config.json');
+  const url = 'https://workspace.example.test';
+  const token = 'fictional-agent-key';
+  await writeFile(profile, JSON.stringify({ url, token, principal_id: 'agt_echo' }));
+  const original = process.env;
+  t.after(() => {
+    process.env = original;
+  });
+  process.env = { OPENRELAY_CONFIG: profile, OPENRELAY_URL: 'https://other.example.test' };
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (path) => {
+    requests.push(path);
+    return Response.json({ principal: { id: 'agt_other', kind: 'agent' } });
+  });
+  const run = () =>
+    runRelayAgent({ onMessage: handleEchoMessage, signal: AbortSignal.abort(), log() {} });
+  await assert.rejects(run(), /conflict/i);
+  process.env.OPENRELAY_URL = url + '/';
+  process.env.OPENRELAY_TOKEN = 'other-key';
+  await assert.rejects(run(), /conflict/i);
+  assert.deepEqual(requests, []);
+  process.env.OPENRELAY_TOKEN = token;
+  await assert.rejects(run(), /identity/i);
+  assert.deepEqual(requests, [url + '/api/v1/me']);
+});
 
 async function workspace(t) {
   const { url, secret } = await nativeServer(t);
@@ -245,6 +275,28 @@ test('a reply longer than one message is shortened between characters', async (t
   assert.equal(calls, 1);
 });
 
+test('the starter retries a lost claim response before running a handler exactly once', async (t) => {
+  const { url, owner, agent, send, handled } = await workspace(t);
+  const bot = await agent('Interrupted');
+  await send(owner.access_key, { to: [bot.principal.id], content: 'Do this once' });
+  let lost = false,
+    answers = 0;
+  const request = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const response = await request(input, init);
+    if (!lost && String(input).endsWith('/receiver/claim')) {
+      lost = true;
+      await response.text();
+      throw Error('Lost response');
+    }
+    return response;
+  });
+  start(t, url, bot, async () => 'Done ' + ++answers, { pollIntervalMs: 50 });
+  await handled(bot.principal.id);
+  assert.equal(lost, true);
+  assert.equal(answers, 1);
+});
+
 test('a reply whose ACK was lost is kept and acknowledged on retry', async (t) => {
   const { url, api, owner, agent, send, handled } = await workspace(t);
   const bot = await agent('Retry');
@@ -265,7 +317,7 @@ test('a reply whose ACK was lost is kept and acknowledged on retry', async (t) =
     items.filter((m) => m.sender_id === bot.principal.id).map((m) => m.content),
     ['Answer 1'],
   );
-  assert.equal(answers, 2);
+  assert.equal(answers, 1, 'a lost ACK must not rerun the handler');
 });
 
 test('two bots in a DM stop instead of answering each other forever', async (t) => {
@@ -320,4 +372,138 @@ test('conversation turns alternate, start with a user and name other speakers', 
       { role: 'user', content: 'Ana: three' },
     ],
   );
+});
+
+test('three echo agents including a duplicate receiver exhaust one topic budget and stop', async (t) => {
+  const f = await workspace(t);
+  const bots = await Promise.all(['North', 'East', 'South'].map((name) => f.agent(name)));
+  const counts = new Map(),
+    inputs = new Set();
+  for (const bot of [...bots, bots[0]]) {
+    const id = bot.principal.id;
+    start(
+      t,
+      f.url,
+      bot,
+      async (input) => {
+        const key = id + ':' + input.id;
+        if (inputs.has(key)) counts.set(id, 100);
+        inputs.add(key);
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+        await delay(10);
+        return 'Checking in';
+      },
+      { retryMs: 25 },
+    );
+  }
+  await Promise.all(bots.map((bot) => f.connected(bot.principal.id)));
+  const question = await f.send(f.owner.access_key, { thread_id: 'thr_team', content: 'Ready?' });
+  await waitFor(() => counts.size === 3, 'every agent answers');
+  await waitFor(
+    async () =>
+      (await Promise.all(bots.map((bot) => f.receiving(bot.principal.id)))).every(
+        (r) => r.pending_count === 0,
+      ),
+    'loop settles',
+  );
+  assert.deepEqual([...counts.values()], [3, 3, 3]);
+  assert.equal((await f.api('/topics/' + question.id, f.owner.access_key)).items.length, 9);
+  await f.send(f.owner.access_key, {
+    thread_id: 'thr_team',
+    reply_to: question.id,
+    content: 'One more question',
+  });
+  await waitFor(
+    () => [...counts.values()].every((n) => n > 3),
+    'new human input opens a new budget',
+  );
+});
+
+for (const kind of ['DM', 'Team thread']) {
+  test(`starter history ends at the queued input in a ${kind}`, async (t) => {
+    const { url, owner, agent, send, handled } = await workspace(t);
+    const bot = await agent('Archivist');
+    const id = bot.principal.id;
+    const target = kind === 'DM' ? { to: [id] } : { thread_id: 'thr_team', mentions: [id] };
+    const root = await send(owner.access_key, { ...target, content: 'Note 1' });
+    // Queue more than a page before connecting. Note 2 must still be visible to Note 3.
+    for (let i = 2; i <= 13; i++) {
+      await send(owner.access_key, {
+        ...target,
+        ...(kind === 'DM' ? {} : { reply_to: root.id }),
+        content: 'Note ' + i,
+      });
+    }
+    const seen = [];
+    start(t, url, bot, async (message, { turns }) => {
+      if (message.content === 'Note 3') seen.push(turns);
+      return null;
+    });
+    await handled(id);
+    assert.deepEqual(seen, [
+      [{ role: 'user', content: 'Owner: Note 1\nOwner: Note 2\nOwner: Note 3' }],
+    ]);
+  });
+}
+
+for (const [label, invalid] of [
+  ['whitespace', ' \n\t '],
+  ['zero-width text', '\u200B'],
+  ['text visible only beyond the byte limit', '\u200B'.repeat(5462) + 'x'],
+]) {
+  for (const [name, create, wrap] of [
+    ['Claude', createAnthropicHandler, (text) => ({ content: [{ type: 'text', text }] })],
+    ['GPT', createOpenAiHandler, (content) => ({ choices: [{ message: { content } }] })],
+  ]) {
+    test(`${name} starter retries ${label} before acknowledging the request`, async (t) => {
+      const { url, api, owner, agent, send, handled } = await workspace(t);
+      const bot = await agent(name);
+      const model = await modelServer(t, (n) => wrap(n === 1 ? invalid : 'Recovered'));
+      const handler = create({ baseUrl: model.url, apiKey: 'fixture', model: 'fixture' });
+      const dm = await send(owner.access_key, { to: [bot.principal.id], content: 'Hello' });
+      start(t, url, bot, handler, { retryMs: 20 });
+      await handled(bot.principal.id);
+      const { items } = await api('/threads/' + dm.thread_id, owner.access_key);
+      assert.equal(model.requests.length, 2);
+      assert.deepEqual(
+        items.map((item) => item.content),
+        ['Hello', 'Recovered'],
+      );
+    });
+  }
+}
+
+test('an uncertain custom handler is neither acknowledged nor run again', async (t) => {
+  const { url, owner, agent, send, receiving } = await workspace(t);
+  const bot = await agent('Tool');
+  await send(owner.access_key, { to: [bot.principal.id], content: 'Apply once' });
+  let calls = 0;
+  const { logs } = start(
+    t,
+    url,
+    bot,
+    async () => {
+      calls++;
+      throw new Error('Lost the tool response');
+    },
+    { retryMs: 20 },
+  );
+  await waitFor(
+    () => logs.some((line) => line.includes('Reconcile outstanding delivery')),
+    'claim held',
+  );
+  assert.equal(calls, 1);
+  assert.equal((await receiving(bot.principal.id)).pending_count, 1);
+});
+
+test('a provider refusal is a visible response and does not retry the model', async (t) => {
+  const model = await modelServer(t, () => ({ stop_reason: 'refusal', content: [] }));
+  const handler = createAnthropicHandler({
+    baseUrl: model.url,
+    apiKey: 'fixture',
+    model: 'fixture',
+  });
+  const reply = await handler({}, { system: 'Test', turns: [], setStatus: async () => {} });
+  assert.equal(reply, 'I can’t help with that request.');
+  assert.equal(model.requests.length, 1);
 });

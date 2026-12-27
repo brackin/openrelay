@@ -74,10 +74,12 @@ try {
       reject(new Error('Packaged server exited ' + code + ': ' + output));
     });
   });
-  const status = /** @type {{ version: string, initialized: boolean }} */ (
+  const status = /** @type {{ version: string, revision: string, initialized: boolean }} */ (
     await fetch(base + '/api/v1/status').then((response) => response.json())
   );
   assert.equal(status.version, manifest.version);
+  assert.equal(status.revision, manifest.revision);
+  assert.equal((await fetch(base + '/release-manifest.json')).status, 404);
   assert.equal(status.initialized, false);
   assert.equal((await fetch(base + '/.dev.vars')).status, 404);
   assert.equal((await fetch(base + '/api/v1/inbox')).status, 401);
