@@ -10,11 +10,8 @@ import { signedOut } from '../shared/api-client.js';
 import { showBadgeCount } from './inbox-badge.js';
 
 /**
- * @import { Person } from '../types.js'
+ * @import { Person, NotificationItem } from '../types.js'
  * @import { Api, ApiError } from '../shared/api-client.js'
- * @typedef {{ id:string, thread_id:string, topic_root_id:string|null, seq:string,
- *   created_at:string, preview:string, read_at:string|null, sender:Person,
- *   conversation:{kind:string,title:string} }} NotificationItem
  * @typedef {{ items:NotificationItem[], next_cursor:string, has_more:boolean, unread_count:number, latest_seq:string }} NotificationPage
  * @typedef {{ container:HTMLElement, api:Api, avatar:(name:string, id:string)=>HTMLElement,
  *   onMenu:()=>void, onCount:(count:number)=>void, onOpen:(item:NotificationItem)=>Promise<unknown>,

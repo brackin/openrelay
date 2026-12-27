@@ -1,7 +1,15 @@
 // @ts-check
 // Shared presentation only. Wake configuration and retries belong in Settings.
+/** @import { Agent, EventWakeStatus, NativeWakeStatus } from '../types.js' */
+/**
+ * The receiving list can carry either an observed status or a failed lookup.
+ * @typedef {EventWakeStatus['subscriptions'][number]} Subscription
+ * @typedef {Partial<EventWakeStatus & Omit<NativeWakeStatus,'state'>> & {load_error?:boolean, state?:string}} Wake
+ */
+/** @param {Wake|null|undefined} value */
 export const pendingWake = (value) =>
   Math.max(0, Number(value?.pending_wake_count ?? value?.pending_count) || 0);
+/** @param {Subscription} value */
 export const subscriptionActive = (value) =>
   value?.active !== false &&
   !['expired', 'revoked', 'disabled', 'disconnected'].includes(value?.state);
@@ -14,6 +22,7 @@ const pendingLabels = [
   [['queued', 'sending'], 'Inbox check queued'],
 ];
 
+/** @param {Wake} value */
 function disconnectedLabel(value) {
   return pendingWake(value) &&
     value.subscriptions?.some((entry) => ['expired', 'revoked'].includes(entry.state))
@@ -21,6 +30,7 @@ function disconnectedLabel(value) {
     : 'Not connected';
 }
 
+/** @param {Wake|null|undefined} value */
 export function wakeSummary(value) {
   if (!value || value.load_error) return 'Status unavailable';
   if (value.supported === false) return 'Unavailable on this server';
@@ -31,8 +41,9 @@ export function wakeSummary(value) {
   if (!pendingWake(value)) return 'Connected';
   if (entries.some((entry) => entry.stalled)) return 'Needs attention';
   return (
-    pendingLabels.find(([states]) => entries.some((entry) => states.includes(entry.state)))?.[1] ??
-    'Connected'
+    pendingLabels.find(([states]) =>
+      entries.some((entry) => states.includes(entry.state ?? '')),
+    )?.[1] ?? 'Connected'
   );
 }
 
@@ -48,26 +59,25 @@ export function wakeSummary(value) {
  * the Settings card (agentWakeSummary) and connection diagnostics (receivingConnections), which
  * only word it differently. The notification envelope is not read: the server has no live
  * connection and always reports it unsupported or disabled.
- * @param {any} receiving @returns {{ state: WakeState, connections: WakeConnection[] }}
+ * @param {Pick<Agent,'native_wake'|'event_wake'|'event_stream'>} receiving @returns {{ state: WakeState, connections: WakeConnection[] }}
  */
 export function agentWake(receiving) {
-  /** @type {[string, any][]} */
+  /** @type {[string, Wake|null|undefined][]} */
   const wakes = [
     ['Routine', receiving.native_wake],
     ['MCP Events', receiving.event_wake],
   ];
-  const connections = wakes
-    .filter(([, value]) => value)
-    .map(([label, value]) => {
-      const text = wakeSummary(value);
-      return {
-        label,
-        text,
-        configured: !!value.configured,
-        uncertain: !!value.load_error,
-        attention: text === 'Needs attention',
-      };
-    });
+  const connections = wakes.flatMap(([label, value]) => {
+    if (!value) return [];
+    const text = wakeSummary(value);
+    return {
+      label,
+      text,
+      configured: !!value.configured,
+      uncertain: !!value.load_error,
+      attention: text === 'Needs attention',
+    };
+  });
   if (receiving.event_stream?.connected) {
     connections.push({
       label: 'Live stream',

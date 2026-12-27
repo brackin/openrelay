@@ -10,13 +10,29 @@ declare global {
 import type { output } from 'zod/v4';
 type API = typeof import('../src/api-schemas');
 type Tasks = typeof import('../src/tasks/task-schemas');
+type Status = typeof import('../src/status-schemas');
+type Agents = typeof import('../src/agents/agent-schemas');
+
+export type Agent = Extract<
+  output<Agents['receivingResponse']>,
+  { items: unknown[] }
+>['items'][number];
+export type AgentPresence = output<Agents['AgentPresence']>;
+export type AgentMailboxPage = output<Agents['AgentMailbox']>;
+export type EventWakeStatus = output<Status['EventWakeStatus']>;
+export type NativeWakeStatus = output<Status['NativeWakeStatus']>;
+export type NotificationItem = output<Status['BrowserNotification']>;
+export type UnreadConversation = output<Status['BrowserUnreadConversation']>;
+export type WorkingThread = output<Status['BrowserWorkingThread']>;
+export type MessageReceipts = output<API['MessageReceipts']>;
+export type TopicStatus = output<API['TopicStatus']>;
 
 export type Task = output<Tasks['Task']>;
 export type TaskSummary = output<Tasks['TaskSummary']>;
 export type TaskHistoryEntry = output<Tasks['TaskHistoryEntry']>;
 export type OwnerQuestion = output<API['OwnerQuestionItem']>;
 export type Reaction = output<API['MessageReactions']>['reactions'][number];
-export type Reader = output<API['MessageReceipts']>['readers'][number];
+export type Reader = MessageReceipts['readers'][number];
 
 /** Chat merges people from partial roster entries and accepts older boolean active flags. */
 type Principal = output<API['Principal']>;

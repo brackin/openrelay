@@ -6,7 +6,10 @@ import { appendPage } from '../chat/paged-feed.js';
 import { unauthorized } from '../shared/api-client.js';
 import { keepFocus, tree, say } from './settings-content.js';
 
-/** @param {any} message */
+/** @import { AgentMailboxPage } from '../types.js' */
+/** @typedef {AgentMailboxPage['agent']} MailboxAgent */
+/** @typedef {AgentMailboxPage['items'][number]} MailboxMessage */
+/** @param {MailboxMessage} message */
 const mailboxContent = (message) =>
   typeof message.content === 'string' ? message.content : JSON.stringify(message.content, null, 2);
 /** @param {string} value */
@@ -17,12 +20,14 @@ const date = (value) =>
     hour: '2-digit',
     minute: '2-digit',
   });
+/** @param {MailboxMessage} m */
 const badge = (m) =>
   el(
     'span',
     `mailbox-badge ${m.acked_at ? 'is-acked' : 'is-pending'}`,
     m.acked_at ? 'Acknowledged' : 'Pending',
   );
+/** @param {MailboxMessage} m */
 const conversation = (m) => (m.thread_kind === 'direct' ? 'Direct conversation' : m.thread_title);
 const emptyStates = {
   failed: ['Messages unavailable', 'Try refreshing the mailbox.'],
@@ -33,21 +38,21 @@ const emptyStates = {
   ],
   other: ['No messages yet', 'Delivered messages will appear here.'],
 };
-/** @param {any} m */
+/** @param {MailboxMessage} m */
 const preview = (m) => {
   const text = mailboxContent(m);
   return text.length > 240 ? text.slice(0, 240) + '…' : text;
 };
 export class AgentMailbox {
-  /** @type {any} */ agent = null;
-  /** @type {any[]} */ items = [];
+  /** @type {MailboxAgent|null} */ agent = null;
+  /** @type {MailboxMessage[]} */ items = [];
   /** @type {Record<string, number>} */ totals = {};
   /** @type {string | null} */ selected = null;
   /** @type {string | null} */ cursor = null;
   /** @type {ReturnType<typeof setTimeout> | undefined} */ searchTimer;
 
   status = 'pending';
-  /** @type {Promise<any> | null} */
+  /** @type {Promise<AgentMailboxPage> | null} */
   request = null;
   failed = false;
   root = $('.agent-mailbox');
@@ -58,8 +63,8 @@ export class AgentMailbox {
   tabs = $$('button[data-mailbox-status]');
 
   /**
-   * @param {{ api: import('../shared/api-client.js').Api, avatar: (person: any) => HTMLElement,
-   *   openConversation: (message: any) => Promise<void>, onBack: () => void }} options
+   * @param {{ api: import('../shared/api-client.js').Api, avatar: (person: Pick<MailboxAgent,'id'|'name'|'avatar'>) => HTMLElement,
+   *   openConversation: (message: MailboxMessage) => Promise<void>, onBack: () => void }} options
    */
   constructor(options) {
     this.options = options;
@@ -85,6 +90,7 @@ export class AgentMailbox {
       this.searchTimer = setTimeout(() => void this.load(), 250);
     });
   }
+  /** @param {MailboxAgent} agent */
   open(agent) {
     this.reset();
     this.agent = agent;
@@ -119,7 +125,7 @@ export class AgentMailbox {
     const m = this.items.find((item) => item.id === this.selected);
     const template = $(m ? 'template#mailbox-message' : 'template#mailbox-placeholder');
     reader.replaceChildren(document.importNode(template.content, true));
-    if (!m) return;
+    if (!m || !agent) return;
     $('.mailbox-reader-top', reader).append(badge(m));
     $('.mailbox-author', reader).prepend(
       avatar({ id: m.sender_id, name: m.sender_name, avatar: m.sender_avatar }),
@@ -149,7 +155,7 @@ export class AgentMailbox {
     );
   }
 
-  /** @param {any} m */
+  /** @param {MailboxMessage} m */
   messageButton(m) {
     return tree(
       button(
@@ -192,6 +198,7 @@ export class AgentMailbox {
 
   render(loading = !!this.request) {
     const { agent, items, list } = this;
+    if (!agent) return;
     const identity = $('.mailbox-identity');
     $('.mailbox-identity h2').textContent = agent.name;
     identity.querySelector('.avatar')?.remove();
@@ -220,6 +227,7 @@ export class AgentMailbox {
     );
   }
 
+  /** @param {AgentMailboxPage} result @param {boolean} append */
   applyPage(result, append) {
     this.agent = result.agent;
     this.totals = result.totals;
@@ -227,17 +235,18 @@ export class AgentMailbox {
     this.cursor = result.has_more ? result.next_cursor : null;
     if (!this.items.some((item) => item.id === this.selected)) this.selected = null;
   }
-  path(append) {
+  /** @param {string} id @param {boolean} append */
+  path(id, append) {
     const params = new URLSearchParams({ status: this.status, limit: '30' });
     if (append && this.cursor) params.set('before', this.cursor);
     const query = this.search.value.trim();
     if (query) params.set('q', query);
-    return `/agents/${encodeURIComponent(this.agent.id)}/mailbox?${params}`;
+    return `/agents/${encodeURIComponent(id)}/mailbox?${params}`;
   }
   async load(append = false) {
     if (!this.agent || (append && (!this.cursor || this.request))) return;
     clearTimeout(this.searchTimer);
-    const request = this.options.api(this.path(append));
+    const request = this.options.api(this.path(this.agent.id, append));
     this.request = request;
     this.failed = false;
     this.notice.hidden = true;

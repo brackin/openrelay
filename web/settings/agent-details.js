@@ -315,6 +315,7 @@ export class AgentDetails {
       this.iconPicker.set(null);
       this.resetConnectionUpdate();
     });
+    /** @param {string} sel @param {(event:MouseEvent)=>unknown} fn */
     const on = (sel, fn) => $(sel).addEventListener('click', fn);
     on('#agent-detail-disable', () => this.toggleAccess());
     on('#agent-detail-archive', () => this.toggleArchive());

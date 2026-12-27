@@ -8,8 +8,8 @@ const statusText = (value) => (typeof value === 'string' && value.trim()) || nul
 
 /**
  * One agent in the response, and one conversation's agents, earliest pickup first.
- * @typedef {{ principal_id: string, name: string, avatar?: string | null, since: string, expires_at: string, topic_root_id?: string | null, status?: string | null, status_at?: string | null }} WorkingRecord
- * @typedef {{ thread_id: string, agents: WorkingRecord[] }} WorkingThread
+ * @typedef {import('../types.js').WorkingThread} WorkingThread
+ * @typedef {WorkingThread['agents'][number]} WorkingRecord
  * An agent working, on this page's clock: when it picked the request up and when the entry ends,
  * with since kept on the server's clock to compare with message times (and postsFrom when a
  * conversation-scoped status outlasts an interim reply), the reply thread it picked the request

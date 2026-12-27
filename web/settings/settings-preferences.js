@@ -11,6 +11,7 @@ pushHelp.textContent =
   /Safari/.test(navigator.userAgent) && !/Chrome|Chromium|Edg/.test(navigator.userAgent)
     ? 'In Safari, open Settings → Websites → Notifications and allow Relay. Then return here.'
     : 'Open site controls beside the address bar, then Site settings → Notifications → Allow. Return here to finish setup.';
+/** @type {Record<string, string>} */
 const pushLabels = {
   on: 'Turn off',
   enabling: 'Updating…',

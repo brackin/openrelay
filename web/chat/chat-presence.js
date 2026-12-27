@@ -2,7 +2,7 @@
 // Agent activity: the presence lookup, its fences, and the activity dots and labels on person
 // avatars and conversation rows. Activity is optional metadata; a failed lookup shows unknown
 // activity and never blocks the chat.
-/** @import { Presence } from '../settings/agent-activity.js' */
+/** @import { AgentPresence } from '../types.js' */
 /** @import { Chat, ChatState } from './chat-state.js' */
 import { agentActivity, activityClock } from '../settings/agent-activity.js';
 import { unauthorized } from '../shared/api-client.js';
@@ -83,7 +83,7 @@ function presenceDue(state, force) {
   return force || Date.now() - state.presenceRequestedAt >= METADATA_INTERVAL;
 }
 // Keeps a presence response: who is active, as of when the server observed it.
-/** @param {ChatState} state @param {{items:Presence[], observed_at:string}} presence */
+/** @param {ChatState} state @param {AgentPresence} presence */
 function absorbPresence(state, presence) {
   state.presenceAvailable = Array.isArray(presence?.items);
   state.presence = new Map(

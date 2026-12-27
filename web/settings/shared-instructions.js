@@ -10,8 +10,10 @@ const MAX_BYTES = 12000;
  */
 
 const draftKey = () => 'openrelay-skill-draft:' + state.me?.id;
+/** @param {string} text */
 const showResult = (text) => say($('#save-result'), text);
 
+/** @param {string} text @param {boolean} changed */
 function draftProblem(text, changed) {
   if (new TextEncoder().encode(text).length > MAX_BYTES)
     return 'These instructions are too long. Shorten them before saving.';
@@ -19,6 +21,7 @@ function draftProblem(text, changed) {
   return '';
 }
 
+/** @param {Skill} skill */
 function validateSkill(skill) {
   if (!Number.isSafeInteger(skill.version) || typeof skill.instructions !== 'string')
     throw new Error('The shared instructions are unavailable. Please try again.');
@@ -162,6 +165,7 @@ export class SharedInstructions {
     if (known && (await api('/coordination/version')).version === known.version) return known;
     return api('/coordination');
   }
+  /** @param {string} question @param {boolean} editing */
   reload(question, editing) {
     if (state.mutationBusy || !this.current || (this.dirty && !confirm(question))) return;
     this.editing = editing;

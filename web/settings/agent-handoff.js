@@ -8,7 +8,9 @@ export { supportsAutoWake, supportsMcpAddon } from './agent-hosts.js';
 const install = (origin) =>
   `export PATH="$HOME/.local/bin:$PATH" &&\n(command -v openrelay >/dev/null || npm install --global --prefix "$HOME/.local" '${origin}/openrelay-cli.tgz')`;
 
-/** Validates that the server returned a clean same-origin pairing link. */
+/** Validates that the server returned a clean same-origin pairing link.
+ * @param {string} address @param {string} origin
+ */
 function validatedInvitationUrl(address, origin) {
   const url = new URL(address);
   const valid =
@@ -25,7 +27,9 @@ function validatedInvitationUrl(address, origin) {
   return url;
 }
 
-/** Builds optional MCP registration snippet for local MCP apps or Codex/Claude Code add-on. */
+/** Builds optional MCP registration snippet for local MCP apps or Codex/Claude Code add-on.
+ * @param {string} host @param {string} id @param {boolean} includeMcp
+ */
 function mcpSnippet(host, id, includeMcp) {
   const local = localConfig(host, id, includeMcp);
   if (!local) return '';

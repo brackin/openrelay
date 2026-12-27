@@ -7,8 +7,7 @@ import { $$, el } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
 
 /**
- * @typedef {{ thread_id: string, unread_count: number, first_unread_message_id: string, first_unread_topic_id: string,
- *   first_unread_seq: number, latest_unread_seq: number }} UnreadConversation
+ * @typedef {import('../types.js').UnreadConversation} UnreadConversation
  * @typedef {{ conversations:UnreadConversation[], unread_message_ids:string[] }} UnreadPage
  * @typedef {{ id: string, through: number, current: () => boolean }} OpenedTopic
  */
