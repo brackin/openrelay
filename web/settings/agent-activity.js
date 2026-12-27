@@ -1,11 +1,13 @@
 // @ts-check
 // Recent actions show activity, independent of whether the agent is running.
+/** @typedef {{id:string, active?:boolean|number, last_active_at?:string|null}} Presence */
 import { elapsedLabel } from '../shared/time.js';
 const ACTIVE_WINDOW = 2 * 60 * 1000;
 const ACTIVITY_NOTE =
   'Based on messages, reactions, and handled messages on Relay. This does not confirm the agent is currently running; inbox checks do not count.';
 
 // When the agent was last active, or null when unknown or implausibly ahead of the clock.
+/** @param {Presence|undefined} record @param {number} now */
 function lastActiveAt(record, now) {
   const timestamp =
     typeof record?.last_active_at === 'string' ? Date.parse(record.last_active_at) : NaN;
@@ -23,6 +25,7 @@ function activitySince(timestamp, now) {
   if (now - timestamp <= ACTIVE_WINDOW) return { state: 'active', label: 'Active now', detail };
   return { state: 'inactive', label: 'Last active ' + elapsedLabel(timestamp, now), detail };
 }
+/** @param {Presence|undefined} record */
 export function agentActivity(record, { available = false, now = Date.now() } = {}) {
   if (!available)
     return {
@@ -48,6 +51,7 @@ export function agentActivity(record, { available = false, now = Date.now() } = 
 
 // Use the server observation time so a skewed device clock cannot turn an old
 // activity timestamp into a green dot. Keep aging between metadata requests.
+/** @param {string|null} observedAt @param {number} receivedAt */
 export function activityClock(observedAt, receivedAt, now = Date.now()) {
   const observed = typeof observedAt === 'string' ? Date.parse(observedAt) : NaN;
   return Number.isFinite(observed) && Number.isFinite(receivedAt)

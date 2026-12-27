@@ -2,6 +2,7 @@
 // Agent activity: the presence lookup, its fences, and the activity dots and labels on person
 // avatars and conversation rows. Activity is optional metadata; a failed lookup shows unknown
 // activity and never blocks the chat.
+/** @import { Presence } from '../settings/agent-activity.js' */
 /** @import { Chat, ChatState } from './chat-state.js' */
 import { agentActivity, activityClock } from '../settings/agent-activity.js';
 import { unauthorized } from '../shared/api-client.js';
@@ -11,13 +12,10 @@ import { avatar, personName } from './chat-people.js';
 
 /** @param {ChatState} state @param {string | undefined} id */
 function activityFor(state, id) {
-  return agentActivity(
-    state.presence.get(/** @type {string} Rows with activity have an ID. */ (id)),
-    {
-      available: state.presenceAvailable,
-      now: activityClock(state.presenceObservedAt, state.presenceReceivedAt),
-    },
-  );
+  return agentActivity(id ? state.presence.get(id) : undefined, {
+    available: state.presenceAvailable,
+    now: activityClock(state.presenceObservedAt, state.presenceReceivedAt),
+  });
 }
 // Paints an activity label or avatar. A sidebar row's dot says it; the full label stays the row's
 // accessible text and tooltip, and only "Disabled" shows as words. A Notify menu row shows the
@@ -85,7 +83,7 @@ function presenceDue(state, force) {
   return force || Date.now() - state.presenceRequestedAt >= METADATA_INTERVAL;
 }
 // Keeps a presence response: who is active, as of when the server observed it.
-/** @param {ChatState} state @param {any} presence */
+/** @param {ChatState} state @param {{items:Presence[], observed_at:string}} presence */
 function absorbPresence(state, presence) {
   state.presenceAvailable = Array.isArray(presence?.items);
   state.presence = new Map(

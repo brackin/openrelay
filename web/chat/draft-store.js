@@ -7,10 +7,12 @@ const SESSION_KEYS = [
   'openrelay.task-edits.v1:',
 ];
 
+/** @param {string|undefined} id */
 export function draftGroupPrefix(id) {
-  return 'openrelay-draft-group:' + encodeURIComponent(id) + ':';
+  return 'openrelay-draft-group:' + encodeURIComponent(String(id)) + ':';
 }
 
+/** @param {string|undefined} id */
 export function clearDraftGroups(id) {
   const prefix = draftGroupPrefix(id);
   for (const key of Object.keys(sessionStorage)) {
@@ -18,6 +20,7 @@ export function clearDraftGroups(id) {
   }
 }
 
+/** @param {string|undefined} id */
 export function forgetIdentityDrafts(id) {
   if (!id) return;
   for (const prefix of SESSION_KEYS) {

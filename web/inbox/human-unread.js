@@ -9,6 +9,7 @@ import { unauthorized } from '../shared/api-client.js';
 /**
  * @typedef {{ thread_id: string, unread_count: number, first_unread_message_id: string, first_unread_topic_id: string,
  *   first_unread_seq: number, latest_unread_seq: number }} UnreadConversation
+ * @typedef {{ conversations:UnreadConversation[], unread_message_ids:string[] }} UnreadPage
  * @typedef {{ id: string, through: number, current: () => boolean }} OpenedTopic
  */
 
@@ -52,7 +53,9 @@ function markUnreadLine(list, first) {
 const messageRows = (root = document) => [...$$('.message[data-message]', root)];
 
 // messageRows only returns elements carrying data-message.
-const messageId = (row) => row.dataset.message;
+/** @param {HTMLElement} row */
+const messageId = (row) => /** @type {string} */ (row.dataset.message);
+/** @param {Element} row */
 const visible = (row) => row.getClientRects().length > 0;
 
 export class HumanUnread {
@@ -67,9 +70,9 @@ export class HumanUnread {
   /** @type {OpenedTopic | null} */ topic = null;
   /** @type {Map<string, UnreadConversation>} */ conversations = new Map();
 
-  unread = new Set();
-  arrival = new Set();
-  known = new Set();
+  /** @type {Set<string>} */ unread = new Set();
+  /** @type {Set<string>} */ arrival = new Set();
+  /** @type {Set<string>} */ known = new Set();
 
   /** @param {{ api: import('../shared/api-client.js').Api, onChange: () => void, refreshInbox: () => Promise<boolean>, onMarked?: (cursor: string) => void }} options */
   constructor(options) {
@@ -101,7 +104,7 @@ export class HumanUnread {
     list.querySelectorAll('.new-messages-divider').forEach((element) => element.remove());
     /** @type {Element | null} */ let first = null;
     for (const element of messageRows(list)) {
-      const isNew = this.enabled && this.arrival.has(element.dataset.message),
+      const isNew = this.enabled && this.arrival.has(messageId(element)),
         boundary = isNew && !first;
       const host = markRow(element, isNew, boundary);
       if (boundary) first = host;
@@ -130,6 +133,7 @@ export class HumanUnread {
   }
   // Keep the new-message divider for the life of the conversation even after
   // the visible rows are marked seen.
+  /** @param {Iterable<string>} ids */
   arrived(ids) {
     if (this.enabled) for (const id of ids) this.arrival.add(id);
   }
@@ -191,11 +195,13 @@ export class HumanUnread {
     }
   }
 
+  /** @param {number} token */
   async read(token) {
     // A channel-only snapshot cannot mark a thread opened while this read was in flight.
     const { revision, topic } = this;
     const ids = this.snapshotIds();
     try {
+      /** @type {UnreadPage} */
       const result = await this.options.api(
         '/browser/unread' +
           (ids.length ? '?message_ids=' + ids.map(encodeURIComponent).join(',') : ''),
@@ -220,6 +226,7 @@ export class HumanUnread {
       return false;
     }
   }
+  /** @param {UnreadPage} result @param {string[]} ids */
   apply(result, ids) {
     const unread = new Set(result.unread_message_ids);
     for (const id of ids) {
@@ -233,6 +240,7 @@ export class HumanUnread {
   }
 
   visibleUnread() {
+    /** @type {Set<string>} */
     const ids = new Set();
     if (!document.hidden && this.unread.size) {
       for (const row of messageRows()) {
@@ -271,6 +279,7 @@ export class HumanUnread {
     } else if (markTopic) this.marked();
     return !!markTopic || ids.size > 0;
   }
+  /** @param {string[]} ids @param {number} token */
   async markIds(ids, token) {
     await this.postRead({ message_ids: ids }, token);
     if (token !== this.generation) return;
@@ -282,6 +291,7 @@ export class HumanUnread {
     this.countAfterMark = this.options.refreshInbox();
     void this.refresh();
   }
+  /** @param {string} id */
   async markSeen(id) {
     if (!this.enabled) return;
     const token = this.generation;

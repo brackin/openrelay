@@ -172,9 +172,9 @@ async function enter() {
     navigation = state.navigation;
   await api('/me');
   if (epoch !== state.epoch || navigation !== state.navigation) return;
-  /** @param {boolean} automatic */
   continueSession(false);
 }
+/** @param {boolean} automatic */
 function continueSession(automatic) {
   const target = state.destination || '/agents.html#access';
   if (automatic && bounced(target)) {

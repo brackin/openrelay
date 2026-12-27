@@ -15,7 +15,10 @@ const select = $('select#agent-select'),
   note = $('#selected-agent-note');
 const localHosts = ['localhost', '127.0.0.1', '[::1]'];
 const icons = createIconPicker({ container: $('#new-agent-icons'), name, newAgent: true });
-/** @type {any} */ let details = null;
+/** @typedef {{request_id:string, client:{name:string,redirect_uri:string,redirect_host:string},
+ * agents:{id:string,name:string}[], expires_at:string}} Consent */
+/** @type {Consent|null} */
+let details = null;
 let busy = false;
 const api = createApiClient();
 wireSkipLink();
@@ -34,13 +37,14 @@ function show(section) {
     $('#' + id).hidden = id !== section;
 }
 
+/** @type {Record<number,string>} */
 const statusText = {
   410: 'This connection request has expired or already been used. Return to your app and start connecting again.',
   400: 'This connection request is incomplete or invalid. Return to your app and start connecting again.',
   429: 'There have been too many connection attempts. Please wait a little, then try again.',
 };
-/** @param {string} fallback */
-const errorText = (error, fallback) => statusText[error.status] ?? fallback;
+/** @param {Error & {status?:number}} error @param {string} fallback */
+const errorText = (error, fallback) => statusText[error.status ?? 0] ?? fallback;
 
 /** @param {string} message */
 function unavailable(message, retry = false) {
@@ -48,7 +52,7 @@ function unavailable(message, retry = false) {
   $('#retry').hidden = !retry;
   show('unavailable');
 }
-/** A signed-out person signs in and returns; only the owner can approve; handle covers the rest. @param {() => void} handle */
+/** A signed-out person signs in and returns; only the owner can approve; handle covers the rest. @param {Error & {status?:number}} error @param {() => void} handle */
 function failed(error, handle) {
   if (error.status === 401)
     location.replace(
@@ -76,6 +80,7 @@ function updateChoice() {
   approve.disabled = busy || !(selected || (isNew && name.value.trim()));
 }
 
+/** @param {Consent} result */
 function renderConsent(result) {
   if (result?.request_id !== requestId || !result.client || !Array.isArray(result.agents))
     throw new Error('Invalid connection response');
@@ -134,11 +139,11 @@ name.addEventListener('input', updateChoice);
 /**
  * The app's return address, only if it is the registered callback over HTTPS (or HTTP on this
  * computer) without credentials or a fragment.
- * @param {string} redirectUrl
+ * @param {string} redirectUrl @param {string} registered
  */
-function returnAddress(redirectUrl) {
+function returnAddress(redirectUrl, registered) {
   const target = new URL(redirectUrl),
-    expected = new URL(details.client.redirect_uri);
+    expected = new URL(registered);
   const permittedProtocol =
     target.protocol === 'https:' ||
     (target.protocol === 'http:' && localHosts.includes(target.hostname));
@@ -157,6 +162,7 @@ function returnAddress(redirectUrl) {
 $('#consent-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (busy || approve.disabled || !details) return;
+  const registered = details.client.redirect_uri;
   const instructions = role.value.trim();
   const tone = voice.value.trim();
   const data =
@@ -177,6 +183,7 @@ $('#consent-form').addEventListener('submit', async (event) => {
   try {
     const target = returnAddress(
       (await api('/mcp/oauth/approve', { method: 'POST', data })).redirect_url,
+      registered,
     );
     $('a#return-to-app').href = target.href;
     show('redirecting');

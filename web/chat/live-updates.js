@@ -123,6 +123,7 @@ export class LiveUpdates {
   /** @param {EventSource} stream */
   listen(stream) {
     const current = () => this.source === stream && !this.paused;
+    /** @param {number} delay */
     const watch = (delay) => {
       this.clearTimer(this.watchdog);
       this.watchdog = this.setTimer(() => {

@@ -231,6 +231,7 @@ let refreshTimer = 0,
   retryDelay = 0,
   resumePending = false;
 const paused = () => document.hidden || !navigator.onLine;
+/** @param {boolean} force */
 function canRefresh(force) {
   return state.me && !state.mutationBusy && (force || (!state.refreshRequest && !paused()));
 }

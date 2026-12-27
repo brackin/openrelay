@@ -157,6 +157,7 @@ export function switchReplyDraft(state, key, anchor) {
   const current = state.drafts.get(key);
   const previousId = current?.anchor?.id;
   if (previousId === anchor?.id) return;
+  /** @param {string|undefined} id */
   const parked = (id) => key + ':' + (id || 'root');
   if (current && hasContent(current)) state.drafts.set(parked(previousId), current);
   const slot = parked(anchor?.id);
