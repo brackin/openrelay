@@ -8,7 +8,13 @@
 import { hasTranscriptInteraction } from './chat-motion.js';
 import { messageGrouping, pendingMessage, setArrivalPill } from './chat-feedback.js';
 import { $$, $, el, reconcileChildren, setPageTitle } from '../shared/dom.js';
-import { CHANGE_INTERVAL, PANES, customChannel, sharedChannel, viewingChat } from './chat-state.js';
+import {
+  CHANGE_INTERVAL,
+  PANES,
+  customChannel,
+  TEAM_THREAD_ID,
+  viewingChat,
+} from './chat-state.js';
 import {
   canCompose,
   contentPreview,
@@ -60,7 +66,7 @@ import { groupedView, messageView, updateTopicActions } from './chat-messages.js
 /** @param {import('../types.js').Thread} thread */
 function kindLabel(thread) {
   if (customChannel(thread.id)) return 'Channel';
-  return sharedChannel(thread.id)
+  return thread.id === TEAM_THREAD_ID
     ? 'Shared channel'
     : thread.kind === 'direct'
       ? 'Direct message'
@@ -90,7 +96,7 @@ export function renderHeading(chat, { loading = false } = {}) {
   }
   const thread = selectedThread(state);
   if (!thread) return;
-  const channel = sharedChannel(thread.id) || customChannel(thread.id),
+  const channel = thread.id === TEAM_THREAD_ID || customChannel(thread.id),
     label = title(state, thread),
     kind = kindLabel(thread),
     writable = canCompose(state, thread);
@@ -366,13 +372,14 @@ export function renderFeed(chat, options = {}) {
         $('#message-empty').hidden = !empty;
         if (empty && thread)
           paintEmpty({
-            kind: sharedChannel(thread.id)
-              ? 'channel'
-              : customChannel(thread.id)
-                ? 'custom'
-                : direct
-                  ? 'direct'
-                  : 'group',
+            kind:
+              thread.id === TEAM_THREAD_ID
+                ? 'channel'
+                : customChannel(thread.id)
+                  ? 'custom'
+                  : direct
+                    ? 'direct'
+                    : 'group',
             label: title(state, thread),
             canSend: canCompose(state, thread),
             faces: recipients(state, thread)

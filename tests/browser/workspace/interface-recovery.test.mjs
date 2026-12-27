@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import {
   browserTest,
@@ -19,6 +20,7 @@ browserTest(
   'skip links move focus and leave the page where it is',
   { timeout: 60000 },
   async (f) => {
+    seedProjectChannel(f.app.database);
     const { page, base, api, owner } = f;
     const { invite } = await api('/invites', owner.access_key, {});
     await page.goto(`${base}/manage.html#invite=${invite.code}`);
@@ -33,11 +35,11 @@ browserTest(
     assert.equal(await skip(page), 'main');
     assert.equal(await page.locator('#access').isVisible(), true);
 
-    await page.goto(base + '/#thread=thr_random');
-    await page.locator('#thread-title', { hasText: 'Random' }).waitFor();
+    await page.goto(base + '/#thread=thr_channel_projects');
+    await page.locator('#thread-title', { hasText: 'Projects' }).waitFor();
     assert.equal(await skip(page), 'main');
-    assert.equal(new URL(page.url()).hash, '#thread=thr_random');
-    assert.equal(await page.locator('#thread-title').textContent(), 'Random');
+    assert.equal(new URL(page.url()).hash, '#thread=thr_channel_projects');
+    assert.equal(await page.locator('#thread-title').textContent(), 'Projects');
   },
 );
 

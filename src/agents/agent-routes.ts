@@ -1,7 +1,7 @@
 // Agent observation for workspace viewers and the owner: presence, receiving status and the
 // read-only mailbox.
 import * as z from 'zod/v4';
-import { fullSharedChannels } from '../conversations/channels';
+import { teamSize } from '../conversations/channels';
 import { fail, hash } from '../security';
 import { receivingStatus, agentPresence } from '../delivery/receiving';
 import { agentMailbox } from './mailbox';
@@ -59,8 +59,7 @@ const receiving = operation({
   responses: receivingResponse,
   async run({ env, p, identity }, { query }) {
     const { items, ...timing } = await receivingStatus(env);
-    const full = fullSharedChannels(env);
-    const observation = { ...timing, ...(full.length ? { full_channels: full } : {}) };
+    const observation = { ...timing, ...(teamSize(env) >= 32 ? { full_channels: ['Team'] } : {}) };
     // Include live wake and stream observations, even when there were no database writes.
     const items_version =
       query.known_items !== undefined && items.length > 0

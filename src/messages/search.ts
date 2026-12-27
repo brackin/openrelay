@@ -77,7 +77,7 @@ const searchLimit = refuse(
 const searchMessages = operation({
   client: 'search_messages',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   query: z.object({
     q: searchQuery.describe('Search keywords (1–200 characters).'),
     thread_id: identifier.optional().describe('Optional conversation ID to restrict results.'),

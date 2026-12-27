@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 // Use the actual route SQL. A timing threshold would be unreliable on a busy machine.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,9 +8,10 @@ import { observeQueries, planText } from '../../helpers/query-plans.mjs';
 for (const route of ['receipts', 'reactions', 'topics/status']) {
   test(`${route} probes messages by requested ID, independent of conversation length`, async (t) => {
     const { db, call, createMessage, b } = await conversationFixture(t);
+    seedProjectChannel(db);
     const first = (await createMessage({ thread_id: 'thr_team' })).id;
     const second = (await createMessage({ thread_id: 'thr_team' })).id;
-    const other = (await createMessage({ thread_id: 'thr_random' })).id;
+    const other = (await createMessage({ thread_id: 'thr_channel_projects' })).id;
     const plans = [];
     const participants = [];
     const prepare = observeQueries(db, (sql, explain) => {

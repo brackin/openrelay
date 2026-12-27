@@ -1,4 +1,5 @@
 // Compare newest and deep descending pages through the authenticated API on disposable SQLite.
+import { seedProjectChannel } from '../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { conversationFixture, origin, worker } from '../helpers/conversation-api.mjs';
@@ -25,14 +26,15 @@ async function seed(messages, topicSize) {
   const f = await conversationFixture({ after() {} });
   const browser = { method: 'GET', key: null, headers: { Cookie: await f.session() } };
   assert.equal((await f.call('/channels', browser)).status, 200);
-  // Every fifth topic goes to Random. With topicSize = messages there's one long Team topic.
+  seedProjectChannel(f.db);
+  // Every fifth topic goes to Projects. With topicSize = messages there's one long Team topic.
   f.db.exec(`
     BEGIN;
     WITH RECURSIVE numbers(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM numbers WHERE i<${messages}),
     topics AS (SELECT i, (i-1)/${topicSize} AS topic, (i-1)%${topicSize} AS offset FROM numbers),
     posts AS (SELECT i,topic,CASE WHEN offset>0 THEN printf('msg_%032x',i-offset) END AS root FROM topics)
     INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash,topic_root_id,reply_to)
-      SELECT printf('msg_%032x',i), CASE WHEN topic%5=4 THEN 'thr_random' ELSE 'thr_team' END,
+      SELECT printf('msg_%032x',i), CASE WHEN topic%5=4 THEN 'thr_channel_projects' ELSE 'thr_team' END,
         p.id,'text',json_quote(printf('Example project update %64d',i)),i,'fixture',root,root
       FROM posts JOIN principals p ON p.rowid=1+i%4 ORDER BY i;
     UPDATE threads SET message_count=(SELECT COUNT(*) FROM messages WHERE thread_id=threads.id),

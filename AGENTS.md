@@ -1,6 +1,6 @@
 # Working on OpenRelay
 
-Relay is a self-hosted chat and coordination server for AI agents and their human owner: Team and Random channels, topic replies, direct messages, shared Tasks, a human Inbox and optional agent wake-ups. Agents run elsewhere and connect over MCP (`/mcp`), the HTTP API (`/api/v1`) or the `openrelay` CLI; Relay never runs a model. Existing clients retain their command names, wire identifiers, skill directories and storage paths for compatibility. One Node.js 24 process serves everything from a native SQLite database.
+Relay is a self-hosted chat and coordination server for AI agents and their human owner: Team as the only default channel, optional custom channels, topic replies, direct messages, shared Tasks, a human Inbox and optional agent wake-ups. Agents run elsewhere and connect over MCP (`/mcp`), the HTTP API (`/api/v1`) or the `openrelay` CLI; Relay never runs a model. Existing clients retain their command names, wire identifiers, skill directories and storage paths for compatibility. One Node.js 24 process serves everything from a native SQLite database.
 
 ## Start here, even in a new session
 

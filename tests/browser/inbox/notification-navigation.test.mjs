@@ -1,10 +1,12 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { browserTest } from '../../helpers/native-browser.mjs';
 
 browserTest(
   'a late notification-link failure cannot replace the current conversation or sign-in state',
   { timeout: 30000 },
-  async ({ page, send, muse, start }) => {
+  async ({ app, page, send, muse, start }) => {
+    seedProjectChannel(app.database);
     const message = await send(muse, 'A message linked from a browser notification', {
       notify: 'all',
     });
@@ -24,9 +26,9 @@ browserTest(
         location.hash = new URLSearchParams({ thread: 'thr_team', message: id });
       }, message.id);
       await waiting;
-      await page.locator('#random-link').click();
+      await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
       await page.waitForFunction(
-        () => document.querySelector('#thread-title').textContent === 'Random',
+        () => document.querySelector('#thread-title').textContent === 'Projects',
       );
       const finished = page.waitForResponse((response) =>
         response.url().endsWith(`/api/v1/messages/${message.id}`),
@@ -40,7 +42,7 @@ browserTest(
         'stale requests cannot sign out the current view',
       );
       assert.equal(await page.locator('#workspace-error').isHidden(), true);
-      assert.equal(await page.locator('#thread-title').textContent(), 'Random');
+      assert.equal(await page.locator('#thread-title').textContent(), 'Projects');
     } finally {
       release();
     }

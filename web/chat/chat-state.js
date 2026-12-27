@@ -11,10 +11,7 @@ export const PAGE_SIZE = 30;
 export const CHANGE_INTERVAL = 2000;
 export const METADATA_INTERVAL = 30000;
 export const LIVE_RECONCILE_INTERVAL = 30000;
-export const SHARED_CHANNELS = [
-  { id: 'thr_team', name: 'Team', link: '#team-link' },
-  { id: 'thr_random', name: 'Random', link: '#random-link' },
-];
+export const TEAM_THREAD_ID = 'thr_team';
 /**
  * A transcript's reading place: the first row in view, its offset and the scroll position, and
  * whether the transcript was pinned to its end.
@@ -61,9 +58,9 @@ export const SHARED_CHANNELS = [
  * preview only, replaced by the conversation's own load. draftGroups is absent for a single
  * array, null if splitting failed, or holds the last successful writes for this identity.
  * @typedef {{ me: Person | null, selected: string | null, view: ViewName, taskId: string | null,
- *   people: Map<string, Person>, threads: Map<string | null | undefined, Thread>, channels: Map<string, Thread>,
+ *   people: Map<string, Person>, threads: Map<string | null | undefined, Thread>,
  *   customChannels: Map<string,Thread>, channelVersion: number,
- *   channelErrors: Map<string, { thread_id: string, message: string }>, threadPages: { next: string, hasMore: boolean }[],
+ *   teamError: string, threadPages: { next: string, hasMore: boolean }[],
  *   threadBusy: boolean, threadRefreshQueued: boolean, threadListDirty: boolean, feed: Feed, transcripts: Map<string, Element[]>, branch: Branch | null, pollPage: number,
  *   drafts: Map<string, Draft>, draftGroups?: { saved: Map<string, string>, retry: boolean } | null,
  *   sending: Set<string | null>, closingTopics: Set<string>,
@@ -153,10 +150,6 @@ export const PANES = {
   },
 };
 export const PANE_NAMES = /** @type {PaneName[]} The keys of PANES. */ (Object.keys(PANES));
-/** @param {string | null | undefined} id */
-export function sharedChannel(id) {
-  return SHARED_CHANNELS.find((channel) => channel.id === id);
-}
 /** Custom channels remain groups on the wire. Their IDs never belong to a DM or an ordinary group.
  * @param {string | null | undefined} id */
 export function customChannel(id) {
@@ -176,10 +169,9 @@ export function identityState(me, selected) {
     taskId: null,
     people: new Map(),
     threads: new Map(),
-    channels: new Map(),
     customChannels: new Map(),
     channelVersion: 0,
-    channelErrors: new Map(),
+    teamError: '',
     threadPages: [],
     threadBusy: false,
     threadRefreshQueued: false,

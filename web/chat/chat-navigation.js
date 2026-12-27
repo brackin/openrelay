@@ -8,7 +8,7 @@ import { emptyHistory } from './paged-feed.js';
 import { $, el, setPageTitle } from '../shared/dom.js';
 import {
   PAGE_SIZE,
-  SHARED_CHANNELS,
+  TEAM_THREAD_ID,
   customChannel,
   emptyFeed,
   stillOpen,
@@ -62,7 +62,7 @@ const VIEWS = {
 export function updateHash(state) {
   const params = new URLSearchParams();
   if (viewingChat(state)) {
-    if (state.selected && state.selected !== 'thr_team') params.set('thread', state.selected);
+    if (state.selected && state.selected !== TEAM_THREAD_ID) params.set('thread', state.selected);
     if (state.branch) params.set('topic', state.branch.root.id);
   } else if (state.view === 'tasks' && state.taskId) params.set('task', state.taskId);
   else params.set('view', state.view);
@@ -218,7 +218,7 @@ function showConversationLoading(chat, id) {
 /** @param {Chat} chat @param {string} id */
 function loadMetadata({ state, api }, id) {
   const known = state.threads.get(id);
-  if (known && (known.kind === 'direct' || id === 'thr_team')) return null;
+  if (known && (known.kind === 'direct' || id === TEAM_THREAD_ID)) return null;
   return api(threadMetadataPath(id));
 }
 // Opens a conversation and its latest page. Its kind picks the page's address, so an unknown
@@ -290,9 +290,9 @@ export function forgetConversation(chat, id) {
       if (kind === 'topic' && (state.feed.items.has(root) || state.branch?.root.id === root))
         state.drafts.delete(key);
     }
-    if (viewingChat(state)) void chat.actions.selectConversation('thr_team');
+    if (viewingChat(state)) void chat.actions.selectConversation(TEAM_THREAD_ID);
     else {
-      state.selected = 'thr_team';
+      state.selected = TEAM_THREAD_ID;
       state.feed = emptyFeed(state.selected);
       state.pending = null;
     }
@@ -446,10 +446,7 @@ export async function openTopic(chat, id, { hash = true, focus = false } = {}) {
 // buttons.
 /** @param {Chat} chat */
 export function wireNavigation(chat) {
-  for (const channel of SHARED_CHANNELS)
-    $(channel.link).addEventListener('click', () => {
-      void selectConversation(chat, channel.id);
-    });
+  $('#team-link').addEventListener('click', () => void selectConversation(chat, TEAM_THREAD_ID));
   for (const view of PANELS)
     $(VIEWS[view].link).addEventListener('click', (event) =>
       selectView(chat, view, { focus: event.detail === 0 }),

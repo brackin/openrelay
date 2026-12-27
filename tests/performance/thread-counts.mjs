@@ -1,4 +1,5 @@
 // Conversation lists, send cost and index space in an isolated SQLite fixture on Node 24.
+import { seedProjectChannel } from '../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../helpers/conversation-api.mjs';
 
@@ -18,18 +19,19 @@ async function seed(total) {
   for (const n of [4, 5, 6]) await f.identity('agt_' + String(n).padStart(32, '0'));
   const browser = { key: null, headers: { Cookie: await f.session() } };
   assert.equal((await f.call('/team?metadata_only=1', browser)).status, 200);
+  seedProjectChannel(f.db);
   f.db.exec(`
     WITH RECURSIVE groups(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM groups WHERE i<7)
     INSERT INTO threads(id,title,created_by) SELECT printf('thr_%032x', i),'Group '||i,'owner' FROM groups;
     INSERT INTO thread_members SELECT t.id,p.id FROM threads t CROSS JOIN principals p
-      WHERE t.id NOT IN ('thr_team','thr_random');
+      WHERE t.id NOT IN ('thr_team','thr_channel_projects');
   `);
   const stop = timer();
   f.db.exec(`
     WITH RECURSIVE numbers(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM numbers WHERE i<${total})
     INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash)
       SELECT printf('msg_%032x',i),CASE WHEN i%10 BETWEEN 1 AND 6 THEN 'thr_team'
-        WHEN i%10=7 THEN 'thr_random' ELSE printf('thr_%032x',(i/10)%8) END,
+        WHEN i%10=7 THEN 'thr_channel_projects' ELSE printf('thr_%032x',(i/10)%8) END,
         p.id,'text',json_quote(printf('Example %128d',i)),i,'fixture'
       FROM numbers JOIN principals p ON p.rowid=1+i%7;
   `);

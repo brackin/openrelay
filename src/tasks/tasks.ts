@@ -2,7 +2,7 @@
 import * as z from 'zod/v4';
 import type { Principal } from '../types';
 import { fail, id } from '../security';
-import { ensureSharedChannels, requireRoom } from '../conversations/channels';
+import { ensureTeam, requireTeam, TEAM_THREAD_ID } from '../conversations/channels';
 import { queryReader } from '../validation';
 import {
   receiverWrite,
@@ -127,7 +127,7 @@ const createTask = operation({
       const turn = c.request.headers.get('X-OpenRelay-Turn');
       if (turn !== null) guardTurn(env.DB, principal.id, turn);
       const task = draft(principal, input);
-      requireRoom(task.thread_id, () => ensureSharedChannels(env));
+      if (task.thread_id === TEAM_THREAD_ID) requireTeam(ensureTeam(env));
       bounded(task);
       const written = { env, principal, task, op };
       validateTarget(written, 'requested_to');

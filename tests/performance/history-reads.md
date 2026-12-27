@@ -2,7 +2,7 @@
 
 Use Node 24 and two clean checkouts. Copy [history-reads.mjs](history-reads.mjs) into the same directory in the baseline, run `npm ci` and `npm run build:server` in each checkout, then alternate runs of `node tests/performance/history-reads.mjs`. Run one benchmark at a time.
 
-The fixture has 50,000 messages across Team and Random, including 39,840 replies under one older Team root. The owner has seen all but 15 incoming messages. One agent can see the final two of 50,000 tasks and another can see every task. Each round starts by sending a new addressed reply through the API. It then reads the human's unread summary, badge and topic, followed by the Team page, mailbox and task lists. A second scenario removes the seen record on the very first message. The script checks the counts and visible tasks, discards three warmups and reports the median of eleven rounds.
+The fixture has 50,000 messages across Team and Projects, including 39,840 replies under one older Team root. The owner has seen all but 15 incoming messages. One agent can see the final two of 50,000 tasks and another can see every task. Each round starts by sending a new addressed reply through the API. It then reads the human's unread summary, badge and topic, followed by the Team page, mailbox and task lists. A second scenario removes the seen record on the very first message. The script checks the counts and visible tasks, discards three warmups and reports the median of eleven rounds.
 
 ## Local measurements
 

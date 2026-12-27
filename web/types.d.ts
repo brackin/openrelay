@@ -41,7 +41,7 @@ export type Person = Pick<Principal, 'id' | 'name' | 'kind' | 'avatar' | 'revisi
   active?: number | boolean;
 };
 
-/** A conversation: Team, Random, a group or a DM. */
+/** A conversation: Team, a custom channel, a group or a DM. */
 export interface Thread {
   id: string;
   kind?: 'group' | 'direct';

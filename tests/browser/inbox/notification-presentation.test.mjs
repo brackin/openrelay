@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomChannelFixture as fixture } from '../../helpers/chat-browser.mjs';
+import { projectChannelFixture as fixture } from '../../helpers/chat-browser.mjs';
 import { waitForAppIdle, dispatchOnline, holdRequest } from '../../helpers/native-browser.mjs';
 import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 

@@ -1,4 +1,5 @@
-// Time authenticated working reads after one agent picks up Team and another picks up Random.
+// Time authenticated working reads after one agent picks up Team and another picks up Projects.
+import { seedProjectChannel } from '../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../helpers/conversation-api.mjs';
 
@@ -69,13 +70,13 @@ async function run(f, count) {
     console.log(JSON.stringify({ count, label, wall_ms: median(wall), cpu_ms: median(cpu) }));
   }
 
-  const random = ['thr_random', b.id, null],
+  const projects = ['thr_channel_projects', b.id, null],
     team = ['thr_team', a.id, 'Reviewing'];
-  await measure('no status', [random, ['thr_team', a.id, null]]);
+  await measure('no status', [projects, ['thr_team', a.id, null]]);
   await say('thr_team');
-  await measure('scoped', [random, team]);
+  await measure('scoped', [projects, team]);
   await say();
-  await measure('unscoped', [random, team]);
+  await measure('unscoped', [projects, team]);
   assert.ok(renewed.data.expires_at > Date.now());
 
   // Leave only the status to keep Team visible, then let each time window close.
@@ -97,6 +98,7 @@ async function run(f, count) {
 const counts = [5, 200, 1000];
 for (const count of counts) {
   const f = await conversationFixture({ after() {} });
+  seedProjectChannel(f.db);
   try {
     if (count === counts[0]) {
       const { sqlite } = f.db.prepare('SELECT sqlite_version() AS sqlite').get();
@@ -104,7 +106,7 @@ for (const count of counts) {
     }
     for (const [thread_id, agent] of [
       ['thr_team', f.a],
-      ['thr_random', f.b],
+      ['thr_channel_projects', f.b],
     ]) {
       for (let i = 0; i < count; i++) {
         const sent = await f.send({ thread_id, mentions: [agent.id] }, { key: f.owner.key });

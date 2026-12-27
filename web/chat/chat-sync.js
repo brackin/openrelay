@@ -10,6 +10,7 @@ import {
   CHANGE_INTERVAL,
   LIVE_RECONCILE_INTERVAL,
   METADATA_INTERVAL,
+  TEAM_THREAD_ID,
   emptyFeed,
   customChannel,
   paused,
@@ -49,22 +50,21 @@ export function scheduleLive(chat, delay) {
   if (!state.me || paused()) return;
   state.liveTimer = setTimeout(() => void refresh(chat), delay);
 }
-// Keeps the shared channels, their errors and the roster; with no conversation chosen yet, the
-// chat opens Team.
+// Load Team with the roster. A capacity error leaves other conversations usable.
 /**
  * @param {ChatState} state
  * @param {{ discovery: {items:Thread[], errors?:{thread_id:string, message:string}[]}, people: {items: Person[]} }} directory
  */
 function absorbDirectory(state, { discovery, people }) {
-  const channels = discovery.items;
-  state.channelErrors = new Map((discovery.errors || []).map((error) => [error.thread_id, error]));
-  state.channels = new Map(channels.map((thread) => [thread.id, thread]));
+  state.teamError =
+    discovery.errors?.find((error) => error.thread_id === TEAM_THREAD_ID)?.message ?? '';
   absorbPeople(state, people.items);
-  for (const thread of channels) absorbThread(state, thread);
+  for (const thread of discovery.items) absorbThread(state, thread);
   if (!state.selected) {
-    state.selected = 'thr_team';
+    state.selected = TEAM_THREAD_ID;
     state.feed = emptyFeed(state.selected);
   }
+  return discovery.items.some((thread) => thread.id === state.selected);
 }
 // An authorized first DM page also supplies its full membership.
 /** @param {ChatState} state @param {string} id @param {boolean} listed */
@@ -92,11 +92,11 @@ async function refreshMetadata(chat, { includeThreads = true } = {}) {
     includeThreads ? loadThreadPage(chat, 0) : true,
   ]);
   if (stale()) return false;
-  absorbDirectory(state, { discovery, people });
+  const listedTeam = absorbDirectory(state, { discovery, people });
   reconcileChannels(chat, discovery.custom);
   const selected = /** @type {string} Chosen above. */ (state.selected);
   const includesMembership = openingDirect(state, selected, includeThreads && Boolean(listed));
-  if (!state.channels.has(selected) && !includesMembership) {
+  if (!listedTeam && !includesMembership) {
     const current = await api(threadMetadataPath(selected)).catch((error) => {
       if (error.status === 404 && !stale()) forgetConversation(chat, selected);
       throw error;

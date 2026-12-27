@@ -18,7 +18,7 @@ import { closedTopicOperations } from './conversations/closed-topics';
 import { ownerQuestionOperations } from './conversations/owner-questions';
 import { threadOperations } from './conversations/thread-routes';
 import { channelOperations } from './conversations/custom-channels';
-import { ensureSharedChannels } from './conversations/channels';
+import { ensureTeam } from './conversations/channels';
 import { browserReadOperations } from './messages/browser-reads';
 import { workingOperations, workingStatusOperations } from './agents/agent-working';
 import { notificationOperations, otherNotificationMethods } from './delivery/browser-notifications';
@@ -51,7 +51,7 @@ export const routes: Table = [
   ...publicOperations,
   // Every later request is signed in, including one that ends in 404.
   ...clientReleaseOperations,
-  // These browser, reaction and task routes run before shared-channel enrollment.
+  // These browser, reaction and task routes run before Team enrollment.
   ...browserReadOperations,
   ...browserEditOperations,
   ...workingOperations,
@@ -65,13 +65,13 @@ export const routes: Table = [
   ...reactionOperations,
   ...taskOperations,
   { method: '*', path: /^\/tasks(?:\/|$)/, auth: 'signed-in', run: taskFallback },
-  // Every request that reaches this point enrolls the instance in its shared channels.
+  // Every request that reaches this point checks Team enrollment.
   {
     method: '*',
     path: /^/,
     auth: 'signed-in',
     run: (c) => {
-      c.channels = ensureSharedChannels(c.env);
+      c.teamAvailable = ensureTeam(c.env);
       return null;
     },
   },

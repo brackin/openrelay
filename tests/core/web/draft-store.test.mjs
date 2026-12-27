@@ -169,7 +169,7 @@ test('broken retry data cannot change a draft’s destination or send a differen
     key = 'previous-message-key';
   const data = { thread_id, type: 'text', content: text, notify: 'all' };
   const invalid = [
-    { key, data: { ...data, thread_id: 'thr_random' } },
+    { key, data: { ...data, thread_id: 'thr_channel_projects' } },
     { key, data: { ...data, reply_to: 'msg_unrelated' } },
     { key, data: { ...data, content: 'Different text' } },
     { key, data: { ...data, mentions: [false] } },

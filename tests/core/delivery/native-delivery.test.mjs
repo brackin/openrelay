@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, readFile, mkdir, rename } from 'node:fs/promises';
@@ -427,9 +428,10 @@ test('automatic native checks ignore historical quiet context and ACK completion
   assert.equal(receipt.phase, 'acked');
   assert.equal(receipt.content, null);
 });
-for (const channel of ['thr_team', 'thr_random'])
+for (const channel of ['thr_team', 'thr_channel_projects'])
   test(`automatic ${channel} replies keep the audience of a targeted question, without echoing completion`, async (t) => {
     const f = await fixture(t);
+    if (channel !== 'thr_team') seedProjectChannel(f.app.database);
     const original = (
       await f.call(
         '/messages',
@@ -467,9 +469,10 @@ for (const channel of ['thr_team', 'thr_random'])
       'Completion does not start a reply loop',
     );
   });
-for (const channel of ['thr_team', 'thr_random'])
+for (const channel of ['thr_team', 'thr_channel_projects'])
   test(`native retries preserve an older completed ${channel} reply audience after an upgrade`, async (t) => {
     const f = await fixture(t);
+    if (channel !== 'thr_team') seedProjectChannel(f.app.database);
     const input = (
       await f.call(
         '/messages',

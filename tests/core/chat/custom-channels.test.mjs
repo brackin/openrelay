@@ -79,7 +79,7 @@ test('owner channels reuse group conversations, scope agent access and retry a l
     await expectStatus(403, create(f, 'No', [f.b.id], 'bad', actor));
   for (const name of ['', '   ', '#', 'A\nB', '\u200b', 'x'.repeat(65)])
     await expectStatus(400, create(f, name));
-  for (const name of [' team ', 'RANDOM']) await expectStatus(409, create(f, name));
+  for (const name of [' team ', 'TEAM']) await expectStatus(409, create(f, name));
   const key = crypto.randomUUID(),
     created = ok(await create(f, ' Research ', [f.a.id], key));
   const { thread } = created;
@@ -93,7 +93,7 @@ test('owner channels reuse group conversations, scope agent access and retry a l
   const list = async (actor) => ok(await f.call('/channels', { key: actor.key }));
   assert.deepEqual(
     (await list(f.a)).items.map((i) => i.id),
-    ['thr_team', 'thr_random'],
+    ['thr_team'],
   );
   assert.deepEqual(
     (await list(f.a)).custom.map((i) => i.id),

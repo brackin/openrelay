@@ -14,6 +14,7 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'Team is the only default channel. Use get_context or openrelay chats to find custom channels and existing groups by ID.',
       'Use openrelay search QUERY --before SEQ or pass before to search_messages with the last result’s seq to continue through earlier matches.',
       'Search excerpts now center on a matching word prefix, including common Latin accents.',
       'Keep the listener running to reuse local workers for 15 minutes after the last turn without sending keep-alive prompts.',

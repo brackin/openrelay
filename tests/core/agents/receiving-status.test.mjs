@@ -213,6 +213,6 @@ test('owners see enrollment capacity before activating another new agent', async
       (await f.call('/agents', { key: f.owner.key, body: { name: 'Member ' + i } })).status,
       201,
     );
-  assert.deepEqual(await status(), ['Team', 'Random']);
+  assert.deepEqual(await status(), ['Team']);
   assert.equal((await f.send({ thread_id: 'thr_team' }, f.owner)).status, 201);
 });

@@ -160,7 +160,7 @@ test('get_context and start include readable custom channels and peer descriptio
   for (const name of ['get_context', 'start']) {
     const context = await tool(f, name);
     const titles = context.channels.map((c) => c.title);
-    assert.ok(titles.includes('Team') && titles.includes('Random'));
+    assert.deepEqual(titles, ['Team', 'Design']);
     assert.ok(titles.includes('Design'), `${name} should include readable custom channels`);
     assert.equal(titles.includes('Secret'), false, `${name} must not leak unreadable channels`);
     const peerB = context.peers.find((peer) => peer.id === f.b.id);

@@ -27,11 +27,10 @@ async function contextPolicy(caller: SignedIn, knownVersion: number | undefined,
   const { release, hash: _duplicate, ...policy } = coordination;
   return { release, coordination: compact ? policy : coordination };
 }
-/** Team, Random and any custom channels this caller belongs to as {id,title,kind}. A shared channel
- * over capacity is omitted with channel_errors; a Team failure keeps team=null and adds team_error. */
+/** Return visible channels and preserve both error fields when Team is full. */
 function channelContext(caller: SignedIn) {
   const { channels, errors } = wakeChannels(caller);
-  const teamError = errors.find((error) => error.thread_id === TEAM_THREAD_ID);
+  const [teamError] = errors;
   return {
     team: channels.find((channel) => channel.id === TEAM_THREAD_ID) ?? null,
     channels,

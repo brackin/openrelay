@@ -1,13 +1,13 @@
 // Shared channels, the Team page and topic lists: topic roots with reply, unread and follow status.
 import * as z from 'zod/v4';
 import type { Env, Principal } from '../types';
-import { conversationAccess, threadMetadata } from './conversation-access';
+import { conversationAccess, threadMembers, threadMetadata } from './conversation-access';
 import { fail } from '../security';
 import { historyRange, isMessageRow, messagePage, decodedMessagePage } from '../store';
 import { unreadRange } from '../messages/unread-range';
 import { messageIds, metadataOnly, recordMessageReads } from '../messages/read-receipts';
 import { withMessageMetadata } from '../messages/message-metadata';
-import { requireRoom, sharedChannelMetadata, TEAM_THREAD_ID } from './channels';
+import { requireTeam, teamDirectory, TEAM_THREAD_ID } from './channels';
 import { customChannels, channelSummary } from './custom-channels';
 import { projectMessagePage, agentReads } from '../messages/message-pages';
 import { topicPaging } from './topics';
@@ -124,14 +124,12 @@ const listChannels = operation({
   method: 'GET',
   path: '/channels',
   auth: 'signed-in',
-  summary: 'Discover Team, Random and custom channels',
+  summary: 'Discover Team and custom channels',
   description:
-    'items contains Team then Random with members. custom lists readable named groups without members. No message bodies or agent read receipt. ' +
-    'Permanent groups thr_team and thr_random automatically enroll the owner and active agents; unused inactive invitations are excluded. ' +
-    'Each channel preserves historical membership and the 32-member cap. ' +
-    'A capacity-unavailable channel is omitted with an errors entry (Team: team_member_limit; others: shared_channel_member_limit), without blocking remaining channels or private APIs. ' +
-    'New sends to an unavailable shared channel fail with its capacity error; already-committed idempotent retries preserve the original audience. ' +
-    'Read Random topics through /threads/thr_random/topics. Shared channel names cannot be changed; existing messages are never moved.',
+    'items contains Team with members. custom lists readable named groups without members. No message bodies or agent read receipts. ' +
+    'Team automatically enrolls the owner and active agents up to 32 participants. Unused inactive invitations are excluded. ' +
+    'Over capacity, Team is omitted with a team_member_limit error. Other conversations remain available. ' +
+    'New sends to Team then fail, but committed retries keep their original audience.',
   responses: z.object({
     items: z.array(Thread),
     custom: z.array(channelSummary).optional(),
@@ -146,10 +144,15 @@ const listChannels = operation({
       )
       .optional(),
   }),
-  run: ({ env, p, channels }) => {
+  run: ({ env, p, teamAvailable }) => {
     const custom = customChannels(env, p);
+    const directory = teamDirectory(env, p, teamAvailable);
     return reply({
-      ...sharedChannelMetadata(env, p, channels),
+      ...directory,
+      items: directory.items.map((thread) => ({
+        ...thread,
+        members: threadMembers(env, thread.id),
+      })),
       ...(custom.length ? { custom } : {}),
     });
   },
@@ -158,7 +161,7 @@ const listChannels = operation({
 export const readTeam = operation({
   client: 'list_team_topics',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   query: z.object({ compact, metadata_only: metadataOnly, ...topicPaging }),
   summary: 'Read the shared Team channel and topic page',
   description:
@@ -171,7 +174,7 @@ export const readTeam = operation({
   ]),
   run(c, { query }) {
     const { env, p } = c;
-    requireRoom(TEAM_THREAD_ID, () => c.channels);
+    requireTeam(c.teamAvailable);
     const thread = threadMetadata(c, conversationAccess(env, TEAM_THREAD_ID, p), query.compact);
     return reply(
       query.metadata_only ? { thread } : { thread, topics: listTopics(c, TEAM_THREAD_ID, query) },
@@ -182,7 +185,7 @@ export const readTeam = operation({
 export const listConversationTopics = operation({
   client: 'list_topics',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   params: pathId,
   query: z.object({ compact, ...topicPaging }),
   summary: 'List top-level messages in an accessible conversation',

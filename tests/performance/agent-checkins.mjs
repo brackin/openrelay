@@ -1,4 +1,5 @@
 // Time the owner's unread and badge requests after a diagnostic write and again without a write.
+import { seedProjectChannel } from '../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../helpers/conversation-api.mjs';
 
@@ -19,10 +20,11 @@ async function measure(f, messages) {
     Array.from({ length: checks.length * (warmup + samples) }, (_, i) => f.identity('probe' + i)),
   );
   assert.equal((await call('/channels', browser)).status, 200);
+  seedProjectChannel(db);
   db.exec(`
     WITH RECURSIVE numbers(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM numbers WHERE i<${messages})
     INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash,created_at)
-      SELECT 'msg_'||i,CASE WHEN i%10<8 THEN 'thr_team' ELSE 'thr_random' END,p.id,'text',
+      SELECT 'msg_'||i,CASE WHEN i%10<8 THEN 'thr_team' ELSE 'thr_channel_projects' END,p.id,'text',
         json_quote(printf('Example %240d',i)),i,'fixture','2024-09-01T12:00:00.000Z'
       FROM numbers JOIN principals p ON p.rowid=1+i%4;
     UPDATE threads SET message_count=(SELECT COUNT(*) FROM messages WHERE thread_id=threads.id),

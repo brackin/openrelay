@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatus } from '../../helpers/http.mjs';
@@ -385,10 +386,11 @@ test('feed rejects malformed cursors and preserves 64-bit event sequences withou
 test('normal message reads include compact current reactions; inbox also exposes separate quiet author updates', async (t) => {
   const f = await conversationFixture(t),
     root = await f.createMessage({ thread_id: 'thr_team' });
+  seedProjectChannel(f.db);
   const reply = await f.createMessage({ thread_id: 'thr_team', reply_to: root.id });
-  const random = await f.createMessage({ thread_id: 'thr_random' });
+  const projects = await f.createMessage({ thread_id: 'thr_channel_projects' });
   const direct = await f.createMessage({ to: [f.b.id] });
-  for (const message of [root, reply, random, direct]) await react(f, message, '👍');
+  for (const message of [root, reply, projects, direct]) await react(f, message, '👍');
   const compact = [{ emoji: '👍', count: 1, reacted: true }];
   assert.deepEqual(
     (await f.call('/messages/' + root.id, { key: f.b.key })).data.message.reactions,
@@ -397,7 +399,7 @@ test('normal message reads include compact current reactions; inbox also exposes
   for (const path of [
     '/threads/thr_team',
     '/threads/' + direct.thread_id,
-    '/threads/thr_random',
+    '/threads/thr_channel_projects',
     '/threads/thr_team/topics',
     '/inbox',
   ]) {

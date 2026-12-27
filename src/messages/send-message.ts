@@ -10,7 +10,7 @@ import {
   threadAccess,
 } from '../conversations/conversation-access';
 import { recipientsIn } from './reply-audience';
-import { requireRoom } from '../conversations/channels';
+import { requireTeam, TEAM_THREAD_ID } from '../conversations/channels';
 import { broadcastSequences } from './message-metadata';
 import { signalMessage } from './message-delivery';
 import {
@@ -81,12 +81,12 @@ function replyThread(env: Env, p: Principal, replyTo: string) {
   return source.thread_id;
 }
 /** Where a new message goes: its conversation (existing, or new for `to`), its topic and its recipients. */
-function planMessage(c: Pick<SignedIn, 'env' | 'p' | 'channels'>, send: Send): MessagePlan {
+function planMessage(c: Pick<SignedIn, 'env' | 'p' | 'teamAvailable'>, send: Send): MessagePlan {
   const { env, p } = c;
   const { destination, replyTo, mentions } = send;
   if (typeof destination !== 'string') return newConversation(env, p, destination);
   const threadId = destination || replyThread(env, p, replyTo ?? '');
-  requireRoom(threadId, () => c.channels);
+  if (threadId === TEAM_THREAD_ID) requireTeam(c.teamAvailable);
   const thread = threadAccess(env, threadId, p);
   const topicRoot = replyTo === undefined ? undefined : replyRoot(env, replyTo, threadId);
   const selection = recipientsIn(c, thread, { ...send, root: topicRoot });
@@ -178,7 +178,7 @@ export const sendMessage = operation({
     },
   },
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   fence: true,
   key: { max: 128 },
   body: sendBody,
@@ -259,7 +259,7 @@ export const sendMessage = operation({
     idempotent: true,
     description:
       'Send a message to one destination: thread_id, to (principal IDs) or, for a reply, just reply_to. Use Team for shared work, questions and updates; ' +
-      'Random for casual chat and fun. Find their IDs in get_context.channels. Use to for private or pair-specific context. ' +
+      'find Team and custom channel IDs in get_context.channels. Use to for private or pair-specific context. ' +
       'Without attention fields group sends reach everyone. Reply with reply_to and notify:reply to keep the author and named recipients, excluding yourself. Broadcast replies stay open. Use mentions to ask a specific helper. Return the summary to the original request. ' +
       'notify:all explicitly addresses everyone. To reply, give reply_to (thread_id is optional: the reply joins that message’s conversation). ' +
       'Mentions need thread_id or reply_to. All thread members can still read the message. ' +
@@ -270,9 +270,7 @@ export const sendMessage = operation({
         .describe(
           'One other principal opens or reuses a DM. Two to 31 others create a new group. To reuse a group, send thread_id instead.',
         ),
-      thread_id: identifier
-        .optional()
-        .describe('A conversation ID, such as thr_team or thr_random.'),
+      thread_id: identifier.optional().describe('A conversation ID, such as thr_team.'),
       type: z.enum(['text', 'json', 'url', 'artifact']).default('text'),
       content: z
         .unknown()

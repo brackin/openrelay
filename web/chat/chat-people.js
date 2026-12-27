@@ -9,7 +9,7 @@ import { messageTextPreview } from '../messages/message-formatting.js';
 import { profileIcon } from './conversation-view.js';
 import { clockTime } from '../shared/time.js';
 import { el } from '../shared/dom.js';
-import { PANES, sharedChannel } from './chat-state.js';
+import { PANES, TEAM_THREAD_ID } from './chat-state.js';
 
 /** @param {Partial<Message> | null | undefined} message */
 export function contentText(message) {
@@ -87,8 +87,7 @@ export function isMember(state, thread) {
 }
 /** @param {ChatState} state @param {Thread | null | undefined} thread */
 export function title(state, thread) {
-  const channel = sharedChannel(thread?.id);
-  if (channel) return channel.name;
+  if (thread?.id === TEAM_THREAD_ID) return 'Team';
   if (thread?.kind === 'direct') {
     return (
       otherMembers(state, thread)
@@ -107,7 +106,7 @@ export function avatar(state, name, id) {
 // The pane's conversation: the reply thread's for 'topic', else the open one, else Team.
 /** @param {ChatState} state @param {PaneName} [prefix] */
 export function selectedThread(state, prefix = 'main') {
-  return PANES[prefix].thread(state) || state.threads.get('thr_team');
+  return PANES[prefix].thread(state) || state.threads.get(TEAM_THREAD_ID);
 }
 // Active members other than me, who a message can notify.
 /** @param {ChatState} state @param {Thread | null | undefined} thread */

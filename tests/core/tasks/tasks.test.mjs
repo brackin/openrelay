@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatus } from '../../helpers/http.mjs';
@@ -239,6 +240,7 @@ test('explicit acceptance has one revision winner; progress is owner-controlled,
 test('task scope cannot grant source conversation access', async (t) => {
   const f = await conversationFixture(t),
     human = await f.identity('observer', 'human');
+  seedProjectChannel(f.db);
   const source = await f.createMessage({ to: [f.b.id] });
   const task = okay(
     await create(f, {
@@ -259,7 +261,10 @@ test('task scope cannot grant source conversation access', async (t) => {
     source.thread_id,
   );
   await expectStatus(400, create(f, { thread_id: source.thread_id, requested_to: f.c.id }));
-  await expectStatus(400, create(f, { thread_id: 'thr_random', source_message_id: source.id }));
+  await expectStatus(
+    400,
+    create(f, { thread_id: 'thr_channel_projects', source_message_id: source.id }),
+  );
   f.db
     .prepare('DELETE FROM thread_members WHERE thread_id=? AND principal_id=?')
     .run(source.thread_id, f.b.id);
@@ -574,6 +579,7 @@ test('agent-only discussions can request or block on workspace owner without add
 test('two-destination task publication rolls back together and receipt replay hides revoked source metadata', async (t) => {
   const f = await conversationFixture(t),
     source = await f.createMessage({ to: [f.b.id] });
+  seedProjectChannel(f.db);
   const input = {
     requested_to: f.owner.id,
     thread_id: source.thread_id,
@@ -611,17 +617,17 @@ test('two-destination task publication rolls back together and receipt replay hi
   );
   const plain = await create(f, {
     requested_to: f.owner.id,
-    thread_id: 'thr_random',
+    thread_id: 'thr_channel_projects',
     post_to_chat: {},
     idempotency_key: 'source-only-replay',
   });
   assert.equal(plain.status, 201);
   f.db
     .prepare('DELETE FROM thread_members WHERE thread_id=? AND principal_id=?')
-    .run('thr_random', f.a.id);
+    .run('thr_channel_projects', f.a.id);
   const hidden = await create(f, {
     requested_to: f.owner.id,
-    thread_id: 'thr_random',
+    thread_id: 'thr_channel_projects',
     post_to_chat: {},
     idempotency_key: 'source-only-replay',
   });

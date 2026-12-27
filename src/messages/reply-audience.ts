@@ -1,5 +1,5 @@
 // Resolve delivery inside the send transaction after the parent and thread pass access checks.
-import { isSharedChannel } from '../conversations/channels';
+import { TEAM_THREAD_ID } from '../conversations/channels';
 import { threadMembers } from '../conversations/conversation-access';
 import { isCustomChannel } from '../conversations/custom-channels';
 import { exists, maybe, num, one, shape, text } from '../db';
@@ -123,7 +123,7 @@ export function recipientsIn(sender: Sender, thread: Conversation, request: Atte
   if (expected && !samePeople(selection.recipients, expected)) audienceChanged();
   if (
     !selection.recipients.length &&
-    (replyTo !== undefined || (!isSharedChannel(thread.id) && !isCustomChannel(env.DB, thread.id)))
+    (replyTo !== undefined || (thread.id !== TEAM_THREAD_ID && !isCustomChannel(env.DB, thread.id)))
   )
     fail(400, 'no_recipients', 'The thread has no other active participants.');
   return { ...selection, inactive_skipped: selection.audience === 'all' ? inactive : 0 };

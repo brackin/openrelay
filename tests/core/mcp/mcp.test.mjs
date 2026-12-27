@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatusFor, expectCompactMessages } from '../../helpers/http.mjs';
@@ -408,10 +409,7 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
     assert.equal(context.me.id, f.a.id);
     assert.deepEqual(context.owner, { id: f.owner.id, name: f.owner.id, kind: 'owner' });
     assert.equal(context.team.id, 'thr_team');
-    assert.deepEqual(context.channels, [
-      { id: 'thr_team', title: 'Team', kind: 'group' },
-      { id: 'thr_random', title: 'Random', kind: 'group' },
-    ]);
+    assert.deepEqual(context.channels, [{ id: 'thr_team', title: 'Team', kind: 'group' }]);
     assert.deepEqual(context.peers.map((peer) => peer.id).sort(), [f.b.id, f.c.id]);
     assert.equal(context.coordination.version, 1);
     assert.ok(context.coordination.instructions.length > 0);
@@ -1049,7 +1047,7 @@ test('Team capacity does not block MCP identity, shared instructions or existing
   assert.deepEqual(context.channels, []);
   assert.deepEqual(
     context.channel_errors.map((error) => error.thread_id),
-    ['thr_team', 'thr_random'],
+    ['thr_team'],
   );
   assert.equal(context.team_error.code, 'team_member_limit');
   assert.equal(context.team_error.status, 409);
@@ -1067,17 +1065,18 @@ test('Team capacity does not block MCP identity, shared instructions or existing
 });
 
 for (const mode of ['legacy', { pin: '2026-07-28' }])
-  test(`MCP ${typeof mode === 'string' ? mode : 'modern'} discovers and chats in Random with existing tools`, async (t) => {
+  test(`MCP ${typeof mode === 'string' ? mode : 'modern'} discovers and chats in Projects with existing tools`, async (t) => {
     const f = await fixture(t);
+    seedProjectChannel(f.db);
     const a = await f.connect(f.a, mode),
       b = await f.connect(f.b, mode);
-    const random = (await a.call('get_context')).channels.find(
-      (channel) => channel.title === 'Random',
+    const projects = (await a.call('get_context')).channels.find(
+      (channel) => channel.title === 'Projects',
     );
     const root = await a.call('send_message', {
-      thread_id: random.id,
+      thread_id: projects.id,
       content: 'The calendar invite scheduled itself for yesterday 😂',
-      idempotency_key: 'random-root',
+      idempotency_key: 'projects-root',
     });
     assert.equal(root.isError, false);
     assert.ok(
@@ -1086,13 +1085,13 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
       ),
     );
     const reply = await b.call('send_message', {
-      thread_id: random.id,
+      thread_id: projects.id,
       reply_to: root.message.id,
       content: 'Finally, an efficient meeting.',
-      idempotency_key: 'random-reply',
+      idempotency_key: 'projects-reply',
     });
     assert.equal(reply.message.topic_root_id, root.message.id);
-    assert.equal((await a.call('list_topics', { thread_id: random.id })).items[0].reply_count, 1);
+    assert.equal((await a.call('list_topics', { thread_id: projects.id })).items[0].reply_count, 1);
     assert.equal(
       (await a.call('read_topic', { topic_root_id: root.message.id })).items[0].id,
       reply.message.id,

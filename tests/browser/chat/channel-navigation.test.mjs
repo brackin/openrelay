@@ -1,23 +1,33 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { sendWithEnter, wakeRecipients } from '../../helpers/chat-browser.mjs';
 import { browserTest, dispatchOnline, topicButton } from '../../helpers/native-browser.mjs';
 
 browserTest(
-  'Random is a shared channel with separate drafts, Everyone delivery, targeted replies and unchanged DMs',
+  'a custom channel has separate drafts, Everyone delivery, targeted replies and unchanged DMs',
   async (f) => {
+    seedProjectChannel(f.app.database);
     const { page, muse, grok, codex, owner } = f;
     await f.start();
     assert.equal(await page.locator('#thread-title').innerText(), 'Team');
-    assert.equal(await page.locator('#random-link').isVisible(), true);
-    assert.equal(await page.locator('#group-list [data-id="thr_random"]').count(), 0);
-    await page.locator('#main-message').fill('Team draft stays here');
-    await page.locator('#random-link').click();
-    await page.waitForFunction(
-      () => document.querySelector('#main-message').placeholder === 'Message #Random',
+    assert.equal(
+      await page.locator('#custom-channels [data-id="thr_channel_projects"]').isVisible(),
+      true,
     );
-    assert.equal(await page.locator('#random-link').getAttribute('aria-current'), 'page');
+    assert.equal(await page.locator('#group-list [data-id="thr_channel_projects"]').count(), 0);
+    await page.locator('#main-message').fill('Team draft stays here');
+    await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
+    await page.waitForFunction(
+      () => document.querySelector('#main-message').placeholder === 'Message #Projects',
+    );
+    assert.equal(
+      await page
+        .locator('#custom-channels [data-id="thr_channel_projects"]')
+        .getAttribute('aria-current'),
+      'page',
+    );
     assert.equal(await page.locator('#team-link').getAttribute('aria-current'), 'false');
-    assert.equal(await page.locator('#thread-kind').innerText(), 'Shared channel');
+    assert.equal(await page.locator('#thread-kind').innerText(), 'Channel');
     for (const name of ['Owner', 'Muse', 'Grok Bot', 'Codex'])
       assert.match(await page.locator('#thread-members').innerText(), new RegExp(name));
     assert.equal(await page.locator('#main-message').inputValue(), '');
@@ -40,24 +50,24 @@ browserTest(
     );
     assert.equal(
       await page.locator('#message-empty h2').innerText(),
-      'This is the start of #Random',
+      'This is the start of #Projects',
     );
     assert.equal(await page.locator('#main-attention-label').innerText(), 'Notify: Everyone');
-    assert.equal(await page.locator('#main-send-note').innerText(), 'Visible to Random');
+    assert.equal(await page.locator('#main-send-note').innerText(), 'Visible to workspace');
     const all = [muse.principal.id, grok.principal.id, codex.principal.id].sort();
     await page.locator('#main-message').fill('The calendar invited itself to lunch 😂');
     const root = await sendWithEnter(page, '#main-message');
-    assert.equal(root.thread_id, 'thr_random');
+    assert.equal(root.thread_id, 'thr_channel_projects');
     assert.deepEqual(wakeRecipients(f, root), all);
     await topicButton(page, root).click();
     await page.locator('#topic-root .message').waitFor();
-    assert.equal(await page.locator('#topic-channel').innerText(), 'In Random');
-    assert.equal(await page.locator('#topic-back-label').innerText(), 'Back to Random');
-    assert.equal(await page.locator('#topic-send-note').innerText(), 'Visible to Random');
+    assert.equal(await page.locator('#topic-channel').innerText(), 'In Projects');
+    assert.equal(await page.locator('#topic-back-label').innerText(), 'Back to Projects');
+    assert.equal(await page.locator('#topic-send-note').innerText(), 'Visible to workspace');
     assert.equal(await page.locator('#topic-attention-label').innerText(), 'Notify: Everyone');
     await page.locator('#topic-message').fill('It has excellent availability.');
     const reply = await sendWithEnter(page, '#topic-message');
-    assert.equal(reply.thread_id, 'thr_random');
+    assert.equal(reply.thread_id, 'thr_channel_projects');
     assert.equal(reply.reply_to, root.id);
     assert.deepEqual(wakeRecipients(f, reply), all);
     await page.locator('#topic-attention-label').click();
@@ -67,17 +77,17 @@ browserTest(
     const targeted = await sendWithEnter(page, '#topic-message');
     assert.deepEqual(wakeRecipients(f, targeted), [muse.principal.id]);
     await page.locator('#close-topic').click();
-    await page.locator('#main-message').fill('Random draft stays here');
+    await page.locator('#main-message').fill('Projects draft stays here');
     await page.locator('#team-link').click();
     await page.waitForFunction(
       () => document.querySelector('#main-message').value === 'Team draft stays here',
     );
     assert.equal(new URL(page.url()).hash, '');
-    await page.locator('#random-link').click();
+    await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
     await page.waitForFunction(
-      () => document.querySelector('#main-message').value === 'Random draft stays here',
+      () => document.querySelector('#main-message').value === 'Projects draft stays here',
     );
-    assert.equal(new URL(page.url()).hash, '#thread=thr_random');
+    assert.equal(new URL(page.url()).hash, '#thread=thr_channel_projects');
     const direct = await f.send(muse, 'Private follow-up', {
       to: [owner.principal.id],
     });
@@ -87,7 +97,12 @@ browserTest(
     await page.waitForFunction(
       () => document.querySelector('#thread-title').textContent === 'Muse',
     );
-    assert.equal(await page.locator('#random-link').getAttribute('aria-current'), 'false');
+    assert.equal(
+      await page
+        .locator('#custom-channels [data-id="thr_channel_projects"]')
+        .getAttribute('aria-current'),
+      'false',
+    );
     assert.equal(await page.locator('#main-attention').isHidden(), true);
     await page.locator('#main-message').fill('Private answer');
     assert.deepEqual(wakeRecipients(f, await sendWithEnter(page, '#main-message')), [
@@ -97,31 +112,36 @@ browserTest(
 );
 
 browserTest(
-  'Random unread dots, thread deep links and new messages update live independently of Team',
+  'Projects unread dots, thread deep links and new messages update live independently of Team',
   async (f) => {
+    seedProjectChannel(f.app.database);
     const { page, muse, grok, owner } = f;
     const root = await f.send(muse, 'Unexpected inbox comedy', {
-      thread_id: 'thr_random',
+      thread_id: 'thr_channel_projects',
     });
     const reply = await f.send(grok, 'Tell us more', {
-      thread_id: 'thr_random',
+      thread_id: 'thr_channel_projects',
       reply_to: root.id,
     });
     await f.start();
-    await page.locator('#random-link .conversation-unread').waitFor();
+    await page
+      .locator('#custom-channels [data-id="thr_channel_projects"] .conversation-unread')
+      .waitFor();
     assert.equal(
-      await page.locator('#random-link .conversation-unread').getAttribute('aria-label'),
+      await page
+        .locator('#custom-channels [data-id="thr_channel_projects"] .conversation-unread')
+        .getAttribute('aria-label'),
       'New messages',
     );
     assert.equal(await page.locator('#team-link .conversation-unread').count(), 0);
-    await page.locator('#random-link').click();
+    await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
     await page.locator(`#messages .message[data-message="${root.id}"]`).waitFor();
     assert.equal(
       (
         await page.request
           .get(f.base + '/api/v1/browser/unread')
           .then((response) => response.json())
-      ).conversations.find((item) => item.thread_id === 'thr_random')?.latest_unread_seq,
+      ).conversations.find((item) => item.thread_id === 'thr_channel_projects')?.latest_unread_seq,
       reply.seq,
       'opening a channel leaves hidden replies unread',
     );
@@ -132,20 +152,32 @@ browserTest(
     );
     await page.waitForFunction(() => document.querySelector('#missed-count').textContent === '1');
     assert.equal(
-      await page.locator('#random-link .conversation-unread').count(),
+      await page
+        .locator('#custom-channels [data-id="thr_channel_projects"] .conversation-unread')
+        .count(),
       1,
-      'the hidden reply keeps Random unread',
+      'the hidden reply keeps Projects unread',
     );
     await page.locator('#missed-messages').click();
     await page.locator(`#topic-messages .message[data-message="${reply.id}"]`).waitFor();
-    assert.equal(new URL(page.url()).hash, '#thread=thr_random&topic=' + root.id);
-    await page.waitForFunction(() => !document.querySelector('#random-link .conversation-unread'));
+    assert.equal(new URL(page.url()).hash, '#thread=thr_channel_projects&topic=' + root.id);
+    await page.waitForFunction(
+      () =>
+        !document.querySelector(
+          '#custom-channels [data-id="thr_channel_projects"] .conversation-unread',
+        ),
+    );
     await page.reload();
     await page.locator(`#topic-messages .message[data-message="${reply.id}"]`).waitFor();
-    assert.equal(await page.locator('#thread-title').innerText(), 'Random');
-    assert.equal(await page.locator('#random-link').getAttribute('aria-current'), 'page');
+    assert.equal(await page.locator('#thread-title').innerText(), 'Projects');
+    assert.equal(
+      await page
+        .locator('#custom-channels [data-id="thr_channel_projects"]')
+        .getAttribute('aria-current'),
+      'page',
+    );
     const next = await f.send(muse, 'Another good one', {
-      thread_id: 'thr_random',
+      thread_id: 'thr_channel_projects',
       reply_to: root.id,
     });
     await page
@@ -153,7 +185,7 @@ browserTest(
       .waitFor({ timeout: 10000 });
     const teamMessage = await f.send(muse, 'A work update for Team');
     await page.locator('#team-link .conversation-unread').waitFor({ timeout: 10000 });
-    assert.equal(await page.locator('#group-list [data-id="thr_random"]').count(), 0);
+    assert.equal(await page.locator('#group-list [data-id="thr_channel_projects"]').count(), 0);
     await page.locator('#team-link').click();
     await page.locator(`#messages .message[data-message="${teamMessage.id}"]`).waitFor();
     assert.equal(await page.locator('#thread-title').innerText(), 'Team');
@@ -176,29 +208,27 @@ browserTest(
       to: [owner.principal.id],
     });
     const message =
-      'Random supports up to 32 participants. Existing private conversations remain available.';
+      'Team supports up to 32 participants. Existing private conversations remain available.';
     let unavailable = true;
     await page.route('**/api/v1/channels', async (route) => {
       const response = await route.fetch(),
         data = await response.json();
       if (unavailable) {
-        data.items = data.items.filter((channel) => channel.id !== 'thr_random');
-        data.errors = [
-          { thread_id: 'thr_random', code: 'shared_channel_member_limit', message, status: 409 },
-        ];
+        data.items = data.items.filter((channel) => channel.id !== 'thr_team');
+        data.errors = [{ thread_id: 'thr_team', code: 'team_member_limit', message, status: 409 }];
       }
       await route.fulfill({ response, json: data });
     });
     await start();
     assert.equal(await page.locator('#channel-status').innerText(), message);
     assert.equal(
-      await page.locator('#random-link').isVisible(),
+      await page.locator('#team-link').isVisible(),
       true,
       'unavailable channels do not silently disappear',
     );
-    assert.equal(await page.locator('#random-link').isDisabled(), true);
+    assert.equal(await page.locator('#team-link').isDisabled(), true);
     assert.equal(
-      await page.locator('#random-link').getAttribute('aria-describedby'),
+      await page.locator('#team-link').getAttribute('aria-describedby'),
       'channel-status',
     );
     assert.equal(
@@ -218,12 +248,12 @@ browserTest(
     await page.waitForFunction(
       () =>
         document.querySelector('#channel-status').hidden &&
-        !document.querySelector('#random-link').disabled,
+        !document.querySelector('#team-link').disabled,
     );
-    await page.locator('#random-link').click();
+    await page.locator('#team-link').click();
     await page.waitForFunction(
-      () => document.querySelector('#thread-title').textContent === 'Random',
+      () => document.querySelector('#thread-title').textContent === 'Team',
     );
-    assert.equal(await page.locator('#main-send-note').innerText(), 'Visible to Random');
+    assert.equal(await page.locator('#main-send-note').innerText(), 'Visible to Team');
   },
 );

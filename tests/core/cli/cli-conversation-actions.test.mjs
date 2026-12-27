@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -116,13 +117,14 @@ test('batch receipts preserve order, while only message reads a body and neither
 
 test('chats keeps existing views and pages recent brief conversations without message bodies', async (t) => {
   const f = await fixture(t);
-  await f.send(0, { thread_id: 'thr_random' });
+  seedProjectChannel(f.db);
+  await f.send(0, { thread_id: 'thr_channel_projects' });
   await f.send(0, { thread_id: 'thr_team', content: 'Latest body' });
   const chats = await f.success(1, ['chats', '--compact']);
   assert.equal(chats[0].last_message.content, 'Latest body');
   assert.equal(
     (await f.success(1, ['chats', '--page', '--sort', 'created', '--order', 'desc'])).items[0].id,
-    'thr_random',
+    'thr_channel_projects',
   );
   const args = [
     'chats',
@@ -142,16 +144,17 @@ test('chats keeps existing views and pages recent brief conversations without me
   assert.ok(first.items[0].members.some((member) => member.id === f.agents[1].principal.id));
   assert.match(first.next_cursor, /^activity:/);
   const second = await f.success(1, [...args, '--after', first.next_cursor, '--compact']);
-  assert.deepEqual(ids(second.items), ['thr_random']);
+  assert.deepEqual(ids(second.items), ['thr_channel_projects']);
   assert.deepEqual(await f.success(1, ['chats', '--brief']), [...first.items, ...second.items]);
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM message_reads').get().n, 0);
 });
 
 test('topic-reply accepts roots or nested reply IDs, preserves recipients and leaves legacy reply targets unchanged', async (t) => {
   const f = await fixture(t);
+  seedProjectChannel(f.db);
   for (const destination of [
     { thread_id: 'thr_team' },
-    { thread_id: 'thr_random' },
+    { thread_id: 'thr_channel_projects' },
     { to: [f.agents[1].principal.id] },
   ]) {
     const root = await f.send(0, destination);
@@ -429,14 +432,15 @@ test('legacy sends reject duplicate retry keys clearly before sending', async (t
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n, 0);
 });
 
-test('file and stdin replies preserve literal text, target and recipients across Team, Random and DMs', async (t) => {
+test('file and stdin replies preserve literal text, target and recipients across Team, Projects and DMs', async (t) => {
   const f = await fixture(t);
+  seedProjectChannel(f.db);
   const content =
     '\uFEFFHello 世界\n$HOME $(literal) `backticks` "quotes" \\ path\n--help --profile --idempotency-key --file\n';
   await writeFile(join(f.directory, '--help'), content);
   for (const destination of [
     { thread_id: 'thr_team' },
-    { thread_id: 'thr_random' },
+    { thread_id: 'thr_channel_projects' },
     { to: [f.agents[1].principal.id] },
   ]) {
     const root = await f.send(0, destination);
@@ -1300,8 +1304,9 @@ test('send-message identifies one of two claimed DMs and replays the selected an
 
 test('search continues below the last sequence with the same keywords and thread', async (t) => {
   const f = await fixture(t);
+  seedProjectChannel(f.db);
   const before = await f.send(0, { thread_id: 'thr_team', content: 'Launch plan' });
-  await f.send(0, { thread_id: 'thr_random', content: 'Launch plan for Random' });
+  await f.send(0, { thread_id: 'thr_channel_projects', content: 'Launch plan for Projects' });
   const newest = await f.send(0, { thread_id: 'thr_team', content: 'Launch plan update' });
   const args = ['search', 'launch', 'plan', '--thread', 'thr_team', '--limit', '1'];
   const first = await f.success(0, args);

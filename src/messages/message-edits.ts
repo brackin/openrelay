@@ -75,7 +75,7 @@ const editMessage = operation({
   headers: ifMatch('edited_at timestamp, or 0 if unedited'),
   client: 'edit_message',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   params: pathId,
   admit: ({ env, p }, params) => ownText(env, p, params.id),
   body: strict(

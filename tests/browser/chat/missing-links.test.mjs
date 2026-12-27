@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { browserTest } from '../../helpers/native-browser.mjs';
 
@@ -34,9 +35,15 @@ browserTest(
   'a link to a thread that isn’t in its conversation closes the panel and says so',
   { timeout: 60000 },
   async (f) => {
+    seedProjectChannel(f.app.database);
     const { page, team } = f;
-    const elsewhere = await f.send(f.muse, 'A Random thread', { thread_id: 'thr_random' });
-    await f.send(f.grok, 'Its reply', { thread_id: 'thr_random', reply_to: elsewhere.id });
+    const elsewhere = await f.send(f.muse, 'A Projects thread', {
+      thread_id: 'thr_channel_projects',
+    });
+    await f.send(f.grok, 'Its reply', {
+      thread_id: 'thr_channel_projects',
+      reply_to: elsewhere.id,
+    });
     await f.send(f.muse, 'Hello from Team');
     await f.start();
     for (const topic of ['msg_missing', elsewhere.id]) {

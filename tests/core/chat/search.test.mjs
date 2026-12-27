@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { conversationFixture, mcpCall } from '../../helpers/conversation-api.mjs';
@@ -203,9 +204,10 @@ test('long search excerpts show the matching prefix instead of an unrelated subs
 
 test('search can continue before a match without repeats, conversation leaks or skipped older hits', async (t) => {
   const f = await conversationFixture(t);
+  seedProjectChannel(f.db);
   const post = () => f.createMessage({ thread_id: 'thr_team', content: 'Planning checkpoint' });
   const old = await post();
-  await f.createMessage({ thread_id: 'thr_random', content: 'Another planning note' });
+  await f.createMessage({ thread_id: 'thr_channel_projects', content: 'Another planning note' });
   const middle = await post();
   const recent = await post();
   const url = '/search?q=planning&thread_id=thr_team&limit=2';

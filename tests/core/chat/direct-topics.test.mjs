@@ -220,11 +220,11 @@ test('newest thread/root pages and bounded reply pages support both live tails a
   const olderThreads = await f.call('/threads?order=desc&after=' + newestThreads.data.next_cursor);
   assert.deepEqual(
     olderThreads.data.items.map((item) => item.id),
-    [thread, 'thr_random', 'thr_team'],
+    [thread, 'thr_team'],
   );
   assert.deepEqual(
     (await f.call('/threads')).data.items.map((item) => item.id),
-    ['thr_team', 'thr_random', thread, group.id],
+    ['thr_team', thread, group.id],
   );
   const hidden = (
     await f.call('/threads', {

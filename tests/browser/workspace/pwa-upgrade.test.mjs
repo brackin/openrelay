@@ -20,7 +20,7 @@ test(
   { timeout: 60000 },
   async (t) => {
     const directory = await mkdtemp(join(tmpdir(), 'apc-pwa-upgrade-'));
-    for (const name of ['public', 'web', 'scripts/shared/message-text.mjs'])
+    for (const name of ['public', 'web', 'scripts/shared'])
       await cp(resolve(name), join(directory, name), { recursive: true });
     // Undo generated references so the first navigation reproduces the unfixed release.
     for (const page of ['index', 'manage', 'agents', 'mcp-connect']) {

@@ -3,7 +3,7 @@ import * as z from 'zod/v4';
 import { directThreadId, insertMembers, messageHistory, openThread } from '../store';
 import { isCustomChannel, renameChannel } from './custom-channels';
 import { fail, id, owner } from '../security';
-import { isSharedChannel, TEAM_THREAD_ID } from './channels';
+import { TEAM_THREAD_ID } from './channels';
 import {
   activePrincipals,
   threadAccess,
@@ -64,7 +64,7 @@ const createThread = operation({
   client: 'create_thread',
   headers: receiptHeader,
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   // A direct chat takes its title from the other participant, so title is checked only for groups.
   body: z.object({
     title: documented({ type: 'string', minLength: 1, maxLength: 120 }),
@@ -125,7 +125,7 @@ const createThread = operation({
 const addMembers = operation({
   client: 'add_participants',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   params: pathId,
   body: z.object({ members: principalIds('members') }),
   summary: 'Add active participants to a group',
@@ -166,7 +166,7 @@ const addMembers = operation({
 const readThreadReceipts = operation({
   client: 'get_thread_receipts',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   params: pathId,
   query: z.object({ message_ids: messageIds }),
   mcp: {
@@ -207,13 +207,11 @@ const renameThread = operation({
   }),
   summary: 'Rename a group',
   description:
-    'Custom channels require the owner. Other groups require active membership, including for human observers. Direct chat names follow participant identities; shared channel names are fixed.',
+    'Custom channels require the owner. Other groups require active membership, including for human observers. Direct chat names follow participant identities; the Team name is fixed.',
   responses: z.object({ thread: Thread }),
   admit({ env, p }, { id: thread }) {
     const current = threadAccess(env, thread, p);
     if (current.id === TEAM_THREAD_ID) fail(400, 'team_title', 'The shared channel is named Team.');
-    if (isSharedChannel(thread))
-      fail(400, 'shared_channel_title', 'Shared channel names cannot be changed.');
     if (current.kind === 'direct') fail(400, 'direct_title', 'Direct chats use participant names.');
     requireThreadMember(env, thread, p);
     return current;
@@ -257,7 +255,7 @@ function threadHistory(
 const readThread = operation({
   client: 'read_thread',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   params: pathId,
   query: z.object({
     compact,
