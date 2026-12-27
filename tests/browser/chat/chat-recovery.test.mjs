@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { holdFirst, savedDrafts } from '../../helpers/chat-browser.mjs';
-import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, topicButton, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 // Failures and changes made elsewhere that the chat must come back from.
 
@@ -117,6 +117,7 @@ browserTest(
     });
     await page.locator('#topic-panel').waitFor({ state: 'hidden' });
     await waitForAppIdle(page, held);
+    assert.equal(await page.locator('#topic-messages .message-editor').count(), 0);
     await save.release();
     assert.equal((await held.response()).status(), 200);
     await waitForAppIdle(page);
@@ -205,4 +206,48 @@ browserTest('completing a thread does not take focus from a reader who has moved
   await close.release();
   await page.locator('#topic-closed-note').waitFor();
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'main-message');
+});
+
+browserTest('a slow close only disables completion on its own thread', async (f) => {
+  const { page } = f;
+  const first = await f.send(f.muse, 'Complete the first topic');
+  const second = await f.send(f.muse, 'Independent topic');
+  await f.start('topic=' + first.id);
+  const close = await holdFirst(page, (req) => req.url().endsWith('/closed'));
+  await page.locator('#topic-finish').click();
+  const held = await close.reached;
+  try {
+    assert.equal(await page.locator('#topic-finish').isDisabled(), true);
+    await page.locator('#close-topic').click();
+    await topicButton(page, second).click();
+    await page.locator('#topic-root .message').waitFor();
+    await waitForAppIdle(page, held);
+    assert.equal(await page.locator('#topic-finish').isEnabled(), true);
+    await page.locator('#topic-finish').click();
+    await page.locator('#topic-closed-note').waitFor();
+  } finally {
+    await close.release();
+  }
+  await waitForAppIdle(page);
+  assert.equal(await page.locator('#topic-closed-note').isVisible(), true);
+  assert.equal(await page.locator('#topic-reopen').isEnabled(), true);
+});
+
+browserTest('a close error from before a new sign-in stays out of the new workspace', async (f) => {
+  const { page } = f;
+  const root = await f.send(f.muse, 'Close from the old session');
+  await f.start('topic=' + root.id);
+  const close = await holdFirst(page, (request) => request.url().endsWith('/closed'));
+  await page.locator('#topic-finish').click();
+  const held = await close.reached;
+  const exchange = page.waitForResponse('**/api/v1/session');
+  await page.evaluate((key) => {
+    location.hash = '#access_key=' + key;
+  }, f.owner.access_key);
+  await exchange;
+  await page.locator('#messages .message').first().waitFor();
+  await waitForAppIdle(page, held);
+  await close.release(true);
+  await waitForAppIdle(page);
+  assert.equal(await page.locator('#workspace-error').isHidden(), true);
 });

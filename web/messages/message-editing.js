@@ -12,8 +12,6 @@ import { actionButton, actionSelector } from '../chat/chat-dom.js';
 import { $, el, icon } from '../shared/dom.js';
 
 const PENCIL = 'M4 20h4.5L19 9.5a2.1 2.1 0 0 0-3-3L5.5 17 4 20ZM14.5 8l3 3';
-/** The open editor, at most one per page. @type {Editor | null} */
-let editing = null;
 
 /** Whether the viewer may edit the message: an ordinary text message they sent. @param {Chat} chat @param {Message} message */
 export function canEdit({ state }, message) {
@@ -57,7 +55,7 @@ function editAction(action, id) {
  * One open editor: its message and row, the text it hides, its form and controls, and the Edit
  * action that opened it.
  * @typedef {{ chat: Chat, message: Message, row: HTMLElement, content: HTMLElement[], action: string,
- *   busy: boolean } & ReturnType<typeof editorForm>} Editor
+ *   busy: boolean, epoch: number, attempt?: { key:string, text:string } } & ReturnType<typeof editorForm>} Editor
  */
 /**
  * Opens the editor in place of the message's text. Another open editor with changes keeps focus
@@ -70,6 +68,7 @@ function openEditor(chat, message, opener) {
     row?.querySelector('textarea')?.focus();
     return;
   }
+  const editing = chat.state.editor;
   if (editing?.row.isConnected) {
     const other = editing.field;
     if (other.value !== other.defaultValue) {
@@ -89,7 +88,9 @@ function openEditor(chat, message, opener) {
   /** @type {Editor} */
   const editor = {
     chat,
-    message,
+    // Live updates mutate the transcript. Save against the version the author actually saw.
+    message: { ...message },
+    epoch: chat.state.epoch,
     row,
     content,
     action: /** @type {string} Edit actions carry one. */ (opener.dataset.action),
@@ -99,7 +100,7 @@ function openEditor(chat, message, opener) {
   for (const node of content) node.hidden = true;
   body.insertBefore(editor.form, body.querySelector(':scope > .message-reactions'));
   row.classList.add('is-editing');
-  editing = editor;
+  chat.state.editor = editor;
   wireEditor(editor);
   const { field } = editor;
   field.focus({ preventScroll: true });
@@ -151,15 +152,59 @@ function closeEditor(editor, saved) {
   form.remove();
   for (const node of content) node.hidden = false;
   row.classList.remove('is-editing');
-  if (editing === editor) editing = null;
+  if (chat.state.editor === editor) chat.state.editor = null;
   chat.actions.applyEdits(saved ? [{ id: message.id, ...saved }] : []);
   if (shown) editAction(action, message.id)?.focus({ preventScroll: true });
 }
+/** A repeated key confirms the earlier commit, but another tab could have edited it since.
+ * Re-read the current message before treating this retry as a success.
+ * @param {Editor} editor @param {string} text
+ */
+async function submitEdit(editor, text) {
+  const { chat, message, epoch } = editor;
+  const path = `/messages/${encodeURIComponent(message.id)}`;
+  if (editor.attempt?.text !== text) editor.attempt = { text, key: crypto.randomUUID() };
+  let result;
+  try {
+    result = await chat.api(path, {
+      method: 'PATCH',
+      key: editor.attempt.key,
+      expected: message.edited_at ?? '0',
+      data: { content: text },
+    });
+  } catch (error) {
+    if (error.code !== 'operation_applied' || epoch !== chat.state.epoch) throw error;
+    result = await chat.api(path);
+  }
+  return confirmedEdit(result.message, message, text);
+}
+
+/** @param {Message | undefined} saved @param {Message} message @param {string} text */
+function confirmedEdit(saved, message, text) {
+  if (
+    saved?.id !== message.id ||
+    saved.sender_id !== message.sender_id ||
+    saved.thread_id !== message.thread_id ||
+    saved.content !== text ||
+    typeof saved.edited_at !== 'string' ||
+    !Number.isFinite(Date.parse(saved.edited_at))
+  )
+    throw new Error('Couldn’t confirm this edit. Check the current message before retrying.');
+  return { content: saved.content, edited_at: saved.edited_at };
+}
+
+/** @param {import('../shared/api-client.js').ApiError} failure */
+function editFailure(failure) {
+  if (failure.code === 'version_conflict')
+    return 'This message changed elsewhere. Copy your draft, then cancel to review the latest text.';
+  return failure.message || 'Couldn’t save the change. Try again.';
+}
+
 /** Saves a changed text; unchanged text just closes. A refusal stays in the editor. @param {Editor} editor */
 async function saveEdit(editor) {
-  const { chat, message, field, save, error } = editor;
+  const { chat, epoch, field, save, error } = editor;
   const text = field.value;
-  if (editor.busy || !hasVisibleText(text)) return;
+  if (editor.busy || epoch !== chat.state.epoch || !hasVisibleText(text)) return;
   if (text === field.defaultValue) return closeEditor(editor, null);
   /** @param {string} reason */
   const fail = (reason) => {
@@ -171,20 +216,17 @@ async function saveEdit(editor) {
   save.textContent = 'Saving…';
   syncSave(editor);
   try {
-    const result = await chat.api(`/messages/${encodeURIComponent(message.id)}`, {
-      method: 'PATCH',
-      expected: message.edited_at ?? '0',
-      data: { content: text },
-    });
+    const saved = await submitEdit(editor, text);
+    if (epoch !== chat.state.epoch) return;
     editor.busy = false;
-    // Even when its conversation was left, whose rows are kept for coming back.
-    closeEditor(editor, { content: result.message.content, edited_at: result.message.edited_at });
+    closeEditor(editor, saved);
   } catch (failure) {
+    if (epoch !== chat.state.epoch) return;
     editor.busy = field.readOnly = false;
     if (unauthorized(failure)) return;
     save.textContent = 'Save';
     syncSave(editor);
-    fail(failure.message || 'Couldn’t save the change. Try again.');
+    fail(editFailure(failure));
     field.focus({ preventScroll: true });
   }
 }

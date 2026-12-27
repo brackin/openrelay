@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { browserTest, trackRequests, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  holdRequest,
+  trackRequests,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 
 /** @param {import('playwright').Locator} locator */
 const top = (locator) => locator.evaluate((element) => element.getBoundingClientRect().top);
@@ -121,5 +126,152 @@ browserTest(
     await field.waitFor({ state: 'detached' });
     assert.deepEqual(await focused(page), { action: 'edit-message-touch', id: mine.id });
     await other.close();
+  },
+);
+
+async function openEdit(f) {
+  const message = await f.send(f.owner, 'Original notes.');
+  await f.start();
+  const row = f.page.locator(`#messages [data-message="${message.id}"] > .message`);
+  await row.hover();
+  await row.locator('.message-edit-desktop').click();
+  const field = row.getByRole('textbox', { name: 'Message text' });
+  await field.fill('My local draft');
+  return { message, row, field };
+}
+
+// A second client saves as the same author, without touching the browser's network routes.
+async function editElsewhere(f, message, content) {
+  const response = await fetch(f.base + '/api/v1/messages/' + message.id, {
+    method: 'PATCH',
+    headers: { Authorization: 'Bearer ' + f.owner.access_key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content }),
+  });
+  assert.equal(response.status, 200);
+}
+
+const observed = (page, content) =>
+  page.waitForResponse(
+    async (response) =>
+      new URL(response.url()).pathname === '/api/v1/browser/edits' &&
+      (await response.json()).items.some((edit) => edit.content === content),
+  );
+
+browserTest('a live edit cannot silently advance the version behind an open editor', async (f) => {
+  const { page } = f;
+  const { message, field, row } = await openEdit(f);
+  const arrived = observed(page, 'Saved elsewhere');
+  await editElsewhere(f, message, 'Saved elsewhere');
+  await arrived;
+  await waitForAppIdle(page);
+  const save = page.waitForResponse((response) => response.request().method() === 'PATCH');
+  await field.press('Enter');
+  const response = await save;
+  assert.equal(response.request().headers()['if-match'], '0');
+  assert.equal(response.status(), 409);
+  await row.locator('.message-editor-error').waitFor();
+  assert.equal(await field.inputValue(), 'My local draft');
+  assert.equal(
+    (await f.api('/messages/' + message.id, f.owner.access_key)).message.content,
+    'Saved elsewhere',
+  );
+  await field.press('Escape');
+  assert.equal(await row.locator('.message-text').innerText(), 'Saved elsewhere');
+});
+
+browserTest('a late edit receipt cannot roll back a newer live edit', async (f, t) => {
+  const { page } = f;
+  const { message, row, field } = await openEdit(f);
+  const hold = await holdRequest(page, '**/api/v1/messages/' + message.id, { afterFetch: true });
+  t.after(hold.release);
+  const pending = page.waitForRequest((req) => req.method() === 'PATCH');
+  await field.press('Enter');
+  assert.equal((await hold.requested).status(), 200);
+  const arrived = observed(page, 'A later revision');
+  await editElsewhere(f, message, 'A later revision');
+  await arrived;
+  await waitForAppIdle(page, await pending);
+  hold.release();
+  await field.waitFor({ state: 'detached' });
+  await waitForAppIdle(page);
+  assert.equal(await row.locator('.message-text').innerText(), 'A later revision');
+});
+
+browserTest(
+  'an edit arriving while an older edit page is in flight is still fetched',
+  async (f, t) => {
+    const { page } = f;
+    const message = await f.send(f.owner, 'Original notes.');
+    await f.start();
+    const hold = await holdRequest(page, '**/api/v1/browser/edits?*', { afterFetch: true });
+    t.after(hold.release);
+    const pending = page.waitForRequest('**/api/v1/browser/edits?*');
+    await editElsewhere(f, message, 'First edit');
+    assert.equal((await hold.requested).status(), 200);
+    const arrived = page.waitForResponse(
+      async (response) =>
+        new URL(response.url()).pathname === '/api/v1/browser/changes' &&
+        (await response.json()).edits === '2',
+    );
+    await editElsewhere(f, message, 'Latest edit');
+    await arrived;
+    await waitForAppIdle(page, await pending);
+    hold.release();
+    const text = page.locator(`#messages [data-message="${message.id}"] .message-text`);
+    await waitForAppIdle(page);
+    assert.equal(await text.innerText(), 'Latest edit');
+  },
+);
+
+browserTest(
+  'retrying a committed edit reuses its key and verifies the current saved text',
+  async (f) => {
+    const { page } = f;
+    const { message, row, field } = await openEdit(f);
+    const keys = [];
+    await page.route('**/api/v1/messages/' + message.id, async (route) => {
+      const req = route.request();
+      if (req.method() !== 'PATCH') return route.continue();
+      keys.push(req.headers()['idempotency-key']);
+      if (keys.length > 1) return route.continue();
+      assert.equal((await route.fetch()).status(), 200);
+      return route.abort('failed');
+    });
+    await field.press('Enter');
+    await row.locator('.message-editor-error').waitFor();
+    assert.equal(await field.inputValue(), 'My local draft');
+    const retry = page.waitForResponse((response) => response.request().method() === 'PATCH');
+    await field.press('Enter');
+    await retry;
+    assert.ok(keys[0]);
+    assert.deepEqual(keys, [keys[0], keys[0]]);
+    await field.waitFor({ state: 'detached' });
+    assert.equal(await row.locator('.message-text').innerText(), 'My local draft');
+    assert.equal(
+      f.app.database
+        .prepare('SELECT count(*) n FROM message_edits WHERE message_id=?')
+        .get(message.id).n,
+      1,
+    );
+  },
+);
+
+browserTest(
+  'a response for another edit keeps the proposed text available to review',
+  async (f) => {
+    const { page } = f;
+    const { message, row, field } = await openEdit(f);
+    await page.route('**/api/v1/messages/' + message.id, async (route) => {
+      if (route.request().method() !== 'PATCH') return route.continue();
+      const response = await route.fetch();
+      const result = await response.json();
+      result.message.id = 'msg_elsewhere';
+      return route.fulfill({ response, json: result });
+    });
+    await field.press('Enter');
+    await waitForAppIdle(page);
+    assert.equal(await field.count(), 1);
+    assert.equal(await field.inputValue(), 'My local draft');
+    assert.equal(await row.locator('.message-editor-error').isVisible(), true);
   },
 );

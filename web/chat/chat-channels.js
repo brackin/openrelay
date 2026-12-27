@@ -16,6 +16,7 @@ import {
 import { forgetConversation, renderCurrentChannel } from './chat-navigation.js';
 import { renderSidebar } from './chat-sidebar.js';
 import { refresh } from './chat-sync.js';
+import { customChannel } from './chat-state.js';
 
 const labels = {
   create: 'Create channel',
@@ -69,7 +70,8 @@ function checkInvites(people, invited) {
 function createdChannel({ thread, replayed }, data) {
   // A replay can refer to a channel renamed since the first attempt.
   if (
-    !thread?.id?.startsWith('thr_channel_') ||
+    !thread ||
+    !customChannel(thread.id) ||
     thread.kind !== 'group' ||
     !thread.title ||
     (!replayed && thread.title !== data.title)

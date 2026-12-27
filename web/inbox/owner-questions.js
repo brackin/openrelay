@@ -183,23 +183,37 @@ function restoreFocus(focus) {
   if (focus?.isConnected && !document.activeElement?.closest('.waiting-item'))
     focus.focus({ preventScroll: true });
 }
+/** The same thread can already have a different question by the time the reply arrives.
+ * @param {ChatState['questions']} questions @param {string} rootId @param {string} askedAt */
+function removeResolved(questions, rootId, askedAt) {
+  const index = questions.items.findIndex(
+    (item) => item.topic_root_id === rootId && item.asked_at === askedAt,
+  );
+  if (index < 0) return;
+  // An older list request cannot put the resolved version back.
+  questions.requests++;
+  questions.items.splice(index, 1);
+  questions.total = Math.max(0, questions.total - 1);
+}
+
 /** Resolves a question as the viewer, then shows it gone everywhere. @param {Chat} chat @param {string} rootId */
 async function resolveQuestion(chat, rootId) {
   const { state, api } = chat,
     questions = state.questions;
-  if (questions.resolving.has(rootId)) return;
+  const askedAt = questions.items.find((item) => item.topic_root_id === rootId)?.asked_at;
+  if (!askedAt || questions.resolving.has(rootId)) return;
   const focus = nextFocus(rootId);
   questions.resolving.add(rootId);
   renderQuestions(chat);
   try {
-    await api(`/topics/${encodeURIComponent(rootId)}/owner-question`, {
+    const result = await api(`/topics/${encodeURIComponent(rootId)}/owner-question`, {
       method: 'DELETE',
-      expected: questions.items.find((item) => item.topic_root_id === rootId)?.asked_at,
+      expected: askedAt,
     });
     if (state.questions !== questions) return;
-    const before = questions.items.length;
-    questions.items = questions.items.filter((item) => item.topic_root_id !== rootId);
-    questions.total = Math.max(0, questions.total - (before - questions.items.length));
+    if (result.topic_root_id !== rootId || result.owner_question !== null)
+      throw new Error('Couldn’t confirm the resolution. Check the latest question.');
+    removeResolved(questions, rootId, askedAt);
   } catch (error) {
     if (state.questions === questions) chat.actions.handleError(error);
   } finally {

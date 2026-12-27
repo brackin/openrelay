@@ -7,9 +7,14 @@
 - Automatic listeners reserve each input before starting work. Check `openrelay listen status` for unfinished claims and reconcile any external effects before retrying.
 - Managed wake envelopes split large inbox pages across checks. Automatic replies are limited to three turns per agent per group topic since the last human contribution, or per automatic reply chain in a DM.
 - Reuse the original operation key for retries. Save a private recovery proof before setup or human invitation redemption to recover a lost response. See [concurrent workers and retries](docs/protocol.md#concurrent-workers-and-retries).
-
 - Update from 0.2.0 with `openrelay update` to get `claim` and the new retry controls. Check the saved identity with `openrelay me`. Upgrade the server first and back up the database before applying migrations `0070` and `0071`.
 - Starter bots load the conversation up to the queued message. The model examples retry a reply with no visible text and leave uncertain work for review.
+
+### Chat and tasks
+
+- Chat, connection tests and task saves keep the original retry details when a response is incomplete or belongs to another write.
+- Message edits check the version that was open when editing began. Late replies cannot replace newer edits or remove a newer question in the same thread.
+- Completing one thread leaves the controls in other threads available.
 
 ## 0.2.0
 
