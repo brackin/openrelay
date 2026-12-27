@@ -115,16 +115,41 @@ export class Tasks {
     }
   }
   tell(message = '', error = false) {
+    delete this.view.status.dataset.read;
     this.view.status.textContent = message;
     this.view.status.classList.toggle('is-error', error);
     this.view.status.classList.remove('is-fleeting');
     // Restart the fade on the next frame, so a repeated note shows again.
     if (message && !error)
-      requestAnimationFrame(() => this.view.status.classList.add('is-fleeting'));
+      requestAnimationFrame(() => {
+        if (!this.view.status.classList.contains('is-error'))
+          this.view.status.classList.add('is-fleeting');
+      });
   }
-  /** @param {ApiError} error */
-  fail(error) {
-    if (!unauthorized(error)) this.tell(error.message, true);
+  /** @param {'list'|'detail'} source */
+  clearFailure(source) {
+    if (this.view.status.dataset.read === source) this.tell();
+  }
+  /** @param {ApiError} error @param {'list'|'detail'} source */
+  fail(error, source, extend = false) {
+    if (unauthorized(error)) return;
+    this.tell(error.message, true);
+    this.view.status.dataset.read = source;
+    const detail = source === 'detail';
+    if (detail)
+      this.view.detail
+        .querySelector('.task-detail-loading')
+        ?.replaceWith(empty(el('h2', '', 'Couldn’t open this task')));
+    const retry = button(
+      detail ? 'Retry loading task' : 'Retry loading tasks',
+      async () => {
+        retry.disabled = true;
+        if (detail) await this.loadDetail();
+        else await this.loadList(extend && !!this.cursor);
+      },
+      'task-retry',
+    );
+    this.view.status.append(' ', retry);
   }
   pendingNotice() {
     const pending = this.store?.pending();
@@ -160,7 +185,7 @@ export class Tasks {
       return true;
     } catch (error) {
       if (read !== this.listRead) return true;
-      this.fail(error);
+      this.fail(error, 'list', read.extend);
       return false;
     } finally {
       if (read === this.listRead) this.listRead = null;
@@ -181,7 +206,7 @@ export class Tasks {
       cursor = addTasks(items, page, cursor);
     } while (cursor && items.size < previous + Number(read.extend));
     const before = this.items;
-    if (!before) this.tell();
+    this.clearFailure('list');
     this.items = items;
     this.cursor = cursor;
     renderTaskList(this, before);
@@ -189,6 +214,7 @@ export class Tasks {
   /** @param {ApiError} error */
   detailFailure(error) {
     if (error.status === 403 || error.status === 404) {
+      this.clearFailure('detail');
       this.current = null;
       this.view.detail.replaceChildren(
         empty(
@@ -197,12 +223,13 @@ export class Tasks {
           button('Back to Tasks', () => this.options.onNavigate(null)),
         ),
       );
-    } else this.fail(error);
+    } else this.fail(error, 'detail');
   }
   /** @param {Task} task @param {string} id */
   showDetail(task, id) {
     if (!validTask(task) || task.id !== id)
       throw new Error('Couldn’t confirm this task. Try again.');
+    this.clearFailure('detail');
     if (JSON.stringify(task) === JSON.stringify(this.current)) return;
     const claimed = this.current?.id === task.id && pickedUp(this.current, task);
     this.current = task;
@@ -259,6 +286,7 @@ export class Tasks {
     this.options.panel.hidden = false;
     this.selectedId = id;
     if (changed) {
+      this.clearFailure('detail');
       this.current = null;
       this.view.detail.scrollTop = 0;
     }

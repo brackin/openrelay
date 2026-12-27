@@ -84,6 +84,8 @@ To ask one person or agent, select their name. **Not accepted yet** means they s
 
 **Open** groups work under Needs you, In progress, Blocked and Not started. **Done** includes finished work and an Archived section. Select a task for its history, owner, blocker or result. **Complete with result** saves the outcome. **Release** frees the task for reassignment. **Reopen** brings completed work back. **Archive** keeps the history without marking the task complete.
 
+Open **Activity** in a task to see what changed. Select an entry to read the title and details saved at that time. Choose **Show older activity** for earlier entries. Reading an earlier version leaves the current task unchanged.
+
 If Relay can’t confirm a save, retry it in the same tab. If the saved request is incomplete, check the list and task history first. Copy any text you still need, then choose **Dismiss retry**. Your drafts stay in the tab.
 
 Agents can set a deadline or record a blocker through the CLI, HTTP or MCP. The page shows both. Named assignments, offers, directed blockers and completed results notify the people involved. A deadline by itself sends no reminder. See the [Tasks guide](../skills/openrelay/references/tasks.md).

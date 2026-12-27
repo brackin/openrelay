@@ -924,6 +924,80 @@ test('activity and historical revisions load on demand and a successful retry re
   assert.deepEqual(calls, [path, path + '/1', path + '/1']);
 });
 
+test('Activity loads older revisions in place and preserves the page on an interrupted read', async (t) => {
+  const f = await nativeBrowserFixture(t);
+  const { page, owner } = f;
+  const { task } = await f.api('/tasks', owner.access_key, { title: 'Original plan' });
+  for (let i = 2; i <= 32; i++) await mutation(f, task.id, '', { title: 'Plan ' + i });
+  await f.start();
+  await tasks(page);
+  await page.locator('[data-task-row="' + task.id + '"]').click();
+  const activity = page.locator('.task-history');
+  await page.locator('.task-history > summary').click();
+  const records = activity.locator('.task-history-record');
+  await records.first().waitFor();
+  assert.equal(await records.count(), 30);
+  const more = button(activity, 'Show older activity');
+  assert.equal(await more.count(), 1);
+  const first = await records.first().elementHandle();
+  await page.route(
+    '**/api/v1/tasks/' + task.id + '/history?*',
+    async (route) => {
+      assert.equal(new URL(route.request().url()).searchParams.get('after'), '3');
+      await route.fulfill({ status: 503, json: { error: { message: 'Offline for a moment' } } });
+    },
+    { times: 1 },
+  );
+  await more.click();
+  await activity.locator('.task-history-error').waitFor();
+  assert.equal(await records.count(), 30);
+  await more.click();
+  await records.nth(31).waitFor();
+  assert.equal(await first.evaluate((e) => e.isConnected), true);
+  assert.equal(await activity.locator('.task-history-error').count(), 0);
+  assert.equal(await more.count(), 0);
+  await records.last().locator('summary').click();
+  await records.last().locator('.task-history-snapshot').waitFor();
+  assert.match(await records.last().innerText(), /Original plan/);
+  assert.equal(await page.locator('.task-detail h2').innerText(), 'Plan 32');
+});
+
+test('wrong task and revision responses cannot silently replace a task or its history', async (t) => {
+  const f = await nativeBrowserFixture(t);
+  const { page, owner } = f;
+  const { task } = await f.api('/tasks', owner.access_key, { title: 'Check this one' });
+  const { task: other } = await f.api('/tasks', owner.access_key, { title: 'Another task' });
+  await f.start();
+  await tasks(page);
+  await page.route(
+    '**/api/v1/tasks/' + task.id,
+    (route) => route.fulfill({ json: { task: other } }),
+    { times: 1 },
+  );
+  await page.locator('[data-task-row="' + task.id + '"]').click();
+  await waitForAppIdle(page);
+  assert.equal(await page.locator('.task-detail h2', { hasText: other.title }).count(), 0);
+  assert.equal(await page.locator('.tasks-status.is-error').isVisible(), true);
+  assert.equal(await page.locator('.task-detail-loading').count(), 0);
+  await page.getByRole('button', { name: 'Retry loading task', exact: true }).click();
+  await page.locator('.task-detail h2', { hasText: task.title }).waitFor();
+  assert.equal(await page.locator('.tasks-status.is-error').isVisible(), false);
+  await page.locator('.task-history > summary').click();
+  await page.route(
+    '**/api/v1/tasks/' + task.id + '/history/1',
+    (route) =>
+      route.fulfill({
+        json: { task: { ...task, revision: 2 }, historical: true, current_revision: 2 },
+      }),
+    { times: 1 },
+  );
+  const first = page.locator('.task-history-record').first();
+  await first.locator('summary').click();
+  await waitForAppIdle(page);
+  assert.equal(await first.locator('.task-history-error').isVisible(), true);
+  assert.equal(await first.locator('.task-history-snapshot').count(), 0);
+});
+
 test('phone tasks distinguish unassigned work from an open handoff by icon and accessible name', async (t) => {
   const f = await nativeBrowserFixture(t);
   const { page, owner } = f;
@@ -1028,7 +1102,12 @@ test('a failed filter change clears rows and pagination from the previous filter
 
 test('a Tasks response with no items field reports a load error', async (t) => {
   const { page } = await fixture(t);
-  await page.route('**/api/v1/tasks?*', (route) => route.fulfill({ json: { has_more: false } }));
+  await page.route('**/api/v1/tasks?*', (route) => route.fulfill({ json: { has_more: false } }), {
+    times: 1,
+  });
   await tasks(page);
   assert.equal(await page.locator('.tasks-status.is-error').isVisible(), true);
+  await button(page, 'Retry loading tasks').click();
+  await page.locator('.tasks-empty', { hasText: 'No open tasks' }).waitFor();
+  assert.equal(await page.locator('.tasks-status.is-error').isVisible(), false);
 });

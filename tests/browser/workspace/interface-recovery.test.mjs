@@ -96,6 +96,28 @@ browserTest('a full last page shows new tasks without replacing existing rows', 
   assert.equal(await page.locator('.task-load-more').count(), 0);
 });
 
+browserTest('a deadline can pass while the same task row stays focused', async (f) => {
+  const { page, owner, api, base } = f;
+  const now = Date.now();
+  await api('/tasks', owner.access_key, {
+    title: 'Review today',
+    due_at: new Date(now + 60000).toISOString(),
+  });
+  await f.signIn();
+  await page.clock.setFixedTime(new Date(now));
+  await page.goto(base + '/#view=tasks');
+  const due = page.locator('.task-row-due');
+  await due.waitFor();
+  await waitForAppIdle(page);
+  assert.doesNotMatch(await due.getAttribute('class'), /is-overdue/);
+  const row = await page.locator('.task-row').elementHandle();
+  await row.focus();
+  await page.clock.setFixedTime(new Date(now + 120000));
+  await dispatchOnline(page);
+  await page.locator('.task-row-due.is-overdue').waitFor();
+  assert.equal(await row.evaluate((node) => document.activeElement === node), true);
+});
+
 browserTest('a live refresh during Load more keeps the requested page', async (f) => {
   const { page } = f;
   await showTasks(f, 53);

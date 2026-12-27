@@ -122,7 +122,8 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `tasks/task-refresh.js` | Library | Groups visible task links by ID, limits concurrency and discards results after an identity change. |
 | `tasks/task-cards.js` | Library | Task cards in chat, plus the task DOM, icon, status and due helpers shared with the Tasks section. |
 | `tasks/task-controls.js` | Library | Accessible text and icon buttons used across Tasks. |
-| `tasks/task-detail.js` | Library | Selected task, available actions and lazy activity history. |
+| `tasks/task-history.js` | Library | Loads activity on demand, follows earlier revisions and checks each saved version against the selected task. |
+| `tasks/task-detail.js` | Library | Selected task and available actions. |
 | `tasks/task-dialogs.js` | Library | Editor, action and retry dialogs share one submission path. Pending saves reuse the original payload and key. Changing accounts invalidates the open form. |
 | `tasks/task-editor.js` | Library | Title, details, assignment and the fields to save after an edit or reviewed conflict. |
 | `tasks/tasks-store.js` | Library | Session-stored task drafts and exact uncertain writes, keyed by identity. |
