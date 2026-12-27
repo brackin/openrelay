@@ -37,6 +37,11 @@ jobs:
           name: core-verification-${{ matrix.shard }}
           path: test-results/verification-core-${{ matrix.shard }}-of-${{ strategy.job-total }}.json
           if-no-files-found: error
+      - name: Test the packaged Docker image
+        if: matrix.shard == 1
+        run: |
+          docker build --target verified -t openrelay:release -f Dockerfile dist/runtime
+          node scripts/smoke-docker.mjs openrelay:release dist/runtime/manifest.json
   browser-shard:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -99,19 +104,10 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - name: Build and smoke-test Docker image
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+      - name: Test the Docker image built from source
         run: |
           docker build -t openrelay:ci .
-          cid=$(docker run -d -p 127.0.0.1:3000:3000 \
-            -e OPENRELAY_ENV_FILE=/data/.dev.vars \
-            -e OPENRELAY_PUBLIC_URL=http://127.0.0.1:3000 \
-            openrelay:ci node server/start.mjs --local)
-          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
-          for _ in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:3000/api/v1/status | grep -q '"initialized":false'; then
-              exit 0
-            fi
-            sleep 0.5
-          done
-          docker logs "$cid"
-          exit 1
+          node scripts/smoke-docker.mjs openrelay:ci

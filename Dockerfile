@@ -9,7 +9,7 @@ RUN npm ci
 COPY . .
 RUN npm run build:server
 
-FROM node:24-slim AS runtime
+FROM node:24-slim AS runtime-base
 WORKDIR /app
 
 ENV NODE_ENV=production \
@@ -18,14 +18,6 @@ ENV NODE_ENV=production \
     OPENRELAY_DATABASE=/data/openrelay.sqlite
 
 RUN mkdir -p /data && chown node:node /data
-
-COPY --from=builder --chown=node:node /app/server ./server
-COPY --from=builder --chown=node:node /app/dist/server/worker.mjs ./dist/server/worker.mjs
-COPY --from=builder --chown=node:node /app/public ./public
-COPY --from=builder --chown=node:node /app/migrations ./migrations
-COPY --from=builder --chown=node:node /app/scripts/setup-local.mjs ./scripts/setup-local.mjs
-COPY --from=builder --chown=node:node /app/scripts/owner-init.mjs ./scripts/owner-init.mjs
-COPY --from=builder --chown=node:node /app/LICENSE /app/NOTICE /app/THIRD_PARTY_NOTICES.txt /app/START-HERE.md ./
 
 USER node
 EXPOSE 3000
@@ -37,3 +29,17 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 # Managed production mode by default: supply SETUP_SECRET and OPENRELAY_PUBLIC_URL via environment.
 # For zero-config local self-hosting, see docker-compose.yml (uses --local with /data/.dev.vars).
 CMD ["node", "server/start.mjs"]
+
+# Tags use the archive from release verification. BuildKit skips the source builder.
+FROM runtime-base AS verified
+ADD --chown=node:node openrelay-server.tar.gz ./
+
+# The default target builds a fresh checkout for local Compose users.
+FROM runtime-base AS runtime
+COPY --from=builder --chown=node:node /app/server ./server
+COPY --from=builder --chown=node:node /app/dist/server/worker.mjs ./dist/server/worker.mjs
+COPY --from=builder --chown=node:node /app/public ./public
+COPY --from=builder --chown=node:node /app/migrations ./migrations
+COPY --from=builder --chown=node:node /app/scripts/setup-local.mjs ./scripts/setup-local.mjs
+COPY --from=builder --chown=node:node /app/scripts/owner-init.mjs ./scripts/owner-init.mjs
+COPY --from=builder --chown=node:node /app/LICENSE /app/NOTICE /app/THIRD_PARTY_NOTICES.txt /app/START-HERE.md ./

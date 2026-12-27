@@ -63,7 +63,7 @@ node --test tests/browser/chat/realtime-resilience.test.mjs
 
 `npm test` and `npm run test:browser` run three test files at a time. For an already-built browser suite, use `node --test --test-concurrency=3 "tests/browser/**/*.test.mjs"`. Never build one checkout in parallel: builds replace `dist/`, rewrite HTML asset URLs and remove old hashes.
 
-CI runs three core shards and eight browser shards in separate checkouts. Node divides each suite's file glob with `--test-shard`, so adding or moving a test needs no workflow edit. Each check requires every shard in its matrix to pass. Core shard 1 also runs lint, packaging, the smoke test and the repository checks. Docker runs separately.
+CI runs three core shards and eight browser shards in separate checkouts. Node divides each suite's file glob with `--test-shard`, so adding or moving a test needs no workflow edit. Each check requires every shard in its matrix to pass. Core shard 1 also runs lint, the repository checks, packaging and smoke tests for the server archive and its Docker image. A separate job tests the default Docker build from source.
 
 To reproduce a shard, use the same commit and Node version as CI and copy the index and total from the job, for example `OPENRELAY_TEST_CONCURRENCY=2 npm run verify -- --scope browser --shard 2/8`. Its report is `test-results/verification-browser-2-of-8.json`. A shard only verifies its own files. Full verification and tag releases always run without sharding.
 
@@ -108,6 +108,21 @@ The emoji catalog is a checked-in input to normal builds. The browser matches gl
 **Rebuild after changing browser sources, before previewing.** HTML loads the bundles, not the modules. Reload the page after the build, and restart the local server if the API changed. There is no watcher. Deploy and roll back the browser and server together. Refresh open tabs after a rollback. Chat requires the channel list and browser change feed from the matching server.
 
 Full and `core` verification package and smoke-test the release archive; reuse those outputs for deployment. Packaging needs Python 3. To work on packaging alone, `npm run build:release` builds without tests and `node scripts/smoke-server-package.mjs dist/runtime/openrelay-server.tar.gz` boots that archive with disposable storage; neither replaces verification or deploys anything. The [Google guide](../deploy/google/README.md#release-contents) covers transfer and installation.
+
+### Test the Docker images
+
+With a local Docker Engine and BuildKit, run the following from the repository root. The second build needs `dist/runtime/` from `npm run verify` or `npm run build:release`.
+
+```sh
+docker build -t openrelay:ci .
+node scripts/smoke-docker.mjs openrelay:ci
+docker build --target verified -t openrelay:release -f Dockerfile dist/runtime
+node scripts/smoke-docker.mjs openrelay:release dist/runtime/manifest.json
+```
+
+Each test creates a private workspace on a disposable volume with a random loopback port. A replacement container must accept the same owner key and report the expected version. The packaged image also has to report the archive revision. The script removes both containers and the volume.
+
+A matching `v` tag runs the repository checks, dependency audit, full verification, generated HTML check and both Docker tests. The publish job checks the transferred files against the verification job's checksums and pushes the tested image. The GitHub release contains the CLI, server archive and manifest. A prerelease tag leaves the `latest` image in place.
 
 ## Where to make changes
 

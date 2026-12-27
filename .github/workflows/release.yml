@@ -9,6 +9,8 @@ jobs:
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      checksums: ${{ steps.artifacts.outputs.checksums }}
     env:
       OPENRELAY_TEST_CONCURRENCY: '2'
     steps:
@@ -29,14 +31,36 @@ jobs:
       - run: npm run verify
       - name: Check tracked browser entry points are current
         run: git diff --exit-code -- 'public/*.html'
+      - name: Test the Docker image built from source
+        run: |
+          docker build -t openrelay:ci .
+          node scripts/smoke-docker.mjs openrelay:ci
+      - name: Build and test the image to publish from the verified archive
+        run: |
+          docker build --target verified -t openrelay:release -f Dockerfile \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" dist/runtime
+          node scripts/smoke-docker.mjs openrelay:release dist/runtime/manifest.json
+          docker save -o dist/image.tar openrelay:release
+      - name: Record the exact files for the publish job
+        id: artifacts
+        working-directory: dist
+        run: |
+          {
+            echo 'checksums<<EOF'
+            sha256sum runtime/openrelay-server.tar.gz runtime/manifest.json openrelay-cli.tgz image.tar
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
+          retention-days: 7
+          compression-level: 1
           if-no-files-found: error
           path: |
             dist/runtime/openrelay-server.tar.gz
             dist/runtime/manifest.json
             dist/openrelay-cli.tgz
+            dist/image.tar
   publish:
     needs: verify
     runs-on: ubuntu-24.04
@@ -45,28 +69,39 @@ jobs:
       actions: read
       contents: write
       packages: write
-    env:
-      GH_TOKEN: ${{ github.token }}
+    # No source checkout or build steps with publish permissions.
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - name: Push the container image
+      - name: Download the tested files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name release --dir release
+      - name: Verify the transfer and load the tested image
+        working-directory: release
+        env:
+          CHECKSUMS: ${{ needs.verify.outputs.checksums }}
+        run: |
+          sha256sum --strict --check <<< "$CHECKSUMS"
+          docker load -i image.tar
+      - name: Push the tested container image
         # A version with a hyphen, such as 1.0.0-preview.1, never moves latest.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           version="${GITHUB_REF_NAME#v}"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$image:$version" .
+          docker tag openrelay:release "$image:$version"
           docker push "$image:$version"
           if [[ "$version" != *-* ]]; then
             docker tag "$image:$version" "$image:latest"
             docker push "$image:latest"
           fi
       - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name release --dir release
           prerelease=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
-          find release -type f -print0 | xargs -0 gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${prerelease[@]}"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --generate-notes "${prerelease[@]}" release/runtime/openrelay-server.tar.gz \
+            release/runtime/manifest.json release/openrelay-cli.tgz

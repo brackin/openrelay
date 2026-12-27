@@ -37,4 +37,6 @@ Verification includes lint, type checks, the build, core and browser tests, pack
 
 Keep `LICENSE` and `NOTICE` in source and client archives. Preserve the Inter and Unicode license files. After a dependency change, check `THIRD_PARTY_NOTICES.txt` against the server bundle, including code bundled inside SDKs. Confirm permissions for third-party assets, including the avatar presets, before redistribution.
 
+For changes to Docker or release packaging, [test the two Docker images](docs/local-testing.md#test-the-docker-images) when Docker is available. CI checks both on a Linux runner.
+
 A contribution doesn't publish a release or change a running workspace. The owner manages repository visibility, branch protection and required checks separately.
