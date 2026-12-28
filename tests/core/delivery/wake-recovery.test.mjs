@@ -93,3 +93,39 @@ test('a replaced callback releases its slot, retaining the original cooldown and
   await tick(10000);
   assert.equal(sent.length, 2);
 });
+
+test('disabling an agent releases its native callback slot while other leases stay live', async (t) => {
+  const { f, wake, calls, tick } = await fixture(t);
+  const old = [f.a, f.c, await f.identity('first'), await f.identity('second')];
+  const held = new Map();
+  const original = wake.fetcher;
+  wake.fetcher = async (url, init) => {
+    if (!url.startsWith(target.url)) return original(url, init);
+    const { signal } = init;
+    held.set(url, signal);
+    await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+    return new Response(null, { status: 200 });
+  };
+  try {
+    wake.start();
+    for (const agent of old) {
+      await wake.configure(agent.id, { ...target, url: target.url + '/' + agent.id });
+      await f.createMessage({ to: [agent.id] }, f.owner);
+    }
+    await tick(1);
+    assert.equal(held.size, 4);
+    // The disable trigger removes the target and lease without calling configure().
+    f.db.prepare('UPDATE principals SET active=0 WHERE id=?').run(f.a.id);
+    await f.createMessage({ to: [f.b.id] }, f.owner);
+    await tick(1);
+    await settle(); // Refill runs after the aborted request frees its slot.
+    assert.equal(held.get(target.url + '/' + f.a.id).aborted, true);
+    assert.equal([...held.values()].filter((signal) => signal.aborted).length, 1);
+    assert.deepEqual(calls.native, [Date.now()]);
+    const row = f.db.prepare('SELECT * FROM native_wake_queue WHERE principal_id=?').get(f.a.id);
+    assert.equal(row.state, 'disabled');
+    assert.equal(row.window_attempts, 1);
+  } finally {
+    await wake.close();
+  }
+});

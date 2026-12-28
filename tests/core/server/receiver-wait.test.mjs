@@ -40,6 +40,12 @@ test('single and batch acknowledgments wake the waiting agent without another SS
     );
     messages.push(message.id);
   }
+  const notifications = [];
+  for (const queue of [app.wake, app.events]) {
+    t.mock.method(queue, 'onSettlement', (id) => {
+      notifications.push([queue === app.wake ? 'native' : 'mcp', id, app.database.isTransaction]);
+    });
+  }
   const stream = await hub.connect(a.principal.id, 'fixture', () => true);
   const other = hub.wait('other', t.signal, 20000);
   for (const [path, body] of [
@@ -52,6 +58,10 @@ test('single and batch acknowledgments wake the waiting agent without another SS
     assert.equal(hub.connectionCount('other'), 1);
     assert.equal(hub.timer, null);
     assert.equal(await waiting, 'work');
+    assert.deepEqual(notifications.splice(0), [
+      ['native', a.principal.id, false],
+      ['mcp', a.principal.id, false],
+    ]);
   }
   await stream.body.cancel();
   await app.close();

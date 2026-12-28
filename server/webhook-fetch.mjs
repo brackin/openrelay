@@ -96,7 +96,7 @@ export function validateWebhookUrl(value) {
  * @typedef {(error: WebhookFetchError | null, response?: Response) => void} Finish
  * @typedef {{
  *   lookup: typeof dnsLookup, request: typeof httpsRequest, maxResponseBytes: number,
- *   state: CallState, finish: Finish,
+ *   state: CallState, finish: Finish, headersOnly: boolean,
  * }} Call
  */
 
@@ -110,7 +110,7 @@ export function createWebhookFetcher({
   timeoutMs = 10000,
   maxResponseBytes = MAX_BYTES,
 } = {}) {
-  /** @param {string | URL} input @param {RequestInit} init @returns {Promise<Response>} */
+  /** @param {string | URL} input @param {RequestInit & { headersOnly?: boolean }} init @returns {Promise<Response>} */
   return function webhookFetch(input, init = {}) {
     return new Promise((resolve, reject) => {
       /** @type {CallState} */ const state = { settled: false };
@@ -134,7 +134,16 @@ export function createWebhookFetcher({
       }
       signal?.addEventListener('abort', abort, { once: true });
       Promise.resolve()
-        .then(() => send(input, init, { lookup, request, maxResponseBytes, state, finish }))
+        .then(() =>
+          send(input, init, {
+            lookup,
+            request,
+            maxResponseBytes,
+            state,
+            finish,
+            headersOnly: init.headersOnly === true,
+          }),
+        )
         .catch((error) =>
           finish(
             error instanceof WebhookFetchError ? error : new WebhookFetchError('delivery_failed'),
@@ -242,10 +251,10 @@ const declaredTooLarge = (contentLength, limit) =>
   (!/^\d+$/.test(String(contentLength)) || Number(contentLength) > limit);
 
 /**
- * Reads a bounded response body into a Response.
+ * Delivery needs just the status and headers. Verification also reads a bounded body.
  * @param {import('node:http').IncomingMessage} incoming @param {Call & { method: string }} call
  */
-function receive(incoming, { method, maxResponseBytes, state, finish }) {
+function receive(incoming, { method, maxResponseBytes, state, finish, headersOnly }) {
   if (state.settled) {
     incoming.destroy();
     return;
@@ -257,6 +266,22 @@ function receive(incoming, { method, maxResponseBytes, state, finish }) {
   }
   if (declaredTooLarge(incoming.headers['content-length'], maxResponseBytes)) {
     finish(new WebhookFetchError('response_too_large'));
+    return;
+  }
+  /** @param {Buffer[] | null} chunks */
+  const complete = (chunks) => {
+    try {
+      finish(null, toResponse(incoming, { method, status, chunks }));
+    } catch {
+      finish(new WebhookFetchError('invalid_response'));
+    }
+  };
+  incoming.on('error', () => finish(new WebhookFetchError('delivery_failed')));
+  if (headersOnly) {
+    // The request has a dedicated socket. A slow or endless response body
+    // must not hold its dispatch slot or turn a received status into a timeout.
+    complete(null);
+    incoming.destroy();
     return;
   }
   /** @type {Buffer[]} */ const chunks = [];
@@ -272,20 +297,13 @@ function receive(incoming, { method, maxResponseBytes, state, finish }) {
     chunks.push(value);
   });
   incoming.on('aborted', () => finish(new WebhookFetchError('delivery_failed')));
-  incoming.on('error', () => finish(new WebhookFetchError('delivery_failed')));
-  incoming.on('end', () => {
-    try {
-      finish(null, toResponse(incoming, { method, status, chunks }));
-    } catch {
-      finish(new WebhookFetchError('invalid_response'));
-    }
-  });
+  incoming.on('end', () => complete(chunks));
 }
 
 /**
  * Redirects are returned, never followed, including when a caller supplies
  * redirect:'follow'. No credential reaches a second URL.
- * @param {import('node:http').IncomingMessage} incoming @param {{ method: string, status: number, chunks: Buffer[] }} body
+ * @param {import('node:http').IncomingMessage} incoming @param {{ method: string, status: number, chunks: Buffer[] | null }} body
  */
 function toResponse(incoming, { method, status, chunks }) {
   const headers = new Headers();
@@ -293,7 +311,9 @@ function toResponse(incoming, { method, status, chunks }) {
     if (value !== undefined)
       for (const item of Array.isArray(value) ? value : [value]) headers.append(name, item);
   return new Response(
-    method === 'HEAD' || [204, 205, 304].includes(status) ? null : Buffer.concat(chunks),
+    chunks === null || method === 'HEAD' || [204, 205, 304].includes(status)
+      ? null
+      : Buffer.concat(chunks),
     { status, headers },
   );
 }

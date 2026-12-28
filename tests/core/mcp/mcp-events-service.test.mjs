@@ -631,6 +631,121 @@ test('an unrelated MCP callback can finish while the first subscription is still
   assert.equal(f.row(first.id).state, 'accepted');
 });
 
+async function heldCallbacks(t) {
+  const calls = [];
+  const f = await fixture(t, {
+    fetcher: async (url, options, standard) => {
+      if (JSON.parse(options.body).type === 'verification' || url.endsWith('/peer'))
+        return standard(url, options);
+      calls.push({ url, options });
+      await new Promise((resolve) =>
+        options.signal.addEventListener('abort', resolve, { once: true }),
+      );
+      // A late success after cancellation cannot settle a new lease.
+      return new Response(null, { status: 202 });
+    },
+  });
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  return { ...f, held: calls, flush };
+}
+
+test('disconnected or revoked callbacks release every slot for a healthy subscription', async (t) => {
+  const f = await heldCallbacks(t);
+  const stale = [];
+  for (let i = 0; i < 4; i++)
+    stale.push(await f.events.subscribe(f.context(), input(callback + '/' + i)));
+  const peer = await f.events.subscribe(f.context('b'), input(callback + '/peer'));
+  await f.send();
+  f.events.tick();
+  await f.flush();
+  assert.equal(f.held.length, 4);
+  const left = () => f.held.filter(({ options }) => !options.signal.aborted).length;
+  await assert.rejects(
+    f.events.disconnect('a', null, () => {
+      throw Error('stale');
+    }),
+    /stale/,
+  );
+  assert.equal(left(), 4);
+  await f.events.unsubscribe(f.context(), unsubscribe(callback + '/0'));
+  assert.equal(left(), 3);
+  await f.events.disconnect('a', stale[1].id);
+  assert.equal(left(), 2);
+  f.db.prepare("UPDATE tokens SET revoked_at='revoked' WHERE id='key-a'").run();
+  await f.send({ recipient: 'b' });
+  f.events.tick();
+  await f.flush();
+  assert.equal(left(), 0);
+  assert.equal(f.row(stale[2].id).state, 'revoked');
+  assert.equal(f.row(stale[3].id).state, 'revoked');
+  assert.equal(f.row(peer.id).state, 'accepted');
+  assert.equal(
+    f.db.prepare("SELECT delivery_attempts FROM mcp_event_limits WHERE principal_id='a'").get()
+      .delivery_attempts,
+    4,
+  );
+});
+
+test('a held callback releases its slot when its token expires without a database write', async (t) => {
+  const f = await heldCallbacks(t);
+  f.db
+    .prepare("UPDATE tokens SET expires_at=? WHERE id='key-a'")
+    .run(new Date(f.clock() + 3000).toISOString());
+  const sub = await f.events.subscribe(f.context(), input());
+  await f.send();
+  f.events.tick();
+  await f.flush();
+  const { signal } = f.held[0].options;
+  // Let maintenance observe the lease. Only the clock changes on the next poll.
+  f.advance(2999);
+  f.events.tick();
+  await f.flush();
+  assert.equal(signal.aborted, false);
+  f.advance(1);
+  f.events.tick();
+  await f.flush();
+  assert.equal(signal.aborted, true);
+  assert.equal(f.row(sub.id).state, 'revoked');
+  assert.equal(f.row(sub.id).lease_id, null);
+  assert.equal(f.held.length, 1);
+});
+
+test('only committed key rotation cancels the old delivery and preserves its event and cooldown', async (t) => {
+  const f = await heldCallbacks(t);
+  const sub = await f.events.subscribe(f.context(), input());
+  await f.send();
+  f.events.tick();
+  await f.flush();
+  const first = f.row(sub.id);
+  const { signal } = f.held[0].options;
+  await f.events.subscribe(f.context(), input());
+  assert.equal(signal.aborted, false, 'ordinary renewal keeps the delivery');
+  await f.events.subscribe(f.context(), input(callback, replacement));
+  assert.equal(signal.aborted, true);
+  await f.flush();
+  const queued = f.row(sub.id);
+  assert.equal(queued.state, 'queued');
+  assert.equal(queued.next_attempt_at, first.cooldown_until);
+  assert.equal(queued.attempts, 1);
+  f.advance(1999);
+  f.events.tick();
+  await f.flush();
+  assert.equal(f.held.length, 1);
+  f.advance(1);
+  f.events.tick();
+  await f.flush();
+  assert.equal(f.held.length, 2);
+  assert.equal(f.held[1].options.body, f.held[0].options.body);
+  assert.equal(f.held[1].options.headers['webhook-id'], first.event_id);
+  assert.equal(
+    f.held[1].options.headers['webhook-signature'],
+    signature(f.held[1], replacement) + ' ' + signature(f.held[1], secret),
+  );
+  assert.equal(f.row(sub.id).attempts, 2);
+  await f.events.disconnect('a');
+  assert.equal(f.held[1].options.signal.aborted, true);
+});
+
 test('leases prevent duplicate dispatch and disconnect invalidates an in-flight result', async (t) => {
   let finish, started;
   const entered = new Promise((resolve) => {

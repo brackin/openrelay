@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
+import { setImmediate as settle } from 'node:timers/promises';
+import { wakeFixture } from '../../helpers/wake-deadlines.mjs';
 import {
   createWebhookFetcher,
   isPublicWebhookAddress,
@@ -36,7 +38,7 @@ function transport({
         calls.at(-1).body = body;
         queueMicrotask(() => {
           if (req.destroyed || stalled) return;
-          const incoming = Readable.from(chunks);
+          const incoming = chunks === null ? new Readable({ read() {} }) : Readable.from(chunks);
           incoming.statusCode = status;
           incoming.headers = headers;
           req.incoming = incoming;
@@ -197,6 +199,45 @@ test('redirects never forward authorization and response bodies have a strict si
     });
     assert.equal(f.calls[0].req.destroyed, true);
   }
+});
+
+test('native and MCP outboxes settle on status even if the body never ends', async (t) => {
+  const { f, wake, events } = await wakeFixture(t);
+  t.after(() => Promise.all([wake.close(), events.close()]));
+  const native = transport({ chunks: null });
+  const mcp = transport({ status: 202, chunks: null });
+  wake.fetcher = native.fetcher;
+  events.fetcher = mcp.fetcher;
+  const message = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+  const stamp = Date.now() + 1000;
+  wake.clock = events.clock = () => stamp;
+  wake.tick();
+  events.tick();
+  await settle();
+  for (const [table, callback] of [
+    ['native_wake_queue', native],
+    ['mcp_event_queue', mcp],
+  ]) {
+    const row = f.db
+      .prepare(`SELECT accepted_seq FROM ${table} WHERE target_seq=? AND state='accepted'`)
+      .get(message.seq);
+    assert.equal(row?.accepted_seq, message.seq, table);
+    assert.equal(callback.calls.length, 1);
+    assert.equal(callback.calls[0].req.incoming.destroyed, true);
+  }
+});
+
+test('headers-only callbacks retain retry instructions and reject oversized declarations', async () => {
+  const url = 'https://callback.example.com/events';
+  const init = { method: 'POST', body: '{}', headersOnly: true };
+  const retry = transport({ status: 429, headers: { 'retry-after': '90' }, chunks: null });
+  const response = await retry.fetcher(url, init);
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get('Retry-After'), '90');
+  assert.equal(response.body, null);
+  const oversized = transport({ headers: { 'content-length': '50' }, maxResponseBytes: 8 });
+  await assert.rejects(oversized.fetcher(url, init), { code: 'response_too_large' });
+  assert.equal(oversized.calls[0].req.destroyed, true);
 });
 
 test('aborts and deadlines stop pending DNS or requests without disclosing target values', async () => {

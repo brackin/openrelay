@@ -245,6 +245,8 @@ export class McpEventsService extends McpEventDelivery {
         .run(binding.principal_id);
       this.queueSubscription(subscription);
     });
+    // Abort only after the new revision committed. An ordinary renewal keeps its lease.
+    this.cancelDelivery(id, plan.revision);
     return {
       ...(context.requestKey || context.expected
         ? { _meta: { 'openrelay/revision': plan.revision } }
@@ -254,21 +256,6 @@ export class McpEventsService extends McpEventDelivery {
       cursor: null,
       truncated: false,
     };
-  }
-  // Expired or revoked connections must not reserve callback identities or
-  // exhaust the small per-agent quota forever. Never evict a valid owner.
-  /** @param {string} principal @param {number} stamp */
-  evictEnded(principal, stamp) {
-    let active = 0;
-    for (const row of /** @type {QueueRow[]} */ (
-      this.db
-        .prepare('SELECT * FROM mcp_event_subscriptions WHERE principal_id=? LIMIT 8')
-        .all(principal)
-    ))
-      if (this.ended(row, stamp))
-        this.db.prepare('DELETE FROM mcp_event_subscriptions WHERE id=?').run(row.id);
-      else active++;
-    return active;
   }
   // Verification awaited the callback; another change to this subscription wins.
   /** @param {string} id @param {QueueRow | undefined} prior */
@@ -372,6 +359,7 @@ export class McpEventsService extends McpEventDelivery {
           )
           .run(id, binding.principal_id, binding.binding_kind, binding.binding_id);
       });
+      this.cancelDelivery(id);
       return {};
     });
   }
@@ -416,14 +404,15 @@ export class McpEventsService extends McpEventDelivery {
   /** @param {string} principal @param {string | null} [id] @param {()=>void} [approve] */
   async disconnect(principal, id, approve) {
     return this.exclusive(principal, async () => {
-      tx(this.db, () => {
+      const removed = tx(this.db, () => {
         approve?.();
-        this.db
+        return this.db
           .prepare(
-            'DELETE FROM mcp_event_subscriptions WHERE principal_id=? AND (? IS NULL OR id=?)',
+            'DELETE FROM mcp_event_subscriptions WHERE principal_id=? AND (? IS NULL OR id=?) RETURNING id',
           )
-          .run(principal, id || null, id || null);
+          .all(principal, id || null, id || null);
       });
+      for (const row of removed) this.cancelDelivery(String(row.id));
       return this.status(principal);
     });
   }

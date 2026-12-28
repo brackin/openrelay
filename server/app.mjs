@@ -310,11 +310,14 @@ function shutdown({
 
 // An ACK can unblock a queued message in the same conversation. Wake the
 // held request without sending another delivery hint to SSE clients.
-/** @param {AgentEventsService} hub @param {{ pause:()=>void, resume:()=>void }} [observer] */
-function receiverWait(hub, observer) {
+/**
+ * @param {AgentEventsService} hub
+ * @param {(principal: string) => void} notify
+ * @param {{ pause:()=>void, resume:()=>void }} [observer]
+ */
+function receiverWait(hub, notify, observer) {
   return {
-    /** @param {string} principal */
-    notify: (principal) => hub.notifyWaiters(principal),
+    notify,
     /** @param {string} principal @param {AbortSignal} signal @param {number} timeoutMs */
     wait(principal, signal, timeoutMs) {
       observer?.pause();
@@ -361,12 +364,16 @@ function requestHandler({ worker, environment, context, origin, streams }) {
       // Publish any Team enrollment before waiting. Start counting again on
       // wake so an idle timeout never reports another request's writes.
       if (next)
-        env.RECEIVER_WAIT = receiverWait(environment.AGENT_EVENTS, {
-          pause: publishChanges,
-          resume() {
-            before = changes.get().count;
+        env.RECEIVER_WAIT = receiverWait(
+          environment.AGENT_EVENTS,
+          environment.RECEIVER_WAIT.notify,
+          {
+            pause: publishChanges,
+            resume() {
+              before = changes.get().count;
+            },
           },
-        });
+        );
       return await worker.fetch(request, env, context);
     } finally {
       publishChanges();
@@ -425,7 +432,18 @@ export async function createApplication({
     MCP_EVENTS: events,
     BROWSER_EVENTS: browsers,
     AGENT_EVENTS: agentEvents,
-    RECEIVER_WAIT: receiverWait(agentEvents),
+    RECEIVER_WAIT: receiverWait(agentEvents, (principal) => {
+      agentEvents.notifyWaiters(principal);
+      // The write already committed. One failed hint must not hide a successful
+      // ACK or prevent the other queue from rechecking its own durable state.
+      for (const queue of [wake, events]) {
+        try {
+          queue.onSettlement(principal);
+        } catch {
+          console.warn(JSON.stringify({ code: 'wake_settlement_hint_failed' }));
+        }
+      }
+    }),
     ASSETS: publicAssets(assetsDirectory),
   };
   /** @type {Set<Promise<void>>} */

@@ -214,6 +214,9 @@ for (const held of [false, true]) {
         await tick(1); // Cooldown elapsed. Unhandled mail defers the second callback.
         release.resolve();
         await settle();
+        // An in-flight acceptance can reconsider newer work immediately.
+        // Leave out the settlement hint here to exercise the fallback timer.
+        if (held) await tick(1);
         const due = Date.now() + 1000;
         const row = f.db
           .prepare(

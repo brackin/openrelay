@@ -145,6 +145,45 @@ export class McpEventDelivery extends Outbox {
         .get(principal, through)
     );
   }
+  /** @type {Map<string, {controller: AbortController, revision: string}>} */
+  sending = new Map();
+  /** @type {import('node:sqlite').StatementSync | undefined} */
+  activeSubscription;
+  /** Stop a removed subscription or an obsolete signing key. @param {string} id @param {string} [liveRevision] */
+  cancelDelivery(id, liveRevision) {
+    const active = this.sending.get(id);
+    if (active && active.revision !== liveRevision) active.controller.abort();
+  }
+  // Expired or revoked connections must not reserve callback identities or
+  // exhaust the small per-agent quota forever. Never evict a valid owner.
+  /** @param {string} principal @param {number} stamp */
+  evictEnded(principal, stamp) {
+    let active = 0;
+    for (const row of /** @type {QueueRow[]} */ (
+      this.db
+        .prepare('SELECT * FROM mcp_event_subscriptions WHERE principal_id=? LIMIT 8')
+        .all(principal)
+    ))
+      if (this.ended(row, stamp)) {
+        this.db.prepare('DELETE FROM mcp_event_subscriptions WHERE id=?').run(row.id);
+        this.cancelDelivery(row.id);
+      } else active++;
+    return active;
+  }
+  // A token, parent or grant can expire before its subscription without any
+  // database write. Recheck only in-flight deliveries outside the cleanup cache.
+  /** @param {number} stamp */
+  maintain(stamp) {
+    for (const [id, { controller, revision }] of this.sending) {
+      if (controller.signal.aborted) continue;
+      this.activeSubscription ??= this.db
+        .prepare(`SELECT principal_id,binding_kind,binding_id,origin,expires_at
+        FROM mcp_event_subscriptions WHERE id=? AND revision=?`);
+      const current = this.activeSubscription.get(id, revision);
+      if (!current || this.ended(current, stamp)) controller.abort();
+    }
+    super.maintain(stamp);
+  }
   /** @param {number} stamp */
   cleanup(stamp) {
     const row = this.db
@@ -212,8 +251,14 @@ export class McpEventDelivery extends Outbox {
       lease: this.leaseAttempt(row, { batchSeq: batch.seq, ...event }, stamp),
       batchSeq: batch.seq,
     };
-    const attempt = await this.deliver(row, event);
-    this.recordAttempt(row, claim, attempt);
+    const controller = new AbortController();
+    this.sending.set(id, { controller, revision: row.revision });
+    try {
+      const attempt = await this.deliver(row, event, controller);
+      this.recordAttempt(row, claim, attempt);
+    } finally {
+      this.sending.delete(id);
+    }
   }
   /**
    * Find the newest pending message within the claimed batch or all pending mail.
@@ -321,18 +366,22 @@ export class McpEventDelivery extends Outbox {
     return lease;
   }
   // During a rotation, events carry signatures with both the new and the previous secret.
-  /** @param {QueueRow} row @param {Event} event */
-  deliver(row, { eventId, eventBody }) {
+  /** @param {QueueRow} row @param {Event} event @param {AbortController} controller */
+  deliver(row, { eventId, eventBody }, controller) {
     const sent = this.clock(),
       previous = row.previous_secret_until > sent ? row.previous_secret : null;
-    return this.send(row.url, {
-      redirect: 'error',
-      headers: signedHeaders(
-        { id: eventId, subscriptionId: row.id, secret: row.secret, previous, body: eventBody },
-        sent,
-      ),
-      body: eventBody,
-    });
+    return this.send(
+      row.url,
+      {
+        redirect: 'error',
+        headers: signedHeaders(
+          { id: eventId, subscriptionId: row.id, secret: row.secret, previous, body: eventBody },
+          sent,
+        ),
+        body: eventBody,
+      },
+      controller,
+    );
   }
   /**
    * Records the attempt while the row still holds the lease (Outbox.settle), or ends a
