@@ -420,6 +420,7 @@ test('message sends push only to selected human recipients, retain topic routing
       thread_id: 'thr_team',
       principal_id: identity.id,
       message_id: reply.id,
+      message_seq: reply.seq,
       topic_id: root.id,
       notification: {
         sender: 'Muse',

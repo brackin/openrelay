@@ -220,8 +220,7 @@ function committedMessage(env: Env, message: PushMessage, thread: string) {
     thread,
   );
 }
-/** The payload fields every recipient shares. The encrypted payload is transient; click data
- * and stored subscriptions keep IDs only. */
+/** Sequence orders alerts even if a provider delivers an older push last. */
 function sharedFields(snapshot: Snapshot | null, message: PushMessage | undefined) {
   const notification = snapshot && {
     sender: notificationLabel(snapshot.sender_name),
@@ -233,7 +232,7 @@ function sharedFields(snapshot: Snapshot | null, message: PushMessage | undefine
   };
   const topic = message?.topic_root_id ?? '';
   return {
-    ...(notification ? { notification } : {}),
+    ...(snapshot ? { notification, message_seq: snapshot.seq } : {}),
     ...(message ? { message_id: message.id, ...(topic === '' ? {} : { topic_id: topic }) } : {}),
   };
 }

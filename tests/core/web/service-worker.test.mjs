@@ -49,11 +49,11 @@ test('the worker caches nothing, takes over at once and deletes the retired offl
 function pushWorker({
   principal = 'own_fixture',
   clients = [],
+  notifications = [],
   responseStatus = 200,
   fetchError = null,
 } = {}) {
   const listeners = {},
-    notifications = [],
     opened = [],
     requested = [],
     origin = 'https://openrelay.test';
@@ -70,6 +70,10 @@ function pushWorker({
       registration: {
         async showNotification(title, options) {
           notifications.push({ title, options });
+        },
+        async getNotifications({ tag }) {
+          const current = notifications.findLast((n) => n.options.tag === tag);
+          return current ? [{ title: current.title, ...current.options }] : [];
         },
       },
       clients: {
@@ -93,6 +97,9 @@ function pushWorker({
     notifications,
     opened,
     requested,
+    setPrincipal(id) {
+      principal = id;
+    },
     async push(data, malformed = false) {
       let work;
       listeners.push({
@@ -284,6 +291,52 @@ const richPayload = {
     preview: 'The research is ready — want to take a look? 👀',
   },
 };
+
+test('a late duplicate cannot replace a newer notification or expose it after an account switch', async () => {
+  const client = windowClient(),
+    f = pushWorker({ clients: [client] });
+  const newer = {
+    ...richPayload,
+    message_id: 'msg_latest',
+    notification: { ...richPayload.notification, sender: 'Taylor', preview: 'The latest update' },
+  };
+  await f.push(richPayload);
+  await f.push(newer);
+  await f.push(richPayload);
+  assert.equal(f.notifications.length, 3, 'even a duplicate must show a visible update');
+  const latest = f.notifications.at(-1);
+  assert.equal(latest.options.silent, true);
+  assert.equal(latest.title, 'Taylor · Team');
+  assert.equal(latest.options.body, newer.notification.preview);
+  assert.equal(client.signals.length, 2);
+  await f.click(latest.options.data);
+  assert.deepEqual(client.navigations, [
+    'https://openrelay.test/#thread=thr_team&topic=msg_root&message=msg_latest',
+  ]);
+  f.setPrincipal('human_other');
+  await f.push(richPayload);
+  assert.equal(f.notifications.at(-1).title, 'Relay');
+  assert.doesNotMatch(JSON.stringify(f.notifications.at(-1)), /research|Muse|Taylor|latest update/);
+});
+
+test('out-of-order pushes keep the newest reply across worker restarts', async () => {
+  const first = pushWorker();
+  await first.push({ ...richPayload, message_seq: 42 });
+  const restarted = pushWorker({ notifications: first.notifications });
+  await restarted.push({
+    ...richPayload,
+    message_seq: 41,
+    message_id: 'msg_older',
+    notification: { ...richPayload.notification, preview: 'Delayed by the network' },
+  });
+  const card = restarted.notifications.at(-1).options;
+  assert.equal(card.silent, true);
+  assert.equal(card.body, richPayload.notification.preview);
+  assert.equal(card.data.message_id, richPayload.message_id);
+  assert.equal(card.data.message_seq, 42);
+  await restarted.push({ ...richPayload, message_id: 'msg_next', message_seq: 43 });
+  assert.equal(restarted.notifications.at(-1).options.data.message_id, 'msg_next');
+});
 
 test('encrypted previews show sender, conversation and useful content only for the matching human', async () => {
   const client = windowClient(),
