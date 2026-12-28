@@ -192,7 +192,7 @@ browserTest(
       (await api('/pairings/request', null, { code, token_hash: tokenHash })).pairing.status,
       'approved',
     );
-    await page.locator('#setup-details summary').click();
+    await page.locator('#setup-details > summary').click();
     await page.locator('#setup-refresh').click();
     await page.locator('#setup-test').waitFor();
     assert.equal(await page.innerText('#setup-status'), 'Hermes connected');

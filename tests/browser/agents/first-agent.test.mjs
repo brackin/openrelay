@@ -271,7 +271,7 @@ test('owner resumes the same invitation and sees a verified first reply only aft
   assert.equal(items.length, 1);
   assert.equal(await page.inputValue('#setup-agent'), items[0].id);
   assert.doesNotMatch((await api('/coordination', token)).instructions, /Grok Bot|Muse/);
-  await page.click('#setup-details summary');
+  await page.click('#setup-details > summary');
   await page.click('#setup-refresh');
   await page.waitForSelector('#setup-test');
   assert.equal(await page.innerText('#connect-title'), 'Check the connection');
@@ -476,7 +476,7 @@ test('a late second MCP join cannot switch a test already being confirmed', asyn
   await page.click('#first-agent-connect');
   await page.click('[data-host="mcp"]');
   const first = await api('/agents', key, { name: 'East' });
-  await page.click('#setup-details summary');
+  await page.click('#setup-details > summary');
   await page.click('#setup-refresh');
   await page.click('#setup-test');
   await title(page, 'Send a test DM to East?');
@@ -497,7 +497,7 @@ test('multiple simultaneous MCP joins require choosing the intended agent', asyn
   await page.click('[data-host="mcp"]');
   await api('/agents', key, { name: 'East' });
   const west = await api('/agents', key, { name: 'West' });
-  await page.click('#setup-details summary');
+  await page.click('#setup-details > summary');
   await page.click('#setup-refresh');
   await page.waitForFunction(() => document.querySelectorAll('#setup-agent option').length === 3);
   assert.equal(await page.inputValue('#setup-agent'), '');
