@@ -2,10 +2,10 @@
 import { seedProjectChannel } from '../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../helpers/conversation-api.mjs';
+import { measure as sample } from './timing.mjs';
 
 const warmup = 2,
   samples = 7;
-const median = (values) => +values.toSorted((a, b) => a - b)[samples >> 1].toFixed(3);
 
 async function pickUp(f, agent, count) {
   let after = 0,
@@ -44,30 +44,23 @@ async function run(f, count) {
   };
 
   async function measure(label, expected) {
-    const wall = [],
-      cpu = [];
     let reference;
-    for (let i = -warmup; i < samples; i++) {
-      const start = process.threadCpuUsage(),
-        at = performance.now();
-      const { status, data } = await call('/browser/working', browser);
-      const elapsed = performance.now() - at;
-      const { user, system } = process.threadCpuUsage(start);
-      assert.equal(status, 200);
-      reference ??= data.threads;
-      assert.deepEqual(data.threads, reference);
-      if (i >= 0) {
-        wall.push(elapsed);
-        cpu.push((user + system) / 1000);
-      }
-    }
+    const { median } = await sample(
+      () => call('/browser/working', browser),
+      ({ status, data }) => {
+        assert.equal(status, 200);
+        reference ??= data.threads;
+        assert.deepEqual(data.threads, reference);
+      },
+      { warmup, samples },
+    );
     assert.deepEqual(
       reference.flatMap((t) =>
         t.agents.map((agent) => [t.thread_id, agent.principal_id, agent.status]),
       ),
       expected,
     );
-    console.log(JSON.stringify({ count, label, wall_ms: median(wall), cpu_ms: median(cpu) }));
+    console.log(JSON.stringify({ count, label, ...median }));
   }
 
   const projects = ['thr_channel_projects', b.id, null],

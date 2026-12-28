@@ -4,7 +4,7 @@ The [benchmark](reaction-updates.mjs) times authenticated reads through the buil
 
 ## Reproduce
 
-Follow the [comparison setup](README.md) with Node 24. Copy the benchmark into the same directory in a clean checkout of `d7639ac` and build each checkout. Alternate the order of the two builds on successive runs.
+Follow the [comparison setup](README.md) with Node 24. Build the candidate and a clean checkout of `d7639ac` with the same [benchmark helpers](README.md#shared-timing). Alternate the order of the two builds on successive runs.
 
 ```sh
 node tests/performance/reaction-updates.mjs

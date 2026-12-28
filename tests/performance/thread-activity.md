@@ -8,7 +8,7 @@ The sidebar requests the 30 most recently active conversations. SQLite sorts by 
 
 ## Reproduce
 
-Run these commands from each checkout with dependencies installed and Node 24. For a comparison checkout, copy just the [benchmark](thread-activity.mjs) to the same relative path.
+Run these commands from each checkout with dependencies installed and Node 24. Copy [the benchmark](thread-activity.mjs) and its [helpers](README.md#shared-timing) to the comparison checkout.
 
 ```sh
 node tests/performance/thread-activity.mjs

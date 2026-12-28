@@ -10,7 +10,7 @@ The [regression tests](../core/agents/agent-presence.test.mjs) upgrade an existi
 
 ## Reproduce
 
-Compare baseline `d7639ac`, migration alone at `87b147e` and the final change on the same machine and Node 24 binary. Copy only [agent-activity.mjs](agent-activity.mjs) to the same path in the earlier checkouts. In each checkout run
+Compare baseline `d7639ac`, migration alone at `87b147e` and the final change on the same machine and Node 24 binary. Copy [the benchmark](agent-activity.mjs) and its [helpers](README.md#shared-timing) to the comparison checkout. In each checkout run
 
 ```sh
 npm ci

@@ -2,15 +2,11 @@
 import { seedProjectChannel } from '../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../helpers/conversation-api.mjs';
+import { medianMs } from './timing.mjs';
 
 const warmup = 2,
   samples = 9;
 const checks = ['/probe?attention_only=1', '/coordination'];
-const median = (values) => {
-  const sorted = values.toSorted((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return +((sorted[mid] + sorted[sorted.length - 1 - mid]) / 2).toFixed(3);
-};
 
 async function measure(f, messages) {
   const { db, call } = f;
@@ -66,9 +62,9 @@ async function measure(f, messages) {
   }
   console.log({
     messages,
-    probe_ms: median(after[0]),
-    coordination_ms: median(after[1]),
-    repeat_ms: median(repeat),
+    probe_ms: medianMs(after[0]),
+    coordination_ms: medianMs(after[1]),
+    repeat_ms: medianMs(repeat),
   });
 }
 

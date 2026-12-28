@@ -2,21 +2,12 @@
 import assert from 'node:assert/strict';
 import { deliveryFixture } from '../helpers/native-server.mjs';
 import { jsonInit } from '../helpers/http.mjs';
+import { measure as sample, timer } from './timing.mjs';
 
 const agents = 3;
 const earlier = '2024-08-01T10:00:00.000Z';
 const closed = '2024-08-01T11:00:00.000Z';
 const later = '2024-08-01T12:00:00.000Z';
-
-function timer() {
-  const cpu = process.threadCpuUsage();
-  const start = performance.now();
-  return () => {
-    const elapsed = performance.now() - start;
-    const { user, system } = process.threadCpuUsage(cpu);
-    return { wall_ms: +elapsed.toFixed(3), cpu_ms: (user + system) / 1000 };
-  };
-}
 
 async function sessions({ call, owner, url }) {
   let agentKey;
@@ -46,18 +37,8 @@ async function sessions({ call, owner, url }) {
 async function measure(db, read, check) {
   // Drop unpinned SQLite pages before the first request. The OS cache may still be warm.
   db.exec('PRAGMA shrink_memory');
-  const samples = [];
-  let first;
-  for (let i = -3; i < 11; i++) {
-    const stop = timer();
-    const result = await read();
-    const elapsed = stop();
-    check(result);
-    first ??= elapsed;
-    if (i >= 0) samples.push(elapsed);
-  }
-  const median = (key) => samples.map((item) => item[key]).sort((a, b) => a - b)[5];
-  return { first, wall_ms: median('wall_ms'), cpu_ms: median('cpu_ms') };
+  const { first, median } = await sample(read, check);
+  return { first, ...median };
 }
 
 async function activity({ db, get, probe }, state, { ack = null, pending = 0 } = {}) {

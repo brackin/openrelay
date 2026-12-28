@@ -23,7 +23,15 @@ import {
   taskRevision,
 } from './task-schemas';
 import { both, type Db, many, maybe, num, one, shape, text } from '../db';
-import { access, activeAssignments, columns, isTask, present, snapshot } from './task-records';
+import {
+  access,
+  activeAssignments,
+  columns,
+  isTask,
+  listViewer,
+  present,
+  snapshot,
+} from './task-records';
 import {
   admitTask,
   taskCompact,
@@ -193,8 +201,9 @@ export const listTasks = operation({
       query.limit + 1,
     );
     const page = rows.slice(0, query.limit);
+    const viewer = listViewer(c);
     const items = page.map(({ task_cursor: _cursor, ...task }) =>
-      present(c, { task }, query.compact ? 'compact' : 'list'),
+      present(viewer, { task }, query.compact ? 'compact' : 'list'),
     );
     return reply({
       items,
@@ -256,14 +265,15 @@ export const readHistory = operation({
   }),
   admit: admitTask,
   run({ env }, { query: { limit, after } }, task) {
+    // Keep an exclusive bound even on the first page so SQLite can seek by
+    // (task_id, revision) instead of walking past every newer snapshot.
     const rows = many(
       env.DB,
       shape({ revision: num, actor_id: text, action: text, created_at: text }),
       `SELECT revision,actor_id,action,created_at FROM workspace_task_history WHERE task_id=?
-      AND (?='0' OR revision<CAST(? AS INTEGER)) ORDER BY revision DESC LIMIT ?`,
+      AND revision<CAST(? AS INTEGER) ORDER BY revision DESC LIMIT ?`,
       task.id,
-      after,
-      after,
+      after === '0' ? maxTaskRevision + 1 : after,
       limit + 1,
     );
     const page = rows.slice(0, limit);

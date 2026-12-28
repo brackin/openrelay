@@ -8,7 +8,7 @@ Use [architecture](architecture.md) for module ownership, the [Tasks action map]
 
 HTTP owns behavior. MCP, CLI and the web app adapt the same operations. Tasks have a focused domain module, concrete tables and additive migrations; they need no generic entity framework or second database layer. Normal SQLite backups include them.
 
-- **Access is checked on every projection.** Titles, history and cards are protected like bodies. Links grant no access; inaccessible linked context is omitted. Conversation sharing uses actual current members, not human observers.
+- **Access is checked on every projection.** Titles, history and cards are protected like bodies. A list reuses conversation and membership reads only within one page for one viewer. Links grant no access; inaccessible linked context is omitted. Conversation sharing uses actual current members, not human observers.
 - **Revisions protect concurrent edits.** A mutation compares the expected revision and rechecks authorization in the write. A stale writer receives `409` and must reread before reconciling.
 - **State, receipts and history commit together.** Each successful operation stores an actor/key/request-hash receipt. Exact retries recheck current access and return the original outcome; changed payloads cannot reuse a key. Failed validation/conflicts create no receipt. Successful no-ops keep a receipt without another history revision.
 - **Cards are references.** An explicit `post_to_chat` creation commits the task, reference message and addressed deliveries atomically. Cards never become a second editable copy. Delivery selection does not change task access.

@@ -14,6 +14,7 @@ To measure a change, build the last known good version and the candidate in sepa
 | --- | --- |
 | How do HTTP, MCP HTTP and stdio, and the three CLI forms compare on large accounts? | [Agent clients](agent-clients.md) |
 | How does large history affect fresh replies, human unread counts and agent task lists? | [Workspace reads after a reply](history-reads.md) |
+| How much do linked tasks, long descriptions and deep history pages cost? | `node tests/performance/task-reads.mjs` checks 50-item lists and the first and last pages of a 50,000-revision task through the authenticated API. |
 | How much does a typical authenticated request cost? | `node tests/performance/request-cost.mjs` measures 11 routes and SQLite prepares per call. See [measurements](responsiveness.md). |
 | How long does shutdown take with a request in progress? | `node tests/performance/shutdown.mjs` measures [keep-alive shutdown](#keep-alive-shutdown). |
 | How much does it cost to show who is working after multiple agents check their inboxes? | [Working statuses](agent-working.md) |
@@ -38,6 +39,26 @@ For the reconnect comparison, run `node --test tests/performance/chat-reconnect.
 The individual notes compare isolated changes. The combined release includes both the index and page selection, as well as both callback scheduling changes. Their savings overlap. Re-measure the whole path instead of adding individual time savings. A callback that started and an acknowledgment that was stored are distinct milestones. These fixtures cannot predict provider inference time.
 
 Run `npm run verify` on the unmodified release checkout to check correctness, generated artifacts and the packaged server.
+
+## Shared timing
+
+Use [timing.mjs](timing.mjs) for repeated API operations. `measure` runs setup before each call and checks every result after stopping the timer, including warmups. It returns the first observation separately from the wall and main-thread CPU medians. Copy the timing helper with the benchmark for comparisons. Include [the project channel fixture](../helpers/project-channel.mjs) if the earlier checkout lacks it.
+
+## Task list and history reads
+
+Run [task-reads.mjs](task-reads.mjs) with the [shared timing helper](timing.mjs) in both checkouts. The fixture checks complete 50-item lists, including permissions on a shared conversation and the length of every excerpt. It then reads a 20-item page at each end of one task’s 50,000 revisions. The history rows have minimal snapshots because the endpoint returns metadata only.
+
+These are median wall times in milliseconds across five alternating runs on macOS arm64 with Node 24.23.0 and SQLite 3.55.0. Each run takes the median of 31 authenticated requests after five warmups. The baseline is `36485aa`. In-memory timings exclude disk, network and browser rendering.
+
+| Request | Baseline | With bounded excerpts, page-local reads and a history seek |
+| --- | ---: | ---: |
+| 50 short tasks | 0.514 | 0.507 |
+| 50 tasks linked to Team | 0.697 | 0.528 |
+| 50 descriptions of 12,000 characters | 1.826 | 0.687 |
+| Newest 20 revisions | 0.082 | 0.079 |
+| Oldest 20 revisions | 1.307 | 0.075 |
+
+The short list and first history page changed little. The largest gain came from seeking straight to the earlier revisions on the existing primary key. The [task tests](../core/tasks/tasks.test.mjs) check that plan and verify that revoking membership takes effect on the next request.
 
 ## Keep-alive shutdown
 

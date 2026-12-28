@@ -6,7 +6,7 @@ Both parts use the same recipient and eligibility conditions within one SQL stat
 
 ## Reproduce
 
-Install dependencies with Node 24.23.0 and run the [summary](notification-summary.mjs) and [unread page](notification-pages.mjs) benchmarks from each revision’s root. Copy the scripts to the same paths in the base checkout.
+Install dependencies with Node 24.23.0 and run the [summary](notification-summary.mjs) and [unread page](notification-pages.mjs) benchmarks from each revision’s root. Copy both scripts and their [helpers](README.md#shared-timing) to the base checkout.
 
 ```sh
 npm run build:server
