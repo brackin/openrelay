@@ -15,8 +15,9 @@ import { forgetIdentityDrafts } from './chat/draft-store.js';
 import { SharedInstructions } from './settings/shared-instructions.js';
 import { WakeDialog } from './settings/wake-dialog.js';
 import { $, wireSkipLink } from './shared/dom.js';
-import { watchPage } from './shared/pwa.js';
+import { watchPage, wireAppViewport } from './shared/pwa.js';
 import { wireSubmitShortcut } from './shared/submit-shortcut.js';
+wireAppViewport();
 wireSubmitShortcut();
 onSignedOut(handleError);
 const reload = () => refresh({ force: true });
@@ -184,16 +185,39 @@ async function refreshAgents(current) {
     if (current()) renderAgents();
   }
 }
-/** Shows the shared instructions and, for the owner, the agents; then clears a refresh error. @param {() => boolean} current */
+/** @param {() => boolean} current */
+async function loadAgents(current) {
+  if (!isOwner()) return true;
+  const first = !state.observedAt;
+  const loaded = await refreshAgents(current);
+  // Resolve a saved link on the first successful snapshot, including after a retry.
+  if (first && loaded && current()) await openSettingsLink();
+  return loaded;
+}
+/** @param {() => boolean} current */
+async function loadInstructions(current) {
+  const skill = await shared.latest();
+  if (!current()) return;
+  const first = !shared.current;
+  shared.display(skill);
+  if (
+    first &&
+    shared.editing &&
+    !location.hash &&
+    !mailbox.agent &&
+    !document.querySelector('dialog[open]')
+  )
+    location.hash = 'instructions';
+}
+/** Render each section as soon as its request finishes. @param {() => boolean} current */
 async function loadPage(current) {
   const [skill, agents] = await Promise.allSettled([
-    shared.latest(),
-    isOwner() ? refreshAgents(current) : Promise.resolve(true),
+    loadInstructions(current),
+    loadAgents(current),
   ]);
   if (!current()) return;
   if (agents.status === 'rejected') throw agents.reason;
   if (skill.status === 'rejected') throw skill.reason;
-  shared.display(skill.value);
   if (!agents.value) return;
   if (state.errorScope !== 'action') setError();
 }
@@ -284,30 +308,27 @@ function findAgent(id) {
   if (!agent) setError('This agent is not available in your workspace.');
   return agent;
 }
-function openSetupLink() {
-  if (location.hash === '#connect-agent') connection.openConnection();
-  if (location.hash === '#first-agent') connection.openConnection(firstAgent());
+/** @param {string | null} id */
+function openAgentLink(id) {
+  if (location.hash === '#connect-agent') return connection.openConnection();
+  if (location.hash === '#first-agent')
+    return connection.openConnection(state.agents.length === 1 ? state.agents[0] : null);
+  if (!id || details.detailAgent?.id === id) return;
+  const agent = findAgent(id);
+  if (agent) details.openAgent(agent);
 }
-function firstAgent() {
-  return state.agents.length === 1 ? state.agents[0] : undefined;
-}
-async function routeSettings() {
-  renderSettingsView(true);
-  if (!state.me) return;
-  const id = new URLSearchParams(location.hash.slice(1)).get('agent');
+async function openSettingsLink() {
+  if (!state.me || (isOwner() && !state.observedAt)) return;
   if ($('dialog#agent-dialog').open && settingsView() !== 'agents')
     $('dialog#agent-dialog').close();
-  if (id && isOwner()) {
-    const agent = findAgent(id);
-    if (agent && details.detailAgent?.id !== id) details.openAgent(agent);
-  }
-  if (isOwner()) openSetupLink();
-  await consumeWakeLink();
+  const params = new URLSearchParams(location.hash.slice(1));
+  if (isOwner()) openAgentLink(params.get('agent'));
+  await consumeWakeLink(params);
 }
-async function consumeWakeLink() {
-  const params = new URLSearchParams(location.hash.slice(1)),
-    id = params.get('wake-agent');
-  if (!id || !state.me) return;
+/** @param {URLSearchParams} params */
+async function consumeWakeLink(params) {
+  const id = params.get('wake-agent');
+  if (!id) return;
   if (!isOwner()) {
     setError('Only the owner can configure wake-ups.');
     return;
@@ -325,7 +346,8 @@ async function consumeWakeLink() {
 
 wireSkipLink();
 window.addEventListener('hashchange', () => {
-  void routeSettings();
+  renderSettingsView(true);
+  void openSettingsLink();
   if (directory.expanded || retryDelay) void refresh();
 });
 async function boot() {
@@ -349,10 +371,8 @@ async function boot() {
     $('#load-error').hidden = true;
     $('#workspace').hidden = false;
     renderSettingsView();
+    if (!isOwner()) void openSettingsLink();
     await reload();
-    if (!state.me) return;
-    if (shared.editing && !location.hash) location.hash = 'instructions';
-    await routeSettings();
   } catch (error) {
     if (epoch === state.epoch) showSignedOut(error.status === 401 ? '' : error.message);
   }
@@ -393,6 +413,7 @@ watchPage(() => {
 window.addEventListener('focus', badge.refresh);
 window.addEventListener('offline', () => {
   resumeSettings();
-  if (state.me) setError('You’re offline. Your draft is kept on this page.', 'refresh');
+  if (state.me && state.errorScope !== 'action')
+    setError('You’re offline. Reconnect to save changes.', 'refresh');
 });
 void boot();

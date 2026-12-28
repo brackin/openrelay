@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { captureProof, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 import {
+  routeOnce,
   dispatchOnline,
   nativeBrowserFixture,
   waitForAppIdle,
@@ -529,9 +530,9 @@ test(
     await page.locator('[data-agent-id="muse"]').waitFor();
     await waitForAppIdle(page);
     assert.equal(calls(), 1);
-    await page.route('**/agents/receiving*', (route) => route.fulfill({ status: 503, json: {} }), {
-      times: 1,
-    });
+    await routeOnce(page, '**/agents/receiving*', (route) =>
+      route.fulfill({ status: 503, json: {} }),
+    );
     await page.clock.fastForward(15000);
     await warning.waitFor();
     await waitForAppIdle(page);

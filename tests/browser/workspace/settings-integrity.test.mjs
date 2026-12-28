@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
   browserTest,
+  dispatchOnline,
   holdRequest,
   routeOnce,
   waitForAppIdle,
@@ -12,6 +13,103 @@ async function settings(f, view = 'access') {
   await f.page.goto(f.base + '/agents.html#' + view);
   await f.page.locator('#workspace').waitFor();
 }
+
+browserTest(
+  'opening the shared editor uses the preview version and protects an open draft',
+  async (f) => {
+    const { page, owner, base } = f;
+    await settings(f, 'instructions');
+    await waitForAppIdle(page);
+    const publish = async (version, instructions) => {
+      const result = await page.request.put(base + '/api/v1/coordination', {
+        headers: { Authorization: 'Bearer ' + owner.access_key },
+        data: { expected_version: version, instructions },
+      });
+      assert.ok(result.ok());
+      await dispatchOnline(page);
+      await waitForAppIdle(page);
+    };
+    await publish(1, 'Check the source first.');
+    assert.equal(await page.innerText('#skill-preview'), 'Check the source first.');
+    await page.click('#edit-skill');
+    assert.equal(await page.inputValue('#skill-instructions'), 'Check the source first.');
+    assert.ok(await page.isHidden('#version-conflict'));
+    await page.fill('#skill-instructions', 'My draft');
+    await publish(2, 'Share the link.');
+    assert.equal(await page.inputValue('#skill-instructions'), 'My draft');
+    assert.ok(await page.isVisible('#version-conflict'));
+  },
+);
+
+browserTest(
+  'a slow instruction load cannot dismiss a mailbox opened from diagnostics',
+  async (f) => {
+    const { page, muse } = f;
+    const delayed = await holdRequest(page, '**/api/v1/coordination');
+    await settings(f, 'receiving');
+    try {
+      await delayed.requested;
+      await page.locator(`[data-mailbox-agent="${muse.principal.id}"]`).click();
+      await page.locator('.agent-mailbox').waitFor();
+    } finally {
+      delayed.release();
+    }
+    await waitForAppIdle(page);
+    assert.ok(await page.isVisible('.agent-mailbox'));
+  },
+);
+
+browserTest('the instructions editor is ready before the agent list responds', async (f) => {
+  const { page } = f;
+  const delayed = await holdRequest(page, '**/api/v1/agents/receiving*');
+  await settings(f, 'instructions');
+  try {
+    await waitForAppIdle(page, await delayed.requested);
+    assert.ok(await page.isVisible('#edit-skill'));
+    await page.click('#edit-skill');
+    await page.fill('#skill-instructions', 'New draft');
+  } finally {
+    delayed.release();
+  }
+  await waitForAppIdle(page);
+  assert.equal(await page.inputValue('#skill-instructions'), 'New draft');
+});
+
+browserTest('retrying the first agent list request resumes the selected profile', async (f) => {
+  const { page, muse } = f;
+  await routeOnce(page, '**/api/v1/agents/receiving*', (route) => route.abort('connectionreset'));
+  await settings(f, 'agent=' + muse.principal.id);
+  await page.click('#retry-refresh');
+  await waitForAppIdle(page);
+  assert.ok(await page.isVisible('#agent-dialog'));
+  assert.equal(await page.innerText('#agent-detail-title'), 'Muse');
+});
+
+browserTest(
+  'a profile draft cannot overwrite a change from another tab after refreshing',
+  async (f) => {
+    const { page, owner, muse, base } = f;
+    await settings(f, 'agent=' + muse.principal.id);
+    await page.click('#agent-edit summary');
+    await page.fill('#agent-profile-name', 'Unsaved name');
+    const url = base + '/api/v1/principals/' + muse.principal.id;
+    const changed = await page.request.patch(url, {
+      headers: { Authorization: 'Bearer ' + owner.access_key },
+      data: { name: 'Updated elsewhere' },
+    });
+    assert.ok(changed.ok());
+    await dispatchOnline(page);
+    await waitForAppIdle(page);
+    assert.equal(await page.innerText('#agent-detail-title'), 'Updated elsewhere');
+    assert.equal(await page.inputValue('#agent-profile-name'), 'Unsaved name');
+    const save = page.waitForResponse(url);
+    await page.click('#agent-profile-save');
+    assert.equal((await save).status(), 409);
+    await page.locator('#agent-detail-error').waitFor();
+    assert.equal(await page.inputValue('#agent-profile-name'), 'Unsaved name');
+    assert.equal(await page.innerText('#agent-detail-title'), 'Updated elsewhere');
+  },
+);
 
 browserTest(
   'history export includes the directory even if the Settings roster has not loaded',

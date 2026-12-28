@@ -14,7 +14,7 @@ import { withMessageMetadata, withPageMetadata } from './message-metadata';
 import { reactionCursor, reactionUpdates, updates } from './reactions';
 import { heldVersion, wakePolicy } from '../agents/coordination';
 import { sendMessage } from './send-message';
-import { projectMessagePage, agentReads, attentionOnly, messagePaging } from './message-pages';
+import { agentReads, attentionOnly, messagePaging } from './message-pages';
 import {
   compact,
   flag,
@@ -163,21 +163,17 @@ export const readInbox = operation({
     const { env, p } = caller;
     const turn = caller.request.headers.get('X-OpenRelay-Turn');
     const managed = caller.request.headers.get('X-OpenRelay-Managed') === '1';
-    const inbox = withPageMetadata(
-      env,
-      p,
-      listInbox(env.DB, p.id, {
-        ...query,
-        turn: turn === null ? undefined : hash(turn),
-        managed,
-      }),
-    );
+    const inbox = listInbox(env.DB, p.id, {
+      ...query,
+      turn: turn === null ? undefined : hash(turn),
+      managed,
+    });
     const reaction_updates = reactionUpdates(env, p, {
       after: query.reaction_after ?? null,
       limit: query.reaction_limit,
     });
-    const output = projectMessagePage(
-      env,
+    const output = withPageMetadata(
+      caller,
       {
         ...inbox,
         ...(managed ? { claims: true } : {}),
@@ -190,7 +186,7 @@ export const readInbox = operation({
       query.compact,
     );
     if (p.kind === 'agent') recordInboxCheck(env, p.id);
-    recordMessageReads(env, p, inbox.items);
+    recordMessageReads(env, p, output.items);
     return reply(output);
   },
 });

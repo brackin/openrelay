@@ -53,6 +53,7 @@ pushButton.addEventListener('click', () => {
 
 // OpenRelay CLI updates: the CLI this workspace offers and whether agents may update their own.
 const selfUpdate = $('input#cli-self-update');
+const cliUpdates = $('details#cli-updates');
 /** @type {string | null} */
 let cliVersion = null;
 let checkingCLI = false;
@@ -66,7 +67,7 @@ function renderSelfUpdate({ allowed, updated_at }) {
   policyVersion = updated_at ?? '0';
   selfUpdate.checked = allowed;
   selfUpdate.disabled = false;
-  $('#cli-updates').setAttribute('aria-busy', 'false');
+  cliUpdates.setAttribute('aria-busy', 'false');
   const offered = cliVersion ? `CLI ${cliVersion}. ` : '';
   cliStatus(
     offered +
@@ -75,41 +76,37 @@ function renderSelfUpdate({ allowed, updated_at }) {
         : 'Automatic updates are off.'),
   );
 }
-$('details#cli-updates').addEventListener('toggle', loadSelfUpdate);
-
-function needsRelease() {
-  return (
-    isOwner() &&
-    $('details#cli-updates').open &&
-    selfUpdate.disabled &&
-    cliVersion === null &&
-    !checkingCLI
-  );
-}
-async function loadSelfUpdate() {
-  if (!needsRelease()) return;
+cliUpdates.addEventListener('toggle', () => {
+  if (isOwner() && cliUpdates.open && selfUpdate.disabled && !checkingCLI) void loadSelfUpdate();
+});
+/** @param {{allowed:boolean, message:string}} [attempt] */
+async function loadSelfUpdate(attempt) {
   checkingCLI = true;
+  cliUpdates.setAttribute('aria-busy', 'true');
+  cliStatus('Checking CLI version…');
   const epoch = state.epoch;
   try {
     const release = await api('/client/release');
     if (epoch !== state.epoch) return;
     cliVersion = typeof release.version === 'string' ? release.version : null;
     renderSelfUpdate(release.self_update);
+    if (attempt && attempt.allowed !== selfUpdate.checked)
+      cliStatus('The setting wasn’t saved. ' + attempt.message);
   } catch (error) {
-    if (epoch !== state.epoch) return;
-    if (unauthorized(error)) return;
-    $('#cli-updates').setAttribute('aria-busy', 'false');
+    if (epoch !== state.epoch || unauthorized(error)) return;
+    cliUpdates.setAttribute('aria-busy', 'false');
     cliStatus('Couldn’t check CLI updates. Close and reopen this section to try again.');
   } finally {
     checkingCLI = false;
   }
 }
 selfUpdate.addEventListener('change', async () => {
-  if (!isOwner()) return;
+  if (!isOwner() || selfUpdate.disabled) return;
   const allowed = selfUpdate.checked,
     epoch = state.epoch;
   selfUpdate.disabled = true;
-  $('#cli-updates').setAttribute('aria-busy', 'true');
+  checkingCLI = true;
+  cliUpdates.setAttribute('aria-busy', 'true');
   cliStatus('Saving…');
   try {
     const result = await api('/client/self-update', {
@@ -119,15 +116,18 @@ selfUpdate.addEventListener('change', async () => {
     });
     if (epoch === state.epoch) renderSelfUpdate(result.self_update);
   } catch (error) {
-    if (epoch !== state.epoch) return;
-    renderSelfUpdate({ allowed: !allowed, updated_at: policyVersion });
-    if (!unauthorized(error)) cliStatus('The setting wasn’t saved. ' + error.message);
+    if (epoch !== state.epoch || unauthorized(error)) return;
+    // A lost response can mean the server already advanced the policy version.
+    selfUpdate.checked = !allowed;
+    await loadSelfUpdate({ allowed, message: error.message });
+  } finally {
+    checkingCLI = false;
   }
 });
 
 export function resetPreferences() {
   badge.setIdentity(null);
-  $('details#cli-updates').open = false;
+  cliUpdates.open = false;
   selfUpdate.disabled = true;
   cliVersion = null;
 }

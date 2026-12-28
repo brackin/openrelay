@@ -1,6 +1,7 @@
 import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { holdFirst, savedDrafts } from '../../helpers/chat-browser.mjs';
+import { feed, untilFeed } from '../../helpers/inbox.mjs';
 import {
   signOut,
   browserTest,
@@ -153,8 +154,35 @@ browserTest('an Inbox message whose conversation fails to load stays unread', as
   });
   await item.getByText('Please read me').click();
   await page.getByText('Down for a moment').first().waitFor();
-  await page.waitForTimeout(500);
+  await waitForAppIdle(page);
   assert.deepEqual(marked, []);
+  assert.equal((await feed(f)).unread_count, 1);
+});
+
+browserTest('a failed Inbox thread load keeps the reply unread until retry', async (f) => {
+  const { page, owner, muse } = f;
+  const root = await f.send(owner, 'Review window');
+  const reply = await f.send(muse, 'Please confirm', {
+    reply_to: root.id,
+    mentions: [owner.principal.id],
+  });
+  await f.start();
+  await page.locator('#inbox-link').click();
+  const held = await holdFirst(
+    page,
+    (request) => new URL(request.url()).pathname === '/api/v1/topics/' + root.id,
+  );
+  await page.locator(`.inbox-item[data-inbox-message="${reply.id}"]`).click();
+  await held.reached;
+  await held.release(true);
+  await waitForAppIdle(page);
+  assert.equal((await feed(f)).unread_count, 1);
+  const item = page.locator(`#topic-messages .message[data-message="${reply.id}"]`);
+  assert.equal(await item.count(), 0);
+  assert.ok(await page.locator('#retry-refresh').isVisible());
+  await page.locator('#retry-refresh').click();
+  await item.waitFor();
+  await untilFeed(f, (snapshot) => snapshot.unread_count === 0);
 });
 
 browserTest('signing out forgets drafts even when the session has already ended', async (f) => {

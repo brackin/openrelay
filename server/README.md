@@ -4,7 +4,7 @@ One Node.js 24 process with SQLite runs locally or behind an HTTPS proxy (see th
 
 ## Conventions
 
-- `assets.mjs` serves only allowlisted top-level files, hashed bundles, preset avatars and skill references. Each host keeps up to 128 content ETags. It checks the opened file’s device, inode, size and nanosecond modification and change times before reusing a validator for HEAD or a matching conditional request. File bodies stay out of the cache.
+- `assets.mjs` serves only allowlisted top-level files, hashed bundles, preset avatars and skill references. Hashed bundles return 406 if the client refuses every available encoding. HEAD reports the selected representation’s size. Each host keeps up to 128 content ETags. It checks the opened file’s device, inode, size and nanosecond modification and change times before reusing a validator for HEAD or a matching conditional request. File bodies stay out of the cache.
 - Every outbound webhook (wake dispatch and MCP event callbacks) goes through `webhook-fetch.mjs`, which pins DNS to public addresses and bounds size and time.
 - Only one server process may use a database file. `tx()` in `sqlite.mjs` runs a synchronous function in one `BEGIN IMMEDIATE` transaction; never `await` inside it.
 - During shutdown, `close()` stops listening and rechecks for idle keep-alive connections as responses finish or disconnect. It defers that check while another reply is buffered, including pipelined replies. Unfinished connections still have a three-second grace period. Keep handlers and background work tracked separately so storage stays open even after a disconnect.
@@ -17,7 +17,7 @@ One Node.js 24 process with SQLite runs locally or behind an HTTPS proxy (see th
 | File | Kind | Responsibility |
 | --- | --- | --- |
 | `start.mjs` | Entry point | Process entry: reads the environment (mapping legacy `AGENTGRAM_*` names), reads the packaged revision when present, loads the bundled worker and wires the database, assets and signals into the server. |
-| `app.mjs` | Adapter | Adapts Node HTTP to the shared worker, wires storage and services, and owns graceful shutdown. When an SSE response stalls, the adapter stops reading ahead so the hub’s queue limit can free the connection slot for a reconnect. |
+| `app.mjs` | Adapter | Connects Node HTTP to the shared worker, storage and services. Drains buffered responses on shutdown. A stalled SSE connection stops reading ahead. If its queue fills, the hub aborts the stream to release both the socket and the subscription slot. |
 | `assets.mjs` | Library | Allowlisted static public asset server with Brotli/gzip negotiation and content-ETag caching. |
 | `sqlite.mjs` | Adapter | Opens the native SQLite connection with WAL and foreign keys, runs `tx()` transactions and applies migrations. |
 | `sse-hub.mjs` | Library | Separate body-free streams for browser `change` events at `/api/v1/browser/events` and per-agent `inbox` events at `/api/v1/receiver/events`. Targeted wakes look up the recipient’s streams directly. Broadcasts and heartbeats visit every stream. Each batch checks authorization once per selected token. Both hubs limit connections, debounce bursts, evict slow clients and drain on shutdown. |

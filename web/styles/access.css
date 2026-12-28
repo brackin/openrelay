@@ -52,16 +52,7 @@
   display: none;
 }
 .show-disabled {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-height: var(--control-height);
   margin-top: var(--space-2);
-  cursor: pointer;
-}
-.show-disabled input {
-  margin: 0;
-  accent-color: var(--accent);
 }
 .access-keys {
   scroll-margin-top: var(--space-2);
@@ -244,7 +235,7 @@
   position: relative;
 }
 @media (max-width: 720px), (any-pointer: coarse) {
-  .access-section :is(.button, .text-button, .show-disabled, .contact-options summary) {
+  .access-section :is(.button, .contact-options summary) {
     min-height: var(--touch-target);
   }
 }

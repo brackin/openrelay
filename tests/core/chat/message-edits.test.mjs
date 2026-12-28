@@ -109,6 +109,23 @@ test('the sender edits their own text; the message keeps its place, recipients a
   );
 });
 
+test('an edit arriving slowly cannot overwrite a newer revision even when the text was restored', async (t) => {
+  const f = await conversationFixture(t);
+  const sent = await f.createMessage({ to: [f.b.id], content: 'Original' });
+  const result = await f.callDuringBody(
+    '/messages/' + sent.id,
+    { method: 'PATCH', body: { content: 'Slow edit' } },
+    async () => {
+      await expectStatus(200, edit(f, sent, 'Revised'));
+      await expectStatus(200, edit(f, sent, 'Original'));
+    },
+  );
+  assert.equal(result.status, 409);
+  assert.equal(result.data.error.code, 'version_conflict');
+  assert.equal(count(f, 'SELECT COUNT(*) AS n FROM message_edits'), 2);
+  assert.equal((await f.call('/messages/' + sent.id)).data.message.content, 'Original');
+});
+
 test('only the sender edits, only text, and only with content a send would take', async (t) => {
   const f = await conversationFixture(t),
     human = await f.identity('viewer', 'human');

@@ -221,7 +221,8 @@ const cardLabel = (task, taken, owner) =>
  * @param {{name:(id:string|null)=>string, face:Owner['face'], unavailable?:boolean}} options */
 function paintTaskCard(card, task, { name, face, unavailable = false }) {
   const owner = task ? name(task.accepted_by || task.requested_to) : '';
-  const signature = JSON.stringify([task, unavailable, owner]);
+  // The card already identifies its task. Don't serialize full task bodies into chat.
+  const signature = JSON.stringify([task?.revision, unavailable, owner, task && isOverdue(task)]);
   if (card.dataset.signature === signature) return;
   card.dataset.signature = signature;
   const { taken, pickedUp } = claimOf(card, task);

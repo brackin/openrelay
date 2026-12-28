@@ -1,6 +1,43 @@
 import assert from 'node:assert/strict';
-import { browserTest, topicButton } from '../../helpers/native-browser.mjs';
+import { browserTest, holdRequest, topicButton } from '../../helpers/native-browser.mjs';
 import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
+
+browserTest(
+  'Space opens a thread even when the original is marked read during the keypress',
+  async ({ page, send, muse, grok, signIn, base }, t) => {
+    const root = await send(muse, 'Release discussion');
+    await send(grok, 'I can review', { reply_to: root.id });
+    await signIn();
+    const mark = await holdRequest(page, '**/api/v1/browser/read');
+    t.after(mark.release);
+    await page.goto(base + '/');
+    await mark.requested;
+    const trigger = topicButton(page, root);
+    await trigger.getByLabel('2 unread messages in this thread').waitFor();
+    await trigger.focus();
+    await page.keyboard.down('Space');
+    mark.release();
+    await trigger.getByLabel('1 unread message in this thread').waitFor();
+    await page.keyboard.up('Space');
+    await page.locator('#topic-messages .message').waitFor();
+  },
+);
+
+browserTest(
+  'clicking the reply count opens the thread even when another reply arrives mid-click',
+  async ({ page, send, owner, muse, start }) => {
+    const root = await send(owner, 'Release discussion');
+    await send(muse, 'I can review', { reply_to: root.id });
+    await start();
+    const trigger = topicButton(page, root);
+    await trigger.getByText('1 reply', { exact: true }).hover();
+    await page.mouse.down();
+    const reply = await send(muse, 'Review complete', { reply_to: root.id });
+    await trigger.getByText('2 replies', { exact: true }).waitFor();
+    await page.mouse.up();
+    await page.locator(`#topic-messages .message[data-message="${reply.id}"]`).waitFor();
+  },
+);
 
 browserTest(
   'reply participant pills update live without opening branches, with consistent people and agent identity',

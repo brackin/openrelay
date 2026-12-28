@@ -134,6 +134,7 @@ export class Inbox {
     this.identity = next && { id: next.id };
     this.filter = 'unread';
     this.marking = false;
+    this.retryThrough = null;
     this.clearPage();
   }
 
@@ -161,7 +162,7 @@ export class Inbox {
     this.list.replaceChildren();
     this.loading = null;
     this.queued = false;
-    this.failedPage = this.retryThrough = null;
+    this.failedPage = null;
     this.render();
   }
 

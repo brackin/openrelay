@@ -4,6 +4,7 @@
 // Keep periodic checks available and report when the realtime path goes away.
 import { backoff, pause } from '../shared/private-state.mjs';
 import { route } from '../shared/routes.mjs';
+import { retryAfterDelay } from '../shared/transport.mjs';
 
 const PERMANENT = new Set([401, 403, 404, 405, 501]);
 const MAX_BACKOFF = 30000;
@@ -38,7 +39,7 @@ async function readEvents(body, onEvent) {
 }
 
 /**
- * One SSE connection attempt. Return the status that ended it.
+ * One SSE connection attempt. Keep the server's cooldown when a proxy or hub is busy.
  * @param {{ url: string, token: string, signal: AbortSignal, fetchImpl: typeof fetch, onEvent: (name:string)=>void }} params
  */
 async function connectOnce({ url, token, signal, fetchImpl, onEvent }) {
@@ -54,9 +55,12 @@ async function connectOnce({ url, token, signal, fetchImpl, onEvent }) {
     !response.headers.get('content-type')?.startsWith('text/event-stream')
   ) {
     await response.body?.cancel();
-    return response.status;
+    return {
+      status: response.status,
+      cooldown: retryAfterDelay(response.headers.get('Retry-After')),
+    };
   }
-  return readEvents(response.body, onEvent);
+  return { status: await readEvents(response.body, onEvent), cooldown: 0 };
 }
 
 /** @typedef {(issue:{code:string,status:number}|null)=>Promise<void>} SaveIssue */
@@ -102,13 +106,13 @@ export function startEventStream({
   const { report, flush } = streamStatus(onIssue);
   const task = (async () => {
     for (let failures = 0; !combined.aborted;) {
-      let status = 0;
+      let outcome = { status: 0, cooldown: 0 };
       const connection = new AbortController();
       const attemptSignal = AbortSignal.any([combined, connection.signal]);
       // A live server emits heartbeats every 20 seconds.
       const idle = setTimeout(() => connection.abort(), 60000);
       try {
-        status = await connectOnce({
+        outcome = await connectOnce({
           url,
           token: identity.token,
           signal: attemptSignal,
@@ -131,14 +135,14 @@ export function startEventStream({
         clearTimeout(idle);
       }
       if (combined.aborted) break;
+      const { status, cooldown } = outcome;
       if (PERMANENT.has(status)) {
         report(status);
         break;
       }
       const delay = backoff(failures++, 1000, MAX_BACKOFF);
       if (failures === DEGRADED_AFTER) report(0);
-      // The hub requests a 30-second cooldown at its connection limit.
-      await pause(status === 429 ? MAX_BACKOFF : delay, combined);
+      await pause(Math.max(cooldown, status === 429 ? MAX_BACKOFF : delay), combined);
     }
   })();
   return {

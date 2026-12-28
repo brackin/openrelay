@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { captureProof, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 import {
+  routeOnce,
   browserTest,
   holdRequest,
   nativeBrowserFixture as fixture,
@@ -346,7 +347,7 @@ browserTest(
     await warning.waitFor({ state: 'hidden' });
     await waitForAppIdle(page);
 
-    await page.route(endpoint, (route) => route.abort('connectionreset'), { times: 1 });
+    await routeOnce(page, endpoint, (route) => route.abort('connectionreset'));
     await refresh.click();
     await warning.waitFor();
     assert.match(await page.innerText('#agent-list'), /Status unavailable/);

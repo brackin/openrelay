@@ -106,6 +106,27 @@ browserTest(
   },
 );
 
+browserTest('loaded history cannot crowd a new message out of the unread batch', async (f) => {
+  const { page, owner, muse } = f;
+  for (let i = 0; i < 100; i++) await f.send(owner, 'Earlier post ' + i);
+  await f.start();
+  for (const count of [60, 90, 100]) {
+    await page.locator('#more-messages').dispatchEvent('click');
+    await page
+      .locator('#messages .message')
+      .nth(count - 1)
+      .waitFor();
+    await waitForAppIdle(page);
+  }
+  const latest = await f.send(muse, 'New arrival');
+  await page.locator(`#messages .message[data-message="${latest.id}"]`).waitFor();
+  await waitUntil(
+    () => summary(f),
+    (result) => !result.conversations.length,
+    'the latest post was marked seen after paging through history',
+  );
+});
+
 browserTest(
   'visible DM replies clear unread inline; new-on-arrival markers persist only for that visit',
   { timeout: 60000 },

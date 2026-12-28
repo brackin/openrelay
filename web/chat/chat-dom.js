@@ -145,6 +145,7 @@ export function setDraftLabel(host, label) {
   marker.classList.toggle('is-warning', label !== 'Draft');
   setText(marker, label);
   if (!previous) host.append(marker);
+  return marker;
 }
 // A row's unread dot, kept while it shows. arriving marks a new dot to fade in.
 /** @param {Element} host @param {{ show: unknown, count?: number, arriving?: boolean }} dot */

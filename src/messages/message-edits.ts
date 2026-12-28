@@ -11,7 +11,7 @@ import { readableMessage } from './message-routes';
 import { withMessageMetadata } from './message-metadata';
 import { isMessageText } from '../../scripts/shared/message-text.mjs';
 import { textRefusal } from './message-input';
-import { many, maybe, num, one, parseJsonColumn, run, shape, text, tx } from '../db';
+import { many, maybe, num, one, parseJsonColumn, run, shape, text } from '../db';
 import {
   identifier,
   ifMatch,
@@ -38,36 +38,26 @@ function ownText(env: Env, p: Principal, messageId: string) {
   return message;
 }
 
-/** Replaces a message's content, keeping the one it had. Identical content changes nothing. Call inside tx. */
-function replaceContent(env: Env, messageId: string, content: string) {
-  const stored = one(
-    env.DB,
-    shape({ content: text, edited_at: maybe(text) }),
-    'SELECT content,edited_at FROM messages WHERE id=?',
-    messageId,
-  );
-  const next = JSON.stringify(content);
-  if (stored === null || stored.content === next) return false;
+/** The operation's write transaction also covers the immutable edit history. */
+function replaceContent(env: Env, current: ReturnType<typeof ownText>, next: string) {
+  const previous = current.edited_at === null ? 0 : Date.parse(current.edited_at);
   const edited = one(
     env.DB,
-    shape({ edited_at: text }),
-    `UPDATE messages SET content=?, edited_at=? WHERE id=?
-    RETURNING edited_at`,
+    isMessageRow,
+    'UPDATE messages SET content=?, edited_at=? WHERE id=? RETURNING *',
     next,
-    new Date(
-      Math.max(Date.now(), stored.edited_at !== null ? Date.parse(stored.edited_at) + 1 : 0),
-    ).toISOString(),
-    messageId,
+    new Date(Math.max(Date.now(), previous + 1)).toISOString(),
+    current.id,
   );
-  if (edited === null) return false;
+  if (!edited) throw new Error('Message edit was not stored.');
   run(
     env.DB,
     'INSERT INTO message_edits(message_id,previous_content,edited_at) VALUES (?,?,?)',
-    messageId,
-    stored.content,
+    current.id,
+    current.content,
     edited.edited_at,
   );
-  return true;
+  return edited;
 }
 
 const editMessage = operation({
@@ -107,27 +97,18 @@ const editMessage = operation({
       .describe('false when the content was already this text, so nothing changed.'),
   }),
   run({ env, p, request }, { body: { content } }, message) {
-    const changed = tx(env.DB, () => {
-      const current = ownText(env, p, message.id);
-      if (current.content !== message.content && current.content !== JSON.stringify(content))
-        fail(
-          409,
-          'version_conflict',
-          'This message changed while the edit was being submitted. Read it again.',
-        );
-      checkVersion(
-        request,
-        one(
-          env.DB,
-          shape({ edited_at: maybe(text) }),
-          'SELECT edited_at FROM messages WHERE id=?',
-          message.id,
-        )?.edited_at ?? '0',
+    const current = ownText(env, p, message.id);
+    checkVersion(request, current.edited_at ?? '0');
+    const next = JSON.stringify(content);
+    const changed = current.content !== next;
+    // The text may have been edited and restored while the request body was arriving.
+    if (changed && (current.edited_at !== message.edited_at || current.content !== message.content))
+      fail(
+        409,
+        'version_conflict',
+        'This message changed while the edit was being submitted. Read it again.',
       );
-      return replaceContent(env, message.id, content);
-    });
-    const saved =
-      one(env.DB, isMessageRow, 'SELECT * FROM messages WHERE id=?', message.id) ?? message;
+    const saved = changed ? replaceContent(env, current, next) : current;
     const [decorated] = withMessageMetadata(env, p, [decodeMessage(saved)]);
     return reply({ message: decorated, changed });
   },

@@ -7,7 +7,7 @@ import { $, button, el } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
 import { testMessage } from '../settings/first-agent.js';
 import { TASK_ID } from '../tasks/task-cards.js';
-import { validTask } from '../tasks/task-list.js';
+import { validTask } from '../tasks/task-refresh.js';
 import { draft, hasDraft } from './chat-drafts.js';
 import { directAgent } from './chat-presence.js';
 import { recipients, selectedThread } from './chat-people.js';

@@ -15,47 +15,35 @@ import { loadFeed } from './chat-history.js';
 import { offerFirstRequest, offerTaskFollowUp } from './chat-first-request.js';
 import { closeTopic, openTopic, selectConversation, setNavigationOpen } from './chat-navigation.js';
 
+// A slow message lookup must not open a discussion or show an error in a later view.
+/** @param {Chat} chat @param {string} id */
+async function lookupMessage({ state, api }, id) {
+  const current = stillOpen(state, { thread: true });
+  try {
+    const { message } = await api('/messages/' + encodeURIComponent(id));
+    if (current()) return message;
+  } catch (error) {
+    if (current()) throw error;
+  }
+}
+
+/** @param {Chat} chat @param {string} id */
+async function loadConversation(chat, id) {
+  // selectConversation changes the selection synchronously and handles load errors itself.
+  const loading = selectConversation(chat, id);
+  const current = stillOpen(chat.state, { thread: true });
+  await loading;
+  return current() && chat.state.feed.loaded && chat.state.selected === id;
+}
+
 /** @param {Chat} chat @param {{ id: string }} target */
 export async function openTaskDiscussion(chat, target) {
-  const { state, api } = chat;
-  const epoch = state.epoch,
-    current = stillOpen(state);
-  const { message } = await api('/messages/' + encodeURIComponent(target.id));
-  if (!current()) return;
-  await selectConversation(chat, message.thread_id);
-  if (epoch !== state.epoch || state.selected !== message.thread_id) return;
-  if (selectedThread(state)?.kind === 'direct') {
-    await openMessageTarget(chat, message);
-    return;
-  }
-  await openTopic(chat, message.topic_root_id || message.id);
+  const message = await lookupMessage(chat, target.id);
+  if (!message || !(await loadConversation(chat, message.thread_id))) return;
+  if (selectedThread(chat.state)?.kind === 'direct') await openMessageTarget(chat, message);
+  else await openTopic(chat, message.topic_root_id || message.id);
 }
-// A check that a message jump is still wanted: the identity and the conversation it opened, and
-// once it follows a reply thread or pages a direct conversation, that thread too.
-/** @param {ChatState} state */
-function messageJump(state) {
-  const epoch = state.epoch;
-  let selection = state.selection;
-  /** @type {number | null} */
-  let branchSelection = null;
-  return {
-    current: () =>
-      epoch === state.epoch &&
-      selection === state.selection &&
-      (branchSelection === null || branchSelection === state.branchSelection),
-    followConversation() {
-      selection = state.selection;
-    },
-    followThread() {
-      branchSelection = state.branchSelection;
-    },
-  };
-}
-/** @typedef {ReturnType<typeof messageJump>} MessageJump */
-/** @param {ChatState} state @param {string} threadId */
-function conversationLoaded(state, threadId) {
-  return state.selected === threadId && state.feed.loaded;
-}
+
 // Which way to page a direct conversation toward a message: newer history for a later one, else
 // older history while there is any.
 /** @param {ChatState} state @param {MessageTarget} target @returns {'latest' | 'older' | null} */
@@ -68,16 +56,22 @@ function directPageToward(state, target) {
 function feedCursor(state, mode) {
   return mode === 'latest' ? state.feed.latestSeq : state.feed.olderCursor;
 }
-// Pages a direct conversation's one contiguous history window toward a message, rather than
-// inserting an old message beside recent ones with an invisible gap between them, then shows it.
-// Returns false once the jump is no longer wanted.
-/** @param {Chat} chat @param {MessageTarget} target @param {MessageJump} jump */
-async function revealDirect(chat, target, jump) {
+/** @param {string} pane @param {string} id */
+function revealMessage(pane, id) {
+  const message = messageRow($(pane), id, '.message');
+  if (!message) throw new Error('This message could not be found in the conversation.');
+  revealUnread(message);
+  return true;
+}
+
+// Keep DM history contiguous when paging toward a message.
+/** @param {Chat} chat @param {MessageTarget} target */
+async function revealDirect(chat, target) {
   const { state } = chat;
   closeTopic(chat);
   // A later jump in this same DM must supersede an older paged lookup.
-  jump.followThread();
-  while (jump.current() && !state.feed.items.has(target.id)) {
+  const current = stillOpen(state, { thread: true });
+  while (current() && !state.feed.items.has(target.id)) {
     // While another load runs, loadFeed returns without paging, so the loop would stop early and
     // report the message missing.
     if (state.feed.busy) {
@@ -90,30 +84,19 @@ async function revealDirect(chat, target, jump) {
     await loadFeed(chat, mode);
     if (previous === feedCursor(state, mode)) break;
   }
-  // A newer jump may have scrolled elsewhere while this one paged; revealing now would undo it.
-  if (!jump.current()) return false;
-  const message = messageRow($('#messages'), target.id, '.message');
-  if (!message) throw new Error('This message could not be found in the conversation.');
-  revealUnread(message);
-  return true;
+  return current() && revealMessage('#messages', target.id);
 }
-// Opens the reply thread a message belongs to, which is its own when it is the root, and shows the
-// message there. A reply not loaded yet is fetched with the page that holds it. Returns false once
-// the jump is no longer wanted.
-/**
- * @param {Chat} chat @param {MessageTarget} target
- * @param {{ root: string, jump: MessageJump }} thread
- */
-async function revealInThread(chat, target, { root, jump }) {
+
+/** @param {Chat} chat @param {MessageTarget} target @param {string} root */
+async function revealInThread(chat, target, root) {
   const { state } = chat;
-  // openTopic sets state.branch before its first await; read it before awaiting.
-  const loading = openTopic(chat, root),
-    branch = state.branch;
-  jump.followThread();
+  const loading = openTopic(chat, root);
+  const current = stillOpen(state, { thread: true });
   await loading;
-  // openTopic opens no thread in a direct conversation; without this, replies would be added to a
-  // thread that is not this root's, or to none.
-  if (!jump.current() || branch?.root.id !== root) return false;
+  // A failed initial page leaves the panel open for Retry. Do not fetch a partial
+  // page or mark an Inbox item read until the thread has actually loaded.
+  const branch = state.branch;
+  if (!current() || branch?.root.id !== root || !branch.loaded) return false;
   if (target.id !== root && !branch.items.has(target.id)) {
     const after = BigInt(target.seq) > 0n ? String(BigInt(target.seq) - 1n) : '0';
     const page = await readTranscript(
@@ -121,50 +104,40 @@ async function revealInThread(chat, target, { root, jump }) {
       `/topics/${encodeURIComponent(root)}?after=${after}&limit=${PAGE_SIZE}`,
     );
     // A page that arrives after the user opened something else must not be merged and scrolled to.
-    if (!jump.current()) return false;
+    if (!current()) return false;
     mergeMessages(branch.items, page.items);
     renderBranch(chat);
   }
-  revealUnread(messageRow($('#topic-scroll'), target.id, '.message'));
-  return true;
+  return revealMessage('#topic-scroll', target.id);
 }
-// Shows a message in its loaded conversation: paged into a direct conversation; in the channel
-// when it is a top-level message already loaded there, whether or not it has replies; else in the
-// reply thread it belongs to, which for a top-level message not loaded in the channel is its own.
-// Resolves to false once the jump is no longer wanted.
-/** @param {Chat} chat @param {MessageTarget} target @param {MessageJump} jump @returns {boolean | Promise<boolean>} */
-function revealTarget(chat, target, jump) {
+
+/** @param {Chat} chat @param {MessageTarget} target */
+function revealTarget(chat, target) {
   const { state } = chat;
   const root = target.topic_root_id || target.id;
-  if (state.threads.get(target.thread_id)?.kind === 'direct')
-    return revealDirect(chat, target, jump);
+  if (state.threads.get(target.thread_id)?.kind === 'direct') return revealDirect(chat, target);
   if (root !== target.id || !state.feed.items.has(target.id))
-    return revealInThread(chat, target, { root, jump });
+    return revealInThread(chat, target, root);
   closeTopic(chat);
-  revealUnread(messageRow($('#messages'), target.id, '.message'));
-  return true;
+  return revealMessage('#messages', target.id);
 }
-// Resolves to whether the message is now shown.
+
 /** @param {Chat} chat @param {MessageTarget} target @returns {Promise<boolean>} */
 export async function openMessageTarget(chat, target) {
   const { state } = chat;
-  const jump = messageJump(state);
+  if (!viewingChat(state) || state.selected !== target.thread_id || !state.feed.loaded) {
+    if (!(await loadConversation(chat, target.thread_id))) return false;
+  }
+  setNavigationOpen(false);
+  // Opening or closing a thread changes the selection before its first await.
+  const shown = revealTarget(chat, target);
+  const current = stillOpen(state, { thread: true });
   try {
-    if (!viewingChat(state) || !conversationLoaded(state, target.thread_id)) {
-      const loading = selectConversation(chat, target.thread_id);
-      jump.followConversation();
-      await loading;
-    }
-    // selectConversation also resolves when its load failed, after showing that error; without this,
-    // the jump would page or open a thread in a conversation that did not load.
-    if (!jump.current() || !conversationLoaded(state, target.thread_id)) return false;
-    setNavigationOpen(false);
-    if (!(await revealTarget(chat, target, jump))) return false;
+    if (!(await shown)) return false;
     await chat.unread.refresh();
     return true;
   } catch (error) {
-    // A jump the user has moved on from fails quietly; its error would name a view no longer shown.
-    if (jump.current()) throw error;
+    if (current()) throw error;
     return false;
   }
 }
@@ -174,14 +147,8 @@ export async function openMessageTarget(chat, target) {
  * @param {{ id: string, thread: string | null | undefined, known?: MessageTarget | null }} message
  */
 export async function openMessage(chat, { id, thread, known = null }) {
-  const { state, api } = chat;
-  const current = stillOpen(state);
-  try {
-    const message = known || (await api('/messages/' + encodeURIComponent(id))).message;
-    if (current() && message.thread_id === thread) await openMessageTarget(chat, message);
-  } catch (error) {
-    if (current()) throw error;
-  }
+  const message = known || (await lookupMessage(chat, id));
+  if (message && message.thread_id === thread) await openMessageTarget(chat, message);
 }
 // A successful connection test links to a specific agent's reply. Resolve it only
 // after the owner opens the DM, keeping status checks free of message bodies.

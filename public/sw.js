@@ -34,6 +34,8 @@ function notificationTarget(data = {}) {
     thread_id: thread,
     topic_id: topic,
     message_id: message,
+    message_seq:
+      Number.isSafeInteger(data.message_seq) && data.message_seq > 0 ? data.message_seq : null,
     principal_id: principal,
   };
 }
@@ -124,41 +126,55 @@ const announced = new Set();
 /**
  * @param {ReturnType<typeof notificationTarget>} target
  * @param {string} tag
- * @param {string|null} id
  */
-async function alreadyAnnounced(target, tag, id) {
-  if (!id) return false;
-  if (announced.has(id)) return true;
+async function visibleNotification(target, tag) {
   const visible = await sw.registration.getNotifications?.({ tag }).catch(() => []);
-  return visible?.some(
-    (n) => n.data?.message_id === target.message_id && n.data?.principal_id === target.principal_id,
+  return visible?.find(
+    (n) =>
+      n.data?.principal_id === target.principal_id &&
+      n.data?.thread_id === target.thread_id &&
+      n.data?.message_id,
   );
+}
+
+/**
+ * @param {ReturnType<typeof notificationTarget>} target
+ * @param {string} tag
+ */
+async function notificationHistory(target, tag) {
+  if (!target.message_id || !target.principal_id) return { id: null, repeated: false, newer: null };
+  const id = target.principal_id + ':' + target.message_id;
+  const current = await visibleNotification(target, tag);
+  if (current?.data.message_id === target.message_id) return { id, repeated: true, newer: null };
+  // The displayed notification survives a worker restart. For older payloads
+  // without sequence numbers we can only recognize retries seen by this worker.
+  const repeated = announced.has(id);
+  const seq = current?.data.message_seq;
+  const older =
+    target.message_seq && Number.isSafeInteger(seq) ? target.message_seq < seq : repeated;
+  return { id, repeated, newer: older ? current : null };
 }
 
 /** @param {PushEvent} event */
 async function showPush(event) {
   const data = pushData(event);
   const target = notificationTarget(data);
+  const tag = target.thread_id || 'openrelay';
+  const { id, repeated, newer } = await notificationHistory(target, tag);
   const candidate = notificationPresentation(data, target);
   // A queued alert can outlive sign-out or an account switch. Only the current
   // matching human session may reveal the encrypted preview on this device.
   const { title, body } =
     candidate && (await notificationIdentityMatches(target))
-      ? candidate
+      ? (newer ?? candidate)
       : { title: 'Relay', body: 'New message. Tap to open the conversation.' };
-  // WebKit requires every push to produce a visible notification. A foreground
-  // chat is not a silent-push exemption; tags coalesce updates per conversation.
-  const id =
-    target.message_id && target.principal_id ? target.principal_id + ':' + target.message_id : null;
-  const tag = target.thread_id || 'openrelay';
-  const repeated = await alreadyAnnounced(target, tag, id);
   await sw.registration.showNotification(title, {
     body,
     tag,
-    ...(repeated ? { silent: true } : {}),
+    ...(repeated || newer ? { silent: true } : {}),
     icon: '/icon-192.png',
     badge: '/notification-badge.png',
-    data: target,
+    data: newer ? notificationTarget(newer.data) : target,
   });
   if (!repeated) await announceMailboxChange(target.principal_id);
   if (id) rememberNotification(id);

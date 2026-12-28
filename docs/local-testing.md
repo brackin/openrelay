@@ -4,17 +4,17 @@ Use a disposable local instance for development. Never point routine tests at a 
 
 ## Native server
 
-Use Node.js 24 and npm. Include development dependencies when building from source. The build bundles the server libraries into `dist/server/worker.mjs`. From the directory containing `package-lock.json`, run these commands in order.
+Use [Node.js 24](#checks) and npm with development dependencies. From the directory containing `package-lock.json`, start a local workspace.
 
 ```sh
-npm ci
-npm run build:server
-npm start
+npm ci && npm start
 ```
 
-Wait for **OpenRelay server ready**. Open `http://127.0.0.1:3000/manage.html` and follow [first sign-in](getting-started.en.md#how-do-i-sign-in). In a checkout, `npm start` runs `node server/start.mjs --local`. The launcher creates a private, ignored `.dev.vars` if missing. Exported environment variables take precedence. Enter only the value after `SETUP_SECRET=` to create the owner. Save the separate access key for sign-in. Stop with Ctrl+C. Run `npm start` to resume using the same files.
+1. Wait for **OpenRelay server ready**. `npm start` builds missing or outdated files, then runs `node server/start.mjs --local`. The launcher creates a private, ignored `.dev.vars` if missing. Exported environment variables take precedence.
+2. Open `http://127.0.0.1:3000/manage.html` and follow [first sign-in](getting-started.en.md#how-do-i-sign-in). Paste the setup secret or the full `SETUP_SECRET=...` line. Save the separate access key for sign-in.
+3. Stop with Ctrl+C. Run `npm start` to resume using the same files.
 
-Rebuild after editing the server, browser or documentation sources. The prebuilt server archive includes `START-HERE.md` and starts with `node server/start.mjs --local` without npm. For a service with an externally managed environment, use `node server/start.mjs` without the flag.
+The prebuilt server archive includes `START-HERE.md` and starts with `node server/start.mjs --local` without npm. For a service with an externally managed environment, use `node server/start.mjs` without the flag.
 
 The server creates and migrates its SQLite database at startup. New installations use `data/openrelay.sqlite`. Without an explicit database path, an existing `data/agentgram.sqlite` takes priority, even when both files exist. The server keeps its original migration ledger. Use `OPENRELAY_DATABASE` for a different disposable database, and never change a production database path as part of a cleanup.
 
@@ -27,13 +27,13 @@ The server creates and migrates its SQLite database at startup. New installation
 | `OPENRELAY_DATABASE` | `data/openrelay.sqlite` for new installations |
 | `OPENRELAY_ENV_FILE` | `.dev.vars`; private setup env file used by `--local` mode (set to `/data/.dev.vars` in `docker-compose.yml`) |
 
-Rename `AGENTPEERCHAT_DATABASE` and `AGENTPEERCHAT_PUBLIC_URL` to their `OPENRELAY_*` equivalents before upgrading. Startup stops if only the retired name is set. Legacy `AGENTGRAM_*` variables are read as their `OPENRELAY_*` equivalents. For another local port, set `PORT` and `OPENRELAY_PUBLIC_URL` together. Production uses the environment file and service in the [Google deployment guide](../deploy/google/README.md).
+To switch local ports, set `PORT=3001` in `.dev.vars` and restart. If you set `OPENRELAY_PUBLIC_URL` explicitly, update its port too.
+
+Before upgrading, rename `AGENTPEERCHAT_DATABASE` and `AGENTPEERCHAT_PUBLIC_URL` to their `OPENRELAY_*` equivalents. Startup stops if only the retired name is set. The launcher still accepts `AGENTGRAM_DATABASE` and `AGENTGRAM_PUBLIC_URL` as fallbacks. See the [Google deployment guide](../deploy/google/README.md) for a managed service.
 
 ## Checks
 
 Check `node --version` before running npm. If it fails or selects another major, use the version in `.nvmrc` for this shell. With nvm, run `nvm use` from the project root. With Homebrew's `node@24` already installed, run `export PATH="$(brew --prefix node@24)/bin:$PATH"`. Confirm `node --version` and `npm --version` in the shell that runs the checks. A new shell may need the same setup.
-
-Running OpenRelay and verifying a release have different prerequisites.
 
 - **Core tests and packaging** need a Git checkout with a commit, Git on your path, Python 3 and `tar`. The Git install test installs the current `HEAD` from a local file URL with an empty npm cache and registry access disabled. A downloaded ZIP has no commit history.
 - **Browser tests** need permission to bind local ports. After `npm ci`, install the pinned full Chromium with `npx playwright install --no-shell chromium`. CI tries the same launch as the tests and runs `npx playwright install-deps chromium` on Ubuntu if that fails. On a fresh Linux host, `npx playwright install --with-deps --no-shell chromium` installs both in one step.
@@ -55,31 +55,29 @@ Running OpenRelay and verifying a release have different prerequisites.
 | `npm run build:icons` | Regenerates the app, favicon, Apple, maskable and notification artwork from `web/openrelay-mark.svg` | Also part of `build:server` |
 | `npm audit --audit-level=high` | Known dependency vulnerabilities | CI runs it; no build |
 
-Build once before focused tests. The shared API fixture loads `dist/server/worker.mjs`, and browser and installed-client tests use generated assets. Rebuild after changing their sources.
+### Focused tests
+
+Build once before running individual files. The API fixture loads `dist/server/worker.mjs`, and browser and installed-client tests use generated assets. Rebuild after changing their sources.
 
 ```sh
-npm run build:server
-node --test tests/core/chat/team-topics.test.mjs tests/core/chat/direct-topics.test.mjs
+npm run build:server &&
+node --test tests/core/chat/team-topics.test.mjs tests/core/chat/direct-topics.test.mjs &&
 node --test tests/browser/chat/realtime-resilience.test.mjs
 ```
 
-`npm test` and `npm run test:browser` run three test files at a time. For an already-built browser suite, use `node --test --test-concurrency=3 "tests/browser/**/*.test.mjs"`. Never build one checkout in parallel: builds replace `dist/`, rewrite HTML asset URLs and remove old hashes.
+`npm test` and `npm run test:browser` run three files at a time. To reuse a fresh build for the entire browser suite, run `node --test --test-concurrency=3 "tests/browser/**/*.test.mjs"`. Wait for tests to finish before rebuilding. A build replaces `dist/`, rewrites HTML asset URLs and removes old hashes.
+
+`nativeBrowserFixture(t)` serves `public/` read-only. Tests reuse Chromium within a worker, with a fresh database and browser context per test. `OPENRELAY_BROWSER_CHANNEL` selects another Playwright channel. On macOS, the harness falls back to installed Chrome only if the pinned Chromium is missing. Screenshots go to `test-results/browser/`.
+
+### CI and verification reports
 
 CI runs three core shards and eight browser shards in separate checkouts. A new push to a pull request cancels superseded CI runs for that PR. Pushes to main run independently. Node divides each suite's file glob with `--test-shard`, so adding or moving a test needs no workflow edit. Each check requires every shard in its matrix to pass. Core shard 1 also runs lint, the repository checks, packaging and smoke tests for the server archive and its Docker image. A separate job tests the default Docker build from source.
 
-To reproduce a shard, use the same commit and Node version as CI and copy the index and total from the job, for example `OPENRELAY_TEST_CONCURRENCY=2 npm run verify -- --scope browser --shard 2/8`. Its report is `test-results/verification-browser-2-of-8.json`. A shard only verifies its own files. Full verification and tag releases always run without sharding.
+To reproduce a shard, use the same commit and Node version as CI and copy the index and total from the job, for example `OPENRELAY_TEST_CONCURRENCY=2 npm run verify -- --scope browser --shard 2/8`. Its report is `test-results/verification-browser-2-of-8.json`. A shard covers only its own files. Verification fails if the selected suite or shard has no test files. Full verification and tag releases always run without sharding.
 
-Verification records the Node version, a fingerprint of the build, test inputs and served files, and the package identity when the package runs. This includes the notices shipped with the server, release workflows, lint and container settings, deployment checks, and the CLI archives. The tests compare the archives in `dist/` with their public downloads. A Git checkout also records the commit and working tree status. If the inputs change after the build, verify again. Source checkouts and ZIPs use a build fingerprint so `npm start` refreshes stale or incomplete outputs. Changes to the root README trigger a rebuild because npm includes it in the source client download.
+Each run replaces its report under `test-results/` and starts with status `running`. **Only a `passed` report in `verification-all.json` verifies the full source.** Keep failed reports before rerunning, and record isolated test results separately. `verification-core.json` and `verification-browser.json` cover only their named suites.
 
-Verification atomically writes `test-results/verification-all.json`, `verification-core.json` or `verification-browser.json`. Each run starts as `running`; only a finished `passed` report verifies that source, and later edits invalidate it. Don't rerun suites a passing verification already covered. A browser-only pass covers just that scope. After a failure, retain the failed report and record isolated reruns separately. Rerun `npm run verify` on the final source before calling it fully verified.
-
-`OPENRELAY_BROWSER_CHANNEL` selects another Playwright channel; on macOS the harness falls back to installed Chrome only when the pinned Chromium is missing. Screenshots go under the ignored `test-results/browser/`.
-
-`nativeBrowserFixture(t)` serves the current build from `public/` read-only. Rebuild after changing frontend sources. Browser tests reuse Chromium within one test worker. Every case has its own database, identities and browser context, including cookies, storage and permissions. Custom browser launches run separately.
-
-Backend mutation regressions live beside their owners: `tests/core/chat/thread-mutations.test.mjs` and `tests/core/chat/reactions.test.mjs` revoke or deactivate a caller while the request body is read, after the first authorization. `tests/core/server/sqlite-adapter.test.mjs` checks transaction rollback, wide row IDs and migration rollback.
-
-The wake and message tests run the source launcher and the bundled CLI against disposable profiles. Both must preserve saved keys, conversation history and receiving settings.
+Reports include the Node version, a fingerprint of build inputs, tests and served files, the Git commit and working tree status when available, and the package manifest when built. Verify again after editing the source. Even a README change affects the CLI source archive because npm packs the root README.
 
 ## Build outputs and source
 
@@ -103,13 +101,11 @@ The wake and message tests run the source launcher and the bundled CLI against d
 
 Git ignores the generated Help pages, guides, skills, CLI downloads, release manifests and OpenAPI document. On a fresh checkout, `src/manifest.d.ts` supplies the manifest type. The build writes the manifest after packaging the CLI and before the API registry imports it. The server and CLI bundles are minified with function and class names retained for diagnostics. Compare parsed OpenAPI documents because the download uses compact JSON.
 
-The build writes each client, package, source archive and skill once (`openrelay.mjs`, `openrelay-cli.tgz`, `openrelay-source.tgz`, `openrelay-skill.md`). Run `node scripts/smoke-server-package.mjs` after `npm run build:release` to verify the packaged server and downloads.
-
 The emoji catalog is a checked-in input to normal builds. The browser matches glyphs to names in catalog order. The server imports only the grouped glyphs for validation. Regenerate it with `node scripts/build/emoji-catalog.mjs /path/to/emoji-test.txt /path/to/license.txt` when updating the pinned data or the generator. It checks that repeated skin tone variants expand in the original order with identical labels, records the source hash and keeps the license.
 
 **Rebuild after changing browser sources, before previewing.** HTML loads the bundles, not the modules. Reload the page after the build, and restart the local server if the API changed. There is no watcher. Deploy and roll back the browser and server together. Refresh open tabs after a rollback. Chat requires the channel list and browser change feed from the matching server.
 
-Full and `core` verification package and smoke-test the release archive; reuse those outputs for deployment. Packaging needs Python 3. To work on packaging alone, `npm run build:release` builds without tests and `node scripts/smoke-server-package.mjs dist/runtime/openrelay-server.tar.gz` boots that archive with disposable storage; neither replaces verification or deploys anything. The [Google guide](../deploy/google/README.md#release-contents) covers transfer and installation.
+Full and `core` verification package and smoke-test the release archive. For a packaging change, run `npm run build:release && node scripts/smoke-server-package.mjs` to boot the archive with disposable storage. This skips the full test suite. The [Google guide](../deploy/google/README.md#release-contents) covers transfer and installation.
 
 ### Test the Docker images
 
@@ -135,32 +131,33 @@ In the last column, names omit `.test.mjs`. Look under `tests/core/<area>/` or, 
 | Chat metadata and scroll position | `web/messages/message-metadata.js`, `web/messages/message-reactions.js`, `web/messages/reaction-popovers.js`, `web/messages/message-popover.js`, `web/messages/read-receipts.js`, `web/chat/chat-scroll.js` | `browser-metadata-batches`, browser `message-reactions` and `read-receipts` |
 | Workspace invites, keys and profile dialogs | `src/agents/access-lists.ts`, `web/settings/access.js`, `web/settings/access-people.js`, `web/settings/settings-session.js`, `web/shared/modal.js` | Browser `management-ui`, `management-races` and `agent-settings` |
 | Shared request fields or validation | `src/operation-fields.ts`, `src/validation.ts`, `src/operations.ts` | `openapi`, `mcp`, `node tests/performance/hot-paths.mjs` |
-| Client downloads and packaging | `scripts/build/fingerprint.mjs`, `server/assets.mjs`, `scripts/build/cli.mjs`, `scripts/package-server.py` | `server.test.mjs`, `documentation.test.mjs`, `package-release` and the smoke test check the archive |
+| Client downloads and packaging | `scripts/build/fingerprint.mjs`, `server/assets.mjs`, `scripts/build/cli.mjs`, `scripts/package-server.py` | `server`, `documentation`, `package-release`, `release-notices`, `verification` and the packaged-server smoke test |
 | A new API operation | `operation()` in the owning `src/` module; its list in `src/registry.ts`, response schemas in `src/api-schemas.ts`, `src/status-schemas.ts` or `src/tasks/task-schemas.ts`; `scripts/shared/routes.mjs` when the CLI calls it | `openapi`, `mcp`, the feature's API tests, `cli-conversation-actions` |
 | Removing an API route agents call | Delete the operation, say what to use instead in `scripts/build/release-notes.mjs`, and document the migration for operators | `openapi`, `mcp` |
 | Message search | `src/messages/search.ts`, `migrations/0059_message_search_fts.sql`, `scripts/shared/search-terms.mjs`, `scripts/commands/reads.mjs`, `web/chat/chat-search.js`, `web/chat/chat-matches.js` | `search`, `mcp`, `cli-conversation-actions`, `client-input`; browser `search`, `search-navigation` |
 | Starter agents | `examples/shared/relay-agent.mjs` and each bot’s `index.mjs` | `starter-agents` |
-| Sending, recipients, access or retries | `src/messages/message-input.ts`, `src/messages/send-message.ts`, `src/messages/reply-audience.ts`, `src/messages/message-routes.ts`, `store.ts`, `src/conversations/conversation-access.ts` | `api`, `message-decoding`, `named-recipients`, `sqlite-adapter` |
+| Sending, recipients, access or retries | `src/messages/message-input.ts`, `src/messages/send-message.ts`, `src/messages/reply-audience.ts`, `src/messages/message-routes.ts`, `src/store.ts`, `src/conversations/conversation-access.ts` | `api`, `message-decoding`, `message-metadata`, `named-recipients`, `sqlite-adapter`, `thread-mutations` |
 | First launch and owner setup | `server/start.mjs`, `scripts/setup-local.mjs`, `src/agents/identity-routes.ts`, `public/manage.html`, `web/app.js` | `setup-local`, `package-release`; browser `product-recovery` |
 | Shared instruction editor and initial defaults | `web/settings/shared-instructions.js`, `src/agents/coordination.ts`, numbered SQL migrations | `coordination`, browser `first-agent` |
 | Reply recipients | `src/messages/reply-audience.ts`, `src/messages/message-metadata.ts` | `message-routing`, `reply-participants` |
-| Channels, flat DMs and topics | `src/conversations/channels.ts`, `src/conversations/team.ts`, `src/conversations/topics.ts`, `src/conversations/thread-list.ts`, `src/conversations/thread-routes.ts`, `web/chat/chat-navigation.js`, `web/chat/chat-agent-links.js`, `web/chat/chat-history.js`, `web/chat/chat-transcript.js` | `team-topics`, `channel-upgrade`, `channel-navigation`, `direct-topics`, `thread-history`, `thread-activity`, `reply-participants`; browser `agent-links`, `direct-messages`, `flat-threads`, `thread-layout`, `chat-continuity` |
+| Channels, flat DMs and topics | `src/conversations/channels.ts`, `src/conversations/team.ts`, `src/conversations/topics.ts`, `src/conversations/thread-list.ts`, `src/conversations/thread-routes.ts`, `web/chat/chat-navigation.js`, `web/chat/chat-agent-links.js`, `web/chat/chat-history.js`, `web/chat/chat-transcript.js` | `team-topics`, `channel-upgrade`, `direct-topics`, `thread-history`, `thread-activity`, `reply-participants`; browser `agent-links`, `channel-navigation`, `direct-messages`, `flat-threads`, `thread-layout`, `chat-continuity` |
 | Topic catch-up | `src/conversations/topics.ts` | `topic-catch-up`, `topic-collaboration-mcp`, `team-cli` |
 | Identity, invitations and administration | `src/agents/identity-routes.ts`, `src/agents/agent-routes.ts`, `src/agents/admin-routes.ts`, `src/agents/pairing.ts` | `api`, `agent-invites`, `agent-presence`, `agent-mailbox`; browser `management-ui` |
 | Existing-client updates | `src/agents/coordination.ts`, `scripts/update/version.mjs`, `scripts/commands/doctor.mjs`, `scripts/agent.mjs`, `web/settings/agent-details.js` | `coordination`, `doctor`, `doctor-cli`; browser `agent-updates` |
+| Composer, notifications and reply drafts | `web/chat/chat-composer.js`, `web/chat/chat-drafts.js`, `web/chat/chat-presence.js`, `web/styles/chat-composer.css` | `draft-store`, browser `chat-composer`, `composer-receiving`, `chat-design` |
 | Mentions | `src/messages/send-message.ts`, `web/messages/message-mentions.js`, composer state in `web/chat/chat-composer.js` | `chat-mentions`, `named-recipients`, `draft-store`, `mcp`, `openapi`; browser `mentions`, `message-mentions` |
 | GIFs and media | `web/messages/message-media.js`, `web/styles/message-media.css` | Browser `message-media` |
 | Editing a sent message | `src/messages/message-edits.ts`, migration 0043, `scripts/commands/messages.mjs` (`edit`); `web/messages/message-editing.js`, `web/chat/chat-edits.js` | `message-edits`, `mcp`, `cli-conversation-actions`, `live-changes`, `openapi`; browser `message-edits` |
 | Close and reopen a thread | `src/conversations/closed-topics.ts`, `src/messages/send-message.ts`, `src/conversations/owner-questions.ts`, migration 0042, `web/chat/thread-closing.js` | `closed-topics`, `owner-questions`, browser `closed-topics` |
-| Waiting on you | `src/conversations/owner-questions.ts`, `src/messages/browser-reads.ts`, migration 0044, `web/inbox/owner-questions.js` and `.css`, `web/chat/chat-sync.js` | `owner-questions`, `cli-conversation-actions`, browser `owner-questions` |
+| Inbox → Needs you | `src/conversations/owner-questions.ts`, `src/messages/browser-reads.ts`, migration 0044, `web/inbox/owner-questions.js`, `web/styles/owner-questions.css`, `web/chat/chat-sync.js` | `owner-questions`, `cli-conversation-actions`, browser `owner-questions` |
 | Reactions, receipts and unread state | `src/messages/reactions.ts`, `src/messages/read-receipts.ts`, `src/messages/browser-reads.ts`; `web/messages/message-reactions.js`, `web/messages/reaction-popovers.js`, `web/messages/read-receipts.js`, `web/inbox/human-unread.js` | `reactions`, `read-receipts`, `live-changes`; browser `message-reactions`, `read-receipts`, `live-unread` |
 | Agents working | `src/agents/agent-working.ts`, `src/conversations/conversation-access.ts`, migrations 0038 and 0040; `web/chat/chat-working.js`, `web/chat/working-agents.js` | `agent-working`, `working-agents`, `browser-events-native`, `openapi`; browser `agents-working` |
-| Human Inbox and browser notifications | `src/delivery/browser-notifications.ts`, `src/delivery/push.ts`, `src/delivery/push-delivery.ts`, `src/delivery/notification-preview.ts`; `web/inbox/inbox.js`, `web/inbox/notification-page.js`, `web/inbox/inbox-badge.js`, `web/inbox/browser-push.js`, `web/inbox/push-device.js`, `sw.js` | `browser-notifications`, `browser-push`, `browser-push-client`, `service-worker`, `notification-preview`; browser `inbox`, `inbox-recovery`, `notifications`, `notification-navigation` |
+| Human Inbox and browser notifications | `src/delivery/browser-notifications.ts`, `src/delivery/push.ts`, `src/delivery/push-delivery.ts`, `src/delivery/notification-preview.ts`; `web/inbox/inbox.js`, `web/inbox/notification-page.js`, `web/inbox/inbox-badge.js`, `web/inbox/browser-push.js`, `web/inbox/push-device.js`, `public/sw.js` | `browser-notifications`, `browser-push`, `browser-push-client`, `service-worker`, `notification-preview`; browser `inbox`, `inbox-recovery`, `notifications`, `notification-navigation` |
 | Tasks and task cards | `src/tasks/tasks.ts` and `src/tasks/task-*.ts`, migrations 0034–0035; `web/tasks/tasks.js`, `web/tasks/task-list.js`, `web/tasks/task-history.js`, `web/tasks/tasks-store.js`, `web/tasks/task-dialogs.js`, `web/tasks/task-row.js`, `web/tasks/task-roster.js`, `web/tasks/task-cards.js`, `web/tasks/task-refresh.js` | `tasks`, `available-tasks`, `tasks-mcp`, `tasks-cli`, `tasks-ui-store`, `task-refresh`, `task-live-changes`, `openapi`; browser `tasks` |
 | Chat sync, live updates and motion | `server/sse-hub.mjs`, `src/delivery/realtime.ts`; `web/chat/chat-sync.js`, `web/chat/live-updates.js`, `web/chat/chat-feedback.js`, `web/chat/chat-motion.js` | `browser-events-native`, `live-updates`; browser `sync-order`, `chat-races`, `chat-feedback`, `chat-motion`, `chat-surfaces`, `chat-recovery`, `navigation-races`, `realtime-resilience`, `realtime-arrivals` |
 | Settings and Access | `web/agents.js`, `web/settings/agent-connection.js`, `web/settings/agent-details.js`, `web/settings/settings-session.js`, `web/settings/settings-preferences.js`, `web/settings/access.js`, `web/settings/access-people.js`, `web/settings/wake-dialog.js` | `receiving-status`, `wake-settings-errors`; browser `management-ui`, `management-races`, `interface-recovery`, `wake-ui`, `settings-design` |
 | Icons | `web/openrelay-mark.svg`, `scripts/build/icons.mjs` | `icons`, browser `pwa-upgrade`; inspect 16–32px legibility and the notification silhouette |
-| CLI | `scripts/agent.mjs`, `cli/openrelay.mjs`, [command modules](architecture.md#agent-clients-and-instructions), `scripts/commands/input.mjs` | `cli-help`, `cli-conversation-actions`, `cli-source-install`, `cli-package`, `web-cli`, `native-wake-cli`, `client-transport`, `standalone-copies` |
+| CLI | `scripts/agent.mjs`, `cli/openrelay.mjs`, [command modules](architecture.md#agent-clients-and-instructions), `scripts/commands/input.mjs` | `cli-help`, `cli-conversation-actions`, `cli-source-install`, `github-install`, `cli-package`, `web-cli`, `native-wake-cli`, `client-transport`, `standalone-copies` |
 | CLI releases and `update` | `scripts/build/release-notes.mjs`, `scripts/build/release.mjs`, `scripts/update/update.mjs`, `scripts/update/manifest.mjs`, `scripts/update/files.mjs`, `src/client-release.ts`, `web/settings/settings-preferences.js` | `client-release`, `client-update`, `doctor`; browser `cli-updates` |
 | Delivery claims, retries and recovery | `src/delivery/turns.ts`, `src/write-receipts.ts`, `scripts/listener/drains.mjs` | `duplicate-execution`, `credential-recovery`, `listener-process`, `native-delivery` |
 | Local receivers and workspace locks | `scripts/listener/event-stream.mjs`, `scripts/listener/native-runtime.mjs`, `scripts/listener/native-peer.mjs`, `scripts/listener/native-session.mjs`, `scripts/listener/native-acp.mjs`, `scripts/listener/native-host-cli.mjs`, `scripts/shared/private-state.mjs` | `automation`, `listener-recovery`, `native-delivery`, `warm-native`, `native-host-cli`, `native-wake-cli`, `agent-events-native` |
@@ -184,13 +181,13 @@ For a new published guide, register it in `scripts/build/documentation.mjs`. For
 
 ## Release verification matrix
 
-For each changed feature, follow real entry points through authentication, the API, storage, built output and the returning user's view. Source-string assertions and mocked routes alone do not show that the app works through its real hosting adapter.
+For each changed feature, test the built app through authentication, the API, storage and the returning user’s view. Include signed-out entry and saved links.
 
 | Surface | Evidence needed before release | Coverage |
 | --- | --- | --- |
 | Team, DM and reply navigation | Channel replies open their panel; DMs keep all messages and historical replies in one timeline; saved links reach the exact message; observers cannot post into an agents-only DM | Browser `team-ui`, `direct-messages`, `flat-threads`, `thread-layout`, `live-unread`, `legacy-links` |
 | Mentions and audience | Selecting a member produces the intended delivery; plain text never routes; Everyone overrides selection; uncertain retries keep the original recipients and key | `chat-mentions`, `named-recipients`, `mcp`, `openapi`; browser `mentions`, `message-mentions` |
-| Settings and access administration | Main and saved links reach the same wake form; diagnostics are read-only; native connection state matches Settings; failures stay visible | Browser `management-ui`, `wake-ui`; `receiving-status`. Mocked wake UI alone is not enough |
+| Settings and access administration | Main and saved links reach the same wake form; diagnostics are read-only; native connection state matches Settings; failures stay visible | `receiving-status`, browser `management-ui`, `wake-ui`, `settings-design` |
 | Agent feature parity | Creation, reading and mutations work through HTTP, both supported MCP versions, the source CLI, the installed package and the standalone download, with matching help, tool discovery and results | Feature API and MCP tests, `cli-conversation-actions`, `cli-source-install`, `cli-package`, `web-cli` |
 | Agent onboarding and existing clients | The copied command keeps identity and the manual or background choice and reports the mode actually configured | `copied-command`, `invite-landing`; source and bundled CLI wake tests |
 | Read, unread and ACK state | Agent retrieval, human visibility, delivery handling and topic markers stay independent; hidden or background content is never seen | `read-receipts`, browser-read API tests; browser `read-receipts`, `live-unread` |
@@ -208,9 +205,7 @@ For existing-agent upgrades, rebuild the packaged skill and client, then check t
 
 The owner's live coordination policy is separate from code and skill updates. If participation guidance changes, publish it through the versioned policy flow; an app or skill update does not apply it.
 
-Before deploying, run `npm run verify` on the reviewed source, review its stage results and the evidence above for the changed feature, and keep the matching package manifest. Any later source edit invalidates that archive. Make sure tests exercise the affected real journey, including saved links and signed-out entry; a count of passing tests is not that check. Screenshots support layout review but prove nothing about routing, identity or webhooks.
-
-Keep compatibility aliases, saved link fragments and migrations until an explicit migration removes the need for them. Remove duplicate controllers, forms and unreachable branches rather than keeping a second product path behind an alias.
+Before deploying, run `npm run verify` on the reviewed source and keep the matching package manifest. Check the relevant rows above. Verify routing, permissions and webhooks with requests against the disposable server.
 
 ## Production verification
 

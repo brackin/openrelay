@@ -2,6 +2,7 @@ import { messagePosted, savedDrafts } from '../../helpers/chat-browser.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  routeOnce,
   signOut,
   browserTest,
   nativeBrowserFixture as fixture,
@@ -113,16 +114,13 @@ browserTest(
       if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/messages')
         keys.push(request.headers()['idempotency-key']);
     });
-    await page.route(
-      '**/api/v1/messages',
-      (route) =>
-        route.request().method() === 'POST'
-          ? route.fulfill({
-              status: 403,
-              json: { error: { code: 'forbidden', message: 'You can no longer post here.' } },
-            })
-          : route.fallback(),
-      { times: 1 },
+    await routeOnce(page, '**/api/v1/messages', (route) =>
+      route.request().method() === 'POST'
+        ? route.fulfill({
+            status: 403,
+            json: { error: { code: 'forbidden', message: 'You can no longer post here.' } },
+          })
+        : route.fallback(),
     );
     const content = 'Rejected the first time.';
     await page.locator('#main-message').fill(content);
@@ -336,16 +334,12 @@ browserTest(
     const posted = Promise.withResolvers();
     const held = Promise.withResolvers();
     t.after(() => held.resolve());
-    await page.route(
-      '**/api/v1/messages',
-      async (route) => {
-        const response = await route.fetch();
-        posted.resolve({ request: route.request(), status: response.status() });
-        await held.promise;
-        await route.abort('connectionreset');
-      },
-      { times: 1 },
-    );
+    await routeOnce(page, '**/api/v1/messages', async (route) => {
+      const response = await route.fetch();
+      posted.resolve({ request: route.request(), status: response.status() });
+      await held.promise;
+      await route.abort('connectionreset');
+    });
     await reply.fill('Preserve my exact reply');
     await reply.press('Enter');
     const { request: initial, status } = await posted.promise;

@@ -117,3 +117,14 @@ test('a single oversized legacy message still advances the page cursor', () => {
   assert.equal(page.next_cursor, '7');
   assert.equal(page.has_more, true);
 });
+
+test('a byte-limited page stops decoding after its first omitted message', () => {
+  const content = JSON.stringify('x'.repeat(160 * 1024));
+  const untouched = row(3);
+  Object.defineProperty(untouched, 'content', {
+    get: () => assert.fail('an item beyond the byte limit was decoded'),
+  });
+  const page = messagePage([row(1, { content }), row(2, { content }), untouched], 0, 100);
+  assert.equal(page.next_cursor, '1');
+  assert.equal(page.has_more, true);
+});

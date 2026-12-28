@@ -156,6 +156,28 @@ browserTest('Inbox previews live owner questions separately from unread messages
   assert.equal(await preview.textContent(), '');
 });
 
+browserTest('a replaced question cannot inherit keyboard focus on Resolve', async (f) => {
+  const { page } = f;
+  const root = await f.send(f.owner, 'Friday launch');
+  await question(f, f.muse, root, 'Ready for Friday?');
+  await f.start();
+  await open(page);
+  await page.locator('#waiting-link').click();
+  const panel = page.locator('#waiting-panel');
+  await panel.locator('.waiting-resolve').focus();
+  await question(f, f.muse, root, 'Should we wait until Monday?');
+  await panel.getByText('Should we wait until Monday?').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'waiting-link');
+  await panel.locator('.waiting-item-open').click();
+  const banner = page.locator('#topic-question');
+  await banner.getByText('Should we wait until Monday?').waitFor();
+  await banner.getByRole('button', { name: 'Resolve' }).focus();
+  assert.equal(await banner.locator('button:focus').count(), 1);
+  await question(f, f.muse, root, 'Is Monday confirmed?');
+  await banner.getByText('Is Monday confirmed?').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'topic-context');
+});
+
 browserTest('Resolve in the Inbox preview keeps the addressed message unread', async (f, t) => {
   const { page } = f;
   await f.start();

@@ -24,6 +24,7 @@ const isRelease = (version) =>
 export class AgentDetails {
   dialog = $('dialog#agent-dialog');
   /** @type {Agent|null} */ detailAgent = null;
+  profileRevision = 0;
   detailEpoch = 0;
   busy = false;
   updateRequest = 0;
@@ -56,6 +57,23 @@ export class AgentDetails {
       $('#agent-profile-result').textContent = '';
     },
   });
+  /** @param {Agent} agent */
+  fillProfile(agent) {
+    this.profileRevision = agent.revision;
+    $('input#agent-profile-name').value = agent.name;
+    this.iconPicker.set(agent.avatar);
+    $('#agent-profile-result').textContent = '';
+  }
+  /** A draft keeps the revision it was based on, even if the status panel refreshes.
+   * @param {Agent} previous */
+  profileUnchanged(previous) {
+    return (
+      this.profileRevision === previous.revision &&
+      $('input#agent-profile-name').value === previous.name &&
+      this.iconPicker.value === previous.avatar &&
+      !$('input#agent-icon-upload').value
+    );
+  }
   /** @param {boolean} value */
   detailBusy(value) {
     this.busy = value;
@@ -92,6 +110,8 @@ export class AgentDetails {
       this.dialog.close();
       return;
     }
+    if (agent.revision !== this.profileRevision && this.profileUnchanged(this.detailAgent))
+      this.fillProfile(agent);
     this.detailAgent = agent;
     const connected = renderAgentFacts(agent);
     if (!$('#agent-update').hidden) {
@@ -113,9 +133,7 @@ export class AgentDetails {
     this.detailError();
     $('details#agent-advanced').open = false;
     $('details#agent-edit').open = false;
-    $('#agent-profile-result').textContent = '';
-    $('input#agent-profile-name').value = agent.name;
-    this.iconPicker.set(agent.avatar);
+    this.fillProfile(agent);
     this.updateAgentDetail();
     if (!this.dialog.open) this.dialog.showModal();
     this.dialog.scrollTop = 0;
@@ -233,11 +251,12 @@ export class AgentDetails {
     void this.detailTask(async (current) => {
       const { principal: updated } = await api(`/principals/${encodeURIComponent(principal.id)}`, {
         method: 'PATCH',
-        expected: principal.revision,
+        expected: this.profileRevision,
         data,
       });
       if (state.refreshRequest || !current()) void this.actions.refresh();
       if (!current()) return;
+      this.profileRevision = updated.revision;
       this.patchLocalAgent(principal.id, { ...data, revision: updated.revision });
       $('#agent-profile-result').textContent = 'Changes saved.';
     });

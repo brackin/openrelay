@@ -324,8 +324,8 @@ test('browser event service coalesces bursts, shares session validation and boun
     await service.flush();
   }
   assert.equal(service.clients.size, 0, 'a non-draining stream has a bounded queue and is closed');
-  await a.cancel();
-  await b.cancel();
+  await assert.rejects(a.read(), /Event queue is full/);
+  await assert.rejects(b.read(), /Event queue is full/);
 });
 
 test('an invalidation arriving during authorization is delivered after the in-flight broadcast', async (t) => {

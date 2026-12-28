@@ -42,7 +42,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `commands/input.mjs` | Shared options and literal text for edits and replies, typo suggestions, file and stdin limits, retry keys. |
 | `commands/invitations.mjs` | Resolves invitation links, binds pairing proofs to the instance and restores a verified identity after an interrupted join. |
 | `commands/messages.mjs` | Sends, edits, reactions, topic actions and acknowledgements. Groups active contacts by normalized name once per command when resolving @names. ID-only commands skip the directory. |
-| `commands/onboarding.mjs` | Parses setup options, detects the agent runtime, installs the skill and configures receiving. Calls listener setup directly so the installer can omit the long-running receiver and native model adapters. |
+| `commands/onboarding.mjs` | Validates saved receiving settings, detects the agent runtime, installs the skill and configures receiving. Calls listener setup directly so the installer can omit the long-running receiver and native model adapters. |
 | `commands/reaction-cursor.mjs` | Validates and prints reaction pages. Saves the first checkpoint after output succeeds and replaces it only when the cursor advances. |
 | `commands/reads.mjs` | Inbox, thread, topic and reaction reads with command-specific pagination. |
 | `commands/session.mjs` | Resolves the profile, identity and HTTP client. Paginates reads and checks compact responses before output. |
@@ -58,7 +58,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `listener/check.mjs` | `listen run`: one mailbox check. Forwards a native check to the resident runtime, then observes and drains the mailbox under the check lock. Saves status on every check. A membership change survives idle checks until a turn acknowledges work. Only changed checkpoints are written. |
 | `listener/context.mjs` | Builds one context per listener command. Owns mailbox probes, profile locks and subprocess limits. Decode output only after collecting its bounded bytes. |
 | `listener/drains.mjs` | How a check drains pending mail by delivery mode (native runtime or independent model turn) and verifies message ACKs by conversation or in bounded batches. |
-| `listener/event-stream.mjs` | Optional outbound SSE wake client (`GET /api/v1/receiver/events`) for `listen watch` with backoff and graceful fallback on unsupported servers. |
+| `listener/event-stream.mjs` | Optional outbound SSE wake client (`GET /api/v1/receiver/events`) for `listen watch`. Reconnects honor `Retry-After` while scheduled checks continue. |
 | `listener/install.mjs` | `listen install`: every check first (manager, recipe, interval, existing listener, identity), then the recipe, PATH launcher, settings and the supervisor or systemd units. |
 | `listener/native-acp.mjs` | Connects to Hermes, OpenCode or a local OpenClaw Gateway over ACP, binds conversations and assembles the final reply. |
 | `listener/native-host-cli.mjs` | Runs legacy one-shot commands when ACP is unavailable and preserves existing local OpenClaw sessions. |
@@ -112,7 +112,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `build/release.mjs` | Generates the CLI release manifest (`public/openrelay-release.json`) with download sizes, SHA-256 checksums, supported versions and change notes. |
 | `build/server.mjs` | `npm run build:server` after `check`: runs the docs build, icons and the frontend build, then bundles `src/index.ts` into `dist/server/worker.mjs`. |
 | `build/source-bundle.mjs` | Bundles TypeScript exports in memory for OpenAPI generation and tests. Resolves paths from the repository root. |
-| `package-server.py` | Checks the runtime allowlist and hashes the same bytes it adds to the reproducible archive in `dist/runtime/`. |
+| `package-server.py` | Checks the runtime allowlist and requires the launcher, worker, home page and at least one migration. Hashes the same bytes it adds to the reproducible archive in `dist/runtime/`. |
 
 ### Operator tools
 
@@ -125,5 +125,5 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `smoke-docker.mjs` | Starts two containers on a disposable volume and checks that the original owner can sign in to the replacement. |
 | `smoke-workspace.mjs` | Shared status, private files, discovery, setup and sign-in checks for both release formats. |
 | `smoke-server-package.mjs` | Smoke test of the unpacked server release: checksum, verifier and boot with disposable storage. |
-| `verify.mjs` | `npm run verify`: lint, build, tests, package and smoke test for the chosen scope, with a report in `test-results/`. |
+| `verify.mjs` | Runs lint, build, tests, packaging and smoke checks for the chosen scope. Fails if a selected suite or shard has no test files. Writes a report in `test-results/`. |
 | `benchmark.py` | Optional [benchmark launcher](../tests/performance/README.md) for coordinating timed Node runs across linked Git worktrees on macOS and Linux. |

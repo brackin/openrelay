@@ -143,6 +143,24 @@ test('network and timeout failures retain each page’s wording and do not retry
     assert.equal(call.arguments[1].signal.reason.name, 'TimeoutError');
 });
 
+test('browsers without AbortSignal.any still cancel superseded reads and enforce timeouts', async (t) => {
+  const timeout = new AbortController();
+  t.mock.property(globalThis, 'AbortSignal', { timeout: () => timeout.signal });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
+  const api = createApiClient();
+  const request = new AbortController();
+  const read = api('/search', { signal: request.signal });
+  request.abort();
+  assert.ok(fetch.mock.calls[0].arguments[1].signal.aborted);
+  await read;
+  const next = new AbortController();
+  const pending = api('/browser/changes', { signal: next.signal });
+  timeout.abort();
+  assert.ok(fetch.mock.calls[1].arguments[1].signal.aborted);
+  assert.equal(next.signal.aborted, false);
+  await pending;
+});
+
 test('browser sends and seen updates carry the active page identity', async (t) => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
   let id = 'human_a';

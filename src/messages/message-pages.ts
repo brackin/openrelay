@@ -17,7 +17,7 @@ export const attentionOnly = flag('attention_only must be 0 or 1.').describe(
   'Use 1 for automatic receivers: only deliveries requesting this recipient’s attention. Omitted or 0 preserves the full inbox, including historical quiet updates.',
 );
 
-type Body = Pick<Message, 'sender_id'> & {
+type Body = Pick<Message, 'id' | 'seq' | 'sender_id'> & {
   sender_name?: string | null;
   idempotency_key?: unknown;
   request_hash?: unknown;

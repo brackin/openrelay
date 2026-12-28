@@ -192,13 +192,12 @@ kbd {
   /* Chat: messages and the composer share one centred column. */
   --chat-column: 720px;
   --avatar-message: 28px;
-  /* A message's floating action bar: 30px buttons on a 3px inset, with a hairline edge. */
+  /* Buttons and inset for the floating message actions. */
   --tools-button: 28px;
   --tools-pad: 3px;
   --control-height: 32px;
   --touch-target: 44px;
-  /* Motion: the one set every page and chat-motion.js use. Animate transform and opacity only;
-     reduced motion turns all of it off (below). */
+  /* Timing shared by all pages and chat-motion.js. */
   --ease-out-quint: cubic-bezier(0.23, 1, 0.32, 1);
   --motion-fast: 120ms;
   --motion-base: 200ms;

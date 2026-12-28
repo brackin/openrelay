@@ -150,7 +150,7 @@ export class SharedInstructions {
     $('button#cancel-skill').disabled = busy;
     $('#skill-editing').hidden = !editing;
     $('#skill-preview').hidden = editing;
-    $('#edit-skill').hidden = !owner || editing;
+    $('#edit-skill').hidden = !owner || !this.current || editing;
     $('#skill-readonly').hidden = owner;
   }
   /** @param {Skill} skill */
@@ -164,7 +164,7 @@ export class SharedInstructions {
       ? `Updated ${dateText(skill.updated_at)}`
       : '';
 
-    if (!this.original || replace) {
+    if (!this.editing || replace) {
       this.original = skill;
       this.editor.value = skill.instructions;
       this.editor.setSelectionRange(0, 0);

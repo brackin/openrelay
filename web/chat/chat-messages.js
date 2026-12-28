@@ -10,7 +10,7 @@ import { draftLabel } from './chat-drafts.js';
 import { collapseLong } from '../messages/message-collapse.js';
 import { renderMessageMedia } from '../messages/message-media.js';
 import { taskIcon } from '../tasks/task-cards.js';
-import { $, el, button, icon } from '../shared/dom.js';
+import { $, el, button, icon, reconcileChildren, setText } from '../shared/dom.js';
 import {
   avatar,
   canCompose,
@@ -22,7 +22,7 @@ import {
   timeElement,
 } from './chat-people.js';
 import { personAvatar } from './chat-presence.js';
-import { actionButton, focusMark, restoreFocus, setDraftLabel } from './chat-dom.js';
+import { actionButton, setDraftLabel } from './chat-dom.js';
 import { editButton, canEdit, editedLabel, isEditing } from '../messages/message-editing.js';
 
 // Recipient IDs control delivery. A name typed in the body can be just a reference.
@@ -141,50 +141,64 @@ function messageElement(chat, message) {
   article.append(personAvatar(state, message.sender_id), body);
   return article;
 }
+// Compare the displayed fields without serializing message text and avatar data on every sync.
+/** @param {Chat} chat @param {Element} node @param {readonly unknown[]} fields */
+function unchanged({ messageSignatures }, node, fields) {
+  const previous = messageSignatures.get(node);
+  return previous?.length === fields.length && previous.every((value, i) => value === fields[i]);
+}
+/** @param {Chat} chat @param {string} id */
+function portraitFields({ state }, id) {
+  return /** @type {const} */ ([id, personName(state, id), state.people.get(id)?.avatar]);
+}
 // A message's row, reusing existing while everything the row shows is unchanged, or while its
 // editor is open: closing the editor renders again.
 /** @param {Chat} chat @param {Message} message @param {HTMLElement | null | undefined} existing */
 export function messageView(chat, message, existing) {
   const { state, messageSignatures } = chat;
   if (existing && isEditing(existing)) return existing;
-  const signature = JSON.stringify([
-    message.sender_id,
-    personName(state, message.sender_id),
+  const signature = [
+    ...portraitFields(chat, message.sender_id),
     state.people.get(message.sender_id)?.kind,
-    state.people.get(message.sender_id)?.avatar,
     message.type,
-    message.content,
+    typeof message.content,
+    typeof message.content === 'string' ? message.content : JSON.stringify(message.content),
     message.created_at,
     message.edited_at,
     message.topic_root_id && state.branch?.root.closed_at,
     notificationLabel(chat, message),
     isMember(state, state.threads.get(message.thread_id)),
     state.me?.id,
-  ]);
-  if (existing && messageSignatures.get(existing) === signature) return existing;
+  ];
+  if (existing && unchanged(chat, existing, signature)) return existing;
   const element = messageElement(chat, message);
   messageSignatures.set(element, signature);
   return element;
 }
-// Who replied, as up to three avatars, else a thread icon once there are replies.
-/** @param {Chat} chat @param {Message} message */
-function replyPortraits({ state }, message) {
-  const participants = Array.isArray(message.reply_participant_ids)
-    ? [...new Set(message.reply_participant_ids)].filter((id) => typeof id === 'string').slice(0, 3)
-    : [];
+// Keep existing portraits when another person joins the thread.
+/** @param {Chat} chat @param {HTMLElement} control @param {ReturnType<typeof portraitFields>[]} participants */
+function replyPortraits(chat, control, participants) {
   if (participants.length) {
-    const stack = el('span', { class: 'reply-avatar-stack', 'aria-hidden': 'true' });
-    stack.append(
-      ...participants.map((id) => {
-        const name = personName(state, id);
-        const element = avatar(state, name, id);
+    const stack =
+      control.querySelector('.reply-avatar-stack') ||
+      el('span', { class: 'reply-avatar-stack', 'aria-hidden': 'true' });
+    reconcileChildren(
+      stack,
+      participants.map((fields, index) => {
+        const previous = stack.children[index];
+        if (previous && unchanged(chat, previous, fields)) return previous;
+        const [id, name] = fields;
+        const element = avatar(chat.state, name, id);
         element.dataset.personId = id;
         element.title = name;
+        chat.messageSignatures.set(element, fields);
         return element;
       }),
     );
     return stack;
   }
+  const previous = control.querySelector('.thread-link-icon');
+  if (previous) return previous;
   const symbol = icon(
     'M5 3.5h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2Z',
     '0 0 20 20',
@@ -192,71 +206,83 @@ function replyPortraits({ state }, message) {
   symbol.classList.add('thread-link-icon');
   return symbol;
 }
-/** @param {Chat} chat @param {Message} message @param {string} draft */
-function topicReplyButton(chat, message, draft) {
-  const count = Number(message.reply_count || 0);
-  const label = count ? plural(count, 'reply', 'replies') : 'Reply';
-  const control = actionButton(
-    {
-      text: '',
-      action: 'open-topic',
-      id: message.id,
-      className: 'text-button reply-count',
-    },
+/** @param {Chat} chat @param {string} id */
+function topicReplyButton(chat, id) {
+  return actionButton(
+    { text: '', action: 'open-topic', id, className: 'text-button reply-count' },
     (event) => {
-      void chat.actions.openTopic(message.id, { focus: event.isTrusted && event.detail === 0 });
+      void chat.actions.openTopic(id, { focus: event.isTrusted && event.detail === 0 });
     },
   );
-  if (count || draft) {
-    control.classList.add('has-replies');
-    control.append(replyPortraits(chat, message));
-  } else {
-    const symbol = icon('M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12Z');
-    symbol.classList.add('reply-icon');
-    control.append(symbol);
-    control.dataset.tip = 'Reply in thread';
-  }
-  control.append(el('span', 'reply-count-label', label));
-  setDraftLabel(control, draft);
-  if (Number(message.unread_count) > 0 && count) {
-    // The count covers the original as well as replies.
-    const unread =
-      plural(Number(message.unread_count), 'unread message', 'unread messages') + ' in this thread';
-    control.append(
-      el('span', { class: 'unread-badge', role: 'img', 'aria-label': unread, title: unread }),
-    );
-  }
-  const last = count ? messageTime(message.last_activity, { includeYear: false }) : '';
-  if (last) control.append(el('span', 'reply-last', 'Last reply ' + last));
-  if (message.closed_at) control.append(el('span', 'reply-closed', 'Closed'));
-  return control;
 }
-// Rebuilds a channel row's reply button when its counts or repliers changed, keeping focus on it.
-/** @param {Chat} chat @param {HTMLElement} entry @param {Partial<Message>} message */
-export function updateTopicActions(chat, entry, message) {
+/** @param {HTMLElement} control @param {string} className @param {string} text */
+function replyLabel(control, className, text) {
+  const label = control.querySelector('.' + className) || el('span', className);
+  setText(label, text);
+  return label;
+}
+/** @param {Chat} chat @param {Message} message */
+function replySummary(chat, message) {
   const { state } = chat;
-  const actions = $('.topic-actions', entry);
   const draft =
     state.branch?.root.id === message.id ? '' : draftLabel(state, 'topic:' + message.id);
-  const signature = JSON.stringify([
-    draft,
-    message.reply_count || 0,
-    message.unread_count || 0,
-    message.last_activity || '',
-    message.closed_at || '',
-    (message.reply_participant_ids || []).map((id) => [
-      id,
-      personName(state, id),
-      state.people.get(id)?.avatar,
-    ]),
-  ]);
-  if (actions.dataset.signature === signature) return;
-  const focus = focusMark(actions);
-  const button = topicReplyButton(chat, /** @type {Message} A loaded row. */ (message), draft);
-  entry.classList.toggle('no-replies', !button.classList.contains('has-replies'));
-  actions.replaceChildren(button);
-  actions.dataset.signature = signature;
-  restoreFocus(actions, focus);
+  const count = Number(message.reply_count || 0);
+  const unread = count ? Number(message.unread_count || 0) : 0;
+  const lastActivity = count ? message.last_activity : undefined;
+  const closed = Boolean(message.closed_at);
+  const participants = (message.reply_participant_ids || []).map((id) => portraitFields(chat, id));
+  /** @type {unknown[]} */
+  const signature = [draft, count, unread, lastActivity, closed];
+  for (const fields of participants) signature.push(...fields);
+  return { draft, count, unread, lastActivity, closed, participants, signature };
+}
+/** @param {HTMLButtonElement} control @param {ReturnType<typeof replySummary>} summary */
+function replyLabels(control, { count, draft, unread, lastActivity, closed }) {
+  const labels = [
+    replyLabel(control, 'reply-count-label', count ? plural(count, 'reply', 'replies') : 'Reply'),
+  ];
+  const marker = setDraftLabel(control, draft);
+  if (marker) labels.push(marker);
+  if (unread > 0) {
+    // The count covers the original as well as replies.
+    const badge =
+      control.querySelector('span.unread-badge') ||
+      el('span', { class: 'unread-badge', role: 'img' });
+    const label = plural(unread, 'unread message', 'unread messages') + ' in this thread';
+    control.title = label;
+    badge.setAttribute('aria-label', label);
+    labels.push(badge);
+  } else control.removeAttribute('title');
+  const last = lastActivity ? messageTime(lastActivity, { includeYear: false }) : '';
+  if (last) labels.push(replyLabel(control, 'reply-last', 'Last reply ' + last));
+  if (closed) labels.push(replyLabel(control, 'reply-closed', 'Closed'));
+  return labels;
+}
+// Replacing the button or the pressed label cancels an in-progress Space press or click.
+/** @param {Chat} chat @param {HTMLElement} entry @param {Message} message */
+export function updateTopicActions(chat, entry, message) {
+  const actions = $('.topic-actions', entry);
+  const summary = replySummary(chat, message);
+  if (unchanged(chat, actions, summary.signature)) return;
+  let control = actions.querySelector('button');
+  if (!control) {
+    control = topicReplyButton(chat, message.id);
+    actions.prepend(control);
+  }
+  const expanded = Boolean(summary.count || summary.draft);
+  entry.classList.toggle('no-replies', !expanded);
+  control.classList.toggle('has-replies', expanded);
+  let symbol;
+  if (expanded) {
+    delete control.dataset.tip;
+    symbol = replyPortraits(chat, control, summary.participants);
+  } else {
+    symbol = icon('M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12Z');
+    symbol.classList.add('reply-icon');
+    control.dataset.tip = 'Reply in thread';
+  }
+  reconcileChildren(control, [symbol, ...replyLabels(control, summary)]);
+  chat.messageSignatures.set(actions, summary.signature);
 }
 // A message row with its grouping: part of the same sender's run, or sent in the same minute.
 /**

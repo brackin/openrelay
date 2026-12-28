@@ -64,21 +64,32 @@ function requestHeaders({ method = 'GET', data, key, expected }, principal) {
     ...(principal ? { 'X-OpenRelay-Expected-Principal': principal } : {}),
   };
 }
+/** @param {AbortSignal} [cancel] */
+function requestSignal(cancel) {
+  if (cancel?.aborted) return cancel;
+  const timeout = AbortSignal.timeout(15000);
+  if (!cancel || timeout.aborted) return timeout;
+  if (AbortSignal.any) return AbortSignal.any([cancel, timeout]);
+
+  // Browsers with timeout but no any still need to cancel superseded reads.
+  const linked = new AbortController();
+  for (const source of [cancel, timeout])
+    source.addEventListener('abort', () => linked.abort(source.reason), { signal: linked.signal });
+  return linked.signal;
+}
 /**
- * The fetch options for one request: JSON with a body, and an idempotency key when given.
  * @param {RequestOptions} options
  * @param {string} [principal]
  * @returns {RequestInit}
  */
 function requestInit(options, principal) {
   const { method = 'GET', data, signal } = options;
-  const timeout = AbortSignal.timeout(15000);
   return {
     method,
     credentials: 'same-origin',
     cache: 'no-store',
     redirect: 'error',
-    signal: signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : timeout,
+    signal: requestSignal(signal),
     headers: requestHeaders(options, principal),
     ...(data === undefined ? {} : { body: JSON.stringify(data) }),
   };

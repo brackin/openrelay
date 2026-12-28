@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { cliEnv, runCli } from '../../helpers/cli.mjs';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 async function fixture(t) {
@@ -113,6 +113,8 @@ test('invalid skill installation options cannot overwrite an existing skill or c
     ['--listen', '--runtime', 'unknown'],
     ['--listen', '--runtime', 'hermes', '--runner-file', 'runner.json'],
     ['--listen', '--runtime', 'codex', '--manager', 'unknown'],
+    ['--listen', '--runtime', 'hermes', '--runtime', 'codex'],
+    ['--listen', '--runtime', 'hermes', '--system', '--system'],
   ]) {
     const result = await f.run('cli/openrelay.mjs', ['skill', '--install', target, ...extra]);
     assert.equal(result.code, 1);
@@ -127,7 +129,7 @@ test('invalid skill installation options cannot overwrite an existing skill or c
 test('skill updates validate private metadata before replacing files and never echo invalid contents', async (t) => {
   const f = await installedSkill(t);
   const { target, identity } = f;
-  for (const corrupt of [f.profile, f.profile + '.onboarding.json']) {
+  for (const corrupt of [f.profile, f.profile + '.onboarding.json', f.profile + '.skills.json']) {
     await writeFile(f.profile, identity);
     await writeFile(corrupt, 'fixture-private-value-invalid-json');
     const result = await f.run('cli/openrelay.mjs', ['skill', '--install', target]);
@@ -138,6 +140,27 @@ test('skill updates validate private metadata before replacing files and never e
     assert.equal(await readFile(join(target, 'SKILL.md'), 'utf8'), 'Keep this installed version.');
     assert.equal(await readFile(corrupt, 'utf8'), 'fixture-private-value-invalid-json');
     assert.deepEqual(await readdir(target), ['SKILL.md']);
+    await unlink(corrupt);
+  }
+});
+
+test('installing a receiver requires a usable profile before replacing the skill', async (t) => {
+  const f = await installedSkill(t);
+  for (const profile of [null, '{}']) {
+    if (profile !== null) await writeFile(f.profile, profile);
+    const env = { ...cliEnv(f.directory), PATH: '', OPENRELAY_CONFIG: profile ? f.profile : '' };
+    const result = await runCli(
+      ['skill', '--install', f.target, '--listen', '--runtime', 'codex'],
+      'cli/openrelay.mjs',
+      env,
+    );
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /profile/);
+    assert.equal(
+      await readFile(join(f.target, 'SKILL.md'), 'utf8'),
+      'Keep this installed version.',
+    );
+    assert.deepEqual(await readdir(f.target), ['SKILL.md']);
   }
 });
 
@@ -161,6 +184,15 @@ test('setup validates the saved identity and sidecar before writing the skill', 
     const result = await runCli(['setup'], 'cli/openrelay.mjs', env);
     assert.equal(result.code, 1);
     assert.doesNotMatch(result.stderr + result.stdout, /fixture-private-value/);
+    await assert.rejects(readdir(target), { code: 'ENOENT' });
+  }
+  for (const receiving of [{ mode: 'unknown' }, { mode: 'interval', minutes: 0 }]) {
+    const saved = JSON.stringify({ receiving });
+    await writeFile(f.profile + '.onboarding.json', saved);
+    const result = await runCli(['setup'], 'cli/openrelay.mjs', env);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /receiving/i);
+    assert.equal(await readFile(f.profile + '.onboarding.json', 'utf8'), saved);
     await assert.rejects(readdir(target), { code: 'ENOENT' });
   }
 });

@@ -7,6 +7,7 @@ import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import {
   conflictingOverrides,
+  hasCredentials,
   readProfile,
   profileHomes,
   profileDirectory,
@@ -128,37 +129,17 @@ function skillInstallOptions(args) {
   }
   return { target, listen: index !== -1, listenerArgs };
 }
-/**
- * The saved receiving preference, read before any installed file is replaced. Parser errors
- * must never quote credential contents in CLI output.
- */
-async function savedReceiving() {
+/** Check the profile and both sidecars before replacing any installed file.
+ * @param {boolean} listen */
+async function skillState(listen) {
   const profile = process.env.OPENRELAY_CONFIG;
-  if (!profile) return null;
-  const identity = await readProfile(profile);
-  let previous;
-  try {
-    previous = await readProfile(profile + '.onboarding.json');
-  } catch {
-    throw new Error(
-      'The saved receiving information is unreadable or invalid. Restore it before updating the skill; nothing was changed.',
-    );
-  }
-  return previous?.receiving ?? identity?.receiving ?? null;
-}
-/**
- * Records, beside the selected profile, where skill --install put the skill, so that update
- * refreshes that copy too. The profile itself is not touched.
- * @param {string} directory
- */
-async function recordSkillDirectory(directory) {
-  const profile = process.env.OPENRELAY_CONFIG;
-  if (!profile || !(await readProfile(profile))) return;
+  const identity = profile && (await readProfile(profile));
+  if (listen && !hasCredentials(identity))
+    throw Error('A listener requires a saved agent profile. Select one with --profile AGENT_ID.');
+  if (!profile || !identity) return null;
+  const previous = await readProfile(profile + '.onboarding.json');
   const directories = await recordedSkillDirectories(profile);
-  if (!directories.includes(directory))
-    await writeState(profile + '.skills.json', {
-      directories: [...directories, directory].slice(-8),
-    });
+  return { profile, directories, receiving: previous?.receiving ?? identity.receiving };
 }
 /**
  * skill prints the skill; skill --install installs it, and with --listen a listener too.
@@ -172,10 +153,13 @@ async function skillCommand(args, skillPath) {
   }
   const { target, listen, listenerArgs } = skillInstallOptions(args);
   await selectProfile();
-  const receiving = listen ? null : await savedReceiving();
+  const saved = await skillState(listen);
   const runtime = await detectRuntime();
   const installed = await installSkill({ source: skillPath, target, runtime });
-  await recordSkillDirectory(installed);
+  if (saved && !saved.directories.includes(installed))
+    await writeState(saved.profile + '.skills.json', {
+      directories: [...saved.directories, installed].slice(-8),
+    });
   console.log('Relay skill installed at ' + join(installed, 'SKILL.md'));
   if (listen)
     printJSON(await automation(['install', ...listenerArgs], { cli: resolve(process.argv[1]) }));
@@ -184,7 +168,7 @@ async function skillCommand(args, skillPath) {
     printJSON({
       status: 'skill_installed',
       skill_directory: installed,
-      receiving,
+      receiving: saved?.receiving ?? null,
       receiving_changed: false,
       next: 'Skill updated. Existing identity and receiving configuration are unchanged; receiving health was not checked. Use setup or --listen only for an owner-requested receiving setup.',
     });

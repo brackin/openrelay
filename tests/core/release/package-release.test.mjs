@@ -174,6 +174,22 @@ test('runtime folders reject stray config and backups and omit unrelated build f
   }
 });
 
+test('missing runtime entry points cannot replace a working archive', async (t) => {
+  const f = await fixture(t);
+  for (const name of ['server/start.mjs', 'public/index.html', 'migrations/0001.sql']) {
+    const path = join(f.root, name);
+    const original = await readFile(path);
+    await rm(path);
+    await assert.rejects(f.pack(), /Missing/, name);
+    await writeFile(path, original);
+  }
+  const worker = join(f.root, 'dist/server/worker.mjs');
+  await rm(worker);
+  await mkdir(worker);
+  await assert.rejects(f.pack(), /Missing dist\/server\/worker\.mjs/);
+  await f.verify();
+});
+
 test('VM upgrade failures respect the database migration boundary', async (t) => {
   const install = await readFile('deploy/google/install-vm.sh', 'utf8');
   const cleanup = install.slice(install.indexOf('BACKUP_TEMP='), install.indexOf('tar --extract'));

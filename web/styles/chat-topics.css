@@ -11,6 +11,10 @@
   margin-left: calc(-1 * var(--space-1-5));
   font-weight: 600;
 }
+/* A refresh can remove these markers between pointer down and up. Let the button take the press. */
+.reply-count > :is(svg, .draft-label, .unread-badge, .reply-closed) {
+  pointer-events: none;
+}
 .reply-count:hover,
 .topic-back:hover {
   background: var(--wash);

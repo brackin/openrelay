@@ -82,6 +82,43 @@ for (const path of ['/threads/thr_team?order=asc&limit=2', '/inbox?limit=2']) {
   });
 }
 
+for (const source of ['history', 'inbox', 'replies']) {
+  test(`compact ${source} includes sender names in the page budget and only records returned bodies`, async (t) => {
+    const f = await conversationFixture(t);
+    f.db.prepare('UPDATE principals SET name=? WHERE id=?').run('界'.repeat(48), f.a.id);
+    const root = await f.createMessage({ thread_id: 'thr_team' });
+    const first = await f.createMessage({ reply_to: root.id });
+    const second = await f.createMessage({ reply_to: root.id, content: 'x' });
+    const path = {
+      history: '/threads/thr_team',
+      inbox: '/inbox',
+      replies: '/topics/' + root.id,
+    }[source];
+    const page = (after) => f.call(`${path}?after=${after}&compact=1`, { key: f.b.key });
+    const initial = await f.call(`${path}?after=${root.seq}&compact=1`, { key: f.owner.key });
+    assert.equal(initial.data.items.length, 2);
+    const padded = 'x'.repeat(pageBytes + 2 - bytes(initial.data.items));
+    f.db
+      .prepare('UPDATE messages SET content=? WHERE seq=?')
+      .run(JSON.stringify(padded), second.seq);
+
+    const { data } = await page(root.seq);
+    assert.ok(bytes(data.items) <= pageBytes);
+    assert.equal(data.next_cursor, String(first.seq));
+    assert.equal(data.has_more, true);
+    assert.deepEqual(
+      (await reads(f)).map((row) => row.message_seq),
+      source === 'replies' ? [root.seq, first.seq] : [first.seq],
+    );
+    const next = await page(data.next_cursor);
+    assert.deepEqual(
+      next.data.items.map((item) => item.id),
+      [second.id],
+    );
+    assert.equal(next.data.has_more, false);
+  });
+}
+
 test('metadata preserves progress through an oversized legacy first message without reading the next row', async (t) => {
   const f = await conversationFixture(t);
   const first = await f.createMessage({ thread_id: 'thr_team', content: 'Legacy body' });

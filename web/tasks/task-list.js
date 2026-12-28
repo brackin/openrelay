@@ -5,6 +5,7 @@ import { addPage, forwardPage } from '../shared/pages.js';
 import { TASK_STATUS, taskIcon, taskStatus } from './task-cards.js';
 import { button, empty } from './task-controls.js';
 import { refreshRowTime, taskRow } from './task-row.js';
+import { validTask } from './task-refresh.js';
 /** @import { Task, TaskSummary } from '../types.js' */
 /** @import { Tasks } from './tasks.js' */
 /** @typedef {Map<string,TaskSummary>} Rows */
@@ -69,19 +70,6 @@ export function addTasks(items, page, after) {
     throw new Error('Couldn’t load the complete task list. Try again.');
   addPage(items, page.items);
   return page.has_more ? page.next_cursor : null;
-}
-
-/** @param {TaskSummary | Task} task */
-export function validTask(task) {
-  return (
-    typeof task?.id === 'string' &&
-    !!task.id &&
-    Number.isSafeInteger(task.revision) &&
-    task.revision > 0 &&
-    typeof task.title === 'string' &&
-    !!task.title &&
-    ['open', 'accepted', 'blocked', 'done'].includes(task.status)
-  );
 }
 
 /** @param {HTMLElement | undefined} existing @param {string} name @param {number} size */

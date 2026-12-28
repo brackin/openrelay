@@ -36,7 +36,11 @@ const messageColumns = {
 };
 /** Export pages select messages without their topic root. */
 export const isHistoryRow = shape(messageColumns);
-export const isMessageRow = shape({ ...messageColumns, topic_root_id: maybe(text) });
+export const isMessageRow = shape({
+  ...messageColumns,
+  topic_root_id: maybe(text),
+  edited_at: maybe(text),
+});
 // Whole-row reads also carry the private retry hash and the retired migration 0029 column; decoding drops both.
 // edited_at (migration 0043) is sent only once the sender edited the message, so unedited ones read as before.
 type StoredMessage = Decoded<typeof isHistoryRow> & {
@@ -93,7 +97,7 @@ export function decodeMessage<T extends StoredMessage>(row: T) {
   };
 }
 export function decodedMessagePage<T extends { seq: number }>(
-  values: T[],
+  values: Iterable<T>,
   cursor: number | string,
   hasMore = false,
 ): Page<T> {
@@ -101,14 +105,17 @@ export function decodedMessagePage<T extends { seq: number }>(
   let bytes = 2; // JSON array brackets.
   for (const item of values) {
     const itemBytes = Buffer.byteLength(JSON.stringify(item)) + (items.length ? 1 : 0);
-    if (items.length && bytes + itemBytes > PAGE_ITEM_BYTES) break;
+    if (items.length && bytes + itemBytes > PAGE_ITEM_BYTES) {
+      hasMore = true;
+      break;
+    }
     items.push(item);
     bytes += itemBytes;
   }
   return {
     items,
     next_cursor: String(items.at(-1)?.seq ?? cursor),
-    has_more: hasMore || values.length > items.length,
+    has_more: hasMore,
   };
 }
 export function messagePage<T extends StoredMessage>(
@@ -116,7 +123,11 @@ export function messagePage<T extends StoredMessage>(
   cursor: number | string,
   limit: number,
 ) {
-  return decodedMessagePage(rows.slice(0, limit).map(decodeMessage), cursor, rows.length > limit);
+  // Large messages can fill the page long before the row count limit.
+  function* decoded() {
+    for (const row of rows.slice(0, limit)) yield decodeMessage(row);
+  }
+  return decodedMessagePage(decoded(), cursor, rows.length > limit);
 }
 
 /** Two principals always share the same direct conversation. */
