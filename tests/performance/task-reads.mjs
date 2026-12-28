@@ -1,26 +1,13 @@
 // Exercise full pages and deep history through the authenticated API on a disposable database.
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../helpers/conversation-api.mjs';
-import { measure } from './timing.mjs';
+import { apiReporter } from './timing.mjs';
 
 const f = await conversationFixture({ after() {} });
-const { db, call } = f;
-const rounds = { warmup: 5, samples: 31 };
-async function report(label, path, check) {
-  const { median } = await measure(
-    () => call(path),
-    ({ status, data }) => {
-      assert.equal(status, 200);
-      check(data);
-    },
-    rounds,
-  );
-  console.log(JSON.stringify({ label, ...median }));
-}
+const { db } = f;
 
 try {
-  const { sqlite } = db.prepare('SELECT sqlite_version() AS sqlite').get();
-  console.log(JSON.stringify({ node: process.version, sqlite, ...rounds }));
+  const report = apiReporter(f);
   await f.expectCall(200, '/channels');
   const page = '/tasks?limit=50';
   db.exec(`

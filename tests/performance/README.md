@@ -14,6 +14,7 @@ To measure a change, build the last known good version and the candidate in sepa
 | --- | --- |
 | How do HTTP, MCP HTTP and stdio, and the three CLI forms compare on large accounts? | [Agent clients](agent-clients.md) |
 | How does large history affect fresh replies, human unread counts and agent task lists? | [Workspace reads after a reply](history-reads.md) |
+| How do DM search and receiving status scale with workspace size? | [Workspace reads](workspace-reads.mjs) compares three and 199 idle agents, then 50 matches in one DM or across 50 DMs, with and without large avatars. |
 | How much do linked tasks, long descriptions and deep history pages cost? | `node tests/performance/task-reads.mjs` checks 50-item lists and the first and last pages of a 50,000-revision task through the authenticated API. |
 | How much does a typical authenticated request cost? | `node tests/performance/request-cost.mjs` measures 11 routes and SQLite prepares per call. See [measurements](responsiveness.md). |
 | How long does shutdown take with a request in progress? | `node tests/performance/shutdown.mjs` measures [keep-alive shutdown](#keep-alive-shutdown). |
@@ -42,7 +43,24 @@ Run `npm run verify` on the unmodified release checkout to check correctness, ge
 
 ## Shared timing
 
-Use [timing.mjs](timing.mjs) for repeated API operations. `measure` runs setup before each call and checks every result after stopping the timer, including warmups. It returns the first observation separately from the wall and main-thread CPU medians. Copy the timing helper with the benchmark for comparisons. Include [the project channel fixture](../helpers/project-channel.mjs) if the earlier checkout lacks it.
+Use [timing.mjs](timing.mjs) for repeated API operations. `measure` runs setup before each call and checks every result after stopping the timer, including warmups. It returns the first observation separately from the wall and main-thread CPU medians. `apiReporter` prints the runtime and medians for authenticated fixture reads, checking each response after the timer stops. Copy the timing helper with the benchmark for comparisons. Include [the project channel fixture](../helpers/project-channel.mjs) if the earlier checkout lacks it.
+
+## Receiving status and DM search
+
+Run `node tests/performance/workspace-reads.mjs` in both builds with the same [timing helper](timing.mjs). The owner reads status with both wake services present and no callbacks configured. An agent searches for 50 hits in one conversation or across 50 different peers. The fixture checks the order and titles on every request and repeats the searches with 60,000 characters of avatar text per principal.
+
+These are median wall times in milliseconds across five alternating runs on macOS arm64 with Node 24.23.0 and SQLite 3.55.0. Each run takes the median of 31 authenticated requests after five warmups. The database is in memory. The timings exclude network and browser rendering.
+
+| Request | `a9a429b` | With batched reads |
+| --- | ---: | ---: |
+| Receiving status for 3 agents | 0.280 | 0.163 |
+| Receiving status for 199 agents | 10.725 | 1.761 |
+| One DM | 0.294 | 0.308 |
+| 50 DMs | 0.574 | 0.506 |
+| One DM with large avatars | 0.285 | 0.269 |
+| 50 DMs with large avatars | 1.363 | 0.510 |
+
+A one-conversation search already read just one roster. The small extra cost in the no-avatar case came with a larger saving when results spanned many conversations. The [search tests](../core/chat/search.test.mjs) check that every visible page uses at most one roster query and keeps avatar text in SQLite. [Receiving tests](../core/agents/receiving-status.test.mjs) also cover configured callbacks, quiet messages, revocation and individual service failures.
 
 ## Task list and history reads
 
