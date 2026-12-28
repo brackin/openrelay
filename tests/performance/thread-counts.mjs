@@ -61,10 +61,13 @@ async function measure(call, verify) {
   return { wall_ms: median('wall_ms'), cpu_ms: median('cpu_ms') };
 }
 
-console.log({ node: process.version, sqlite: process.versions.sqlite, warmup: 3, samples: 11 });
-for (const messages of [1000, 10000, 50000]) {
+for (const [index, messages] of [1000, 10000, 50000].entries()) {
   const f = await seed(messages);
   try {
+    if (index === 0) {
+      const { sqlite } = f.db.prepare('SELECT sqlite_version() AS sqlite').get();
+      console.log({ node: process.version, sqlite, warmup: 3, samples: 11 });
+    }
     const checkList = ({ status, data }) => {
       assert.equal(status, 200);
       assert.equal(data.items.length, 10);

@@ -4,6 +4,10 @@ Use Node 24. Install the [test prerequisites](../../docs/local-testing.md#checks
 
 See [OpenRelay responsiveness](responsiveness.md) for chat, task navigation, static transfers, emoji search, request validation and native Codex startup.
 
+When several linked Git worktrees share a machine on macOS or Linux, use `python3 scripts/benchmark.py tests/performance/request-cost.mjs` in place of `node tests/performance/request-cost.mjs` for each competing run. Node options such as `--test` go before the script path. The launcher waits on a shared file lock and starts Node when the previous run exits. Interrupting the holder releases the lock automatically. Leave the lock file in place. Direct Node commands and independent clones do not participate.
+
+For SQLite measurements, query `SELECT sqlite_version()` on the fixture connection before timing. A dynamically linked runtime can load a different library from the one in `process.versions.sqlite`. Check the query plan on the CI runtime if it differs.
+
 To measure a change, build the last known good version and the candidate in separate local checkouts. Record the commit or archive version for each. Some historical measurements refer to commits outside the distributed source history. Copy the candidate's `tests/performance/` directory into the baseline checkout. Run one benchmark at a time on a quiet machine. Alternate the order of the builds on successive runs. Use the same Node, SQLite and Chromium versions and compare distributions, request counts and storage operations. Timings are observations. The regression tests check behavior without imposing wall-clock performance thresholds on slower hosts.
 
 | Question | Benchmark or focused check |

@@ -65,13 +65,14 @@ async function measure(f, who) {
   return { wall_ms: median(wall), cpu_ms: median(cpu) };
 }
 
-console.log(
-  JSON.stringify({ node: process.version, sqlite: process.versions.sqlite, warmup: 3, samples: 7 }),
-);
-for (const groups of [15, 200, 1500]) {
+for (const [index, groups] of [15, 200, 1500].entries()) {
   for (const shuffled of [false, true]) {
     const f = await seed(groups, shuffled);
     try {
+      if (index === 0 && !shuffled) {
+        const { sqlite } = f.db.prepare('SELECT sqlite_version() AS sqlite').get();
+        console.log(JSON.stringify({ node: process.version, sqlite, warmup: 3, samples: 7 }));
+      }
       const browser = await measure(f, f.browser);
       const agent = await measure(f, f.a);
       console.log(JSON.stringify({ groups, shuffled, browser, agent }));

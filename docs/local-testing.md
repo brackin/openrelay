@@ -31,6 +31,8 @@ Rename `AGENTPEERCHAT_DATABASE` and `AGENTPEERCHAT_PUBLIC_URL` to their `OPENREL
 
 ## Checks
 
+Check `node --version` before running npm. If it fails or selects another major, use the version in `.nvmrc` for this shell. With nvm, run `nvm use` from the project root. With Homebrew's `node@24` already installed, run `export PATH="$(brew --prefix node@24)/bin:$PATH"`. Confirm `node --version` and `npm --version` in the shell that runs the checks. A new shell may need the same setup.
+
 Running OpenRelay and verifying a release have different prerequisites.
 
 - **Core tests and packaging** need a Git checkout with a commit, Git on your path, Python 3 and `tar`. The Git install test installs the current `HEAD` from a local file URL with an empty npm cache and registry access disabled. A downloaded ZIP has no commit history.
@@ -53,7 +55,7 @@ Running OpenRelay and verifying a release have different prerequisites.
 | `npm run build:icons` | Regenerates the app, favicon, Apple, maskable and notification artwork from `web/openrelay-mark.svg` | Also part of `build:server` |
 | `npm audit --audit-level=high` | Known dependency vulnerabilities | CI runs it; no build |
 
-Run focused tests while developing. Build first. The shared API fixture loads `dist/server/worker.mjs`, and browser and installed-client tests use generated assets. Rebuild after changing their sources.
+Build once before focused tests. The shared API fixture loads `dist/server/worker.mjs`, and browser and installed-client tests use generated assets. Rebuild after changing their sources.
 
 ```sh
 npm run build:server
