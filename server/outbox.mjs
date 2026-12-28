@@ -174,17 +174,18 @@ export class Outbox {
   }
   /** @param {number} at */
   schedule(at) {
-    if (this.stopped || (this.timer && this.nextPoll <= at)) return;
+    // SQLite deadlines use wall time. Compare armed timers by elapsed time
+    // so a clock correction cannot leave new mail behind a long safety poll.
+    const delay = Math.max(1, at - this.clock());
+    const due = performance.now() + delay;
+    if (this.stopped || (this.timer && this.nextPoll <= due)) return;
     if (this.timer) clearTimeout(this.timer);
-    this.nextPoll = at;
-    this.timer = setTimeout(
-      () => {
-        this.timer = null;
-        this.start();
-        this.poll();
-      },
-      Math.max(1, at - this.clock()),
-    );
+    this.nextPoll = due;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.start();
+      this.poll();
+    }, delay);
     this.timer.unref();
   }
   poll() {

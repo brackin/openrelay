@@ -381,3 +381,34 @@ test('successive wakes wait for outstanding handling, coalesce and recover witho
     await Promise.all([wake.close(), events.close()]);
   }
 });
+
+test('after a forward wall-clock change a new wake overtakes the old safety timer', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const { f, calls, wake, events } = await wakeFixture(t);
+  let adjustment = 0;
+  const wall = () => Date.now() + adjustment;
+  wake.clock = events.clock = wall;
+  freezeSqlite(f.db, wall);
+  const tick = async () => {
+    t.mock.timers.tick(1);
+    await settle();
+  };
+  try {
+    wake.start();
+    events.start();
+    await tick(); // Startup completed, both relative safety timers are still armed.
+    adjustment = 3000;
+    await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+    await tick();
+    assert.deepEqual(calls, { native: [Date.now()], events: [Date.now()] });
+    await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+    await tick();
+    assert.deepEqual(
+      calls,
+      { native: [Date.now() - 1], events: [Date.now() - 1] },
+      'cooldowns are unchanged',
+    );
+  } finally {
+    await Promise.all([wake.close(), events.close()]);
+  }
+});
