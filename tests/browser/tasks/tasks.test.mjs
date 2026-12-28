@@ -1039,6 +1039,8 @@ test('phone tasks distinguish unassigned work from an open handoff by icon and a
   assert.ok(await available.evaluate((row) => row === document.activeElement));
   assert.ok(await page.locator('.tasks-heading').isVisible());
   await unassigned.click();
+  // The toolbar is already visible while the selected task is loading.
+  await page.getByRole('heading', { name: 'Write the announcement', exact: true }).waitFor();
   assert.equal(await page.locator('.task-state-label').innerText(), 'Unassigned');
 });
 
