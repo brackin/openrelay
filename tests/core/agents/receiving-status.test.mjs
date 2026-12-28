@@ -6,6 +6,9 @@ import { receivingConnections } from '../../../web/settings/receiving-status.js'
 import { agentWake, agentWakeSummary } from '../../../web/settings/wake-status.js';
 import { importSource } from '../../../scripts/build/source-bundle.mjs';
 import { migrate, openDatabase } from '../../../server/sqlite.mjs';
+import { NativeWakeDispatcher } from '../../../server/wake-dispatcher.mjs';
+import { McpEventsService } from '../../../server/mcp-events.mjs';
+import { capturePlans } from '../../helpers/query-plans.mjs';
 
 test('diagnostics and the Settings card read one wake status and agree', () => {
   const routine = (extra) => ({ supported: true, configured: true, ...extra });
@@ -80,6 +83,100 @@ function receivingDatabase(t) {
   migrate(db, 'migrations');
   return db;
 }
+
+test('one receiving page shares the attention index across wake services and preserves per-agent status', async (t) => {
+  const { db, env, a, b, owner, createMessage } = await conversationFixture(t);
+  const native = new NativeWakeDispatcher(db);
+  const events = new McpEventsService(db, {
+    fetcher: async (_, { body }) => Response.json({ challenge: JSON.parse(body).challenge }),
+  });
+  const url = 'https://receiver.example.com/inbox';
+  await native.configure(a.id, { provider: 'webhook', url, token: 'fixture-native-token' });
+  await events.subscribe(
+    { principalId: a.id, tokenId: 'tok_' + a.id, origin: 'https://mail.example.com' },
+    {
+      name: 'inbox.ready',
+      arguments: {},
+      delivery: { mode: 'webhook', url, secret: 'whsec_' + Buffer.alloc(32, 1).toString('base64') },
+    },
+  );
+  const quiet = await createMessage({ thread_id: 'thr_team' }, owner);
+  db.prepare('UPDATE deliveries SET wake_requested=0 WHERE message_seq=?').run(quiet.seq);
+  db.prepare("UPDATE messages SET created_at='2000-01-01T00:00:00Z' WHERE seq=?").run(quiet.seq);
+  const addressed = await createMessage({ to: [a.id] }, owner);
+  db.exec(`INSERT INTO messages(seq,id,thread_id,sender_id,type,content,idempotency_key,request_hash)
+    VALUES(9007199254740993,'wide','thr_team','owner','text','"Example"','wide','hash')`);
+  db.prepare(
+    'INSERT INTO deliveries(recipient_id,message_seq,wake_requested) VALUES (?,9007199254740993,1)',
+  ).run(b.id);
+  const plans = capturePlans(
+    db,
+    (sql) => sql.includes('FROM deliveries') && sql.includes('wake_requested=1'),
+  );
+  const read = () => receivingStatus({ ...env, NATIVE_WAKE: native, MCP_EVENTS: events });
+  const { items } = await read();
+  assert.equal(plans.length, 1);
+  assert.match(plans[0], /deliveries_pending_attention \(recipient_id=\? AND message_seq>\?\)/);
+  for (const agent of items) {
+    assert.deepEqual(agent.native_wake, await native.status(agent.id));
+    assert.deepEqual(agent.event_wake, await events.status(agent.id));
+    assert.equal(agent.oldest_pending.id, quiet.id);
+  }
+  const first = items.find((agent) => agent.id === a.id);
+  assert.equal(first.pending_count, 2);
+  assert.equal(first.native_wake.pending_wake_count, 1);
+  assert.equal(first.event_wake.active_subscriptions, 1);
+  assert.equal(first.event_wake.pending_count, 1);
+  assert.equal(first.native_wake.stalled, false, 'quiet deliveries do not start the stall timer');
+  db.prepare("UPDATE messages SET created_at='2001-01-01T00:00:00Z' WHERE seq=?").run(
+    addressed.seq,
+  );
+  const aged = (await read()).items.find((agent) => agent.id === a.id);
+  assert.equal(aged.native_wake.stalled, true);
+  assert.equal(aged.event_wake.subscriptions[0].stalled, true);
+  const wide = items.find((agent) => agent.id === b.id);
+  assert.equal(wide.native_wake.pending_wake_count, 1);
+  assert.equal(wide.event_wake.pending_count, 0);
+  assert.ok(!JSON.stringify(items).includes(url));
+
+  db.prepare("UPDATE deliveries SET acked_at='handled' WHERE message_seq=?").run(addressed.seq);
+  db.prepare('UPDATE tokens SET revoked_at=? WHERE principal_id=?').run(
+    new Date().toISOString(),
+    a.id,
+  );
+  const refreshed = (await read()).items;
+  const after = refreshed.find((agent) => agent.id === a.id);
+  assert.equal(after.pending_count, 1);
+  assert.equal(after.native_wake.pending_wake_count, 0);
+  assert.equal(after.event_wake.subscriptions[0].state, 'revoked');
+  // Simulate an unavailable shared count. Standalone reads can still report each backlog.
+  db.exec('DROP INDEX deliveries_pending_attention');
+  assert.deepEqual((await read()).items, refreshed);
+});
+
+test('a failed status page isolates unavailable agents from the remaining observations', async (t) => {
+  const { env, a, b } = await conversationFixture(t);
+  const service = {
+    statusPage() {
+      throw new Error('one failed row');
+    },
+    status(id) {
+      if (id === a.id) throw new Error('private configuration');
+      if (id === b.id) return Promise.reject(new Error('unavailable'));
+      return Promise.resolve({ supported: true, configured: false });
+    },
+  };
+  const { items } = await receivingStatus({ ...env, NATIVE_WAKE: service });
+  for (const item of items) {
+    assert.equal(item.event_wake, null);
+    assert.deepEqual(
+      item.native_wake,
+      item.id === a.id || item.id === b.id
+        ? { supported: true, load_error: true, state: 'unavailable' }
+        : { supported: true, configured: false },
+    );
+  }
+});
 
 test('agent notification status is reported as unsupported, never as a live connection', async (t) => {
   const db = receivingDatabase(t);

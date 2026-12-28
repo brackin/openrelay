@@ -18,6 +18,7 @@ import { tx } from './sqlite.mjs';
 import { COALESCE_MS as COALESCE, activeStates } from './outbox.mjs';
 /**
  * @typedef {import('./outbox.mjs').QueueRow} QueueRow
+ * @typedef {import('./outbox.mjs').WakeAgent} WakeAgent
  * @typedef {import('./mcp-event-delivery.mjs').Binding} Binding
  * @typedef {import('./mcp-event-protocol.mjs').Target} Target
  * @typedef {{principalId:string, tokenId:string, origin:string, expected?:string|null, requestKey?:string|null}} EventContext
@@ -376,18 +377,28 @@ export class McpEventsService extends McpEventDelivery {
   }
   /** @param {string} principal */
   async status(principal) {
-    const agent = this.requireAgent(principal);
-    const pending = this.pendingWake(principal, 'count', Number.MAX_SAFE_INTEGER) ?? 0,
-      stamp = this.clock();
+    return this.statusPage([this.statusAgent(principal, Number.MAX_SAFE_INTEGER)]).get(principal);
+  }
+  /** @param {WakeAgent[]} agents */
+  statusPage(agents) {
     const results = /** @type {QueueRow[]} */ (
       this.db
-        .prepare(`SELECT s.*,q.state,q.last_attempt_at,q.last_accepted_at,q.last_http_status,q.next_attempt_at,q.attempts
-      FROM mcp_event_subscriptions s LEFT JOIN mcp_event_queue q ON q.subscription_id=s.id WHERE s.principal_id=? ORDER BY s.created_at,s.id`)
-        .all(principal)
+        .prepare(`SELECT s.id,s.principal_id,s.binding_kind,s.binding_id,s.origin,s.expires_at,
+          q.state,q.last_attempt_at,q.last_accepted_at,q.last_http_status,q.next_attempt_at,q.attempts
+          FROM mcp_event_subscriptions s LEFT JOIN mcp_event_queue q ON q.subscription_id=s.id
+          WHERE s.principal_id IN (SELECT value FROM json_each(?)) ORDER BY s.created_at,s.id`)
+        .all(JSON.stringify(agents.map((a) => a.id)))
     );
-    const subscriptions = results.map((row) =>
-      this.subscriptionStatus(row, { agent, pending, stamp }),
+    const byId = Map.groupBy(results, (row) => row.principal_id);
+    return new Map(
+      agents.map((agent) => [agent.id, this.describe(agent, byId.get(agent.id) ?? [])]),
     );
+  }
+  /** @param {WakeAgent} agent @param {QueueRow[]} results */
+  describe(agent, results) {
+    const { pending } = agent,
+      stamp = this.clock();
+    const subscriptions = results.map((row) => this.subscriptionStatus(row, agent, stamp));
     const active = subscriptions.filter((s) => s.active);
     return {
       supported: true,

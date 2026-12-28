@@ -31,6 +31,7 @@ export const activeStates = ['queued', 'sending', 'retrying', 'rate_limited'];
  * @typedef {{ fetcher?: typeof webhookFetch, clock?: () => number, pollIntervalMs?: number }} Options
  * @typedef {{ state: string | null, until: number }} Deferral
  * @typedef {{ lease: string, batchSeq: number }} Claim
+ * @typedef {{ id: string, active: number, pending: number, oldest: string | null }} WakeAgent
  */
 
 /** A durable software queue. Its timer never invokes a model, polls an inbox or acknowledges mail. */
@@ -45,6 +46,16 @@ export class Outbox {
     this.transport = transport;
     this.fetcher = fetcher;
     this.clock = clock;
+    this.revision = database.prepare(
+      "SELECT total_changes() || '/' || data_version AS version FROM pragma_data_version",
+    );
+    const { table, key } = transport;
+    this.dueRows = database.prepare(
+      `SELECT ${key},next_attempt_at FROM ${table} WHERE state IN ('queued','sending','retrying','rate_limited')
+      AND next_attempt_at<=? AND (lease_id IS NULL OR lease_until<=?) ORDER BY next_attempt_at,${key} LIMIT ${MAX_IN_FLIGHT + 1}`,
+    );
+    /** @type {{version: string, at: number, until: number} | null} */
+    this.lastMaintenance = null;
     this.nextHealthCheck = clock() + 60000;
     this.pollIntervalMs = Math.max(100, pollIntervalMs);
     this.nextPoll = 0;
@@ -64,16 +75,24 @@ export class Outbox {
     return agent;
   }
 
-  // The oldest outstanding request determines the age of the backlog. Fresh
-  // acceptances, retries and quiet FYIs must not restart this clock.
-  /** @param {string} principal @param {number} stamp */
-  stalled(principal, stamp) {
-    const oldest = this.db
-      .prepare(`SELECT m.created_at FROM messages m WHERE seq=(
+  // Standalone status uses the same fields as the owner's batched observation.
+  /** @param {string} id @param {number} [through] @returns {WakeAgent} */
+  statusAgent(id, through) {
+    const { active } = this.requireAgent(id);
+    const pending = this.pendingWake(id, 'count', through) ?? 0;
+    const oldest =
+      pending &&
+      this.db
+        .prepare(`SELECT m.created_at FROM messages m WHERE seq=(
       SELECT message_seq FROM deliveries WHERE recipient_id=? AND acked_at IS NULL
       AND wake_requested=1 ORDER BY message_seq LIMIT 1)`)
-      .get(principal);
-    return !!oldest && Date.parse(String(oldest.created_at)) <= stamp - 300000;
+        .get(id);
+    return { id, active, pending, oldest: oldest ? String(oldest.created_at) : null };
+  }
+  // Fresh acceptances, retries and quiet FYIs must not restart this clock.
+  /** @param {WakeAgent} agent @param {number} stamp */
+  stalled(agent, stamp) {
+    return agent.pending > 0 && agent.oldest !== null && Date.parse(agent.oldest) <= stamp - 300000;
   }
 
   /** Only unacknowledged deliveries that requested a wake, optionally through a claimed batch.
@@ -176,18 +195,14 @@ export class Outbox {
   }
   tick() {
     const stamp = this.clock(),
-      { table, key } = this.transport;
+      { key } = this.transport;
     this.checkHealthIfDue(stamp);
-    this.beforeTick(stamp);
-    this.forgetFuture(stamp);
+    this.maintain(stamp);
     this.backlog = this.inFlight.size >= MAX_IN_FLIGHT;
     if (this.backlog) return;
     // Look ahead one poll in the existing indexed scan. A timer can fire early, or
     // another agent's deadline may fall between this tick and the safety poll.
-    const rows = this.db
-      .prepare(`SELECT ${key},next_attempt_at FROM ${table} WHERE state IN ('queued','sending','retrying','rate_limited')
-      AND next_attempt_at<=? AND (lease_id IS NULL OR lease_until<=?) ORDER BY next_attempt_at,${key} LIMIT ${MAX_IN_FLIGHT + 1}`)
-      .all(this.timer ? stamp + this.pollIntervalMs : stamp, stamp);
+    const rows = this.dueRows.all(this.timer ? stamp + this.pollIntervalMs : stamp, stamp);
     const due = rows.filter((row) => Number(row.next_attempt_at) <= stamp);
     const next = rows[due.length];
     if (this.timer && next) this.schedule(Number(next.next_attempt_at));
@@ -209,8 +224,23 @@ export class Outbox {
       this.inFlight.set(id, job);
     }
   }
+  // Idle polls still look for due work. Only repeat the full-table checks after
+  // a write (including queue bookkeeping), a clock correction or a cleanup deadline.
+  /** @param {number} stamp */
+  maintain(stamp) {
+    const version = this.db.isTransaction ? null : this.revision.get()?.version;
+    const previous = this.lastMaintenance;
+    if (previous && previous.version === version && stamp >= previous.at && stamp < previous.until)
+      return;
+    const until = this.cleanup(stamp);
+    this.forgetFuture(stamp);
+    // Sample before the writes so a change made here causes a fresh check next time.
+    this.lastMaintenance = typeof version === 'string' ? { version, at: stamp, until } : null;
+  }
   /** @param {number} _stamp */
-  beforeTick(_stamp) {}
+  cleanup(_stamp) {
+    return Infinity;
+  }
   /** @param {number} stamp */
   checkHealthIfDue(stamp) {
     if (stamp < this.nextHealthCheck && this.nextHealthCheck <= stamp + 60000) return;

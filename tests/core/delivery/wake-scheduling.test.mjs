@@ -1,8 +1,55 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate as settle } from 'node:timers/promises';
+import { StatementSync } from 'node:sqlite';
 import { NativeWakeDispatcher } from '../../../server/wake-dispatcher.mjs';
 import { wakeFixture } from '../../helpers/wake-deadlines.mjs';
+
+test('idle wake polls keep checking deadlines without rescanning unchanged queues', async (t) => {
+  const { f, wake, events } = await wakeFixture(t);
+  let now = Date.now();
+  wake.clock = events.clock = () => now;
+  const until = now + 30000;
+  f.db
+    .prepare('UPDATE mcp_event_subscriptions SET previous_secret=secret,previous_secret_until=?')
+    .run(until);
+  const expiry = () =>
+    f.db.prepare('SELECT previous_secret_until FROM mcp_event_subscriptions').get()
+      .previous_secret_until;
+  const writes = t.mock.method(StatementSync.prototype, 'run');
+  const reads = t.mock.method(StatementSync.prototype, 'all');
+  const run = () => Promise.all([wake.runOnce(), events.runOnce()]);
+  try {
+    await run();
+    writes.mock.resetCalls();
+    reads.mock.resetCalls();
+    now = until - 1;
+    await run();
+    assert.equal(writes.mock.callCount(), 0);
+    assert.equal(
+      reads.mock.calls.filter((call) => call.this.sourceSQL.includes('next_attempt_at<=')).length,
+      2,
+    );
+    assert.equal(expiry(), until);
+    now = until;
+    await run();
+    assert.equal(expiry(), null, 'the previous secret expires on time without any other writes');
+    await run();
+
+    // Queue bookkeeping is excluded from read summaries but must invalidate maintenance.
+    wake.write('UPDATE native_wake_queue SET cooldown_until=?', now + 86400000);
+    const cooldown = () =>
+      f.db.prepare('SELECT cooldown_until FROM native_wake_queue').get().cooldown_until;
+    await run();
+    assert.equal(cooldown(), now);
+    await run();
+    now -= 86400000;
+    await run();
+    assert.equal(cooldown(), now, 'a backward clock change forces a new scan');
+  } finally {
+    await Promise.all([wake.close(), events.close()]);
+  }
+});
 
 test('idle wakes fire next turn, then a burst shares one trailing wake at cooldown', async (t) => {
   // SQLite uses wall time for new intents. Advance the dispatcher clock beyond it.
@@ -156,6 +203,7 @@ test('a timer hint during a full batch preserves the next safety poll', async (t
   const wake = new NativeWakeDispatcher({
     prepare() {
       return {
+        get: () => undefined,
         run: () => ({ changes: 0 }),
         all(horizon) {
           return [...queue]

@@ -2,6 +2,8 @@
 
 Before 0.1.84, native and MCP wake requests coalesced for one second. The first eligible request now dispatches immediately. Subsequent requests coalesce during delivery and cooldown. A periodic poll used to add up to another two seconds for native webhooks and a second for MCP. After a committed message, the server can bring its next check forward. A poll that sees a future deadline can also move the timer sooner, using the same bounded query. There is one timer per running transport. Idle polling frequency stays unchanged.
 
+Each dispatcher keeps its deadline query prepared. It skips scans for impossible future timestamps while the database is unchanged and the clock is at or past the last scan. The MCP dispatcher also tracks the next expiry of a previous signing secret. Local writes count even when they only touch the queue. Writes on a second SQLite connection change the data version. A transaction cannot seed this optimization. The [scheduling tests](../core/delivery/wake-scheduling.test.mjs) exercise idle checks, exact expiry and clock rollback.
+
 The SQLite row decides whether to send. Replays skip the hint. A check for a quiet, expired, disconnected, leased, cooling down or already handled recipient never bypasses the transport's normal checks. No extra callback is made just because the timer fires. A manual or stopped outbox stays inactive.
 
 An early check keeps the original safety poll due, including when four callbacks are busy. Failure of one timer hint leaves the committed send, other signals and ordinary polling intact. The fixed-clock tests cover both cases.

@@ -96,6 +96,10 @@ export class McpEventDelivery extends Outbox {
   constructor(database, options = {}) {
     super(database, transport, options);
   }
+  /** @type {import('node:sqlite').StatementSync | undefined} */
+  grantCheck;
+  /** @type {import('node:sqlite').StatementSync | undefined} */
+  tokenCheck;
   /**
    * Whether the grant or access key behind a binding (or a subscription row's) is still valid
    * for an active agent.
@@ -103,20 +107,27 @@ export class McpEventDelivery extends Outbox {
    */
   authorized(binding) {
     const stamp = iso(this.clock());
-    if (binding.binding_kind === 'grant')
-      return !!this.db
-        .prepare(`SELECT 1 FROM mcp_oauth_grants g
+    // Compile once per service, but check the live binding and time on every use.
+    if (binding.binding_kind === 'grant') {
+      this.grantCheck ??= this.db.prepare(`SELECT 1 FROM mcp_oauth_grants g
       JOIN principals p ON p.id=g.principal_id JOIN tokens parent ON parent.id=g.parent_token_id
       WHERE g.id=? AND g.principal_id=? AND g.resource=? AND g.revoked_at IS NULL AND g.expires_at>?
       AND p.active=1 AND p.kind='agent' AND parent.principal_id=p.id AND parent.kind='access' AND parent.revoked_at IS NULL
-      AND (parent.expires_at IS NULL OR parent.expires_at>?)`)
-        .get(binding.binding_id, binding.principal_id, binding.origin + '/mcp', stamp, stamp);
-    return !!this.db
+      AND (parent.expires_at IS NULL OR parent.expires_at>?)`);
+      return !!this.grantCheck.get(
+        binding.binding_id,
+        binding.principal_id,
+        binding.origin + '/mcp',
+        stamp,
+        stamp,
+      );
+    }
+    this.tokenCheck ??= this.db
       .prepare(`SELECT 1 FROM tokens t JOIN principals p ON p.id=t.principal_id
       WHERE t.id=? AND t.principal_id=? AND t.kind='access' AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at>?)
       AND p.active=1 AND p.kind='agent' AND (t.parent_id IS NULL OR EXISTS(SELECT 1 FROM tokens parent
-        WHERE parent.id=t.parent_id AND parent.principal_id=p.id AND parent.revoked_at IS NULL AND (parent.expires_at IS NULL OR parent.expires_at>?)))`)
-      .get(binding.binding_id, binding.principal_id, stamp, stamp);
+        WHERE parent.id=t.parent_id AND parent.principal_id=p.id AND parent.revoked_at IS NULL AND (parent.expires_at IS NULL OR parent.expires_at>?)))`);
+    return !!this.tokenCheck.get(binding.binding_id, binding.principal_id, stamp, stamp);
   }
   /**
    * Why a subscription can no longer deliver, or null while it can.
@@ -135,12 +146,18 @@ export class McpEventDelivery extends Outbox {
     );
   }
   /** @param {number} stamp */
-  beforeTick(stamp) {
+  cleanup(stamp) {
+    const row = this.db
+      .prepare('SELECT MIN(previous_secret_until) AS expiry FROM mcp_event_subscriptions')
+      .get();
+    const expiry = Number(row?.expiry ?? Infinity);
+    if (expiry > stamp) return expiry;
     this.db
       .prepare(
         'UPDATE mcp_event_subscriptions SET previous_secret=NULL,previous_secret_until=NULL WHERE previous_secret_until<=?',
       )
       .run(stamp);
+    return expiry;
   }
   /** @type {Set<string>} */
   stoppedSubscriptions = new Set();
@@ -344,9 +361,11 @@ export class McpEventDelivery extends Outbox {
   }
   /**
    * @param {QueueRow} row
-   * @param {{ agent: { active: number }, pending: number, stamp: number }} facts
+   * @param {import('./outbox.mjs').WakeAgent} agent
+   * @param {number} stamp
    */
-  subscriptionStatus(row, { agent, pending, stamp }) {
+  subscriptionStatus(row, agent, stamp) {
+    const { pending } = agent;
     const authorized = !!agent.active && this.authorized(row);
     const active = authorized && row.expires_at > stamp;
     const state = subscriptionState(row, { authorized, active, pending });
@@ -360,7 +379,7 @@ export class McpEventDelivery extends Outbox {
       last_accepted_at: iso(row.last_accepted_at),
       last_http_status: row.last_http_status ?? null,
       next_attempt_at: active && pending ? iso(row.next_attempt_at) : null,
-      stalled: active && pending > 0 && this.stalled(row.principal_id, stamp),
+      stalled: active && this.stalled(agent, stamp),
       attempts: row.attempts ?? 0,
     };
   }

@@ -12,6 +12,7 @@ function queuedKeys(keys) {
     polls: () => polls,
     prepare() {
       return {
+        get: () => undefined,
         run: () => ({ changes: 0 }),
         all() {
           polls++;

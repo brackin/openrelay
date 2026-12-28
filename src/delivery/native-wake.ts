@@ -3,7 +3,7 @@ import * as z from 'zod/v4';
 import type { Env } from '../types';
 import { body as jsonBody, fail, secureOrLocal } from '../security';
 import { agentOnly } from './receiver';
-import { nativeWebhookStatus } from './receiving';
+import { nativeWebhookStatus, type WakeStatusService } from './receiving';
 import { validateNativeWakeTarget, INVALID_WAKE_TARGET } from '../../server/wake-target.mjs';
 import { one, shape, text, num } from '../db';
 import {
@@ -19,9 +19,8 @@ import {
 import { beginWrite, checkVersion } from '../write-receipts';
 import { NativeWakeStatus, WakeConfiguration } from '../status-schemas';
 
-export interface NativeWakeService {
+export interface NativeWakeService extends WakeStatusService {
   onMessage?(): void;
-  status(principal: string): Promise<Record<string, unknown>>;
   configure(
     principal: string,
     value: unknown,

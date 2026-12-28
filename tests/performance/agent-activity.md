@@ -8,6 +8,12 @@ Pending counts and [agent probes](../../src/agents/identity-routes.ts) need a di
 
 The [regression tests](../core/agents/agent-presence.test.mjs) upgrade an existing database and check actual route plans. Both activity lookups must search by recipient and settlement state. Receiving must search the partial index twice per recipient, once for the count and once for the oldest pending sequence. A probe must search it once. SQLite 3.54.1 reports `INDEX` for that search and 3.55.0 reports `COVERING INDEX`.
 
+## Receiving across wake services
+
+The owner’s receiving page reads total pending deliveries separately from those that requested attention. The native host shares the latter count across its two wake services. An indexed range checks for any sequences beyond the MCP ceiling. Each service loads its own status rows for this page and still checks live grants, revocation and stalled work. If the batch fails, the host falls back to individual observations. A failed observation appears as unavailable.
+
+Run [workspace-reads.mjs](workspace-reads.mjs) to exercise idle directories of three and 199 agents with both transports installed. The [receiving tests](../core/agents/receiving-status.test.mjs) cover configured agents, quiet deliveries, revocation, oversized sequences and failures.
+
 ## Reproduce
 
 Compare baseline `d7639ac`, migration alone at `87b147e` and the final change on the same machine and Node 24 binary. Copy [the benchmark](agent-activity.mjs) and its [helpers](README.md#shared-timing) to the comparison checkout. In each checkout run
