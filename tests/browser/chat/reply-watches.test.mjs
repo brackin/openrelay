@@ -90,7 +90,14 @@ browserTest(
       await input.fill('Quick question.');
       await input.press('Enter');
       const { message } = await (await held.requested).json();
-      await checkAfter(page, 1300, await pending);
+      const write = await pending;
+      await waitForAppIdle(page, write);
+      let snapshots = 0;
+      page.on('request', (request) => {
+        if (changes(request)) snapshots++;
+      });
+      await checkAfter(page, 1300, write);
+      assert.equal(snapshots, 1, 'transcript confirmation must reuse the snapshot just read');
       assert.equal(
         await page.locator('#messages .message[data-message="' + message.id + '"]').count(),
         1,

@@ -8,7 +8,7 @@
 import { rejected, unauthorized } from '../shared/api-client.js';
 import { $ } from '../shared/dom.js';
 import { confirmedText } from '../messages/send-receipt.js';
-import { CHANGE_INTERVAL, PANES, paused, stillOpen } from './chat-state.js';
+import { CHANGE_INTERVAL, PANES, liveInterval, paused, stillOpen } from './chat-state.js';
 import { messageTooLong } from '../../scripts/shared/message-text.mjs';
 import { selectedThread } from './chat-people.js';
 import { saveDrafts, draft, switchReplyDraft } from './chat-drafts.js';
@@ -52,8 +52,6 @@ function watchForReply(state, message) {
     selection: state.selection,
     root,
   });
-  // A send confirmation can race an older snapshot, even with no live hint.
-  if (state.syncing) state.changeQueued = true;
 }
 // Shows a message this page just posted in its transcript, then syncs. The change snapshot
 // already marks the new message, so the sync reloads what it touched without forcing everything
@@ -70,6 +68,9 @@ export function receivePostedMessage(chat, message) {
     renderBranch(chat, { added });
   }
   if (message) watchForReply(state, message);
+  // A POST response can race an older snapshot, even without a live hint.
+  if (message && state.syncing && message.thread_id === state.feed.threadId)
+    state.changeQueued = true;
   void refresh(chat);
 }
 /**
@@ -176,7 +177,19 @@ function confirmSend(chat, prefix, { key, value, message, delivery, request }) {
     if (attempt && !delivery && !draft(state, prefix).text)
       void lateDelivery(chat, prefix, { request, message, attempt });
   }
-  receivePostedMessage(chat, message);
+  reconcileReceipt(chat, prefix, message);
+}
+// The held-POST fallback returns the exact object from this view. That
+// sync already painted the message and removed its preview. Arm the
+// reply watch without starting a second read of the same snapshot.
+/** @param {Chat} chat @param {PaneName} prefix @param {Message} message */
+function reconcileReceipt(chat, prefix, message) {
+  const { state } = chat;
+  if (PANES[prefix].view(state)?.items.get(message.id) !== message)
+    return receivePostedMessage(chat, message);
+  watchForReply(state, message);
+  if (!state.syncing && !state.changeQueued && !state.forceSync)
+    chat.actions.scheduleLive(liveInterval(chat));
 }
 // A refused send drops its attempt and shows why; any other failure keeps it for Retry send. An
 // ended session says nothing here: the sign-in page takes over.
