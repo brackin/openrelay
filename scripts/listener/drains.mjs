@@ -122,7 +122,7 @@ async function native(ctx, runner) {
   const engine =
     nativeEngine || new NativeRuntime({ runner, root, identity, env: connectionEnv(ctx) });
   try {
-    return await drainNative({ identity, root, engine });
+    return await drainNative({ identity, root, engine, deferred: ctx.deferred });
   } finally {
     if (!nativeEngine) await engine.close();
   }

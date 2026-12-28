@@ -47,6 +47,7 @@ import { route } from '../shared/routes.mjs';
  * @property {NodeJS.ProcessEnv} env The command's environment.
  * @property {import('./native-runtime.mjs').NativeRuntime | null | undefined} nativeEngine The
  *   watch process's resident native runtime, when this check runs inside it.
+ * @property {ReadonlySet<string>} [deferred] Interrupted inputs excluded from a fallback scan.
  * @property {string} profile Absolute path of the private profile.
  * @property {import('./native-runtime.mjs').Identity} identity The profile's saved identity.
  * @property {string} root The private state directory.
@@ -112,7 +113,7 @@ function stoppedRunnerError(child, interrupted) {
 // buffered bytes first, then stop only its own process group and close the pipes.
 // An active runner retains its full configured deadline.
 /** @param {import('node:child_process').ChildProcess} child */
-function runnerPipes(child) {
+export function runnerPipes(child) {
   /** @type {Error | undefined} */
   let failure;
   function forceStop() {

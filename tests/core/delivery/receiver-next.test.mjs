@@ -239,8 +239,7 @@ test('a retired holder cannot resume an unhandled pickup even with its original 
   assert.equal(f.db.prepare('SELECT acked_at FROM deliveries').get().acked_at, null);
 });
 
-test('pickup enforces the shared automatic turn budget without retrieving the excess message', async (t) => {
-  const f = await conversationFixture(t);
+async function exhaustTopic(f) {
   const root = await f.createMessage({ thread_id: 'thr_team', mentions: [f.a.id] }, f.owner);
   const holder = crypto.randomUUID();
   let input = root;
@@ -252,6 +251,12 @@ test('pickup enforces the shared automatic turn budget without retrieving the ex
     await f.expectCall(200, '/messages/' + input.id + '/ack', { method: 'POST', headers });
     input = await f.createMessage({ reply_to: root.id, mentions: [f.a.id] }, f.b);
   }
+  return { root, holder, input };
+}
+
+test('pickup enforces the shared automatic turn budget without retrieving the excess message', async (t) => {
+  const f = await conversationFixture(t);
+  const { holder, input } = await exhaustTopic(f);
   assert.deepEqual(await next(f, ticket(holder)), { state: 'limited' });
   const delivery = f.db
     .prepare('SELECT settled,acked_at FROM deliveries WHERE recipient_id=? AND message_seq=?')
@@ -260,6 +265,29 @@ test('pickup enforces the shared automatic turn budget without retrieving the ex
   assert.ok(delivery.acked_at);
   assert.equal(count(f.db, 'delivery_turns'), 3);
   assert.equal(count(f.db, 'message_reads'), 3);
+});
+
+test('pickup skips a bounded batch of over-budget replies and resumes only the fresh DM', async (t) => {
+  const f = await conversationFixture(t);
+  t.mock.method(console, 'warn', () => {});
+  const { root, holder } = await exhaustTopic(f);
+  for (let n = 1; n < 96; n++)
+    await f.createMessage({ reply_to: root.id, mentions: [f.a.id] }, f.b);
+  const fresh = await f.createMessage({ to: [f.a.id] }, f.owner);
+  const total = f.db.prepare(
+    'SELECT COUNT(*) n FROM deliveries WHERE recipient_id=? AND settled=1',
+  );
+  const settled = () => total.get(f.a.id).n;
+  assert.deepEqual(await next(f, ticket()), { state: 'busy' });
+  assert.equal(settled(), 0);
+  assert.deepEqual(await next(f, ticket(holder)), { state: 'limited' });
+  assert.equal(settled(), 64);
+  const body = ticket(holder);
+  assert.equal((await next(f, body)).message.id, fresh.id);
+  assert.equal(settled(), 96);
+  assert.equal((await next(f, { ...body, resume: true })).message.id, fresh.id);
+  assert.equal(count(f.db, 'delivery_turns'), 4);
+  assert.equal(count(f.db, 'message_reads'), 4);
 });
 
 // Observe registration and the actual wake reason. A 20s fallback poll must
@@ -376,9 +404,12 @@ for (const batch of [false, true]) {
       const { fence, message } = await post(route, body);
       assert.equal(message.id, first.id);
       const finish = await start(
-        { ...ticket(body.holder), active: [first.id] },
+        { ...ticket(body.holder), active: [first.id], serial: batch },
         { 'X-OpenRelay-Receiver': fence },
       );
+      // Another message in the blocked chat must leave this HTTP request
+      // parked until the ACK. The earlier queued input still comes first.
+      await send();
       assert.equal(count(db, 'message_reads'), 1);
       const headers = { 'X-OpenRelay-Receiver': fence, 'X-OpenRelay-Turn': body.attempt };
       if (batch) await post('/inbox/ack', { message_ids: [first.id] }, headers);
@@ -387,6 +418,38 @@ for (const batch of [false, true]) {
       assert.equal(picked.message.id, second.id);
       assert.equal(picked.fence, fence);
       assert.equal(count(db, 'message_reads'), 2);
+    },
+  );
+}
+
+for (const settled of [false, true]) {
+  test(
+    'ineligible hints keep the original deadline until ' + (settled ? 'drain' : 'expiry'),
+    async (t) => {
+      const f = await conversationFixture(t);
+      const first = await f.createMessage({ to: [f.a.id] }, f.owner);
+      const body = ticket();
+      const { fence } = await next(f, body);
+      const waits = [];
+      let elapsed = 0;
+      t.mock.method(performance, 'now', () => elapsed);
+      f.env.RECEIVER_WAIT = {
+        notify() {},
+        async wait(_id, _signal, remaining) {
+          waits.push(remaining);
+          assert.ok(waits.length <= 3, 'a hint must not extend the wait');
+          elapsed += 400;
+          if (settled && waits.length === 2) {
+            const headers = { 'X-OpenRelay-Receiver': fence, 'X-OpenRelay-Turn': body.attempt };
+            await f.expectCall(200, '/messages/' + first.id + '/ack', { method: 'POST', headers });
+          }
+          return 'work';
+        },
+      };
+      const pickup = { ...ticket(body.holder), active: [first.id], wait_ms: 1000 };
+      assert.deepEqual(await next(f, pickup, fence), { state: settled ? 'drained' : 'idle' });
+      assert.deepEqual(waits, settled ? [1000, 600] : [1000, 600, 200]);
+      assert.equal(count(f.db, 'message_reads'), 1);
     },
   );
 }

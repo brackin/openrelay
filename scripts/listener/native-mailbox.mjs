@@ -85,7 +85,7 @@ export async function holdLease(call, engine, existing) {
 /**
  * A drain under a lease: the instance, where results are saved, the engine, the lease fence
  * header, and whether the receiver stopped or lost its lease.
- * @typedef {{ confirm?: boolean,call: InstanceCall, identity: import('./native-runtime.mjs').Identity, root: string,
+ * @typedef {{ confirm?: boolean,call: InstanceCall, identity: import('./native-runtime.mjs').Identity, root: string, deferred?: ReadonlySet<string>,
  *   setWorking: (id: string,active:boolean) => void,
  *   engine: import('./native-runtime.mjs').NativeRuntime, headers: Record<string, string>, signal: AbortSignal }} Drain
  */
@@ -292,6 +292,7 @@ async function claim(drain, message, { attempt, action }) {
   });
   return items[0]?.state;
 }
+class UnavailableClaim extends InterruptedTurn {}
 /** @param {Drain} drain @param {Message} message */
 async function reserveMessage(drain, message) {
   const saved = await savedReceipt(drain, message);
@@ -318,6 +319,9 @@ async function reserveMessage(drain, message) {
   });
   if (state === 'busy' && saved?.reserving)
     state = await claim(drain, message, { attempt, action: 'resume' });
+  // This proof has never reached a host. A competing claim can be released,
+  // or a newer inbox revision may now be eligible for a fresh reservation.
+  if (receipt.reserving && ['busy', 'changed'].includes(state)) throw new UnavailableClaim();
   const turn = {
     ...drain,
     headers: { ...drain.headers, 'X-OpenRelay-Turn': attempt, 'X-OpenRelay-Input': message.id },
@@ -372,6 +376,16 @@ function mailboxContext(page, id, after) {
     throw Error('Mailbox identity changed. Messages remain pending.');
   return { recipientName: page.context?.principal?.name, coordination: page.context?.coordination };
 }
+export class InterruptedMailbox extends InterruptedTurn {
+  /** @param {string[]} ids @param {Set<string>} [waiting] */
+  constructor(ids, waiting = new Set()) {
+    super(
+      `Interrupted deliveries ${ids.join(', ')}. Review the input, reply and any external actions. Run openrelay ack only for completed work. Other messages are still answered.`,
+    );
+    this.ids = new Set(ids.filter((id) => !waiting.has(id)));
+    this.retryClaims = waiting.size > 0;
+  }
+}
 /**
  * Processes pending pages until one is empty or the receiver stops. A message whose turn was
  * interrupted stays pending without holding up the others, and is reported at the end.
@@ -381,6 +395,8 @@ function mailboxContext(page, id, after) {
 async function drainMailbox(drain) {
   /** @type {string[]} */
   const interrupted = [];
+  /** @type {Set<string>} */
+  const waiting = new Set();
   let processed = 0,
     modelTurns = 0,
     after = '0',
@@ -397,7 +413,14 @@ async function drainMailbox(drain) {
     });
     const context = mailboxContext(page, drain.identity.principal_id, after);
     for (const message of page.items) {
+      // Automatic fallback scans leave interrupted inputs, host sessions
+      // and existing claims untouched while handling other messages.
+      if (drain.deferred?.has(message.id)) {
+        interrupted.push(message.id);
+        continue;
+      }
       const ran = await processMessage(drain, message, context).catch((error) => {
+        if (error instanceof UnavailableClaim) waiting.add(message.id);
         if (
           error instanceof InterruptedTurn ||
           [
@@ -419,10 +442,7 @@ async function drainMailbox(drain) {
     after = page.next_cursor;
     more = page.items.length > 0;
   }
-  if (interrupted.length)
-    throw new InterruptedTurn(
-      `Interrupted deliveries ${interrupted.join(', ')}. Review the input, reply and any external actions. Run openrelay ack only for completed work. Other messages are still answered.`,
-    );
+  if (interrupted.length) throw new InterruptedMailbox(interrupted, waiting);
   return {
     model_started: modelTurns > 0,
     acknowledged: processed,
@@ -433,10 +453,10 @@ async function drainMailbox(drain) {
 /**
  * Each result is fsynced before sending. Retrying a send or ACK never reruns tools.
  * @param {{ identity: import('./native-runtime.mjs').Identity, root: string, engine: import('./native-runtime.mjs').NativeRuntime,
- *   request?: typeof requestJSON }} options
+ *   request?: typeof requestJSON, deferred?: ReadonlySet<string> }} options
  * @returns {Promise<NativeDrain>}
  */
-export async function drainNative({ identity, root, engine, request = requestJSON }) {
+export async function drainNative({ identity, root, engine, request = requestJSON, deferred }) {
   const call = instanceApi(identity, request);
   const lease = await holdLease(call, engine);
   try {
@@ -445,6 +465,7 @@ export async function drainNative({ identity, root, engine, request = requestJSO
       identity,
       root,
       engine,
+      deferred,
       headers: { 'X-OpenRelay-Receiver': lease.fence },
       setWorking: lease.setWorking,
       signal: lease.signal,

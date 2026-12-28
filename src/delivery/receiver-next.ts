@@ -27,6 +27,7 @@ const pickup = z.object({
 });
 type Pickup = z.output<typeof pickup>;
 const resource = 'POST /receiver/next';
+const pickupScanLimit = 64;
 const vacant = (state: 'idle' | 'busy' | 'limited' | 'recover') => ({ state });
 const unavailable = Symbol('lease unavailable');
 
@@ -44,7 +45,7 @@ function pendingThread(c: SignedIn, id: string | undefined) {
   )?.thread_id;
 }
 
-function candidate(c: SignedIn, original: string | null, excluded: string | undefined) {
+function candidate(c: SignedIn, originalOrAfter: string | number, excluded: string | undefined) {
   // A second isolated workspace may work on another chat while one is busy.
   // Exclude the whole conversation until its earlier delivery is acknowledged.
   return one(
@@ -54,11 +55,11 @@ function candidate(c: SignedIn, original: string | null, excluded: string | unde
       FROM deliveries d INDEXED BY deliveries_pending_attention JOIN messages m ON m.seq=d.message_seq
       LEFT JOIN delivery_turns w USING(recipient_id,message_seq)
       WHERE d.recipient_id=? AND d.acked_at IS NULL AND d.wake_requested=1
-      ${original !== null ? 'AND m.id=?' : ''}
+      ${typeof originalOrAfter === 'string' ? 'AND m.id=?' : 'AND d.message_seq>?'}
       ${excluded !== undefined ? 'AND m.thread_id<>?' : ''}
       ORDER BY d.message_seq LIMIT 1`,
     c.p.id,
-    ...(original !== null ? [original] : []),
+    originalOrAfter,
     ...(excluded !== undefined ? [excluded] : []),
   );
 }
@@ -126,16 +127,39 @@ function take(c: SignedIn, body: Pickup) {
   // flight. Keep it parked until the preceding input is explicitly ACKed.
   const active = body.active[0];
   const blocked = pendingThread(c, active);
-  const running = blocked !== undefined;
-  if (body.serial && running) return vacant('idle');
-  const item = candidate(c, saved?.resource ?? null, blocked);
-  if (!item) return emptyPickup(saved !== null, active !== undefined, running);
-  return reservePickup(c, body, {
+  if (body.serial && blocked !== undefined) return vacant('idle');
+  return scan(c, body, { attempt, original: saved?.resource, blocked });
+}
+
+// Each limited claim has already settled its input. Seek past it in this
+// transaction instead of making the host persist and send another ticket.
+// Bound the write lock and never advance a ticket bound to a previous input.
+function scan(
+  c: SignedIn,
+  body: Pickup,
+  {
     attempt,
-    saved: saved !== null,
-    item,
-    working: running ? active : undefined,
-  });
+    original,
+    blocked,
+  }: { attempt: string; original: string | undefined; blocked: string | undefined },
+) {
+  const saved = original !== undefined;
+  const running = blocked !== undefined;
+  let after = 0;
+  for (let n = 0; n < pickupScanLimit; n++) {
+    const item = candidate(c, original ?? after, blocked);
+    if (!item)
+      return after ? vacant('limited') : emptyPickup(saved, body.active.length > 0, running);
+    const result = reservePickup(c, body, {
+      attempt,
+      saved,
+      item,
+      working: running ? body.active[0] : undefined,
+    });
+    if (result.state !== 'limited' || saved) return result;
+    after = item.seq;
+  }
+  return vacant('limited');
 }
 
 function emptyPickup(saved: boolean, active: boolean, running: boolean) {
@@ -242,6 +266,27 @@ function validateAccess(c: SignedIn, body: Pickup) {
     fail(409, 'receiver_lease_lost', 'An active pickup requires its lease fence.');
 }
 
+// A hint can be for the chat already in progress. Keep the same request
+// parked for the rest of its original wait, without holding a transaction.
+async function waitForInput(
+  c: SignedIn,
+  body: Pickup,
+  wait: NonNullable<SignedIn['env']['RECEIVER_WAIT']>,
+) {
+  let remaining = body.wait_ms;
+  const deadline = performance.now() + remaining;
+  for (;;) {
+    // Register synchronously after every empty check, including the first.
+    const reason = await wait.wait(c.p.id, c.request.signal, remaining);
+    if (reason === 'busy') fail(429, 'receiver_limit', 'Too many waiting receivers.');
+    if (reason === 'closed') fail(503, 'realtime_unavailable', 'Receiver disconnected.');
+    const result = inspect(c, body);
+    if (reason !== 'work' || result.state !== 'idle' || !body.active.length) return result;
+    remaining = Math.floor(deadline - performance.now());
+    if (remaining <= 0) return result;
+  }
+}
+
 export const nextDelivery = operation({
   client: 'next_delivery',
   auth: 'signed-in',
@@ -279,10 +324,6 @@ export const nextDelivery = operation({
     surrender(c, body);
     const first = inspect(c, body);
     if (!wait || !body.wait_ms || first.state !== 'idle') return reply(first);
-    // No yield between the empty check and synchronous waiter registration.
-    const reason = await wait.wait(c.p.id, c.request.signal, body.wait_ms);
-    if (reason === 'busy') fail(429, 'receiver_limit', 'Too many waiting receivers.');
-    if (reason === 'closed') fail(503, 'realtime_unavailable', 'Receiver disconnected.');
-    return reply(inspect(c, body));
+    return reply(await waitForInput(c, body, wait));
   },
 });

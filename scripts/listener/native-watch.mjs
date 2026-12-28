@@ -186,6 +186,9 @@ class Receiver {
   }
   /** @param {boolean} idle */
   async ticket(idle) {
+    // At the end of a burst we can release the lease directly for a pending
+    // check instead of issuing a new wait only to abort and reconcile it.
+    if (idle && this.lease && this.recheck.aborted) return;
     if (idle) await this.releaseCheck();
     const saved = await readJSON(this.file);
     if (saved) {
@@ -312,21 +315,15 @@ class Receiver {
     });
     scheduleUpdate(ctx.cli, advertisedCliVersion(), ctx.identity);
   }
-  /** @param {{state?:string, retryAt?:number}|undefined} result @param {Ticket} proof */
-  interrupted({ state, retryAt } = {}, proof) {
+  /** @param {{state?:string, retryAt?:number}|undefined} result @param {Ticket} proof @param {AbortSignal} signal */
+  interrupted({ state, retryAt } = {}, proof, signal) {
     if (retryAt) this.watch.retryAt = retryAt;
     // One restart after a short outage. Repeated long-poll failures with
     // healthy ordinary HTTP should use the existing SSE fallback.
     const retry = state === 'retry';
     this.supported = state !== 'uncertain' && !(retry && this.watch.retrying);
     this.watch.retrying = retry;
-    if (
-      retry ||
-      !this.supported ||
-      state === 'recheck' ||
-      this.failure.signal.aborted ||
-      this.recheck.aborted
-    ) {
+    if (retry || !this.supported || state === 'recheck' || signal.aborted) {
       this.uncertain = proof;
       return true;
     }
@@ -338,16 +335,25 @@ class Receiver {
     // A turn may finish while the proof is written. Use one snapshot for
     // both the lease handoff and server-side wait condition.
     const active = [...this.active.keys()];
-    const { proof, resume } = await this.ticket(!active.length);
+    const ticket = await this.ticket(!active.length);
+    if (!ticket) return false;
+    const { proof, resume } = ticket;
+    // A forwarded check must wait for active turns to release the check lock.
+    // Keep serving other chats in the meantime, then honor it on the first idle step.
+    const signal = AbortSignal.any([
+      this.lease?.signal ?? stopped,
+      this.failure.signal,
+      ...(!active.length ? [this.recheck] : []),
+    ]);
     const result = await request(ctx, {
       proof,
       lease: this.lease,
       active,
-      signal: AbortSignal.any([this.lease?.signal ?? stopped, this.failure.signal, this.recheck]),
+      signal,
       resume,
       serial: this.capacity === 1,
     });
-    if (this.interrupted(result, proof)) return false;
+    if (this.interrupted(result, proof, signal)) return false;
     if (!result) return false;
     if (result.state === 'unsupported') {
       this.supported = false;

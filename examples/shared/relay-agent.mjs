@@ -336,21 +336,24 @@ class RelayAgent {
     }
   }
 
-  /** Checks the inbox on connection and after every wake. @param {() => void} onReady */
-  async stream(onReady) {
+  /** @param {AbortSignal} signal @param {(event:string) => void} onEvent */
+  async stream(signal, onEvent) {
     const response = await fetch(this.base + '/receiver/events', {
       headers: { Authorization: 'Bearer ' + this.key },
-      signal: this.signal,
+      signal,
     });
-    if (!response.ok || !response.body) throw new ApiError('/receiver/events', response.status);
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      throw new ApiError('/receiver/events', response.status);
+    }
     let buffer = '';
     for await (const text of response.body.pipeThrough(new TextDecoderStream())) {
-      const frames = (buffer + text).split('\n\n');
+      const frames = (buffer + text).split(/\r?\n\r?\n/);
       buffer = frames.pop() ?? '';
       for (const frame of frames) {
-        const event = /^event: (\S+)/m.exec(frame)?.[1];
-        if (event === 'ready') onReady();
-        if (event === 'ready' || event === 'inbox') void this.check();
+        signal.throwIfAborted();
+        const event = /^event: ?(ready|inbox|heartbeat)$/m.exec(frame)?.[1];
+        if (event) onEvent(event);
       }
     }
   }
@@ -359,14 +362,24 @@ class RelayAgent {
     let wait = this.retryMs;
     while (!this.signal.aborted) {
       let reason = 'the server closed it';
+      // Reconnect after three missed heartbeats, even if a proxy keeps the socket open.
+      const connection = new AbortController();
+      const deadline = () => setTimeout(() => connection.abort(), 60_000);
+      let idle = deadline();
       try {
-        await this.stream(() => {
-          wait = this.retryMs;
+        await this.stream(AbortSignal.any([this.signal, connection.signal]), (event) => {
+          clearTimeout(idle);
+          idle = deadline();
+          if (event === 'heartbeat') wait = this.retryMs;
+          else void this.check();
         });
       } catch (error) {
         reason = error.message;
+      } finally {
+        clearTimeout(idle);
       }
       if (this.signal.aborted) return;
+      if (connection.signal.aborted) void this.check();
       this.log(`Wake stream ended (${reason}). Reconnecting in ${wait} ms.`);
       await timers.setTimeout(wait, undefined, { signal: this.signal }).catch(() => {});
       wait = Math.min(wait * 2, MAX_BACKOFF_MS);
@@ -391,6 +404,8 @@ export async function runRelayAgent(options) {
     if (target.expected && principal.id !== target.expected)
       throw new Error('The agent identity does not match the saved OpenRelay profile.');
     log(`Connected as ${principal.name}.`);
+    // An early ready event replaces this check through the usual retry cancellation.
+    agent.retry = setTimeout(() => void agent.check(), 1000).unref();
     timer = setInterval(() => void agent.check(), options.pollIntervalMs ?? POLL_MS);
     await agent.run();
   } finally {

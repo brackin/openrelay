@@ -8,9 +8,11 @@
 import { supervise, serveChecks } from './process.mjs';
 import { watchNative } from './native-watch.mjs';
 import { NativeRuntime } from './native-runtime.mjs';
+import { InterruptedMailbox } from './native-mailbox.mjs';
 import { InterruptedTurn } from './native-peer.mjs';
 import { startEventStream } from './event-stream.mjs';
 import { backoff, pause, writeState } from '../shared/private-state.mjs';
+import { retryAfterDelay } from '../shared/transport.mjs';
 import { readJSON, locked, connectionEnv } from './context.mjs';
 
 /** @typedef {import('./context.mjs').ListenerContext} ListenerContext */
@@ -43,43 +45,100 @@ function afterCheck(value, resumeAt) {
     return { retry: Math.max(0, resumeAt - Date.now()), resumeAt };
   return { retry: null };
 }
+/** @param {{status?: number, retryAfter?: string}} error */
+const mailboxCooldown = (error) =>
+  retryAfterDelay(error.retryAfter) || (error.status === 429 ? 30000 : 0);
+/** @param {{status?: number, retryAfter?: string}} error @param {number} failures
+ * @param {{native:boolean,stopped:AbortSignal,wake:AbortSignal,connected:()=>boolean}} watch */
+async function afterFailure(error, failures, { native, stopped, wake, connected }) {
+  // A disabled or broken stream cannot wake us about other messages.
+  // Only retry a mailbox scan if we know exactly which turns to exclude.
+  if (native && error instanceof InterruptedMailbox) {
+    const signal = AbortSignal.any([stopped, wake]);
+    // A healthy stream will request a check. No polling of a host or an
+    // idle mailbox while it is connected. Forwarded checks still run.
+    do {
+      await pause(backoff(failures, 2000, 15000), signal);
+    } while (!signal.aborted && !error.retryClaims && connected());
+    return { retry: 0, deferred: error.ids };
+  }
+  if (error instanceof InterruptedTurn) return { retry: null };
+  const cooldown = mailboxCooldown(error);
+  // A wake cannot shorten the mailbox server's Retry-After.
+  if (cooldown) await pause(cooldown, stopped);
+  return { retry: cooldown ? 0 : backoff(failures, 1000, 60000) };
+}
+/** @param {number | undefined} handoff */
+const readyToResume = (handoff) => handoff !== undefined && Date.now() >= handoff;
 /**
  * The delivery loop. After each check it waits for the next request, looks again shortly when
  * another process holds the check lock, or retries a failure with backoff. Requests that arrive
  * while a check runs are served together by the next one.
  * @param {AbortSignal} stopped
- * @param {() => Promise<any>} check
+ * @param {(deferred?: ReadonlySet<string>) => Promise<any>} check
  */
 function deliveries(stopped, check) {
   let wake = new AbortController();
+  let forwarded = false;
+  /** @type {{status?: number, retryAfter?: string} | undefined} */
+  let handoffError;
   return {
     /** Asks for a check; its failure is recorded by the check and retried by the loop. */
     request: () => wake.abort(),
+    forward: () => {
+      forwarded = true;
+      wake.abort();
+    },
     get signal() {
       return wake.signal;
     },
     check() {
+      forwarded = false;
       wake = new AbortController();
-      return check();
+      return check().catch((error) => {
+        // Carry the failed recovery into fallback. A second immediate
+        // scan would repeat session recovery or violate Retry-After.
+        handoffError = error;
+        return null;
+      });
     },
     /** @param {number|null} retry Delay until the first check if no wake arrives.
-     * @param {number} [resumeAt] After a successful drain, try waiting pickup again at this time. */
-    async run(retry, resumeAt) {
+     * @param {number|undefined} resumeAt After a successful drain, try waiting pickup again at this time.
+     * @param {() => boolean} connected */
+    async run(retry, resumeAt, connected) {
       let handoff;
-      for (let failures = 0; ;) {
+      /** @type {ReadonlySet<string> | undefined} */
+      let deferred;
+      let failures = 0;
+      const watch = { native: resumeAt !== undefined, stopped, connected };
+      /** @param {{status?: number, retryAfter?: string}} error */
+      const failed = async (error) => {
+        const next = await afterFailure(error, failures++, { ...watch, wake: wake.signal });
+        retry = next.retry;
+        deferred = next.deferred ?? deferred;
+      };
+      if (handoffError) {
+        await failed(handoffError);
+        handoffError = undefined;
+      } else if (resumeAt !== undefined) wake.abort();
+      for (;;) {
         await pause(retry, AbortSignal.any([stopped, wake.signal]));
-        if (stopped.aborted || (handoff !== undefined && Date.now() >= handoff)) return;
+        if (stopped.aborted || readyToResume(handoff)) return;
+        if (forwarded) deferred = undefined;
+        forwarded = false;
         handoff = undefined;
         wake = new AbortController();
         try {
-          const value = await check();
+          const value = await check(deferred);
           const next = afterCheck(value, resumeAt);
           retry = next.retry;
           handoff = next.resumeAt;
-          if (!value?.skipped) failures = 0;
+          if (!value?.skipped) {
+            failures = 0;
+            deferred = undefined;
+          }
         } catch (error) {
-          // Only a person can settle an interrupted turn. Checking again soon would not help.
-          retry = error instanceof InterruptedTurn ? null : backoff(failures++, 1000, 60000);
+          await failed(error);
         }
       }
     },
@@ -118,7 +177,7 @@ async function receive(ctx, engine, delivery) {
     // A forwarded check can race a refusal. It may inspect the mailbox
     // immediately, but it cannot shorten the server's pickup cooldown.
     if (watch.retryAt !== undefined) break;
-    const result = await delivery.check().catch(() => null);
+    const result = await delivery.check();
     if (!result?.success) break;
   }
   return watch;
@@ -148,7 +207,6 @@ async function listen(ctx, engine, { signal, delivery }) {
       if (signal.aborted) return;
       if (last?.connected) failures = 0;
       resumeAt = Math.max(last?.retryAt ?? 0, Date.now() + backoff(failures++, 1000, 30000));
-      delivery.request();
     }
     const stream = startEventStream({
       identity: ctx.identity,
@@ -164,7 +222,7 @@ async function listen(ctx, engine, { signal, delivery }) {
         }),
     });
     try {
-      await delivery.run(startupDelay(ctx, engine), resumeAt);
+      await delivery.run(startupDelay(ctx, engine), resumeAt, stream.connected);
     } finally {
       await stream.close();
     }
@@ -174,7 +232,7 @@ async function listen(ctx, engine, { signal, delivery }) {
  * listen watch. `runCheck` runs one listen run check in this process; it reads the profile and
  * settings again, and a native recipe's check uses this watch's resident runtime.
  * @param {ListenerContext} ctx
- * @param {(engine: NativeRuntime | null) => Promise<any>} runCheck
+ * @param {(engine: NativeRuntime | null, deferred?: ReadonlySet<string>) => Promise<any>} runCheck
  */
 export async function watch(ctx, runCheck) {
   const { settings } = ctx;
@@ -185,8 +243,8 @@ export async function watch(ctx, runCheck) {
     process.once('SIGTERM', stop);
     process.once('SIGINT', stop);
     const engine = await residentRuntime(ctx, settings.runner_file, controller.signal);
-    const delivery = deliveries(controller.signal, () => runCheck(engine));
-    const stopHost = engine ? await serveChecks(ctx.root, delivery.request) : null;
+    const delivery = deliveries(controller.signal, (deferred) => runCheck(engine, deferred));
+    const stopHost = engine ? await serveChecks(ctx.root, delivery.forward) : null;
     // Keep the resident watch process alive until SIGTERM/SIGINT even when SSE is unsupported
     // or disabled and no native runtime socket holds a ref'd handle.
     const keepAlive = setInterval(() => {}, 60000);

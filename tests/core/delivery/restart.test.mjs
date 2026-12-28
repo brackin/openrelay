@@ -8,6 +8,8 @@ import { check } from '../../../scripts/listener/check.mjs';
 import { listenerContext } from '../../../scripts/listener/context.mjs';
 import { startEventStream } from '../../../scripts/listener/event-stream.mjs';
 import { NativeRuntime } from '../../../scripts/listener/native-runtime.mjs';
+import { InterruptedMailbox } from '../../../scripts/listener/native-mailbox.mjs';
+import { forwardCheck } from '../../../scripts/listener/process.mjs';
 import { watchNative } from '../../../scripts/listener/native-watch.mjs';
 import { watch } from '../../../scripts/listener/watch.mjs';
 import { readState, writeState } from '../../../scripts/shared/private-state.mjs';
@@ -194,6 +196,120 @@ for (const [status, delay] of [
     (t) => checkRecovery(t, status, delay),
   );
 }
+
+test('a healthy fallback stream suppresses timed interruption scans but still wakes on work', async (t) => {
+  const f = await listener(t, false, {
+    fetch(request, env, ctx) {
+      if (new URL(request.url).pathname === '/api/v1/receiver/next')
+        return Response.json({}, { status: 404 });
+      return worker.fetch(request, env, ctx);
+    },
+  });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const before = new Set(process.listeners('SIGTERM'));
+  const checks = [];
+  const task = watch(f.ctx, async (_engine, deferred) => {
+    checks.push(deferred);
+    throw new InterruptedMailbox(['msg_pending']);
+  });
+  task.catch(() => {});
+  try {
+    // The fallback checks once on entry, then again on the stream's ready event.
+    await t.waitFor(() => assert.equal(checks.length, 2), { timeout: 10000 });
+    t.mock.timers.tick(15000);
+    await settle();
+    t.mock.timers.tick(0);
+    await settle();
+    assert.equal(checks.length, 2);
+    await f.send();
+    await f.hub.flush();
+    await t.waitFor(() => assert.equal(checks.length, 3), { timeout: 10000 });
+    const interrupted = new Set(['msg_pending']);
+    assert.deepEqual(checks, [undefined, interrupted, interrupted]);
+    assert.equal((await forwardCheck(f.ctx.root)).forwarded, true);
+    await t.waitFor(() => assert.equal(checks.length, 4), { timeout: 10000 });
+    assert.equal(checks[3], undefined, 'a forwarded check reconciles all outstanding inputs');
+  } finally {
+    process.listeners('SIGTERM').find((handler) => !before.has(handler))?.();
+    await task;
+  }
+});
+
+test('busy and stale fresh reservations remain eligible on the next mailbox scan', async (t) => {
+  let stale = false;
+  const f = await listener(t, false, {
+    async fetch(request, env, ctx) {
+      if (stale && new URL(request.url).pathname === '/api/v1/receiver/claim') {
+        stale = false;
+        const body = await request.json();
+        body.messages[0].revision++;
+        request = new Request(request, { method: 'POST', body: JSON.stringify(body) });
+      }
+      return worker.fetch(request, env, ctx);
+    },
+  });
+  const input = await f.send();
+  const messages = [{ message_id: input.id, revision: 0 }];
+  const attempt = crypto.randomUUID();
+  const claim = (action) =>
+    f.ctx.api({ method: 'POST', path: '/receiver/claim' }, { body: { action, messages, attempt } });
+  let deferred;
+  const scan = () => check({ ...f.ctx, nativeEngine: f.engine, deferred });
+  const unavailable = (error) => {
+    assert.ok(error instanceof InterruptedMailbox && error.retryClaims);
+    deferred = error.ids;
+    assert.equal(deferred.size, 0);
+    return true;
+  };
+  assert.equal((await claim('claim')).items[0].state, 'claimed');
+  await assert.rejects(scan(), unavailable);
+  assert.equal((await claim('release')).items[0].state, 'released');
+  stale = true;
+  await assert.rejects(scan(), unavailable);
+  assert.deepEqual(f.started, []);
+  assert.equal((await scan()).acknowledged, 1);
+  assert.deepEqual(f.started, [input.id]);
+});
+
+test('a Retry-After on the first recovery check survives a stream ready event', async (t) => {
+  const f = await listener(t, false);
+  const api = f.ctx.api;
+  let recover = true;
+  f.ctx.api = async (target, options) => {
+    if (recover && target.path === '/receiver/next') {
+      recover = false;
+      return { state: 'recover' };
+    }
+    return api(target, options);
+  };
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const before = new Set(process.listeners('SIGTERM'));
+  const checks = [];
+  const task = watch(f.ctx, async () => {
+    checks.push(Date.now());
+    if (checks.length === 1)
+      throw Object.assign(Error('Slow down'), { status: 429, retryAfter: '35' });
+    return { success: true };
+  });
+  task.catch(() => {});
+  try {
+    await t.waitFor(() => assert.equal(f.hub.connectionCount(f.connection.principal_id), 1), {
+      timeout: 10000,
+    });
+    t.mock.timers.tick(34999);
+    await settle();
+    assert.equal(checks.length, 1);
+    t.mock.timers.tick(1);
+    await settle();
+    t.mock.timers.tick(0);
+    await settle();
+    await t.waitFor(() => assert.equal(checks.length, 2), { timeout: 10000 });
+    assert.equal(checks[1] - checks[0], 35000);
+  } finally {
+    process.listeners('SIGTERM').find((handler) => !before.has(handler))?.();
+    await task;
+  }
+});
 
 test('a native probe between stream attempts preserves the stream Retry-After deadline', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });

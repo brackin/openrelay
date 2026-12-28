@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { setImmediate as settle } from 'node:timers/promises';
 import { automation } from '../../../scripts/listener/automation.mjs';
 import { NativePeer } from '../../../scripts/listener/native-peer.mjs';
 import { isolatedWorkspace } from '../../../scripts/listener/recipes.mjs';
@@ -61,6 +62,7 @@ async function fixture(t, isolated, handler = worker) {
     env,
     state,
     send,
+    ack: (id) => call('/messages/' + id + '/ack', identity.token, {}),
     db,
     id: principal.id,
     other: other.token.token,
@@ -286,6 +288,57 @@ test('a transient idle failure re-arms waiting without switching to SSE', async 
   });
 });
 
+test('a lost turn and unavailable stream still allow unrelated replies and eventual rearm', async (t) => {
+  let probes = 0,
+    streams = 0,
+    prompts = 0;
+  const f = await fixture(t, false, {
+    async fetch(request, env, ctx) {
+      const path = new URL(request.url).pathname;
+      if (path === '/api/v1/receiver/events') {
+        streams++;
+        return Response.json({}, { status: 404 });
+      }
+      if (path === '/api/v1/probe' && ++probes === 2)
+        return Response.json({}, { status: 429, headers: { 'Retry-After': '35' } });
+      return worker.fetch(request, env, ctx);
+    },
+  });
+  const request = NativePeer.prototype.request;
+  t.mock.method(NativePeer.prototype, 'request', async function (method, ...args) {
+    if (method === 'session/prompt' && ++prompts === 1) throw Error('Lost prompt confirmation');
+    return request.call(this, method, ...args);
+  });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const advance = async (ms) => {
+    t.mock.timers.tick(ms);
+    await settle();
+    t.mock.timers.tick(0);
+    await settle();
+  };
+  await withWatch(t, f, async (until) => {
+    const lost = await f.send('Interrupted');
+    await until(() => streams === 1 && probes === 1 && f.disconnected(), 'interruption reported');
+    const other = await f.send('Independent question', f.other);
+    await advance(2000);
+    await until(() => probes === 2 && f.disconnected(), 'fallback rate limited');
+    await advance(34999);
+    assert.equal(probes, 2);
+    await advance(1);
+    await until(() => f.answered().includes(other.seq) && f.disconnected(), 'fallback delivered');
+    assert.deepEqual(f.answered(), [other.seq]);
+    assert.equal(prompts, 2);
+    assert.equal((await readState(join(f.state, 'receipts', lost.id + '.json'))).phase, 'running');
+    await f.ack(lost.id);
+    await advance(8000);
+    await until(() => probes === 4 && f.disconnected(), 'settlement observed');
+    await advance(0);
+    await until(f.idle, 'waiting rearmed');
+    assert.equal(streams, 1);
+    assert.equal(prompts, 2);
+  });
+});
+
 test('a failed turn wakes the parked pickup for safe receipt recovery', async (t) => {
   const f = await fixture(t, false);
   const started = Promise.withResolvers();
@@ -367,6 +420,28 @@ for (const delayed of [false, true]) {
     },
   );
 }
+
+test('a forwarded check lets other chats run and checks the mailbox once idle', async (t) => {
+  const f = await fixture(t, true);
+  const gate = holdFirstResponse(t);
+  await withWatch(t, f, async (until) => {
+    try {
+      await f.send('Slow question');
+      await until(() => gate.held() && f.readyWhileBusy(), 'first turn running');
+      const result = await automation(['run'], { env: f.env, cli: resolve('cli/openrelay.mjs') });
+      assert.equal(result.forwarded, true);
+      const other = await f.send('Independent question', f.other);
+      await until(() => f.answered().includes(other.seq), 'other chat replied before release');
+      assert.deepEqual(f.answered(), [other.seq]);
+    } finally {
+      gate.release();
+    }
+    await until(() => f.answered().length === 2 && f.idle(), 'listener rearmed after check');
+    const status = await readState(join(f.state, 'status.json'));
+    assert.equal(status.success, true);
+    assert.equal(status.model_started, false);
+  });
+});
 
 test('a forwarded manual check interrupts an idle pickup and rearms the same listener', async (t) => {
   const f = await fixture(t, false);
