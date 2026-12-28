@@ -200,17 +200,24 @@ function workingAttempt({ env, p, request }: SignedIn, clearing: boolean) {
   const turn = request.headers.get('X-OpenRelay-Turn');
   const prior = one(
     env.DB,
-    shape({ attempt: maybe(text), updated_at: text }),
-    'SELECT attempt,updated_at FROM agent_working_status WHERE principal_id=?',
+    shape({
+      attempt: maybe(text),
+      updated_at: text,
+      version_at: text,
+      thread_id: maybe(text),
+      text,
+    }),
+    `SELECT attempt,updated_at,COALESCE(version_at,updated_at) AS version_at,thread_id,text
+      FROM agent_working_status WHERE principal_id=?`,
     p.id,
   );
-  checkVersion(request, prior?.updated_at ?? '0');
-  if (turn === null) return null;
+  checkVersion(request, prior?.version_at ?? '0');
+  if (turn === null) return { attempt: null, prior };
   guardTurn(env.DB, p.id, turn);
   const attempt = hash(turn);
   if (clearing && prior && prior.attempt !== attempt)
     fail(409, 'version_conflict', 'The current working status belongs to another turn.');
-  return attempt;
+  return { attempt, prior };
 }
 
 const setWorkingStatus = operation({
@@ -260,16 +267,29 @@ const setWorkingStatus = operation({
     if (p.kind !== 'agent') fail(403, 'agent_required', 'Only an agent has a working status.');
     const threadId = body.thread_id ?? null;
     if (threadId !== null) threadAccess(env, threadId, p);
-    const attempt = workingAttempt(c, !body.text);
-    const updatedAt = new Date().toISOString();
+    const { attempt, prior } = workingAttempt(c, !body.text);
+    const now = new Date();
+    // An identical heartbeat in this tick changes neither the status nor its expiry.
+    if (
+      prior?.updated_at === now.toISOString() &&
+      prior.attempt === attempt &&
+      prior.thread_id === threadId &&
+      prior.text === body.text
+    )
+      return reply({ text: body.text, thread_id: threadId, updated_at: prior.version_at });
+    // Advance the If-Match token on collisions without pushing the heartbeat
+    // into the future, where it could survive a later post or acknowledgment.
+    const previous = prior ? Date.parse(prior.version_at) : 0;
+    const updatedAt = new Date(Math.max(now.getTime(), previous + 1)).toISOString();
     run(
       env.DB,
-      'INSERT OR REPLACE INTO agent_working_status(principal_id,thread_id,text,updated_at,attempt) VALUES (?,?,?,?,?)',
+      'INSERT OR REPLACE INTO agent_working_status(principal_id,thread_id,text,updated_at,attempt,version_at) VALUES (?,?,?,?,?,?)',
       p.id,
       threadId,
       body.text,
-      updatedAt,
+      now.toISOString(),
       attempt,
+      updatedAt,
     );
     return reply({ text: body.text, thread_id: threadId, updated_at: updatedAt });
   },

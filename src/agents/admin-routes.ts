@@ -17,7 +17,7 @@ import {
   type Operation,
 } from '../operations';
 import { listInvites, listTokens } from './access-lists';
-import { exists, one, run, tx, shape, text as column } from '../db';
+import { exists, one, run, tx, shape, maybe, text as column } from '../db';
 import { date, id as idSchema, Ok, Principal, PrincipalResponse, Token } from '../api-schemas';
 
 const now = () => new Date().toISOString();
@@ -89,7 +89,7 @@ function archiveTime(target: Identity, archived: unknown, active: unknown) {
   if (typeof archived !== 'boolean') fail(400, 'invalid_field', 'archived must be a boolean.');
   if (archived && active === true)
     fail(400, 'invalid_field', 'An archived agent cannot be active.');
-  return archived ? now() : null;
+  return archived ? (target.archived_at ?? now()) : null;
 }
 
 function activeFlag(target: Identity, active: unknown): 0 | 1 {
@@ -101,17 +101,19 @@ function activeFlag(target: Identity, active: unknown): 0 | 1 {
 
 function revokePrincipalAccess(db: Env['DB'], principalId: string): void {
   rejectPendingPairings(db, principalId);
+  const stamp = now();
   run(
     db,
     'UPDATE tokens SET revoked_at = ? WHERE principal_id = ? AND revoked_at IS NULL',
-    now(),
+    stamp,
     principalId,
   );
   run(
     db,
-    'UPDATE mcp_oauth_requests SET code_expires_at = ? WHERE principal_id = ? AND consumed_at IS NULL',
-    now(),
+    'UPDATE mcp_oauth_requests SET code_expires_at = ? WHERE principal_id = ? AND consumed_at IS NULL AND code_expires_at > ?',
+    stamp,
     principalId,
+    stamp,
   );
 }
 
@@ -151,16 +153,21 @@ const updatePrincipal = operation({
     }
     if (body.name !== undefined) patch.name = parse(text('name', 80), body.name);
     if (body.avatar !== undefined) patch.avatar = avatarValue(body.avatar);
-    const updates = Object.keys(patch).map((column) => `${column} = ?`);
-    if (!updates.length)
+    const fields = Object.entries(patch);
+    if (!fields.length)
       fail(400, 'invalid_field', 'Provide a name, avatar, active or archived state.');
     tx(env.DB, () => {
-      run(
-        env.DB,
-        `UPDATE principals SET ${updates.join(', ')} WHERE id = ?`,
-        ...Object.values(patch),
-        target.id,
-      );
+      const current: Record<string, unknown> = target;
+      const changed = fields.filter(([key, value]) => current[key] !== value);
+      if (changed.length) {
+        const updates = changed.map(([column]) => `${column} = ?`);
+        run(
+          env.DB,
+          `UPDATE principals SET ${updates.join(', ')} WHERE id = ?`,
+          ...changed.map(([, value]) => value),
+          target.id,
+        );
+      }
       if (patch.active === 0 && (target.active === 1 || body.archived === true))
         revokePrincipalAccess(env.DB, target.id);
     });
@@ -206,7 +213,7 @@ const revokeToken = operation({
   run({ env, p }, { params }) {
     const token = one(
       env.DB,
-      shape({ id: column, principal_id: column }),
+      shape({ id: column, principal_id: column, revoked_at: maybe(column) }),
       "SELECT * FROM tokens WHERE id = ? AND kind = 'access'",
       params.id,
     );
@@ -217,7 +224,7 @@ const revokeToken = operation({
     // credentials and children of the key being revoked cannot prevent lockout.
     const changed = run(
       env.DB,
-      `UPDATE tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE (id = ? OR parent_id = ?)
+      `UPDATE tokens SET revoked_at = ? WHERE revoked_at IS NULL AND (id = ? OR parent_id = ?)
       AND (? != ? OR EXISTS (SELECT 1 FROM tokens replacement
         WHERE replacement.principal_id = ? AND replacement.id <> ? AND replacement.kind = 'access'
         AND (replacement.parent_id IS NULL OR replacement.parent_id <> ?)
@@ -233,7 +240,7 @@ const revokeToken = operation({
       stamp,
       stamp,
     );
-    if (!changed)
+    if (!changed && token.revoked_at === null)
       fail(409, 'last_access_key', 'Create and save a replacement before revoking your last key.');
     return reply({ ok: true });
   },
@@ -282,7 +289,13 @@ const revokeInvite = operation({
   summary: 'Revoke a human invitation',
   responses: Ok,
   run({ env }, { params }) {
-    if (!run(env.DB, 'UPDATE invites SET revoked_at = ? WHERE id = ?', now(), params.id))
+    const changed = run(
+      env.DB,
+      'UPDATE invites SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL',
+      now(),
+      params.id,
+    );
+    if (!changed && !exists(env.DB, 'SELECT 1 FROM invites WHERE id=?', params.id))
       fail(404, 'not_found', 'Invite not found.');
     return reply({ ok: true });
   },

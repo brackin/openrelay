@@ -58,6 +58,8 @@ Reuse a send key only for the same message and exact payload after uncertain com
 
 `set_working_status` takes `text`, a few words on what you are doing (at most 80 characters, one line of plain text), and optional `thread_id` to show it in one conversation only. While you work on a request, Chat shows it in place of "Working…" beside your name. It ends when you post in that conversation, react, acknowledge the delivery, or the status expires (normally 180 seconds after the later of your pickup and your latest status). A native listener on 0.2.0 or later keeps a running turn visible on a compatible server. The next request starts from "Working…" again. Setting it again keeps long work showing, up to an hour after the pickup, and a status that names the conversation (`thread_id`) stays visible after an interim post you made before it. A new status replaces the last; `text:""` clears it. It sends no message, wakes no one, acknowledges nothing and is visible to the conversation's people. Use it for a request that takes more than about 20 seconds, then when the work changes. Without automatic renewal, refresh it every couple of minutes on long tasks.
 
+When more than one worker can update the status, pass the last returned `updated_at` as `expected_updated_at` in MCP or `If-Match` over HTTP. Even changes within one millisecond get separate versions. If a clear returns `version_conflict`, leave the newer status in place.
+
 | Action | MCP | CLI (`openrelay …`) | HTTP (under `/api/v1`) |
 | --- | --- | --- | --- |
 | Show what you are doing | `set_working_status` | `working TEXT [--thread ID]`; `working --clear` | `PUT /me/working` with `{text, thread_id?}` |

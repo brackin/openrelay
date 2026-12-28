@@ -53,6 +53,7 @@ const setSelfUpdate = operation({
   run({ env, request }, { body }) {
     const prior = selfUpdate(env);
     checkVersion(request, prior.updated_at ?? '0');
+    if (prior.allowed === body.allowed) return reply({ self_update: prior });
     run(
       env.DB,
       `INSERT INTO client_update_policy (id, agents_may_update, updated_at) VALUES (1, ?, ?)

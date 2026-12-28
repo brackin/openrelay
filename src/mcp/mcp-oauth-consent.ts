@@ -21,6 +21,7 @@ import {
   tx,
 } from '../db';
 import { reply, type Context } from '../operations';
+import { reserve } from '../write-receipts';
 import {
   SCOPE,
   bad,
@@ -133,6 +134,8 @@ function callbackUris(value: unknown) {
     bad('invalid_redirect_uri', 'Provide 1–10 callback URLs.');
   return [...new Set(value.map(redirect))];
 }
+const registration = { actor: 'public', operation: 'POST /oauth/register' };
+
 /** Anonymous registrations that never connected must not fill the permanent cap. Preserve
  * established clients and any live consent/code exchange; remove old request rows first so cleanup
  * respects their client foreign key. */
@@ -151,40 +154,71 @@ function pruneStaleClients(env: Env, stamp: string) {
       stamp,
       stamp,
     );
-    run(
+    const removed = run(
       env.DB,
       `DELETE FROM mcp_oauth_clients WHERE id IN (${staleClients})`,
       staleBefore,
       stamp,
       stamp,
     );
+    if (removed > 0)
+      run(
+        env.DB,
+        `DELETE FROM write_receipts WHERE actor=? AND operation=?
+         AND resource NOT IN (SELECT id FROM mcp_oauth_clients)`,
+        registration.actor,
+        registration.operation,
+      );
   });
 }
-export function register(env: Env, b: Record<string, unknown>) {
+export function register(env: Env, b: Record<string, unknown>, key: string | null) {
   const name = clientName(b.client_name);
   checkClientMetadata(b);
   const uris = callbackUris(b.redirect_uris);
   const clientId = id('mcp_client'),
     stamp = now();
   pruneStaleClients(env, stamp);
-  // The registration is refused beyond 500 clients or 50 new clients in an hour.
-  const inserted = run(
-    env.DB,
-    `INSERT INTO mcp_oauth_clients(id,name,redirect_uris,created_at)
+  const client = tx(env.DB, () => {
+    // Public clients can share metadata. Only a supplied request key links retries.
+    if (key !== null) {
+      const prior = reserve(env.DB, {
+        ...registration,
+        key,
+        body: { name, uris },
+        resource: clientId,
+      });
+      if (prior) {
+        const original = one(
+          env.DB,
+          shape({ id: text, created_at: text }),
+          'SELECT id,created_at FROM mcp_oauth_clients WHERE id=?',
+          prior.resource,
+        );
+        if (!original)
+          bad('invalid_request', 'This registration expired. Register with a new key.');
+        return original;
+      }
+    }
+    // The registration is refused beyond 500 clients or 50 new clients in an hour.
+    const inserted = run(
+      env.DB,
+      `INSERT INTO mcp_oauth_clients(id,name,redirect_uris,created_at)
     SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM mcp_oauth_clients) < 500
     AND (SELECT COUNT(*) FROM mcp_oauth_clients WHERE created_at > ?) < 50`,
-    clientId,
-    name,
-    JSON.stringify(uris),
-    stamp,
-    new Date(Date.now() - 3600000).toISOString(),
-  );
-  if (!inserted)
-    bad('temporarily_unavailable', 'Too many app registrations. Try again later.', 429);
+      clientId,
+      name,
+      JSON.stringify(uris),
+      stamp,
+      new Date(Date.now() - 3600000).toISOString(),
+    );
+    if (!inserted)
+      bad('temporarily_unavailable', 'Too many app registrations. Try again later.', 429);
+    return { id: clientId, created_at: stamp };
+  });
   return reply(
     {
-      client_id: clientId,
-      client_id_issued_at: Math.floor(Date.now() / 1000),
+      client_id: client.id,
+      client_id_issued_at: Math.floor(Date.parse(client.created_at) / 1000),
       client_name: name,
       redirect_uris: uris,
       token_endpoint_auth_method: 'none',

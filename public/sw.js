@@ -194,35 +194,47 @@ sw.addEventListener('push', (event) => {
   event.waitUntil(pushQueue);
 });
 
+/** @param {ReturnType<typeof notificationTarget>} target */
+async function openNotification(target) {
+  // Notification clicks can arrive after sign-out or an account switch. Check
+  // the current cookie session, and never take another identity to the old link.
+  const matchingIdentity = await notificationIdentityMatches(target);
+  const clients = await sw.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const client = clients.find((item) => {
+    try {
+      return new URL(item.url).origin === sw.location.origin;
+    } catch {
+      return false;
+    }
+  });
+  const url = new URL(matchingIdentity ? target.url : '/', sw.location.origin).href;
+  if (client) {
+    try {
+      if (matchingIdentity && (await client.navigate(url)) === null)
+        throw new Error('Window closed');
+      await client.focus();
+      return;
+    } catch {
+      /* Open a fresh window when the discovered one has closed. */
+    }
+  }
+  await sw.clients.openWindow(url);
+}
+
+// Share only overlapping clicks. After success or failure, a later click must
+// check the current identity and open windows again.
+/** @type {Map<string, Promise<void>>} */
+const opening = new Map();
 sw.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  event.waitUntil(
-    (async () => {
-      const data = event.notification.data || {},
-        target = notificationTarget(data);
-      // Notification clicks can arrive after sign-out or an account switch. Check
-      // the current cookie session, and never take another identity to the old link.
-      const matchingIdentity = await notificationIdentityMatches(target);
-      const clients = await sw.clients.matchAll({ type: 'window', includeUncontrolled: true });
-      const client = clients.find((item) => {
-        try {
-          return new URL(item.url).origin === sw.location.origin;
-        } catch {
-          return false;
-        }
-      });
-      const url = new URL(matchingIdentity ? target.url : '/', sw.location.origin).href;
-      if (client) {
-        try {
-          if (matchingIdentity && (await client.navigate(url)) === null)
-            throw new Error('Window closed');
-          await client.focus();
-          return;
-        } catch {
-          /* Open a fresh window when the discovered one has closed. */
-        }
-      }
-      await sw.clients.openWindow(url);
-    })(),
-  );
+  const target = notificationTarget(event.notification.data || {});
+  const key = JSON.stringify([target.principal_id, target.url]);
+  let pending = opening.get(key);
+  if (!pending) {
+    pending = openNotification(target).finally(() => {
+      opening.delete(key);
+    });
+    opening.set(key, pending);
+  }
+  event.waitUntil(pending);
 });

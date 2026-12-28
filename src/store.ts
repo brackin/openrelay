@@ -308,14 +308,19 @@ export function messageHistory(
 }
 
 export function ackMessage(db: Db, id: string, principal: string) {
+  const receipt = shape({ acked_at: text });
+  const delivery =
+    'WHERE recipient_id = ? AND message_seq = (SELECT seq FROM messages WHERE id = ?)';
   return (
     one(
       db,
-      shape({ acked_at: text }),
-      `UPDATE deliveries SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    WHERE recipient_id = ? AND message_seq = (SELECT seq FROM messages WHERE id = ?) RETURNING acked_at`,
+      receipt,
+      `UPDATE deliveries SET acked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      ${delivery} AND acked_at IS NULL RETURNING acked_at`,
       principal,
       id,
-    )?.acked_at ?? null
+    )?.acked_at ??
+    one(db, receipt, `SELECT acked_at FROM deliveries ${delivery}`, principal, id)?.acked_at ??
+    null
   );
 }

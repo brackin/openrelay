@@ -20,6 +20,18 @@ See [Measuring OpenRelay performance](performance/README.md) for repeatable brow
 
 To run a group after building, use `node --test "tests/core/chat/*.test.mjs"` or `node --test "tests/browser/messages/*.test.mjs"`.
 
+## Simultaneous retries
+
+After building once, run the replay suite and the related host, installer and service worker tests together.
+
+```sh
+node --test --test-concurrency=2 'tests/core/replay/*.test.mjs' tests/core/web/service-worker.test.mjs tests/core/mcp/refresh-host.test.mjs tests/core/release/client-update.test.mjs
+```
+
+[The write matrix](core/replay/writes.test.mjs) compares its cases against both HTTP route tables. The MCP case also checks every writable tool returned by `tools/list`. Add a valid scenario for every new write, including the resulting rows and any external effects. For a new dispatcher or background job, add a paired invocation with a fake destination in [core/replay](core/replay/).
+
+Both callers start on the same promise with a shared millisecond on the application and fixture database clocks. I/O and deadlines still run. The tests check what actually committed or was sent, including callbacks held open across a retry or lease expiry. They use local fixtures and simulated external services. Copies of one intent reuse its operation key or recovery proof. Independent keys can legitimately create two objects, even at the same instant.
+
 ## Conventions
 
 - Run focused tests with `node --test` after `npm run build:server`; the API, browser and installed-client tests use the built server and assets. Rebuild after source changes.

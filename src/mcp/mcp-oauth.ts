@@ -9,6 +9,7 @@ import { json } from '../http';
 import {
   documented,
   publicOperation,
+  receiptHeader,
   reply,
   type Context,
   type Operation,
@@ -59,7 +60,8 @@ export function oauthGate({ request, url }: Context) {
       headers: {
         ...publicHeaders,
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type',
+        'Access-Control-Allow-Headers':
+          url.pathname === '/oauth/register' ? 'Content-Type, Idempotency-Key' : 'Content-Type',
         'Access-Control-Max-Age': '600',
       },
     });
@@ -176,10 +178,11 @@ const registerClient = publicOperation({
   method: 'POST',
   path: '/oauth/register',
   ...oauth,
+  headers: receiptHeader,
   body: documentedObject(clientMetadata).meta({ required: ['redirect_uris'] }),
   summary: 'Register a public MCP OAuth client',
   description:
-    'No client secret. HTTPS callbacks, or HTTP local loopback callbacks, with no fragment or user info. Registration is rate/capacity limited and does not grant access.',
+    'No client secret. HTTPS callbacks, or HTTP local loopback callbacks, with no fragment or user info. Registration is rate/capacity limited and does not grant access. Reuse an optional unique Idempotency-Key to recover the same client ID while the registration exists.',
   responses: {
     201: {
       schema: z.object({
@@ -194,7 +197,7 @@ const registerClient = publicOperation({
       }),
     },
   },
-  run: ({ env }, { body }) => register(env, body),
+  run: ({ env, request }, { body }) => register(env, body, request.headers.get('Idempotency-Key')),
 });
 const authorization = publicOperation({
   method: 'GET',
