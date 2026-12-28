@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
 import { refreshGrant } from '../../../examples/shared/oauth-refresh.mjs';
+import { simultaneous } from '../replay/simultaneous.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 
 test('host copies share one refresh and refuse to replay a token after a lost response', async (t) => {
@@ -19,10 +20,7 @@ test('host copies share one refresh and refuse to replay a token after a lost re
       return { refresh_token: 'second', access_token: 'new' };
     },
   };
-  const [left, right] = await Promise.all([
-    refreshGrant(path, 'first', host),
-    refreshGrant(path, 'first', host),
-  ]);
+  const [left, right] = await simultaneous(t)(() => refreshGrant(path, 'first', host));
   assert.deepEqual(left, right);
   assert.equal(left.access_token, 'new');
   assert.equal(requests, 1);

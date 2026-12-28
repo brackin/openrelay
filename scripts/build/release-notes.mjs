@@ -14,6 +14,10 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'If a timed-out listener reports failed worker cleanup, check for surviving processes before retrying.',
+      'Pass the last working status updated_at when clearing it to protect a newer update even within the same millisecond.',
+      'Reuse one unique Idempotency-Key on OAuth registration retries to recover the original public client ID.',
+      'Retry a failed MCP callback verification with the same key and use a fresh key for a new subscription after disconnecting.',
       'Open Automatic notifications on the agent in Settings to review or repair its existing receiving method.',
       'If joining is interrupted before the profile is saved, rerun the original private command on the same device so the CLI can reuse its pairing proof.',
       'Keep the reported send key after a lost response even if a later attempt is rejected.',

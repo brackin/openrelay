@@ -228,10 +228,10 @@ const renameThread = operation({
           'version_conflict',
           'The name changed. Refresh the conversation before renaming it.',
         );
-      if (isCustomChannel(env.DB, thread)) {
-        owner(p);
-        renameChannel(env.DB, thread, body.title);
-      }
+      const custom = isCustomChannel(env.DB, thread);
+      if (custom) owner(p);
+      if (latest.title === body.title) return;
+      if (custom) renameChannel(env.DB, thread, body.title);
       run(env.DB, 'UPDATE threads SET title=? WHERE id=?', body.title, thread);
     });
     return reply({ thread: { ...current, title: body.title } });

@@ -186,21 +186,26 @@ export class McpEventsService extends McpEventDelivery {
   /**
    * @param {EventContext} context
    * @param {'subscribe'|'unsubscribe'} action
-   * @param {{target: unknown,prior:QueueRow|undefined}} change
+   * @param {{target: unknown,prior:QueueRow|undefined,preflight?:boolean}} change
    */
-  checkChange(context, action, { target, prior }) {
+  checkChange(context, action, { target, prior, preflight }) {
     const { requestKey, expected, principalId } = context;
     if (expected != null && expected !== (prior?.revision ?? '0'))
       throw new McpEventError(-32000, 'version_conflict', 'Subscription changed.');
     if (requestKey == null) return;
     if (!requestKey.trim() || requestKey.length > 160)
       throw new McpEventError(-32602, 'invalid_key', 'Invalid operation key.');
-    const saved = this.db
-      .prepare(
-        'INSERT OR IGNORE INTO write_receipts(actor,operation,request_key,request_hash) VALUES(?,?,?,?)',
-      )
-      .run(principalId, 'events/' + action, hash(requestKey), hash(JSON.stringify(target)));
-    if (!saved.changes)
+    const key = [principalId, 'events/' + action, hash(requestKey)];
+    const applied = preflight
+      ? this.db
+          .prepare('SELECT 1 FROM write_receipts WHERE actor=? AND operation=? AND request_key=?')
+          .get(...key)
+      : !this.db
+          .prepare(
+            'INSERT OR IGNORE INTO write_receipts(actor,operation,request_key,request_hash) VALUES(?,?,?,?)',
+          )
+          .run(...key, hash(JSON.stringify(target))).changes;
+    if (applied)
       throw new McpEventError(-32000, 'operation_applied', 'This operation key was already used.');
   }
   /** @param {EventContext} context @param {unknown} params */
@@ -212,9 +217,9 @@ export class McpEventsService extends McpEventDelivery {
   async subscribeNow(context, target) {
     const binding = this.binding(context),
       stamp = this.clock();
-    this.evictEnded(binding.principal_id, stamp);
+    const active = this.evictEnded(binding.principal_id, stamp);
     const { id, prior } = this.owned(binding, target.url);
-    if (!prior && this.full(binding.principal_id))
+    if (!prior && active >= 8)
       throw new McpEventError(
         -32000,
         'subscription_limit',
@@ -222,7 +227,12 @@ export class McpEventsService extends McpEventDelivery {
       );
     const cached =
       !!prior && prior.secret === target.secret && prior.verified_at + VERIFY_CACHE > stamp;
-    if (!cached) await this.verify(binding, id, target);
+    if (!cached) {
+      // Reject stale callbacks before contacting them. Only commit the receipt
+      // with the subscription so a failed verification can still be retried.
+      this.checkChange(context, 'subscribe', { target, prior, preflight: true });
+      await this.verify(binding, id, target);
+    }
     this.binding(context);
     const plan = renewal(prior, target, this.clock());
     const subscription = { binding, id, prior, target, cached, ...plan };
@@ -249,6 +259,7 @@ export class McpEventsService extends McpEventDelivery {
   // exhaust the small per-agent quota forever. Never evict a valid owner.
   /** @param {string} principal @param {number} stamp */
   evictEnded(principal, stamp) {
+    let active = 0;
     for (const row of /** @type {QueueRow[]} */ (
       this.db
         .prepare('SELECT * FROM mcp_event_subscriptions WHERE principal_id=? LIMIT 8')
@@ -256,19 +267,8 @@ export class McpEventsService extends McpEventDelivery {
     ))
       if (this.ended(row, stamp))
         this.db.prepare('DELETE FROM mcp_event_subscriptions WHERE id=?').run(row.id);
-  }
-  /**
-   * Whether the agent already has the maximum of eight subscriptions.
-   * @param {string} principal
-   */
-  full(principal) {
-    return (
-      /** @type {{ n: number }} */ (
-        this.db
-          .prepare('SELECT COUNT(*) AS n FROM mcp_event_subscriptions WHERE principal_id=?')
-          .get(principal)
-      ).n >= 8
-    );
+      else active++;
+    return active;
   }
   // Verification awaited the callback; another change to this subscription wins.
   /** @param {string} id @param {QueueRow | undefined} prior */

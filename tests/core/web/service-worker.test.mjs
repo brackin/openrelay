@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
+import { simultaneous } from '../replay/simultaneous.mjs';
 
 const code = await readFile(new URL('../../../public/sw.js', import.meta.url), 'utf8');
 test('the worker caches nothing, takes over at once and deletes the retired offline-shell caches', async () => {
@@ -58,6 +59,9 @@ function pushWorker({
     requested = [],
     origin = 'https://openrelay.test';
   runInNewContext(code, {
+    get Date() {
+      return Date;
+    },
     URL,
     URLSearchParams,
     Response,
@@ -196,10 +200,10 @@ test('every push shows a private visible notification even in the focused conver
   assert.equal(client.signals[0].principal_id, 'own_fixture');
 });
 
-test('simultaneous pushes alert once per identity and keep both visible updates', async () => {
+test('simultaneous pushes alert once per identity and keep both visible updates', async (t) => {
   const client = windowClient(),
     worker = pushWorker({ clients: [client] });
-  await Promise.all([worker.push(payload), worker.push(payload)]);
+  await simultaneous(t)(() => worker.push(payload));
   await worker.push({ ...payload, principal_id: 'human_other' });
   assert.deepEqual(
     worker.notifications.map((n) => !!n.options.silent),
@@ -209,6 +213,37 @@ test('simultaneous pushes alert once per identity and keep both visible updates'
     client.signals.map((n) => n.principal_id),
     ['own_fixture', 'human_other'],
   );
+});
+
+test('simultaneous notification clicks open one window and a later click still works', async (t) => {
+  const f = pushWorker();
+  const url = 'https://openrelay.test/#thread=thr_team&topic=msg_root&message=msg_reply';
+  await simultaneous(t)(() => f.click(payload));
+  assert.deepEqual(f.opened, [url]);
+  f.setPrincipal('human_other');
+  await f.click(payload);
+  assert.deepEqual(f.opened, [url, 'https://openrelay.test/']);
+});
+
+test('simultaneous clicks focus one tab once per identity and message', async (t) => {
+  const twice = simultaneous(t);
+  const client = windowClient();
+  const f = pushWorker({ clients: [client] });
+  await twice(() => f.click(payload));
+  assert.equal(client.focusedCalls, 1);
+  assert.equal(client.navigations.length, 1);
+  await twice((i) => f.click({ ...payload, message_id: 'msg_' + i }));
+  assert.equal(client.focusedCalls, 3);
+  assert.deepEqual(
+    client.navigations
+      .slice(1)
+      .map((url) => new URLSearchParams(new URL(url).hash.slice(1)).get('message'))
+      .sort(),
+    ['msg_0', 'msg_1'],
+  );
+  await twice((i) => f.click(i ? { ...payload, principal_id: 'human_other' } : payload));
+  assert.equal(client.focusedCalls, 5);
+  assert.equal(client.navigations.length, 4, 'only the matching identity may navigate');
 });
 
 test('malformed and older payloads still produce generic notifications without unsafe links', async () => {

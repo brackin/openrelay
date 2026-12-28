@@ -1,6 +1,7 @@
 // openrelay update and client_update, against a disposable local instance that serves a newer
 // fake release built from this build's own downloads. Every home, profile and skill directory is
 // temporary; nothing reaches a real instance or a real agent installation.
+import { simultaneous } from '../replay/simultaneous.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -668,6 +669,31 @@ test('a saved agent updates on start without a prompt or a second inbox read', a
   assert.equal(next.coordination.client.version, newer);
   assert.equal(next.client_update, undefined);
   assert.deepEqual(downloads(state), ['GET /openrelay-cli.tgz']);
+});
+
+test('simultaneous automatic updates download and replace a shared installation once', async (t) => {
+  const { state, place, cli } = await standaloneInstall(t);
+  const profile = await readFile(place.profile);
+  // Keep the winning installer at the download until its peer checks the same lock.
+  const gate = Promise.withResolvers();
+  state.beforeDownload = () => (downloads(state).length === 1 ? gate.promise : gate.resolve());
+  const results = await simultaneous(t)(async () => {
+    const clock = `import {mock} from 'node:test'; mock.timers.enable({apis:['Date'],now:${Date.now()}});`;
+    try {
+      return await run(cli, ['update', '--automatic', newer], {
+        ...place.env,
+        NODE_OPTIONS: '--import=data:text/javascript,' + encodeURIComponent(clock),
+      });
+    } finally {
+      gate.resolve();
+    }
+  });
+  for (const result of results) assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(results.map((r) => JSON.parse(r.stdout).status).sort(), ['updated', 'updating']);
+  assert.deepEqual(downloads(state), ['GET /openrelay-cli.tgz']);
+  assert.deepEqual(await readFile(cli), state.files['/openrelay.mjs']);
+  assert.deepEqual(await readFile(place.profile), profile);
+  assert.deepEqual(await leftovers(place.directory), []);
 });
 
 test('automatic updates preserve a reference edited during download and refresh the stock standalone copy', async (t) => {

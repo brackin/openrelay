@@ -295,7 +295,9 @@ const rename = operation({
   responses: PrincipalResponse,
   run({ env, p, request }, { body }) {
     if (p.kind !== 'agent') fail(403, 'agent_required', 'Only an Agent may register its own name.');
-    checkVersion(request, findPrincipal(env, p.id).revision ?? 0);
+    const current = findPrincipal(env, p.id);
+    checkVersion(request, current.revision ?? 0);
+    if (body.name === current.name) return reply({ principal: current });
     run(env.DB, 'UPDATE principals SET name = ? WHERE id = ?', body.name, p.id);
     return reply({ principal: findPrincipal(env, p.id) });
   },
@@ -310,7 +312,12 @@ const signOut = operation({
   run({ request, env, identity }) {
     if (identity.tokenKind === 'session') {
       run(env.DB, 'DELETE FROM push_subscriptions WHERE token_id=?', identity.tokenId);
-      run(env.DB, 'UPDATE tokens SET revoked_at = ? WHERE id = ?', now(), identity.tokenId);
+      run(
+        env.DB,
+        'UPDATE tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL',
+        now(),
+        identity.tokenId,
+      );
     }
     return reply({ ok: true }, 200, { 'Set-Cookie': sessionCookie(request, '', 0) });
   },

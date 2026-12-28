@@ -64,13 +64,13 @@ function revokeGrant(env: Env, grantId: string) {
   tx(env.DB, () => {
     run(
       env.DB,
-      'UPDATE mcp_oauth_grants SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?',
+      'UPDATE mcp_oauth_grants SET revoked_at = ? WHERE revoked_at IS NULL AND id = ?',
       stamp,
       grantId,
     );
     run(
       env.DB,
-      `UPDATE tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id IN (
+      `UPDATE tokens SET revoked_at = ? WHERE revoked_at IS NULL AND id IN (
       SELECT token_id FROM mcp_oauth_access WHERE grant_id = ? UNION SELECT parent_token_id FROM mcp_oauth_grants WHERE id = ?)`,
       stamp,
       grantId,
@@ -262,7 +262,7 @@ function exchangeRefresh(env: Env, params: URLSearchParams, client: Client) {
     });
     run(
       env.DB,
-      'UPDATE tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id IN (SELECT token_id FROM mcp_oauth_access WHERE grant_id = ?) AND id <> ?',
+      'UPDATE tokens SET revoked_at = ? WHERE revoked_at IS NULL AND id IN (SELECT token_id FROM mcp_oauth_access WHERE grant_id = ?) AND id <> ?',
       stamp,
       row.grant_id,
       issued.accessId,

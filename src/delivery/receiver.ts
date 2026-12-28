@@ -57,23 +57,38 @@ const acquireLease = operation({
       )
         return reply({ acquired: false as const });
       const now = Date.now();
-      const row = one(
-        env.DB,
-        shape({ fence: column, expires_at: num }),
-        `INSERT INTO receiver_leases(principal_id,holder,fence,expires_at) VALUES (?,?,?,?)
+      const lease = shape({ fence: column, expires_at: num });
+      // Skip an identical renewal to avoid firing the working-status trigger twice.
+      // Return the existing lease only to its holder, inside the same transaction.
+      const row =
+        one(
+          env.DB,
+          lease,
+          `INSERT INTO receiver_leases(principal_id,holder,fence,expires_at) VALUES (?,?,?,?)
       ON CONFLICT(principal_id) DO UPDATE SET holder=excluded.holder,
       fence=CASE WHEN receiver_leases.holder=excluded.holder AND receiver_leases.expires_at>? THEN receiver_leases.fence ELSE excluded.fence END,
       working_message_id=CASE WHEN receiver_leases.expires_at>? THEN ? END,
-      expires_at=excluded.expires_at WHERE receiver_leases.expires_at<=? OR receiver_leases.holder=excluded.holder RETURNING fence,expires_at`,
-        p.id,
-        body.holder,
-        secret('rcv'),
-        now + 90000,
-        now,
-        now,
-        body.working_message_id ?? null,
-        now,
-      );
+      expires_at=excluded.expires_at
+      WHERE receiver_leases.expires_at<=? OR (receiver_leases.holder=excluded.holder AND
+        (receiver_leases.expires_at<>excluded.expires_at OR receiver_leases.working_message_id IS NOT ?))
+      RETURNING fence,expires_at`,
+          p.id,
+          body.holder,
+          secret('rcv'),
+          now + 90000,
+          now,
+          now,
+          body.working_message_id ?? null,
+          now,
+          body.working_message_id ?? null,
+        ) ??
+        one(
+          env.DB,
+          lease,
+          'SELECT fence,expires_at FROM receiver_leases WHERE principal_id=? AND holder=?',
+          p.id,
+          body.holder,
+        );
       return reply(row ? { acquired: true as const, ...row } : { acquired: false as const });
     });
   },

@@ -255,20 +255,44 @@ async function eachConcurrently<T>(items: T[], work: (item: T) => Promise<void>)
   );
 }
 
-export async function notifyPush(
-  env: Env,
-  recipients: string[],
-  {
-    thread,
-    origin,
-    send = fetch,
-    message,
-  }: { thread: string; origin: string; send?: typeof fetch; message?: PushMessage },
-) {
+type Device = Decoded<typeof isPushSubscription>;
+type PushOptions = { thread: string; origin: string; send?: typeof fetch; message?: PushMessage };
+const inFlight = new WeakMap<Env['DB'], Map<string, Promise<void>>>();
+
+// Reserve the whole batch before yielding to encryption. A second job may overlap only
+// some devices, including devices still waiting for a worker slot. Join their retries too.
+export async function notifyPush(env: Env, recipients: string[], options: PushOptions) {
   if (!recipients.length) return;
   const subscriptions = humanSubscriptions(env, recipients);
   if (!subscriptions.length) return;
+  const { message, thread } = options;
   const snapshot = message ? committedMessage(env, message, thread) : null;
+  if (!snapshot) return sendBatch(env, subscriptions, { ...options, snapshot });
+
+  const pending = inFlight.get(env.DB) ?? new Map<string, Promise<void>>();
+  inFlight.set(env.DB, pending);
+  const key = (row: Device) => JSON.stringify([snapshot.seq, row.endpoint_hash, row.generation]);
+  const jobs = new Set<Promise<void>>();
+  const fresh = subscriptions.filter((row) => {
+    const active = pending.get(key(row));
+    if (active) jobs.add(active);
+    return !active;
+  });
+  if (fresh.length) {
+    const job = sendBatch(env, fresh, { ...options, snapshot }).finally(() => {
+      for (const row of fresh) pending.delete(key(row));
+    });
+    for (const row of fresh) pending.set(key(row), job);
+    jobs.add(job);
+  }
+  await Promise.all(jobs);
+}
+
+async function sendBatch(
+  env: Env,
+  subscriptions: Device[],
+  { thread, origin, send = fetch, message, snapshot }: PushOptions & { snapshot: Snapshot | null },
+) {
   const shared = sharedFields(snapshot, message);
   const config = await configuration(env);
   await eachConcurrently(subscriptions, async (row) => {

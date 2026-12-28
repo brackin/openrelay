@@ -392,17 +392,25 @@ const markTopicRead = operation({
       )
     )
       fail(400, 'invalid_cursor', 'through_seq must identify the root or a reply in this topic.');
-    const marker = one(
+    const changed = run(
       env.DB,
-      shape({ read_seq: num }),
       `INSERT INTO topic_read_state(topic_root_id,principal_id,read_seq) VALUES (?,?,?)
-      ON CONFLICT(topic_root_id,principal_id) DO UPDATE SET read_seq=MAX(topic_read_state.read_seq,excluded.read_seq)
-      RETURNING read_seq`,
+      ON CONFLICT(topic_root_id,principal_id) DO UPDATE SET read_seq=excluded.read_seq
+      WHERE topic_read_state.read_seq < excluded.read_seq`,
       root.id,
       p.id,
       through,
     );
-    return reply({ topic_root_id: root.id, read_seq: marker?.read_seq ?? 0 });
+    const read_seq = changed
+      ? through
+      : (one(
+          env.DB,
+          shape({ read_seq: num }),
+          'SELECT read_seq FROM topic_read_state WHERE topic_root_id=? AND principal_id=?',
+          root.id,
+          p.id,
+        )?.read_seq ?? through);
+    return reply({ topic_root_id: root.id, read_seq });
   },
 });
 
