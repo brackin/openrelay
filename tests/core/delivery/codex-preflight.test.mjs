@@ -12,7 +12,8 @@ async function fixture(t, blocked, turns = []) {
   const root = await tempDirectory(t, 'relay-codex-preflight-');
   const waiting = Promise.withResolvers();
   const response = Promise.withResolvers();
-  const calls = [];
+  const calls = [],
+    requests = [];
   const peer = {
     child: { pid: 7 },
     listeners: new Set(),
@@ -20,10 +21,11 @@ async function fixture(t, blocked, turns = []) {
     send() {},
     async close() {
       this.closed = true;
-      response.reject(Error('Native runtime disconnected.'));
+      if (calls.includes(blocked)) response.reject(Error('Native runtime disconnected.'));
     },
-    async request(method, params) {
+    async request(method, params, timeout) {
       calls.push(method);
+      requests.push({ method, params, timeout });
       if (method === blocked) {
         waiting.resolve();
         return response.promise;
@@ -53,18 +55,29 @@ async function fixture(t, blocked, turns = []) {
   t.after(() => engine.close());
   const controller = new AbortController();
   const checkpoint = { phase: 'queued', save: async () => {} };
-  const run = () =>
+  const run = (fresh = false) =>
     engine.run({
       message: { id: 'msg_a', thread_id: 'thr_one' },
       thread: { id: 'thr_one' },
       signal: controller.signal,
+      fresh,
       checkpoint,
     });
-  return { run, peer, calls, checkpoint, controller, waiting: waiting.promise, response };
+  return {
+    root,
+    run,
+    peer,
+    calls,
+    requests,
+    checkpoint,
+    controller,
+    waiting: waiting.promise,
+    response,
+  };
 }
 
 test(
-  'Codex recovers the exact completed turn without waiting for stalled discovery',
+  'Codex recovers the exact completed turn repeatedly without starting skill discovery',
   { timeout: 5000 },
   async (t) => {
     const answer = (id, text) => ({
@@ -81,8 +94,8 @@ test(
     ]);
     Object.assign(f.checkpoint, { phase: 'running', native_turn_id: 'saved' });
     assert.equal(await f.run(), 'Saved answer');
-    assert.deepEqual(f.calls, ['initialize', 'thread/start', 'skills/list', 'thread/read']);
-    f.response.reject(Error('Late discovery failure'));
+    assert.equal(await f.run(), 'Saved answer');
+    assert.deepEqual(f.calls, ['initialize', 'thread/start', 'thread/read', 'thread/read']);
   },
 );
 
@@ -135,3 +148,36 @@ for (const stage of ['initialize', 'thread/start', 'thread/read', 'skills/list',
     },
   );
 }
+
+test('fresh Codex work still verifies the exact workspace on every warm turn', async (t) => {
+  const f = await fixture(t, 'unused');
+  assert.equal(await f.run(true), 'New answer');
+  f.checkpoint.phase = 'queued';
+  assert.equal(await f.run(true), 'New answer');
+  assert.deepEqual(f.calls, [
+    'initialize',
+    'thread/start',
+    'skills/list',
+    'turn/start',
+    'skills/list',
+    'turn/start',
+  ]);
+  const discovery = f.requests.filter((r) => r.method === 'skills/list');
+  for (const request of discovery)
+    assert.deepEqual(request.params, { cwds: [f.root], forceReload: true });
+  assert.deepEqual(
+    f.requests.map((r) => r.timeout),
+    [15000, 30000, 15000, undefined, 15000, undefined],
+  );
+});
+
+test('a timed out Codex preflight retires the peer before accepting a new turn', async (t) => {
+  const f = await fixture(t, 'skills/list');
+  const result = assert.rejects(f.run(), /expired/);
+  await f.waiting;
+  f.response.reject(Object.assign(Error('expired'), { code: 'ETIMEDOUT' }));
+  await result;
+  assert.equal(f.peer.closed, true);
+  assert.equal(f.checkpoint.phase, 'queued');
+  assert.equal(f.calls.includes('turn/start'), false);
+});

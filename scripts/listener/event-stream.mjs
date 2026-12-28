@@ -89,7 +89,7 @@ function streamStatus(onIssue) {
 /**
  * Starts the optional outbound SSE wake stream. Never throws; stops when `signal` aborts.
  * @param {{ identity: { url: string, token: string }, env?: NodeJS.ProcessEnv, signal: AbortSignal,
- *   onWork: () => unknown, fetchImpl?: typeof fetch, onIssue?:SaveIssue }} options
+ *   onWork: () => unknown, fetchImpl?: typeof fetch, onIssue?:SaveIssue, cooldown?:{until:number} }} options
  */
 export function startEventStream({
   identity,
@@ -97,6 +97,7 @@ export function startEventStream({
   signal,
   onWork,
   onIssue,
+  cooldown: streamRetry = { until: 0 },
   fetchImpl = fetch,
 }) {
   if (env.OPENRELAY_EVENT_STREAM === '0') return { close: async () => {} };
@@ -105,6 +106,9 @@ export function startEventStream({
   const combined = AbortSignal.any([signal, controller.signal]);
   const { report, flush } = streamStatus(onIssue);
   const task = (async () => {
+    // Re-entering fallback after a native pickup probe must not shorten a
+    // cooldown on the stream endpoint itself.
+    if (streamRetry.until > Date.now()) await pause(streamRetry.until - Date.now(), combined);
     for (let failures = 0; !combined.aborted;) {
       let outcome = { status: 0, cooldown: 0 };
       const connection = new AbortController();
@@ -136,20 +140,22 @@ export function startEventStream({
       }
       if (combined.aborted) break;
       const { status, cooldown } = outcome;
+      const minimum = Math.max(cooldown, status === 429 ? MAX_BACKOFF : 0);
+      streamRetry.until = Date.now() + minimum;
       if (PERMANENT.has(status)) {
         report(status);
         break;
       }
       const delay = backoff(failures++, 1000, MAX_BACKOFF);
       if (failures === DEGRADED_AFTER) report(0);
-      await pause(Math.max(cooldown, status === 429 ? MAX_BACKOFF : delay), combined);
+      await pause(Math.max(minimum, delay), combined);
     }
   })();
-  return {
-    async close() {
-      controller.abort();
-      await task;
-      await flush();
-    },
-  };
+  return { close: () => closeStream(controller, task, flush) };
+}
+/** @param {AbortController} controller @param {Promise<void>} task @param {()=>Promise<void>} flush */
+async function closeStream(controller, task, flush) {
+  controller.abort();
+  await task;
+  await flush();
 }

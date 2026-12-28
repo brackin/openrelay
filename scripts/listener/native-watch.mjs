@@ -6,7 +6,7 @@ import { rm } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { pause, takeLock, writeState } from '../shared/private-state.mjs';
 import { MESSAGE_ONLY_INBOX, route } from '../shared/routes.mjs';
-import { advertisedCliVersion } from '../shared/transport.mjs';
+import { advertisedCliVersion, retryAfterDelay } from '../shared/transport.mjs';
 import { scheduleUpdate } from '../update/auto-update.mjs';
 import { checkResident, observe, recordCheck } from './check.mjs';
 import { loadProfile, readJSON } from './context.mjs';
@@ -16,7 +16,7 @@ import { validateInputProtocol } from './recipes.mjs';
 /** @typedef {import('./context.mjs').ListenerContext} Context */
 /** @typedef {import('./native-runtime.mjs').NativeRuntime} Engine */
 /** @typedef {Awaited<ReturnType<typeof holdLease>>} Lease */
-/** @typedef {{stopped:AbortSignal, recheck?:AbortSignal, retrying?:boolean}} Watch */
+/** @typedef {{stopped:AbortSignal, recheck?:AbortSignal, retrying?:boolean, connected?:boolean, retryAt?:number}} Watch */
 /** @typedef {{holder:string,attempt:string,release?:{holder:string,fence:string}}} Ticket */
 /** @typedef {Parameters<typeof preparePickup>[1] & {agent:{id:string},fence:string,pending_ms:number,membership_cursor:string}} Pickup */
 
@@ -33,10 +33,21 @@ async function validate(ctx, engine) {
   validateInputProtocol(recipe);
 }
 
-/** @param {Ticket} proof @param {boolean} resume */
-const needsRecovery = (proof, resume) => resume || Boolean(proof.release);
-/** @param {number} status */
-const permanent = (status) => status >= 400 && status < 500 && status !== 429;
+/** @param {{status?:number,retryAfter?:string}} error @param {boolean} uncertain */
+function fallback(error, uncertain) {
+  const status = error.status ?? 0;
+  // An older server may only offer the event stream. Check infrequently
+  // for upgrades. Honor a longer proxy cooldown even across mailbox checks.
+  const legacy = [404, 405, 501].includes(status);
+  const delay = Math.max(legacy ? 300000 : 0, retryAfterDelay(error.retryAfter));
+  return { state: uncertain ? 'uncertain' : 'unsupported', retryAt: Date.now() + delay };
+}
+/** @param {{status:number, retryAfter?:string}} error @param {boolean} outstanding */
+function refusal(error, outstanding) {
+  if ([404, 405, 429, 501].includes(error.status)) return fallback(error, outstanding);
+  if (error.status >= 400 && error.status < 500 && error.status !== 408) throw error;
+  if (retryAfterDelay(error.retryAfter)) return fallback(error, true);
+}
 /** @param {Context} ctx
  * @param {{proof:Ticket,lease?:Lease,active:string[],signal:AbortSignal,resume:boolean,serial:boolean}} options */
 async function request(ctx, { proof, lease, active, signal, resume, serial }) {
@@ -58,9 +69,8 @@ async function request(ctx, { proof, lease, active, signal, resume, serial }) {
     return result;
   } catch (error) {
     if (signal.aborted) return;
-    if ([404, 405, 429, 501].includes(error.status))
-      return { state: needsRecovery(proof, resume) ? 'uncertain' : 'unsupported' };
-    if (permanent(error.status)) throw error;
+    const refused = refusal(error, resume || Boolean(proof.release));
+    if (refused) return refused;
   }
   return retryPickup(pickup, signal);
 }
@@ -76,8 +86,8 @@ async function retryPickup(pickup, signal) {
     // Retire the uncertain holder before issuing a new wait. A delayed
     // copy of the first request must never acquire a later delivery.
     return reply.state === 'claimed' ? reply : { state: 'retry' };
-  } catch {
-    return { state: 'uncertain' };
+  } catch (error) {
+    return fallback(error, true);
   }
 }
 
@@ -302,8 +312,9 @@ class Receiver {
     });
     scheduleUpdate(ctx.cli, advertisedCliVersion(), ctx.identity);
   }
-  /** @param {string|undefined} state @param {Ticket} proof */
-  interrupted(state, proof) {
+  /** @param {{state?:string, retryAt?:number}|undefined} result @param {Ticket} proof */
+  interrupted({ state, retryAt } = {}, proof) {
+    if (retryAt) this.watch.retryAt = retryAt;
     // One restart after a short outage. Repeated long-poll failures with
     // healthy ordinary HTTP should use the existing SSE fallback.
     const retry = state === 'retry';
@@ -336,7 +347,7 @@ class Receiver {
       resume,
       serial: this.capacity === 1,
     });
-    if (this.interrupted(result?.state, proof)) return false;
+    if (this.interrupted(result, proof)) return false;
     if (!result) return false;
     if (result.state === 'unsupported') {
       this.supported = false;
@@ -345,6 +356,7 @@ class Receiver {
     }
     if (!this.connected) {
       this.connected = true;
+      this.watch.connected = true;
       await rm(ctx.at('stream.json'), { force: true });
     }
     if (result.state === 'claimed') {
@@ -390,7 +402,14 @@ class Receiver {
         if (!defer) await rm(this.leaseFile, { force: true });
       }
     }
-    if (this.uncertain && !this.stopped.aborted) {
+    if (!this.stopped.aborted) await this.recover();
+  }
+  async recover() {
+    // A failed renewal may cancel the parked request before the worker
+    // reports its failure. Recover its ticket under the saved fence only.
+    // A different receiver may already own the lease.
+    if (this.lease?.signal.aborted) return this.retirePrevious();
+    if (this.uncertain) {
       await reconcile(this.ctx, this.uncertain, this.stopped);
       await rm(this.file);
       await rm(this.leaseFile, { force: true });

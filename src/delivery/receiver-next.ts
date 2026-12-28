@@ -30,20 +30,23 @@ const resource = 'POST /receiver/next';
 const vacant = (state: 'idle' | 'busy' | 'limited' | 'recover') => ({ state });
 const unavailable = Symbol('lease unavailable');
 
-function pending(c: SignedIn, id: string) {
-  return exists(
+// Both reads share the receiver transaction. Resolve the busy conversation
+// once, even when thousands of its deliveries precede the next eligible one.
+function pendingThread(c: SignedIn, id: string | undefined) {
+  if (id === undefined) return undefined;
+  return one(
     c.env.DB,
-    `SELECT 1 FROM messages m JOIN deliveries d ON d.message_seq=m.seq
+    shape({ thread_id: text }),
+    `SELECT m.thread_id FROM messages m JOIN deliveries d ON d.message_seq=m.seq
     WHERE m.id=? AND d.recipient_id=? AND d.acked_at IS NULL`,
     id,
     c.p.id,
-  );
+  )?.thread_id;
 }
 
-function candidate(c: SignedIn, body: Pickup, original: string | null) {
+function candidate(c: SignedIn, original: string | null, excluded: string | undefined) {
   // A second isolated workspace may work on another chat while one is busy.
   // Exclude the whole conversation until its earlier delivery is acknowledged.
-  const active = body.active[0];
   return one(
     c.env.DB,
     shape({ id: text, seq: num, revision: num, attempt: maybe(text) }),
@@ -52,16 +55,11 @@ function candidate(c: SignedIn, body: Pickup, original: string | null) {
       LEFT JOIN delivery_turns w USING(recipient_id,message_seq)
       WHERE d.recipient_id=? AND d.acked_at IS NULL AND d.wake_requested=1
       ${original !== null ? 'AND m.id=?' : ''}
-      ${
-        active !== undefined
-          ? `AND NOT EXISTS (SELECT 1 FROM messages a JOIN deliveries b ON b.message_seq=a.seq
-         WHERE a.id=? AND b.recipient_id=d.recipient_id AND b.acked_at IS NULL AND a.thread_id=m.thread_id)`
-          : ''
-      }
+      ${excluded !== undefined ? 'AND m.thread_id<>?' : ''}
       ORDER BY d.message_seq LIMIT 1`,
     c.p.id,
     ...(original !== null ? [original] : []),
-    ...(active !== undefined ? [active] : []),
+    ...(excluded !== undefined ? [excluded] : []),
   );
 }
 
@@ -127,9 +125,10 @@ function take(c: SignedIn, body: Pickup) {
   // During a shared-workspace turn the next request can already be in
   // flight. Keep it parked until the preceding input is explicitly ACKed.
   const active = body.active[0];
-  const running = active !== undefined && pending(c, active);
+  const blocked = pendingThread(c, active);
+  const running = blocked !== undefined;
   if (body.serial && running) return vacant('idle');
-  const item = candidate(c, body, saved?.resource ?? null);
+  const item = candidate(c, saved?.resource ?? null, blocked);
   if (!item) return emptyPickup(saved !== null, active !== undefined, running);
   return reservePickup(c, body, {
     attempt,
@@ -204,7 +203,7 @@ function reservePickup(
 
 function inspect(c: SignedIn, body: Pickup) {
   if (c.request.signal.aborted) fail(503, 'realtime_unavailable', 'Receiver disconnected.');
-  const identity = authenticate(c.request, c.env);
+  const identity = authenticate(c.request, c.env, 'receiver');
   if (identity.tokenId !== c.identity.tokenId || identity.principal.id !== c.p.id)
     fail(401, 'unauthorized', 'Receiver identity changed.');
   const current = { ...c, identity, p: identity.principal };
@@ -226,7 +225,7 @@ function surrender(c: SignedIn, body: Pickup) {
       c.request.headers.has('X-OpenRelay-Receiver')
     )
       fail(400, 'invalid_field', 'Only release a completed receiver before a fresh wait.');
-    const current = authenticate(c.request, c.env);
+    const current = authenticate(c.request, c.env, 'receiver');
     run(
       c.env.DB,
       'DELETE FROM receiver_leases WHERE principal_id=? AND holder=? AND fence=?',

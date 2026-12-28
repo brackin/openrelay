@@ -126,15 +126,6 @@ export function withMessageReactions<T extends MessageReference>(
   }));
 }
 
-type ReactionEvent = {
-  seq: string;
-  message_id: string;
-  thread_id: string;
-  emoji: string;
-  action: 'added' | 'removed';
-  actor: Reactor;
-  created_at: string;
-};
 type UpdateQuery = { after: string | null; limit: number };
 
 const isUpdate = both(
@@ -149,10 +140,7 @@ const isUpdate = both(
   }),
 );
 
-function updateRows({ DB }: Env, { id }: Principal, query: UpdateQuery) {
-  const recent = query.after === null;
-  const needed = query.limit + 1;
-  const after = BigInt(query.after ?? '0');
+function latestEvent({ DB }: Env, id: string, after: bigint) {
   // Use the global sequence to bound the search. Only visible rows can advance the cursor.
   const latest = one(
     DB,
@@ -172,9 +160,17 @@ function updateRows({ DB }: Env, { id }: Principal, query: UpdateQuery) {
       )
     )
       console.warn(JSON.stringify({ code: 'cursor_ahead', principal_id: id }));
-    return [];
+    return after;
   }
-  const last = BigInt(latest.seq);
+  return BigInt(latest.seq);
+}
+
+function updateRows(env: Env, { id }: Principal, query: UpdateQuery) {
+  const { DB } = env;
+  const recent = query.after === null;
+  const needed = query.limit + 1;
+  const after = BigInt(query.after ?? '0');
+  const last = latestEvent(env, id, after);
   if (last === after) return [];
   // CROSS JOIN keeps the chosen table outermost. Both plans apply the same visibility rules.
   const read = (first: 'events' | 'messages', low: bigint, high: bigint) =>
@@ -199,11 +195,23 @@ function updateRows({ DB }: Env, { id }: Principal, query: UpdateQuery) {
   const eventWindow = 256n;
   if (last - after <= eventWindow) return read('events', after, last);
   // For short sender histories it's cheaper to probe each message directly.
-  if (exists(DB, 'SELECT 1 FROM messages WHERE sender_id=? LIMIT 1 OFFSET ?', id, eventWindow)) {
+  const morePostsThan = (offset: bigint) =>
+    offset <= 4096n &&
+    exists(DB, 'SELECT 1 FROM messages WHERE sender_id=? LIMIT 1 OFFSET ?', id, offset);
+  if (morePostsThan(eventWindow)) {
     const rows = recent
       ? read('events', last - eventWindow, last)
       : read('events', after, after + eventWindow);
     if (rows.length === needed) return rows;
+    // Finish a short sparse range in order instead of probing every post by a busy author.
+    // Bound the offset check even for large gaps in the event sequence.
+    const rest = last - after - eventWindow;
+    if (rest <= eventWindow || morePostsThan(rest)) {
+      const remaining = recent
+        ? read('events', after, last - eventWindow)
+        : read('events', after + eventWindow, last);
+      return rows.concat(remaining);
+    }
   }
   // A sparse window cannot prove the page is complete, including the has_more lookahead.
   return read('messages', after, last);
@@ -215,7 +223,7 @@ export function reactionUpdates(env: Env, principal: Principal, query: UpdateQue
   const hasMore = !recent && rows.length > query.limit;
   const selected = rows.slice(0, query.limit);
   if (recent) selected.reverse();
-  const items: ReactionEvent[] = selected.map(({ principal_id, name, kind, ...event }) => ({
+  const items = selected.map(({ principal_id, name, kind, ...event }) => ({
     ...event,
     actor: { principal_id, name, kind },
   }));

@@ -6,6 +6,7 @@
 /** @import { Message } from '../types.js' */
 /** @import { PageMode } from './paged-feed.js' */
 /** @import { Chat, ChatState, Feed } from './chat-state.js' */
+import { activeRead } from './active-read.js';
 import { METADATA_BATCH_SIZE, metadataIds } from '../messages/message-metadata.js';
 import { readTranscript } from './chat-edits.js';
 import { applyNewerEdit, loadPages } from './paged-feed.js';
@@ -46,6 +47,34 @@ export function transcriptHint(state) {
   );
 }
 
+// If navigation owns the page while an arrival is being reconciled, its
+// response may already be stale. Catch up as soon as the page is available
+// without keeping the main sync waiting on a view the user could leave.
+/** @param {Chat} chat */
+export function catchUpBusyHistory({ state, actions }) {
+  for (const view of [state.feed, state.branch]) {
+    if (!view?.busy) continue;
+    const pending = view.settled;
+    void pending?.then(() => {
+      if (
+        !view.loaded ||
+        pending !== view.settled ||
+        (view !== state.feed && view !== state.branch)
+      )
+        return;
+      if (state.syncing) state.changeQueued = true;
+      else actions.scheduleLive(0);
+    });
+  }
+}
+
+/** @param {Chat} chat @param {string} path
+ * @param {{mode: PageMode, valid:()=>boolean, signal?:AbortSignal}} read */
+function historyPage(chat, path, { mode, valid, signal }) {
+  if (mode !== 'initial') return readTranscript(chat, path, { signal });
+  return activeRead((attempt) => readTranscript(chat, path, { signal: attempt }), valid, signal);
+}
+
 /** @param {Chat} chat @param {PageMode} [mode] @param {{signal?: AbortSignal,first?: unknown}} [options] */
 export async function loadFeed(chat, mode = 'latest', { signal, first } = {}) {
   const { state } = chat;
@@ -67,14 +96,14 @@ export async function loadFeed(chat, mode = 'latest', { signal, first } = {}) {
     valid,
     initial: () => setHistoryStatus('Loading messages…', true),
     request: (query) =>
-      readTranscript(
+      historyPage(
         chat,
         thread?.kind === 'direct'
           ? `/threads/${encodeURIComponent(threadId)}?${query}`
           : team
             ? '/team?' + query
             : `/threads/${encodeURIComponent(threadId)}/topics?${query}`,
-        { signal },
+        { mode, valid, signal },
       ),
     accept: (result) => {
       // Only Team and DM history include a current roster. The independent sidebar
@@ -104,7 +133,11 @@ export async function loadBranch(chat, mode = 'latest', { signal, first } = {}) 
     first,
     valid,
     request: (query) =>
-      readTranscript(chat, `/topics/${encodeURIComponent(branch.root.id)}?${query}`, { signal }),
+      historyPage(chat, `/topics/${encodeURIComponent(branch.root.id)}?${query}`, {
+        mode,
+        valid,
+        signal,
+      }),
     accept: (result) => {
       if (result.thread_id !== state.selected || result.root?.id !== branch.root.id)
         throw Object.assign(new Error('This thread is in another conversation.'), { status: 404 });
@@ -218,18 +251,10 @@ export function refreshCounts(chat, changed, externalRead) {
 async function readCounts({ state, api }, path, current) {
   const root = awaitedRoot(state);
   if (!root) return api(path);
-  const controller = new AbortController();
-  const timer = setTimeout(() => {
-    if (current() && !paused() && awaitedRoot(state) === root) controller.abort();
-  }, 1200);
-  try {
-    return await api(path, { signal: controller.signal });
-  } catch (error) {
-    if (!controller.signal.aborted || !current() || paused()) throw error;
-    return api(path);
-  } finally {
-    clearTimeout(timer);
-  }
+  return activeRead(
+    (signal) => api(path, { signal }),
+    () => current() && awaitedRoot(state) === root,
+  );
 }
 // Refreshes the reply counts under channel messages. Resolves to false when the conversation or
 // thread changed before the counts arrived.

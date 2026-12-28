@@ -353,7 +353,12 @@ test('automatic native checks ignore historical quiet context and ACK completion
     state = profile + '.automation',
     requests = [],
     handled = [];
-  f.app.server.on('request', (request) => requests.push(request.url));
+  const avatarHeaders = [];
+  f.app.server.on('request', (request) => {
+    requests.push(request.url);
+    if (request.url.includes('include_context=1'))
+      avatarHeaders.push(request.headers['x-openrelay-omit-avatar']);
+  });
   await writeFile(profile, JSON.stringify(f.identity), { mode: 0o600 });
   await mkdir(state);
   await writeFile(join(state, 'runner.json'), JSON.stringify({ mode: 'native' }));
@@ -402,6 +407,7 @@ test('automatic native checks ignore historical quiet context and ACK completion
   assert.deepEqual(handled, [current.id]);
   const pages = requests.filter((url) => url.startsWith('/api/v1/inbox?'));
   assert.equal(pages.length, 2, 'one attention page and one final empty check');
+  assert.deepEqual(avatarHeaders, ['1', '1']);
   assert.match(pages[0], /^\/api\/v1\/inbox\?after=0&limit=20&/);
   for (const page of pages) {
     const query = new URLSearchParams(page.split('?')[1]);
@@ -768,7 +774,8 @@ test('native preflight overlaps session startup with skill discovery and recover
   const text = await engine.run({
     message: { id: 'msg_delivered', thread_id: 'thr_one' },
     thread: { id: 'thr_one' },
-    checkpoint: { phase: 'running' },
+    // Legacy queued receipts may still have a completed turn in history.
+    checkpoint: { phase: 'queued' },
   });
   assert.equal(text, 'Already completed.');
   assert.deepEqual(calls, ['initialize', 'thread/start', 'skills/list', 'thread/read']);

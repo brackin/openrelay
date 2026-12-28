@@ -418,3 +418,49 @@ test('a proxy that rejects only long waits falls back after one restart', async 
     await watch;
   }
 });
+
+for (const timing of ['before', 'after']) {
+  test('a stalled send ' + timing + ' commit retries only the saved answer', async (t) => {
+    const resume = Promise.withResolvers();
+    const completed = Promise.withResolvers();
+    const requests = [];
+    const f = await fixture(t, false, {
+      async fetch(request, env, ctx) {
+        if (!request.headers.has('X-OpenRelay-Ack-Input')) return worker.fetch(request, env, ctx);
+        requests.push({
+          key: request.headers.get('Idempotency-Key'),
+          body: await request.clone().text(),
+        });
+        if (requests.length > 1) return worker.fetch(request, env, ctx);
+        // Model a proxy holding either the incoming request or its confirmation.
+        if (timing === 'before') await resume.promise;
+        const response = await worker.fetch(request, env, ctx);
+        if (timing === 'after') await resume.promise;
+        completed.resolve(response.status);
+        return response;
+      },
+    });
+    await withWatch(t, f, async (until) => {
+      try {
+        const input = await f.send('Please answer only once');
+        await until(
+          () => requests.length === 2 && f.idle(),
+          'retry completes before the original 30s deadline',
+        );
+        assert.equal(requests[0].key, 'native-reply-' + input.id);
+        assert.deepEqual(requests[0], requests[1]);
+        resume.resolve();
+        // An old copy carries the retired receiver fence after handoff.
+        assert.equal(await completed.promise, timing === 'before' ? 409 : 201);
+        assert.deepEqual(f.answered(), [input.seq]);
+        assert.equal((await hostEvents(f)).filter((e) => e.method === 'session/prompt').length, 1);
+        assert.equal(
+          f.db.prepare('SELECT COUNT(*) n FROM messages WHERE sender_id=?').get(f.id).n,
+          1,
+        );
+      } finally {
+        resume.resolve();
+      }
+    });
+  });
+}

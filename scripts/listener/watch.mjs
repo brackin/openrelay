@@ -34,6 +34,15 @@ export async function foreground(ctx) {
     supervise({ root, profile, cli, env: hostEnv, everySeconds }),
   );
 }
+/** @param {{skipped?:boolean, more_available?:boolean, success?:boolean}} value @param {number|undefined} resumeAt */
+function afterCheck(value, resumeAt) {
+  if (value?.skipped) return { retry: 1000 };
+  // The drain only advertises another page after making progress.
+  if (value?.more_available) return { retry: 0 };
+  if (value?.success && resumeAt !== undefined)
+    return { retry: Math.max(0, resumeAt - Date.now()), resumeAt };
+  return { retry: null };
+}
 /**
  * The delivery loop. After each check it waits for the next request, looks again shortly when
  * another process holds the check lock, or retries a failure with backoff. Requests that arrive
@@ -53,17 +62,21 @@ function deliveries(stopped, check) {
       wake = new AbortController();
       return check();
     },
-    /** @param {number|null} retry Delay until the first check if no wake arrives. */
-    async run(retry) {
+    /** @param {number|null} retry Delay until the first check if no wake arrives.
+     * @param {number} [resumeAt] After a successful drain, try waiting pickup again at this time. */
+    async run(retry, resumeAt) {
+      let handoff;
       for (let failures = 0; ;) {
         await pause(retry, AbortSignal.any([stopped, wake.signal]));
-        if (stopped.aborted) return;
+        if (stopped.aborted || (handoff !== undefined && Date.now() >= handoff)) return;
+        handoff = undefined;
         wake = new AbortController();
         try {
           const value = await check();
-          const skipped = value?.skipped;
-          retry = skipped || value?.more_available ? 1000 : null;
-          if (!skipped) failures = 0;
+          const next = afterCheck(value, resumeAt);
+          retry = next.retry;
+          handoff = next.resumeAt;
+          if (!value?.skipped) failures = 0;
         } catch (error) {
           // Only a person can settle an interrupted turn. Checking again soon would not help.
           retry = error instanceof InterruptedTurn ? null : backoff(failures++, 1000, 60000);
@@ -96,14 +109,19 @@ async function residentRuntime(ctx, runnerFile, signal) {
 async function receive(ctx, engine, delivery) {
   const stop = engine.signal;
   if (!stop) return;
+  /** @type {Parameters<typeof watchNative>[2]} */
   const watch = { stopped: stop, recheck: delivery.signal };
   while (!stop.aborted) {
     watch.recheck = delivery.signal;
-    if (!watch.recheck.aborted && !(await watchNative(ctx, engine, watch))) return;
+    if (!watch.recheck.aborted && !(await watchNative(ctx, engine, watch))) break;
     if (stop.aborted) return;
+    // A forwarded check can race a refusal. It may inspect the mailbox
+    // immediately, but it cannot shorten the server's pickup cooldown.
+    if (watch.retryAt !== undefined) break;
     const result = await delivery.check().catch(() => null);
-    if (!result?.success) return;
+    if (!result?.success) break;
   }
+  return watch;
 }
 /**
  * A process supervisor waits a full interval before its first periodic check.
@@ -115,6 +133,42 @@ function startupDelay(ctx, engine) {
   if (!ctx.processManaged || engine || ctx.env.OPENRELAY_EVENT_STREAM === '0') return null;
   // Do not race a periodic check that will already run within this window.
   return periodMs(ctx) > 1000 ? 1000 : null;
+}
+// The same runtime owns both transports. Close the stream and finish any
+// in-flight check before asking the server for another waiting claim.
+/** @param {ListenerContext} ctx @param {NativeRuntime|null} engine
+ * @param {{signal:AbortSignal,delivery: ReturnType<typeof deliveries>}} loop */
+async function listen(ctx, engine, { signal, delivery }) {
+  const cooldown = { until: 0 };
+  let failures = 0;
+  while (!signal.aborted) {
+    let resumeAt;
+    if (engine && ctx.env.OPENRELAY_EVENT_STREAM !== '0') {
+      const last = await receive(ctx, engine, delivery);
+      if (signal.aborted) return;
+      if (last?.connected) failures = 0;
+      resumeAt = Math.max(last?.retryAt ?? 0, Date.now() + backoff(failures++, 1000, 30000));
+      delivery.request();
+    }
+    const stream = startEventStream({
+      identity: ctx.identity,
+      env: ctx.env,
+      signal,
+      cooldown,
+      onWork: delivery.request,
+      onIssue: (issue) =>
+        writeState(ctx.at('stream.json'), {
+          principal_id: ctx.identity.principal_id,
+          url: ctx.identity.url,
+          issue,
+        }),
+    });
+    try {
+      await delivery.run(startupDelay(ctx, engine), resumeAt);
+    } finally {
+      await stream.close();
+    }
+  }
 }
 /**
  * listen watch. `runCheck` runs one listen run check in this process; it reads the profile and
@@ -133,34 +187,15 @@ export async function watch(ctx, runCheck) {
     const engine = await residentRuntime(ctx, settings.runner_file, controller.signal);
     const delivery = deliveries(controller.signal, () => runCheck(engine));
     const stopHost = engine ? await serveChecks(ctx.root, delivery.request) : null;
-    let stream;
     // Keep the resident watch process alive until SIGTERM/SIGINT even when SSE is unsupported
     // or disabled and no native runtime socket holds a ref'd handle.
     const keepAlive = setInterval(() => {}, 60000);
     try {
-      if (engine && ctx.env.OPENRELAY_EVENT_STREAM !== '0') {
-        await receive(ctx, engine, delivery);
-        if (controller.signal.aborted) return { stopped: true };
-        delivery.request();
-      }
-      stream = startEventStream({
-        identity: ctx.identity,
-        env: ctx.env,
-        signal: controller.signal,
-        onWork: delivery.request,
-        onIssue: (issue) =>
-          writeState(ctx.at('stream.json'), {
-            principal_id: ctx.identity.principal_id,
-            url: ctx.identity.url,
-            issue,
-          }),
-      });
-      await delivery.run(startupDelay(ctx, engine));
+      await listen(ctx, engine, { signal: controller.signal, delivery });
       return { stopped: true };
     } finally {
       clearInterval(keepAlive);
       controller.abort();
-      await stream?.close();
       await stopHost?.();
       await engine?.close();
       process.removeListener('SIGTERM', stop);

@@ -1,30 +1,12 @@
 import assert from 'node:assert/strict';
-import { sendWithEnter } from '../../helpers/chat-browser.mjs';
-import { browserTest, topicButton, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { sendWithEnter, controlTime, startChat, hint } from '../../helpers/chat-browser.mjs';
+import {
+  browserTest,
+  holdRequest,
+  topicButton,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 
-// Keep requests and the server real. Control when the invalidations arrive
-// and advance just the browser clock, so the assertions use no latency budget.
-async function startChat({ page, start }) {
-  const now = Date.now();
-  await page.clock.install({ time: new Date(now) });
-  await page.clock.pauseAt(new Date(now + 5000));
-  await page.addInitScript(() => {
-    window.EventSource = class extends EventTarget {
-      constructor() {
-        super();
-        window.stream = this;
-      }
-      close() {}
-    };
-  });
-  await start();
-  await hint(page, 'ready');
-  await waitForAppIdle(page);
-}
-async function hint(page, event = 'change') {
-  await page.evaluate((event) => window.stream.dispatchEvent(new Event(event)), event);
-  await page.clock.fastForward(20);
-}
 async function ask(page) {
   await page.locator('#main-message').fill('Can you check this?');
   const sent = await sendWithEnter(page, '#main-message');
@@ -177,5 +159,87 @@ for (const [status, seconds] of [
       assert.equal(requests(), 1);
       await advanceToRetry(page, 100);
       assert.equal(requests(), 2);
+    },
+  );
+
+for (const part of ['me', 'channels', 'principals', 'threads'])
+  browserTest(
+    'opening Team replaces only a stuck /' + part + ' read and still waits for the full roster',
+    async ({ app, page, send, muse, signIn, base }) => {
+      await controlTime(page);
+      const message = await send(muse, 'Only after the roster');
+      await signIn();
+      const path = '/api/v1/' + part;
+      const stuck = stallFirst(app, path);
+      const calls = [];
+      page.on('request', (req) => calls.push(new URL(req.url()).pathname));
+      const first = page.waitForRequest((req) => new URL(req.url()).pathname === path);
+      await page.goto(base);
+      await stuck.reached;
+      await waitForAppIdle(page, await first);
+      assert.ok(!calls.includes('/api/v1/team'));
+      assert.ok(!calls.includes('/api/v1/browser/read'));
+      const loaded = page.waitForResponse(
+        (res) => new URL(res.url()).pathname === '/api/v1/team' && res.ok(),
+      );
+      await page.clock.fastForward(1300);
+      await loaded;
+      await waitForAppIdle(page);
+      assert.equal(
+        await page.locator('#messages .message[data-message="' + message.id + '"]').count(),
+        1,
+      );
+      for (const route of ['me', 'channels', 'principals', 'threads', 'team']) {
+        assert.equal(
+          calls.filter((p) => p === '/api/v1/' + route).length,
+          route === part ? 2 : 1,
+          route + ' in ' + calls,
+        );
+      }
+    },
+  );
+
+for (const kind of ['DM', 'topic'])
+  browserTest(
+    'an arrival during ' + kind + ' navigation catches up as soon as the first page finishes',
+    async (f) => {
+      const { page, send, owner, muse } = f;
+      const direct = kind === 'DM';
+      const root = await send(
+        owner,
+        'Question before navigation',
+        direct ? { to: [muse.principal.id] } : {},
+      );
+      await startChat(f);
+      const path = '/api/v1/' + (direct ? 'threads/' + root.thread_id : 'topics/' + root.id);
+      const initial = (url) => url.pathname === path && url.searchParams.get('order') === 'desc';
+      const requested = page.waitForRequest((req) => initial(new URL(req.url())));
+      const held = await holdRequest(page, initial, { afterFetch: true });
+      let reply;
+      try {
+        if (direct)
+          await page
+            .locator('#dm-list [data-action="thread"][data-id="' + root.thread_id + '"]')
+            .click();
+        else await topicButton(page, root).click();
+        await held.requested;
+        reply = await send(muse, 'An answer during navigation', {
+          thread_id: root.thread_id,
+          reply_to: root.id,
+        });
+        const snapshot = page.waitForResponse('**/api/v1/browser/changes');
+        await hint(page);
+        await snapshot;
+        await waitForAppIdle(page, await requested);
+      } finally {
+        held.release();
+      }
+      await waitForAppIdle(page);
+      await advanceToRetry(page, 20);
+      const scope = direct ? '#messages' : '#topic-messages';
+      assert.equal(
+        await page.locator(scope + ' .message[data-message="' + reply.id + '"]').count(),
+        1,
+      );
     },
   );

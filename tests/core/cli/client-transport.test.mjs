@@ -425,3 +425,37 @@ test('session requests keep identity and lease fences, and scope keys to the int
   assert.equal(requests.at(-1).get('X-OpenRelay-Expected-Principal'), null);
   assert.equal(requests.at(-1).get('Authorization'), 'Bearer another-key');
 });
+
+test('only quick idempotent exchanges reserve time for a stalled first attempt', async (t) => {
+  const deadlines = [];
+  t.mock.method(AbortSignal, 'timeout', (ms) => {
+    deadlines.push(ms);
+    return new AbortController().signal;
+  });
+  const targets = [
+    ['POST', '/messages', true, 1500],
+    ['POST', '/messages/msg_1/ack', false, 1500],
+    ['POST', '/inbox/ack', false, 1500],
+    ['GET', '/probe', false, 1500],
+    ['GET', '/inbox', false, 30000],
+    ['POST', '/receiver/next', false, 30000],
+    ['POST', '/threads', false, 30000],
+  ];
+  for (const [method, path, send, deadline] of targets) {
+    const h = harness([json({ ok: true })]);
+    await requestJSON('https://example.invalid/api/v1' + path, { method, send }, h.options);
+    assert.equal(deadlines.pop(), deadline, path);
+  }
+  const h = harness([new Error('lost'), json({ ok: true })]);
+  await requestJSON(url, { method: 'POST', send: true }, h.options);
+  assert.deepEqual(deadlines, [1500, 29750]);
+});
+
+test('a refused waiting pickup exposes its retry delay to the watch without replaying the POST', async () => {
+  const h = harness([json({}, 429, { 'Retry-After': '12' })]);
+  await assert.rejects(
+    requestJSON('https://example.invalid/api/v1/receiver/next', { method: 'POST' }, h.options),
+    { status: 429, retryAfter: '12' },
+  );
+  assert.equal(h.requests.length, 1);
+});

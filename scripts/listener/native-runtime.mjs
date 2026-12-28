@@ -3,6 +3,7 @@
 import { hostCliTurn } from './native-host-cli.mjs';
 import { NativePool } from './native-pool.mjs';
 import { AcpHost } from './native-acp.mjs';
+import { preflight, prepareCodex, finalText } from './native-codex.mjs';
 import { InterruptedTurn, NativePeer, awaitResult } from './native-peer.mjs';
 import { rm } from 'node:fs/promises';
 import { nativeSession, beginTurn, taskCheckpoint } from './native-session.mjs';
@@ -26,14 +27,6 @@ import { clientMetadata } from '../update/version.mjs';
  * @typedef {{type?:string,method?:undefined}|{type?:string,method:'item/completed',params:CompletedItem}|{type?:string,method:'turn/completed',params:{threadId:string,turn:HostTurn}}} CodexEvent
  * @typedef {{type:string,session_id:string,request_id?:string,message?:{content?:{type:string}[]},permission_denials?:unknown[],is_error?:boolean,subtype?:string,result?:unknown}} ClaudeEvent
  */
-/** @param {HostTurn} turn */
-const finalText = (turn) =>
-  (turn.items || [])
-    .filter((i) => i.type === 'agentMessage')
-    .map((i) => i.text || '')
-    .join('\n')
-    .trim();
-
 /** @param {ClaudeEvent} message @param {Binding} binding */
 function claudeAnswer(message, binding) {
   if (message.session_id !== binding.native_id)
@@ -145,7 +138,7 @@ export class NativeRuntime {
     );
     try {
       signal.throwIfAborted();
-      await p.request('initialize', {
+      await preflight(p, 'initialize', {
         clientInfo: {
           name: 'openrelay',
           title: 'Relay receiver',
@@ -197,70 +190,6 @@ export class NativeRuntime {
     });
   }
 
-  /** @param {NativePeer} p @param {string} threadId @param {{marker:string,checkpoint?:Checkpoint,fresh?:boolean}} options */
-  async codexHistory(p, threadId, { marker, checkpoint, fresh }) {
-    // Only the drain that created the durable queued receipt can omit a full
-    // transcript. Every acceptance writes 'running' before sending the prompt.
-    if (fresh && checkpoint?.phase === 'queued') return undefined;
-    const turnId = checkpoint?.native_turn_id;
-    // A crash between native completion and result persistence is resolved from the exact thread.
-    /** @type {{thread:{id?:string,turns?:HostTurn[]}}} */
-    let history;
-    try {
-      history = await p.request('thread/read', { threadId, includeTurns: true });
-    } catch (e) {
-      if (!e.message.includes('(-32601)')) throw e;
-      return undefined;
-    }
-    if (history.thread.id && history.thread.id !== threadId) throw new InterruptedTurn();
-    const legacy = marker.replace('[OpenRelay message ', '[AgentPeerChat message ');
-    return (history.thread.turns || []).find((turn) => {
-      if (turnId && turn.id !== turnId) return false;
-      // The receiver writes the marker as the first line of its prompt. A quoted
-      // marker in a peer message, tool output or another text block is not a turn.
-      const content = turn.items?.find((item) => item.type === 'userMessage')?.content;
-      const text = Array.isArray(content)
-        ? content.find((item) => item?.type === 'text')?.text
-        : content;
-      if (typeof text !== 'string') return false;
-      const header = text.split(/\r?\n/, 1)[0];
-      return header === marker || header === legacy;
-    });
-  }
-
-  /** @param {NativePeer} p */
-  async codexSkill(p) {
-    /** @type {{data?:{skills?:{name:string,path:string,enabled?:boolean}[]}[]}} */
-    const skillList = await p.request('skills/list', {
-      cwds: [this.runner.cwd],
-      forceReload: true,
-    });
-    const installed = (skillList.data || [])
-      .flatMap((group) => group.skills || [])
-      .filter((s) => s.enabled !== false);
-    const skill = installed.find((s) => s.name === 'openrelay');
-    if (!skill?.path) throw Error('Install the Relay skill in this Codex host before receiving.');
-    return skill;
-  }
-
-  /** @param {NativePeer} p @param {Pick<Session,'binding'|'path'|'checkpoint'>} options */
-  async codexSession(p, { binding, path, checkpoint }) {
-    if (checkpoint?.native_id && checkpoint.native_id !== binding?.native_id)
-      throw new InterruptedTurn();
-    if (!binding) {
-      const result = await p.request('thread/start', { cwd: this.runner.cwd, ephemeral: false });
-      binding = { native_id: result.thread.id, runtime: 'codex' };
-    } else if (binding.peer_id === this.codexPeerId) {
-      return binding;
-    } else {
-      await p.request('thread/resume', { threadId: binding.native_id, cwd: this.runner.cwd });
-    }
-    binding.peer_id = this.codexPeerId;
-    binding.process_id = p.child.pid;
-    binding.resumed = true;
-    await writeState(path, binding);
-    return binding;
-  }
   /** @param {Session & {marker:string,fresh?:boolean}} session */
   async codexTurn({ signal = this.stop.signal, ...session }) {
     // Cancellation must also interrupt the RPCs before a turn has an ID.
@@ -271,19 +200,17 @@ export class NativeRuntime {
     signal.addEventListener('abort', abort, { once: true });
     try {
       const p = await this.codexPeer(signal);
-      const opening = this.codexSession(p, session);
-      // Start both requests together. A historical result needs no skill, so
-      // observe a late rejection even when we return before discovery settles.
-      const discovery = this.codexSkill(p);
-      discovery.catch(() => {});
-      const binding = await opening;
-      const existing = await this.codexHistory(p, binding.native_id, session);
-      const recovered = existing?.status === 'completed' && finalText(existing);
-      if (recovered) return recovered;
-      if (existing || session.checkpoint?.phase === 'running') throw new InterruptedTurn();
-      const skill = await discovery;
+      if (!this.codexPeerId) throw new InterruptedTurn();
+      const plan = await prepareCodex(p, session, {
+        cwd: this.runner.cwd,
+        peerId: this.codexPeerId,
+      });
+      if (typeof plan === 'string') return plan;
       signal.throwIfAborted();
-      return await this.runCodex(p, { ...session, binding, skill, signal });
+      return await this.runCodex(p, { ...session, ...plan, signal });
+    } catch (error) {
+      if (error.code === 'ETIMEDOUT') await this.codex?.close();
+      throw error;
     } finally {
       signal.removeEventListener('abort', abort);
     }

@@ -49,7 +49,7 @@ export const TEAM_THREAD_ID = 'thr_team';
  *   resolving: Set<string> }} Questions
  * Where this page is in the edit history: the last edit applied (null until the first change
  * snapshot), the newest a snapshot reported, and whether a read of the edits is running.
- * @typedef {{ cursor: bigint | null, target: bigint, running: boolean,
+ * @typedef {{ cursor: bigint | null, target: bigint, running: boolean, failedCursor?: bigint, retryAt?: number,
  *   reads: Set<Map<string, import('./chat-edits.js').Edit>> }} EditsLane
  */
 /**

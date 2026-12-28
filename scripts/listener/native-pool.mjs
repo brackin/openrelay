@@ -16,6 +16,8 @@ export class NativePool {
     this.Worker = Worker;
     /** @type {Map<string,NativeRuntime>} */
     this.workers = new Map();
+    /** @type {Map<string,Promise<void>>} */
+    this.retiring = new Map();
     /** @type {Promise<unknown>} */
     this.admission = Promise.resolve();
   }
@@ -46,7 +48,7 @@ export class NativePool {
     task.signal.throwIfAborted();
     let worker = this.workers.get(key);
     if (!worker) {
-      await this.makeRoom();
+      const idle = await this.idleWorker();
       task.signal.throwIfAborted();
       worker = new this.Worker({
         runner: { ...runner, cwd, isolated_workspace: false },
@@ -55,29 +57,36 @@ export class NativePool {
         env: { ...env, PWD: cwd },
         spawnPeer,
       });
+      // Construction starts no processes. Reserve the slot now and wait for
+      // its prior owner on the replacement queue only. A returning chat also
+      // waits for its own previous host to release the saved session.
+      if (idle) worker.serial = Promise.all([this.retire(idle), this.retiring.get(key)]);
     }
     this.workers.delete(key);
     this.workers.set(key, worker);
     return { result: worker.run(task) };
   }
 
-  async makeRoom() {
+  async idleWorker() {
     while (this.workers.size >= MAX_WORKERS) {
-      for (const [key, worker] of this.workers) {
-        if (worker.pending) continue;
-        this.workers.delete(key);
-        await worker.close();
-        return;
-      }
+      for (const [key, worker] of this.workers) if (!worker.pending) return { key, worker };
       await Promise.race([...this.workers.values()].map((worker) => worker.serial));
     }
+  }
+
+  /** @param {{key:string, worker:NativeRuntime}} idle */
+  retire({ key, worker }) {
+    this.workers.delete(key);
+    const stopped = worker.close().finally(() => this.retiring.delete(key));
+    this.retiring.set(key, stopped);
+    return stopped;
   }
 
   close() {
     // The owner aborts all admitted and waiting turns before calling close.
     const stopped = [...this.workers.values()].map((worker) => worker.close());
     this.workers.clear();
-    this.admission = Promise.allSettled([this.admission, ...stopped]);
+    this.admission = Promise.allSettled([this.admission, ...stopped, ...this.retiring.values()]);
     return this.admission;
   }
 }

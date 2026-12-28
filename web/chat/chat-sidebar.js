@@ -308,9 +308,9 @@ function releaseThreadList(chat) {
 }
 // Loads page index of the conversation list, one page at a time. Resolves to true once loaded,
 // false when it could not start, and undefined after the last page or once a sign-in replaced it.
-/** @param {Chat} chat */
-export async function loadThreadPage(chat, index = 0) {
-  const { state, api } = chat;
+/** @param {Chat} chat @param {number} index */
+export async function loadThreadPage(chat, index, read = chat.api) {
+  const { state } = chat;
   if (!canLoadThreadPage(state, index)) return false;
   const after = index === 0 ? '0' : state.threadPages[index - 1]?.next;
   if (after === undefined) return;
@@ -322,7 +322,7 @@ export async function loadThreadPage(chat, index = 0) {
   const pending = new Map();
   state.edits.reads.add(pending);
   try {
-    const result = await api(
+    const result = await read(
       `/threads?sort=activity&order=desc&after=${encodeURIComponent(after)}&limit=${PAGE_SIZE}&sidebar=1`,
     );
     if (epoch !== state.epoch) return;

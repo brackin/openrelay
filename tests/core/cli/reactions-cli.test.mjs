@@ -566,7 +566,12 @@ test('start reads identity, policy and an inbox page at once, as the separate co
     assert.equal(encoded, JSON.stringify(JSON.parse(encoded)) + '\n', 'one compact JSON line');
     return { output: JSON.parse(encoded), inbox: requests.find((url) => url.includes('/inbox')) };
   };
+  let omitAvatar;
+  f.override((request) => {
+    omitAvatar = request.headers.get('X-OpenRelay-Omit-Avatar');
+  });
   const first = await start([]);
+  assert.equal(omitAvatar, '1');
   assert.deepEqual(Object.keys(first.output), ['inbox', 'me', 'channels', 'peers', 'coordination']);
   assert.ok(first.output.channels.some((c) => c.id === 'thr_team'));
   assert.ok(first.output.peers.length >= 1);

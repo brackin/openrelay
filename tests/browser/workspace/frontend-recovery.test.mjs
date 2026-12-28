@@ -158,13 +158,18 @@ browserTest(
   async ({ page, app, start }) => {
     await start();
     await page.locator('#main-message').fill('This send succeeds.');
-    await page.route('**/api/v1/team?*', (route) =>
-      route.fulfill({
+    let sends = 0;
+    let failed = 0;
+    // The first page of new messages now rides on the change snapshot.
+    // Fail only a transcript read triggered after the send starts.
+    await page.route('**/api/v1/browser/changes', (route) => {
+      if (!sends || !route.request().headers()['x-openrelay-transcript']) return route.continue();
+      failed++;
+      return route.fulfill({
         status: 503,
         json: { error: { message: 'Refresh is temporarily unavailable.' } },
-      }),
-    );
-    let sends = 0;
+      });
+    });
     page.on('request', (request) => {
       if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/messages')
         sends++;
@@ -174,6 +179,7 @@ browserTest(
     assert.equal(await page.locator('#main-send-result').innerText(), 'Message sent.');
     assert.equal(await page.locator('#main-send-error').isHidden(), true);
     assert.equal(await page.locator('#main-message').inputValue(), '');
+    assert.ok(failed > 0);
     assert.equal(sends, 1);
     assert.equal(app.database.prepare('SELECT COUNT(*) AS n FROM messages').get().n, 1);
   },

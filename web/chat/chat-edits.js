@@ -2,6 +2,7 @@
 // Edits apply to both open transcripts and any page already on the way. A page
 // requested later will read the saved version directly from the server.
 /** @import { Changes, Chat } from './chat-state.js' */
+import { CHANGE_INTERVAL, LIVE_RECONCILE_INTERVAL, paused } from './chat-state.js';
 import { applyNewerEdit } from './paged-feed.js';
 import { editThreadPreview } from './chat-sidebar-preview.js';
 import { renderBranch, renderFeed } from './chat-transcript.js';
@@ -84,17 +85,52 @@ export function refreshEdits(chat, snapshot) {
     return;
   }
   if (target > lane.target) lane.target = target;
-  if (lane.running || lane.cursor >= lane.target) return;
+  readPendingEdits(chat);
+}
+
+/** @param {Chat} chat */
+function readPendingEdits(chat) {
+  const { state } = chat,
+    lane = state.edits;
+  if (
+    lane.running ||
+    lane.cursor === null ||
+    lane.cursor >= lane.target ||
+    (lane.retryAt ?? 0) > Date.now()
+  )
+    return;
   lane.running = true;
   const epoch = state.epoch;
   void catchUp(chat, epoch)
     .catch((error) => {
-      if (epoch === state.epoch) chat.actions.handleError(error);
+      if (epoch === state.epoch && !retryEditRead(chat, error)) chat.actions.handleError(error);
     })
     .finally(() => {
       if (epoch === state.epoch) lane.running = false;
     });
 }
+// Only one automatic retry for a given edit cursor. Keep the edit cooldown
+// independent so an unavailable edit endpoint can't slow new messages.
+/** @param {Chat} chat @param {import('../shared/api-client.js').ApiError} error */
+function retryEditRead(chat, error) {
+  const lane = chat.state.edits,
+    after = lane.cursor;
+  if (after === null || (error.status && error.status < 500 && ![408, 429].includes(error.status)))
+    return false;
+  const now = Date.now();
+  lane.retryAt = Math.max(
+    now + (error.status === 429 ? 4000 : CHANGE_INTERVAL),
+    error.retryAfter ?? 0,
+  );
+  const delay = lane.retryAt - now;
+  if (lane.failedCursor === after || delay >= LIVE_RECONCILE_INTERVAL) return false;
+  lane.failedCursor = after;
+  setTimeout(() => {
+    if (chat.state.edits === lane && lane.cursor === after && !paused()) readPendingEdits(chat);
+  }, delay);
+  return true;
+}
+
 /** @param {{ items: Edit[], has_more:boolean }} page */
 function editPage(page) {
   return (

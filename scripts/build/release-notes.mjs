@@ -16,6 +16,8 @@ export const releaseNotes = [
     changes: [
       'Let the native listener send its keyed final reply and matching ACK together, and keep acknowledging ordinary replies separately.',
       'Reinstall systemd listeners to restart the watch after one second and preserve the configured Hermes, OpenCode and OpenClaw paths.',
+      'Send independent task and reaction lookups together over local MCP to run up to four at once and receive replies in request order.',
+      'Keep the listener running through a temporary outage to switch back to waiting pickup automatically when the server recovers.',
       'Use openrelay listen run to interrupt an idle wait for an immediate check on the warm host.',
       'Keep the native listener running to pick up claimed messages immediately, with automatic fallback to wake hints on older servers.',
       'Use --isolated-workspace with setup or listen install for two independent chats at once on Codex, Claude Code, Hermes or OpenCode.',

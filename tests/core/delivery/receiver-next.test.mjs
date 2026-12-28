@@ -131,6 +131,64 @@ test('only the current receiver can claim a different conversation alongside an 
   assert.equal(queued.message.id, later.id);
 });
 
+test('a busy thread is looked up once per pickup, including after its ACK', async (t) => {
+  const f = await conversationFixture(t);
+  const first = await f.createMessage({ to: [f.a.id] }, f.owner);
+  const queued = await f.createMessage({ to: [f.a.id] }, f.owner);
+  const other = await f.createMessage({ to: [f.a.id] }, f.b);
+  const proof = ticket();
+  const { fence } = await next(f, proof);
+  const prepare = f.db.prepare.bind(f.db),
+    queries = [];
+  t.mock.method(f.db, 'prepare', (sql) => {
+    if (sql.includes('deliveries_pending_attention')) queries.push(sql);
+    return prepare(sql);
+  });
+  const pick = () => next(f, { ...ticket(proof.holder), active: [first.id] }, fence);
+  assert.equal((await pick()).message.id, other.id);
+  assert.equal(queries.length, 1);
+  // Only the edit revision for the selected message needs a correlated read.
+  const plan = prepare('EXPLAIN QUERY PLAN ' + queries[0])
+    .all()
+    .map((row) => row.detail);
+  assert.match(plan.join('\n'), /SEARCH .*deliveries_pending_attention/);
+  assert.ok(plan.filter((detail) => detail.includes('CORRELATED')).length <= 1, plan.join('\n'));
+  const headers = { 'X-OpenRelay-Receiver': fence, 'X-OpenRelay-Turn': proof.attempt };
+  await f.expectCall(200, '/messages/' + first.id + '/ack', { method: 'POST', headers });
+  assert.equal((await pick()).message.id, queued.id);
+});
+
+test('pickup revalidates the current identity without reloading the avatar on wake', async (t) => {
+  const f = await conversationFixture(t);
+  const avatar = 'data:image/png;base64,' + 'a'.repeat(59000);
+  f.db.prepare('UPDATE principals SET avatar=? WHERE id=?').run(avatar, f.a.id);
+  const prepare = f.db.prepare.bind(f.db),
+    lengths = [];
+  t.mock.method(f.db, 'prepare', (sql) => {
+    const stmt = prepare(sql);
+    if (sql.includes(' AS token_kind')) {
+      const get = stmt.get.bind(stmt);
+      stmt.get = (...args) => {
+        const row = get(...args);
+        if (row?.id === f.a.id) lengths.push(row.avatar?.length ?? 0);
+        return row;
+      };
+    }
+    return stmt;
+  });
+  f.env.RECEIVER_WAIT = {
+    notify() {},
+    async wait() {
+      f.db.prepare("UPDATE principals SET name='Renamed' WHERE id=?").run(f.a.id);
+      await f.createMessage({ to: [f.a.id] }, f.owner);
+      return 'work';
+    },
+  };
+  const result = await next(f, { ...ticket(), wait_ms: 1000 });
+  assert.equal(result.agent.name, 'Renamed');
+  assert.deepEqual(lengths, [avatar.length, 0, 0]);
+});
+
 test('a live lease held by another host rolls back the pickup without losing work', async (t) => {
   const f = await conversationFixture(t);
   const holder = crypto.randomUUID();

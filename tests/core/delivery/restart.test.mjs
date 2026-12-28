@@ -3,9 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
+import { setImmediate as settle } from 'node:timers/promises';
 import { check } from '../../../scripts/listener/check.mjs';
 import { listenerContext } from '../../../scripts/listener/context.mjs';
+import { startEventStream } from '../../../scripts/listener/event-stream.mjs';
+import { NativeRuntime } from '../../../scripts/listener/native-runtime.mjs';
 import { watchNative } from '../../../scripts/listener/native-watch.mjs';
+import { watch } from '../../../scripts/listener/watch.mjs';
 import { readState, writeState } from '../../../scripts/shared/private-state.mjs';
 import { deliveryFixture } from '../../helpers/native-server.mjs';
 import { worker } from '../../helpers/worker.mjs';
@@ -57,6 +61,7 @@ async function listener(t, isolated, handler) {
     db.prepare('SELECT holder,fence FROM receiver_leases WHERE principal_id=?').get(principal.id);
   return {
     ctx,
+    hub: app.agentEvents,
     engine,
     db,
     lease,
@@ -69,6 +74,158 @@ async function listener(t, isolated, handler) {
     drain: () => check({ ...ctx, nativeEngine: engine }),
   };
 }
+
+for (const stolen of [false, true]) {
+  const reason = stolen ? 'another receiver taking over' : 'a dropped renewal response';
+  test(
+    'a parked pickup interrupted by ' + reason + ' relinquishes only its own fence',
+    async (t) => {
+      const f = await listener(t, false);
+      const api = f.ctx.api;
+      const close = Promise.withResolvers();
+      const host = Promise.withResolvers();
+      const launch = t.mock.method(f.engine, 'run', () => host.promise);
+      f.engine.close = () => close.resolve();
+      const path = '/receiver/lease';
+      const renewals = [];
+      f.ctx.api = async (target, options) => {
+        if (target.path === path && target.method === 'POST') {
+          renewals.push(options.headers?.['X-OpenRelay-Receiver']);
+          const answer = await api(target, options);
+          if (!stolen) throw Object.assign(Error('Lost renewal response'), { status: 503 });
+          return answer;
+        }
+        return api(target, options);
+      };
+      t.mock.timers.enable({ apis: ['setInterval'] });
+      const input = await f.send();
+      const watching = f.restart();
+      watching.catch(() => {});
+      await t.waitFor(() => assert.equal(f.hub.waiting, 1));
+      const prior = f.lease();
+      const receipt = f.ctx.at('receipts/' + input.id + '.json');
+      const queued = await readState(receipt);
+      let successor;
+      if (stolen) {
+        f.db.prepare('UPDATE receiver_leases SET expires_at=0').run();
+        await api({ method: 'POST', path }, { body: { holder: crypto.randomUUID() } });
+        successor = f.lease();
+        assert.notEqual(successor.fence, prior.fence);
+      }
+      t.mock.timers.tick(30000);
+      await close.promise;
+      await t.waitFor(() => assert.equal(f.hub.waiting, 0));
+      // The failed renewal cancels the HTTP wait before the worker exits.
+      host.reject(Error('Stopped before model start'));
+      assert.equal(await watching, true);
+      assert.deepEqual(renewals, [prior.fence]);
+      assert.deepEqual(f.lease(), successor);
+      assert.deepEqual(await readState(receipt), queued);
+      assert.equal(await readState(f.ctx.at('next.json')), null);
+      launch.mock.restore();
+      if (!stolen) assert.equal((await f.drain()).acknowledged, 1);
+    },
+  );
+}
+
+// Exercise the real transport and watch loop, without a model or wall-clock
+// sleeps. The first wait fails and the fallback stream is unavailable.
+async function checkRecovery(t, status, delay) {
+  const calls = [];
+  const stream = Promise.withResolvers();
+  const checked = Promise.withResolvers();
+  const delivered = Promise.withResolvers();
+  const f = await listener(t, false, {
+    async fetch(request, env, ctx) {
+      const path = new URL(request.url).pathname;
+      if (path === '/api/v1/receiver/next') {
+        calls.push(Date.now());
+        if (calls.length === 1)
+          return Response.json(
+            { error: { message: 'Waiting unavailable' } },
+            { status, headers: { 'Retry-After': '4' } },
+          );
+      }
+      if (path === '/api/v1/receiver/events') {
+        stream.resolve();
+        return Response.json({ error: { message: 'No event stream' } }, { status: 404 });
+      }
+      const response = await worker.fetch(request, env, ctx);
+      const acknowledged = request.headers.get('X-OpenRelay-Ack-Input');
+      if (response.ok && acknowledged) delivered.resolve(acknowledged);
+      return response;
+    },
+  });
+  t.mock.method(NativeRuntime.prototype, 'run', f.engine.run);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const before = new Set(process.listeners('SIGTERM'));
+  const task = watch(f.ctx, async () => {
+    const result = await f.drain();
+    checked.resolve();
+    return result;
+  });
+  task.catch(() => {});
+  try {
+    await Promise.all([checked.promise, stream.promise]);
+    await settle();
+    const message = await f.send();
+    t.mock.timers.tick(delay - 1);
+    await settle();
+    assert.equal(calls.length, 1);
+    t.mock.timers.tick(1);
+    assert.equal(await delivered.promise, message.id);
+    assert.equal(calls[1] - calls[0], delay);
+    assert.deepEqual(f.started, [message.id]);
+  } finally {
+    process.listeners('SIGTERM').find((handler) => !before.has(handler))?.();
+    await task;
+  }
+}
+
+for (const [status, delay] of [
+  [408, 4000],
+  [429, 4000],
+  [503, 4000],
+  [404, 300000],
+]) {
+  test(
+    'native pickup resumes after a ' + status + ' even if the fallback stream is unavailable',
+    { timeout: 10000 },
+    (t) => checkRecovery(t, status, delay),
+  );
+}
+
+test('a native probe between stream attempts preserves the stream Retry-After deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const cooldown = { until: 0 };
+  const fetchImpl = t.mock.fn(
+    async () => new Response(null, { status: 429, headers: { 'Retry-After': '60' } }),
+  );
+  const open = () =>
+    startEventStream({
+      identity: { url: 'https://fixture.example.test', token: 'unused' },
+      signal: t.signal,
+      env: {},
+      onWork: () => assert.fail('a throttled stream has no hints'),
+      fetchImpl,
+      cooldown,
+    });
+  const first = open();
+  await settle();
+  await first.close();
+  t.mock.timers.tick(1000);
+  const second = open();
+  try {
+    t.mock.timers.tick(58999);
+    await settle();
+    assert.equal(fetchImpl.mock.callCount(), 1);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.equal(fetchImpl.mock.callCount(), 2);
+  } finally {
+    await second.close();
+  }
+});
 
 async function interrupted(t, isolated, lostResponse = false) {
   const f = await listener(t, isolated);

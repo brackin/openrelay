@@ -152,3 +152,50 @@ test('isolated workers reject a different workspace or a replaced conversation d
   await assert.rejects(run('replaced', 'safe'), /directory/i);
   assert.deepEqual(started, ['safe']);
 });
+
+// Hold the old process open before shutdown starts. Other warm sessions can
+// continue, but the vacated slot and the same session ID remain unavailable.
+async function retiringPool(t) {
+  const f = await fixture(t);
+  for (const id of ['one', 'two', 'three', 'four']) await f.run(id);
+  const started = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const first = f.workers[0].peer;
+  const close = first.close.bind(first);
+  t.mock.method(first, 'close', async () => {
+    started.resolve();
+    await gate.promise;
+    await close();
+  });
+  return { ...f, retiring: started.promise, release: gate.resolve };
+}
+
+test('retiring an idle worker delays only the replacement and a resume of that same session', async (t) => {
+  const { run, workers, started, retiring, release } = await retiringPool(t);
+  const fifth = run('five');
+  await retiring;
+  const hot = run('hot', 'four');
+  const resume = run('resume', 'one');
+  try {
+    await t.waitFor(() => assert.ok(started.includes('hot')), { timeout: 5000 });
+    assert.equal(await hot, 'Confirmed.');
+    await t.waitFor(() => assert.equal(workers[1].peer.closed, true), { timeout: 5000 });
+    assert.equal(workers.length, 4);
+    assert.deepEqual(started, ['one', 'two', 'three', 'four', 'hot']);
+  } finally {
+    release();
+    await Promise.all([hot, fifth, resume]);
+  }
+  assert.equal(workers.filter(({ peer }) => !peer.closed).length, 4);
+});
+
+test('closing a pool during eviction never starts its waiting replacement', async (t) => {
+  const { run, engine, workers, started, retiring, release } = await retiringPool(t);
+  const cancelled = assert.rejects(run('cancelled'));
+  await retiring;
+  const stopped = engine.close();
+  release();
+  await Promise.all([cancelled, stopped]);
+  assert.ok(workers.every(({ peer }) => peer.closed));
+  assert.deepEqual(started, ['one', 'two', 'three', 'four']);
+});

@@ -391,6 +391,7 @@ async function drainMailbox(drain) {
     // automatic model turns when a new addressed message wakes this receiver.
     /** @type {Inbox} */
     const page = await drain.call(route('check_inbox'), {
+      headers: { 'X-OpenRelay-Omit-Avatar': '1' },
       query: `?after=${after}&limit=20&attention_only=1&include_context=1` + MESSAGE_ONLY_INBOX,
       signal: drain.signal,
     });

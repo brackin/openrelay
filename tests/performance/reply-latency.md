@@ -22,9 +22,9 @@ These are the medians of three consecutive runs on macOS arm64 with Node 24.23.0
 
 | Added RTT | Transport | First turn (ms) | Warm (ms) | Burst gap (ms) |
 | --- | --- | ---: | ---: | ---: |
-| 0 ms | SSE | 158.2 / 168.2 | 60.3 / 73.7 | 42.5 / 55.6 |
-| 0 ms | Waiting | 126.3 / 137.2 | 41.1 / 57.8 | 47.2 / 58.2 |
-| 80 ms | SSE | 721.3 / 773.3 | 617.4 / 675.6 | 429.0 / 479.8 |
-| 80 ms | Waiting | 219.8 / 273.2 | 86.6 / 147.7 | 88.3 / 144.4 |
+| 0 ms | SSE | 139.5 / 149.4 | 66.8 / 81.3 | 40.7 / 51.6 |
+| 0 ms | Waiting | 129.0 / 139.7 | 40.1 / 54.2 | 47.1 / 60.5 |
+| 80 ms | SSE | 708.1 / 758.9 | 622.1 / 682.4 | 441.7 / 496.7 |
+| 80 ms | Waiting | 182.5 / 235.1 | 80.7 / 140.9 | 86.8 / 146.3 |
 
-With 80 ms added RTT, the warm listener saved a reply in 148 ms instead of 676 ms. At both RTTs, SSE started and completed six HTTP requests before the warm prompt. The waiting listener started one request for the next turn and completed zero additional round trips before prompting. On loopback, the waiting listener saved isolated replies sooner but took 2.6 ms longer between replies to queued messages.
+With 80 ms added RTT, the warm listener saved a reply in 141 ms instead of 682 ms. At both RTTs, SSE started and completed six HTTP requests before the warm prompt. The waiting listener started one request for the next turn and completed zero additional round trips before prompting. On loopback, the waiting listener saved isolated replies sooner but took 8.9 ms longer between replies to queued messages.

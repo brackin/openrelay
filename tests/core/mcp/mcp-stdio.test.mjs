@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { runCli } from '../../helpers/cli.mjs';
 import { once } from 'node:events';
+import { Readable, Writable } from 'node:stream';
+import { setImmediate } from 'node:timers/promises';
+import { serveStdio } from '../../../cli/mcp-stdio.mjs';
 import { createServer } from 'node:http';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -219,4 +222,95 @@ test('an idless tool call is diagnosed on stderr and never executed', async (t) 
   assert.equal(JSON.parse(result.stderr).code, 'mcp_tool_missing_id');
   assert.ok(!result.stderr.includes('Private text'));
   assert.equal(calls, 0);
+});
+
+test('stdio overlaps at most four metadata reads, keeps output ordered and drains before side effects', async (t) => {
+  const { a, env } = await setup(t);
+  const config = join(env.HOME, '.config', 'openrelay', a.id, 'config.json');
+  t.mock.property(process, 'env', { ...env, OPENRELAY_CONFIG: config });
+  const calls = [
+    'list_tasks',
+    'get_task_history',
+    'get_reaction_updates',
+    'read_task',
+    'read_task_revision',
+    'get_message_reactions',
+    'send_message',
+    'list_tasks',
+    'get_context',
+    'list_threads',
+    'check_inbox',
+    'future_tool',
+    'read_task',
+  ].map((name, i) => ({
+    jsonrpc: '2.0',
+    id: i + 1,
+    method: 'tools/call',
+    params: { name, arguments: {} },
+  }));
+  const lines = [
+    { jsonrpc: '2.0', id: 0, method: 'initialize' },
+    { jsonrpc: '2.0', method: 'notifications/initialized' },
+    ...calls,
+  ]
+    .map((value) => JSON.stringify(value))
+    .join('\n');
+  const input = Readable.from([Buffer.from(lines)]);
+  const replies = [];
+  let resume;
+  const output = new Writable({
+    highWaterMark: 1,
+    write(chunk, _encoding, done) {
+      const row = JSON.parse(chunk);
+      replies.push(row);
+      if (row.id === 1) resume = done;
+      else done();
+    },
+  });
+  t.mock.getter(process, 'stdin', () => input);
+  t.mock.getter(process, 'stdout', () => output);
+  const pending = [];
+  const first = Promise.withResolvers();
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.endsWith('/me')) return Response.json({ principal: { id: a.id, kind: 'agent' } });
+    const { id } = JSON.parse(options.body);
+    const gate = Promise.withResolvers();
+    pending.push({ id, gate, version: options.headers.get('mcp-protocol-version') });
+    first.resolve();
+    return gate.promise;
+  });
+  const version = '2025-11-25';
+  const finish = async (...ids) => {
+    // The entire input is buffered. Let all runnable requests reach the mock before inspecting it.
+    await setImmediate();
+    assert.deepEqual(
+      pending.map((item) => item.id),
+      ids,
+    );
+    for (const { id, gate, version: header } of pending.splice(0).reverse()) {
+      assert.equal(header, id === 0 ? null : version);
+      if (id === 2) gate.reject(new Error('Lost response'));
+      else
+        gate.resolve(Response.json({ jsonrpc: '2.0', id, result: { protocolVersion: version } }));
+    }
+  };
+  const serving = serveStdio([], config);
+  await first.promise;
+  await finish(0);
+  await finish(undefined);
+  await finish(1, 2, 3, 4);
+  await finish();
+  assert.deepEqual(
+    replies.map((row) => row.id),
+    [0, 1],
+  );
+  resume();
+  await finish(5, 6);
+  for (const id of [7, 8, 9, 10, 11, 12, 13]) await finish(id);
+  await serving;
+  assert.deepEqual(
+    replies.map((row) => row.id),
+    [0, ...calls.map((call) => call.id)],
+  );
+  assert.equal(replies[2].error.code, -32000);
 });

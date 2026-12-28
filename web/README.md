@@ -64,6 +64,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `shared/api-client.js` | Library | Shared fetch wrapper returning parsed JSON or readable errors, with an optional idempotency key and the signed-out signal. |
 | `inbox/browser-push.js` | Library | Per-account opt-in, permission prompts, server binding and stale-request checks. |
 | `inbox/push-device.js` | Library | Service worker and browser subscription, cross-tab lock, timeouts and storage fallback. |
+| `chat/active-read.js` | Library | Gives a stalled read blocking the open chat one replacement and cancels superseded transcript reads. |
 | `chat/chat-agent-links.js` | Library | Resolves an owner’s agent link against the roster. Opens the exact direct chat or preselects the agent in the new chat picker. |
 | `chat/chat-channels.js` | Library | Chat channel details, member picker and owner actions. |
 | `chat/chat-composer.js` | Library | Chat: the main and reply composers, who a draft notifies, the attention menus, and locking while a send runs or is unconfirmed. |

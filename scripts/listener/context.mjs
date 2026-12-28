@@ -108,6 +108,31 @@ function stoppedRunnerError(child, interrupted) {
   return new Error(reason);
 }
 
+// The runner can exit successfully while a helper still owns stdout. Drain
+// buffered bytes first, then stop only its own process group and close the pipes.
+// An active runner retains its full configured deadline.
+/** @param {import('node:child_process').ChildProcess} child */
+function runnerPipes(child) {
+  /** @type {Error | undefined} */
+  let failure;
+  function forceStop() {
+    try {
+      signalWorker(child, 'SIGKILL');
+    } catch (cause) {
+      failure = Error('Worker cleanup failed. Check for running processes before retrying.', {
+        cause,
+      });
+    }
+    child.stdin?.destroy();
+    child.stdout?.destroy();
+  }
+  child.once('exit', () => {
+    const grace = setTimeout(forceStop, 250);
+    child.once('close', () => clearTimeout(grace));
+  });
+  return { forceStop, failure: () => failure };
+}
+
 /**
  * Runs a subprocess with bounded output and a hang bound; resolves its stdout.
  * @param {string[]} argv
@@ -127,13 +152,7 @@ export async function processRun(argv, options) {
   const chunks = [];
   let bytes = 0;
   let timedOut = false;
-  // Descendants may inherit the pipes, even if the direct child has exited.
-  // After the grace period, stop waiting for inherited file descriptors.
-  function forceStop() {
-    signalWorker(child, 'SIGKILL');
-    child.stdin.destroy();
-    child.stdout.destroy();
-  }
+  const { forceStop, failure } = runnerPipes(child);
   // Count raw bytes. Decode only once, since a character can span two writes.
   child.stdout.on('data', (chunk) => {
     bytes += chunk.length;
@@ -163,6 +182,8 @@ export async function processRun(argv, options) {
       throw new Error('Runtime executable unavailable.');
     });
     if (interrupted || timedOut) throw stoppedRunnerError(child, interrupted);
+    const cleanup = failure();
+    if (cleanup) throw cleanup;
     if (code !== 0 || bytes > limit) throw new Error('Runtime failed (' + (code ?? signal) + ').');
     return Buffer.concat(chunks).toString('utf8');
   } finally {

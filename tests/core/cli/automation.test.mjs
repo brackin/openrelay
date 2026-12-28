@@ -341,6 +341,8 @@ test('opt-in runner input preserves complete pending messages without leaking pr
   });
   const batch = items.map(({ id }) => receipt(id));
   const url = await serveCli(t, (req, res) => {
+    if (req.url.includes('include_context=1'))
+      assert.equal(req.headers['x-openrelay-omit-avatar'], '1');
     calls.push(req.url);
     assert.equal(req.headers.authorization, 'Bearer private-fixture-key');
     res.setHeader('Content-Type', 'application/json');

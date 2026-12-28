@@ -6,6 +6,7 @@
 // is fenced by the identity it started with; see docs/architecture.md, Chat sync.
 /** @import { Person, Thread } from '../types.js' */
 /** @import { Changes, Chat, ChatState } from './chat-state.js' */
+import { activeRead, supersedeStalled, syncRead } from './active-read.js';
 import {
   CHANGE_INTERVAL,
   failedSyncDelay,
@@ -22,7 +23,13 @@ import { absorbPeople, absorbThread, threadMetadataPath } from './chat-people.js
 import { refreshActivity, refreshPresence } from './chat-presence.js';
 import { clearError, showLoadFailure } from './chat-dom.js';
 import { loadThreadPage, refreshThreadList, renderSidebar } from './chat-sidebar.js';
-import { loadBranch, loadFeed, refreshCounts, transcriptHint } from './chat-history.js';
+import {
+  catchUpBusyHistory,
+  loadBranch,
+  loadFeed,
+  refreshCounts,
+  transcriptHint,
+} from './chat-history.js';
 import {
   forgetConversation,
   leaveTranscript,
@@ -101,10 +108,19 @@ async function refreshMetadata(chat, { includeThreads = true } = {}) {
   const epoch = state.epoch,
     version = state.channelVersion;
   const stale = () => epoch !== state.epoch || version !== state.channelVersion;
+  // Bootstrap still requires all three reads. Replace only the slow leg,
+  // leaving background directory refreshes on their normal deadline.
+  const read = includeThreads
+    ? (/** @type {string} */ path) =>
+        activeRead(
+          (signal) => api(path, { signal }),
+          () => !stale(),
+        )
+    : api;
   const [discovery, people, listed] = await Promise.all([
-    api('/channels'),
-    api('/principals'),
-    includeThreads ? loadThreadPage(chat, 0) : true,
+    read('/channels'),
+    read('/principals'),
+    includeThreads ? loadThreadPage(chat, 0, read) : true,
   ]);
   if (stale()) return false;
   const listedTeam = absorbDirectory(state, { discovery, people });
@@ -113,7 +129,7 @@ async function refreshMetadata(chat, { includeThreads = true } = {}) {
   const selected = /** @type {string} Chosen above. */ (state.selected);
   const includesMembership = openingDirect(state, selected, includeThreads && Boolean(listed));
   if (!listedTeam && !includesMembership) {
-    const current = await api(threadMetadataPath(selected)).catch((error) => {
+    const current = await read(threadMetadataPath(selected)).catch((error) => {
       if (error.status === 404 && !stale()) forgetConversation(chat, selected);
       throw error;
     });
@@ -258,37 +274,6 @@ async function refreshDetails(chat, request) {
     if (epoch === state.epoch) state.detailsRunning = false;
   }
 }
-// A live change can overtake a stuck GET even when the stream stays open.
-// Only cancel that read. Give its replacement the full network deadline
-// so a burst of signals cannot starve a legitimately slow connection.
-/** @param {ChatState} state */
-function supersedeStalled(state) {
-  const read = state.syncRead;
-  if (!read || read.retry !== undefined || performance.now() - state.lastReadRetry < 15000) return;
-  read.retry = setTimeout(() => {
-    if (state.syncRead !== read || paused()) return;
-    state.lastReadRetry = performance.now();
-    state.changeQueued = true;
-    read.controller.abort();
-  }, 1200);
-}
-// A reconnect can supersede a stalled snapshot or transcript batch. Keep
-// navigation, writes and background details outside this cancellation scope.
-/** @template T @param {ChatState} state @param {(signal: AbortSignal) => Promise<T>} run */
-async function syncRead(state, run) {
-  /** @type {NonNullable<ChatState['syncRead']>} */
-  const read = { controller: new AbortController(), interrupted: false };
-  state.syncRead = read;
-  if (state.awaitingReply) supersedeStalled(state);
-  const { signal } = read.controller;
-  try {
-    const result = await run(signal);
-    return signal.aborted ? null : result;
-  } finally {
-    clearTimeout(read.retry);
-    if (state.syncRead === read) state.syncRead = null;
-  }
-}
 // The opening snapshot starts before /me. Only the sign-in that consumes it can report a failure.
 /** @param {Chat} chat @param {Sync} [sync] */
 export function requestChanges(chat, sync) {
@@ -421,6 +406,7 @@ async function syncTranscripts(chat, sync, pages) {
   const { state } = chat;
   const size = () => state.feed.items.size + (state.branch?.items.size ?? 0);
   const before = size();
+  catchUpBusyHistory(chat);
   const results = await syncRead(state, (signal) =>
     Promise.allSettled([
       loadFeed(chat, 'latest', { signal, first: pages?.feed }),
@@ -466,8 +452,8 @@ async function applySnapshot(chat, sync, { snapshot, metadataFresh, pages }) {
 /** @param {Chat} chat @param {boolean} success */
 function nextSyncDelay(chat, success) {
   const { state } = chat;
-  if (!success) return state.retryDelay;
   if (state.changeQueued || state.forceSync) return 0;
+  if (!success) return state.feed.moreLatest || state.branch?.moreLatest ? 0 : state.retryDelay;
   if (state.threadListDirty) return CHANGE_INTERVAL;
   return liveInterval(chat);
 }

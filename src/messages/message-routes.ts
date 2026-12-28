@@ -75,7 +75,10 @@ function wakeContext(caller: SignedIn, since: number | undefined) {
   const { env, p } = caller;
   const { channels } = wakeChannels(caller);
   return {
-    principal: p,
+    principal:
+      caller.request.headers.get('X-OpenRelay-Omit-Avatar') === '1'
+        ? { ...p, avatar: undefined }
+        : p,
     coordination: wakePolicy(env, p, since),
     channels,
     peers: wakePeers(caller),
@@ -115,6 +118,10 @@ export const readInbox = operation({
   client: 'check_inbox',
   headers: {
     ...turnHeader,
+    'X-OpenRelay-Omit-Avatar': {
+      schema: z.literal('1'),
+      description: 'Omit the authenticated principal’s avatar from wake context for CLI start.',
+    },
     'X-OpenRelay-Managed': {
       schema: z.literal('1'),
       description:

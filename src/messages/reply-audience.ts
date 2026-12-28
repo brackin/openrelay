@@ -1,8 +1,7 @@
 // Resolve delivery inside the send transaction after the parent and thread pass access checks.
 import { TEAM_THREAD_ID } from '../conversations/channels';
-import { threadMembers } from '../conversations/conversation-access';
 import { isCustomChannel } from '../conversations/custom-channels';
-import { exists, maybe, num, one, shape, text } from '../db';
+import { exists, many, maybe, num, one, shape, text } from '../db';
 import { broadcastSequences } from './message-metadata';
 import { fail } from '../security';
 import { mentionTargets } from '../store';
@@ -30,8 +29,15 @@ function audienceChanged(): never {
 }
 
 function activePeers({ env, p }: Sender, thread: Conversation) {
-  const members = threadMembers(env, thread.id),
-    joined = members.some((member) => member.id === p.id);
+  // Routing needs membership and activity, not each participant's profile and avatar.
+  const members = many(
+    env.DB,
+    shape({ id: text, active: num }),
+    `SELECT p.id,p.active FROM thread_members tm JOIN principals p ON p.id=tm.principal_id
+    WHERE tm.thread_id=? ORDER BY p.created_at,p.id`,
+    thread.id,
+  );
+  const joined = members.some((member) => member.id === p.id);
   if (!joined && thread.kind === 'direct')
     fail(403, 'direct_observer', 'You can observe this conversation; create a group to join it.');
   if (!joined && members.length >= 32)

@@ -107,7 +107,13 @@ export interface Identity {
   tokenId: string;
   tokenKind: 'access' | 'session';
 }
-export function authenticate(request: Request, env: Env): Identity {
+// Rechecking a waiting listener needs a fresh identity, but never its avatar.
+function principalColumns(profile?: 'receiver') {
+  return profile === 'receiver'
+    ? 'p.id,p.name,p.kind,p.description,p.active,p.created_at,NULL AS avatar'
+    : 'p.*';
+}
+export function authenticate(request: Request, env: Env, profile?: 'receiver'): Identity {
   // An empty Authorization header counts as none.
   const auth = request.headers.get('Authorization') ?? '';
   const token =
@@ -117,7 +123,7 @@ export function authenticate(request: Request, env: Env): Identity {
   const row = one(
     env.DB,
     both(isPrincipal, shape({ token_id: text, token_kind: literal('access', 'session') })),
-    `SELECT p.*, t.id AS token_id, t.kind AS token_kind FROM tokens t
+    `SELECT ${principalColumns(profile)}, t.id AS token_id, t.kind AS token_kind FROM tokens t
     JOIN principals p ON p.id = t.principal_id
     WHERE t.hash = ? AND p.active = 1 AND ${usableToken('t', '?')}`,
     hash(token),

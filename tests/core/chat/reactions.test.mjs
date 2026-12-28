@@ -352,6 +352,37 @@ test('reaction updates seek by event sequence for busy authors and use sender in
   assert.match(plans.at(-1), /reaction_events_message/);
 });
 
+test('sparse reaction windows keep seeking events when the remaining range is shorter than the author history', async (t) => {
+  const { db, call, a, b } = await authorHistory(t);
+  const visible = db.prepare(`INSERT INTO reaction_events(message_seq,principal_id,emoji,action)
+    VALUES (1,?,'👍','added')`);
+  visible.run(b.id);
+  db.prepare(`INSERT INTO reaction_events(message_seq,principal_id,emoji,action)
+    SELECT seq,?,'👍','added' FROM messages ORDER BY seq`).run(a.id);
+  visible.run(b.id);
+  const plans = capturePlans(db, (sql) => sql.includes('reaction_events'));
+  const recent = (await call('/inbox?reaction_limit=1')).data.reaction_updates;
+  assert.deepEqual(
+    recent.items.map((item) => item.seq),
+    ['302'],
+  );
+  assert.equal(recent.history_truncated, true);
+  const forward = (await call('/reactions/updates?limit=1&after=0')).data;
+  assert.deepEqual(
+    forward.items.map((item) => item.seq),
+    ['1'],
+  );
+  assert.equal(forward.has_more, true);
+  const all = (await call('/reactions/updates?after=0')).data;
+  assert.deepEqual(all.items, [...forward.items, ...recent.items]);
+  assert.equal(all.has_more, false);
+  assert.ok(plans.length);
+  for (const plan of plans) {
+    assert.match(plan, /SEARCH e USING INTEGER PRIMARY KEY/);
+    assert.doesNotMatch(plan, /SCAN|TEMP B-TREE|messages_sender|reaction_events_message/);
+  }
+});
+
 test('feed rejects malformed cursors and preserves 64-bit event sequences without reading any body', async (t) => {
   const f = await conversationFixture(t),
     message = await f.createMessage({ thread_id: 'thr_team' });

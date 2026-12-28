@@ -16,7 +16,7 @@ const maxBytes = 65536;
 /** @param {RequestId | null} id @param {number} code @param {string} message */
 const failure = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
 
-// Keep at most one request in memory, including when a broken host never sends LF.
+// Bound the framing buffer even when a broken host never sends LF.
 async function* lines() {
   const buffer = Buffer.allocUnsafe(maxBytes);
   let size = 0;
@@ -122,9 +122,8 @@ function parseLine(line) {
 function bridge(profile) {
   const endpoint = profile.url.replace(/\/$/, '') + '/mcp';
   let version = '';
-  /** @param {string | null} line */
-  return async (line) => {
-    const parsed = parseLine(line);
+  /** @param {ReturnType<typeof parseLine>} parsed */
+  return async (parsed) => {
     if ('error' in parsed) return parsed;
     const { request } = parsed;
     const { id } = request;
@@ -206,12 +205,52 @@ export async function serveStdio(args, clientPath, selected) {
   await pump(bridge(profile));
 }
 
+// Even read-only tools can enroll Team members, record setup progress or stamp
+// message retrieval. Only these calls are independent of all those side effects.
+const independentTools = new Set([
+  'list_tasks',
+  'read_task',
+  'read_task_revision',
+  'get_task_history',
+  'get_message_reactions',
+  'get_reaction_updates',
+]);
+/** @param {RequestMessage} request */
+function independentRead({ method, id, params }) {
+  return (
+    id !== undefined &&
+    method === 'tools/call' &&
+    jsonObject(params) &&
+    typeof params.name === 'string' &&
+    independentTools.has(params.name)
+  );
+}
+
+/** @param {ReturnType<ReturnType<typeof bridge>>} response @param {Promise<void>} [previous] */
+async function writeReply(response, previous) {
+  // Start the fetch immediately but preserve input order, including stdout backpressure.
+  await previous;
+  const reply = await response;
+  if (reply && !process.stdout.write(JSON.stringify(reply) + '\n'))
+    await once(process.stdout, 'drain');
+}
+
 /** @param {ReturnType<typeof bridge>} forward */
 async function pump(forward) {
+  /** @type {Promise<void>[]} */
+  const pending = [];
   for await (const line of lines()) {
     if (line === '') continue;
-    const reply = await forward(line);
-    if (reply && !process.stdout.write(JSON.stringify(reply) + '\n'))
-      await once(process.stdout, 'drain');
+    const parsed = parseLine(line);
+    if ('request' in parsed && independentRead(parsed.request)) {
+      pending.push(writeReply(forward(parsed), pending.at(-1)));
+      if (pending.length === 4) await pending.shift();
+    } else {
+      // Writes, enrollment, negotiation, notifications and unknown calls all run alone.
+      await pending.at(-1);
+      pending.length = 0;
+      await writeReply(forward(parsed));
+    }
   }
+  await pending.at(-1);
 }

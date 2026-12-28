@@ -5,7 +5,7 @@
 /**
  * @typedef {{ items: Message[], next_cursor: string, has_more: boolean }} Page
  * @typedef {{ items: Map<string, Message>, olderCursor: string, hasOlder: boolean, latestSeq: number,
- *   loaded: boolean, busy: boolean, settled?: Promise<void>, root?: { seq: number } }} PagedHistory
+ *   loaded: boolean, busy: boolean, moreLatest?: boolean, settled?: Promise<void>, root?: { seq: number } }} PagedHistory
  * @typedef {'initial' | 'latest' | 'older'} PageMode
  */
 
@@ -57,12 +57,13 @@ export function mergeMessages(items, messages) {
 }
 
 /**
- * Merges a page into the history by ID and returns how many of its items the history lacked.
+ * Merges a page by ID, reporting new items and whether a further read can advance.
  * Older and initial pages move the older cursor; newer and initial pages advance the latest
  * sequence.
  * @param {PagedHistory} view @param {PageMode} mode @param {Page} page
  */
 function mergePage(view, mode, page) {
+  const previous = view.latestSeq;
   const added = mergeMessages(view.items, page.items);
   if (mode !== 'latest') {
     view.olderCursor = page.next_cursor;
@@ -76,7 +77,9 @@ function mergePage(view, mode, page) {
       0,
     );
   view.loaded = true;
-  return added;
+  const more = mode === 'latest' && page.has_more;
+  // A stagnant cursor is an incomplete read, not a reason to spin.
+  return { added, more, canContinue: more && view.latestSeq > previous };
 }
 /**
  * Marks a history busy, with a settled promise for those waiting on it, and shows an initial
@@ -111,18 +114,22 @@ function releaseHistory(view, list, more) {
 async function readBatch(view, mode, { pageSize, valid, first, request, accept, finish }) {
   let added = 0,
     pages = 0,
-    again = false;
+    batch;
   try {
     do {
       // A change snapshot may already carry the first ascending page.
       const result = first ?? (await request(pageQuery(view, mode, pageSize)));
       first = undefined;
-      if (!valid()) return false;
-      const page = accept(result);
-      added += mergePage(view, mode, page);
-      again = mode === 'latest' && page.has_more;
-      pages++;
-    } while (again && pages < 5);
+      if (!valid()) return;
+      batch = mergePage(view, mode, accept(result));
+      added += batch.added;
+      // Show the first page before another round trip. Batch the remaining
+      // paints so a long backlog doesn't repeatedly lay out the transcript.
+      if (++pages === 1 && batch.canContinue) {
+        added = 0;
+        await finish(mode, batch.added > 0);
+      }
+    } while (batch.canContinue && pages < 5);
   } catch (error) {
     // The cursor already covers successful pages. Show them now even if the
     // connection drops, then let the next sync resume at the failed page.
@@ -130,7 +137,7 @@ async function readBatch(view, mode, { pageSize, valid, first, request, accept, 
     throw error;
   }
   await finish(mode, added > 0);
-  return valid() && !again;
+  return batch;
 }
 
 /**
@@ -149,7 +156,11 @@ export async function loadPages(view, requested, options) {
   if (mode !== 'latest' && options.first) options = { ...options, first: undefined };
   const settled = holdHistory(view, mode, options);
   try {
-    return await readBatch(view, mode, options);
+    view.moreLatest = false;
+    const batch = await readBatch(view, mode, options);
+    if (!batch || !options.valid()) return false;
+    view.moreLatest = batch.canContinue;
+    return !batch.more;
   } catch (error) {
     if (options.valid()) throw error;
     return false;

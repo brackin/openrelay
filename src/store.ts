@@ -250,20 +250,24 @@ function warnSkippedPending(db: Db, principal: string, options: InboxOptions) {
 export function listInbox(db: Db, principal: string, options: InboxOptions) {
   const { after, limit, include_acked, attention_only, turn, managed } = options;
   const cursor = Number(after);
+  // Start a scoped read at the attempt even when the recipient has a long backlog.
+  const source =
+    turn !== undefined
+      ? `delivery_turns w INDEXED BY turns_attempt
+       CROSS JOIN deliveries d ON d.recipient_id=w.recipient_id AND d.message_seq=w.message_seq
+       CROSS JOIN messages m ON m.seq=d.message_seq
+       WHERE w.recipient_id=? AND w.message_seq>? AND w.attempt=?
+         AND w.revision=COALESCE((SELECT MAX(id) FROM message_edits WHERE message_id=m.id),0)`
+      : `deliveries d JOIN messages m ON m.seq = d.message_seq
+       WHERE d.recipient_id = ? AND d.message_seq > ?
+       ${managed ? 'AND NOT EXISTS (SELECT 1 FROM delivery_turns w WHERE w.recipient_id=d.recipient_id AND w.message_seq=d.message_seq)' : ''}`;
   const rows = many(
     db,
     both(isMessageRow, shape({ acked_at: maybe(text) })),
-    `SELECT m.*, d.acked_at, (SELECT MAX(id) FROM message_edits WHERE message_id=m.id) revision FROM deliveries d
-    JOIN messages m ON m.seq = d.message_seq
-    WHERE d.recipient_id = ? AND d.message_seq > ? ${include_acked ? '' : 'AND d.acked_at IS NULL'}
+    `SELECT m.*, d.acked_at, (SELECT MAX(id) FROM message_edits WHERE message_id=m.id) revision
+    FROM ${source}
+    ${include_acked ? '' : 'AND d.acked_at IS NULL'}
     ${attention_only ? 'AND d.wake_requested = 1' : ''}
-    ${
-      turn !== undefined
-        ? 'AND EXISTS (SELECT 1 FROM delivery_turns w WHERE w.recipient_id=d.recipient_id AND w.message_seq=d.message_seq AND w.attempt=? AND w.revision=COALESCE((SELECT MAX(id) FROM message_edits WHERE message_id=m.id),0))'
-        : managed
-          ? 'AND NOT EXISTS (SELECT 1 FROM delivery_turns w WHERE w.recipient_id=d.recipient_id AND w.message_seq=d.message_seq)'
-          : ''
-    }
     ORDER BY d.message_seq ASC LIMIT ?`,
     principal,
     cursor,

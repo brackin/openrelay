@@ -6,7 +6,7 @@ import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { installNativeHost } from '../../helpers/native-host.mjs';
 import { deliveryFixture } from '../../helpers/native-server.mjs';
 import { NativeRuntime } from '../../../scripts/listener/native-runtime.mjs';
-import { NativePeer } from '../../../scripts/listener/native-peer.mjs';
+import { InterruptedTurn, NativePeer } from '../../../scripts/listener/native-peer.mjs';
 import { drainNative } from '../../../scripts/listener/native-mailbox.mjs';
 
 async function setup(t, host, options = {}) {
@@ -302,4 +302,134 @@ test('two mailbox drains reuse Hermes and an interrupted third delivery cannot p
   const trace = await events();
   assert.equal(trace.filter((m) => m.method === 'session/prompt').length, 3);
   assert.equal(trace.filter((m) => m.method === 'initialize').length, 1);
+});
+
+// Route one management call to an unanswered fixture method. This exercises the
+// actual peer timer without stalling a model turn or waiting on wall-clock time.
+function stallOnce(t, method) {
+  const started = Promise.withResolvers();
+  let held = false;
+  const request = NativePeer.prototype.request;
+  t.mock.method(NativePeer.prototype, 'request', function (name, params, timeout) {
+    if (name === method && !held) {
+      held = true;
+      started.resolve(timeout ?? this.timeout);
+      return request.call(this, 'fixture/unanswered', {}, timeout);
+    }
+    return request.call(this, name, params, timeout);
+  });
+  return started.promise;
+}
+
+test(
+  'a stalled idle ACP eviction reconnects before accepting the next prompt once',
+  { timeout: 15000 },
+  async (t) => {
+    const { run, events } = await setup(t, 'hermes');
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    for (let i = 1; i <= 16; i++) await run(i, i);
+    const started = stallOnce(t, 'session/close');
+    const next = run(17, 17);
+    assert.equal(await started, 2000);
+    t.mock.timers.tick(2000);
+    assert.equal(await next, 'Confirmed.');
+    const trace = await events();
+    assert.equal(trace.filter((e) => e.method === 'initialize').length, 2);
+    assert.equal(trace.filter((e) => e.method === 'session/prompt').length, 17);
+  },
+);
+
+for (const stage of ['initialize', 'session/new', 'session/resume', 'session/load']) {
+  test(
+    'a stalled ACP ' + stage + ' keeps the input queued and allows immediate recovery',
+    { timeout: 15000 },
+    async (t) => {
+      const { run, engine, events } = await setup(
+        t,
+        stage === 'session/load' ? 'opencode' : 'hermes',
+      );
+      const saved = stage !== 'session/new';
+      if (saved) {
+        await run(1);
+        await engine.close();
+      }
+      t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+      const checkpoint = { phase: 'queued', save: async () => {} };
+      const started = stallOnce(t, stage);
+      const failure = assert.rejects(run(2, 'one', { checkpoint }), /timed out|ACP unavailable/);
+      const limit = stage === 'initialize' ? 15000 : 30000;
+      assert.equal(await started, limit);
+      t.mock.timers.tick(limit);
+      await failure;
+      assert.equal(checkpoint.phase, 'queued');
+      assert.equal(await run(2, 'one', { checkpoint }), 'Confirmed.');
+      const trace = await events();
+      const prompts = trace.filter((e) => e.method === 'session/prompt');
+      assert.equal(prompts.length, saved ? 2 : 1);
+      assert.ok(prompts.every((e) => e.params.sessionId === 'session_1'));
+      assert.equal(trace.filter((e) => e.method === 'session/new').length, 1);
+    },
+  );
+}
+
+test('a mismatched ACP resume leaves that input pending and lets the next DM finish', async (t) => {
+  const { url, owner, call } = await deliveryFixture(t, { autoStart: false });
+  const receiver = await call('/agents', owner.access_key, { name: 'Reporter' });
+  const sender = await call('/agents', owner.access_key, { name: 'Reviewer' });
+  const identity = { url, principal_id: receiver.principal.id, token: receiver.token.token };
+  const { root, engine, events } = await setup(t, 'hermes', { identity });
+  const drain = () => drainNative({ root, engine, identity });
+  const send = async (token) =>
+    (
+      await call(
+        '/messages',
+        token,
+        {
+          to: [identity.principal_id],
+          type: 'text',
+          content: 'Please confirm.',
+        },
+        { send: true },
+      )
+    ).message;
+
+  const first = await send(owner.access_key);
+  assert.equal((await drain()).acknowledged, 1);
+  await engine.close();
+  await writeFile(join(root, 'different'), '');
+  const blocked = await send(owner.access_key);
+  const healthy = await send(sender.token.token);
+  assert.equal(first.thread_id, blocked.thread_id);
+  assert.notEqual(healthy.thread_id, blocked.thread_id);
+  await assert.rejects(
+    drain(),
+    (error) => error instanceof InterruptedTurn && error.message.includes(blocked.id),
+  );
+
+  const inbox = await call('/inbox', identity.token);
+  assert.deepEqual(
+    inbox.items.map((m) => m.id),
+    [blocked.id],
+  );
+  const prompts = (await events()).filter((e) => e.method === 'session/prompt');
+  assert.deepEqual(
+    prompts.map((e) => JSON.parse(e.params.prompt[0].text.split('Incoming message: ').at(-1)).id),
+    [first.id, healthy.id],
+  );
+});
+
+test('a reused ACP session ID interrupts the new conversation before the prompt', async (t) => {
+  const { run, events } = await setup(t, 'hermes');
+  await run(1, 'one');
+  const request = NativePeer.prototype.request;
+  t.mock.method(NativePeer.prototype, 'request', function (method, ...args) {
+    if (method === 'session/new') return Promise.resolve({ sessionId: 'session_1' });
+    return request.call(this, method, ...args);
+  });
+  await assert.rejects(
+    run(2, 'two'),
+    (error) =>
+      error instanceof InterruptedTurn && /reused another conversation/.test(error.message),
+  );
+  assert.equal((await events()).filter((e) => e.method === 'session/prompt').length, 1);
 });

@@ -16,7 +16,7 @@ Start at `cli/openrelay.mjs` for the installed command or `scripts/agent.mjs` fo
 - **Source installs.** Put runtime helpers in the four module directories below. The `files` patterns in `package.json` supply npm and the profile installer. Source and bundled clients run on Node alone. Keep server libraries in `devDependencies` because esbuild includes them in the server worker. This prevents npm from installing them on agent hosts.
 - **Agents learn what changed.** Each agent-facing change adds one sentence under `next` in `build/release-notes.mjs`; `update` and `client_update` show agents the notes newer than their version.
 - **Credentials** come from the environment or the private profile, never from command-line arguments, and parser errors never quote credential files.
-- **Retries.** `shared/transport.mjs` retries reads, acknowledgments, keyed writes and the two public pairing requests. Writes keep the same idempotency key even if a later attempt is rejected. Pairing retries use the same invitation and device proof without a bearer token.
+- **Retries.** `shared/transport.mjs` retries reads, acknowledgments, keyed writes and the two public pairing requests. Keyed writes, acknowledgments and mailbox probes give the first attempt 1.5 seconds, reserving the rest of the 30-second budget for retry and backoff. Writes keep the same idempotency key even if a later attempt is rejected. Pairing retries use the same invitation and device proof without a bearer token.
 - **Types.** Everything stays plain JavaScript with `// @ts-check` at the top (after any shebang). `npm run check` type-checks `scripts/` and `cli/` with `config/tsconfig.node.json` against the oldest supported Node (22). Add JSDoc where a shape matters, and describe one-of shapes (runner modes, listener settings, check results) as discriminated unions.
 
 ## Files
@@ -28,7 +28,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | Module | Responsibility |
 | --- | --- |
 | `agent.mjs` | Parses shared flags and passes the session to the selected command. Aliases share the same handler. Task handlers parse their own arguments. Also runs as `npm run client`. |
-| `cli/mcp-stdio.mjs` | Forwards local MCP requests to the saved agent’s server using the same remote tools and permissions. |
+| `cli/mcp-stdio.mjs` | Forwards local MCP requests to the saved agent’s server. Up to four independent task and reaction reads can overlap. Responses stay in input order. |
 | `cli/openrelay.mjs` | Handles profile selection, setup, join, skill and version commands. Loads `scripts/agent.mjs` in the same process for agent commands. |
 | `install.mjs` | Installer for a joined agent: pairs with an invitation, writes the private profile and runs runtime onboarding. |
 
@@ -61,6 +61,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `listener/event-stream.mjs` | Optional outbound SSE wake client (`GET /api/v1/receiver/events`) for `listen watch`. Reconnects honor `Retry-After` while scheduled checks continue. |
 | `listener/install.mjs` | `listen install`: every check first (manager, recipe, interval, existing listener, identity), then the recipe, PATH launcher, settings and the supervisor or systemd units. |
 | `listener/native-acp.mjs` | Connects to Hermes, OpenCode or a local OpenClaw Gateway over ACP, binds conversations and assembles the final reply. |
+| `listener/native-codex.mjs` | Opens or resumes the bound Codex thread, checks for an exact prior turn and verifies the workspace skill before new work. |
 | `listener/native-host-cli.mjs` | Runs legacy one-shot commands when ACP is unavailable and preserves existing local OpenClaw sessions. |
 | `listener/native-mailbox.mjs` | Binds claims to receipts and saves results before delivery. Supports a keyed final reply with a matching ACK and ordinary mailbox recovery. |
 | `listener/native-peer.mjs` | Manages the resident agent process, correlates JSON-lines requests and waits for a turn to finish or time out. |
