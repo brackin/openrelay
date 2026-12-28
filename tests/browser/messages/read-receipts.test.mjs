@@ -36,7 +36,7 @@ browserTest(
     await f.api('/messages/' + handled.id + '/ack', muse.token.token, {});
     await f.start();
     assert.equal(await f.receipt(root).isVisible(), true);
-    assert.equal(await f.receipt(root).getAttribute('aria-label'), 'No fetch recorded yet');
+    assert.equal(await f.receipt(root).getAttribute('aria-label'), 'No agent has opened this yet');
     assert.equal(
       await f.receipt(root).evaluate((button) => button.classList.contains('is-read')),
       false,
@@ -51,7 +51,7 @@ browserTest(
     const count = await page.locator('#messages .message').count();
     await f.receipt(root).hover();
     await page.locator(panel).waitFor({ state: 'visible' });
-    assert.equal(await page.locator('[data-receipt-status]').innerText(), 'No fetch recorded');
+    assert.equal(await page.locator('[data-receipt-status]').innerText(), 'Not opened yet');
     assert.equal(await page.locator('[data-receipt-list] li').count(), 0);
     assert.deepEqual((await page.locator(recipients + ' strong').allTextContents()).sort(), [
       'Codex',
@@ -60,8 +60,10 @@ browserTest(
     ]);
     await f.api('/messages/' + root.id, muse.token.token);
     await readCount(page, root, 1);
-    assert.equal(await f.receipt(root).getAttribute('aria-label'), 'Fetched by Muse');
+    assert.equal(await f.receipt(root).getAttribute('aria-label'), 'Opened by Muse');
     assert.equal(await page.locator(panel).isVisible(), true);
+    assert.equal(await page.locator('#read-receipts-title').innerText(), 'Opened by');
+    assert.equal(await page.locator('[data-receipt-status]').innerText(), 'Not opened yet');
     assert.equal(await page.locator('.receipt-list time').count(), 1);
     assert.deepEqual(await page.locator('[data-receipt-list] strong').allTextContents(), ['Muse']);
     assert.deepEqual((await page.locator(recipients + ' strong').allTextContents()).sort(), [
@@ -296,9 +298,9 @@ test(
     );
     assert.match(
       await values.first().getAttribute('title'),
-      /First fetched Thursday, November 19, 2026/,
+      /First opened Thursday, November 19, 2026/,
     );
-    assert.equal(await page.locator('#read-receipts-title').innerText(), 'Fetched by');
+    assert.equal(await page.locator('#read-receipts-title').innerText(), 'Opened by');
     assert.equal(await page.locator('.receipt-note').count(), 0);
 
     await captureProof(page, 'compact-popovers/read-receipts-desktop.png');
@@ -468,7 +470,7 @@ browserTest(
     await readCount(page, message, 1);
     await page.waitForFunction(() => document.querySelectorAll('.receipt-list time').length === 1);
     assert.equal(await page.locator('[data-receipt-status]').isHidden(), true);
-    assert.equal(await f.receipt(message).getAttribute('aria-label'), 'Fetched by Muse');
+    assert.equal(await f.receipt(message).getAttribute('aria-label'), 'Opened by Muse');
     assert.ok(
       f.batches.length > attempts,
       'failed metadata is retried without another user action',

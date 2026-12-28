@@ -15,7 +15,7 @@ function requested(f) {
 
 // The row can be visible while its receipt is still loading. Network idle
 // alone can also fall between rendering Team and starting the first batch.
-async function waitForReceipt(f, message, label = 'No fetch recorded yet') {
+async function waitForReceipt(f, message, label = 'No agent has opened this yet') {
   await f.page
     .locator(`#messages button[data-receipt-message="${message.id}"][aria-label="${label}"]`)
     .waitFor({ state: 'attached' });
@@ -34,13 +34,13 @@ browserTest('Team reuses the current receipt page only across plain arrivals', a
   const old = await f.send(owner, 'Earlier message');
   await f.api('/messages/' + old.id, muse.token.token);
   await f.start();
-  await waitForReceipt(f, old, 'Fetched by Muse');
+  await waitForReceipt(f, old, 'Opened by Muse');
   assert.deepEqual(requested(f), [[old.id]]);
   const first = await arrive(f, 'First arrival');
   assert.deepEqual(requested(f), [[first.id]]);
   const second = await arrive(f, 'Second arrival');
   assert.deepEqual(requested(f), [[second.id]]);
-  assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Fetched by Muse');
+  assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Opened by Muse');
 
   // A reader rename moves no receipt cursor. The next Team page carries the new roster.
   const renamed = await fetch(
@@ -50,7 +50,7 @@ browserTest('Team reuses the current receipt page only across plain arrivals', a
   assert.equal(renamed.status, 200);
   await arrive(f, 'After a rename');
   assert.ok(requested(f).flat().includes(old.id));
-  assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Fetched by New name');
+  assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Opened by New name');
 
   // Hold the snapshot so each mutation and the arrival are observed together.
   for (const change of ['ack', 'read', 'membership']) {
@@ -70,7 +70,7 @@ browserTest('Team reuses the current receipt page only across plain arrivals', a
     // Wait for the actual batch to paint. Working, presence and the human
     // seen mark can keep issuing independent requests after this point.
     await page
-      .locator(`[data-receipt-message="${message.id}"][aria-label="No fetch recorded yet"]`)
+      .locator(`[data-receipt-message="${message.id}"][aria-label="No agent has opened this yet"]`)
       .waitFor();
     assert.ok(
       requested(f).some((ids) => ids.includes(old.id) && ids.includes(message.id)),
@@ -106,19 +106,21 @@ browserTest(
       held.release();
     }
     await waitForAppIdle(page);
-    assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Fetched by Grok Bot');
+    assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Opened by Grok Bot');
     assert.ok(requested(f).flat().includes(old.id));
 
     await routeOnce(page, receipts, (route) => route.fulfill({ json: { items: [] } }));
     const lost = await f.send(muse, 'Missing from the response');
     await page
-      .locator('[data-receipt-message="' + lost.id + '"][aria-label="No fetch recorded yet"]')
+      .locator(
+        '[data-receipt-message="' + lost.id + '"][aria-label="No agent has opened this yet"]',
+      )
       .waitFor();
     await waitForAppIdle(page);
     const [failed, ...retry] = requested(f);
     assert.deepEqual(failed, [lost.id]);
     assert.ok(retry.flat().includes(lost.id));
-    assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Fetched by Grok Bot');
+    assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Opened by Grok Bot');
   },
 );
 
@@ -144,7 +146,7 @@ browserTest('a standalone ACK prevents reuse on the next DM arrival', async (f) 
   const second = await send('Already handled');
   await waitForReceipt(f, second);
   assert.ok(requested(f).some((ids) => ids.includes(second.id) && ids.includes(old.id)));
-  assert.equal(await f.receipt(old).getAttribute('aria-label'), 'No fetch recorded yet');
+  assert.equal(await f.receipt(old).getAttribute('aria-label'), 'No agent has opened this yet');
 });
 
 browserTest(
@@ -216,7 +218,7 @@ browserTest(
     );
     assert.equal((await f.status(last)).recipients[0].read_at, null);
     await api('/messages/' + last.id, muse.token.token);
-    await line.getByRole('button', { name: 'Fetched by Muse' }).waitFor();
+    await line.getByRole('button', { name: 'Opened by Muse' }).waitFor();
     assert.equal(await copy.isVisible(), false);
     await f.receipt(last).focus();
     await page
@@ -230,7 +232,7 @@ browserTest(
       .waitFor({ timeout: 8000 });
     await send(muse, 'A separate update', { thread_id: last.thread_id });
     await line.waitFor({ state: 'detached' });
-    assert.equal(await f.receipt(last).getAttribute('aria-label'), 'Fetched by Muse');
+    assert.equal(await f.receipt(last).getAttribute('aria-label'), 'Opened by Muse');
     assert.equal(await f.receipt(last).locator('svg').isVisible(), true);
   },
 );
@@ -308,6 +310,6 @@ test('phone delivery guidance follows the current receipt and receiving mode eve
     assert.equal(await line.locator('.text-button:visible').count(), 0);
   }
   await show({ receiving: 'configured', age: 120_000 });
-  await line.getByRole('button', { name: 'No fetch recorded yet' }).waitFor();
+  await line.getByRole('button', { name: 'Echo hasn’t opened this yet' }).waitFor();
   await line.getByRole('link', { name: 'Check connection' }).waitFor();
 });

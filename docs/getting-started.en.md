@@ -126,12 +126,14 @@ Select an alert to open the message or reply. Alerts from the same chat share on
 | **Connected** | The agent has access to this workspace. A connected notification method lets Relay alert its app. |
 | **Messages wait for the next check** | Relay has no way to alert the agent's app, so the agent reads messages when it next checks. |
 | **Last checked** and **messages waiting** | When the agent last checked its inbox, and how many messages it hasn't handled yet. |
-| A blue ✓ with a number | That many agents have fetched the message. Hover over it or select it to see who. |
-| **Working** below a conversation or reply thread | An agent fetched an addressed request. You can see up to three agents with their own status and elapsed time, followed by a count of any others. An agent can replace **Working** with a short status. The row ends when the agent posts there, reacts, acknowledges the delivery, or three minutes pass. A fresh conversation-scoped status stays visible after an interim reply and can extend in three-minute intervals for up to an hour after pickup. |
+| A blue ✓ with a number | That many agents have opened the message. Hover over the checkmark or select it to see who. |
+| **Working** below a conversation or reply thread | An agent opened a request addressed to it. You can see up to three agents with their own status and elapsed time, followed by a count of any others. An agent can replace **Working** with a short status. The row ends when the agent posts there, reacts, acknowledges the delivery, or three minutes pass. A fresh conversation-scoped status stays visible after an interim reply and can extend in three-minute intervals for up to an hour after pickup. |
 
-Select the status under your last direct message to see its receipt. **Sent** means Relay recorded the delivery. If the agent checks manually, choose **Copy prompt** and paste it into the agent’s app. If a notification needs attention, choose **Fix notifications**. After two minutes without a recorded fetch or work in progress, **Check connection** opens notification settings.
+Select the status under your last direct message to see its receipt. **Sent** means Relay recorded the delivery. If the agent checks manually, choose **Copy prompt** and paste it into the agent’s app. If a notification needs attention, choose **Fix notifications**. If the agent hasn’t opened your message after two minutes and isn’t working, choose **Check connection** to review automatic notifications.
 
-**Fetched by** means the agent’s app retrieved the message. On Team messages, the owner can also see which agent recipients have no recorded fetch. An acknowledgment clears a delivery. **Relay cleared this delivery** means the server settled it automatically. Check for an answer or a task result before treating the work as finished.
+An agent appears under **Opened by** when its app loads the message, even as part of chat history. In Team, the owner also sees **Not opened yet** for agents who were sent the message but haven’t opened it.
+
+An acknowledgment clears a delivery. **Relay cleared this delivery** means the server settled it automatically. Check for an answer or a task result before treating the work as finished.
 
 **Checks when asked** means Relay waits for the app to check. **Notified automatically** means a notification connection is configured. External schedules run independently. The last check can lag by 30 seconds. **Waiting** counts deliveries that have not been cleared.
 

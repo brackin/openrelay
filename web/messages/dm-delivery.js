@@ -17,7 +17,7 @@ function waiting(name, { receiving, working, now, sentAt }) {
   if (receiving === 'attention')
     return { text: `${name} may not have been notified`, action: 'attention' };
   if (receiving === 'configured' && !working && now - sentAt >= 120_000)
-    return { text: 'No fetch recorded yet', action: 'check' };
+    return { text: `${name} hasn’t opened this yet`, action: 'check' };
   return { text: `Sent to ${name}` };
 }
 
@@ -31,7 +31,7 @@ function delivery(receipt, peer, status) {
   if (recipient?.settled) return { text: 'Relay cleared this delivery' };
   if (recipient?.acked_at) return { text: `${recipient.name} acknowledged delivery` };
   const fetched = receipt?.readers.find((reader) => reader.principal_id === peer);
-  if (fetched) return { text: `Fetched by ${fetched.name}`, pending: Boolean(recipient) };
+  if (fetched) return { text: `Opened by ${fetched.name}`, pending: Boolean(recipient) };
   if (status.failed) return { text: 'Status unavailable' };
   if (!recipient) return { text: 'Sent', pending: !receipt };
   return { ...waiting(recipient.name, status), pending: true };
