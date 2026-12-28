@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { request } from 'node:http';
 import { connect } from 'node:net';
-import { buffer, text as textOf } from 'node:stream/consumers';
+import { text as textOf } from 'node:stream/consumers';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { nativeApplication, nativeServer } from '../../helpers/native-server.mjs';
 
@@ -66,7 +66,7 @@ async function pendingGet(t, server, path) {
   return { socket, response };
 }
 
-test('a stalled SSE response respects the hub queue and frees a slot for reconnect', async (t) => {
+test('a full SSE queue releases the stalled socket and its slot without waiting for drain', async (t) => {
   const stream = Promise.withResolvers();
   const { app } = await nativeServer(t, {
     autoStart: false,
@@ -77,7 +77,7 @@ test('a stalled SSE response respects the hub queue and frees a slot for reconne
   // Hold back drain after the ready frame, independent of OS socket buffer sizes.
   const ready = Promise.withResolvers();
   const write = response.write.bind(response);
-  const blocked = t.mock.method(response, 'write', (...args) => {
+  t.mock.method(response, 'write', (...args) => {
     write(...args);
     ready.resolve();
     return false;
@@ -93,13 +93,10 @@ test('a stalled SSE response respects the hub queue and frees a slot for reconne
     await nextTurn();
   }
   assert.equal(hub.connectionCount('recipient'), 0);
+  assert.ok(response.destroyed, 'the HTTP pipeline must also release the stalled connection');
   const replacement = await open();
   assert.equal(replacement.status, 200);
   await replacement.body.cancel();
-  blocked.mock.restore();
-  const finished = once(response, 'finish');
-  response.emit('drain');
-  await finished;
 });
 
 test('shutdown flushes a pipelined reply after the rest of its request body arrives', async (t) => {
@@ -132,8 +129,8 @@ test('shutdown flushes a pipelined reply after the rest of its request body arri
   assert.equal(cutoff.mock.callCount(), 0);
 });
 
-for (const drop of [false, true]) {
-  test(`shutdown drains an idle peer when a slow reader ${drop ? 'disconnects' : 'finishes'}`, async (t) => {
+for (const outcome of ['already buffered', 'finishes', 'disconnects']) {
+  test(`shutdown drains an idle peer and a slow reply (${outcome})`, async (t) => {
     const slow = Promise.withResolvers();
     const fast = Promise.withResolvers();
     t.after(() => {
@@ -147,17 +144,25 @@ for (const drop of [false, true]) {
     const reader = await pendingGet(t, app.server, 'slow');
     const peer = await pendingGet(t, app.server, 'fast');
     const cutoff = t.mock.method(app.server, 'closeAllConnections');
+    // Hold end()'s final write in Node regardless of the platform's TCP buffer.
+    const socket = reader.response.socket;
+    const buffered = Promise.withResolvers();
+    const held = t.mock.method(socket, 'uncork', buffered.resolve);
+    const bufferReply = async () => {
+      slow.resolve(new Response('slow reply'));
+      await buffered.promise;
+      assert.ok(reader.response.writableEnded && !reader.response.writableFinished);
+    };
+    if (outcome === 'already buffered') await bufferReply();
     const closing = app.close();
-    // Keep a write buffered in Node while the other response finishes.
-    const body = Buffer.alloc(8 * 1024 * 1024, 42);
-    slow.resolve(new Response(body));
-    await once(reader.socket, 'readable');
+    if (outcome !== 'already buffered') await bufferReply();
     fast.resolve(new Response('done'));
     await once(peer.response, 'close');
-    if (drop) reader.socket.destroy();
+    held.mock.restore();
+    if (outcome === 'disconnects') reader.socket.destroy();
     else {
-      const wire = await buffer(reader.socket);
-      assert.ok(wire.subarray(wire.indexOf('\r\n\r\n') + 4).equals(body));
+      socket.uncork();
+      assert.match(await textOf(reader.socket), /\r\n\r\nslow reply$/);
     }
     assert.match(await textOf(peer.socket), /\r\n\r\ndone$/);
     await closing;

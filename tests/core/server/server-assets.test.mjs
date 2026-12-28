@@ -66,7 +66,8 @@ test('native hosting serves maintained skill references and strictly named asset
   }
   const [asset, original] = allowed[0];
   const url = base + '/assets/' + asset;
-  await writeFile(join(assets, 'assets', asset + '.gz'), gzipSync(original));
+  const gzip = gzipSync(original);
+  await writeFile(join(assets, 'assets', asset + '.gz'), gzip);
   const download = (encoding, method = 'GET', headers = {}) =>
     fetch(url, { method, headers: { 'Accept-Encoding': encoding, ...headers } });
   const compressed = await download('deflate, gzip, br');
@@ -79,8 +80,20 @@ test('native hosting serves maintained skill references and strictly named asset
   assert.equal(cached.headers.get('vary'), 'Accept-Encoding');
   const head = await download('gzip', 'HEAD');
   assert.equal(head.headers.get('etag'), tag);
+  assert.equal(head.headers.get('content-length'), String(gzip.length));
   assert.equal(head.headers.get('content-encoding'), 'gzip');
   assert.equal(await head.text(), '');
+  // This build has a plain file and gzip, but no Brotli variant yet.
+  for (const encoding of ['br, identity;q=0', '*;q=0', 'gzip;q=0, identity;q=0']) {
+    const refused = await download(encoding);
+    assert.equal(refused.status, 406, encoding);
+    assert.equal(refused.headers.get('vary'), 'Accept-Encoding');
+    assert.equal(await refused.text(), '');
+  }
+  const missing = await fetch(base + '/assets/missing.012345abcdef.js', {
+    headers: { 'Accept-Encoding': '*;q=0' },
+  });
+  assert.equal(missing.status, 404);
   for (const encoding of ['identity', 'br', 'gzip;q=0, *;q=1', 'gzip;q=0.3, identity;q=1']) {
     const plain = await download(encoding, 'GET', { 'If-None-Match': tag });
     assert.equal(plain.status, 200);
@@ -103,6 +116,8 @@ test('native hosting serves maintained skill references and strictly named asset
     ['br;q=0.3, gzip;q=0.8', 'gzip'],
     ['br;q=0.8, identity', ''],
     ['gzip;q=0, *;q=1', 'br'],
+    ['*;q=0, identity', ''],
+    ['*;q=0, gzip', 'gzip'],
   ]) {
     const answer = await download(header, 'HEAD');
     assert.equal(answer.headers.get('content-encoding') ?? '', encoding);
@@ -153,7 +168,7 @@ test('unhashed files revalidate with a content ETag and unchanged files cost a 3
   assert.equal(first.status, 200);
   assert.equal(first.headers.get('cache-control'), 'no-cache');
   assert.match(etag, /^"[A-Za-z0-9_-]{24}-br"$/);
-  for (const tag of [etag, 'W/' + etag, etag.slice(0, -1) + '-zstd"', '"other", ' + etag]) {
+  for (const tag of ['*', etag, 'W/' + etag, etag.slice(0, -1) + '-zstd"', '"other", ' + etag]) {
     const repeat = await fetch(url, { headers: { 'If-None-Match': tag } });
     assert.equal(repeat.status, 304, tag);
     assert.equal(await repeat.text(), '');
@@ -182,7 +197,10 @@ test('warm validators skip file contents and notice a same-size replacement with
   const etag = first.headers.get('etag');
   assert.equal(await first.text(), '<svg width="1"/>');
   const headers = { 'If-None-Match': 'W/' + etag };
-  assert.equal((await read({ method: 'HEAD' })).headers.get('etag'), etag);
+  const head = await read({ method: 'HEAD' });
+  assert.equal(head.headers.get('etag'), etag);
+  assert.equal(head.headers.get('content-length'), first.headers.get('content-length'));
+  assert.equal((await read({ headers: { 'If-None-Match': '*' } })).status, 304);
   assert.equal((await read({ headers })).status, 304);
   assert.equal(reads.mock.callCount(), 1);
   await put(icon + '.next', '<svg width="2"/>');
@@ -192,5 +210,6 @@ test('warm validators skip file contents and notice a same-size replacement with
   assert.notEqual(fresh.headers.get('etag'), etag);
   assert.equal(await fresh.text(), '<svg width="2"/>');
   await rm(icon);
+  assert.equal((await read({ headers: { 'If-None-Match': '*' } })).status, 404);
   assert.equal((await read({ method: 'HEAD' })).status, 404);
 });

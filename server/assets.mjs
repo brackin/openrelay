@@ -40,7 +40,7 @@ const variants = [
 
 /** @param {string | null} header */
 function acceptedVariants(header) {
-  if (!header) return [];
+  if (!header) return { compressed: [], allowIdentity: true };
   const weights = new Map();
   for (const part of header.split(',')) {
     const match =
@@ -51,28 +51,31 @@ function acceptedVariants(header) {
   }
   /** @param {string} encoding */
   const score = (encoding) => weights.get(encoding) ?? weights.get('*') ?? 0;
-  return variants
-    .filter(
-      ({ encoding }) => score(encoding) > 0 && score(encoding) >= (weights.get('identity') ?? 0),
-    )
+  const identity = weights.get('identity');
+  const compressed = variants
+    .filter(({ encoding }) => score(encoding) > 0 && score(encoding) >= (identity ?? 0))
     .sort((a, b) => score(b.encoding) - score(a.encoding));
+  return { compressed, allowIdentity: (identity ?? weights.get('*')) !== 0 };
 }
 
 /** @param {string} path @param {string | null} header */
 async function openAsset(path, header) {
-  for (const { encoding, suffix } of acceptedVariants(header)) {
+  const { compressed, allowIdentity } = acceptedVariants(header);
+  for (const { encoding, suffix } of compressed) {
     try {
       return { file: await open(path + suffix), path: path + suffix, encoding };
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
   }
-  return { file: await open(path), path, encoding: undefined };
+  // Open the original first so a missing bundle still gets a 404.
+  return { file: await open(path), path, encoding: undefined, refused: !allowIdentity };
 }
 
 // A compressing proxy may weaken the tag or add an encoding suffix; both name the same bytes.
 /** @param {string | null} header @param {string} etag */
 const etagMatches = (header, etag) =>
+  header === '*' ||
   header?.split(',').some((tag) => {
     const value = tag.trim().replace(/^W\//, '');
     return value === etag || value.replace(/-(?:gzip|zstd|br)"$/, '"') === etag;
@@ -95,7 +98,7 @@ async function readAsset(request, { file, path }, validators) {
   const version = [path, stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/');
   const cached = !body && validators.get(version);
   if (cached && (request.method === 'HEAD' || etagMatches(condition, cached)))
-    return { etag: cached, bytes: null };
+    return { etag: cached, bytes: null, size: stat.size };
 
   const bytes = body ?? (await file.readFile());
   const etag = '"' + hash('sha256', bytes, 'base64url').slice(0, 27) + '"';
@@ -104,14 +107,14 @@ async function readAsset(request, { file, path }, validators) {
     const oldest = validators.keys().next();
     if (!oldest.done) validators.delete(oldest.value);
   }
-  return { etag, bytes };
+  return { etag, bytes, size: bytes.byteLength };
 }
 
 /**
  * @param {Request} request @param {Awaited<ReturnType<typeof readAsset>>} asset
  * @param {{ type: string, immutable: boolean, encoding?: string }} kind
  */
-function assetResponse(request, { etag, bytes }, { type, immutable, encoding }) {
+function assetResponse(request, { etag, bytes, size }, { type, immutable, encoding }) {
   const headers = {
     'Content-Type': type,
     ...(immutable ? { Vary: 'Accept-Encoding' } : {}),
@@ -121,7 +124,9 @@ function assetResponse(request, { etag, bytes }, { type, immutable, encoding }) 
   };
   if (etagMatches(request.headers.get('If-None-Match'), etag))
     return new Response(null, { status: 304, headers });
-  return new Response(request.method === 'HEAD' ? null : bytes, { headers });
+  if (request.method === 'HEAD')
+    return new Response(null, { headers: { ...headers, 'Content-Length': String(size) } });
+  return new Response(bytes, { headers });
 }
 
 /** @param {string} assetsDirectory */
@@ -152,6 +157,8 @@ async function serveAsset(request, assetsDirectory, validators) {
       immutable ? request.headers.get('Accept-Encoding') : null,
     );
     try {
+      if (variant.refused)
+        return new Response(null, { status: 406, headers: { Vary: 'Accept-Encoding' } });
       const asset = await readAsset(request, variant, validators);
       return assetResponse(request, asset, { ...kind, encoding: variant.encoding });
     } finally {

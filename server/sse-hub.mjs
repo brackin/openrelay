@@ -7,12 +7,16 @@ const encoder = new TextEncoder();
 const frame = (event) => encoder.encode(`event: ${event}\ndata: {}\n\n`);
 
 /**
- * @typedef {{ principal: string, token: string, authorize: () => boolean | Promise<boolean>, controller: any, closed: boolean }} SseClient
+ * @typedef {{ principal: string, token: string, authorize: () => boolean | Promise<boolean>,
+ *   controller: ReadableStreamDefaultController<Uint8Array>, closed: boolean }} SseClient
  * @typedef {{ unauthorized: string, limit: string, unavailable: string }} SseMessages
  * @typedef {{ heartbeatMs?: number, debounceMs?: number, firstChangeMs?: number,
  *   maxConnections?: number, maxPerPrincipal?: number, queueSize?: number }} SseHubOptions
  * @typedef {{ maxPerPrincipal: number, eventName: string, messages: SseMessages }} SseStream
  */
+
+/** @param {SseClient} client */
+const queueFull = (client) => (client.controller.desiredSize ?? 0) <= 0;
 
 export class SseHub {
   /** @param {SseHubOptions & SseStream} options */
@@ -68,7 +72,7 @@ export class SseHub {
     peers.add(client);
     this.byPrincipal.set(client.principal, peers);
     this.write(client, 'ready');
-    if (this.heartbeat) return;
+    if (this.heartbeat || client.closed) return;
     this.heartbeat = setInterval(() => {
       this.heartbeatDue = true;
       void this.flush();
@@ -90,17 +94,17 @@ export class SseHub {
         { status: 429, headers: { 'Retry-After': '30' } },
       );
     /** @type {SseClient} */
-    const client = { principal, token, authorize, controller: null, closed: false };
+    let client;
     const stream = new ReadableStream(
       {
         start: (controller) => {
-          client.controller = controller;
+          client = { principal, token, authorize, controller, closed: false };
+          this.register(client);
         },
-        cancel: () => this.remove(client),
+        cancel: () => this.detach(client),
       },
       { highWaterMark: this.options.queueSize },
     );
-    this.register(client);
     return new Response(stream, {
       headers: {
         'Content-Type': 'text/event-stream; charset=utf-8',
@@ -129,6 +133,7 @@ export class SseHub {
   }
   /** @param {SseClient} client */
   detach(client) {
+    client.closed = true;
     this.clients.delete(client);
     const peers = this.byPrincipal.get(client.principal);
     peers?.delete(client);
@@ -137,26 +142,26 @@ export class SseHub {
       this.dirty.delete(client.principal);
       this.lastNotify.delete(client.principal);
     }
+    if (!this.clients.size) this.stopIdleTimers();
   }
   /** @param {SseClient} client @param {string} [finalEvent] */
   remove(client, finalEvent) {
     if (client.closed) return;
-    if (finalEvent && client.controller.desiredSize > 0)
-      client.controller.enqueue(frame(finalEvent));
-    client.closed = true;
     this.detach(client);
-    try {
-      client.controller.close();
-    } catch {
-      /* Cancellation already closed the stream. */
+    if (!this.closed && queueFull(client)) {
+      // close() leaves queued frames waiting for drain. Failing the stalled
+      // reader also frees the HTTP socket if the client never reads again.
+      client.controller.error(new Error('Event queue is full.'));
+      return;
     }
-    if (!this.clients.size) this.stopIdleTimers();
+    if (finalEvent) client.controller.enqueue(frame(finalEvent));
+    client.controller.close();
   }
 
   /** @param {SseClient} client @param {string} event */
   write(client, event) {
     if (client.closed) return;
-    if (client.controller.desiredSize <= 0) {
+    if (queueFull(client)) {
       this.remove(client);
       return;
     }

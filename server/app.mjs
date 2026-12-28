@@ -1,7 +1,7 @@
 // @ts-check
 // Node HTTP adapter for the shared handler: wires SQLite, assets, wake and event services,
 // and owns graceful shutdown.
-import { createServer } from 'node:http';
+import { Server } from 'node:http';
 import { mkdir, chmod } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -197,25 +197,30 @@ function backgroundTasks() {
   };
   return { background, context };
 }
+class DrainingServer extends Server {
+  /** @type {Set<Outgoing>} */
+  responses = new Set();
+
+  // Node's close() also calls this method. Its idle sweep can destroy a socket
+  // after end() but before a buffered or pipelined reply reaches the client.
+  closeIdleConnections() {
+    for (const response of this.responses) if (response.writableEnded) return;
+    super.closeIdleConnections();
+  }
+}
+
 /**
  * @param {(incoming: import('node:http').IncomingMessage, outgoing: Outgoing) => Promise<void>} handleRequest
  * @param {Set<Promise<void>>} handlers
  */
 function trackedServer(handleRequest, handlers) {
-  /** @type {Set<Outgoing>} */
-  const responses = new Set();
   /** @this {Outgoing} */
   function responseClosed() {
-    responses.delete(this);
-    if (server.listening) return;
-    // server.close() only sweeps connections idle at the start of shutdown.
-    // Node can count end() as idle while a write is still buffered. Wait for
-    // those replies (including pipelined ones) to flush or disconnect first.
-    for (const response of responses) if (response.writableEnded) return;
-    server.closeIdleConnections();
+    server.responses.delete(this);
+    if (!server.listening) server.closeIdleConnections();
   }
-  const server = createServer((incoming, outgoing) => {
-    responses.add(outgoing);
+  const server = new DrainingServer((incoming, outgoing) => {
+    server.responses.add(outgoing);
     outgoing.on('close', responseClosed);
     // A disconnected socket can close before its asynchronous worker finishes.
     // Track the worker itself so shutdown cannot release its database early.
