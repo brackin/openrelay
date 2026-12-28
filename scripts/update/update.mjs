@@ -21,7 +21,7 @@ import { readState } from '../shared/private-state.mjs';
 import { locked } from '../listener/context.mjs';
 import { verifyAutomaticUpdate, managedSkills } from './auto-update.mjs';
 import { restartListener } from '../listener/automation.mjs';
-import { download, packageFiles, replace, stage } from './files.mjs';
+import { checkedBytes, download, packageFiles, replace, stage } from './files.mjs';
 import { checkedRelease, changesSince, belowMinimum } from './manifest.mjs';
 /** @import {Release} from './manifest.mjs' */
 const PACKAGE_NAME = 'openrelay-cli';
@@ -103,20 +103,29 @@ const wrong = () =>
   );
 /** @typedef {Awaited<ReturnType<typeof installation>>} Installation
  * @typedef {Map<string,{bytes:Buffer,mode?:number}>} Targets */
-/** @param {Installation} install @param {Release} release @param {string} origin */
-async function releaseArchive(install, release, origin) {
-  const expected = install.kind === 'source' ? SOURCE_NAME : PACKAGE_NAME;
-  const artifact = release.artifacts[install.kind === 'source' ? 'source' : 'package'];
+/** @param {Installation} install @param {Release} release
+ * @param {{origin: string, needSkill: boolean}} options */
+async function releaseArchive(install, release, { origin, needSkill }) {
+  if (install.kind === 'standalone' && !needSkill) return null;
+  const [expected, artifact] =
+    install.kind === 'source'
+      ? [SOURCE_NAME, release.artifacts.source]
+      : [PACKAGE_NAME, release.artifacts.package];
   if (!artifact) throw wrong();
   const files = packageFiles(await download(origin, artifact));
   const manifest = JSON.parse(files.get('package.json')?.bytes.toString('utf8') ?? 'null');
   if (manifest?.name !== expected || manifest.version !== release.version) throw wrong();
   return files;
 }
-/** @param {Installation} install @param {Release} release @param {string} origin */
-async function standaloneFiles(install, release, origin) {
+/** @param {Installation} install @param {Release} release
+ * @param {{origin: string, files: Awaited<ReturnType<typeof releaseArchive>>}} options */
+async function standaloneFiles(install, release, { origin, files }) {
   /** @type {Targets} */ const targets = new Map();
-  const bytes = await download(origin, release.artifacts.standalone);
+  // The package's client.mjs is the standalone payload. Its openrelay.mjs is only a launcher.
+  const artifact = release.artifacts.standalone;
+  const bytes = files
+    ? checkedBytes(artifact, files.get('client.mjs')?.bytes)
+    : await download(origin, artifact);
   if (!bytes.includes(JSON.stringify(release.version))) throw wrong();
   targets.set(install.file, { bytes });
   // A copy that install.mjs made keeps its version metadata beside it.
@@ -135,14 +144,16 @@ async function standaloneFiles(install, release, origin) {
  * @param {Release} release
  * @param {{ origin: string, needSkill: boolean }} options
  */
-async function releaseFiles(install, release, { origin, needSkill }) {
+async function releaseFiles(install, release, options) {
   const standalone = install.kind === 'standalone';
+  const files = await releaseArchive(install, release, options);
   /** @type {Targets} */
-  const targets = standalone ? await standaloneFiles(install, release, origin) : new Map();
+  const targets = standalone
+    ? await standaloneFiles(install, release, { origin: options.origin, files })
+    : new Map();
   /** @type {Map<string, Buffer>} */
   const skill = new Map();
-  if (standalone && !needSkill) return { targets, skill };
-  const files = await releaseArchive(install, release, origin);
+  if (!files) return { targets, skill };
   const skillPrefix = install.kind === 'source' ? 'skills/openrelay/' : '';
   for (const [path, file] of files) {
     if (path === skillPrefix + 'SKILL.md' || path.startsWith(skillPrefix + 'references/'))

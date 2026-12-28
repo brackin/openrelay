@@ -411,6 +411,25 @@ test('client_update appears only when the instance serves a newer CLI', async (t
   assert.match(off.client_update.next, /self-updates are off/);
 });
 
+test('a standalone update without a skill checks and replaces only the direct download', async (t) => {
+  const { state, place, cli } = await standaloneInstall(t);
+  await rm(join(place.directory, 'SKILL.md'));
+  await rm(join(place.skills, 'SKILL.md'));
+  const before = await readFile(cli);
+  const good = state.files['/openrelay.mjs'];
+  state.files['/openrelay.mjs'] = Buffer.concat([good, Buffer.from('\n// tampered\n')]);
+  const failed = await run(cli, ['update'], place.env);
+  assert.equal(failed.code, 1);
+  assert.match(failed.stderr, /checksum/);
+  assert.deepEqual(await readFile(cli), before);
+  state.files['/openrelay.mjs'] = good;
+  const updated = await run(cli, ['update'], place.env);
+  assert.equal(updated.code, 0, updated.stderr);
+  assert.equal(JSON.parse(updated.stdout).skills_refreshed, 0);
+  assert.deepEqual(await readFile(cli), good);
+  assert.deepEqual(downloads(state), ['GET /openrelay.mjs', 'GET /openrelay.mjs']);
+});
+
 test('update refuses when the owner turned it off, and a bad download leaves the install untouched', async (t) => {
   const { state, place, cli } = await standaloneInstall(t);
   const before = await readFile(cli),
@@ -422,9 +441,16 @@ test('update refuses when the owner turned it off, and a bad download leaves the
   assert.deepEqual(downloads(state), []);
 
   state.allowed = true;
-  // The bytes served differ from the checksum the release names.
-  const good = state.files['/openrelay.mjs'];
-  state.files['/openrelay.mjs'] = Buffer.concat([good, Buffer.from('\n// tampered\n')]);
+  // The archive passes its own checksum, but the client must also match the standalone artifact.
+  const files = packageFiles(state.files['/openrelay-cli.tgz']);
+  function repack(bytes) {
+    files.get('client.mjs').bytes = bytes;
+    state.files['/openrelay-cli.tgz'] = tarball(files);
+    state.release = describe(state.files);
+  }
+  const tampered = Buffer.from(state.files['/openrelay.mjs']);
+  tampered[0] ^= 1;
+  repack(tampered);
   result = await run(cli, ['update'], place.env);
   assert.equal(result.code, 1);
   assert.match(result.stderr, /did not match the instance’s sha256 checksum\. Nothing was changed/);
@@ -435,7 +461,7 @@ test('update refuses when the owner turned it off, and a bad download leaves the
   state.files['/openrelay.mjs'] = Buffer.from(
     `const version = ${JSON.stringify(newer)};\nexport {;\n`,
   );
-  state.release = describe(state.files);
+  repack(state.files['/openrelay.mjs']);
   const command = join(place.directory, 'openrelay');
   await cp(cli, command);
   for (const target of [cli, command]) {
@@ -516,7 +542,7 @@ test(
     assert.ok((await readFile(join(place.skills, 'SKILL.md'), 'utf8')).includes(marker));
     assert.deepEqual(await leftovers(place.directory), []);
     // Only the release's own downloads, all from the saved instance.
-    assert.deepEqual(downloads(state), ['GET /openrelay.mjs', 'GET /openrelay-cli.tgz']);
+    assert.deepEqual(downloads(state), ['GET /openrelay-cli.tgz']);
     assert.ok((await readFile(join(place.directory, 'SKILL.md'), 'utf8')).includes(marker));
     await until(async () => (await listen('status')).process?.active);
     assert.notEqual((await listen('status')).process.pid, supervisor, 'the listener restarted');
@@ -661,7 +687,7 @@ test('a saved agent updates on start without a prompt or a second inbox read', a
   const next = JSON.parse((await run(cli, ['start'], place.env)).stdout);
   assert.equal(next.coordination.client.version, newer);
   assert.equal(next.client_update, undefined);
-  assert.deepEqual(downloads(state), ['GET /openrelay.mjs', 'GET /openrelay-cli.tgz']);
+  assert.deepEqual(downloads(state), ['GET /openrelay-cli.tgz']);
 });
 
 test('automatic updates preserve a reference edited during download and refresh the stock standalone copy', async (t) => {
@@ -709,7 +735,7 @@ test('automatic updates respect owner policy, the saved profile, and failed chec
   assert.equal(moved.code, 1);
   assert.match(moved.stderr, /profile changed/);
   assert.deepEqual(downloads(state), []);
-  state.files['/openrelay.mjs'] = Buffer.from('damaged');
+  state.files['/openrelay-cli.tgz'] = Buffer.from('damaged');
   const failure = await run(cli, ['update', '--automatic', newer], place.env);
   assert.equal(failure.code, 1);
   assert.match(failure.stderr, /checksum/);

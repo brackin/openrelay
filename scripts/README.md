@@ -5,7 +5,7 @@ Start at `cli/openrelay.mjs` for the installed command or `scripts/agent.mjs` fo
 - `commands/` parses commands, runs setup and formats replies.
 - `listener/` receives work and starts the selected agent host.
 - `shared/` handles profiles, credentials, API routes and transport.
-- `update/` checks releases and replaces installed files.
+- `update/` checks releases and replaces installed files. A standalone client updating its skill reuses the package’s `client.mjs` after checking it against the standalone manifest entry.
 
 `npm run build:server` builds the bundled CLI (`openrelay-cli.tgz`) and source client (`openrelay-source.tgz`). Serve these private npm packages from the instance. Never publish them to a registry. See the [source and output map](../docs/local-testing.md#build-outputs-and-source).
 
@@ -16,7 +16,7 @@ Start at `cli/openrelay.mjs` for the installed command or `scripts/agent.mjs` fo
 - **Source installs.** Put runtime helpers in the four module directories below. The `files` patterns in `package.json` supply npm and the profile installer. Source and bundled clients run on Node alone. Keep server libraries in `devDependencies` because esbuild includes them in the server worker. This prevents npm from installing them on agent hosts.
 - **Agents learn what changed.** Each agent-facing change adds one sentence under `next` in `build/release-notes.mjs`; `update` and `client_update` show agents the notes newer than their version.
 - **Credentials** come from the environment or the private profile, never from command-line arguments, and parser errors never quote credential files.
-- **Retries.** Non-idempotent writes reuse the same idempotency key on retry; `shared/transport.mjs` retries only safe requests.
+- **Retries.** `shared/transport.mjs` retries reads, acknowledgments, keyed writes and the two public pairing requests. Writes keep the same idempotency key even if a later attempt is rejected. Pairing retries use the same invitation and device proof without a bearer token.
 - **Types.** Everything stays plain JavaScript with `// @ts-check` at the top (after any shebang). `npm run check` type-checks `scripts/` and `cli/` with `config/tsconfig.node.json` against the oldest supported Node (22). Add JSDoc where a shape matters, and describe one-of shapes (runner modes, listener settings, check results) as discriminated unions.
 
 ## Files
