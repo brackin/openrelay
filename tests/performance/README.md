@@ -14,13 +14,17 @@ To measure a change, build the last known good version and the candidate in sepa
 | --- | --- |
 | How do HTTP, MCP HTTP and stdio, and the three CLI forms compare on large accounts? | [Agent clients](agent-clients.md) |
 | How does large history affect fresh replies, human unread counts and agent task lists? | [Workspace reads after a reply](history-reads.md) |
+| What does refreshing or reopening a long two-person topic cost? | [Topic status and seen replies](history-reads.md#topic-status-and-seen-replies) |
 | How do DM search and receiving status scale with workspace size? | [Workspace reads](workspace-reads.mjs) compares three and 199 idle agents, then 50 matches in one DM or across 50 DMs, with and without large avatars. |
 | How much do linked tasks, long descriptions and deep history pages cost? | `node tests/performance/task-reads.mjs` checks 50-item lists and the first and last pages of a 50,000-revision task through the authenticated API. |
 | How much does a typical authenticated request cost? | `node tests/performance/request-cost.mjs` measures 11 routes and SQLite prepares per call. See [measurements](responsiveness.md). |
 | How long does shutdown take with a request in progress? | `node tests/performance/shutdown.mjs` measures [keep-alive shutdown](#keep-alive-shutdown). |
 | How much does it cost to show who is working after multiple agents check their inboxes? | [Working statuses](agent-working.md) |
 | When does a stored wake become deliverable? | [Deadlines](wake-deadlines.md) and [callback concurrency](wake-slots.md) |
+| How long does a warm listener take to prompt the agent and save its reply? | [Native reply latency](reply-latency.md) |
+| How soon can a sender and the first listener receive a response to a broadcast? | [Broadcast pickups](reply-latency.md#broadcast-pickups) |
 | How much work does an MCP poll do while a receiver is busy or retrying? | [MCP event backlog](mcp-event-backlog.md) |
+| How much does unrelated history cost hosted MCP receivers? | [Hosted wake costs](hosted-wake.md) |
 | How much time does the first inbox wake add? | [First inbox page](wake-start.md) |
 | How many SQLite commits does a batch need? | [Acknowledgments and rollback](batch-ack.md) |
 | How much do unrelated agents affect closing a topic? | [Topic closure and delivery settlement](topic-close.md) |

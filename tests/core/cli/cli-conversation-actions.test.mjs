@@ -457,7 +457,15 @@ test('reply recipient overrides and literal-option bodies', async (t) => {
       selected.message.mentions,
       [f.agents[0].principal.id, f.agents[2].principal.id].sort(),
     );
-    const words = ['--help', '--profile', '--idempotency-key', '--file', '--unknown', '-x'];
+    const words = [
+      '--help',
+      '--profile',
+      '--idempotency-key',
+      '--file',
+      '--ack-input',
+      '--unknown',
+      '-x',
+    ];
     const literal = await f.success(1, [
       command,
       root.id,
@@ -1172,6 +1180,87 @@ test('a batch ACK retains its machine-readable partial result and warns on stder
   assert.equal(result.code, 0);
   assert.deepEqual(JSON.parse(result.stdout).not_delivered, ['msg_unknown']);
   assert.match(result.stderr, /ack_partial/);
+});
+
+test('managed start and inbox skip reserved mail and respect an existing turn', async (t) => {
+  const f = await fixture(t);
+  const first = await f.send(0, { to: [f.agents[1].principal.id] });
+  const second = await f.send(0, { thread_id: first.thread_id });
+  const turn = crypto.randomUUID();
+  const claim = await f.api('/receiver/claim', f.agents[1].token.token, {
+    attempt: turn,
+    messages: [{ message_id: first.id, revision: 0 }],
+  });
+  assert.equal(claim.items[0].state, 'claimed');
+  const options = ['--managed', '--attention-only'];
+  const { inbox } = await f.success(1, ['start', ...options, '--limit', '1']);
+  assert.equal(inbox.claims, true);
+  assert.deepEqual(ids(inbox.items), [second.id]);
+  const page = await f.success(1, ['inbox', '--page', ...options]);
+  assert.equal(page.claims, true);
+  assert.deepEqual(ids(page.items), [second.id]);
+  assert.deepEqual(ids(await f.success(1, ['inbox', ...options])), [second.id]);
+  assert.deepEqual(ids(await f.success(1, ['inbox', ...options], { turn })), [first.id]);
+  assert.deepEqual(ids(await f.success(1, ['inbox'])), [first.id, second.id]);
+});
+
+test('reply --ack-input sends and settles the exact claim in one request and recovers a lost receipt', async (t) => {
+  const f = await fixture(t);
+  const first = await f.send(0, { to: [f.agents[1].principal.id] });
+  const second = await f.send(0, { thread_id: first.thread_id });
+  const turn = crypto.randomUUID();
+  const claim = await f.api('/receiver/claim', f.agents[1].token.token, {
+    attempt: turn,
+    messages: [first, second].map((message) => ({ message_id: message.id, revision: 0 })),
+  });
+  assert.deepEqual(
+    claim.items.map(({ state }) => state),
+    ['claimed', 'claimed'],
+  );
+  const later = await f.send(0, { thread_id: first.thread_id });
+  const args = ['reply', second.id, 'Final answer', '--ack-input', '--compact'];
+  const answer = await f.success(1, args, { turn });
+  assert.equal(answer.acknowledged_input, second.id);
+  assert.equal(answer.new_attention, true);
+  assert.equal(answer.message.reply_to, second.id);
+  assert.equal(answer.message.content, undefined);
+  const calls = await f.requests();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].body, {
+    reply_to: second.id,
+    acknowledge_input: second.id,
+    type: 'text',
+    content: 'Final answer',
+    notify: 'reply',
+  });
+  const fileArgs = ['reply', first.id, '--ack-input', '--file', '-', '--compact'];
+  const input = 'First answer\n';
+  const lost = await f.run(1, fileArgs, {
+    turn,
+    input,
+    loseResponse: true,
+    entry: 'dist/cli/openrelay.mjs',
+  });
+  assert.equal(lost.code, 1);
+  const { error } = JSON.parse(lost.stderr);
+  assert.equal(error.delivery_uncertain, true);
+  assert.match(error.idempotency_key, /^[a-f0-9]{64}$/);
+  const recovered = await f.success(1, fileArgs, { turn, input, entry: 'public/openrelay.mjs' });
+  assert.equal(recovered.replayed, true);
+  assert.equal(recovered.acknowledged_input, first.id);
+  assert.equal(recovered.new_attention, true);
+  const retries = (await f.requests()).slice(1);
+  assert.equal(retries.length, 4);
+  for (const { method, path, key, body } of retries) {
+    assert.equal(method, 'POST');
+    assert.equal(path, '/api/v1/messages');
+    assert.equal(key, error.idempotency_key);
+    assert.equal(body.reply_to, first.id);
+    assert.equal(body.acknowledge_input, first.id);
+    assert.equal(body.content, input);
+  }
+  assert.deepEqual(ids(await f.success(1, ['inbox'])), [later.id]);
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n, 5);
 });
 
 test('send-message identifies one of two claimed DMs and replays the selected answer', async (t) => {

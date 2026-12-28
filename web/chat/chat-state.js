@@ -19,7 +19,7 @@ export const TEAM_THREAD_ID = 'thr_team';
  */
 /**
  * The open conversation's transcript, and an open reply thread with its root message.
- * @typedef {PagedHistory & { threadId: string | null, members?: Person[], newCount?: number }} Feed
+ * @typedef {PagedHistory & { threadId: string | null, members?: Person[], newCount?: number, statusRequest?: number }} Feed
  * @typedef {Partial<Message> & { id: string, seq: number }} TopicRoot A reply thread's first message, or a placeholder with its ID until it loads.
  * @typedef {PagedHistory & { root: TopicRoot, thread_id: string | null, channelPosition: FeedPosition | undefined,
  *   lastSeq?: number, replyCount?: number, newCount?: number }} Branch A reply thread; its root's `closed_at` says whether the owner closed it.
@@ -30,6 +30,8 @@ export const TEAM_THREAD_ID = 'thr_team';
  * @typedef {{ taskId?: string | null, view?: string | null, thread?: string | null, direct?: AgentLink, topic: string | null, message: string | null,
  *   replyFrom?: string | null, firstRequest?: boolean }} Pending
  * @typedef {Record<string, unknown>} Changes The /browser/changes counters. A changed counter means that part needs reading again.
+ * @typedef {{ snapshot: Changes, force: boolean, metadataFresh: boolean, visible: boolean }} DetailRequest
+ * @typedef {{ running?: boolean, changes?: Changes, pending?: DetailRequest, retry?: 'visible' | 'force' }} DetailLane
  * @typedef {'chat' | 'inbox' | 'tasks' | 'waiting'} ViewName The workspace shows a conversation, the Inbox, Tasks or what is waiting on the owner.
  * @typedef {keyof typeof PANES} PaneName
  * @typedef {Pick<Message, 'id' | 'thread_id'> & {seq:number|string, topic_root_id?:string|null}} MessageTarget
@@ -49,7 +51,7 @@ export const TEAM_THREAD_ID = 'thr_team';
  *   resolving: Set<string> }} Questions
  * Where this page is in the edit history: the last edit applied (null until the first change
  * snapshot), the newest a snapshot reported, and whether a read of the edits is running.
- * @typedef {{ cursor: bigint | null, target: bigint, running: boolean,
+ * @typedef {{ cursor: bigint | null, target: bigint, running: boolean, failedCursor?: bigint, retryAt?: number,
  *   reads: Set<Map<string, import('./chat-edits.js').Edit>> }} EditsLane
  */
 /**
@@ -65,13 +67,13 @@ export const TEAM_THREAD_ID = 'thr_team';
  *   threadBusy: boolean, threadRefreshQueued: boolean, threadListDirty: boolean, feed: Feed, transcripts: Map<string, Element[]>, branch: Branch | null, pollPage: number,
  *   drafts: Map<string, Draft>, draftGroups?: { saved: Map<string, string>, retry: boolean } | null,
  *   sending: Set<string | null>, closingTopics: Set<string>,
+ *   awaitingReplies: {target:string,seq:number,started:number,selection:number,root?:string}[],
  *   editor: import('../messages/message-editing.js').Editor | null, syncing: boolean, forceSync: boolean, changes: Changes | null,
- *   detailsRunning: boolean, detailsChanges: Changes | null,
- *   detailsPending: { snapshot: Changes, force: boolean, metadataFresh: boolean } | null, metadataAt: number, retryDelay: number,
+ *   details: Map<string, DetailLane>, detailsRevision: number, metadataAt: number, retryDelay: number, retryAt: number,
  *   working: Working, questions: Questions, edits: EditsLane, ownBrowserReads: bigint }} IdentityState
  * The page's own state, which outlives identities.
  * @typedef {{ epoch: number, selection: number, branchSelection: number, pending: Pending | null, signIn: AbortController | null, changeQueued: boolean,
- *   syncRead: { controller: AbortController, interrupted: boolean } | null,
+ *   syncRead: { controller: AbortController, interrupted: boolean, retry?: number } | null, lastReadRetry:number,
  *   liveTimer: number | null, rootStatusDirty: boolean, visibleDirty: boolean, presence: Map<string, import('../settings/agent-activity.js').Presence>, presenceAvailable: boolean,
  *   presenceObservedAt: string | null, presenceReceivedAt: number, activityRenderedAt: number,
  *   presencePending: { stale: boolean, retry: boolean } | null, presenceRequestedAt: number }} PageState
@@ -188,16 +190,17 @@ export function identityState(me, selected) {
     drafts: new Map(),
     draftGroups: undefined,
     sending: new Set(),
+    awaitingReplies: [],
     closingTopics: new Set(),
     editor: null,
     syncing: false,
     forceSync: false,
     changes: null,
-    detailsRunning: false,
-    detailsPending: null,
-    detailsChanges: null,
+    details: new Map(),
+    detailsRevision: 0,
     metadataAt: 0,
     retryDelay: CHANGE_INTERVAL,
+    retryAt: 0,
     working: { threads: new Map(), loaded: false, timer: null },
     questions: {
       items: [],
@@ -223,6 +226,7 @@ export function createChatState() {
     signIn: null,
     changeQueued: false,
     syncRead: null,
+    lastReadRetry: -Infinity,
     liveTimer: null,
     rootStatusDirty: false,
     visibleDirty: false,
@@ -272,4 +276,88 @@ export function stillOpen(state, { thread = false } = {}) {
     epoch === state.epoch &&
     selection === state.selection &&
     (!thread || branchSelection === state.branchSelection);
+}
+
+// A healthy stream can lose one change. A DM ends its watch on a reply
+// from the other person. A group can have several responders, so keep
+// checking less often after the first reply or while a slow turn finishes.
+const FOLLOW_UP_INTERVAL = 5000;
+/** @param {ChatState} state @param {string} id @param {{seq:number, delay:number}} watch */
+function topicInterval(state, id, { seq, delay }) {
+  const branch = state.branch?.root.id === id ? state.branch : null;
+  const root = branch ? branch.root : state.feed.items.get(id);
+  if (root?.closed_at) return;
+  const latest = branch ? branch.latestSeq : root?.last_seq;
+  return latest && latest > seq ? FOLLOW_UP_INTERVAL : delay;
+}
+// Scan the transcript at most once for all pending DMs. A late answer
+// to one request leaves the others active. Older clients also send plain
+// messages without a link, which still answer earlier sends as a group.
+/** @param {ChatState} state */
+function retireAnsweredDMs(state) {
+  const pending = state.awaitingReplies.filter(
+    (sent) => !sent.root && sent.selection === state.selection,
+  );
+  if (!pending.length) return;
+  const first = Math.min(...pending.map((sent) => sent.seq));
+  if (state.feed.latestSeq <= first) return;
+  const unanswered = new Set(pending.map((sent) => sent.target));
+  let unlinked = 0;
+  for (const message of state.feed.items.values()) {
+    if (message.seq <= first || message.sender_id === state.me?.id) continue;
+    if (message.reply_to) unanswered.delete(message.reply_to);
+    else unlinked = Math.max(unlinked, message.seq);
+  }
+  state.awaitingReplies = state.awaitingReplies.filter(
+    (sent) => sent.root || (sent.seq > unlinked && unanswered.has(sent.target)),
+  );
+}
+/** @param {ChatState} state @param {ChatState['awaitingReplies'][number]} sent @param {number} now */
+function replyInterval(state, sent, now) {
+  const age = now - sent.started;
+  if (!viewingChat(state) || sent.selection !== state.selection || age >= 120000) return;
+  const delay = age >= 45000 ? FOLLOW_UP_INTERVAL : age < 1500 ? 600 : CHANGE_INTERVAL;
+  if (sent.root) return topicInterval(state, sent.root, { seq: sent.seq, delay });
+  return delay;
+}
+/** @param {Chat} chat */
+export function liveInterval({ liveUpdates, state }) {
+  const now = performance.now();
+  let interval = LIVE_RECONCILE_INTERVAL;
+  retireAnsweredDMs(state);
+  state.awaitingReplies = state.awaitingReplies.filter((sent) => {
+    const delay = replyInterval(state, sent, now);
+    if (!delay) return false;
+    interval = Math.min(interval, delay);
+    return true;
+  });
+  return liveUpdates.status().healthy ? interval : CHANGE_INTERVAL;
+}
+
+// One queued change may take over a transiently failed snapshot. Keep the
+// normal exponential backoff if that attempt fails too. Rate limits and the
+// server's Retry-After also apply to new hints and focus events.
+/** @param {ChatState} state @param {import('../shared/api-client.js').ApiError} error */
+export function failedSyncDelay(state, error) {
+  const first = state.retryDelay === CHANGE_INTERVAL;
+  state.retryDelay = Math.min(Math.max(state.retryDelay * 2, 4000), 30000);
+  if (error.retryAfter !== undefined || error.status === 429) {
+    state.retryAt = Math.max(Date.now() + state.retryDelay, error.retryAfter ?? 0);
+  } else if (first && state.changeQueued && state.feed.loaded && error.status === 503) {
+    return 0;
+  }
+  return state.retryDelay;
+}
+
+// Each refresh lane compares against its own last successful snapshot.
+/** @param {Changes | null | undefined} previous @param {Changes} snapshot @param {boolean} force */
+export function changesSince(previous, snapshot, force) {
+  /** @param {...string} keys */
+  return (...keys) => force || !previous || keys.some((key) => snapshot[key] !== previous[key]);
+}
+// Ignore the SSE echo of this tab's own POST /browser/read; another tab's mark has a higher cursor.
+/** @param {ChatState} state @param {Changes} snapshot */
+export function hasExternalBrowserRead(state, snapshot) {
+  const value = snapshot.browser_reads;
+  return typeof value === 'string' && /^\d+$/.test(value) && BigInt(value) > state.ownBrowserReads;
 }

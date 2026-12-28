@@ -86,6 +86,11 @@ test(
       }),
     );
     for (const { calls } of samples) {
+      assert.ok(calls.includes('/browser/changes'));
+      assert.ok(
+        !calls.includes('/team'),
+        'the active page should arrive with the change counters: ' + calls,
+      );
       for (const path of [
         '/browser/read',
         '/threads/thr_team/receipts',

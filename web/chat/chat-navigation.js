@@ -4,6 +4,7 @@
 // transcript bumps state.selection and opening or closing a thread bumps state.branchSelection,
 // so async work that started before can tell it no longer applies.
 /** @import { Chat, ChatState, FeedPosition, Pending, ViewName } from './chat-state.js' */
+import { activeRead } from './active-read.js';
 import { emptyHistory } from './paged-feed.js';
 import { $, el, setPageTitle } from '../shared/dom.js';
 import {
@@ -215,7 +216,7 @@ function showConversationLoading(chat, id) {
 function loadMetadata({ state, api }, id) {
   const known = state.threads.get(id);
   if (known && (known.kind === 'direct' || id === TEAM_THREAD_ID)) return null;
-  return api(threadMetadataPath(id));
+  return activeRead((signal) => api(threadMetadataPath(id), { signal }), stillOpen(state));
 }
 // A tap on the current chat in the phone list should only close the list. Pending jumps
 // (including search and unread results) must still navigate to the requested message.

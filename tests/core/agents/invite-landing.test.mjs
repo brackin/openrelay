@@ -79,7 +79,16 @@ test('remote ChatGPT setup asks for context, event-driven checks and acknowledge
     'inbox.ready',
     'attention_only: true',
     'known_version',
+    'managed: true',
+    'include_peers: false',
+    'claim_delivery',
+    'wake_for',
+    'latest_message_id',
+    'wake.coordination',
+    'acknowledge_input',
+    'acknowledged_input',
     'acknowledge_message',
+    'new_attention:true',
   ])
     assert.ok(instructions.includes(token), token);
 });

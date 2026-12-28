@@ -4,6 +4,7 @@ import { setImmediate as settle } from 'node:timers/promises';
 import { StatementSync } from 'node:sqlite';
 import { NativeWakeDispatcher } from '../../../server/wake-dispatcher.mjs';
 import { wakeFixture } from '../../helpers/wake-deadlines.mjs';
+import { freezeSqlite } from '../replay/simultaneous.mjs';
 
 test('idle wake polls keep checking deadlines without rescanning unchanged queues', async (t) => {
   const { f, wake, events } = await wakeFixture(t);
@@ -182,6 +183,63 @@ test('new Team mail wakes both transports at the stored deadline, once per batch
   }
 });
 
+for (const held of [false, true]) {
+  test(
+    'the next native wake honors the new deadline after ' +
+      (held ? 'in-flight acceptance' : 'an outstanding delivery deferral'),
+    async (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.UTC(2026, 0, 1) });
+      const { f, calls, wake, events } = await wakeFixture(t);
+      freezeSqlite(f.db);
+      const release = Promise.withResolvers();
+      const fetcher = wake.fetcher;
+      wake.fetcher = async (...args) => {
+        const response = await fetcher(...args);
+        if (held && calls.native.length === 1) await release.promise;
+        return response;
+      };
+      const tick = async (ms) => {
+        t.mock.timers.tick(ms);
+        await settle();
+      };
+      const post = () => f.createMessage({ to: [f.b.id] }, f.owner);
+      try {
+        wake.start();
+        const first = await post();
+        await tick(1);
+        const sent = Date.now();
+        await post();
+        await tick(1); // The new-mail hint runs while the row is leased or cooling down.
+        await tick(1998); // Safety poll.
+        await tick(1); // Cooldown elapsed. Unhandled mail defers the second callback.
+        release.resolve();
+        await settle();
+        // An in-flight acceptance can reconsider newer work immediately.
+        // Leave out the settlement hint here to exercise the fallback timer.
+        if (held) await tick(1);
+        const due = Date.now() + 1000;
+        const row = f.db
+          .prepare(
+            'SELECT next_attempt_at, window_attempts FROM native_wake_queue WHERE principal_id=?',
+          )
+          .get(f.b.id);
+        assert.equal(row.next_attempt_at, due);
+        assert.equal(row.window_attempts, 1);
+        await f.expectCall(200, '/messages/' + first.id + '/ack', { key: f.b.key, body: {} });
+        await tick(999);
+        assert.deepEqual(calls.native, [sent]);
+        await tick(1);
+        assert.deepEqual(calls.native, [sent, due]);
+        await tick(4000);
+        assert.deepEqual(calls.native, [sent, due]);
+      } finally {
+        release.resolve();
+        await Promise.all([wake.close(), events.close()]);
+      }
+    },
+  );
+}
+
 test('manual and stopped outboxes stay quiet, including a scheduled wake cancelled at shutdown', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() });
   const { f, calls, wake, events } = await wakeFixture(t);
@@ -291,6 +349,8 @@ test('successive wakes wait for outstanding handling, coalesce and recover witho
     assert.deepEqual(counts(), [1, 1]);
     const b = await post();
     await run(3158);
+    assert.equal(wake.timer, null, 'deferral must not start a manual outbox');
+    assert.equal(events.timer, null);
     assert.deepEqual(counts(), [1, 1]);
     const c = await post();
     await run(3000);
@@ -317,6 +377,37 @@ test('successive wakes wait for outstanding handling, coalesce and recover witho
     assert.deepEqual(counts(), [4, 4], 'a stalled run cannot starve newer mail');
     await run(60000);
     assert.deepEqual(counts(), [4, 4], 'no repeat without new work');
+  } finally {
+    await Promise.all([wake.close(), events.close()]);
+  }
+});
+
+test('after a forward wall-clock change a new wake overtakes the old safety timer', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const { f, calls, wake, events } = await wakeFixture(t);
+  let adjustment = 0;
+  const wall = () => Date.now() + adjustment;
+  wake.clock = events.clock = wall;
+  freezeSqlite(f.db, wall);
+  const tick = async () => {
+    t.mock.timers.tick(1);
+    await settle();
+  };
+  try {
+    wake.start();
+    events.start();
+    await tick(); // Startup completed, both relative safety timers are still armed.
+    adjustment = 3000;
+    await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+    await tick();
+    assert.deepEqual(calls, { native: [Date.now()], events: [Date.now()] });
+    await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+    await tick();
+    assert.deepEqual(
+      calls,
+      { native: [Date.now() - 1], events: [Date.now() - 1] },
+      'cooldowns are unchanged',
+    );
   } finally {
     await Promise.all([wake.close(), events.close()]);
   }

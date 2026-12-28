@@ -1,7 +1,7 @@
 // @ts-check
 // Shared body-free SSE invalidation hub for browser and agent streams: per-principal & global
 // connection caps, burst debouncing, heartbeat token revalidation, backpressure eviction and
-// drained shutdown. Carries no message data; clients reconcile through the normal APIs.
+// drained shutdown. Held agent pickups share the caps and yield between broadcast batches.
 const encoder = new TextEncoder();
 /** @param {string} event */
 const frame = (event) => encoder.encode(`event: ${event}\ndata: {}\n\n`);
@@ -58,10 +58,10 @@ export class SseHub {
     return this.byPrincipal.get(principal)?.size ?? 0;
   }
 
-  /** @param {string} principal */
-  atCapacity(principal) {
+  /** @param {string} principal @param {number} [held] */
+  atCapacity(principal, held = 0) {
     return (
-      this.clients.size >= this.options.maxConnections ||
+      this.clients.size + held >= this.options.maxConnections ||
       this.connectionCount(principal) >= this.options.maxPerPrincipal
     );
   }
@@ -287,7 +287,106 @@ export class BrowserEventsService extends SseHub {
   }
 }
 
+/** @typedef {'work' | 'closed' | 'timeout' | 'busy'} WaitResult */
+/** @typedef {(result:WaitResult)=>void} FinishWait */
+const pickupBatch = 4;
+
 export class AgentEventsService extends SseHub {
+  /** @type {Map<string, Set<FinishWait>>} */
+  waiters = new Map();
+  /** @type {Set<FinishWait>} */
+  deferred = new Set();
+  /** @type {(() => void) | null} */
+  cancelPickups = null;
+  waiting = 0;
+
+  /** @param {string} principal */
+  connectionCount(principal) {
+    return super.connectionCount(principal) + (this.waiters.get(principal)?.size ?? 0);
+  }
+
+  /** @param {string} principal */
+  atCapacity(principal) {
+    return super.atCapacity(principal, this.waiting);
+  }
+
+  // Register before yielding. The hint has no payload and the API rechecks the
+  // credential and durable mailbox after waking, before claiming any work.
+  /** @param {string} principal @param {AbortSignal} signal @param {number} timeoutMs
+   * @returns {Promise<WaitResult>} */
+  wait(principal, signal, timeoutMs) {
+    if (this.closed || signal.aborted) return Promise.resolve('closed');
+    if (!(timeoutMs > 0)) return Promise.resolve('timeout');
+    if (this.atCapacity(principal)) return Promise.resolve('busy');
+    return new Promise((resolve) => {
+      const group = this.waiters.get(principal) ?? new Set();
+      /** @param {WaitResult} result */
+      const finish = (result) => {
+        if (!group.delete(finish)) return;
+        this.deferred.delete(finish);
+        this.waiting--;
+        if (!group.size) this.waiters.delete(principal);
+        clearTimeout(timer);
+        signal.removeEventListener('abort', abort);
+        resolve(result);
+      };
+      const abort = () => finish('closed');
+      const timer = setTimeout(() => finish('timeout'), Math.min(timeoutMs, 20000));
+      timer.unref?.();
+      signal.addEventListener('abort', abort, { once: true });
+      group.add(finish);
+      this.waiters.set(principal, group);
+      this.waiting++;
+    });
+  }
+
+  /** @param {string} principal */
+  notifyWaiters(principal) {
+    const group = this.waiters.get(principal);
+    if (group) for (const finish of group) finish('work');
+  }
+
+  // Each resumed pickup runs a synchronous SQLite transaction. Give the
+  // sender and earlier pickups a turn to finish their responses in between.
+  schedulePickups() {
+    if (this.cancelPickups || !this.deferred.size) return;
+    const timer = setImmediate(() => {
+      this.cancelPickups = null;
+      let count = 0;
+      for (const finish of this.deferred) {
+        finish('work');
+        if (++count === pickupBatch) break;
+      }
+      this.schedulePickups();
+    });
+    this.cancelPickups = () => clearImmediate(timer);
+  }
+
+  /** @param {string[]} recipients */
+  notify(recipients) {
+    if (!this.waiting) return super.notify(recipients);
+    // The first waiting agent still wakes inline, including on a targeted
+    // send. Queue exact waits so duplicate hints coalesce and a later request
+    // for the same principal cannot inherit a cancelled or settled wake.
+    let first = true;
+    for (const id of recipients) {
+      const group = this.waiters.get(id);
+      if (!group) continue;
+      if (first) this.notifyWaiters(id);
+      else for (const finish of group) this.deferred.add(finish);
+      first = false;
+    }
+    this.schedulePickups();
+    super.notify(recipients);
+  }
+
+  close() {
+    this.cancelPickups?.();
+    this.cancelPickups = null;
+    for (const group of this.waiters.values()) for (const finish of group) finish('closed');
+    return super.close();
+  }
+
   /** @param {SseHubOptions} [options] */
   constructor(options = {}) {
     super({

@@ -5,7 +5,7 @@ import { fail, id, sameRequest } from '../security';
 import { findThread, memberOf, isMember } from '../conversations/conversation-access';
 import { writeMessage, decodeMessage, directThreadId, isMessageRow, replyTopic } from '../store';
 import { signalMessage } from '../messages/message-delivery';
-import { reply, type SignedIn } from '../operations';
+import { receiverChanged, reply, type SignedIn } from '../operations';
 import { decode, exists, many, one, record, run, shape, text } from '../db';
 import { isReceipt, optionalId, present, requireTask, snapshot, type Task } from './task-records';
 
@@ -292,16 +292,18 @@ export function postEvent(written: Written, event: TaskEvent, placed?: Place) {
 // Only settle actionable notices published by this task. Reading a card or
 // accepting a task does not acknowledge a delivery.
 export function withdrawNotices({ env, task, principal }: Written, event: TaskEvent) {
-  run(
+  const settled = many(
     env.DB,
+    shape({ recipient_id: text }),
     `UPDATE deliveries INDEXED BY deliveries_message SET settled=1,acked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
  WHERE acked_at IS NULL AND (?<>'available' OR recipient_id<>?) AND message_seq IN (
  SELECT pub.message_seq FROM workspace_task_operations op JOIN task_publications pub ON pub.operation_id=op.id
- WHERE op.task_id=? AND pub.event=? AND op.revision<?)`,
+ WHERE op.task_id=? AND pub.event=? AND op.revision<?) RETURNING recipient_id`,
     event,
     principal.id,
     task.id,
     event,
     task.revision,
   );
+  for (const row of settled) receiverChanged(env, row.recipient_id);
 }

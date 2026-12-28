@@ -47,6 +47,33 @@ async function fixture(t, host) {
     save: async (state) => states.push(structuredClone(state)),
   };
 }
+test(
+  'an exited one-shot host delivers its result while a helper still owns stdout',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const f = await fixture(t, 'hermes');
+    const groups = [];
+    const kill = process.kill;
+    t.mock.method(process, 'kill', (pid, signal) => {
+      if (pid < 0 && signal === 'SIGKILL') groups.push(-pid);
+      return kill(pid, signal);
+    });
+    await writeFile(
+      f.runner.argv[0],
+      `#!${process.execPath}
+      import { spawn } from 'node:child_process';
+      spawn(process.execPath, ['-e', 'setTimeout(()=>{},15000)'],
+        { stdio: ['ignore', 'inherit', 'inherit'] }).unref();
+      console.log(JSON.stringify({ type: 'result', exit_code: 0,
+        session_id: String(process.pid), text: 'x'.repeat(262144) }));
+      `,
+    );
+    const answer = await hostCliTurn({ ...f, prompt: 'task' });
+    assert.equal(answer, 'x'.repeat(262144));
+    assert.deepEqual(groups, [Number(f.states[0].native_id)]);
+  },
+);
+
 test('OpenClaw removes the private prompt when saving the running checkpoint fails', async (t) => {
   const f = await fixture(t, 'openclaw');
   const checkpoint = {

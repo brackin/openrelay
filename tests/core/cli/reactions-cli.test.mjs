@@ -532,7 +532,12 @@ test('start reads identity, policy and an inbox page at once, as the separate co
     assert.equal(encoded, JSON.stringify(JSON.parse(encoded)) + '\n', 'one compact JSON line');
     return { output: JSON.parse(encoded), inbox: requests.find((url) => url.includes('/inbox')) };
   };
+  let omitAvatar;
+  f.override((request) => {
+    omitAvatar = request.headers.get('X-OpenRelay-Omit-Avatar');
+  });
   const first = await start([]);
+  assert.equal(omitAvatar, '1');
   assert.deepEqual(Object.keys(first.output), ['inbox', 'me', 'channels', 'peers', 'coordination']);
   assert.ok(first.output.channels.some((c) => c.id === 'thr_team'));
   assert.ok(first.output.peers.length >= 1);
@@ -566,6 +571,12 @@ test('start reads identity, policy and an inbox page at once, as the separate co
   const known = await start(['--known-version', String(version), '--compact']);
   assert.deepEqual(known.output.coordination, await f.run(0, ['coordination', 'check']));
   assert.equal(known.output.coordination.instructions, undefined);
+  const lean = await start(['--known-version', String(version), '--no-peers']);
+  assert.ok(lean.inbox.includes('&include_peers=0&'));
+  assert.equal('peers' in lean.output, false);
+  const { peers, ...same } = known.output;
+  assert.ok(peers.length);
+  assert.deepEqual(lean.output, same);
   const stale = await start(['--known-version', String(version + 1)]);
   assert.deepEqual(stale.output.coordination, first.output.coordination);
   assert.deepEqual(deliveries(), before, 'start acknowledges nothing');
@@ -577,6 +588,7 @@ test('start reads identity, policy and an inbox page at once, as the separate co
     ['--known-version', '0'],
     ['--known-version', 'latest'],
     ['--attention-only', '--attention-only'],
+    ['--no-peers', '--no-peers'],
     ['--after', '0'],
     ['extra'],
   ]) {
@@ -669,6 +681,50 @@ test('concurrent reaction checks publish each event once and a late commit canno
     'older checkpoints are cleaned up safely',
   );
   await f.privateStateUnchanged();
+});
+
+test('preparing a wake notice leaves the cursor free and filters events published meanwhile', async (t) => {
+  const f = await fixture(t);
+  const message = await f.send(0);
+  await f.run(0, ['reaction-updates']);
+  await f.run(1, ['react', message.id, '👍']);
+  const page = await f.api('/inbox?after=0&reaction_after=0', f.agents[0].token.token);
+  assert.equal(page.reaction_updates.items.length, 1);
+  const { HOME, OPENRELAY_CONSUMER_ID } = process.env;
+  t.after(() => {
+    if (HOME === undefined) delete process.env.HOME;
+    else process.env.HOME = HOME;
+    if (OPENRELAY_CONSUMER_ID !== undefined)
+      process.env.OPENRELAY_CONSUMER_ID = OPENRELAY_CONSUMER_ID;
+  });
+  process.env.HOME = f.scratch;
+  delete process.env.OPENRELAY_CONSUMER_ID;
+  let published;
+  const output = new Writable({
+    write(chunk, _encoding, done) {
+      published = JSON.parse(chunk);
+      done();
+    },
+  });
+  await emitReactionUpdates({
+    instance: f.url + '/api/v1',
+    identity: async () => ({ principal: f.agents[0].principal }),
+    inbox: true,
+    load: async (after) => {
+      assert.equal(after, '0');
+      return page;
+    },
+    project: async (value) => {
+      const locks = (await readdir(f.cursorRoot)).filter((name) => name.endsWith('.lock'));
+      assert.deepEqual(locks, []);
+      const other = await f.run(0, ['reaction-updates']);
+      assert.deepEqual(other.items, value.reaction_updates.items);
+      return { inbox: { ...value }, client_update: { latest_version: '9.9.9' } };
+    },
+    output,
+  });
+  assert.deepEqual(published.inbox.reaction_updates.items, []);
+  assert.equal(published.inbox.reaction_updates.next_cursor, (await f.saved(0)).next_cursor);
 });
 
 test('failed fetches, malformed pages, broken stdout and corrupt state never advance the saved reaction cursor', async (t) => {

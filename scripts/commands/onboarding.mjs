@@ -7,12 +7,15 @@ import { homedir } from 'node:os';
 import { nativeHosts, runtimeExecutable, setupRuntimes } from '../shared/executables.mjs';
 import { listenerContext } from '../listener/context.mjs';
 import { install } from '../listener/install.mjs';
+import { checkIsolation } from '../listener/recipes.mjs';
 import { status, control } from '../listener/status.mjs';
 import { hasCredentials, readProfile } from '../shared/private-profile.mjs';
 import { writeState, takeLock } from '../shared/private-state.mjs';
 
 const usage =
-  'Use setup [--runtime ' + setupRuntimes.join('|') + '] [--workspace PATH] [--every 30m].';
+  'Use setup [--runtime ' +
+  setupRuntimes.join('|') +
+  '] [--workspace PATH | --isolated-workspace] [--every 30m].';
 
 /** @param {string} value */
 function setupMinutes(value) {
@@ -23,18 +26,24 @@ function setupMinutes(value) {
   return minutes;
 }
 
+/** @param {string} key @param {string|undefined} value */
+function setupValue(key, value) {
+  if (!value || value.startsWith('--')) throw Error('Missing ' + key + ' value.');
+  return value;
+}
+
 /** @param {string[]} args */
 export function setupOptions(args, env = process.env) {
   const next = { ...env };
   let runtime;
   /** @type {ReceivingChoice | undefined} */ let preference;
   const seen = new Set();
-  for (let i = 0; i < args.length; i += 2) {
+  for (let i = 0; i < args.length; i++) {
     const key = args[i];
-    const value = args[i + 1];
     if (seen.has(key)) throw Error('Duplicate setup option ' + key);
     seen.add(key);
-    if (!value || value.startsWith('--')) throw Error('Missing ' + key + ' value.');
+    if (key === '--isolated-workspace') continue;
+    const value = setupValue(key, args[++i]);
     switch (key) {
       case '--runtime':
         if (!setupRuntimes.includes(value)) throw Error(usage);
@@ -50,7 +59,16 @@ export function setupOptions(args, env = process.env) {
         throw Error(usage);
     }
   }
-  return { runtime, env: next, preference };
+  const isolatedWorkspace = seen.has('--isolated-workspace');
+  if (isolatedWorkspace)
+    checkIsolation({
+      positionals: [],
+      runtime,
+      workspace: next.OPENRELAY_WORKSPACE,
+      'runner-file': next.OPENRELAY_RUNNER_FILE,
+      'isolated-workspace': true,
+    });
+  return { runtime, env: next, preference, isolatedWorkspace };
 }
 
 /** @param {NodeJS.ProcessEnv} env */
@@ -168,18 +186,19 @@ function receivingMinutes(choice) {
   return minutes;
 }
 
-/** @typedef {{cli:string, env:NodeJS.ProcessEnv}} SetupContext
+/** @typedef {{cli:string, env:NodeJS.ProcessEnv, isolatedWorkspace?:boolean}} SetupContext
  * @typedef {Awaited<ReturnType<typeof status>> | Awaited<ReturnType<typeof install>>} Listener */
 /** @param {string | null} runtime @param {number} minutes @param {SetupContext} context */
 async function installListener(runtime, minutes, context) {
   const { env } = context;
   const runner = env.OPENRELAY_RUNNER_FILE;
   const workspace = env.OPENRELAY_WORKSPACE;
+  /** @type {import('../listener/context.mjs').AutomationFlags} */
   const options = {
     positionals: [],
     ...(runner ? { 'runner-file': resolve(runner) } : { runtime: runtime ?? undefined }),
-    workspace:
-      runtime === 'openclaw' && !workspace ? undefined : resolve(workspace || process.cwd()),
+    workspace: workspace ? resolve(workspace) : undefined,
+    'isolated-workspace': context.isolatedWorkspace ? true : undefined,
     every: minutes + 'm',
   };
   return install(await listenerContext(context, true), options);
@@ -246,7 +265,7 @@ async function selectedRuntime(runtime, env) {
   return runtime && runtime !== 'current' ? runtime : detectRuntime(env);
 }
 /**
- * @param {{ profile: string, cli: string, skillSource: string, preference?: ReceivingChoice, env?: NodeJS.ProcessEnv, runtime?: string, preserveExistingSkill?: boolean }} options
+ * @param {{ profile: string, cli: string, skillSource: string, preference?: ReceivingChoice, env?: NodeJS.ProcessEnv, runtime?: string, preserveExistingSkill?: boolean, isolatedWorkspace?: boolean }} options
  */
 export async function onboard(options) {
   const env = options.env ?? process.env;
@@ -270,7 +289,11 @@ export async function onboard(options) {
     const configuredAt = new Date().toISOString();
     const receiving = await applyReceiving(
       { runtime: selected, choice, minutes },
-      { cli: options.cli, env: { ...env, OPENRELAY_CONFIG: options.profile } },
+      {
+        cli: options.cli,
+        env: { ...env, OPENRELAY_CONFIG: options.profile },
+        isolatedWorkspace: options.isolatedWorkspace,
+      },
     );
     const report = {
       receiving: recordedReceiving(receiving, choice, previous?.receiving ?? identity?.receiving),

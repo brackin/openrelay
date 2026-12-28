@@ -75,6 +75,67 @@ test('MCP context reads enroll once per tool and leave channel rosters to the HT
   }
 });
 
+test('a direct wake can skip the peer query and still use get_context for the directory', async (t) => {
+  const f = await conversationFixture(t);
+  const input = await f.createMessage({ to: [f.a.id], content: 'Status?' }, f.owner);
+  const options = { known_version: 1, attention_only: true, managed: true };
+  const get = t.mock.method(StatementSync.prototype, 'all');
+  const lean = await tool(f, 'start', { ...options, include_peers: false });
+  assert.equal('peers' in lean, false);
+  assert.equal(lean.inbox.items[0].id, input.id);
+  assert.equal(lean.inbox.claims, true);
+  const rosterReads = () =>
+    get.mock.calls.filter(({ this: statement }) =>
+      statement.sourceSQL.includes('SELECT id, name, description FROM principals'),
+    ).length;
+  assert.equal(rosterReads(), 0);
+  const { peers, ...full } = await tool(f, 'start', options);
+  assert.equal(rosterReads(), 1);
+  assert.deepEqual(lean, full);
+  assert.deepEqual((await tool(f, 'get_context')).peers, peers);
+  assert.equal((await mcpCall(f, f.a.key, 'start', { include_peers: 'false' })).isError, true);
+});
+
+test('managed MCP wakes skip reserved inputs before pagination and keep them available for recovery', async (t) => {
+  const f = await conversationFixture(t);
+  const send = () => f.createMessage({ to: [f.a.id] }, { key: f.owner.key });
+  const first = await send(),
+    second = await send(),
+    third = await send(),
+    fourth = await send();
+  const attempt = crypto.randomUUID();
+  const messages = [first, third].map(({ id }) => ({ message_id: id, revision: 0 }));
+  const claim = await tool(f, 'claim_delivery', { attempt, messages });
+  assert.deepEqual(
+    claim.items.map((row) => row.state),
+    ['claimed', 'claimed'],
+  );
+  const options = { attention_only: true, managed: true, limit: 1 };
+  const { inbox } = await tool(f, 'start', options);
+  assert.equal(inbox.claims, true);
+  assert.equal(inbox.items[0].id, second.id);
+  assert.equal(inbox.has_more, true);
+  const next = await tool(f, 'check_inbox', { ...options, after: inbox.next_cursor });
+  assert.equal(next.claims, true);
+  assert.equal(next.items[0].id, fourth.id);
+  assert.equal(next.has_more, false);
+  const reads = f.db
+    .prepare('SELECT message_seq FROM message_reads WHERE principal_id=? ORDER BY message_seq')
+    .all(f.a.id);
+  assert.deepEqual(
+    reads.map((row) => row.message_seq),
+    [second.seq, fourth.seq],
+  );
+  const recovery = (await tool(f, 'start', { attention_only: true })).inbox;
+  assert.equal(recovery.claims, undefined);
+  assert.deepEqual(
+    recovery.items.map((m) => m.id),
+    [first.id, second.id, third.id, fourth.id],
+  );
+  const resumed = await tool(f, 'claim_delivery', { action: 'resume', attempt, messages });
+  assert.deepEqual(resumed, claim);
+});
+
 test('a missing policy records neither setup progress nor message retrieval before retry', async (t) => {
   const f = await conversationFixture(t);
   const message = await f.createMessage({ to: [f.a.id] }, { key: f.owner.key });

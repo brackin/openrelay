@@ -179,6 +179,17 @@ export function sendKey(value, maximum = 128) {
 /** @param {string} value */
 export const looksLikeOption = (value) => /^(?:--|-[A-Za-z])/.test(value) && !/\s/.test(value);
 
+/** @param {string} value */
+export const attemptId = (value) => /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value);
+
+// Check the attempt before waiting on stdin or resolving names. The server
+// verifies the actual claim, its current revision and the reply's recipients.
+export function requireReplyTurn() {
+  const attempt = process.env.OPENRELAY_TURN ?? '';
+  if (!attemptId(attempt))
+    throw new Error('To acknowledge a final reply, set OPENRELAY_TURN to the claim attempt UUID.');
+}
+
 /**
  * Read message options up to the first --. Only sends may choose recipients or a retry key.
  * @param {string} command
@@ -186,10 +197,12 @@ export const looksLikeOption = (value) => /^(?:--|-[A-Za-z])/.test(value) && !/\
  * @param {string} usage
  */
 function messageArguments(command, values, usage) {
-  /** @type {{ text: string[], mentions: string[], path?: string, all: boolean, key?: string }} */
-  const parsed = { text: [], mentions: [], all: false };
+  /** @type {{ text: string[], mentions: string[], path?: string, key?: string }} */
+  const parsed = { text: [], mentions: [] };
   const options = messageValueOptions(command);
   const switches = editCommands.includes(command) ? [] : ['--all'];
+  if (command === 'reply') switches.push('--ack-input');
+  const selected = new Set();
   /** @param {string} flag @param {string | undefined} value */
   function take(flag, value) {
     if (!value || value.startsWith('--')) throw new Error(usage);
@@ -209,15 +222,15 @@ function messageArguments(command, values, usage) {
       break;
     }
     if (switches.includes(value)) {
-      if (parsed.all) throw new Error(usage);
-      parsed.all = true;
+      if (selected.has(value)) throw new Error(`Use ${value} once.`);
+      selected.add(value);
     } else if (options.includes(value)) take(value, values[++index]);
     else if (looksLikeOption(value)) {
       const allowed = [...options, '--compact', ...switches];
       throw unexpected(command, value, { allowed, usage });
     } else parsed.text.push(value);
   }
-  return parsed;
+  return { ...parsed, all: selected.has('--all'), ackInput: selected.has('--ack-input') };
 }
 
 /**
@@ -228,15 +241,16 @@ function messageArguments(command, values, usage) {
  * @param {string} usage
  */
 export async function messageInput(command, values, usage) {
-  const { text, mentions, path, all, key } = messageArguments(command, values, usage);
+  const { text, mentions, path, all, key, ackInput } = messageArguments(command, values, usage);
   if (all && mentions.length) throw new Error(usage);
+  if (ackInput) requireReplyTurn();
   if (path !== undefined) {
     if (text.length) throw new Error(usage);
-    return { content: await fileContent('text', path), mentions, all, key };
+    return { content: await fileContent('text', path), mentions, all, key, ackInput };
   }
   const joinWords = command === 'reply' || editCommands.includes(command);
   if (!text.length || (!joinWords && text.length !== 1)) throw new Error(usage);
-  return { content: textContent(text.join(' ')), mentions, all, key };
+  return { content: textContent(text.join(' ')), mentions, all, key, ackInput };
 }
 
 /** @param {string | undefined} value */

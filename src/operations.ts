@@ -106,6 +106,7 @@ export type Raw = {
   body?: unknown;
   key?: string;
   attempt?: string;
+  managed?: boolean;
   expected?: string | number;
 };
 type Route<
@@ -210,13 +211,30 @@ function checkReceiverFence(request: Request, env: Env, p: Principal) {
   )
     fail(409, 'receiver_lease_lost', 'This receiver no longer owns the processing lease.');
 }
+// A synchronous write can release several pending deliveries, including
+// inside a savepoint. Never wake a waiter before the enclosing write commits.
+const pendingReceivers = new WeakMap<Env, Set<string>>();
+export function receiverChanged(env: Env, id: string) {
+  if (!env.RECEIVER_WAIT) return;
+  const pending = pendingReceivers.get(env);
+  if (pending) pending.add(id);
+  else pendingReceivers.set(env, new Set([id]));
+}
 // The fence and the mutation must observe the same lease, including when
 // another connection wins the write lock while the request body is arriving.
 export function receiverWrite<T>(c: SignedIn, write: () => T): T {
-  return tx(c.env.DB, () => {
-    checkReceiverFence(c.request, c.env, c.p);
-    return write();
-  });
+  const { env } = c;
+  try {
+    const committed = tx(env.DB, () => {
+      checkReceiverFence(c.request, env, c.p);
+      return write();
+    });
+    const receivers = pendingReceivers.get(env);
+    if (receivers) for (const id of receivers) env.RECEIVER_WAIT?.notify(id);
+    return committed;
+  } finally {
+    pendingReceivers.delete(env);
+  }
 }
 /** The request body, when the operation reads one: always, if its schema refuses a missing body. */
 async function readBody(

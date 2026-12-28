@@ -28,15 +28,18 @@ export function teamSize(env: Env) {
   );
 }
 
-export function ensureTeam(env: Env) {
-  const owner = one(env.DB, shape({ id: text }), "SELECT id FROM principals WHERE kind='owner'");
-  if (!owner) return false;
-  const missing = exists(
+export function teamEnrollmentPending(env: Env) {
+  return exists(
     env.DB,
     `SELECT 1 FROM principals p WHERE (${eligible}) AND NOT ${memberOf('?', 'p.id')} LIMIT 1`,
     TEAM_THREAD_ID,
   );
-  if (!missing) return true;
+}
+
+export function ensureTeam(env: Env) {
+  const owner = one(env.DB, shape({ id: text }), "SELECT id FROM principals WHERE kind='owner'");
+  if (!owner) return false;
+  if (!teamEnrollmentPending(env)) return true;
   return tx(env.DB, () => {
     if (teamSize(env) > 32) return false;
     run(

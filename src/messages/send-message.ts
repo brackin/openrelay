@@ -1,7 +1,14 @@
 // Resolve the authorized conversation and commit each validated send or replay once.
 import * as z from 'zod/v4';
 import type { Env, Message as Stored, MessagePlan, Principal } from '../types';
-import { decodeMessage, directThreadId, isMessageRow, putMessage, replyTopic } from '../store';
+import {
+  ackMessage,
+  decodeMessage,
+  directThreadId,
+  isMessageRow,
+  putMessage,
+  replyTopic,
+} from '../store';
 import { fail, hash, id, sameRequest } from '../security';
 import {
   activePrincipals,
@@ -12,6 +19,7 @@ import {
 import { recipientsIn } from './reply-audience';
 import { requireTeam, TEAM_THREAD_ID } from '../conversations/channels';
 import { broadcastSequences } from './message-metadata';
+import { attention, followUp } from './acknowledgments';
 import { signalMessage } from './message-delivery';
 import {
   receiverWrite,
@@ -24,7 +32,7 @@ import {
 } from '../operations';
 import { sendBody, type Send } from './message-input';
 import { both, exists, num, one, shape, text as column } from '../db';
-import { bindManagedReply, guardTurn } from '../delivery/turns';
+import { bindManagedReply, guardDelivery, guardTurn } from '../delivery/turns';
 import { refuseClosed } from '../conversations/closed-topics';
 import { Message } from '../api-schemas';
 
@@ -105,6 +113,7 @@ function sendHash({
   message: { type, content },
   replyTo,
   inputId,
+  acknowledgeInput,
   mentions,
   notify,
   expected,
@@ -114,6 +123,7 @@ function sendHash({
       destination,
       type,
       content,
+      ...(acknowledgeInput === undefined ? {} : { acknowledge_input: acknowledgeInput }),
       ...(inputId === undefined ? {} : { input_id: inputId }),
       ...(replyTo === undefined ? {} : { reply_to: replyTo }),
       ...(mentions.length ? { mentions } : {}),
@@ -122,8 +132,62 @@ function sendHash({
     }),
   );
 }
+// The hosted opt-in is part of the idempotency digest. A progress reply
+// cannot become a final answer on retry. Only the native proof stays outside
+// that digest so a restart can confirm an exact answer from an older listener.
+function hostedAck(headers: Headers, send: Send, input: string) {
+  if (
+    !headers.has('X-OpenRelay-Turn') ||
+    headers.has('X-OpenRelay-Ack-Input') ||
+    (headers.get('X-OpenRelay-Input') ?? input) !== input ||
+    (send.inputId ?? input) !== input ||
+    send.replyTo !== input
+  )
+    fail(409, 'delivery_changed', 'Acknowledge only the reply_to input with its claim attempt.');
+  return input;
+}
+function requestedAck({ request: { headers } }: SignedIn, send: Send, key: string) {
+  if (send.acknowledgeInput !== undefined) return hostedAck(headers, send, send.acknowledgeInput);
+  const input = headers.get('X-OpenRelay-Ack-Input');
+  if (input === null) return;
+  if (!headers.has('X-OpenRelay-Receiver'))
+    fail(409, 'receiver_lease_lost', 'Confirming a native reply requires its receiver lease.');
+  if (
+    !headers.has('X-OpenRelay-Turn') ||
+    headers.get('X-OpenRelay-Input') !== input ||
+    send.replyTo !== input ||
+    key !== 'native-reply-' + input
+  )
+    fail(409, 'delivery_changed', 'Confirm the original native reply with its input and turn.');
+  return input;
+}
+
+// Called inside receiverWrite after verifying the stored request on a replay.
+// Binding checks the turn, input revision, requester and actual delivery.
+function bindReply(
+  c: SignedIn,
+  send: Send,
+  answer: { message: Stored; replay: boolean; input: string | undefined },
+) {
+  const { message, replay, input } = answer;
+  bindManagedReply(c, send, { id: message.id, thread_id: message.thread_id, replay });
+  if (input === undefined) return {};
+  if (
+    message.reply_to !== input ||
+    (message.edited_at !== undefined && message.content !== send.message.content)
+  )
+    fail(409, 'delivery_changed', 'The saved reply no longer matches this input.');
+  if (c.request.headers.has('If-Match')) guardDelivery(c, input);
+  const receipt = ackMessage(c.env.DB, input, c.p.id);
+  if (receipt === null) fail(409, 'delivery_changed', 'The input is no longer available.');
+  return {
+    acknowledged_input: input,
+    ...(send.acknowledgeInput !== undefined ? followUp(c, receipt.message_seq) : {}),
+  };
+}
+
 /** Replays an earlier send: the stored message, signalled again to recipients who have not acknowledged it. */
-async function resend(c: SignedIn, message: Stored) {
+async function resend(c: SignedIn, message: Stored, confirmation: ReturnType<typeof bindReply>) {
   await signalMessage(c, { message, replayed: true });
   const saved = broadcastSequences(c.env, [message]).has(message.seq)
     ? { ...message, notify: 'all' as const }
@@ -135,7 +199,12 @@ async function resend(c: SignedIn, message: Stored) {
       'SELECT COUNT(*) n FROM deliveries WHERE message_seq=?',
       message.seq,
     )?.n ?? 0;
-  return reply({ message: saved, replayed: true, delivery: { recipient_count: count } });
+  return reply({
+    message: saved,
+    replayed: true,
+    ...confirmation,
+    delivery: { recipient_count: count },
+  });
 }
 const deliverySummary = z.object({
   recipient_count: z.int().nonnegative(),
@@ -171,6 +240,11 @@ export const sendMessage = operation({
   client: 'send_message',
   headers: {
     ...turnHeader,
+    'X-OpenRelay-Ack-Input': {
+      schema: identifier,
+      description:
+        'Native listener only. Acknowledge the matching claimed input with the saved final reply. Requires its receiver fence, turn, input ID, reply_to and native-reply-<input> key.',
+    },
     'X-OpenRelay-Input': {
       schema: identifier,
       description:
@@ -191,15 +265,28 @@ export const sendMessage = operation({
   responses: {
     200: {
       description: 'Identical send replay',
-      schema: z.object({ message: Message, replayed: z.literal(true), delivery: deliverySummary }),
+      schema: z.object({
+        message: Message,
+        replayed: z.literal(true),
+        delivery: deliverySummary,
+        acknowledged_input: identifier.optional(),
+        ...attention,
+      }),
     },
     201: {
-      schema: z.object({ message: Message, replayed: z.boolean(), delivery: deliverySummary }),
+      schema: z.object({
+        message: Message,
+        replayed: z.boolean(),
+        delivery: deliverySummary,
+        acknowledged_input: identifier.optional(),
+        ...attention,
+      }),
     },
   },
   async run(c, { body: send, key }) {
     const { env, p } = c;
     const requestHash = sendHash(send);
+    const input = requestedAck(c, send, key);
     // Compare before resolving participants so retries remain valid after an agent is disabled.
     // Retries retain their original deliveries, including historical quiet flags.
     const committed = receiverWrite(c, () => {
@@ -212,8 +299,9 @@ export const sendMessage = operation({
       );
       if (existing !== null) {
         sameRequest(existing, requestHash, 'This key was already used for a different request.');
-        bindManagedReply(c, send, { id: existing.id, thread_id: existing.thread_id, replay: true });
-        return { existing: decodeMessage(existing) };
+        const message = decodeMessage(existing);
+        const confirmation = bindReply(c, send, { message, replay: true, input });
+        return { existing: message, confirmation };
       }
       if (send.nullParent)
         fail(
@@ -234,10 +322,12 @@ export const sendMessage = operation({
         idempotency_key: key,
         request_hash: requestHash,
       });
-      bindManagedReply(c, send, sent);
-      return { sent, plan, delivery: deliverySummaryFor(env, send, plan) };
+      const confirmation = bindReply(c, send, { message: sent, replay: false, input });
+      return { sent, plan, confirmation, delivery: deliverySummaryFor(env, send, plan) };
     });
-    if (committed.existing !== undefined) return resend(c, committed.existing);
+    if (input !== undefined) env.RECEIVER_WAIT?.notify(p.id);
+    if (committed.existing !== undefined)
+      return resend(c, committed.existing, committed.confirmation);
     const { sent, plan, delivery } = committed;
     if (delivery.warning)
       console.warn(
@@ -252,7 +342,7 @@ export const sendMessage = operation({
       recipients: plan.recipients,
       replayed: false,
     });
-    return reply({ message: sent, replayed: false, delivery }, 201);
+    return reply({ message: sent, replayed: false, delivery, ...committed.confirmation }, 201);
   },
   mcp: {
     readOnly: false,
@@ -304,6 +394,11 @@ export const sendMessage = operation({
         .optional()
         .describe('Optional reply guard. Reject a changed recipient set.'),
       attempt: z.uuid().optional(),
+      acknowledge_input: identifier
+        .optional()
+        .describe(
+          'Only for a final answer to one claimed input. Set to reply_to and supply attempt. Check acknowledged_input before skipping the separate ACK.',
+        ),
       input_id: identifier
         .optional()
         .describe(
@@ -317,10 +412,9 @@ export const sendMessage = operation({
       key: idempotency_key,
     }),
     // The sender has its content already; echoing it back only spends context.
-    present: ({ message: { content: _content, ...message }, replayed, delivery }) => ({
+    present: ({ message: { content: _content, ...message }, ...result }) => ({
       message,
-      replayed,
-      delivery,
+      ...result,
     }),
   },
 });

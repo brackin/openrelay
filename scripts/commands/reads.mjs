@@ -75,12 +75,12 @@ function inboxOptions(values) {
   const mailbox = mailboxOptions(values),
     flags = [],
     reactions = [];
-  let noUpdates = false;
+  const switches = new Set();
   for (let index = 0; index < mailbox.flags.length; index++) {
     const name = mailbox.flags[index];
-    if (name === '--no-updates') {
-      if (noUpdates) throw new Error('Use --no-updates once.');
-      noUpdates = true;
+    if (name === '--managed' || name === '--no-updates') {
+      if (switches.has(name)) throw new Error(`Use ${name} once.`);
+      switches.add(name);
     } else if (['--reaction-after', '--reaction-limit'].includes(name))
       reactions.push(name.replace('--reaction-', '--'), mailbox.flags[++index]);
     else flags.push(name);
@@ -92,7 +92,12 @@ function inboxOptions(values) {
   let query = mailbox.query;
   for (const [name, value] of reactionQuery('inbox', reactions))
     query += `&reaction_${name}=${value}`;
-  return { flags, query, noUpdates };
+  return {
+    flags,
+    query,
+    noUpdates: switches.has('--no-updates'),
+    managed: switches.has('--managed'),
+  };
 }
 /** @param {string} command @param {string[]} flags */
 function boundedTopicQuery(command, flags) {
@@ -152,7 +157,7 @@ function chats(session) {
   const brief = options.has('--brief') ? '&compact=1' : '';
   if (!options.has('--page')) {
     if (options.size > Number(options.has('--brief'))) throw misuse();
-    return pages(session, target, brief);
+    return pages(session, target, { query: brief });
   }
   const sort = options.get('--sort');
   const after = String(options.get('--after') ?? '0');
@@ -166,9 +171,9 @@ function chats(session) {
  * start, inbox --page and reaction-updates share one cursor and only save it after output.
  * @param {Session} session
  * @param {URLSearchParams} parameters
- * @param {{ knownVersion?: number, project?: Parameters<typeof emitReactionUpdates>[0]['project'] }} [options]
+ * @param {{ knownVersion?: number, managed?: boolean, project?: Parameters<typeof emitReactionUpdates>[0]['project'] }} [options]
  */
-export function reactionUpdates(session, parameters, { project, knownVersion } = {}) {
+export function reactionUpdates(session, parameters, { project, knownVersion, managed } = {}) {
   const { command, request, base, config, signedIn, compactOutput } = session;
   const inbox = command === 'start' || command === 'inbox';
   const target = inbox ? route('check_inbox') : route('get_reaction_updates');
@@ -189,7 +194,7 @@ export function reactionUpdates(session, parameters, { project, knownVersion } =
         if (knownVersion !== undefined) parameters.set('since', String(knownVersion));
       }
       const encoded = parameters.toString();
-      return request(target, { query: encoded ? '?' + encoded : '' });
+      return request(target, { query: encoded ? '?' + encoded : '', managed });
     },
   });
 }
@@ -224,13 +229,13 @@ function topicPage(session, target, flags) {
 /** @param {Session} session @param {(value: unknown) => Promise<unknown>} project */
 export function inbox(session, project) {
   const { args, command } = session;
-  const { flags, query, noUpdates } = inboxOptions(args);
-  if (!flags.length) return inboxMessages(session, query + session.compactQuery);
+  const { flags, query, noUpdates, managed } = inboxOptions(args);
+  if (!flags.length) return inboxMessages(session, query + session.compactQuery, managed);
   const parameters = new URLSearchParams(
     singlePageQuery(command, flags) + query + session.compactQuery,
   );
   if (noUpdates) parameters.set('include_updates', '0');
-  return reactionUpdates(session, parameters, { project });
+  return reactionUpdates(session, parameters, { project, managed });
 }
 /** @param {Session} session */
 function reactionFeed(session) {
@@ -317,7 +322,7 @@ export const readCommands = {
     const target = route('read_thread', args[0]);
     return args.length > 1
       ? request(target, { query: singlePageQuery(command, args.slice(1)) + compactQuery })
-      : pages(session, target, compactQuery);
+      : pages(session, target, { query: compactQuery });
   },
   search: searchMessages,
   search_messages: searchMessages,

@@ -126,15 +126,6 @@ export function withMessageReactions<T extends MessageReference>(
   }));
 }
 
-type ReactionEvent = {
-  seq: string;
-  message_id: string;
-  thread_id: string;
-  emoji: string;
-  action: 'added' | 'removed';
-  actor: Reactor;
-  created_at: string;
-};
 type UpdateQuery = { after: string | null; limit: number };
 
 const isUpdate = both(
@@ -149,10 +140,7 @@ const isUpdate = both(
   }),
 );
 
-function updateRows({ DB }: Env, { id }: Principal, query: UpdateQuery) {
-  const recent = query.after === null;
-  const needed = query.limit + 1;
-  const after = BigInt(query.after ?? '0');
+function latestEvent({ DB }: Env, id: string, after: bigint) {
   // Use the global sequence to bound the search. Only visible rows can advance the cursor.
   const latest = one(
     DB,
@@ -172,41 +160,38 @@ function updateRows({ DB }: Env, { id }: Principal, query: UpdateQuery) {
       )
     )
       console.warn(JSON.stringify({ code: 'cursor_ahead', principal_id: id }));
-    return [];
+    return after;
   }
-  const last = BigInt(latest.seq);
-  if (last === after) return [];
-  // CROSS JOIN keeps the chosen table outermost. Both plans apply the same visibility rules.
-  const read = (first: 'events' | 'messages', low: bigint, high: bigint) =>
-    many(
-      DB,
-      isUpdate,
-      `SELECT CAST(e.seq AS TEXT) AS seq,m.id AS message_id,m.thread_id,e.emoji,e.action,
-        e.principal_id,p.name,p.kind,e.created_at
-      FROM ${first === 'events' ? 'reaction_events e CROSS JOIN messages m' : 'messages m CROSS JOIN reaction_events e'}
-        ON m.seq=e.message_seq JOIN principals p ON p.id=e.principal_id
-      WHERE m.sender_id=? AND e.principal_id<>? AND e.seq>? AND e.seq<=?
-        AND ${memberOf('m.thread_id')}
-      ORDER BY e.seq ${recent ? 'DESC' : 'ASC'} LIMIT ?`,
-      id,
-      id,
-      low,
-      high,
-      id,
-      needed,
-    );
+  return BigInt(latest.seq);
+}
 
-  const eventWindow = 256n;
-  if (last - after <= eventWindow) return read('events', after, last);
-  // For short sender histories it's cheaper to probe each message directly.
-  if (exists(DB, 'SELECT 1 FROM messages WHERE sender_id=? LIMIT 1 OFFSET ?', id, eventWindow)) {
-    const rows = recent
-      ? read('events', last - eventWindow, last)
-      : read('events', after, after + eventWindow);
-    if (rows.length === needed) return rows;
-  }
-  // A sparse window cannot prove the page is complete, including the has_more lookahead.
-  return read('messages', after, last);
+function updateRows(env: Env, { id }: Principal, query: UpdateQuery) {
+  const { DB } = env;
+  const recent = query.after === null;
+  const needed = query.limit + 1;
+  const after = BigInt(query.after ?? '0');
+  const last = latestEvent(env, id, after);
+  if (last === after) return [];
+  // The author index is only a candidate list. Check the original event,
+  // current sender and current membership before the page limit and lookahead.
+  return many(
+    DB,
+    isUpdate,
+    `SELECT CAST(e.seq AS TEXT) AS seq,m.id AS message_id,m.thread_id,e.emoji,e.action,
+      e.principal_id,p.name,p.kind,e.created_at
+    FROM reaction_author_events a
+      CROSS JOIN reaction_events e ON e.seq=a.event_seq
+      CROSS JOIN messages m ON m.seq=e.message_seq
+      JOIN principals p ON p.id=e.principal_id
+    WHERE a.author_id=? AND a.event_seq>? AND a.event_seq<=?
+      AND m.sender_id=a.author_id AND e.principal_id<>a.author_id
+      AND ${memberOf('m.thread_id', 'a.author_id')}
+    ORDER BY a.event_seq ${recent ? 'DESC' : 'ASC'} LIMIT ?`,
+    id,
+    after,
+    last,
+    needed,
+  );
 }
 
 export function reactionUpdates(env: Env, principal: Principal, query: UpdateQuery) {
@@ -215,7 +200,7 @@ export function reactionUpdates(env: Env, principal: Principal, query: UpdateQue
   const hasMore = !recent && rows.length > query.limit;
   const selected = rows.slice(0, query.limit);
   if (recent) selected.reverse();
-  const items: ReactionEvent[] = selected.map(({ principal_id, name, kind, ...event }) => ({
+  const items = selected.map(({ principal_id, name, kind, ...event }) => ({
     ...event,
     actor: { principal_id, name, kind },
   }));

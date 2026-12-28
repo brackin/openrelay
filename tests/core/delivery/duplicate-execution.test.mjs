@@ -408,7 +408,69 @@ test('the last human contribution is bounded by the claimed input and its own to
   }
 });
 
-test('a claim can stop at the newest eligible human without scanning the channel or sorting a topic', async (t) => {
+test('a claim uses sequence order across humans even when timestamps tie and a sender left', async (t) => {
+  const f = await conversationFixture(t);
+  const root = await f.createMessage({ thread_id: 'thr_team' }, f.b);
+  const agentOnly = await f.createMessage({ reply_to: root.id }, f.b);
+  const person = await f.identity('other_human', 'human');
+  f.db
+    .prepare("INSERT INTO thread_members(thread_id,principal_id) VALUES('thr_team',?)")
+    .run(person.id);
+  const owner = await f.createMessage({ reply_to: root.id }, f.owner);
+  const human = await f.createMessage({ reply_to: root.id }, person);
+  const tail = await f.createMessage({ reply_to: root.id }, f.b);
+  await f.createMessage({ reply_to: root.id }, f.owner);
+  f.db.prepare("UPDATE messages SET created_at='2026-01-01T00:00:00.000Z'").run();
+  f.db
+    .prepare("DELETE FROM thread_members WHERE thread_id='thr_team' AND principal_id=?")
+    .run(person.id);
+  for (const [input, epoch] of [
+    [agentOnly, 0],
+    [owner, owner.seq],
+    [human, human.seq],
+    [tail, human.seq],
+  ]) {
+    assert.equal(await claim(f, input, f.a, crypto.randomUUID()), 'claimed');
+    assert.equal(
+      f.db.prepare('SELECT human_seq FROM delivery_turns WHERE message_seq=?').get(input.seq)
+        .human_seq,
+      epoch,
+    );
+  }
+});
+
+test('a human input or fresh topic sets the turn budget without seeking earlier contributors', async (t) => {
+  const f = await conversationFixture(t);
+  const root = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+  const person = await f.identity('topic_author', 'human');
+  f.db
+    .prepare("INSERT INTO thread_members(thread_id,principal_id) VALUES('thr_team',?)")
+    .run(person.id);
+  const human = await f.createMessage({ reply_to: root.id }, person);
+  const other = await f.createMessage({ thread_id: 'thr_team' }, f.b);
+  const tail = await f.createMessage({ reply_to: root.id }, f.b);
+  const prepare = f.db.prepare.bind(f.db);
+  let histories = 0;
+  t.mock.method(f.db, 'prepare', (sql) => {
+    if (sql.includes('messages_sender_topic')) histories++;
+    return prepare(sql);
+  });
+  const epoch = prepare('SELECT human_seq FROM delivery_turns WHERE message_seq=?');
+  for (const [input, seed] of [
+    [human, human.seq],
+    [root, root.seq],
+    [other, 0],
+  ]) {
+    assert.equal(await claim(f, input, f.a, crypto.randomUUID()), 'claimed');
+    assert.equal(epoch.get(input.seq).human_seq, seed);
+    assert.equal(histories, 0);
+  }
+  assert.equal(await claim(f, tail, f.a, crypto.randomUUID()), 'claimed');
+  assert.equal(epoch.get(tail.seq).human_seq, human.seq);
+  assert.equal(histories, 1);
+});
+
+test('a claim seeks the last reply per human without walking agent-only topic history', async (t) => {
   const f = await conversationFixture(t);
   const root = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
   const input = await f.createMessage({ reply_to: root.id }, f.b);
@@ -425,6 +487,10 @@ test('a claim can stop at the newest eligible human without scanning the channel
     .all()
     .map((row) => row.detail)
     .join('\n');
-  assert.match(plan, /SEARCH .* USING INDEX messages_topic /);
-  assert.doesNotMatch(plan, /SCAN |TEMP B-TREE/);
+  assert.match(
+    plan,
+    /SEARCH .* USING INDEX messages_sender_topic \(sender_id=\? AND topic_root_id=\? AND (?:rowid|seq)<\?\)/,
+  );
+  assert.equal(plan.match(/messages_sender_topic/g)?.length, 1, 'one indexed seek per human');
+  assert.doesNotMatch(plan, /SCAN m\b|TEMP B-TREE/);
 });

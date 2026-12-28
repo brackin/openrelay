@@ -247,24 +247,45 @@ function warnSkippedPending(db: Db, principal: string, options: InboxOptions) {
     console.warn(JSON.stringify({ code: 'inbox_cursor_skipped_pending', principal_id: principal }));
 }
 
+function inboxSource({ turn, managed, attention_only, include_acked }: InboxOptions) {
+  // Start a scoped read at the attempt even when the recipient has a long backlog.
+  if (turn !== undefined)
+    return {
+      keys: 'd',
+      source: `delivery_turns w INDEXED BY turns_attempt
+       CROSS JOIN deliveries d ON d.recipient_id=w.recipient_id AND d.message_seq=w.message_seq
+       CROSS JOIN messages m ON m.seq=d.message_seq
+       WHERE w.recipient_id=? AND w.message_seq>? AND w.attempt=?
+         AND w.revision=COALESCE((SELECT MAX(id) FROM message_edits WHERE message_id=m.id),0)`,
+    };
+
+  // Managed attention starts at the remaining keys, skipping even a long run
+  // of reservations. The delivery and turn still decide eligibility.
+  const unclaimed = managed && attention_only && !include_acked;
+  const keys = unclaimed ? 'a' : 'd';
+  const deliveries = unclaimed
+    ? 'unclaimed_attention a CROSS JOIN deliveries d USING (recipient_id,message_seq)'
+    : 'deliveries d';
+  return {
+    keys,
+    source: `${deliveries} JOIN messages m ON m.seq = d.message_seq
+       WHERE ${keys}.recipient_id = ? AND ${keys}.message_seq > ?
+       ${managed ? 'AND NOT EXISTS (SELECT 1 FROM delivery_turns w WHERE w.recipient_id=d.recipient_id AND w.message_seq=d.message_seq)' : ''}`,
+  };
+}
+
 export function listInbox(db: Db, principal: string, options: InboxOptions) {
-  const { after, limit, include_acked, attention_only, turn, managed } = options;
+  const { after, limit, include_acked, attention_only, turn } = options;
   const cursor = Number(after);
+  const { source, keys } = inboxSource(options);
   const rows = many(
     db,
     both(isMessageRow, shape({ acked_at: maybe(text) })),
-    `SELECT m.*, d.acked_at, (SELECT MAX(id) FROM message_edits WHERE message_id=m.id) revision FROM deliveries d
-    JOIN messages m ON m.seq = d.message_seq
-    WHERE d.recipient_id = ? AND d.message_seq > ? ${include_acked ? '' : 'AND d.acked_at IS NULL'}
+    `SELECT m.*, d.acked_at, (SELECT MAX(id) FROM message_edits WHERE message_id=m.id) revision
+    FROM ${source}
+    ${include_acked ? '' : 'AND d.acked_at IS NULL'}
     ${attention_only ? 'AND d.wake_requested = 1' : ''}
-    ${
-      turn !== undefined
-        ? 'AND EXISTS (SELECT 1 FROM delivery_turns w WHERE w.recipient_id=d.recipient_id AND w.message_seq=d.message_seq AND w.attempt=? AND w.revision=COALESCE((SELECT MAX(id) FROM message_edits WHERE message_id=m.id),0))'
-        : managed
-          ? 'AND NOT EXISTS (SELECT 1 FROM delivery_turns w WHERE w.recipient_id=d.recipient_id AND w.message_seq=d.message_seq)'
-          : ''
-    }
-    ORDER BY d.message_seq ASC LIMIT ?`,
+    ORDER BY ${keys}.message_seq ASC LIMIT ?`,
     principal,
     cursor,
     ...(turn === undefined ? [] : [turn]),
@@ -308,7 +329,7 @@ export function messageHistory(
 }
 
 export function ackMessage(db: Db, id: string, principal: string) {
-  const receipt = shape({ acked_at: text });
+  const receipt = shape({ acked_at: text, message_seq: num });
   const delivery =
     'WHERE recipient_id = ? AND message_seq = (SELECT seq FROM messages WHERE id = ?)';
   return (
@@ -316,11 +337,9 @@ export function ackMessage(db: Db, id: string, principal: string) {
       db,
       receipt,
       `UPDATE deliveries SET acked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-      ${delivery} AND acked_at IS NULL RETURNING acked_at`,
+      ${delivery} AND acked_at IS NULL RETURNING acked_at,message_seq`,
       principal,
       id,
-    )?.acked_at ??
-    one(db, receipt, `SELECT acked_at FROM deliveries ${delivery}`, principal, id)?.acked_at ??
-    null
+    ) ?? one(db, receipt, `SELECT acked_at,message_seq FROM deliveries ${delivery}`, principal, id)
   );
 }

@@ -5,7 +5,8 @@
 /**
  * @typedef {{ items: Message[], next_cursor: string, has_more: boolean }} Page
  * @typedef {{ items: Map<string, Message>, olderCursor: string, hasOlder: boolean, latestSeq: number,
- *   loaded: boolean, busy: boolean, settled?: Promise<void>, root?: { seq: number } }} PagedHistory
+ *   loaded: boolean, busy: boolean, moreLatest?: boolean, settled?: Promise<void>,
+ *   readingOlder?: Promise<void>, root?: { seq: number } }} PagedHistory
  * @typedef {'initial' | 'latest' | 'older'} PageMode
  */
 
@@ -20,12 +21,12 @@ export const emptyHistory = () => ({
 });
 
 /**
- * The mode a load runs in, or its result when there is nothing to load: false while another load
- * runs, true when no older page remains. A history not loaded yet starts with its newest page.
+ * Initial history establishes both cursors. Once loaded, new arrivals can pass
+ * an older page in flight. Two readers must never advance the same cursor.
  * @param {PagedHistory} view @param {PageMode} mode @returns {PageMode | boolean}
  */
 function loadMode(view, mode) {
-  if (view.busy) return false;
+  if (view.busy || (view.readingOlder && mode !== 'latest')) return false;
   if (!view.loaded) return 'initial';
   if (mode === 'older' && !view.hasOlder) return true;
   return mode;
@@ -57,12 +58,13 @@ export function mergeMessages(items, messages) {
 }
 
 /**
- * Merges a page into the history by ID and returns how many of its items the history lacked.
+ * Merges a page by ID, reporting new items and whether a further read can advance.
  * Older and initial pages move the older cursor; newer and initial pages advance the latest
  * sequence.
  * @param {PagedHistory} view @param {PageMode} mode @param {Page} page
  */
 function mergePage(view, mode, page) {
+  const previous = view.latestSeq;
   const added = mergeMessages(view.items, page.items);
   if (mode !== 'latest') {
     view.olderCursor = page.next_cursor;
@@ -76,51 +78,67 @@ function mergePage(view, mode, page) {
       0,
     );
   view.loaded = true;
-  return added;
+  const more = mode === 'latest' && page.has_more;
+  // A stagnant cursor is an incomplete read, not a reason to spin.
+  return { added, more, canContinue: more && view.latestSeq > previous };
 }
 /**
- * Marks a history busy, with a settled promise for those waiting on it, and shows an initial
- * load's placeholder. Returns the function that settles it.
+ * A message jump may be waiting on either cursor. Keep the shared controls
+ * busy until the last outstanding page has finished.
  * @param {PagedHistory} view @param {PageMode} mode
- * @param {{ list: HTMLElement, more: HTMLButtonElement, initial?: () => void }} parts
+ * @param {HistoryOptions} parts
  */
-function holdHistory(view, mode, { list, more, initial }) {
+function holdHistory(view, mode, { list, more, initial, valid }) {
   /** @type {() => void} */ let settled = () => {};
-  view.settled = new Promise((resolve) => {
+  /** @type {Promise<void>} */
+  const pending = new Promise((resolve) => {
     settled = resolve;
   });
-  view.busy = true;
+  const older = mode === 'older';
+  if (older) view.readingOlder = pending;
+  else {
+    view.settled = pending;
+    view.busy = true;
+    view.moreLatest = false;
+  }
   list.setAttribute('aria-busy', 'true');
   more.disabled = true;
   if (mode === 'initial') initial?.();
-  return settled;
-}
-/** @param {PagedHistory} view @param {HTMLElement} list @param {HTMLButtonElement} more */
-function releaseHistory(view, list, more) {
-  view.busy = false;
-  list.setAttribute('aria-busy', 'false');
-  more.disabled = false;
+  return () => {
+    settled();
+    if (older) view.readingOlder = undefined;
+    else view.busy = false;
+    if (!valid() || view.busy || view.readingOlder) return;
+    list.setAttribute('aria-busy', 'false');
+    more.disabled = false;
+  };
 }
 
 /**
  * @typedef {{ list: HTMLElement, more: HTMLButtonElement, pageSize: number, valid: () => boolean,
- *   request: (query: string) => Promise<any>, accept: (result: any) => Page,
+ *   first?: unknown, request: (query: string) => Promise<any>, accept: (result: any) => Page,
  *   initial?: () => void, finish: (mode: PageMode, added: boolean) => unknown }} HistoryOptions
  */
 /** @param {PagedHistory} view @param {PageMode} mode @param {HistoryOptions} options */
-async function readBatch(view, mode, { pageSize, valid, request, accept, finish }) {
+async function readBatch(view, mode, { pageSize, valid, first, request, accept, finish }) {
   let added = 0,
     pages = 0,
-    again = false;
+    batch;
   try {
     do {
-      const result = await request(pageQuery(view, mode, pageSize));
-      if (!valid()) return false;
-      const page = accept(result);
-      added += mergePage(view, mode, page);
-      again = mode === 'latest' && page.has_more;
-      pages++;
-    } while (again && pages < 5);
+      // A change snapshot may already carry the first ascending page.
+      const result = first ?? (await request(pageQuery(view, mode, pageSize)));
+      first = undefined;
+      if (!valid()) return;
+      batch = mergePage(view, mode, accept(result));
+      added += batch.added;
+      // Show the first page before another round trip. Batch the remaining
+      // paints so a long backlog doesn't repeatedly lay out the transcript.
+      if (++pages === 1 && batch.canContinue) {
+        added = 0;
+        await finish(mode, batch.added > 0);
+      }
+    } while (batch.canContinue && pages < 5);
   } catch (error) {
     // The cursor already covers successful pages. Show them now even if the
     // connection drops, then let the next sync resume at the failed page.
@@ -128,7 +146,7 @@ async function readBatch(view, mode, { pageSize, valid, request, accept, finish 
     throw error;
   }
   await finish(mode, added > 0);
-  return valid() && !again;
+  return batch;
 }
 
 /**
@@ -144,14 +162,17 @@ async function readBatch(view, mode, { pageSize, valid, request, accept, finish 
 export async function loadPages(view, requested, options) {
   const mode = loadMode(view, requested);
   if (typeof mode === 'boolean') return mode;
+  if (mode !== 'latest' && options.first) options = { ...options, first: undefined };
   const settled = holdHistory(view, mode, options);
   try {
-    return await readBatch(view, mode, options);
+    const batch = await readBatch(view, mode, options);
+    if (!batch || !options.valid()) return false;
+    if (mode !== 'older') view.moreLatest = batch.canContinue;
+    return !batch.more;
   } catch (error) {
     if (options.valid()) throw error;
     return false;
   } finally {
     settled();
-    if (options.valid()) releaseHistory(view, options.list, options.more);
   }
 }

@@ -1,5 +1,6 @@
 // Acknowledging delivered messages: one by its path, or up to 50 in one request (the MCP tool's form).
 import * as z from 'zod/v4';
+import { exists } from '../db';
 import { guardDelivery } from '../delivery/turns';
 import { ackMessage } from '../store';
 import { fail } from '../security';
@@ -12,10 +13,36 @@ import {
   reply,
   pathId,
   type Operation,
+  type SignedIn,
 } from '../operations';
 import { date, id } from '../api-schemas';
 
 const acknowledgment = z.object({ message_id: id, acked_at: date });
+export const attention = {
+  new_attention: z
+    .literal(true)
+    .optional()
+    .describe(
+      'On a claimed ACK, a newer attention delivery is still unclaimed. A hosted worker can make another managed attention scan from the beginning.',
+    ),
+};
+
+// A hosted worker may have finished the last page before the next message arrived.
+// This hint never retrieves a body, reserves more work or cancels a queued wake.
+export function followUp({ env, p, request }: SignedIn, after: number) {
+  if (!after || p.kind !== 'agent' || !request.headers.has('X-OpenRelay-Turn')) return {};
+  const pending = exists(
+    env.DB,
+    `SELECT 1 FROM unclaimed_attention a CROSS JOIN deliveries d USING (recipient_id,message_seq)
+     WHERE a.recipient_id=? AND a.message_seq>? AND d.acked_at IS NULL AND d.wake_requested=1
+       AND NOT EXISTS (SELECT 1 FROM delivery_turns w
+         WHERE w.recipient_id=d.recipient_id AND w.message_seq=d.message_seq)
+     LIMIT 1`,
+    p.id,
+    after,
+  );
+  return pending ? { new_attention: true as const } : {};
+}
 
 const acknowledgeMessage = operation({
   client: 'ack_message',
@@ -29,15 +56,20 @@ const acknowledgeMessage = operation({
   summary: 'Acknowledge processing as the delivery recipient',
   description:
     'Idempotent. Fetching or advancing a cursor does not acknowledge. An optional stale receiver fence returns 409 receiver_lease_lost.',
-  responses: acknowledgment,
+  responses: acknowledgment.extend(attention),
   run(c, { params }) {
     const { env, p } = c;
-    const ackedAt = receiverWrite(c, () => {
+    const receipt = receiverWrite(c, () => {
       guardDelivery(c, params.id);
       return ackMessage(env.DB, params.id, p.id);
     });
-    if (ackedAt === null) fail(404, 'not_found', 'Message was not delivered to you.');
-    return reply({ message_id: params.id, acked_at: ackedAt });
+    if (receipt === null) fail(404, 'not_found', 'Message was not delivered to you.');
+    env.RECEIVER_WAIT?.notify(p.id);
+    return reply({
+      message_id: params.id,
+      acked_at: receipt.acked_at,
+      ...followUp(c, receipt.message_seq),
+    });
   },
 });
 
@@ -63,29 +95,35 @@ const acknowledgeMessages = operation({
   responses: z.object({
     acked: z.array(acknowledgment),
     not_delivered: z.array(id),
+    ...attention,
   }),
   run(c, { body }) {
     const { env, p } = c;
     const acked: z.infer<typeof acknowledgment>[] = [],
       notDelivered: string[] = [];
     const ids = new Set(body.message_ids);
+    let latest = 0;
     const acknowledge = () => {
       for (const messageId of ids) {
         guardDelivery(c, messageId);
-        const ackedAt = ackMessage(env.DB, messageId, p.id);
-        if (ackedAt === null) notDelivered.push(messageId);
-        else acked.push({ message_id: messageId, acked_at: ackedAt });
+        const receipt = ackMessage(env.DB, messageId, p.id);
+        if (receipt === null) notDelivered.push(messageId);
+        else {
+          latest = Math.max(latest, receipt.message_seq);
+          acked.push({ message_id: messageId, acked_at: receipt.acked_at });
+        }
       }
     };
     receiverWrite(c, acknowledge);
-    return reply({ acked, not_delivered: notDelivered });
+    if (acked.length) env.RECEIVER_WAIT?.notify(p.id);
+    return reply({ acked, not_delivered: notDelivered, ...followUp(c, latest) });
   },
   mcp: {
     readOnly: false,
     idempotent: true,
     description:
       'Mark messages delivered to you as handled, once you have dealt with them: give message_ids (up to 50) or one message_id. ' +
-      'Reading alone does not acknowledge a message.',
+      'Reading alone does not acknowledge a message. On new_attention:true, hosted workers can rescan with start(attention_only:true, managed:true).',
     args: {
       attempt: z.uuid().optional(),
       expected_revision: z
@@ -107,7 +145,10 @@ const acknowledgeMessages = operation({
     present: (result, { message_ids, message_id }) =>
       message_ids !== undefined || message_id === undefined
         ? result
-        : (result.acked[0] ?? fail(404, 'not_found', 'Message was not delivered to you.')),
+        : {
+            ...(result.acked[0] ?? fail(404, 'not_found', 'Message was not delivered to you.')),
+            ...(result.new_attention ? { new_attention: true } : {}),
+          },
   },
 });
 

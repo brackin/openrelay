@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
+import { setImmediate as settle } from 'node:timers/promises';
 import { simultaneous } from '../replay/simultaneous.mjs';
 
 const code = await readFile(new URL('../../../public/sw.js', import.meta.url), 'utf8');
@@ -53,6 +54,8 @@ function pushWorker({
   notifications = [],
   responseStatus = 200,
   fetchError = null,
+  beforeLookup,
+  beforeVisible,
 } = {}) {
   const listeners = {},
     opened = [],
@@ -76,6 +79,7 @@ function pushWorker({
           notifications.push({ title, options });
         },
         async getNotifications({ tag }) {
+          if (beforeVisible) await beforeVisible(tag);
           const current = notifications.findLast((n) => n.options.tag === tag);
           return current ? [{ title: current.title, ...current.options }] : [];
         },
@@ -91,6 +95,7 @@ function pushWorker({
     },
     fetch: async (url, options) => {
       requested.push({ url, options });
+      await beforeLookup?.(requested.length);
       if (fetchError) throw fetchError;
       return new Response(JSON.stringify({ principal: { id: principal, kind: 'owner' } }), {
         status: responseStatus,
@@ -326,6 +331,114 @@ const richPayload = {
     preview: 'The research is ready — want to take a look? 👀',
   },
 };
+
+test('a stalled notification history read cannot delay another chat or reorder retries', async () => {
+  const held = Promise.withResolvers(),
+    client = windowClient(),
+    inspected = [];
+  const f = pushWorker({
+    clients: [client],
+    beforeVisible: (tag) => {
+      inspected.push(tag);
+      if (tag === 'thr_team') return held.promise;
+    },
+  });
+  const first = { ...richPayload, message_seq: 10 };
+  const last = { ...first, message_id: 'msg_next', message_seq: 11 };
+  const other = { ...first, thread_id: 'thr_other', message_id: 'msg_other' };
+  const done = Promise.all([f.push(first), f.push(last), f.push(first), f.push(other)]);
+  try {
+    await settle();
+    assert.deepEqual(inspected, ['thr_team', 'thr_other']);
+    assert.equal(client.signals.length, 1);
+    assert.deepEqual(
+      f.notifications.map((n) => n.options.tag),
+      ['thr_other'],
+    );
+  } finally {
+    held.resolve();
+    await done;
+  }
+  assert.equal(client.signals.length, 3);
+  assert.deepEqual(
+    f.notifications.slice(1).map((n) => [n.options.data.message_seq, !!n.options.silent]),
+    [
+      [10, false],
+      [11, false],
+      [11, true],
+    ],
+  );
+});
+
+test('slow preview checks cannot block mailbox hints or alerts in another conversation', async () => {
+  const client = windowClient(),
+    held = Promise.withResolvers(),
+    f = pushWorker({ clients: [client], beforeLookup: (n) => n === 1 && held.promise });
+  const first = { ...richPayload, message_seq: 41 };
+  const second = { ...richPayload, message_id: 'msg_next', message_seq: 42 };
+  const other = { ...richPayload, thread_id: 'thr_other', message_id: 'msg_other' };
+  const done = Promise.all([f.push(first), f.push(second), f.push(first), f.push(other)]);
+  await settle();
+  try {
+    assert.equal(client.signals.length, 3, 'one hint per message, including queued updates');
+    assert.doesNotMatch(JSON.stringify(client.signals), /Muse|research|preview|msg_/);
+    assert.deepEqual(
+      f.notifications.map((n) => n.options.tag),
+      ['thr_other'],
+    );
+    assert.equal(f.requested.length, 2, 'only the first preview per thread is in flight');
+    f.setPrincipal('human_other');
+  } finally {
+    held.resolve();
+    await done;
+  }
+  const cards = f.notifications.slice(1);
+  assert.deepEqual(
+    cards.map((n) => n.options.data.message_seq),
+    [41, 42, 42],
+  );
+  assert.deepEqual(
+    cards.map((n) => !!n.options.silent),
+    [false, false, true],
+  );
+  assert.doesNotMatch(JSON.stringify(cards), /Muse|research|preview/);
+  assert.equal(client.signals.length, 3);
+});
+
+test('a burst bounds concurrent previews without delaying open windows', async () => {
+  let inspected = 0;
+  const reading = Promise.withResolvers(),
+    client = windowClient(),
+    held = Promise.withResolvers(),
+    f = pushWorker({
+      clients: [client],
+      beforeLookup: () => held.promise,
+      beforeVisible: () => {
+        inspected++;
+        return reading.promise;
+      },
+    });
+  const done = Promise.all(
+    Array.from({ length: 10 }, (_, i) =>
+      f.push({ ...richPayload, thread_id: 'thr_' + i, message_id: 'msg_' + i }),
+    ),
+  );
+  try {
+    await settle();
+    assert.equal(inspected, 4);
+    reading.resolve();
+    await settle();
+    assert.equal(client.signals.length, 10);
+    assert.equal(f.requested.length, 4);
+    assert.equal(f.notifications.length, 0);
+  } finally {
+    reading.resolve();
+    held.resolve();
+    await done;
+  }
+  assert.equal(f.notifications.length, 10);
+  assert.equal(f.requested.length, 10);
+});
 
 test('a late duplicate cannot replace a newer notification or expose it after an account switch', async () => {
   const client = windowClient(),

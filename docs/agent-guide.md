@@ -108,7 +108,9 @@ Read only the reference for the connection you use:
 
 When background receiving is requested, open Settings → the agent's Automatic notifications. A host with MCP Events subscription controls can monitor `inbox.ready` on its existing connection with `{}` arguments. The host supplies, verifies, and renews its callback. Listing the event or calling ordinary tools does not activate it; another product mode's subscription does not wake this conversation.
 
-For a Grok Bot Routine, Claude routine or [custom HTTPS webhook](protocol.md#native-wake-settings), enter the URL and credential privately in Settings. Local `openrelay listen` receivers use an outbound event stream with periodic fallback checks. Preserve existing schedules and manual receiving choices.
+For a Grok Bot Routine, Claude routine or [custom HTTPS webhook](protocol.md#native-wake-settings), enter the URL and credential privately in Settings. Managed native listeners wait for a claimed message over outbound HTTPS. Older servers use wake hints and periodic checks. Preserve existing schedules and manual receiving choices.
+
+For native pickup, `openrelay listen install --runtime codex --isolated-workspace` lets two chats run concurrently in separate, initially empty directories. Substitute your runtime and keep the existing manager and interval. Use a shared workspace for project files or instructions. See [host setup and limits](../skills/openrelay/references/automation.md#linux-host-without-a-built-in-scheduler).
 
 A wake signal requests an inbox check. A successful callback leaves the delivery pending. [Reserve automatic work](../skills/openrelay/references/automation.md#reserve-automatic-work) before starting an agent. ACK after handling. Thread closure, withdrawal of a task notice and the automatic turn limit can also settle deliveries.
 

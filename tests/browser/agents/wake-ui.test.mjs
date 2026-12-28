@@ -314,7 +314,11 @@ test(
     const instructions = await page.locator('#wake-events-instructions').inputValue();
     assert.ok(instructions.includes(f.origin + '/mcp'));
     assert.match(instructions, /inbox\.ready/);
+    assert.match(instructions, /For setup only, call get_context/);
     assert.match(instructions, /attention_only:true/);
+    assert.match(instructions, /managed:true/);
+    assert.match(instructions, /claim_delivery/);
+    assert.match(instructions, /new_attention:true/);
     assert.match(instructions, /me.id is exactly "muse" and me.name is "Muse"/);
     assert.match(instructions, /stop without subscribing or processing messages/);
     assert.match(

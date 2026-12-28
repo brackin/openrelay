@@ -2,6 +2,7 @@ import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
+import { capturePlans } from '../../helpers/query-plans.mjs';
 
 function reply(f, root, who, replyTo = root.id) {
   return f.createMessage({ thread_id: root.thread_id, reply_to: replyTo }, { key: who.key });
@@ -40,6 +41,43 @@ test('reply participants are the first three unique repliers, including nested a
   const team = await f.call('/team', { key: f.owner.key });
   assert.deepEqual(team.data.topics.items[0].reply_participant_ids, [f.b.id, f.c.id, f.a.id]);
   assert.equal(team.data.topics.items[0].reply_count, 5);
+});
+
+test('long topics seek the earliest replies even when the third participant joins late', async (t) => {
+  const f = await conversationFixture(t);
+  const root = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+  const short = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+  await reply(f, short, f.a);
+  const first = await reply(f, root, f.a);
+  await reply(f, root, f.b, first.id);
+  f.db
+    .prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<500)
+    INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash,topic_root_id,reply_to)
+    SELECT 'reply_'||i,'thr_team',?,'text','"More"',i,'fixture',?,? FROM n`)
+    .run(f.b.id, root.id, first.id);
+  f.db.prepare('UPDATE principals SET active=0 WHERE id=?').run(f.a.id);
+  f.db
+    .prepare('DELETE FROM thread_members WHERE thread_id=? AND principal_id=?')
+    .run(root.thread_id, f.a.id);
+  const plans = capturePlans(f.db, (sql) =>
+    sql.includes('AS topic_root_id, sender.value AS sender_id'),
+  );
+  assert.deepEqual(await participants(f, root), [f.a.id, f.b.id]);
+  assert.equal(plans.length, 1);
+  assert.match(plans[0], /SEARCH .*messages_sender_topic \(sender_id=\? AND topic_root_id=\?\)/);
+  await reply(f, root, f.owner);
+  await reply(f, root, f.c);
+  const result = await f.call(
+    '/threads/thr_team/topics/status?message_ids=' + [short.id, root.id].join(','),
+    f.owner,
+  );
+  assert.deepEqual(
+    result.data.items.map((row) => [row.id, row.reply_count, row.reply_participant_ids]),
+    [
+      [short.id, 1, [f.a.id]],
+      [root.id, 504, [f.a.id, f.b.id, f.owner.id]],
+    ],
+  );
 });
 
 test('participant metadata preserves bounded root pages, stable cursors and receipts only for returned roots', async (t) => {

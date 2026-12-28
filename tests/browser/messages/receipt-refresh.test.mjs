@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { hint, startChat } from '../../helpers/chat-browser.mjs';
 import { componentPage } from '../../helpers/browser.mjs';
 import { jsonInit } from '../../helpers/http.mjs';
 import {
@@ -25,6 +26,7 @@ async function waitForReceipt(f, message, label = 'No fetch recorded yet') {
 
 async function arrive(f, content) {
   const message = await f.send(f.muse, content);
+  await hint(f.page);
   await waitForReceipt(f, message);
   return message;
 }
@@ -33,7 +35,7 @@ browserTest('Team reuses the current receipt page only across plain arrivals', a
   const { page, owner, muse, grok } = f;
   const old = await f.send(owner, 'Earlier message');
   await f.api('/messages/' + old.id, muse.token.token);
-  await f.start();
+  await startChat(f);
   await waitForReceipt(f, old, 'Fetched by Muse');
   assert.deepEqual(requested(f), [[old.id]]);
   const first = await arrive(f, 'First arrival');
@@ -52,21 +54,17 @@ browserTest('Team reuses the current receipt page only across plain arrivals', a
   assert.ok(requested(f).flat().includes(old.id));
   assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Fetched by New name');
 
-  // Hold the snapshot so each mutation and the arrival are observed together.
+  // Deliver one hint after both writes. A real SSE echo of the previous
+  // seen mark could otherwise start a snapshot between these mutations.
   for (const change of ['ack', 'read', 'membership']) {
-    const held = await holdRequest(page, '**/api/v1/browser/changes');
     const message = await f.send(muse, 'Alongside ' + change);
-    try {
-      await held.requested;
-      if (change === 'ack') await f.api('/messages/' + old.id + '/ack', grok.token.token, {});
-      if (change === 'read') await f.api('/messages/' + old.id, grok.token.token);
-      if (change === 'membership') {
-        await f.api('/agents', owner.access_key, { name: 'New member' });
-        await f.api('/team?metadata_only=1', owner.access_key);
-      }
-    } finally {
-      held.release();
+    if (change === 'ack') await f.api('/messages/' + old.id + '/ack', grok.token.token, {});
+    if (change === 'read') await f.api('/messages/' + old.id, grok.token.token);
+    if (change === 'membership') {
+      await f.api('/agents', owner.access_key, { name: 'New member' });
+      await f.api('/team?metadata_only=1', owner.access_key);
     }
+    await hint(page);
     // Wait for the actual batch to paint. Working, presence and the human
     // seen mark can keep issuing independent requests after this point.
     await page
@@ -84,6 +82,44 @@ browserTest('Team reuses the current receipt page only across plain arrivals', a
   await f.refresh();
   assert.ok(requested(f).flat().includes(old.id));
 });
+
+for (const heldKind of ['receipts', 'reactions']) {
+  browserTest(
+    'a slow ' + heldKind + ' page does not block the other message details',
+    async (f) => {
+      const { page, owner, muse } = f;
+      const old = await f.send(owner, 'Earlier request');
+      await startChat(f);
+      const fetched = page.locator(
+        '#messages button[data-receipt-message="' + old.id + '"][aria-label="Fetched by Muse"]',
+      );
+      const reacted = page.locator(
+        '#messages [data-reactions-message="' + old.id + '"] [data-reaction-emoji="👍"]',
+      );
+      const held = await holdRequest(page, '**/api/v1/threads/*/' + heldKind + '?*');
+      try {
+        await f.send(muse, 'Start both lookups');
+        await hint(page);
+        const pending = await held.requested;
+        await waitForAppIdle(page, pending);
+        const reaction = await fetch(
+          f.base + '/api/v1/messages/' + old.id + '/reactions',
+          jsonInit({ method: 'PUT', key: muse.token.token, body: { emoji: '👍' } }),
+        );
+        assert.ok(reaction.ok);
+        await f.api('/messages/' + old.id, muse.token.token);
+        await hint(page);
+        const [ready, blocked] = heldKind === 'receipts' ? [reacted, fetched] : [fetched, reacted];
+        await ready.waitFor({ state: 'attached', timeout: 6000 });
+        assert.equal(await blocked.count(), 0);
+      } finally {
+        held.release();
+      }
+      await fetched.waitFor({ state: 'attached' });
+      await reacted.waitFor({ state: 'attached' });
+    },
+  );
+}
 
 browserTest(
   'a failed incremental receipt retries and a queued read still updates the older row',

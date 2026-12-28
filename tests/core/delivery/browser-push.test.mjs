@@ -427,7 +427,7 @@ test('message sends push only to selected human recipients, retain topic routing
   }
 });
 
-test('bounded workers deliver to every eligible endpoint beyond the first 64 subscriptions', async () => {
+test('busy devices cannot monopolize eight workers across 65 subscriptions', async () => {
   const seed = await subscription('https://fcm.googleapis.com/fcm/send/bulk-seed'),
     recipients = [];
   for (let person = 0; person < 5; person++) {
@@ -450,25 +450,41 @@ test('bounded workers deliver to every eligible endpoint beyond the first 64 sub
         'https://fcm.googleapis.com/fcm/send/bulk-' + person + '-' + device,
         seed.keys.p256dh,
         seed.keys.auth,
-        new Date().toISOString(),
+        // All of one person's devices are newer than the next person's.
+        new Date(Date.UTC(2026, 0, 1, person, device)).toISOString(),
       );
   }
   let active = 0,
     maximum = 0;
   const endpoints = new Set();
+  const started = Promise.withResolvers(),
+    release = Promise.withResolvers();
   try {
-    await notifyPush({ DB: db }, recipients, {
+    const sending = notifyPush({ DB: db }, recipients, {
       thread: 'thr_fixture',
       origin,
       send: async (endpoint) => {
         active++;
         maximum = Math.max(maximum, active);
         endpoints.add(endpoint);
-        await new Promise((resolve) => setImmediate(resolve));
+        if (active === 8) started.resolve();
+        await release.promise;
         active--;
         return new Response('', { status: 201 });
       },
     });
+    try {
+      await Promise.race([started.promise, sending]);
+      assert.equal(endpoints.size, 8);
+      // Encryption can finish in any order. The first eight slots should
+      // include the newest device for every recipient, then their next devices.
+      for (const [person] of recipients.entries())
+        assert.ok(endpoints.has('https://fcm.googleapis.com/fcm/send/bulk-' + person + '-12'));
+      for (const endpoint of endpoints) assert.match(endpoint, /-(11|12)$/);
+    } finally {
+      release.resolve();
+      await sending;
+    }
     assert.equal(endpoints.size, 65);
     assert.ok(maximum > 1 && maximum <= 8, 'provider concurrency stays bounded');
   } finally {

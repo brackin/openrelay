@@ -55,6 +55,38 @@ function receiptGroups(messages) {
   }
   return { groups, singles };
 }
+/** @param {PendingMessage[]} messages */
+function receiptRequests(messages) {
+  const { groups, singles } = receiptGroups(messages);
+  /** @type {{thread?:string, ids:string[]}[]} */
+  const requests = [];
+  for (const [thread, ids] of groups) {
+    if (ids.length === 1) {
+      singles.push(ids[0]);
+      continue;
+    }
+    for (let i = 0; i < ids.length; i += THREAD_RECEIPT_LIMIT)
+      requests.push({ thread, ids: ids.slice(i, i + THREAD_RECEIPT_LIMIT) });
+  }
+  for (const id of singles) requests.push({ ids: [id] });
+  return requests;
+}
+
+/** @param {ListenerContext} ctx @param {{thread?:string,ids:string[]}} batch @returns {Promise<Receipt[]>} */
+async function readReceipts(ctx, { thread, ids }) {
+  if (!thread) return [await ctx.api(route('get_message_receipts', ids[0]))];
+  const { items } = await ctx.api(route('get_thread_receipts', thread), {
+    query: '?message_ids=' + ids.map(encodeURIComponent).join(','),
+  });
+  if (
+    !Array.isArray(items) ||
+    items.length !== ids.length ||
+    items.some((row, i) => row?.message_id !== ids[i] || !Array.isArray(row.recipients))
+  )
+    throw new Error('Incomplete thread receipts.');
+  return items;
+}
+
 // Only this identity's delivery ACK counts. A read or a peer's receipt is insufficient.
 /** @param {ListenerContext} ctx @param {PendingMessage[]} messages */
 async function checkReceipts(ctx, messages) {
@@ -67,34 +99,14 @@ async function checkReceipts(ctx, messages) {
     if (delivery.acked_at) progress.acknowledged++;
     else progress.pending = true;
   }
-  const { groups, singles } = receiptGroups(messages);
-  for (const [thread, ids] of groups) {
-    if (ids.length === 1) {
-      singles.push(ids[0]);
-      continue;
-    }
-    for (let i = 0; i < ids.length; i += THREAD_RECEIPT_LIMIT) {
-      const batch = ids.slice(i, i + THREAD_RECEIPT_LIMIT);
-      const { items } = await ctx.api(route('get_thread_receipts', thread), {
-        query: '?message_ids=' + batch.map(encodeURIComponent).join(','),
-      });
-      if (
-        !Array.isArray(items) ||
-        items.length !== batch.length ||
-        items.some((row, i) => row?.message_id !== batch[i] || !Array.isArray(row.recipients))
-      )
-        throw new Error('Incomplete thread receipts.');
-      items.forEach(record);
-    }
-  }
-  for (let i = 0; i < singles.length; i += RECEIPT_BATCH_SIZE) {
-    const batch = singles.slice(i, i + RECEIPT_BATCH_SIZE);
-    const results = await Promise.allSettled(
-      batch.map((id) => ctx.api(route('get_message_receipts', id))),
-    );
+  // Thread pages and singleton requests share the same concurrency bound.
+  const requests = receiptRequests(messages);
+  for (let i = 0; i < requests.length; i += RECEIPT_BATCH_SIZE) {
+    const batch = requests.slice(i, i + RECEIPT_BATCH_SIZE);
+    const results = await Promise.allSettled(batch.map((request) => readReceipts(ctx, request)));
     for (const result of results) {
       if (result.status === 'rejected') throw result.reason;
-      record(result.value);
+      result.value.forEach(record);
     }
   }
   return progress;
@@ -110,7 +122,7 @@ async function native(ctx, runner) {
   const engine =
     nativeEngine || new NativeRuntime({ runner, root, identity, env: connectionEnv(ctx) });
   try {
-    return await drainNative({ identity, root, engine });
+    return await drainNative({ identity, root, engine, deferred: ctx.deferred });
   } finally {
     if (!nativeEngine) await engine.close();
   }
@@ -236,6 +248,12 @@ async function reservePage(ctx, page, turn) {
   await writeState(path, reservation);
   /** @type {{items:Claim[]}} */
   const { items } = await ctx.api(route('claim_delivery'), { body: { attempt, messages } });
+  if (
+    !Array.isArray(items) ||
+    items.length !== messages.length ||
+    items.some((item, index) => item?.message_id !== messages[index].message_id)
+  )
+    throw Error('Invalid delivery reservation.');
   const claimed = new Set(items.filter((m) => m.state === 'claimed').map((m) => m.message_id));
   // A linked post may be a progress report. Only the worker or an operator
   // reviewing it can confirm completion. Do not hide work beyond this page.
@@ -247,7 +265,7 @@ async function reservePage(ctx, page, turn) {
       started: true,
     };
   await rm(path, { force: true });
-  if (items.some((m) => m.state === 'busy' || m.state === 'changed' || m.state === 'replied'))
+  if (items.some((m) => m.state !== 'limited' && m.state !== 'handled'))
     throw Error('Reconcile the outstanding delivery before running its tools again.');
 }
 /** @param {ListenerContext} ctx @param {IndependentRecipe} runner */
@@ -256,9 +274,9 @@ async function pendingPage(ctx, runner) {
   const preload = !envelope && runner.mode === undefined && runner.preload_start === true;
   /** @type {PendingPage} */
   const page = await ctx.api(route('check_inbox'), {
-    headers: { 'X-OpenRelay-Managed': '1' },
+    headers: { 'X-OpenRelay-Managed': '1', ...(preload && { 'X-OpenRelay-Omit-Avatar': '1' }) },
     query: preload
-      ? '?after=0&limit=10&attention_only=1&compact=1&include_context=1&reaction_limit=5'
+      ? '?after=0&limit=10&attention_only=1&compact=1&include_context=1&include_peers=0&reaction_limit=5'
       : '?after=0&limit=100&attention_only=1' + MESSAGE_ONLY_INBOX,
   });
   validatePage(page);
@@ -274,9 +292,14 @@ async function independentInput(ctx, runner, changed) {
   await recoverReservation(ctx);
   const { page, preload } = await pendingPage(ctx, runner);
   const turn = { envelope: runner.input_protocol, changed };
+  const offered = page.items.length > 0;
   const journal = await reservePage(ctx, page, turn);
-  if (!page.items.length)
-    return { pending: page.claims === true && (await probeMailbox(ctx)).pending };
+  if (!page.items.length) {
+    const pending = page.claims === true && (await probeMailbox(ctx)).pending;
+    // A nonempty managed page can disappear when all claims settled server-side.
+    // An empty page with outstanding claims made no progress and must not spin.
+    return { pending, more: pending && offered };
+  }
   const input =
     (preload ? preloadedInput(ctx, page, changed) : null) ?? runnerInput(ctx, page, turn);
   const launch = journal ? ctx.at('turn-' + journal.attempt + '.json') : undefined;
@@ -306,7 +329,8 @@ export async function drain(ctx, runner, state) {
   const turn = await independentInput(ctx, runner, state.membership_changed);
   if ('pending' in turn) {
     state.pending_after = turn.pending;
-    if (turn.pending) state.error = outstanding;
+    if (turn.more) state.more_available = true;
+    else if (turn.pending) state.error = outstanding;
     return;
   }
   await markStarted();
@@ -338,6 +362,9 @@ async function finishTurn(ctx, turn, state) {
   // A successful process exit does not settle the inputs it claimed. The
   // probe alone cannot distinguish those from mail that arrived mid-turn.
   if (turn.launch && receipts.pending) state.error = outstanding;
-  if (turn.more && state.pending_after) state.more_available = true;
+  // Mail can arrive after the initial page. A completed managed page can
+  // advance once even if the original snapshot had no continuation.
+  if (state.pending_after && (turn.more || (turn.launch && !receipts.pending)))
+    state.more_available = true;
   if (turn.launch && !receipts.pending) await rm(turn.launch, { force: true });
 }

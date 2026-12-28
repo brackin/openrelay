@@ -1,13 +1,30 @@
 // @ts-check
 // Runner recipes: built-in native runtimes (--runtime) or a custom recipe file (--runner-file),
 // and the checks every recipe passes before install saves it.
+import { createHash } from 'node:crypto';
+import { homedir } from 'node:os';
 import { access, stat } from 'node:fs/promises';
 import { resolve, isAbsolute } from 'node:path';
 import { nativeHosts, runtimeExecutable } from '../shared/executables.mjs';
 import { spawnSync } from 'node:child_process';
+import { privateDirectory } from '../shared/private-state.mjs';
 import { readJSON } from './context.mjs';
 
 /** @import {RunnerRecipe, NativeRecipe, AutomationFlags} from './context.mjs' */
+
+// A host workspace is independent of the private profile, receiving state and checkout.
+// Moving a profile or rotating a key keeps its workspace. Different instances never share it.
+/** @param {NodeJS.ProcessEnv} env @param {{url:string, principal_id:string}} identity */
+export async function isolatedWorkspace(env, identity) {
+  const name = createHash('sha256')
+    .update(JSON.stringify([identity.url.replace(/\/+$/, ''), identity.principal_id]))
+    .digest('hex');
+  const root = await privateDirectory(
+    resolve(env.HOME || homedir(), '.openrelay-workspaces'),
+    'Workspace root',
+  );
+  return privateDirectory(resolve(root, name), 'Agent workspace');
+}
 
 /**
  * The configured OpenClaw agent (OPENRELAY_OPENCLAW_AGENT, default main) and its workspace.
@@ -73,7 +90,16 @@ export function validateInputProtocol(runner) {
     throw Error('Runner input_protocol must be openrelay-wake-v1 when supplied.');
 }
 /** @param {AutomationFlags} f */
+export function checkIsolation(f) {
+  if (!f['isolated-workspace']) return;
+  if (f.workspace || f['runner-file'] || f.runtime === 'openclaw')
+    throw Error(
+      'Use --isolated-workspace with a native runtime other than OpenClaw and omit --workspace and --runner-file.',
+    );
+}
+/** @param {AutomationFlags} f */
 export function checkRunnerFlags(f) {
+  checkIsolation(f);
   if (f.runtime) checkRuntime(f.runtime);
   if (Boolean(f['runner-file']) === Boolean(f.runtime))
     throw new Error(
@@ -130,6 +156,8 @@ export async function installRunner(env, f) {
     ? await runtimeRecipe(f.runtime, f.workspace, env)
     : await readJSON(resolve(String(f['runner-file'])));
   await validateRunner(runner);
+  if (runner.isolated_workspace !== undefined && runner.isolated_workspace !== false)
+    throw Error('Use --runtime with --isolated-workspace to create an isolated workspace.');
   return runner;
 }
 /**

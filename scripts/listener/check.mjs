@@ -20,18 +20,17 @@ import { drain } from './drains.mjs';
  * @typedef {{ forwarded: true, awaiting_processing: true }} ForwardedCheck
  * @typedef {{ principal_id: string, url: string, checked_at: string, success: boolean, pending_count: number, pending_count_is_lower_bound: boolean,
  *   new_chats: number, new_chats_is_lower_bound: boolean, membership_changed: boolean,
- *   model_started: boolean, model_finished_at?: string, acknowledged?: number, pending_after?: boolean,
+ *   model_started: boolean, model_finished_at?: string, acknowledged?: number, pending_after?: boolean, more_available?: boolean,
  *   [native: string]: unknown }} CompletedCheck
  * @typedef {SkippedCheck | ForwardedCheck | CompletedCheck} CheckResult
  */
 /**
  * Save the first cursor even when it is zero and the inbox has no new chats.
  * @param {ListenerContext} ctx
- * @param {boolean} native
+ * @param {{membership_cursor:string,pending:boolean}} answer
  * @param {string} probePath
  */
-async function observe(ctx, native, probePath) {
-  const answer = await probeMailbox(ctx, native);
+export async function observe(ctx, answer, probePath) {
   const previous = await readJSON(probePath).catch(() => null);
   const next = {
     url: ctx.identity.url,
@@ -52,7 +51,7 @@ async function observe(ctx, native, probePath) {
   };
 }
 /** @param {ListenerContext} ctx @param {RunnerRecipe} runner */
-function checkResident({ nativeEngine: engine, identity }, runner) {
+export function checkResident({ nativeEngine: engine, identity }, runner) {
   // Watch reloads settings on every check, but a resident peer keeps its original
   // credentials, workspace and model configuration until the listener restarts.
   if (
@@ -65,7 +64,7 @@ function checkResident({ nativeEngine: engine, identity }, runner) {
     throw Error('Listener profile or recipe changed. Restart the listener before receiving.');
 }
 /** @param {ListenerContext} ctx @param {CompletedCheck} state */
-async function recordCheck(ctx, state) {
+export async function recordCheck(ctx, state) {
   state.success = !state.error;
   if (state.error) {
     const previous = await readJSON(ctx.paths.status).catch(() => null);
@@ -95,7 +94,7 @@ async function checkMailbox(ctx, runnerFile) {
     checkResident(ctx, runner);
     const { pending, changed, previous, next } = await observe(
       ctx,
-      runner?.mode === 'native',
+      await probeMailbox(ctx, runner?.mode === 'native'),
       probePath,
     );
     /** @type {CompletedCheck} */
@@ -124,6 +123,14 @@ async function checkMailbox(ctx, runnerFile) {
     throw error;
   }
 }
+// Older installs lack delivery_mode. Always reload the recipe under the check lock.
+/** @param {import('./context.mjs').ListenerSettings} settings */
+async function nativeListener(settings) {
+  return (
+    settings.runner_file &&
+    (settings.delivery_mode ?? (await readJSON(settings.runner_file))?.mode) === 'native'
+  );
+}
 /**
  * listen run.
  * @param {ListenerContext} ctx
@@ -132,14 +139,15 @@ async function checkMailbox(ctx, runnerFile) {
 export async function check(ctx) {
   const { settings } = ctx;
   if (!settings) throw new Error('No listener installed for this profile.');
-  // Older installs lack delivery_mode. Read the actual recipe under the check lock.
-  if (
-    !ctx.nativeEngine &&
-    settings.runner_file &&
-    (settings.delivery_mode ?? (await readJSON(settings.runner_file))?.mode) === 'native'
-  ) {
+  if (!ctx.nativeEngine && (await nativeListener(settings))) {
     const forwarded = await forwardCheck(ctx.root);
     if (forwarded) return forwarded;
   }
-  return locked(ctx.at('lock.json'), () => checkMailbox(ctx, settings.runner_file));
+  const result = await locked(ctx.at('lock.json'), () => checkMailbox(ctx, settings.runner_file));
+  // A standalone check runs just one page. Once it releases the lock, tell
+  // the watch about progress even if the stream missed a mid-turn arrival.
+  // The watch itself (null or a native engine) already consumes this result.
+  if (ctx.nativeEngine === undefined && 'more_available' in result && result.more_available)
+    await forwardCheck(ctx.root, 'more');
+  return result;
 }

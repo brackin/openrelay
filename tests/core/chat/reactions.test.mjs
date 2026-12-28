@@ -306,7 +306,7 @@ test('quiet pages span gaps without leaking excluded reactions through cursors o
     .prepare('DELETE FROM thread_members WHERE thread_id=? AND principal_id=?')
     .run(former.thread_id, f.a.id);
   const before = await unchangedState(f);
-  // The first window has exactly one visible event. The lookahead is just outside it.
+  // Only another visible event can supply the lookahead, even across a sequence gap.
   const page = (await f.call('/reactions/updates?limit=1&after=' + (first - 1n))).data;
   assert.equal(page.next_cursor, String(first));
   assert.equal(page.has_more, true);
@@ -331,7 +331,7 @@ test('quiet pages span gaps without leaking excluded reactions through cursors o
   assert.deepEqual(await unchangedState(f), before);
 });
 
-test('reaction updates seek by event sequence for busy authors and use sender indexes for short histories', async (t) => {
+test('reaction updates seek the author and event range in both directions', async (t) => {
   const { db, call, b } = await authorHistory(t);
   db.prepare(`INSERT INTO message_reactions(message_seq,principal_id,emoji)
     SELECT seq,?,'👍' FROM messages ORDER BY seq`).run(b.id);
@@ -343,13 +343,79 @@ test('reaction updates seek by event sequence for busy authors and use sender in
   assert.equal((await call('/reactions/updates?after=0')).data.next_cursor, '20');
   assert.equal(plans.length, 3);
   for (const plan of plans.slice(1)) {
-    assert.match(plan, /SEARCH e USING INTEGER PRIMARY KEY \(rowid>\? AND rowid<\?\)/);
+    assert.match(
+      plan,
+      /SEARCH a USING PRIMARY KEY \(author_id=\? AND event_seq>\? AND event_seq<\?\)/,
+    );
+    assert.match(plan, /SEARCH e USING INTEGER PRIMARY KEY/);
     assert.match(plan, /SEARCH m USING INTEGER PRIMARY KEY/);
     assert.doesNotMatch(plan, /SCAN|TEMP B-TREE|messages_sender/);
   }
   assert.deepEqual((await call('/reactions/updates', b)).data.items, []);
-  assert.match(plans.at(-1), /messages_sender_seq/);
-  assert.match(plans.at(-1), /reaction_events_message/);
+  assert.equal(plans.length, 3, 'a quiet author reuses the same bounded lookup');
+});
+
+test('sparse inbox reactions skip unrelated history without changing the lookahead', async (t) => {
+  const { db, call, a, b } = await authorHistory(t);
+  const visible = db.prepare(`INSERT INTO reaction_events(message_seq,principal_id,emoji,action)
+    VALUES (1,?,'👍','added')`);
+  visible.run(b.id);
+  db.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<5000)
+    INSERT INTO reaction_events(message_seq,principal_id,emoji,action)
+    SELECT 1,?,'👍',CASE WHEN i%2=0 THEN 'removed' ELSE 'added' END FROM n`).run(a.id);
+  visible.run(b.id);
+  const plans = capturePlans(db, (sql) => sql.includes('reaction_events'));
+  const recent = (await call('/inbox?reaction_limit=1')).data.reaction_updates;
+  assert.deepEqual(
+    recent.items.map((item) => item.seq),
+    ['5002'],
+  );
+  assert.equal(recent.history_truncated, true);
+  const forward = (await call('/reactions/updates?limit=1&after=0')).data;
+  assert.deepEqual(
+    forward.items.map((item) => item.seq),
+    ['1'],
+  );
+  assert.equal(forward.has_more, true);
+  const all = (await call('/reactions/updates?after=0')).data;
+  assert.deepEqual(all.items, [...forward.items, ...recent.items]);
+  assert.equal(all.has_more, false);
+  assert.ok(plans.length);
+  for (const plan of plans) {
+    assert.match(plan, /SEARCH e USING INTEGER PRIMARY KEY/);
+    assert.doesNotMatch(plan, /SCAN|TEMP B-TREE|messages_sender|reaction_events_message/);
+  }
+});
+
+test('the reaction author index backfills, follows sender changes and clears deleted channel events', async (t) => {
+  const f = await conversationFixture(t, { beforeMigration: '0076' });
+  seedProjectChannel(f.db);
+  const channel = 'thr_channel_projects';
+  const msg = await f.createMessage({ thread_id: channel });
+  await expectStatus(200, react(f, msg, '👍'));
+  await expectStatus(200, react(f, msg, '🔥', { key: f.a.key }));
+  migrate(f.db, 'migrations');
+  assert.deepEqual(await rows(f, 'reaction_author_events'), [{ author_id: f.a.id, event_seq: 1 }]);
+  const feed = async (viewer) => (await f.call('/reactions/updates', viewer)).data.items;
+  assert.deepEqual(
+    (await feed(f.a)).map((item) => item.seq),
+    ['1'],
+  );
+  f.db.prepare('UPDATE messages SET sender_id=? WHERE seq=?').run(f.b.id, msg.seq);
+  assert.deepEqual(await rows(f, 'reaction_author_events'), [{ author_id: f.b.id, event_seq: 2 }]);
+  assert.deepEqual(await feed(f.a), []);
+  assert.deepEqual(
+    (await feed(f.b)).map((item) => item.seq),
+    ['2'],
+  );
+  const { thread } = (await f.call('/threads/' + channel + '?metadata_only=1', f.owner)).data;
+  await f.expectCall(200, '/channels/' + channel, {
+    key: f.owner.key,
+    method: 'DELETE',
+    body: { title: thread.title, revision: thread.revision, last_message_seq: msg.seq },
+  });
+  assert.deepEqual(await rows(f, 'reaction_author_events'), []);
+  assert.deepEqual(await feed(f.b), []);
 });
 
 test('feed rejects malformed cursors and preserves 64-bit event sequences without reading any body', async (t) => {
@@ -473,7 +539,12 @@ test('reaction migration preserves existing messages and delivery state without 
     edited_at: null,
     audience: null,
   }));
-  before.native_wake_queue = before.native_wake_queue.map((row) => ({ ...row, event_body: null }));
+  before.native_wake_queue = before.native_wake_queue.map((row) => ({
+    ...row,
+    event_body: null,
+    previous_accepted_seq: 0,
+    retry_after: 0,
+  }));
   before.deliveries = before.deliveries.map((delivery) => ({ ...delivery, settled: 0 }));
   assert.deepEqual(await unchangedState(f), before);
   assert.deepEqual((await get(f, message)).data, { message_id: message.id, reactions: [] });

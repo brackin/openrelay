@@ -185,6 +185,7 @@ for (const modern of [false, true])
               },
         );
         assert.deepEqual(discovered.capabilities.events, {});
+        assert.equal(discovered.ttlMs, modern ? 0 : undefined);
         assert.equal((await eventRpc(identity, 'events/list', {})).events[0].name, 'inbox.ready');
         const subscription = await eventRpc(identity, 'events/subscribe', params(identity));
         assert.deepEqual(subscribe.mock.calls.at(-1).arguments, [
@@ -196,9 +197,20 @@ for (const modern of [false, true])
         assert.equal(subscription.truncated, false);
         identity.subscription = subscription.id;
       }
-      const { tools } = await eventRpc(a, 'tools/list', {});
+      const { tools, ttlMs, cacheScope } = await eventRpc(a, 'tools/list', {});
       assert.ok(tools.some((tool) => tool.name === 'send_message'));
       assert.ok(tools.some((tool) => tool.name === 'add_reaction'));
+      assert.equal(ttlMs, modern ? 60_000 : undefined);
+      assert.equal(cacheScope, modern ? 'private' : undefined);
+      const context = { name: 'get_context', arguments: {} };
+      for (const identity of [a, b]) {
+        const result = await eventRpc(identity, 'tools/call', context);
+        assert.equal(result.structuredContent.me.id, identity.id);
+        assert.equal(result.ttlMs, undefined);
+        assert.equal(result.cacheScope, undefined);
+      }
+      assert.equal((await rpc('invalid-fixture-key', 'tools/list')).status, 401);
+      assert.equal((await rpc(owner.access_key, 'tools/call', context)).status, 403);
       assert.equal(verified.length, 2);
       assert.notEqual(verified[0].body.challenge, verified[1].body.challenge);
       assert.equal((await rpc(owner.access_key, 'events/list')).status, 403);

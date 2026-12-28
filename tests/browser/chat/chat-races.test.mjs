@@ -182,7 +182,9 @@ browserTest(
     await start();
     const newer = (request) => {
       const url = new URL(request.url());
-      return url.pathname === '/api/v1/team' && url.searchParams.get('order') === 'asc';
+      return (
+        url.pathname === '/api/v1/browser/changes' && !!request.headers()['x-openrelay-transcript']
+      );
     };
     const held = await holdFirst(page, newer);
     const arrival = await send(muse, 'Arrives while I am typing.');

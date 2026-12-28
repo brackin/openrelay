@@ -5,6 +5,7 @@
 // a retry with backoff, or a final failure. Callback URLs go through webhook-fetch.mjs.
 import { webhookFetch } from './webhook-fetch.mjs';
 import { ignoreInternalWrites } from './sqlite.mjs';
+import { failLeasedBatch, wakeSettlementSql } from './wake-settlement.mjs';
 
 export const MAX_ATTEMPTS = 5;
 export const COALESCE_MS = 1000;
@@ -23,6 +24,7 @@ export const activeStates = ['queued', 'sending', 'retrying', 'rate_limited'];
  * @typedef {{ [column: string]: any }} QueueRow
  * @typedef {{
  *   table: string, key: string, clears: string, deferred: string, timeoutMs: number,
+ *   subscriptions?: { maxPerAgent: number, principal: string },
  *   time: (ms: number) => string | number,
  *   accepted: (status: number | null) => boolean,
  *   delay: (attempts: number) => number,
@@ -49,10 +51,20 @@ export class Outbox {
     this.revision = database.prepare(
       "SELECT total_changes() || '/' || data_version AS version FROM pragma_data_version",
     );
-    const { table, key } = transport;
+    const { table, key, subscriptions } = transport;
+    // See past a full set of subscriptions for each busy agent, plus one
+    // more row to detect a backlog. Native targets have one key per agent.
+    const limit = MAX_IN_FLIGHT * (subscriptions?.maxPerAgent ?? 1) + 1;
+    const due = `SELECT ${key},next_attempt_at FROM ${table} WHERE state IN ('queued','sending','retrying','rate_limited')
+      AND next_attempt_at<=? AND (lease_id IS NULL OR lease_until<=?) ORDER BY next_attempt_at,${key} LIMIT ${limit}`;
+    // Apply the bound before looking up the owners of the candidate callbacks.
     this.dueRows = database.prepare(
-      `SELECT ${key},next_attempt_at FROM ${table} WHERE state IN ('queued','sending','retrying','rate_limited')
-      AND next_attempt_at<=? AND (lease_id IS NULL OR lease_until<=?) ORDER BY next_attempt_at,${key} LIMIT ${MAX_IN_FLIGHT + 1}`,
+      subscriptions
+        ? `SELECT due.*,${subscriptions.principal} AS principal_id FROM (${due}) due ORDER BY next_attempt_at,${key}`
+        : due,
+    );
+    this.releaseHandled = database.prepare(
+      wakeSettlementSql(transport) + ' RETURNING next_attempt_at',
     );
     /** @type {{version: string, at: number, until: number} | null} */
     this.lastMaintenance = null;
@@ -138,29 +150,42 @@ export class Outbox {
   start() {
     if (this.timer || this.stopped) return;
     const now = this.clock();
+    // Persisted work may already be due when the server starts.
+    const first = this.safetyPoll === 0;
     // A hint can fire while the queue is busy. It must not push back the
     // scheduled poll, even when no slot is free for the newly due message.
     if (this.safetyPoll <= now || this.safetyPoll > now + this.pollIntervalMs)
       this.safetyPoll = now + this.pollIntervalMs;
-    this.schedule(this.safetyPoll);
+    this.schedule(first ? now : this.safetyPoll);
   }
   /** A committed message may be due before the next safety poll. Never postpone an earlier check. */
   onMessage() {
     if (this.timer) this.schedule(this.clock());
   }
+  // Settlement is a hint after commit. A partial ACK cannot release a batch.
+  // Leave claims and event identity to the normal guarded dispatch path.
+  /** @param {string} principal */
+  onSettlement(principal) {
+    const now = this.clock();
+    const rows = this.releaseHandled.all({ principal, now, updated: this.transport.time(now) });
+    if (!rows.length) return;
+    ignoreInternalWrites(this.db, rows.length);
+    if (this.timer) for (const row of rows) this.schedule(Number(row.next_attempt_at));
+  }
   /** @param {number} at */
   schedule(at) {
-    if (this.stopped || (this.timer && this.nextPoll <= at)) return;
+    // SQLite deadlines use wall time. Compare armed timers by elapsed time
+    // so a clock correction cannot leave new mail behind a long safety poll.
+    const delay = Math.max(1, at - this.clock());
+    const due = performance.now() + delay;
+    if (this.stopped || (this.timer && this.nextPoll <= due)) return;
     if (this.timer) clearTimeout(this.timer);
-    this.nextPoll = at;
-    this.timer = setTimeout(
-      () => {
-        this.timer = null;
-        this.start();
-        this.poll();
-      },
-      Math.max(1, at - this.clock()),
-    );
+    this.nextPoll = due;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.start();
+      this.poll();
+    }, delay);
     this.timer.unref();
   }
   poll() {
@@ -193,6 +218,10 @@ export class Outbox {
     const failed = completed.find((result) => result.status === 'rejected');
     if (failed) throw failed.reason;
   }
+  /** @param {QueueRow[]} rows */
+  prioritize(rows) {
+    return rows;
+  }
   tick() {
     const stamp = this.clock(),
       { key } = this.transport;
@@ -208,9 +237,13 @@ export class Outbox {
     if (this.timer && next) this.schedule(Number(next.next_attempt_at));
     // Reserve each key before dispatch. A settings change can replace a lease
     // while a request is still in flight. The new target waits for its own slot.
-    for (const row of due) {
+    const candidates = due.length + this.inFlight.size > MAX_IN_FLIGHT ? this.prioritize(due) : due;
+    for (const row of candidates) {
       const id = String(row[key]);
-      if (this.inFlight.has(id)) continue;
+      if (this.inFlight.has(id)) {
+        this.backlog = true;
+        continue;
+      }
       if (this.inFlight.size >= MAX_IN_FLIGHT) {
         this.backlog = true;
         break;
@@ -234,6 +267,11 @@ export class Outbox {
       return;
     const until = this.cleanup(stamp);
     this.forgetFuture(stamp);
+    if (!previous)
+      this.write(wakeSettlementSql(this.transport, true), {
+        now: stamp,
+        updated: this.transport.time(stamp),
+      });
     // Sample before the writes so a change made here causes a fresh check next time.
     this.lastMaintenance = typeof version === 'string' ? { version, at: stamp, until } : null;
   }
@@ -260,18 +298,14 @@ export class Outbox {
    * would wait until the wrong time comes around. @param {number} stamp
    */
   forgetFuture(stamp) {
-    const { table } = this.transport,
-      soon = stamp + WINDOW_MS;
+    const { table } = this.transport;
+    // A provider can defer even the next distinct event after a final 429 or 503.
     this.write(
-      `UPDATE ${table} SET cooldown_until=MIN(cooldown_until,?),lease_until=MIN(lease_until,?),next_attempt_at=MIN(next_attempt_at,?)
-      WHERE cooldown_until>? OR lease_until>? OR next_attempt_at>CASE state WHEN 'retrying' THEN ? ELSE ? END`,
-      stamp,
-      stamp,
-      stamp,
-      soon,
-      soon,
-      stamp + MAX_DEFER_MS,
-      soon,
+      `UPDATE ${table} SET cooldown_until=MIN(cooldown_until,:now),lease_until=MIN(lease_until,:now),
+      retry_after=MIN(retry_after,:now),next_attempt_at=MIN(next_attempt_at,:now)
+      WHERE cooldown_until>CASE WHEN cooldown_until=retry_after THEN :latest ELSE :soon END
+      OR lease_until>:soon OR next_attempt_at>CASE WHEN state='retrying' OR next_attempt_at=retry_after THEN :latest ELSE :soon END`,
+      { now: stamp, soon: stamp + WINDOW_MS, latest: stamp + MAX_DEFER_MS },
     );
   }
   /** @param {string} _id @returns {Promise<void>} */
@@ -297,6 +331,17 @@ export class Outbox {
     ignoreInternalWrites(this.db, Number(result.changes));
     return result;
   }
+  // The due scan ran before dispatch. A single-row update can now create an
+  // earlier deadline. Use SQLite's actual result so a lost lease or an idle
+  // row cannot arm a timer, and leave manual drains unscheduled.
+  /** @param {string} sql @param {...any} params */
+  writeDeadline(sql, ...params) {
+    const row = this.db.prepare(sql + ' RETURNING next_attempt_at').get(...params);
+    if (!row) return;
+    ignoreInternalWrites(this.db, 1);
+    const at = row.next_attempt_at;
+    if (this.timer && typeof at === 'number' && Number.isFinite(at)) this.schedule(at);
+  }
   /** Ends the current batch in a resting state, unless another worker holds the row. @param {QueueRow} row @param {string} state @param {number} stamp */
   stop(row, state, stamp) {
     const { table, key, clears, time } = this.transport;
@@ -313,10 +358,10 @@ export class Outbox {
   /** A recovered, uncertain batch was handled elsewhere: give newer mail a fresh event without retrying the old one. Keep the quota and cooldown. @param {QueueRow} row @param {number} stamp */
   retire(row, stamp) {
     const { table, key, clears, time } = this.transport;
-    this.write(
+    this.writeDeadline(
       `UPDATE ${table} SET ${clears},attempts=0,state='queued',next_attempt_at=MAX(?,cooldown_until),lease_id=NULL,lease_until=NULL,updated_at=?
       WHERE ${key}=? AND event_id IS ? AND batch_seq IS ? AND (lease_id IS NULL OR lease_until<=?)`,
-      stamp + COALESCE_MS,
+      stamp,
       time(stamp),
       row[key],
       row.event_id,
@@ -353,9 +398,10 @@ export class Outbox {
     if (!Number.isFinite(deadline) || stamp < accepted || stamp >= deadline) return false;
     const outstanding = this.db
       .prepare(
-        'SELECT 1 FROM deliveries WHERE recipient_id=? AND acked_at IS NULL AND wake_requested=1 AND message_seq<=? LIMIT 1',
+        `SELECT 1 FROM deliveries WHERE recipient_id=? AND acked_at IS NULL AND wake_requested=1
+        AND message_seq>? AND message_seq<=? LIMIT 1`,
       )
-      .get(principal, row.accepted_seq);
+      .get(principal, row.previous_accepted_seq, row.accepted_seq);
     if (!outstanding) return false;
     this.defer(row, { state: null, until: Math.min(deadline, stamp + COALESCE_MS) }, stamp);
     return true;
@@ -363,7 +409,7 @@ export class Outbox {
   /** Moves the next attempt, and sets a state when given one, unless another worker holds the row. @param {QueueRow} row @param {Deferral} deferral @param {number} stamp */
   defer(row, { state, until }, stamp) {
     const { table, key, time } = this.transport;
-    this.write(
+    this.writeDeadline(
       `UPDATE ${table} SET state=COALESCE(?,state),next_attempt_at=?,lease_id=NULL,lease_until=NULL,updated_at=?
       WHERE ${key}=? AND (lease_id IS NULL OR lease_until<=?)`,
       state,
@@ -376,10 +422,10 @@ export class Outbox {
   /**
    * POSTs one claimed signal with the transport's timeout. Never throws and never
    * logs: a provider may echo credentials in errors or responses.
-   * @param {string} url @param {RequestInit} init @returns {Promise<Attempt>}
+   * @param {string} url @param {RequestInit} init @param {AbortController} [controller]
+   * @returns {Promise<Attempt>}
    */
-  async send(url, init) {
-    const controller = new AbortController();
+  async send(url, init, controller = new AbortController()) {
     this.controllers.add(controller);
     const timer = setTimeout(() => controller.abort(), this.transport.timeoutMs);
     timer.unref();
@@ -388,6 +434,7 @@ export class Outbox {
       const response = await this.fetcher(url, {
         ...init,
         method: 'POST',
+        headersOnly: true,
         signal: controller.signal,
       });
       attempt.status = response.status;
@@ -427,14 +474,14 @@ export class Outbox {
       finished = this.clock(),
       status = attempt.status;
     if (accepted(status)) {
-      this.write(
-        `UPDATE ${table} SET accepted_seq=MAX(accepted_seq,?),state=CASE WHEN target_seq>? THEN 'queued' ELSE 'accepted' END,
+      this.writeDeadline(
+        `UPDATE ${table} SET previous_accepted_seq=accepted_seq,accepted_seq=MAX(accepted_seq,?),state=CASE WHEN target_seq>? THEN 'queued' ELSE 'accepted' END,
         ${clears},attempts=0,lease_id=NULL,lease_until=NULL,next_attempt_at=CASE WHEN target_seq>? THEN MAX(?,cooldown_until) ELSE NULL END,
         last_accepted_at=?,last_http_status=?,updated_at=? WHERE ${key}=? AND lease_id=?`,
         batchSeq,
         batchSeq,
         batchSeq,
-        finished + COALESCE_MS,
+        finished,
         time(finished),
         status,
         time(finished),
@@ -454,19 +501,21 @@ export class Outbox {
       );
       return;
     }
-    const final = this.refused(attempt) || current.attempts >= MAX_ATTEMPTS;
-    this.write(
-      `UPDATE ${table} SET state=?,lease_id=NULL,lease_until=NULL,next_attempt_at=?,last_http_status=?,updated_at=?
-      WHERE ${key}=? AND lease_id=?`,
-      final ? 'failed' : 'retrying',
-      final
-        ? null
-        : Math.max(finished + delay(current.attempts), current.cooldown_until, attempt.retryAfter),
+    if (this.refused(attempt) || current.attempts >= MAX_ATTEMPTS) {
+      failLeasedBatch(this, current, { claim: { lease, batchSeq }, attempt, stamp: finished });
+      return;
+    }
+    this.writeDeadline(
+      `UPDATE ${table} SET state='retrying',lease_id=NULL,lease_until=NULL,next_attempt_at=?,retry_after=?,
+        last_http_status=?,updated_at=? WHERE ${key}=? AND lease_id=?`,
+      Math.max(finished + delay(current.attempts), current.cooldown_until, attempt.retryAfter),
+      attempt.retryAfter,
       status,
       time(finished),
       current[key],
       lease,
     );
-    if (final) this.fail(current, batchSeq, finished);
+    // An ACK can arrive during the POST, when its lease prevented an early release.
+    this.onSettlement(current.principal_id);
   }
 }

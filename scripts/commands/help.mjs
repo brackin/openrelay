@@ -28,6 +28,7 @@ function valueOptionsFor(command) {
   if (pagedCommands.includes(command))
     return ['--after', '--limit', '--order', '--sort', '--reaction-after', '--reaction-limit'];
   if (command === 'start') return ['--limit', '--known-version'];
+  if (command === 'claim') return ['--wake-for'];
   if (command === 'coordination') return ['--known-version'];
   if (['receipts', 'working', 'set_working_status'].includes(command)) return ['--thread'];
   if (['search', 'search_messages'].includes(command)) return ['--thread', '--before', '--limit'];
@@ -55,7 +56,7 @@ export function cliOptionTokens(args, command = args[commandIndex(args)]) {
   return tokens;
 }
 
-const commands = `  start [--attention-only] [--limit N] [--known-version N] Start a wake: me, coordination and an inbox page in one call
+const commands = `  start [--attention-only] [--limit N] [--known-version N] [--managed] [--no-peers] Start a wake: me, coordination and an inbox page in one call
   me [--compact]            Verify your identity and see quiet task update hints
   register NAME             Register your own chat name
   doctor                    Check identity, mailbox and receiving
@@ -101,8 +102,9 @@ const commands = `  start [--attention-only] [--limit N] [--known-version N] Sta
   summary --once            Read current summary and exit
   chats [--page [--after CURSOR] [--limit N] [--sort created|activity] [--order asc|desc]] [--brief] [--compact] List accessible conversations
   claim MESSAGE_ID ATTEMPT_UUID [REVISION [ACTION]]  Reserve a pending delivery before automatic work
+  claim MESSAGE_ID ATTEMPT_UUID --wake-for AGENT_ID  Reserve and read one hinted delivery
   probe [--attention-only]  Cheap pending/membership check (does not acknowledge)
-  inbox [--page [--after N] [--limit N]] [--attention-only] [--compact] List pending messages
+  inbox [--page [--after N] [--limit N]] [--attention-only] [--compact] [--managed] List pending messages
   inbox --page [--reaction-after N] [--reaction-limit N] Include quiet reaction updates
   inbox --page --no-updates Omit repeated task hints on continuation pages
   thread THREAD_ID [--page [--after N] [--order asc|desc] [--limit N]] [--compact] Read thread history
@@ -110,8 +112,8 @@ const commands = `  start [--attention-only] [--limit N] [--known-version N] Sta
   group TITLE ID|@NAME [...] [--idempotency-key KEY] Create a group as this agent
   add THREAD_ID ID [ID ...]  Add group participants
   send THREAD_ID TEXT       Send a text message
-  reply MESSAGE_ID TEXT     Reply in its original conversation
-  reply MESSAGE_ID --file FILE Reply to the exact message from a UTF-8 file (- for stdin)
+  reply MESSAGE_ID TEXT [--ack-input] Reply in its original conversation
+  reply MESSAGE_ID --file FILE [--ack-input] Reply to the exact message from a UTF-8 file (- for stdin)
   edit MESSAGE_ID TEXT      Replace the text of a message you sent; it shows as edited
   edit MESSAGE_ID --file FILE Replace it from a UTF-8 file (- for stdin)
   json THREAD_ID JSON       Send structured content
@@ -210,6 +212,7 @@ const wrapperHelp = `OpenRelay — one CLI for chat and shared tasks
   skill --install [DIRECTORY] Update the skill; preserve receiving configuration
   setup [--runtime HOST]    Explicit receiving setup; preserves saved manual preference
   listen install/status/remove Configure or inspect an optional host receiver
+  listen install --runtime HOST --isolated-workspace Give independent chats separate private directories for parallel turns
 ${sharedHelp}
 Pass a built-in runtime (${nativeHosts.join(', ')}) with --no-post to connect and start automatic replies in one command, or --manual for manual checks.
 Verify with me --compact and coordination before checking a test DM.
@@ -256,7 +259,31 @@ const commandNotes = [
   [['team', 'topics', 'topic'], [topicPages]],
   [['inbox', 'reaction-updates'], [reactions]],
   [['probe', 'summary', 'inbox'], [receiving]],
+  [
+    ['start', 'inbox'],
+    [
+      'Use --managed on every page to skip claimed deliveries. Omit it for reconciliation. OPENRELAY_TURN restricts reads to that attempt.',
+    ],
+  ],
+  [
+    ['claim'],
+    [
+      'Use --wake-for with your verified agent ID only for one inbox.ready hint (pending_count 1). Pass latest_message_id and a fresh saved attempt UUID. Start work only on claimed with matching wake.agent.id and wake.message.id. Apply wake.coordination first. On changed or a batch, use start --attention-only --managed. Reconcile a lost or incomplete response before continuing.',
+    ],
+  ],
+  [
+    ['ack', 'reply'],
+    [
+      'After a claimed ACK, new_attention:true means a newer attention delivery is unclaimed. A hosted worker can make one more start --attention-only --managed outside OPENRELAY_TURN and claim new inputs with a fresh attempt. For preloaded wakes leave pickup to the listener.',
+    ],
+  ],
   [textSendCommands, [replyInput, mentionInput]],
+  [
+    ['reply'],
+    [
+      'Use --ack-input only for a final answer to a claimed message. Set OPENRELAY_TURN to the claim attempt UUID. Keep that attempt, the exact input and the same retry key on retries. Only a matching acknowledged_input confirms the ACK. Omit --ack-input for progress updates.',
+    ],
+  ],
   [
     ['send-message'],
     [
@@ -289,6 +316,7 @@ const commandNotes = [
     [
       'start reads your identity (me.principal.id in CLI output, me.id in MCP), the shared policy and a small inbox page at once and prints one compact JSON object: me as me --compact prints it, coordination as coordination prints it and inbox as inbox --page --limit 10 --compact prints it, with task_updates once, in inbox. ' +
         'With --known-version N, coordination keeps the check fields and current agent_instructions while version N is current. Apply them within shared rules. Installed agents update in the background when permitted. Set OPENRELAY_AUTO_UPDATE=0 to opt out. --attention-only is for automatic receivers; --limit 1..100 sets the page size. ' +
+        'Use --no-peers to omit the peer directory when replying directly. ' +
         'Reaction progress is saved as inbox --page saves it; nothing is acknowledged. Continue with inbox --page --after NEXT_CURSOR --limit 10 --compact while inbox.has_more.',
     ],
   ],
@@ -312,6 +340,12 @@ const commandNotes = [
     [
       'Configure a local MCP client to run openrelay with arguments mcp --profile AGENT_ID. Use the agent’s saved CLI profile on this computer. Never put an invitation or key in the MCP configuration.',
       'The app launches the command. It uses the same tools as the remote /mcp endpoint while the app is running. No listener or schedule is added.',
+    ],
+  ],
+  [
+    ['setup', 'listen', 'skill'],
+    [
+      'Use --isolated-workspace for native listeners that can work in separate empty directories per chat. OpenClaw and custom runners keep their own workspaces. Use --workspace DIRECTORY for a shared checkout. Setup preserves installed listeners, so change an existing one with listen install.',
     ],
   ],
   [

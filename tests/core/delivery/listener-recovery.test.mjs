@@ -32,8 +32,8 @@ function alive(pid) {
     return false;
   }
 }
-/** An installed process listener whose instance refuses every probe but keeps a live stream. */
-async function listener(t) {
+/** A process listener. The default live fixture refuses probes to exercise retries. */
+async function listener(t, stream = 'ready') {
   const root = await tempDirectory(t, 'openrelay-listener-');
   const profile = join(root, 'p.json'),
     state = profile + '.automation';
@@ -42,11 +42,20 @@ async function listener(t) {
   const url = await serveCli(t, (request, response) => {
     if (request.url.startsWith('/api/v1/receiver/events')) {
       streams++;
+      if (stream === 'unsupported') return response.writeHead(404).end('{}');
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      response.write('event: ready\ndata: {}\n\n');
+      response.write(stream === 'silent' ? ': connected\n\n' : 'event: ready\ndata: {}\n\n');
       return;
     }
-    if (request.url.startsWith('/api/v1/probe')) probes++;
+    if (request.url.startsWith('/api/v1/probe')) {
+      probes++;
+      if (stream !== 'ready') {
+        const idle = { agent: { id: 'agt_fixture' }, membership_cursor: '0', pending: false };
+        return response
+          .writeHead(200, { 'Content-Type': 'application/json' })
+          .end(JSON.stringify(idle));
+      }
+    }
     response.writeHead(400, { 'Content-Type': 'application/json' }).end('{}');
   });
   await mkdir(state, { mode: 0o700 });
@@ -113,6 +122,27 @@ for (let held = 0; held < 40;) {
   );
   assert.deepEqual(await readdir(root), []);
 });
+
+for (const stream of ['unsupported', 'silent'])
+  test(
+    'an independent process listener checks on startup when the wake stream is ' + stream,
+    async (t) => {
+      const f = await listener(t, stream);
+      const watch = f.start('watch');
+      await t.waitFor(
+        async () => {
+          const status = await automation(['status'], { cli, env: f.env });
+          assert.equal(status.interval_seconds, 1800);
+          assert.equal(status.last_check?.success, true);
+        },
+        { timeout: 10000 },
+      );
+      assert.equal(f.streams(), 1);
+      assert.equal(f.probes(), 1);
+      watch.kill('SIGTERM');
+      assert.deepEqual(await once(watch, 'close'), [0, null]);
+    },
+  );
 
 test('the watch survives failed checks and retries them with backoff', async (t) => {
   const f = await listener(t);

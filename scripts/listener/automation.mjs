@@ -24,6 +24,7 @@ export function parseAutomationFlags(args) {
       throw Error('Duplicate listen option ' + key);
     const option = valued.find((name) => key === '--' + name);
     if (key === '--system') result.system = true;
+    else if (key === '--isolated-workspace') result['isolated-workspace'] = true;
     else if (option) {
       if (!args[i + 1] || args[i + 1].startsWith('--'))
         throw new Error('Missing ' + key + ' value.');
@@ -33,15 +34,15 @@ export function parseAutomationFlags(args) {
   }
   return result;
 }
-const listenUsage = `Use listen install --runtime ${nativeHosts.join('|')} [--workspace DIRECTORY] [--every 30m] [--manager auto|systemd|process] [--system], --runner-file FILE for other runtimes, status, run, foreground, or remove.`;
+const listenUsage = `Use listen install --runtime ${nativeHosts.join('|')} [--workspace DIRECTORY | --isolated-workspace] [--every 30m] [--manager auto|systemd|process] [--system], --runner-file FILE for other runtimes, status, run, foreground, or remove.`;
 
 /**
  * The listen command.
  * @param {string[]} args
- * @param {{ cli: string, env?: NodeJS.ProcessEnv, nativeEngine?: import('./native-runtime.mjs').NativeRuntime | null }} options `cli` is the client the listener runs.
+ * @param {{ cli: string, env?: NodeJS.ProcessEnv, nativeEngine?: import('./native-runtime.mjs').NativeRuntime | null, deferred?: ReadonlySet<string> }} options `cli` is the client the listener runs.
  * @returns {Promise<any>} The command's JSON result.
  */
-export async function automation(args, { cli, env = process.env, nativeEngine }) {
+export async function automation(args, { cli, env = process.env, nativeEngine, deferred }) {
   const f = parseAutomationFlags(args),
     action = f.positionals.shift();
   if (f.positionals.length || (action !== 'install' && args.length !== 1))
@@ -62,9 +63,12 @@ export async function automation(args, { cli, env = process.env, nativeEngine })
     supervise: () => foreground(ctx),
     foreground: () => foreground(ctx),
     // Each check the watch runs is a fresh listen run that reads the profile and settings again.
-    watch: () => watch(ctx, (engine) => automation(['run'], { cli, env, nativeEngine: engine })),
+    watch: () =>
+      watch(ctx, (engine, excluded) =>
+        automation(['run'], { cli, env, nativeEngine: engine, deferred: excluded }),
+      ),
     run: async () => {
-      const result = await check(ctx);
+      const result = await check({ ...ctx, deferred });
       if ('success' in result && result.success && result.principal_id === identity.principal_id)
         scheduleUpdate(cli, advertisedCliVersion(), identity);
       return result;

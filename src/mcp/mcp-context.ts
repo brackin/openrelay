@@ -12,7 +12,13 @@ import { one, shape, text } from '../db';
 import { wakePolicy } from '../agents/coordination';
 import { taskUpdates } from '../tasks/task-records';
 import { principalSummary } from '../conversations/thread-list';
-import { inboxRequest, readInbox, wakeChannels, wakePeers } from '../messages/message-routes';
+import {
+  inboxRequest,
+  managedInbox,
+  readInbox,
+  wakeChannels,
+  wakePeers,
+} from '../messages/message-routes';
 
 /** Return visible channels and preserve both error fields when Team is full. */
 function channelContext(caller: SignedIn) {
@@ -38,7 +44,7 @@ function channelContext(caller: SignedIn) {
 function loadContext(
   caller: SignedIn,
   knownVersion: number | undefined,
-  { compact = true, hints = true } = {},
+  { compact = true, hints = true, includePeers = true } = {},
 ) {
   // Use the same wake projection as the HTTP inbox. MCP already checked the
   // agent identity and known_version, and needs no browser cookie or ETag.
@@ -54,7 +60,7 @@ function loadContext(
     me: principalSummary(p),
     ...(hints ? { task_updates: taskUpdates(env, p) } : {}),
     owner: owner ? { ...owner, kind: 'owner' } : null,
-    peers: wakePeers(caller),
+    ...(includePeers ? { peers: wakePeers(caller) } : {}),
     ...channelContext(caller),
     release,
     coordination: compact ? policy : coordination,
@@ -74,13 +80,23 @@ const start = mcpTool({
     known_version: positiveVersion.optional(),
     limit: z.int().min(1).max(100).default(10),
     attention_only: z.boolean().optional(),
+    include_peers: z
+      .boolean()
+      .default(true)
+      .describe(
+        'Set false to omit peers on a direct wake. Use get_context if you need the directory later.',
+      ),
+    managed: managedInbox,
     reaction_after: toolWideCursor.optional(),
   },
-  run: async (caller, { known_version, ...args }) => {
+  run: async (caller, { known_version, include_peers, ...args }) => {
     // Finish context first. If it fails, no inbox bodies will be returned and
     // the inbox operation must not record a retrieval. It also supplies the hints.
     const reader = contextReader(caller);
-    const context = loadContext(reader, known_version, { hints: false });
+    const context = loadContext(reader, known_version, {
+      hints: false,
+      includePeers: include_peers,
+    });
     const inbox = await readInbox.invoke(reader, inboxRequest({ ...args, compact: true }));
     return { inbox, ...context };
   },

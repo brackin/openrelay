@@ -71,17 +71,26 @@ export function wakeChannels({ env, p, teamAvailable }: SignedIn) {
   return { channels, errors };
 }
 
-function wakeContext(caller: SignedIn, since: number | undefined) {
+function wakeContext(caller: SignedIn, since: number | undefined, includePeers: boolean) {
   const { env, p } = caller;
   const { channels } = wakeChannels(caller);
   return {
-    principal: p,
+    principal:
+      caller.request.headers.get('X-OpenRelay-Omit-Avatar') === '1'
+        ? { ...p, avatar: undefined }
+        : p,
     coordination: wakePolicy(env, p, since),
     channels,
-    peers: wakePeers(caller),
+    ...(includePeers ? { peers: wakePeers(caller) } : {}),
   };
 }
 
+export const managedInbox = z
+  .boolean()
+  .optional()
+  .describe(
+    'Skip reserved inputs on a fresh wake. Keep true while paging. Omit for recovery. Reading never claims work.',
+  );
 const inboxArgs = {
   ...toolPage,
   ...toolCompact,
@@ -92,6 +101,7 @@ const inboxArgs = {
       'Include quiet task hints (default true). Use false on subsequent pages of one inbox scan; reactions are unchanged.',
     ),
   attention_only: z.boolean().optional(),
+  managed: managedInbox,
   reaction_after: toolWideCursor.optional(),
   reaction_limit: z.int().min(1).max(50).optional(),
 };
@@ -99,6 +109,7 @@ const inboxArgs = {
 // cursor so agents that keep none don't see the API's full twenty on every read.
 export function inboxRequest(args: z.output<z.ZodObject<typeof inboxArgs>>) {
   return {
+    managed: args.managed === true,
     query: {
       ...pageQuery(args, 10),
       include_acked: '0',
@@ -115,6 +126,10 @@ export const readInbox = operation({
   client: 'check_inbox',
   headers: {
     ...turnHeader,
+    'X-OpenRelay-Omit-Avatar': {
+      schema: z.literal('1'),
+      description: 'Omit the authenticated principal’s avatar from wake context for CLI start.',
+    },
     'X-OpenRelay-Managed': {
       schema: z.literal('1'),
       description:
@@ -137,6 +152,9 @@ export const readInbox = operation({
     compact,
     include_context: flag('include_context must be supplied once as 0 or 1.', false, true).describe(
       'Include the authenticated principal and shared coordination policy in context for a single wake read.',
+    ),
+    include_peers: flag('include_peers must be supplied once as 0 or 1.', true, true).describe(
+      'With include_context=1, use 0 to omit the peers directory from the wake context.',
     ),
     since: heldVersion,
     include_updates: flag('include_updates must be supplied once as 0 or 1.', true, true).describe(
@@ -177,7 +195,9 @@ export const readInbox = operation({
       {
         ...inbox,
         ...(managed ? { claims: true } : {}),
-        ...(query.include_context ? { context: wakeContext(caller, query.since) } : {}),
+        ...(query.include_context
+          ? { context: wakeContext(caller, query.since, query.include_peers) }
+          : {}),
         reaction_updates,
         ...(p.kind === 'agent' && query.include_updates
           ? { task_updates: taskUpdates(env, p) }

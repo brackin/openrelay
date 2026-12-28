@@ -26,8 +26,10 @@ import {
   agentRoute,
   createChatState,
   messageRoute,
+  paused,
   stillOpen,
   TEAM_THREAD_ID,
+  liveInterval,
 } from './chat/chat-state.js';
 import { resolveAgentLink } from './chat/chat-agent-links.js';
 import { avatar, personName, title } from './chat/chat-people.js';
@@ -64,7 +66,7 @@ import {
   wireMissedMessages,
 } from './chat/chat-jumps.js';
 import { receivePostedMessage, send } from './chat/chat-send.js';
-import { liveInterval, refresh, scheduleLive, stopLive } from './chat/chat-sync.js';
+import { refresh, scheduleLive, stopLive } from './chat/chat-sync.js';
 import { wireTranscriptScrolling } from './chat/chat-scroll.js';
 import { boot, handleError, wireLogout, wireRetryBoot } from './chat/chat-session.js';
 
@@ -106,7 +108,17 @@ const reactions = new MessageReactions({
   avatar: (name, id) => avatar(state, name, id),
   onLayout: () => unread.refresh(),
 });
-const badge = createInboxBadge({ api, onPush: () => refresh(chat, true) });
+// A visible push and the event stream can describe the same commit.
+// Compare the cursors for either hint, including one received mid-sync.
+// Hidden and offline pages still force reconciliation when they resume.
+const PRESENCE_CHANGE_MS = 5000;
+function mailboxChanged() {
+  if (paused()) return refresh(chat, true);
+  state.changeQueued = true;
+  if (Date.now() - state.presenceRequestedAt >= PRESENCE_CHANGE_MS) state.presenceRequestedAt = 0;
+  return refresh(chat);
+}
+const badge = createInboxBadge({ api, onPush: mailboxChanged });
 wireSubmitShortcut();
 // Keep an existing reply draft when following a mention from the Inbox.
 /** @param {string} id @param {string} me */
@@ -163,14 +175,8 @@ const taskCards = createTaskCards({
   name: (id) => personName(state, id),
   face: (id) => (id ? avatar(state, personName(state, id), id) : null),
 });
-const PRESENCE_CHANGE_MS = 5000;
 const liveUpdates = new LiveUpdates({
-  onChange: () => {
-    state.changeQueued = true;
-    // A change may mean an agent came online; a burst of changes needs only one presence read.
-    if (Date.now() - state.presenceRequestedAt >= PRESENCE_CHANGE_MS) state.presenceRequestedAt = 0;
-    return refresh(chat);
-  },
+  onChange: mailboxChanged,
   onStatus: ({ state: status, healthy }) => {
     // Only sync reads still waiting across a broken stream are obsolete at the next ready.
     const read = state.syncRead;
@@ -304,7 +310,11 @@ window.addEventListener('pageshow', (event) => {
   if (event.persisted) void refresh(chat, true);
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) stopLive(state);
-  else void refresh(chat, true);
+  if (document.hidden) {
+    // The stream closes on hide. Don't let an old snapshot hold up the
+    // foreground refresh, even if its retry timer expired in the background.
+    stopLive(state);
+    state.syncRead?.controller.abort();
+  } else void refresh(chat, true);
 });
 void boot(chat);

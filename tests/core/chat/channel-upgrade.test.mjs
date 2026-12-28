@@ -70,16 +70,25 @@ test('upgrading retains populated groups by ID without enrolling future agents',
     { key: f.b.key },
   );
   await f.expectCall(200, '/messages/' + root.id, { key: f.c.key });
+  const tables = [
+    'messages',
+    'thread_members',
+    'deliveries',
+    'message_reads',
+    'native_wake_queue',
+    'coordination_revisions',
+  ];
   const records = () =>
-    [
-      'messages',
-      'thread_members',
-      'deliveries',
-      'message_reads',
-      'native_wake_queue',
-      'coordination_revisions',
-    ].map((name) => f.db.prepare('SELECT * FROM ' + name + ' ORDER BY rowid').all());
+    Object.fromEntries(
+      tables.map((name) => [name, f.db.prepare('SELECT * FROM ' + name + ' ORDER BY rowid').all()]),
+    );
   const before = records();
+  // Migration 0075 adds wake scheduling fields. A disconnected queue
+  // has neither an earlier accepted batch nor a provider retry deadline.
+  for (const row of before.native_wake_queue) {
+    row.previous_accepted_seq = 0;
+    row.retry_after = 0;
+  }
   migrate(f.db, 'migrations');
   migrate(f.db, 'migrations');
   assert.deepEqual(records(), before);

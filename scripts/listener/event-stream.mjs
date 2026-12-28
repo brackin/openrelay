@@ -9,6 +9,7 @@ import { retryAfterDelay } from '../shared/transport.mjs';
 const PERMANENT = new Set([401, 403, 404, 405, 501]);
 const MAX_BACKOFF = 30000;
 const DEGRADED_AFTER = 3;
+const disabled = { connected: () => false, close: async () => {} };
 
 /**
  * Parses an SSE stream into event names, invoking `onEvent` on each blank-line frame boundary.
@@ -89,7 +90,7 @@ function streamStatus(onIssue) {
 /**
  * Starts the optional outbound SSE wake stream. Never throws; stops when `signal` aborts.
  * @param {{ identity: { url: string, token: string }, env?: NodeJS.ProcessEnv, signal: AbortSignal,
- *   onWork: () => unknown, fetchImpl?: typeof fetch, onIssue?:SaveIssue }} options
+ *   onWork: () => unknown, fetchImpl?: typeof fetch, onIssue?:SaveIssue, cooldown?:{until:number} }} options
  */
 export function startEventStream({
   identity,
@@ -97,14 +98,19 @@ export function startEventStream({
   signal,
   onWork,
   onIssue,
+  cooldown: streamRetry = { until: 0 },
   fetchImpl = fetch,
 }) {
-  if (env.OPENRELAY_EVENT_STREAM === '0') return { close: async () => {} };
+  if (env.OPENRELAY_EVENT_STREAM === '0') return disabled;
   const url = identity.url.replace(/\/$/, '') + '/api/v1' + route('receiver_events').path;
   const controller = new AbortController();
   const combined = AbortSignal.any([signal, controller.signal]);
   const { report, flush } = streamStatus(onIssue);
+  let connected = false;
   const task = (async () => {
+    // Re-entering fallback after a native pickup probe must not shorten a
+    // cooldown on the stream endpoint itself.
+    if (streamRetry.until > Date.now()) await pause(streamRetry.until - Date.now(), combined);
     for (let failures = 0; !combined.aborted;) {
       let outcome = { status: 0, cooldown: 0 };
       const connection = new AbortController();
@@ -120,6 +126,7 @@ export function startEventStream({
           onEvent(name) {
             attemptSignal.throwIfAborted();
             if (name !== 'ready' && name !== 'inbox' && name !== 'heartbeat') return;
+            connected = true;
             idle.refresh();
             // A proxy can close every stream just after ready. Only a heartbeat
             // resets backoff, even if the next read throws instead of reaching EOF.
@@ -132,24 +139,27 @@ export function startEventStream({
         if (combined.aborted) break;
         if (connection.signal.aborted) report(0);
       } finally {
+        connected = false;
         clearTimeout(idle);
       }
       if (combined.aborted) break;
       const { status, cooldown } = outcome;
+      const minimum = Math.max(cooldown, status === 429 ? MAX_BACKOFF : 0);
+      streamRetry.until = Date.now() + minimum;
       if (PERMANENT.has(status)) {
         report(status);
         break;
       }
       const delay = backoff(failures++, 1000, MAX_BACKOFF);
       if (failures === DEGRADED_AFTER) report(0);
-      await pause(Math.max(cooldown, status === 429 ? MAX_BACKOFF : delay), combined);
+      await pause(Math.max(minimum, delay), combined);
     }
   })();
-  return {
-    async close() {
-      controller.abort();
-      await task;
-      await flush();
-    },
-  };
+  return { connected: () => connected, close: () => closeStream(controller, task, flush) };
+}
+/** @param {AbortController} controller @param {Promise<void>} task @param {()=>Promise<void>} flush */
+async function closeStream(controller, task, flush) {
+  controller.abort();
+  await task;
+  await flush();
 }

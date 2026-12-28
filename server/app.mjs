@@ -1,6 +1,6 @@
 // @ts-check
 // Node HTTP adapter for the shared handler: wires SQLite, assets, wake and event services,
-// and owns graceful shutdown.
+// aborts long pickups on disconnect, and owns graceful shutdown.
 import { Server } from 'node:http';
 import { mkdir, chmod } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
@@ -68,11 +68,27 @@ async function openStorage(databasePath, migrationsDirectory) {
 
 /** @param {string} message @param {number} status */
 const httpError = (message, status) => Object.assign(new Error(message), { status });
+/** @param {string} path */
+const pickup = (path) => path === '/api/v1/receiver/next' || path === '/api/v1/receiver/next/';
+
+// The request body has finished before the wait starts. Only the response's
+// close event can distinguish a live waiter from a disconnected one.
+/** @param {Outgoing} outgoing */
+function disconnectSignal(outgoing) {
+  const controller = new AbortController();
+  const closed = () => {
+    if (!outgoing.writableFinished) controller.abort();
+  };
+  if (outgoing.closed) closed();
+  else outgoing.once('close', closed);
+  return controller.signal;
+}
+
 /**
  * A fetch Request for a same-origin path, with a body of at most 64 KiB.
- * @param {import('node:http').IncomingMessage} incoming @param {URL} origin
+ * @param {import('node:http').IncomingMessage} incoming @param {URL} origin @param {Outgoing} outgoing
  */
-async function toRequest(incoming, origin) {
+async function toRequest(incoming, origin, outgoing) {
   if (!incoming.url?.startsWith('/') || incoming.url.startsWith('//'))
     throw httpError('Invalid request URL.', 400);
   const url = new URL(incoming.url, origin);
@@ -87,6 +103,7 @@ async function toRequest(incoming, origin) {
   return new Request(url, {
     method: incoming.method,
     headers: requestHeaders(incoming.headers),
+    signal: pickup(url.pathname) ? disconnectSignal(outgoing) : undefined,
     body:
       ['GET', 'HEAD'].includes(/** @type {string} */ (incoming.method)) || !bytes.length
         ? undefined
@@ -291,6 +308,25 @@ function shutdown({
   });
 }
 
+// An ACK can unblock a queued message in the same conversation. Wake the
+// held request without sending another delivery hint to SSE clients.
+/**
+ * @param {AgentEventsService} hub
+ * @param {(principal: string) => void} notify
+ * @param {{ pause:()=>void, resume:()=>void }} [observer]
+ */
+function receiverWait(hub, notify, observer) {
+  return {
+    notify,
+    /** @param {string} principal @param {AbortSignal} signal @param {number} timeoutMs */
+    wait(principal, signal, timeoutMs) {
+      observer?.pause();
+      const pending = hub.wait(principal, signal, timeoutMs);
+      return observer ? pending.finally(observer.resume) : pending;
+    },
+  };
+}
+
 /**
  * Runs the shared worker for one HTTP request and writes its reply.
  * @param {{ worker: Worker, environment: any, context: unknown, origin: URL, streams: Set<Outgoing> }} parts
@@ -303,12 +339,17 @@ function requestHandler({ worker, environment, context, origin, streams }) {
   // renewals produce no browser hint.
   /** @param {Request} request @param {Outgoing} outgoing */
   async function respond(request, outgoing) {
-    const changes =
-      new URL(request.url).pathname === '/api/v1/receiver/lease' ? working : writeCount;
-    const before = changes.get().count;
+    const path = new URL(request.url).pathname;
+    const next = pickup(path);
+    const changes = path === '/api/v1/receiver/lease' ? working : writeCount;
+    let before = changes.get().count;
+    let observed = false;
+    const publishChanges = () => {
+      if ((next && observed) || changes.get().count !== before)
+        environment.BROWSER_EVENTS.invalidate();
+    };
     try {
       // Only attach a close observer to requests that actually read agent mail.
-      let observed = false;
       const onMessageRead = () => {
         if (observed) return;
         observed = true;
@@ -319,15 +360,29 @@ function requestHandler({ worker, environment, context, origin, streams }) {
         if (outgoing.closed) closed();
         else outgoing.once('close', closed);
       };
-      return await worker.fetch(request, { ...environment, onMessageRead }, context);
+      const env = { ...environment, onMessageRead };
+      // Publish any Team enrollment before waiting. Start counting again on
+      // wake so an idle timeout never reports another request's writes.
+      if (next)
+        env.RECEIVER_WAIT = receiverWait(
+          environment.AGENT_EVENTS,
+          environment.RECEIVER_WAIT.notify,
+          {
+            pause: publishChanges,
+            resume() {
+              before = changes.get().count;
+            },
+          },
+        );
+      return await worker.fetch(request, env, context);
     } finally {
-      if (changes.get().count !== before) environment.BROWSER_EVENTS.invalidate();
+      publishChanges();
     }
   }
   /** @param {import('node:http').IncomingMessage} incoming @param {Outgoing} outgoing */
   return async function handleRequest(incoming, outgoing) {
     try {
-      const response = await respond(await toRequest(incoming, origin), outgoing);
+      const response = await respond(await toRequest(incoming, origin, outgoing), outgoing);
       await writeResponse(response, { incoming, outgoing }, streams);
     } catch (error) {
       writeError(outgoing, error);
@@ -377,6 +432,18 @@ export async function createApplication({
     MCP_EVENTS: events,
     BROWSER_EVENTS: browsers,
     AGENT_EVENTS: agentEvents,
+    RECEIVER_WAIT: receiverWait(agentEvents, (principal) => {
+      agentEvents.notifyWaiters(principal);
+      // The write already committed. One failed hint must not hide a successful
+      // ACK or prevent the other queue from rechecking its own durable state.
+      for (const queue of [wake, events]) {
+        try {
+          queue.onSettlement(principal);
+        } catch {
+          console.warn(JSON.stringify({ code: 'wake_settlement_hint_failed' }));
+        }
+      }
+    }),
     ASSETS: publicAssets(assetsDirectory),
   };
   /** @type {Set<Promise<void>>} */
@@ -388,24 +455,7 @@ export async function createApplication({
   if (eventsOptions.autoStart !== false) events.start();
   /** @type {Promise<void> | undefined} */
   let closing;
-  const running = {
-    server,
-    browsers,
-    agentEvents,
-    streams,
-    wake,
-    events,
-    handlers,
-    background,
-    database,
-  };
-  return {
-    server,
-    database,
-    wake,
-    events,
-    browsers,
-    agentEvents,
-    close: () => (closing ??= shutdown(running)),
-  };
+  const services = { server, database, wake, events, browsers, agentEvents };
+  const running = { ...services, streams, handlers, background };
+  return { ...services, close: () => (closing ??= shutdown(running)) };
 }

@@ -141,26 +141,35 @@ async function visibleNotification(target, tag) {
  * @param {ReturnType<typeof notificationTarget>} target
  * @param {string} tag
  */
-async function notificationHistory(target, tag) {
-  if (!target.message_id || !target.principal_id) return { id: null, repeated: false, newer: null };
-  const id = target.principal_id + ':' + target.message_id;
-  const current = await visibleNotification(target, tag);
-  if (current?.data.message_id === target.message_id) return { id, repeated: true, newer: null };
+async function hintWindows(target, tag) {
+  const id =
+    target.message_id && target.principal_id && target.principal_id + ':' + target.message_id;
+  const current = id ? await visibleNotification(target, tag) : undefined;
+  const repeated = !!id && (announced.has(id) || current?.data.message_id === target.message_id);
+  if (id) rememberNotification(id);
+  if (!repeated) await announceMailboxChange(target.principal_id).catch(() => {});
+  return { repeated, current };
+}
+
+/**
+ * @param {ReturnType<typeof notificationTarget>} target
+ * @param {Awaited<ReturnType<typeof hintWindows>>} history
+ */
+function newerNotification(target, { repeated, current }) {
   // The displayed notification survives a worker restart. For older payloads
   // without sequence numbers we can only recognize retries seen by this worker.
-  const repeated = announced.has(id);
   const seq = current?.data.message_seq;
   const older =
     target.message_seq && Number.isSafeInteger(seq) ? target.message_seq < seq : repeated;
-  return { id, repeated, newer: older ? current : null };
+  return older && current?.data.message_id !== target.message_id ? current : null;
 }
 
-/** @param {PushEvent} event */
-async function showPush(event) {
-  const data = pushData(event);
-  const target = notificationTarget(data);
-  const tag = target.thread_id || 'openrelay';
-  const { id, repeated, newer } = await notificationHistory(target, tag);
+/**
+ * @param {{data: Record<string, any>, target: ReturnType<typeof notificationTarget>, tag: string}} push
+ * @param {Awaited<ReturnType<typeof hintWindows>>} history
+ */
+async function showPush({ data, target, tag }, history) {
+  const newer = newerNotification(target, history);
   const candidate = notificationPresentation(data, target);
   // A queued alert can outlive sign-out or an account switch. Only the current
   // matching human session may reveal the encrypted preview on this device.
@@ -171,13 +180,11 @@ async function showPush(event) {
   await sw.registration.showNotification(title, {
     body,
     tag,
-    ...(repeated || newer ? { silent: true } : {}),
+    ...(history.repeated || newer ? { silent: true } : {}),
     icon: '/icon-192.png',
     badge: '/notification-badge.png',
     data: newer ? notificationTarget(newer.data) : target,
   });
-  if (!repeated) await announceMailboxChange(target.principal_id);
-  if (id) rememberNotification(id);
 }
 
 /** @param {string} id */
@@ -188,10 +195,57 @@ function rememberNotification(id) {
   if (!oldest.done) announced.delete(oldest.value);
 }
 
-let pushQueue = Promise.resolve();
+// Keep window hints independent of slow session checks and visible alerts.
+// For each stage wait on the previous update for this tag before taking a
+// slot, so a burst in one conversation cannot block all other conversations.
+function slotPool() {
+  /** @type {Array<()=>void>} */
+  const waiting = [];
+  let active = 0;
+  /** @template T @param {() => Promise<T>} work */
+  return async function run(work) {
+    if (active < 4) active++;
+    else await new Promise((resolve) => waiting.push(() => resolve(undefined)));
+    try {
+      return await work();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  };
+}
+const withHintSlot = slotPool();
+const withAlertSlot = slotPool();
+/** @type {Map<string, {hints: Promise<void>, pending: Promise<void>}>} */
+const displaying = new Map();
+
 sw.addEventListener('push', (event) => {
-  pushQueue = pushQueue.catch(() => {}).then(() => showPush(event));
-  event.waitUntil(pushQueue);
+  const data = pushData(event);
+  const target = notificationTarget(data);
+  const tag = target.thread_id || 'openrelay';
+  const previous = displaying.get(tag);
+  const hinted = (previous?.hints ?? Promise.resolve()).then(() =>
+    withHintSlot(() => hintWindows(target, tag)),
+  );
+  const hints = hinted.then(
+    () => {},
+    () => {},
+  );
+  const pending = hinted
+    .then(async (history) => {
+      if (previous) await previous.pending.catch(() => {});
+      await withAlertSlot(async () => {
+        // Another alert for this tag may have landed after the hint.
+        if (previous) history.current = await visibleNotification(target, tag);
+        await showPush({ data, target, tag }, history);
+      });
+    })
+    .finally(() => {
+      if (displaying.get(tag)?.pending === pending) displaying.delete(tag);
+    });
+  displaying.set(tag, { hints, pending });
+  event.waitUntil(pending);
 });
 
 /** @param {ReturnType<typeof notificationTarget>} target */

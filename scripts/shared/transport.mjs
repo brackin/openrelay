@@ -11,6 +11,7 @@ const acks = [ROUTES.ack_message, ROUTES.acknowledge_message].map(({ method, pat
   method,
   path: new RegExp(path.replace(/\{\w+\}/g, '[^/]+') + '$'),
 }));
+const messagePath = new RegExp(ROUTES.read_message.path.replace('{id}', '[^/]+') + '$');
 /** @param {URL} url */
 export const instanceProtocol = (url) =>
   url.protocol === 'https:' ||
@@ -84,7 +85,7 @@ export const instanceApi =
 /**
  * A failed request. `status`, `code` and `current_revision` come from the instance's error
  * response; an uncertain keyed write carries the key that a retry must reuse.
- * @typedef {Error & { status?: number, code?: string, current_revision?: number, deliveryUncertain?: true, idempotencyKey?: string }} RequestError
+ * @typedef {Error & { status?: number, code?: string, retryAfter?: string, current_revision?: number, deliveryUncertain?: true, idempotencyKey?: string }} RequestError
  */
 /**
  * @typedef {{ method?: string, token?: string, body?: unknown, send?: boolean, idempotencyKey?: string, headers?: Record<string, string>, signal?: AbortSignal }} RequestOptions
@@ -103,11 +104,22 @@ function encodeBody(body) {
 /**
  * Reads, acknowledgments and keyed sends may be retried.
  * @param {string} method
- * @param {boolean} send
  * @param {string} pathname
+ * @param {{ send:boolean, headers:Record<string,string> }} options
  */
-const retryable = (method, send, pathname) =>
-  method === 'GET' || send || acks.some((ack) => method === ack.method && ack.path.test(pathname));
+function retryPolicy(method, pathname, { send, headers }) {
+  const write = send || acks.some((ack) => method === ack.method && ack.path.test(pathname));
+  // Identity and routing lookups can hold up the actual send. A full contact
+  // directory (with avatars) or a page of history may legitimately take longer.
+  const lookup =
+    method === 'GET' &&
+    (pathname.endsWith(ROUTES.probe.path) ||
+      pathname.endsWith(ROUTES.read_me.path) ||
+      messagePath.test(pathname) ||
+      (pathname.endsWith(ROUTES.list_principals.path) &&
+        headers['X-OpenRelay-Omit-Avatar'] === '1'));
+  return { retryable: method === 'GET' || write, quickRetry: write || lookup };
+}
 /**
  * Reject invalid HTTP header bytes before fetch can mistake a local error for an
  * uncertain send. Preserve previously accepted keys, including Latin-1 bytes.
@@ -146,17 +158,21 @@ function prepareRequest(
     signal,
     send,
     key,
-    retryable: retryable(method, send, pathname),
+    ...retryPolicy(method, pathname, { send, headers }),
   };
 }
 /** @typedef {ReturnType<typeof prepareRequest>} PreparedRequest */
 /**
  * The caller's signal, if any, bounded by the time left before the deadline.
- * @param {AbortSignal | undefined} signal
+ * @param {PreparedRequest} request
  * @param {number} remaining
+ * @param {RequestError | undefined} lastError
  */
-function attemptSignal(signal, remaining) {
-  const timeout = AbortSignal.timeout(Math.max(1, remaining));
+function attemptSignal({ signal, quickRetry }, remaining, lastError) {
+  // A stalled first send used to exhaust the entire retry window. Leave
+  // long polls alone and give a retry the full remaining budget.
+  const budget = quickRetry && !lastError ? Math.min(remaining, 1500) : remaining;
+  const timeout = AbortSignal.timeout(Math.max(1, budget));
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 /**
@@ -171,6 +187,11 @@ async function jsonBody(response) {
     return undefined;
   }
 }
+/** @param {Response} response */
+function serverCooldown(response) {
+  const value = response.headers.get('Retry-After');
+  return value && value.length <= 100 && retryAfterDelay(value) > 0 ? value : undefined;
+}
 /**
  * The failure a response reports: its status, and the instance's error code and current revision.
  * @param {Response} response
@@ -184,6 +205,8 @@ function responseError(response, data) {
     `${response.status}: ${typeof detail.message === 'string' ? detail.message : 'Request failed'}`,
   );
   error.status = response.status;
+  const after = serverCooldown(response);
+  if (after) error.retryAfter = after;
   if (typeof detail.code === 'string' && /^[a-z][a-z0-9_]{0,79}$/.test(detail.code))
     error.code = detail.code;
   if (Number.isSafeInteger(detail.current_revision) && detail.current_revision > 0)
@@ -227,7 +250,7 @@ async function attemptRequest(request, deadline, { fetchImpl, now, lastError }) 
       redirect: 'error',
       headers: request.headers,
       body: request.encoded,
-      signal: attemptSignal(request.signal, deadline - now()),
+      signal: attemptSignal(request, deadline - now(), lastError),
     });
   } catch {
     request.signal?.throwIfAborted();

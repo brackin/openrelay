@@ -277,7 +277,17 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
     assert.deepEqual(tools.map((tool) => tool.name).sort(), documentedTools);
     const instructions = a.client.getInstructions();
     assert.ok(instructions.length <= 1700, 'MCP setup instructions stay concise');
-    for (const feature of ['search_messages', 'ask_owner', 'set_working_status', 'add_reaction'])
+    for (const feature of [
+      'search_messages',
+      'ask_owner',
+      'set_working_status',
+      'add_reaction',
+      'wake_for',
+      'latest_message_id',
+      'include_peers:false',
+      'acknowledge_input',
+      'acknowledged_input',
+    ])
       assert.ok(instructions.includes(feature), feature);
     const context = await a.call('get_context');
     assert.equal(context.me.id, f.a.id);

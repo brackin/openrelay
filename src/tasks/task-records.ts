@@ -273,7 +273,6 @@ function readTaskToken(db: Db, principal: string) {
 // Migration 0067 tracks writes to the three tables used alongside principals
 // in access(). Keep this dependency list in sync with that predicate. The
 // counter stays internal: changes invisible to this viewer must hash identically.
-const taskTokens = new WeakMap<Db, Map<string, { version: string; token: string }>>();
 function taskTokenVersion(db: Db, principal: string) {
   try {
     return one(
@@ -289,28 +288,37 @@ function taskTokenVersion(db: Db, principal: string) {
     return undefined;
   }
 }
-export function taskChangeToken(db: Db, principal: string) {
-  if (db.isTransaction) return readTaskToken(db, principal);
-  const version = taskTokenVersion(db, principal);
-  if (version === undefined) {
-    taskTokens.delete(db);
-    return readTaskToken(db, principal);
-  }
-  let cache = taskTokens.get(db);
-  const cached = cache?.get(principal);
-  if (cached?.version === version) return cached.token;
-  const token = readTaskToken(db, principal);
-  if (!cache) {
-    cache = new Map();
-    taskTokens.set(db, cache);
-  }
-  cache.set(principal, { version, token });
-  if (cache.size > 128) {
-    const oldest = cache.keys().next();
-    if (oldest.value !== undefined) cache.delete(oldest.value);
-  }
-  return token;
+// The browser digest and agent wake hints depend on the same access and
+// task revisions. Keep their projections separate, bounded and per viewer.
+// Never cache uncommitted results, including versions later rolled back.
+function taskSummary<A extends string | Principal, T>(read: (db: Db, viewer: A) => T) {
+  const summaries = new WeakMap<Db, Map<string, { version: string; value: T }>>();
+  return (db: Db, viewer: A) => {
+    if (db.isTransaction) return read(db, viewer);
+    const id = typeof viewer === 'string' ? viewer : viewer.id;
+    const version = taskTokenVersion(db, id);
+    if (version === undefined) {
+      summaries.delete(db);
+      return read(db, viewer);
+    }
+    let cache = summaries.get(db);
+    const cached = cache?.get(id);
+    if (cached?.version === version) return cached.value;
+    const value = read(db, viewer);
+    if (!cache) {
+      cache = new Map();
+      summaries.set(db, cache);
+    }
+    cache.set(id, { version, value });
+    if (cache.size > 128) {
+      const oldest = cache.keys().next();
+      if (oldest.value !== undefined) cache.delete(oldest.value);
+    }
+    return value;
+  };
 }
+
+export const taskChangeToken = taskSummary(readTaskToken);
 
 // Each role is already ordered by rowid in its active index. UNION merges
 // overlapping roles without losing task order. Apply access before LIMIT.
@@ -326,10 +334,10 @@ export function activeAssignments(principal: string, after = '0') {
   return { sql: assignmentRows, values: assignmentRoles.flatMap(() => [principal, after]) };
 }
 
-export function taskUpdates(env: Env, principal: Principal) {
+function readTaskUpdates(db: Db, principal: Principal) {
   const assignments = activeAssignments(principal.id);
   const rows = many(
-    env.DB,
+    db,
     shape({
       id: text,
       title: text,
@@ -359,4 +367,9 @@ export function taskUpdates(env: Env, principal: Principal) {
       .map((task) => ({ ...task, available_to_agents: !!task.available_to_agents })),
     has_more: rows.length > 5,
   };
+}
+
+const taskHints = taskSummary(readTaskUpdates);
+export function taskUpdates(env: Env, principal: Principal) {
+  return taskHints(env.DB, principal);
 }

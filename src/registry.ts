@@ -5,7 +5,8 @@ import { otherPushRequests, pushOperations } from './delivery/push';
 import { browserEvents } from './delivery/realtime';
 import { ownerPairingOperations, pairingOperations } from './agents/pairing';
 import { fail } from './security';
-import { claimDelivery } from './delivery/turns';
+import { nextDelivery } from './delivery/receiver-next';
+import { claimDelivery } from './delivery/claim-delivery';
 import { receiverFallback, receiverOperations } from './delivery/receiver';
 import { coordinationOperations } from './agents/coordination';
 import { clientReleaseOperations } from './client-release';
@@ -118,10 +119,11 @@ export const routes: Table = [
   browserEvents,
   ...ownerPairingOperations,
   claimDelivery,
+  nextDelivery,
   ...receiverOperations,
   {
     method: '*',
-    path: /^\/receiver\/(?:lease|events)$/,
+    path: /^\/receiver\/(?:lease|events|next)$/,
     auth: 'signed-in',
     run: receiverFallback,
   },

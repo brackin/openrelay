@@ -1,8 +1,7 @@
 // @ts-check
 // One ACP connection per resident listener. The mailbox owns acceptance and delivery.
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { basename } from 'node:path';
+import { processRun } from './context.mjs';
 import { writeState } from '../shared/private-state.mjs';
 import { isMessageText, MAX_TEXT_BYTES } from '../shared/message-text.mjs';
 import { InterruptedTurn } from './native-peer.mjs';
@@ -17,7 +16,6 @@ import { beginTurn } from './native-session.mjs';
  * @typedef {{protocolVersion?:number,agentCapabilities?:{loadSession?:boolean,sessionCapabilities?:{resume?:object}}}} Hello
  * @typedef {(argv:string[],options:{cwd:string,env:NodeJS.ProcessEnv,timeout:number,jsonrpc:boolean}) => NativePeer} Spawn
  */
-const execute = promisify(execFile);
 // A busy listener may receive work continuously and never reach idle expiry.
 const MAX_SESSIONS = 16;
 
@@ -27,7 +25,7 @@ const MAX_SESSIONS = 16;
 async function localGateway(runner, env, signal) {
   if (!runner.agent_id || !/^[a-z0-9_-]+$/i.test(runner.agent_id) || env.OPENCLAW_GATEWAY_URL)
     return false;
-  const { stdout } = await execute(runner.argv[0], ['config', 'get', 'gateway.mode', '--json'], {
+  const stdout = await processRun([runner.argv[0], 'config', 'get', 'gateway.mode', '--json'], {
     cwd: runner.cwd,
     env,
     signal,
@@ -168,7 +166,7 @@ function verifiedId(result, expected) {
     !id.trim() ||
     (result.sessionId !== undefined && result.sessionId !== id)
   )
-    throw Error('ACP session identity changed.');
+    throw new InterruptedTurn('ACP session identity changed.');
   return id;
 }
 
@@ -186,6 +184,7 @@ export class AcpHost {
     this.canDetach = false;
     this.closing = Promise.resolve();
     this.retryAfter = 0;
+    this.verified = false;
   }
 
   close() {
@@ -201,16 +200,22 @@ export class AcpHost {
     // Older ACP hosts release their sessions only when the connection ends.
     if (!this.peer || this.peer.closed || !this.canDetach) return this.close();
     const [old, sessionId] = [...this.sessions][0];
-    await this.peer.request('session/close', { sessionId });
-    this.sessions.delete(old);
+    try {
+      await this.peer.request('session/close', { sessionId }, 2000);
+      this.sessions.delete(old);
+    } catch {
+      // Only an idle session was being evicted. Reconnect before accepting
+      // any prompt instead of letting a failed eviction stall the next chat.
+      await this.close();
+    }
   }
 
   // A legacy executable may not implement ACP. Probe once per burst, before supplying
   // any message data. A saved ACP binding can never fall back to another transport.
-  /** @param {AbortSignal} signal */
-  async connect(signal) {
+  /** @param {AbortSignal} signal @param {boolean} required */
+  async connect(signal, required) {
     if (this.peer && !this.peer.closed) return this.peer;
-    if (Date.now() < this.retryAfter) return;
+    if (!required && Date.now() < this.retryAfter) return;
     const { cwd, argv, result_protocol: host, timeout_seconds } = this.runner;
     const timeout = timeout_seconds * 1000;
     this.sessions.clear();
@@ -235,11 +240,15 @@ export class AcpHost {
       );
       this.resume = restoreMethod(hello);
       this.canDetach = !!hello.agentCapabilities.sessionCapabilities?.close;
+      this.retryAfter = 0;
+      this.verified = true;
       return peer;
     } catch {
       await this.close();
       signal.throwIfAborted();
-      this.retryAfter = Date.now() + 60_000;
+      // Only cache an unsupported legacy probe. A previously working
+      // connection or an exact ACP binding must be allowed to reconnect.
+      if (!required) this.retryAfter = Date.now() + 60_000;
     }
   }
 
@@ -254,9 +263,14 @@ export class AcpHost {
       this.sessions.set(path, current);
       return current;
     }
-    const result = await peer.request(params.sessionId ? this.resume : 'session/new', params);
+    const result = await peer.request(
+      params.sessionId ? this.resume : 'session/new',
+      params,
+      Math.min(this.runner.timeout_seconds * 1000, 30_000),
+    );
     const id = verifiedId(result, params.sessionId);
-    if ([...this.sessions.values()].includes(id)) throw Error('ACP reused another conversation.');
+    if ([...this.sessions.values()].includes(id))
+      throw new InterruptedTurn('ACP reused another conversation.');
     if (session.binding?.transport !== 'acp')
       await writeState(path, {
         runtime: this.runner.result_protocol,
@@ -285,7 +299,8 @@ export class AcpHost {
     signal.addEventListener('abort', abort, { once: true });
     try {
       await this.makeRoom(session.path);
-      const peer = await this.connect(signal);
+      signal.throwIfAborted();
+      const peer = await this.connect(signal, this.verified || binding?.transport === 'acp');
       signal.throwIfAborted();
       if (!peer) {
         if (binding?.transport === 'acp')

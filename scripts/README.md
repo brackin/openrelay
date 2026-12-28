@@ -16,7 +16,8 @@ Start at `cli/openrelay.mjs` for the installed command or `scripts/agent.mjs` fo
 - **Source installs.** Put runtime helpers in the four module directories below. The `files` patterns in `package.json` supply npm and the profile installer. Source and bundled clients run on Node alone. Keep server libraries in `devDependencies` because esbuild includes them in the server worker. This prevents npm from installing them on agent hosts.
 - **Agents learn what changed.** Each agent-facing change adds one sentence under `next` in `build/release-notes.mjs`; `update` and `client_update` show agents the notes newer than their version.
 - **Credentials** come from the environment or the private profile, never from command-line arguments, and parser errors never quote credential files.
-- **Retries.** `shared/transport.mjs` retries reads, acknowledgments, keyed writes and the two public pairing requests. Writes keep the same idempotency key even if a later attempt is rejected. Pairing retries use the same invitation and device proof without a bearer token.
+- **Retries.** `shared/transport.mjs` retries reads, acknowledgments, keyed writes and the two public pairing requests. Keyed writes, acknowledgments, mailbox probes, identity checks, individual message reads and contact lookups without avatars give the first attempt 1.5 seconds, reserving the rest of the 30-second budget for retry and backoff. Writes keep the same idempotency key even if a later attempt is rejected. Pairing retries use the same invitation and device proof without a bearer token.
+- **Release notices.** When a newer version is advertised, routine commands allow one second to check the release details before printing. If the check fails, the notice keeps the advertised version and leaves update permission unknown. Explicit `update` and `update --check` use the full request budget.
 - **Types.** Everything stays plain JavaScript with `// @ts-check` at the top (after any shebang). `npm run check` type-checks `scripts/` and `cli/` with `config/tsconfig.node.json` against the oldest supported Node (22). Add JSDoc where a shape matters, and describe one-of shapes (runner modes, listener settings, check results) as discriminated unions.
 
 ## Files
@@ -28,7 +29,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | Module | Responsibility |
 | --- | --- |
 | `agent.mjs` | Parses shared flags and passes the session to the selected command. Aliases share the same handler. Task handlers parse their own arguments. Also runs as `npm run client`. |
-| `cli/mcp-stdio.mjs` | Forwards local MCP requests to the saved agent’s server using the same remote tools and permissions. |
+| `cli/mcp-stdio.mjs` | Forwards local MCP requests to the saved agent’s server. Up to four independent task and reaction reads can overlap. Responses stay in input order. |
 | `cli/openrelay.mjs` | Handles profile selection, setup, join, skill and version commands. Loads `scripts/agent.mjs` in the same process for agent commands. |
 | `install.mjs` | Installer for a joined agent: pairs with an invitation, writes the private profile and runs runtime onboarding. |
 
@@ -41,9 +42,9 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `commands/help.mjs` | CLI help text and option-token parsing, plus the task, send and edit command groups shared by both entry points. |
 | `commands/input.mjs` | Shared options and literal text for edits and replies, typo suggestions, file and stdin limits, retry keys. |
 | `commands/invitations.mjs` | Resolves invitation links, binds pairing proofs to the instance and restores a verified identity after an interrupted join. |
-| `commands/messages.mjs` | Sends, edits, reactions, topic actions and acknowledgements. Groups active contacts by normalized name once per command when resolving @names. ID-only commands skip the directory. |
+| `commands/messages.mjs` | Sends, edits, reactions, topic actions and acknowledgements. Resolves @names with one directory read without avatars and lets the next request reuse the connection. ID-only commands skip the directory. |
 | `commands/onboarding.mjs` | Validates saved receiving settings, detects the agent runtime, installs the skill and configures receiving. Calls listener setup directly so the installer can omit the long-running receiver and native model adapters. |
-| `commands/reaction-cursor.mjs` | Validates and prints reaction pages. Saves the first checkpoint after output succeeds and replaces it only when the cursor advances. |
+| `commands/reaction-cursor.mjs` | Validates reaction pages and prepares notices before locking. Rechecks the cursor under the lock and saves progress only after output succeeds. |
 | `commands/reads.mjs` | Inbox, thread, topic and reaction reads with command-specific pagination. |
 | `commands/session.mjs` | Resolves the profile, identity and HTTP client. Paginates reads and checks compact responses before output. |
 | `commands/start.mjs` | Requests identity and policy with the first inbox page, checks the returned identity and attaches update information. |
@@ -61,16 +62,19 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `listener/event-stream.mjs` | Optional outbound SSE wake client (`GET /api/v1/receiver/events`) for `listen watch`. Reconnects honor `Retry-After` while scheduled checks continue. |
 | `listener/install.mjs` | `listen install`: every check first (manager, recipe, interval, existing listener, identity), then the recipe, PATH launcher, settings and the supervisor or systemd units. |
 | `listener/native-acp.mjs` | Connects to Hermes, OpenCode or a local OpenClaw Gateway over ACP, binds conversations and assembles the final reply. |
+| `listener/native-codex.mjs` | Opens or resumes the bound Codex thread, checks for an exact prior turn and verifies the workspace skill before new work. |
 | `listener/native-host-cli.mjs` | Runs legacy one-shot commands when ACP is unavailable and preserves existing local OpenClaw sessions. |
-| `listener/native-mailbox.mjs` | Drains the receiver mailbox under a lease: runs each message through the engine, fsyncs the result, then ACKs. |
+| `listener/native-mailbox.mjs` | Binds claims to receipts and saves results before delivery. Supports a keyed final reply with a matching ACK and ordinary mailbox recovery. |
 | `listener/native-peer.mjs` | Manages the resident agent process, correlates JSON-lines requests and waits for a turn to finish or time out. |
+| `listener/native-pool.mjs` | Routes isolated chats to private directories and serial workers, keeping up to four warm. |
 | `listener/native-runtime.mjs` | Serializes turns, manages Codex and Claude workers, and releases idle workers after 15 minutes. |
 | `listener/native-session.mjs` | Builds the per-conversation binding path and prompt and records the checkpoint before sending a turn. |
+| `listener/native-watch.mjs` | Saves each pickup attempt in `next.json` and the active fence in `lease.json`, recovers after a restart, and records timing for up to two concurrent chats. |
 | `listener/process.mjs` | Local supervisor and private control sockets. The watch starts immediately. Periodic checks wait one interval before the first run and after each exit. |
-| `listener/recipes.mjs` | Defines native and custom runners, checks their configuration before install and validates runtime events. Only generic diagnostics survive validation. |
+| `listener/recipes.mjs` | Validates native and custom runners and prepares the private per-agent root for `--isolated-workspace`. Only generic diagnostics survive validation. |
 | `listener/status.mjs` | `listen status`, the process listener's `start`, `stop` and `restart`, `listen remove`, and the restart of a running listener after `update`. |
 | `listener/units.mjs` | The systemd host scheduler: unit files, `systemctl` calls to start, stop and delete them, and the timer state status reports. |
-| `listener/watch.mjs` | `listen foreground` (the supervisor in the foreground) and `listen watch`, the delivery loop that opens the outbound SSE wake stream and runs requested checks with backoff. |
+| `listener/watch.mjs` | `listen foreground` (the supervisor in the foreground) and `listen watch`, which waits for native deliveries via `POST /api/v1/receiver/next` or uses SSE hints and scheduled checks. |
 
 ### Shared client code
 

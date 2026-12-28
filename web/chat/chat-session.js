@@ -4,6 +4,7 @@
 // identity bumps the epoch, which fences every request still running for the previous one.
 /** @import { Person } from '../types.js' */
 /** @import { Chat } from './chat-state.js' */
+import { activeRead } from './active-read.js';
 import { forgetIdentityDrafts } from './draft-store.js';
 import { unauthorized } from '../shared/api-client.js';
 import { exchangeKey, restoreAccount } from '../shared/browser-session.js';
@@ -144,7 +145,11 @@ function showChatLoading() {
 async function enter(chat, signal, expected) {
   const { state, api } = chat;
   const before = state.epoch,
-    identity = restoreAccount(api, signal, expected);
+    identity = activeRead(
+      (attempt) => restoreAccount(api, attempt, expected),
+      () => before === state.epoch,
+      signal,
+    );
   // This cookie-authenticated check contains only counters. The first sync consumes it only
   // for a current human identity. The roster and message bodies still wait for both responses.
   const opening = paused() ? undefined : requestChanges(chat);

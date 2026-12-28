@@ -1,7 +1,7 @@
 import { seedProjectChannel } from './project-channel.mjs';
 import assert from 'node:assert/strict';
 import { draftGroupPrefix } from '../../web/chat/draft-store.js';
-import { nativeBrowserFixture } from './native-browser.mjs';
+import { nativeBrowserFixture, waitForAppIdle } from './native-browser.mjs';
 
 // The thread can finish loading while its panel is still sliding into place.
 export async function waitForTopicEntrance(page) {
@@ -100,4 +100,31 @@ export async function holdFirst(page, matches) {
       await finished;
     },
   };
+}
+
+// Keep requests and the server real. Control when the invalidations arrive
+// and advance just the browser clock, so the assertions use no latency budget.
+export async function controlTime(page) {
+  const now = Date.now();
+  await page.clock.install({ time: new Date(now) });
+  await page.clock.pauseAt(new Date(now + 5000));
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventTarget {
+      constructor() {
+        super();
+        window.stream = this;
+      }
+      close() {}
+    };
+  });
+}
+export async function startChat({ page, start }, hash = '') {
+  await controlTime(page);
+  await start(hash);
+  await hint(page, 'ready');
+  await waitForAppIdle(page);
+}
+export async function hint(page, event = 'change') {
+  await page.evaluate((event) => window.stream.dispatchEvent(new Event(event)), event);
+  await page.clock.fastForward(20);
 }

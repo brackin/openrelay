@@ -246,11 +246,6 @@ browserTest(
       );
       await messageRow(page, saved).waitFor({ timeout: 7000 });
       assert.equal(
-        await page.locator('#main-send').innerText(),
-        'Sending…',
-        'the HTTP response is still held',
-      );
-      assert.equal(
         await page.locator('#messages [data-send-key]').count(),
         0,
         'matching idempotency key removes the provisional copy',
@@ -259,8 +254,14 @@ browserTest(
         await page.locator('#messages .message-text').filter({ hasText: content }).count(),
         1,
       );
+      // The exact server row can finish the send while the POST is still held.
+      await page.waitForFunction(
+        () => !document.querySelector('#main-message').readOnly,
+        undefined,
+        { timeout: 5000 },
+      );
+      assert.equal(await page.locator('#main-message').inputValue(), '');
       held.release();
-      await page.waitForFunction(() => document.querySelector('#main-message').value === '');
       assert.equal(await savedCount(f, content), 1);
       assert.equal(
         await page.locator('#messages .message-text').filter({ hasText: content }).count(),

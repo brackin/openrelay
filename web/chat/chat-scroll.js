@@ -217,9 +217,12 @@ function observePaneSize(chat, pane, scroll) {
     observedHeight = scroll.clientHeight;
     if (!observedHeight) {
       const current = stillOpen(state, { thread: true }),
-        previous = state.detailsChanges;
+        previous = state.detailsRevision;
       missedDetails = () =>
-        current() && (!previous || previous !== state.detailsChanges || !!state.detailsRunning);
+        current() &&
+        (!previous ||
+          previous !== state.detailsRevision ||
+          [...state.details.values()].some((lane) => lane.running));
       return;
     }
     if (!readingHistory.has(scroll)) scroll.scrollTop = scroll.scrollHeight;

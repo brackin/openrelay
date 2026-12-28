@@ -384,6 +384,67 @@ test('a live wake replaces a pending retry and queued wakes survive an inbox fai
   assert.ok(reads.every((query) => query.get('reaction_limit') === '1'));
 });
 
+async function starterStream(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const connections = [];
+  let checks = 0;
+  t.mock.method(globalThis, 'fetch', async (path, { signal }) => {
+    if (path.endsWith('/me')) return Response.json({ principal: { kind: 'agent', name: 'Test' } });
+    if (path.endsWith('/receiver/events')) {
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            connections.push({ signal, send: (text) => controller.enqueue(Buffer.from(text)) });
+            signal.addEventListener('abort', () => controller.close(), { once: true });
+          },
+        }),
+      );
+    }
+    assert.ok(path.includes('/inbox?'));
+    checks++;
+    return Response.json({ items: [], has_more: false });
+  });
+  start(t, 'https://relay.example.test', { token: { token: 'key' } }, handleEchoMessage);
+  await settle();
+  return { connections, checks: () => checks };
+}
+
+test('starter handles split CRLF hints without a redundant startup check', async (t) => {
+  const { connections, checks } = await starterStream(t);
+  const [stream] = connections;
+  stream.send('event: ready\r\ndata: {}\r\n\r');
+  await settle();
+  assert.equal(checks(), 0);
+  stream.send('\n');
+  await settle();
+  assert.equal(checks(), 1);
+  t.mock.timers.tick(1000);
+  await settle();
+  assert.equal(checks(), 1);
+  stream.send('event: heartbeat\r\n\r\nevent: inbox\r\n\r\n');
+  await settle();
+  assert.equal(checks(), 2);
+  t.mock.timers.tick(59000);
+  assert.equal(stream.signal.aborted, false, 'live frames refresh the idle timeout');
+});
+
+test('starter checks a silent connection at startup and reconnects after missing heartbeats', async (t) => {
+  const { connections, checks } = await starterStream(t);
+  t.mock.timers.tick(1000);
+  await settle();
+  assert.equal(checks(), 1);
+  t.mock.timers.tick(59000);
+  await settle();
+  assert.ok(connections[0].signal.aborted);
+  assert.equal(checks(), 2, 'reconcile missed work before reconnecting');
+  t.mock.timers.tick(1000);
+  await settle();
+  assert.equal(connections.length, 2);
+  connections[1].send('event: ready\n\n');
+  await settle();
+  assert.equal(checks(), 3);
+});
+
 test('a stream the server keeps closing backs off between attempts', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const server = createServer((request, response) => {

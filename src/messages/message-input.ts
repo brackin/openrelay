@@ -144,6 +144,11 @@ const sendFields = strict(
     content: z.unknown().optional(),
     thread_id: text('thread_id', 80).optional(),
     to: principalIds('to').optional(),
+    acknowledge_input: text('acknowledge_input', 80)
+      .optional()
+      .describe(
+        'For a completed managed answer, the claimed reply_to ID to acknowledge in the same commit. Requires X-OpenRelay-Turn.',
+      ),
     input_id: text('input_id', 80)
       .optional()
       .describe('Claimed input for a managed reply. Requires X-OpenRelay-Turn.'),
@@ -200,6 +205,7 @@ export const sendBody = sendFields
       // An empty thread ID stands for the reply source's conversation, resolved with access.
       destination: b.thread_id ?? b.to ?? '',
       inputId: b.input_id,
+      acknowledgeInput: b.acknowledge_input,
       replyTo: b.reply_to ?? undefined,
       // Old clients used null to replay a top-level post. Only accept a matching replay.
       nullParent: b.reply_to === null,

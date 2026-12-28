@@ -4,15 +4,21 @@ import * as z from 'zod/v4';
 import { exists, many, maybe, num, one, run, shape, text, type Db } from '../db';
 import { fail, hash } from '../security';
 import { checkVersion } from '../write-receipts';
-import { receiverWrite, identifier, operation, reply, type SignedIn } from '../operations';
+import { receiverChanged, identifier, type SignedIn } from '../operations';
 
-const input = z.object({ message_id: identifier, revision: z.int().nonnegative() });
-const fields = {
-  attempt: z.uuid(),
-  messages: z.array(input).min(1).max(100),
-  action: z.enum(['claim', 'resume', 'release', 'quiet', 'confirm']).default('claim'),
-};
-const result = z.enum(['claimed', 'handled', 'busy', 'limited', 'changed', 'replied', 'released']);
+export const turnInput = z.object({ message_id: identifier, revision: z.int().nonnegative() });
+export const turnAction = z
+  .enum(['claim', 'resume', 'release', 'quiet', 'confirm'])
+  .default('claim');
+export const turnResult = z.enum([
+  'claimed',
+  'handled',
+  'busy',
+  'limited',
+  'changed',
+  'replied',
+  'released',
+]);
 const version = 'COALESCE((SELECT MAX(id) FROM message_edits WHERE message_id=m.id),0)';
 const changed = () =>
   fail(
@@ -86,7 +92,7 @@ function directInput(c: SignedIn, turn: string, thread: string) {
 
 function turnBudget(
   db: Db,
-  message: { kind: string; thread_id: string; seq: number; root: string },
+  message: { kind: string; thread_id: string; sender_id: string; seq: number; root: string },
   messageId: string,
 ) {
   if (message.kind === 'direct') {
@@ -98,18 +104,27 @@ function turnBudget(
     );
     return { conversation: message.thread_id, epoch: parent?.human_seq ?? message.seq };
   }
-  // Merge the root and the indexed replies newest first. A channel scan
-  // touches unrelated history, and an aggregate visits every older reply.
   const { thread_id, seq, root } = message;
+  // A human input is itself the latest contribution at this sequence. An
+  // agent's opening post cannot have any earlier human replies in its topic.
+  if (exists(db, "SELECT 1 FROM principals WHERE id=? AND kind<>'agent'", message.sender_id))
+    return { conversation: root, epoch: seq };
+  if (root === messageId) return { conversation: root, epoch: 0 };
+  // Aggregate the root and one indexed reply per human, including former
+  // members. Using the aggregate again in HAVING and ORDER BY can make
+  // SQLite repeat the correlated seek three times per person.
   const human = one(
     db,
     shape({ seq: num }),
-    `SELECT m.seq FROM messages m JOIN principals p ON p.id=m.sender_id
-     WHERE m.id=? AND m.thread_id=? AND m.seq<=? AND p.kind<>'agent'
-     UNION ALL
-     SELECT m.seq FROM messages m INDEXED BY messages_topic JOIN principals p ON p.id=m.sender_id
-     WHERE m.topic_root_id=? AND m.thread_id=? AND m.seq<=? AND p.kind<>'agent'
-     ORDER BY seq DESC LIMIT 1`,
+    `SELECT COALESCE(MAX(seq),0) AS seq FROM (
+       SELECT m.seq FROM messages m JOIN principals p ON p.id=m.sender_id
+       WHERE m.id=? AND m.thread_id=? AND m.seq<=? AND p.kind<>'agent'
+       UNION ALL
+       SELECT (SELECT m.seq FROM messages m INDEXED BY messages_sender_topic
+         WHERE m.sender_id=p.id AND m.topic_root_id=? AND m.thread_id=? AND m.seq<=?
+         ORDER BY m.seq DESC LIMIT 1)
+       FROM principals p WHERE p.kind<>'agent'
+     )`,
     root,
     thread_id,
     seq,
@@ -126,6 +141,7 @@ function claimInput(db: Db, recipient: string, messageId: string) {
     shape({
       seq: num,
       thread_id: text,
+      sender_id: text,
       root: text,
       kind: text,
       revision: num,
@@ -134,7 +150,7 @@ function claimInput(db: Db, recipient: string, messageId: string) {
       prior: maybe(num),
       reply_id: maybe(text),
     }),
-    `SELECT m.seq,m.thread_id,COALESCE(m.topic_root_id,m.id) root,t.kind,${version} revision,d.acked_at,
+    `SELECT m.seq,m.thread_id,m.sender_id,COALESCE(m.topic_root_id,m.id) root,t.kind,${version} revision,d.acked_at,
   w.attempt,w.revision prior,w.reply_id
   FROM messages m JOIN threads t ON t.id=m.thread_id JOIN deliveries d ON d.message_seq=m.seq
   LEFT JOIN delivery_turns w USING(recipient_id,message_seq)
@@ -154,12 +170,12 @@ function acknowledgeTurn(db: Db, recipient: string, seq: number) {
 }
 
 type Claim = {
-  item: z.output<typeof input>;
+  item: z.output<typeof turnInput>;
   attempt: string;
-  action: z.output<typeof fields.action>;
+  action: z.output<typeof turnAction>;
 };
 type Delivery = NonNullable<ReturnType<typeof claimInput>>;
-type ClaimState = z.output<typeof result>;
+type ClaimState = z.output<typeof turnResult>;
 
 // A release is the one way to reconcile a stale reservation after reading an
 // edit. A linked reply still needs confirmation and must never be discarded.
@@ -172,7 +188,7 @@ function canRelease({ action, item, attempt }: Claim, message: Delivery) {
   );
 }
 
-function claim(c: SignedIn, request: Claim): ClaimState {
+export function claim(c: SignedIn, request: Claim): ClaimState {
   const { item, attempt } = request;
   const db = c.env.DB,
     recipient = c.p.id;
@@ -195,6 +211,7 @@ function claim(c: SignedIn, request: Claim): ClaimState {
       message.seq,
       attempt,
     );
+    receiverChanged(c.env, recipient);
     return 'released';
   }
   if (
@@ -202,7 +219,9 @@ function claim(c: SignedIn, request: Claim): ClaimState {
     (message.prior !== null && message.prior !== item.revision)
   )
     return 'changed';
-  return claimCurrent(c, request, message);
+  const state = claimCurrent(c, request, message);
+  if (state === 'handled' || state === 'limited') receiverChanged(c.env, recipient);
+  return state;
 }
 
 // All decisions run inside the same receiverWrite transaction as the lookup.
@@ -276,37 +295,6 @@ function reserveTurn(
   );
   return 'claimed';
 }
-export const claimDelivery = operation({
-  client: 'claim_delivery',
-  auth: 'signed-in',
-  roles: ['agent'],
-  fence: true,
-  body: z.object(fields),
-  summary: 'Reserve pending agent deliveries before automatic work',
-  description:
-    'Use a new attempt UUID per worker. Only claimed inputs may start. Reconcile uncertain work before releasing it. A confirmed reply needs only ACK.',
-  responses: z.object({ items: z.array(z.object({ message_id: identifier, state: result })) }),
-  run(c, { body }) {
-    if (c.p.kind !== 'agent') fail(403, 'agent_required', 'Only agents claim deliveries.');
-    const attempt = hash(body.attempt);
-    if (new Set(body.messages.map((item) => item.message_id)).size !== body.messages.length)
-      fail(400, 'duplicate_message', 'Provide each message only once per claim.');
-    const items = receiverWrite(c, () =>
-      body.messages.map((item) => ({
-        message_id: item.message_id,
-        state: claim(c, { item, attempt, action: body.action }),
-      })),
-    );
-    return reply({ items });
-  },
-  mcp: {
-    readOnly: false,
-    description:
-      'Before automatic work reserve pending inputs using a fresh attempt UUID and each inbox message_id and revision (0 if unedited). Only claimed inputs may start. Review replied inputs before confirming that the answer is complete. Never repeat tools on recovery. Do not resume or release uncertain work without reconciliation.',
-    args: fields,
-    request: (body) => ({ body }),
-  },
-});
 
 // A pre-0070 database has no outstanding turns to guard. Cache only the
 // upgraded state so an in-place migration takes effect on the same connection.

@@ -2,7 +2,7 @@
 // the topic's closed state and any question waiting on the owner.
 import * as z from 'zod/v4';
 import { principalKind, type Env, type Principal } from '../types';
-import { conversationAccess, readableBy } from './conversation-access';
+import { conversationAccess, findRoot } from './conversation-access';
 import { checkVersion } from '../write-receipts';
 import { fail } from '../security';
 import { decodeMessage, isMessageRow, messagePage, messageHistory } from '../store';
@@ -28,6 +28,7 @@ import {
   toolCursor,
   historyPage,
   type Operation,
+  type SignedIn,
 } from '../operations';
 import { both, exists, many, one, run, shape, text, num, maybe } from '../db';
 import { id, TopicBranch, TopicCatchUp } from '../api-schemas';
@@ -35,14 +36,7 @@ import { ownerQuestionField } from './owner-questions';
 
 /** A top-level message the caller may read; missing, private and reply IDs are all 'Topic not found.' */
 export function rootAccess(env: Env, rootId: string, p: Principal) {
-  const [readable, params] = readableBy('messages.thread_id', p);
-  const root = one(
-    env.DB,
-    isMessageRow,
-    `SELECT * FROM messages WHERE id=? AND topic_root_id IS NULL AND reply_to IS NULL AND ${readable}`,
-    rootId,
-    ...params,
-  );
+  const root = findRoot(env, rootId, p);
   if (!root)
     fail(
       404,
@@ -234,6 +228,37 @@ function topicState(env: Env, p: Principal, root: ReturnType<typeof rootAccess>)
   };
 }
 
+export function topicPage(
+  c: SignedIn,
+  root: ReturnType<typeof rootAccess>,
+  query: Parameters<typeof messageHistory>[2] & { compact: boolean },
+) {
+  const { env, p } = c;
+  const page = messageHistory(env.DB, { topic: root.id }, query);
+  const followers = query.compact
+    ? undefined
+    : many(
+        env.DB,
+        shape({ id: text, name: text, kind: principalKind }),
+        `SELECT p.id,p.name,p.kind FROM topic_followers f JOIN principals p ON p.id=f.principal_id
+      WHERE f.topic_root_id=? AND f.following=1 ORDER BY p.created_at,p.id`,
+        root.id,
+      );
+  const { topic_revision, ...state } = topicState(env, p, root);
+  const result = {
+    ...(p.kind === 'owner' ? { topic_revision } : {}),
+    root: withMessageMetadata(env, p, [decodeMessage(root)])[0],
+    thread_id: root.thread_id,
+    ...page,
+    followers,
+    ...state,
+    ...ownerQuestionField(env, root.id),
+  };
+  const output = withPageMetadata(c, result, query.compact);
+  recordMessageReads(env, p, [root, ...output.items]);
+  return output;
+}
+
 const readTopic = operation({
   client: 'read_topic',
   ...topicAccess,
@@ -260,31 +285,7 @@ const readTopic = operation({
     agentReads,
   responses: TopicBranch,
   run(c, { params, query }) {
-    const { env, p } = c;
-    const root = rootAccess(env, params.id, p);
-    const page = messageHistory(env.DB, { topic: root.id }, query);
-    const followers = query.compact
-      ? undefined
-      : many(
-          env.DB,
-          shape({ id: text, name: text, kind: principalKind }),
-          `SELECT p.id,p.name,p.kind FROM topic_followers f JOIN principals p ON p.id=f.principal_id
-      WHERE f.topic_root_id=? AND f.following=1 ORDER BY p.created_at,p.id`,
-          root.id,
-        );
-    const { topic_revision, ...state } = topicState(env, p, root);
-    const result = {
-      ...(p.kind === 'owner' ? { topic_revision } : {}),
-      root: withMessageMetadata(env, p, [decodeMessage(root)])[0],
-      thread_id: root.thread_id,
-      ...page,
-      followers,
-      ...state,
-      ...ownerQuestionField(env, root.id),
-    };
-    const output = withPageMetadata(c, result, query.compact);
-    recordMessageReads(env, p, [root, ...output.items]);
-    return reply(output);
+    return reply(topicPage(c, rootAccess(c.env, params.id, c.p), query));
   },
 });
 

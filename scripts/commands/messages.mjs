@@ -1,9 +1,11 @@
 // @ts-check
 // Validate writes before doing any lookup that can mark a message read.
+import { scheduler } from 'node:timers/promises';
 import { route } from '../shared/routes.mjs';
 import {
   safeCount,
   requireArgs,
+  requireReplyTurn,
   messageInput,
   recordId,
   readOptions,
@@ -13,9 +15,29 @@ import {
   unexpected,
 } from './input.mjs';
 /** @typedef {import('./session.mjs').Session} Session */
-/** @param {Session} session @param {object} body @param {string} [key] */
-function sendMessage(session, body, key) {
-  return session.request(route('send_message'), { body, send: true, key: key ?? session.sendKey });
+/** @param {Session} session @param {Record<string,unknown>} body @param {string} [key] */
+async function sendMessage(session, body, key) {
+  const result = await session.request(route('send_message'), {
+    body,
+    send: true,
+    key: key ?? session.sendKey,
+  });
+  if (body.acknowledge_input !== undefined && result?.acknowledged_input !== body.acknowledge_input)
+    throw Object.assign(
+      new Error(
+        'The reply may be saved but Relay did not confirm the requested ACK. Check the conversation before using ack MESSAGE_ID with the same OPENRELAY_TURN. Do not send another reply.',
+      ),
+      { code: 'ack_unconfirmed' },
+    );
+  return result;
+}
+/** @param {Session} session @param {import('../shared/routes.mjs').Target} target */
+async function routingLookup(session, target) {
+  const result = await session.request(target);
+  // Node's fetch returns the socket to its pool on the next event-loop turn.
+  // Let the following lookup or send reuse the connection and TLS handshake.
+  await scheduler.yield();
+  return result;
 }
 /** @param {string} name */
 const nameKey = (name) => name.normalize('NFC').toLowerCase();
@@ -23,7 +45,7 @@ const nameKey = (name) => name.normalize('NFC').toLowerCase();
 async function recipients(session, values) {
   if (!values.some((value) => value.startsWith('@'))) return [...new Set(values)];
   /** @type {{items: {id:string, name:string, active?:number|boolean}[]}} */
-  const { items } = await session.request(route('list_principals'));
+  const { items } = await routingLookup(session, route('list_principals'));
   if (!Array.isArray(items)) throw new Error('Invalid contact directory.');
   const active = items.filter(
     (p) => p.active !== 0 && p.active !== false && typeof p.name === 'string',
@@ -61,16 +83,28 @@ async function resolveAttention(session, all, mentions) {
   if (all) return { notify: 'all' };
   return mentions.length ? { mentions: await recipients(session, mentions) } : null;
 }
+/** @param {Session} session @param {boolean} ackInput @param {boolean} root */
+async function replyAddress(session, ackInput, root) {
+  const [id] = session.args;
+  // A final answer targets the exact claimed message. Relay resolves the
+  // conversation in the send, without an extra body retrieval or ACK call.
+  if (ackInput) return { reply_to: id, acknowledge_input: id };
+  const message = (await routingLookup(session, route('read_message', id))).message;
+  return {
+    thread_id: message.thread_id,
+    reply_to: root ? message.topic_root_id || message.id : message.id,
+  };
+}
 /** team-send, reply and topic-reply: one text source, recipient options and a retry key.
  * @param {Session} session
  */
 async function sendText(session) {
-  const { command, args, request } = session;
+  const { command, args } = session;
   const team = command === 'team-send';
   if (!team) requireReplyId(command, args[0]);
   const usage = `Use ${command}${team ? '' : ' MESSAGE_ID'} TEXT or --file FILE (- for stdin), with optional --mention ID|@NAME or --all. Use -- before literal option-looking text.`;
   // Validate syntax and text before resolving the target (which records a read).
-  const { content, mentions, all, key } = await messageInput(
+  const { content, mentions, all, key, ackInput } = await messageInput(
     command,
     args.slice(team ? 0 : 1),
     usage,
@@ -85,19 +119,9 @@ async function sendText(session) {
     );
 
   const topic = command === 'topic-reply';
-  const message = (await request(route('read_message', args[0]))).message;
   const selected = attention ?? { notify: topic ? 'topic' : 'reply' };
-  return sendMessage(
-    session,
-    {
-      thread_id: message.thread_id,
-      reply_to: topic && attention ? message.topic_root_id || message.id : message.id,
-      type: 'text',
-      content,
-      ...selected,
-    },
-    key,
-  );
+  const address = await replyAddress(session, ackInput, topic && attention !== null);
+  return sendMessage(session, { ...address, type: 'text', content, ...selected }, key);
 }
 /**
  * edit MESSAGE_ID TEXT, or --file FILE (- for stdin): replaces the text of a message this agent
@@ -193,6 +217,11 @@ async function sendEnvelope(session) {
   if (!jsonObject(body)) throw new Error('The message body must be a JSON object.');
   if (Object.hasOwn(body, 'idempotency_key'))
     throw new Error('Remove idempotency_key from the message body and use --idempotency-key KEY.');
+  if (body.acknowledge_input !== undefined) {
+    requireReplyTurn();
+    if (!recordId(body.acknowledge_input) || body.acknowledge_input !== body.reply_to)
+      throw new Error('Set acknowledge_input to the exact reply_to message ID.');
+  }
   return sendMessage(session, body);
 }
 /** @param {Session} session */

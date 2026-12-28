@@ -349,7 +349,12 @@ test('automatic native checks ignore historical quiet context and ACK completion
   const f = await fixture(t),
     requests = [],
     handled = [];
-  f.app.server.on('request', (request) => requests.push(request.url));
+  const avatarHeaders = [];
+  f.app.server.on('request', (request) => {
+    requests.push(request.url);
+    if (request.url.includes('include_context=1'))
+      avatarHeaders.push(request.headers['x-openrelay-omit-avatar']);
+  });
   const role = await f.call(
     '/agents/' + f.identity.principal_id + '/instructions',
     f.owner.access_key,
@@ -386,11 +391,13 @@ test('automatic native checks ignore historical quiet context and ACK completion
   assert.deepEqual(handled, [current.id]);
   const pages = requests.filter((url) => url.startsWith('/api/v1/inbox?'));
   assert.equal(pages.length, 2, 'one attention page and one final empty check');
+  assert.deepEqual(avatarHeaders, ['1', '1']);
   assert.match(pages[0], /^\/api\/v1\/inbox\?after=0&limit=20&/);
   for (const page of pages) {
     const query = new URLSearchParams(page.split('?')[1]);
     assert.equal(query.get('attention_only'), '1');
     assert.equal(query.get('include_context'), '1');
+    assert.equal(query.get('include_peers'), '0');
     assert.equal(query.get('include_updates'), '0');
     assert.equal(query.get('reaction_limit'), '1');
   }
@@ -749,7 +756,8 @@ test('native preflight overlaps session startup with skill discovery and recover
   const text = await engine.run({
     message: { id: 'msg_delivered', thread_id: 'thr_one' },
     thread: { id: 'thr_one' },
-    checkpoint: { phase: 'running' },
+    // Legacy queued receipts may still have a completed turn in history.
+    checkpoint: { phase: 'queued' },
   });
   assert.equal(text, 'Already completed.');
   assert.deepEqual(calls, ['initialize', 'thread/start', 'skills/list', 'thread/read']);

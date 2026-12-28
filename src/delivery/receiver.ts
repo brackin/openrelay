@@ -18,23 +18,73 @@ import {
 export const agentOnly = ({ p }: { p: Principal }) => {
   if (p.kind !== 'agent') fail(403, 'agent_required', 'Use an Agent identity.');
 };
-const holder = text('holder', 80)
+export const holder = text('holder', 80)
   .superRefine((value, ctx) => {
     if (typeof value === 'string' && !/^[A-Za-z0-9_-]{16,80}$/.test(value))
       issue(ctx, { code: 'invalid_holder', message: 'Invalid receiver holder.' });
   })
   .meta({ minLength: 16, pattern: '^[A-Za-z0-9_-]{16,80}$' });
 
+// Called inside the same transaction as the fence and optional delivery claim.
+export function acquireReceiver({ env, p }: SignedIn, holderId: string, working?: string) {
+  if (
+    exists(
+      env.DB,
+      'SELECT 1 FROM retired_receivers WHERE principal_id=? AND holder=?',
+      p.id,
+      holderId,
+    )
+  )
+    return null;
+  const now = Date.now();
+  const lease = shape({ fence: column, expires_at: num });
+  // Skip an identical renewal to avoid firing the working-status trigger twice.
+  // Return the existing lease only to its holder, inside the same transaction.
+  const row =
+    one(
+      env.DB,
+      lease,
+      `INSERT INTO receiver_leases(principal_id,holder,fence,expires_at) VALUES (?,?,?,?)
+      ON CONFLICT(principal_id) DO UPDATE SET holder=excluded.holder,
+      fence=CASE WHEN receiver_leases.holder=excluded.holder AND receiver_leases.expires_at>? THEN receiver_leases.fence ELSE excluded.fence END,
+      working_message_id=CASE WHEN receiver_leases.expires_at>? THEN ? END,
+      expires_at=excluded.expires_at
+      WHERE receiver_leases.expires_at<=? OR (receiver_leases.holder=excluded.holder AND
+        (receiver_leases.expires_at<>excluded.expires_at OR receiver_leases.working_message_id IS NOT ?))
+      RETURNING fence,expires_at`,
+      p.id,
+      holderId,
+      secret('rcv'),
+      now + 90000,
+      now,
+      now,
+      working ?? null,
+      now,
+      working ?? null,
+    ) ??
+    one(
+      env.DB,
+      lease,
+      'SELECT fence,expires_at FROM receiver_leases WHERE principal_id=? AND holder=?',
+      p.id,
+      holderId,
+    );
+  return row;
+}
 const acquireLease = operation({
   client: 'take_receiver_lease',
   auth: 'signed-in',
   roles: ['agent'],
   fence: true,
-  body: z.object({ holder, working_message_id: identifier.optional() }),
+  body: z.object({
+    holder,
+    working_message_id: identifier.optional(),
+    retire_if_busy: z.boolean().optional(),
+  }),
   summary: 'Acquire or renew a compatibility receiver lease',
   description:
     'Agent only. A lease lasts 90 seconds. The same holder renews an unexpired lease with the same fence; another holder receives acquired=false until expiry or release. ' +
-    'Pass the returned fence on renewals, sends and ACKs to reject stale receivers. On renewal, working_message_id keeps the active pickup visible until lease expiry without changing its status or acknowledging it. This coordinates receiver instances, not individual message claims or completed handling.',
+    'Pass the returned fence on renewals, sends and ACKs to reject stale receivers. On renewal, working_message_id keeps the active pickup visible until lease expiry without changing its status or acknowledging it. Only when abandoning a pickup, set retire_if_busy to permanently retire this holder if acquisition fails.',
   responses: z.union([
     z.object({
       acquired: z.literal(true),
@@ -45,48 +95,13 @@ const acquireLease = operation({
   ]),
   admit: agentOnly,
   run(c, { body }) {
-    const { env, p } = c;
     return receiverWrite(c, () => {
-      if (
-        exists(
-          env.DB,
-          'SELECT 1 FROM retired_receivers WHERE principal_id=? AND holder=?',
-          p.id,
-          body.holder,
-        )
-      )
-        return reply({ acquired: false as const });
-      const now = Date.now();
-      const lease = shape({ fence: column, expires_at: num });
-      // Skip an identical renewal to avoid firing the working-status trigger twice.
-      // Return the existing lease only to its holder, inside the same transaction.
-      const row =
-        one(
-          env.DB,
-          lease,
-          `INSERT INTO receiver_leases(principal_id,holder,fence,expires_at) VALUES (?,?,?,?)
-      ON CONFLICT(principal_id) DO UPDATE SET holder=excluded.holder,
-      fence=CASE WHEN receiver_leases.holder=excluded.holder AND receiver_leases.expires_at>? THEN receiver_leases.fence ELSE excluded.fence END,
-      working_message_id=CASE WHEN receiver_leases.expires_at>? THEN ? END,
-      expires_at=excluded.expires_at
-      WHERE receiver_leases.expires_at<=? OR (receiver_leases.holder=excluded.holder AND
-        (receiver_leases.expires_at<>excluded.expires_at OR receiver_leases.working_message_id IS NOT ?))
-      RETURNING fence,expires_at`,
-          p.id,
-          body.holder,
-          secret('rcv'),
-          now + 90000,
-          now,
-          now,
-          body.working_message_id ?? null,
-          now,
-          body.working_message_id ?? null,
-        ) ??
-        one(
-          env.DB,
-          lease,
-          'SELECT fence,expires_at FROM receiver_leases WHERE principal_id=? AND holder=?',
-          p.id,
+      const row = acquireReceiver(c, body.holder, body.working_message_id);
+      if (!row && body.retire_if_busy === true)
+        run(
+          c.env.DB,
+          'INSERT OR IGNORE INTO retired_receivers(principal_id,holder) VALUES(?,?)',
+          c.p.id,
           body.holder,
         );
       return reply(row ? { acquired: true as const, ...row } : { acquired: false as const });

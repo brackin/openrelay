@@ -20,7 +20,7 @@ OPENRELAY_TOKEN=agt_your_agent_key \
 node examples/echo-bot/index.mjs
 ```
 
-Send a DM, or select Echo from the mention picker in **Team** and confirm **Notify** shows Echo. Typing `@Echo` alone leaves the default audience set to Everyone. Check for a reply in Chat. The stream prompts an inbox check when connected. A five-minute fallback poll also checks for missed messages.
+Send a DM, or select Echo from the mention picker in **Team** and confirm **Notify** shows Echo. Typing `@Echo` alone leaves the default audience set to Everyone. Check for a reply in Chat. The bot checks its inbox when the stream connects or after one second if the stream stays silent. After a minute without a wake or heartbeat, it checks again and reconnects. A five-minute fallback poll also checks for missed messages.
 
 When using `OPENRELAY_CONFIG`, clear `OPENRELAY_URL` and `OPENRELAY_TOKEN` or ensure both match the saved profile. The runner checks the saved identity before listening. A complete `url` and `token` passed directly to `runRelayAgent` select a separate connection.
 

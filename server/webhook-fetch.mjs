@@ -96,7 +96,7 @@ export function validateWebhookUrl(value) {
  * @typedef {(error: WebhookFetchError | null, response?: Response) => void} Finish
  * @typedef {{
  *   lookup: typeof dnsLookup, request: typeof httpsRequest, maxResponseBytes: number,
- *   state: CallState, finish: Finish,
+ *   state: CallState, finish: Finish, headersOnly: boolean,
  * }} Call
  */
 
@@ -110,7 +110,7 @@ export function createWebhookFetcher({
   timeoutMs = 10000,
   maxResponseBytes = MAX_BYTES,
 } = {}) {
-  /** @param {string | URL} input @param {RequestInit} init @returns {Promise<Response>} */
+  /** @param {string | URL} input @param {RequestInit & { headersOnly?: boolean }} init @returns {Promise<Response>} */
   return function webhookFetch(input, init = {}) {
     return new Promise((resolve, reject) => {
       /** @type {CallState} */ const state = { settled: false };
@@ -134,7 +134,16 @@ export function createWebhookFetcher({
       }
       signal?.addEventListener('abort', abort, { once: true });
       Promise.resolve()
-        .then(() => send(input, init, { lookup, request, maxResponseBytes, state, finish }))
+        .then(() =>
+          send(input, init, {
+            lookup,
+            request,
+            maxResponseBytes,
+            state,
+            finish,
+            headersOnly: init.headersOnly === true,
+          }),
+        )
         .catch((error) =>
           finish(
             error instanceof WebhookFetchError ? error : new WebhookFetchError('delivery_failed'),
@@ -153,7 +162,12 @@ async function send(input, init, call) {
     ? [{ address: host, family: literalFamily }]
     : await lookup(host, { all: true, verbatim: true });
   if (state.settled) return;
-  const selected = publicAddress(addresses);
+  const selected = publicAddresses(addresses);
+  // Only TCP connection selection can try a second address. Keep a single
+  // TLS session, signed request and deadline even when the first IP stalls.
+  const connection = selected.alternate
+    ? { autoSelectFamily: true, autoSelectFamilyAttemptTimeout: 250 }
+    : { family: selected.first.family };
   state.req = request(
     {
       protocol: 'https:',
@@ -163,7 +177,7 @@ async function send(input, init, call) {
       method,
       headers: Object.fromEntries(headers),
       agent: false,
-      family: selected.family,
+      ...connection,
       servername: literalFamily ? undefined : host,
       rejectUnauthorized: true,
       lookup: pinnedLookup(selected),
@@ -201,8 +215,8 @@ function requestBody(value, method, headers) {
   return body;
 }
 
-/** The address to connect to. @param {import('node:dns').LookupAddress[]} addresses */
-function publicAddress(addresses) {
+/** Public addresses approved for this connection. @param {import('node:dns').LookupAddress[]} addresses */
+function publicAddresses(addresses) {
   // Reject a mixed public/private answer set, not just the chosen address.
   if (
     !Array.isArray(addresses) ||
@@ -217,22 +231,25 @@ function publicAddress(addresses) {
   // available instead of repeatedly choosing an unreachable IPv6 route.
   const selected = addresses.find((item) => item.family === 4) ?? addresses[0];
   if (!selected) throw new WebhookFetchError('destination_blocked');
-  return selected;
+  const alternate = addresses.find(
+    ({ family, address }) => family === selected.family && address !== selected.address,
+  );
+  return { first: selected, alternate };
 }
 
 /**
  * Never re-resolve when opening the connection. Host/TLS verification
- * retain the original hostname while the socket uses this checked IP.
- * @param {import('node:dns').LookupAddress} selected @returns {import('node:net').LookupFunction}
+ * retain the original hostname while the socket uses only these checked IPs.
+ * @param {ReturnType<typeof publicAddresses>} selected @returns {import('node:net').LookupFunction}
  */
-function pinnedLookup(selected) {
+function pinnedLookup({ first, alternate }) {
   return (_hostname, options, callback) => {
     if (typeof options === 'function') {
       callback = options;
       options = {};
     }
-    if (options?.all) callback(null, [{ address: selected.address, family: selected.family }]);
-    else callback(null, selected.address, selected.family);
+    if (options?.all) callback(null, alternate ? [first, alternate] : [first]);
+    else callback(null, first.address, first.family);
   };
 }
 
@@ -242,10 +259,10 @@ const declaredTooLarge = (contentLength, limit) =>
   (!/^\d+$/.test(String(contentLength)) || Number(contentLength) > limit);
 
 /**
- * Reads a bounded response body into a Response.
+ * Delivery needs just the status and headers. Verification also reads a bounded body.
  * @param {import('node:http').IncomingMessage} incoming @param {Call & { method: string }} call
  */
-function receive(incoming, { method, maxResponseBytes, state, finish }) {
+function receive(incoming, { method, maxResponseBytes, state, finish, headersOnly }) {
   if (state.settled) {
     incoming.destroy();
     return;
@@ -257,6 +274,22 @@ function receive(incoming, { method, maxResponseBytes, state, finish }) {
   }
   if (declaredTooLarge(incoming.headers['content-length'], maxResponseBytes)) {
     finish(new WebhookFetchError('response_too_large'));
+    return;
+  }
+  /** @param {Buffer[] | null} chunks */
+  const complete = (chunks) => {
+    try {
+      finish(null, toResponse(incoming, { method, status, chunks }));
+    } catch {
+      finish(new WebhookFetchError('invalid_response'));
+    }
+  };
+  incoming.on('error', () => finish(new WebhookFetchError('delivery_failed')));
+  if (headersOnly) {
+    // The request has a dedicated socket. A slow or endless response body
+    // must not hold its dispatch slot or turn a received status into a timeout.
+    complete(null);
+    incoming.destroy();
     return;
   }
   /** @type {Buffer[]} */ const chunks = [];
@@ -272,20 +305,13 @@ function receive(incoming, { method, maxResponseBytes, state, finish }) {
     chunks.push(value);
   });
   incoming.on('aborted', () => finish(new WebhookFetchError('delivery_failed')));
-  incoming.on('error', () => finish(new WebhookFetchError('delivery_failed')));
-  incoming.on('end', () => {
-    try {
-      finish(null, toResponse(incoming, { method, status, chunks }));
-    } catch {
-      finish(new WebhookFetchError('invalid_response'));
-    }
-  });
+  incoming.on('end', () => complete(chunks));
 }
 
 /**
  * Redirects are returned, never followed, including when a caller supplies
  * redirect:'follow'. No credential reaches a second URL.
- * @param {import('node:http').IncomingMessage} incoming @param {{ method: string, status: number, chunks: Buffer[] }} body
+ * @param {import('node:http').IncomingMessage} incoming @param {{ method: string, status: number, chunks: Buffer[] | null }} body
  */
 function toResponse(incoming, { method, status, chunks }) {
   const headers = new Headers();
@@ -293,7 +319,9 @@ function toResponse(incoming, { method, status, chunks }) {
     if (value !== undefined)
       for (const item of Array.isArray(value) ? value : [value]) headers.append(name, item);
   return new Response(
-    method === 'HEAD' || [204, 205, 304].includes(status) ? null : Buffer.concat(chunks),
+    chunks === null || method === 'HEAD' || [204, 205, 304].includes(status)
+      ? null
+      : Buffer.concat(chunks),
     { status, headers },
   );
 }

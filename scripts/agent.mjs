@@ -13,7 +13,13 @@ import { connectionCommands } from './commands/connection.mjs';
 import { readCommands, inbox, mailboxOptions } from './commands/reads.mjs';
 import { messageCommands } from './commands/messages.mjs';
 import { summary } from './commands/summary.mjs';
-import { start, compactPrincipal, policyVersion, withClient } from './commands/start.mjs';
+import {
+  claimWake,
+  start,
+  compactPrincipal,
+  policyVersion,
+  withClient,
+} from './commands/start.mjs';
 import { automation } from './listener/automation.mjs';
 import {
   cliHelp,
@@ -99,6 +105,7 @@ const commands = new Map(
     },
     listen: () => automation(args, { cli: process.argv[1] }),
     async claim() {
+      if (args.includes('--wake-for')) return claimWake(session);
       if (args.length < 2 || args.length > 4 || !/^\d+$/.test(args[2] ?? '0'))
         throw Error(
           'Use claim MESSAGE_ID ATTEMPT_UUID [REVISION [claim|resume|release|quiet|confirm]].',

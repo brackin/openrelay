@@ -5,6 +5,8 @@ import { mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { InterruptedTurn } from './native-peer.mjs';
+import { runnerPipes } from './context.mjs';
+import { forwardWorkerStops, signalWorker } from './process.mjs';
 
 /** @import {Binding, Checkpoint, NativeRecipe} from './native-runtime.mjs' */
 /**
@@ -140,8 +142,12 @@ function runHost({ runner, env, signal }, argv, { stdin, stream }) {
     const child = spawn(runner.argv[0], argv, {
       cwd: runner.cwd,
       env: { ...env, PWD: runner.cwd },
-      stdio: ['pipe', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+      stdio: ['pipe', 'pipe', 'ignore'],
     });
+    // A one-shot host can finish while a tool still holds its output pipe.
+    // Use the independent runner's bounded drain and private process group.
+    const { forceStop, failure } = runnerPipes(child);
     let stdout = '',
       failed = false;
     /** @type {NodeJS.Timeout | undefined} */
@@ -149,10 +155,14 @@ function runHost({ runner, env, signal }, argv, { stdin, stream }) {
     const stop = () => {
       if (kill) return;
       failed = true;
-      child.kill('SIGTERM');
-      kill = setTimeout(() => child.kill('SIGKILL'), 3000);
-      kill.unref();
+      kill = setTimeout(forceStop, 2000).unref();
+      try {
+        signalWorker(child, 'SIGTERM');
+      } catch {
+        forceStop();
+      }
     };
+    const stopForwarding = forwardWorkerStops(stop);
     const timer = setTimeout(stop, runner.timeout_seconds * 1000);
     signal?.addEventListener('abort', stop, { once: true });
     if (signal?.aborted) stop();
@@ -163,7 +173,6 @@ function runHost({ runner, env, signal }, argv, { stdin, stream }) {
       if (stdout.length > 2 * 1024 * 1024) return stop();
       stream?.append(chunk);
     });
-    child.stderr.on('data', () => {});
     child.on('error', () => {
       failed = true;
     });
@@ -171,6 +180,10 @@ function runHost({ runner, env, signal }, argv, { stdin, stream }) {
       clearTimeout(timer);
       clearTimeout(kill);
       signal?.removeEventListener('abort', stop);
+      if (kill) forceStop();
+      stopForwarding();
+      const cleanup = failure();
+      if (cleanup) return reject(cleanup);
       if (code === 0 && !failed) return resolve(stdout);
       const error = Error('Native host failed; messages remain pending.');
       reject(Object.assign(error, { started: child.pid !== undefined }));
