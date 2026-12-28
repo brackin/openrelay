@@ -70,8 +70,7 @@
   padding-bottom: var(--space-4);
 }
 #key-filter,
-.invite-row,
-.card-toolbar {
+.invite-row {
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -81,13 +80,8 @@
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
-.card-toolbar {
-  justify-content: space-between;
+#create-key {
   margin-bottom: var(--space-3);
-}
-.card-toolbar p {
-  margin: 0;
-  max-width: 55ch;
 }
 .table-scroll {
   min-width: 0;
@@ -255,10 +249,6 @@
   }
 }
 @media (max-width: 720px) {
-  .card-toolbar {
-    align-items: flex-start;
-    flex-direction: column;
-  }
   .principal-card {
     grid-template-columns: var(--setting-track) minmax(0, 1fr);
   }

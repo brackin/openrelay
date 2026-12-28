@@ -3,7 +3,7 @@
 // unread. A jump opens the message's conversation, then pages a DM toward it or opens its reply
 // thread, and scrolls to it. A jump the user has moved on from stops quietly.
 /** @import { Chat, ChatState, MessageTarget, Pending } from './chat-state.js' */
-import { $ } from '../shared/dom.js';
+import { $, returnFocus } from '../shared/dom.js';
 import { PAGE_SIZE, stillOpen, viewingChat } from './chat-state.js';
 import { selectedThread } from './chat-people.js';
 import { messageRow } from './chat-dom.js';
@@ -12,7 +12,7 @@ import { renderBranch } from './chat-transcript.js';
 import { readTranscript } from './chat-edits.js';
 import { mergeMessages } from './paged-feed.js';
 import { loadFeed } from './chat-history.js';
-import { offerFirstRequest } from './chat-first-request.js';
+import { offerFirstRequest, offerTaskFollowUp } from './chat-first-request.js';
 import { closeTopic, openTopic, selectConversation, setNavigationOpen } from './chat-navigation.js';
 
 /** @param {Chat} chat @param {{ id: string }} target */
@@ -187,7 +187,11 @@ export async function openMessage(chat, { id, thread, known = null }) {
 // after the owner opens the DM, keeping status checks free of message bodies.
 /** @param {Chat} chat @param {Pending} target */
 async function testReply({ state, api }, target) {
-  if (!target.replyFrom || !target.thread || state.threads.get(target.thread)?.kind !== 'direct')
+  if (
+    state.me?.kind !== 'owner' ||
+    !target.thread ||
+    state.threads.get(target.thread)?.kind !== 'direct'
+  )
     return;
   /** @param {import('../types.js').Message} item */
   const matches = (item) =>
@@ -216,12 +220,17 @@ export async function openPending(chat) {
   const { state } = chat;
   const target = /** @type {Pending} Callers check that a request is pending. */ (state.pending);
   state.pending = null;
+  if (target.direct) {
+    returnFocus($('#thread-title'));
+    void offerTaskFollowUp(chat, target.direct);
+    return;
+  }
   if (!target.message) {
     if (target.topic) await openTopic(chat, target.topic, { hash: false });
     return;
   }
   if (!/^msg_[A-Za-z0-9_-]+$/.test(target.message)) return;
-  if (target.replyFrom && state.me?.kind === 'owner') {
+  if (target.replyFrom) {
     const current = stillOpen(state);
     const reply = await testReply(chat, target);
     if (!current()) return;

@@ -1,4 +1,4 @@
-/* Quick full-text message search (Cmd+K / Ctrl+K). */
+/* Switch chats and find messages (Cmd+K / Ctrl+K). */
 /* Search anchors the list on a tall screen. When space is tight it shares the brand row. */
 .sidebar-head {
   display: grid;
@@ -81,6 +81,7 @@
 #search-input {
   flex: 1;
   min-width: 0;
+  padding-inline: 0;
   border: 0;
   background: transparent;
   color: var(--ink);
@@ -96,25 +97,37 @@
   display: none;
 }
 .search-body {
+  /* Keep the offscreen match count inside the scrolling results. */
+  position: relative;
   flex: auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--space-2);
 }
-.search-status {
+.search-status:not(.sr-only) {
   margin: 0;
-  padding: var(--space-5) var(--space-3);
+  padding: var(--space-3);
   color: var(--muted);
   font-size: var(--text-sm);
-  text-align: center;
 }
 .search-results {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-0-5);
 }
+.search-section {
+  display: block;
+  padding: var(--space-2) var(--space-3) var(--space-1-5);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.search-chat,
+.search-shortcut,
 .search-result {
   display: grid;
   gap: var(--space-1);
@@ -128,22 +141,90 @@
   text-align: left;
   cursor: pointer;
 }
-.search-result:hover {
+.search-results [role='option']:hover {
   background: var(--wash-soft);
 }
-.search-result.is-active {
-  background: var(--wash);
-  box-shadow: inset 3px 0 var(--accent);
+.search-results [role='option'].is-active {
+  background: var(--selected);
+}
+.search-chat,
+.search-shortcut {
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2-5);
+  padding-block: var(--space-2);
+}
+.search-shortcut svg {
+  justify-self: center;
+  width: 18px;
+  height: 18px;
+  color: var(--ink-secondary);
+  stroke-width: 1.8;
+}
+.search-shortcut {
+  min-height: 40px;
+  font-weight: 500;
+}
+.search-hash {
+  text-align: center;
+  color: var(--ink-secondary);
+  font-size: var(--text-lg);
+}
+.search-chat .avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+}
+.search-chat-name {
+  font-weight: 500;
+}
+.search-chat-kind {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.search-keys {
+  display: flex;
+  gap: var(--space-4);
+  padding: var(--space-2-5) var(--space-5);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.search-keys kbd {
+  font: inherit;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+@media (pointer: coarse), (max-width: 720px), (max-height: 480px) {
+  .search-keys {
+    display: none;
+  }
+  .search-chat,
+  .search-shortcut {
+    min-height: var(--touch-target);
+  }
 }
 .search-bar:focus-within .search-bar-icon {
   color: var(--accent);
 }
 @media (forced-colors: active) {
-  .search-result.is-active,
+  .search-results .is-active,
   #search-input:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
+}
+.search-result {
+  grid-template-columns: var(--avatar-message) minmax(0, 1fr);
+  column-gap: var(--space-2-5);
+}
+.search-result .avatar {
+  grid-row: span 2;
+  width: var(--avatar-message);
+  height: var(--avatar-message);
+  border-radius: var(--radius-avatar);
+  font-size: var(--text-xs);
 }
 .search-result-meta {
   display: flex;
@@ -158,7 +239,8 @@
   font-weight: 550;
 }
 .search-result-sender,
-.search-result-thread {
+.search-result-thread,
+.search-chat-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -183,6 +265,23 @@
   color: var(--ink);
   border-radius: 3px;
   padding: 0 2px;
+}
+@media (max-width: 425px) {
+  .search-bar {
+    padding-inline: var(--space-2);
+    gap: var(--space-2);
+  }
+  .search-result-meta {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+  .search-result-meta [aria-hidden] {
+    display: none;
+  }
+  .search-result-thread {
+    grid-area: 2 / 1 / auto / -1;
+  }
 }
 @media (max-width: 720px) {
   #search-dialog {

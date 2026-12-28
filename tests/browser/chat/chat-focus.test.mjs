@@ -16,6 +16,24 @@ async function sent(page, prefix) {
 }
 
 browserTest(
+  'a phone jump focuses the message without lifting its action bar over the preceding text',
+  async ({ page, send, owner, muse, start }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const message = await send(muse, 'Ready for review', { to: [owner.principal.id] });
+    await start('thread=' + message.thread_id + '&message=' + message.id);
+    const target = page.locator(`#messages .message[data-message="${message.id}"]`);
+    await target.and(page.locator(':focus')).waitFor();
+    const action = target.locator('.reaction-add-inline');
+    const active = () => action.evaluate((el) => getComputedStyle(el).pointerEvents);
+    assert.equal(await active(), 'none');
+    await action.focus();
+    assert.equal(await active(), 'auto');
+    await assertNoHorizontalOverflow(page);
+  },
+);
+
+browserTest(
   'cached conversation headings match the selected conversation while fresh metadata is loading',
   { timeout: 30000 },
   async ({ page, send, muse, owner, start }) => {

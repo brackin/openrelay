@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { feed, open, row } from '../../helpers/inbox.mjs';
 import {
   browserTest,
   holdRequest,
@@ -121,6 +122,73 @@ browserTest(
   },
 );
 
+browserTest('Inbox previews live owner questions separately from unread messages', async (f) => {
+  const { page } = f;
+  const root = await f.send(f.owner, 'Friday launch');
+  await f.start();
+  await open(page);
+  const preview = page.locator('#waiting-preview');
+  assert.equal(await preview.isHidden(), true);
+  await question(f, f.muse, root, 'Ready for Friday?');
+  await preview.getByText('Ready for Friday?').waitFor();
+  assert.equal(await preview.locator('strong').innerText(), 'Muse asked you');
+  await page.locator('.inbox-empty').getByText('No unread messages').waitFor();
+
+  const direct = await f.send(f.grok, 'Draft announcement', { to: [f.owner.principal.id] });
+  await row(page, direct).waitFor();
+  await preview.locator('.waiting-resolve').focus();
+  await question(f, f.grok, direct, 'Approve the draft?');
+  await preview.getByText('Approve the draft?').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'waiting-link');
+  assert.equal(await preview.locator('.waiting-context').innerText(), 'Direct message');
+  assert.equal(await page.locator('#waiting-count').innerText(), '2');
+  assert.equal((await feed(f)).unread_count, 1);
+  await preview.locator('.waiting-item-open').press('Enter');
+  await page.locator('#conversation-question').getByText('Approve the draft?').waitFor();
+  await page.locator('#conversation-question button').click();
+  await page.locator('#conversation-question').waitFor({ state: 'hidden' });
+  await open(page);
+  await preview.getByText('Ready for Friday?').waitFor();
+  await preview.locator('.waiting-item-open').focus();
+  await question(f, f.muse, root);
+  await preview.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'waiting-link');
+  assert.equal(await preview.textContent(), '');
+});
+
+browserTest('Resolve in the Inbox preview keeps the addressed message unread', async (f, t) => {
+  const { page } = f;
+  await f.start();
+  await open(page);
+  const direct = await f.send(f.muse, 'Launch plan', { to: [f.owner.principal.id] });
+  const asked = await question(f, f.muse, direct, 'Are we still aiming for Friday?');
+  await row(page, direct).waitFor();
+  const preview = page.locator('#waiting-preview');
+  const resolve = preview.getByRole('button', { name: 'Resolve Muse’s question' });
+  await resolve.waitFor();
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 750 });
+    const main = await preview.locator('.waiting-item-open').boundingBox();
+    const action = await resolve.boundingBox();
+    assert.ok(main.x >= 0 && main.x + main.width <= action.x);
+    assert.ok(action.x + action.width <= width);
+    if (width <= 720) assert.ok(main.height >= 44 && action.height >= 44 && action.width >= 44);
+  }
+  const hold = await holdRequest(page, '**/api/v1/topics/' + direct.id + '/owner-question');
+  t.after(hold.release);
+  await resolve.click();
+  const request = await hold.requested;
+  assert.equal(request.method(), 'DELETE');
+  assert.equal(request.headers()['if-match'], asked.owner_question.asked_at);
+  assert.equal(await resolve.isDisabled(), true);
+  hold.release();
+  await preview.waitFor({ state: 'hidden' });
+  await page.locator('#waiting-link:focus').waitFor();
+  assert.match(page.url(), /#view=inbox$/);
+  assert.equal(await row(page, direct).isVisible(), true);
+  assert.equal((await feed(f)).unread_count, 1);
+});
+
 browserTest(
   'on a phone the list and banner keep touch targets, and other people see only the banner',
   { timeout: 90000 },
@@ -155,6 +223,8 @@ browserTest(
     assert.equal(await link.getAttribute('aria-pressed'), 'false');
     assert.equal(await page.locator('#inbox-messages').isVisible(), true);
     assert.match(page.url(), /#view=inbox$/);
+    const preview = page.locator('#waiting-preview');
+    await preview.getByText('Move the launch to Friday?').waitFor();
     await link.click();
 
     // Another person sees the question in the thread, without Resolve or the owner filter.
@@ -188,6 +258,7 @@ browserTest(
     assert.equal(await banner.locator('.owner-question-label').innerText(), 'Muse asked Owner');
     assert.equal(await banner.locator('button').isHidden(), true);
     assert.equal(await other.locator('#waiting-link').evaluate((node) => node.hidden), true);
+    assert.equal(await other.locator('#waiting-preview').textContent(), '');
 
     // The owner resolves it from the list on the phone; the other person's banner goes too.
     await resolve.click();
@@ -232,5 +303,6 @@ browserTest(
     assert.equal(await page.locator('#waiting-count').innerText(), '1');
     await row.locator('.waiting-resolve').click();
     await row.waitFor({ state: 'detached' });
+    await page.locator('#waiting-link:focus').waitFor();
   },
 );

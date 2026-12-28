@@ -1,21 +1,67 @@
 // @ts-check
-// Quick full-text message search (Cmd+K / Ctrl+K): debounced live search across authorized
-// conversations, keyboard navigation, safe DOM highlight marks, and direct message jump.
+// Cmd/Ctrl+K shows available chats immediately and appends full-text message results as they arrive.
 /** @import { Chat } from './chat-state.js' */
 import { isSearchPage, searchTerms, prefixMatches } from '../../scripts/shared/search-terms.mjs';
-import { $, button, el } from '../shared/dom.js';
+import { $, $$, button, el } from '../shared/dom.js';
 import { messageTime } from '../shared/time.js';
 import { isMac } from '../shared/submit-shortcut.js';
 import { validRows } from '../shared/pages.js';
 import { openMessageTarget } from './chat-jumps.js';
-import { plural } from './chat-people.js';
+import { avatar, plural } from './chat-people.js';
+import { canOpenMatch, chatMatches, fold } from './chat-matches.js';
+import { viewingChat } from './chat-state.js';
+import { setNavigationOpen } from './chat-navigation.js';
+import { profileIcon } from './conversation-view.js';
 
 /** @import { SearchHit } from '../types.js' */
 
 const DEBOUNCE_MS = 160;
 const PAGE_SIZE = 20;
 const EARLIER = 'Show earlier results';
-const EMPTY_PROMPT = 'Type keywords to search channels and direct messages.';
+const EMPTY_PROMPT = 'Type keywords to search messages.';
+
+/** @param {string} kind @param {string} id @param {() => void} choose */
+function option(kind, id, choose) {
+  return button(
+    '',
+    { class: kind, id: kind + '-' + id, role: 'option', 'aria-selected': 'false', tabindex: '-1' },
+    choose,
+  );
+}
+/** @param {HTMLButtonElement} control @param {string} [heading] */
+function row(control, heading) {
+  const item = el('li', { role: 'presentation' });
+  if (heading) item.append(el('span', { class: 'search-section', 'aria-hidden': 'true' }, heading));
+  item.append(control);
+  return item;
+}
+
+/** @param {ReturnType<typeof chatMatches>[number]} match */
+function chatKind({ current, observer, archived, channel, peer }) {
+  if (observer) return 'Read only';
+  if (archived) return 'Archived';
+  if (current) return 'Current';
+  if (channel) return 'Channel';
+  return peer ? 'Direct message' : 'Group';
+}
+
+/** @param {ReturnType<typeof chatMatches>[number]} match @param {() => void} choose */
+function chatOption(match, choose) {
+  const { thread, name, channel, peer, people } = match;
+  const control = option('search-chat', thread.id, choose);
+  const initials = people
+    .slice(0, 2)
+    .map((person) => person.name.split(/\s+/)[0])
+    .join(' ');
+  control.append(
+    channel
+      ? el('span', { class: 'search-hash', 'aria-hidden': 'true' }, '#')
+      : profileIcon(peer ?? { name: initials || name, id: thread.id }),
+    el('span', { class: 'search-chat-name', title: name }, name),
+    el('span', 'search-chat-kind', chatKind(match)),
+  );
+  return control;
+}
 
 /** @param {HTMLElement} container @param {string} text @param {ReturnType<typeof prefixMatches>} matches */
 function appendHighlighted(container, text, matches) {
@@ -28,26 +74,22 @@ function appendHighlighted(container, text, matches) {
   if (cursor < text.length) container.append(text.slice(cursor));
 }
 
-/** Builds one selectable search result row; its ID is what the input names as the active one. @param {SearchHit} hit @param {ReturnType<typeof prefixMatches>} matches @param {(hit: SearchHit) => void} choose */
-function resultRow(hit, matches, choose) {
-  const item = el('li', { role: 'presentation' }, null);
-  const control = button(
-    '',
-    {
-      class: 'search-result',
-      id: 'search-result-' + hit.id,
-      role: 'option',
-      'aria-selected': 'false',
-    },
-    () => choose(hit),
-  );
+/** @param {SearchHit} hit @param {ReturnType<typeof prefixMatches>} matches @param {SearchDialog} search */
+function messageOption(hit, matches, search) {
+  const control = option('search-result', hit.id, () => search.choose(hit));
   control.dataset.message = hit.id;
   const meta = el('span', 'search-result-meta');
-  const channel = hit.thread_kind === 'direct' ? hit.thread_title : '#' + hit.thread_title;
+  const channel =
+    hit.thread_kind === 'direct'
+      ? hit.thread_title === hit.sender_name
+        ? 'Direct message'
+        : hit.thread_title
+      : '#' + hit.thread_title;
+  const reply = hit.thread_kind === 'group' && hit.topic_root_id && hit.topic_root_id !== hit.id;
   meta.append(
     el('strong', 'search-result-sender', hit.sender_name),
     el('span', { 'aria-hidden': 'true' }, '·'),
-    el('span', 'search-result-thread', channel),
+    el('span', 'search-result-thread', reply ? channel + ' · in thread' : channel),
     el(
       'time',
       { class: 'search-result-time', dateTime: hit.created_at },
@@ -56,23 +98,8 @@ function resultRow(hit, matches, choose) {
   );
   const snippet = el('span', 'search-result-snippet');
   appendHighlighted(snippet, hit.snippet, matches);
-  control.append(meta, snippet);
-  item.append(control);
-  return item;
-}
-
-/** Marks the result the arrow keys chose, for the eye and for a screen reader. @param {HTMLInputElement} input @param {HTMLElement} list @param {number} index */
-function highlightActive(input, list, index) {
-  const previous = list.querySelector('.is-active');
-  previous?.classList.remove('is-active');
-  previous?.setAttribute('aria-selected', 'false');
-  const next = list.children[index]?.firstElementChild;
-  input.setAttribute('aria-expanded', String(Boolean(next)));
-  if (!next) return input.removeAttribute('aria-activedescendant');
-  input.setAttribute('aria-activedescendant', next.id);
-  next.classList.add('is-active');
-  next.setAttribute('aria-selected', 'true');
-  next.scrollIntoView({ block: 'nearest' });
+  control.append(avatar(search.chat.state, hit.sender_name, hit.sender_id), meta, snippet);
+  return control;
 }
 
 /** @param {SearchHit} hit */
@@ -102,6 +129,7 @@ function validPage(data, query, before) {
 class SearchDialog {
   /** @type {SearchHit[]} */ hits = [];
   activeIndex = -1;
+  epoch = -1;
   /** @type {AbortController|null} */ request = null;
   /** @type {number | null} */ timer = null;
 
@@ -111,28 +139,82 @@ class SearchDialog {
     this.dialog = $('dialog#search-dialog');
     this.input = $('input#search-input');
     this.list = $('#search-results');
+    this.options = this.list.getElementsByTagName('button');
     this.status = $('#search-status');
     this.more = button(EARLIER, 'load-button button secondary', () => this.earlier());
     this.more.hidden = true;
-    this.list.after(this.more);
+    this.status.after(this.more);
   }
   /** @param {string} message */
   setStatus(message, { spoken = false } = {}) {
     this.status.textContent = message;
     this.status.classList.toggle('sr-only', spoken);
   }
-  /** @param {string} message */
-  clearResults(message) {
+  /** @param {number} index */
+  highlight(index) {
+    const previous = this.options[this.activeIndex];
+    previous?.classList.remove('is-active');
+    previous?.setAttribute('aria-selected', 'false');
+    this.activeIndex = index;
+    const next = this.options[index];
+    this.input.setAttribute('aria-expanded', String(Boolean(next)));
+    if (!next) return this.input.removeAttribute('aria-activedescendant');
+    this.input.setAttribute('aria-activedescendant', next.id);
+    next.classList.add('is-active');
+    next.setAttribute('aria-selected', 'true');
+    next.scrollIntoView({ block: 'nearest' });
+  }
+  clearResults() {
+    this.cancel();
     this.hits = [];
-    this.activeIndex = -1;
     this.list.replaceChildren();
     this.more.hidden = true;
-    highlightActive(this.input, this.list, -1);
-    this.setStatus(message);
+    this.highlight(-1);
+    this.setStatus('');
+  }
+  current() {
+    return this.dialog.open && this.epoch === this.chat.state.epoch && this.chat.state.me;
+  }
+  // Use the sidebar's own labels, icons and navigation, without cloning its live counters.
+  /** @param {string} query */
+  shortcuts(query) {
+    if (!query) return [];
+    const controls = [];
+    const needle = fold(query);
+    for (const link of $$('#tasks-link, #inbox-link, #sidebar a[href="/agents.html"]')) {
+      const name = $('span', link).textContent;
+      if (!name || !fold(name).includes(needle) || link.hidden || link.matches(':disabled'))
+        continue;
+      const control = option('search-shortcut', name, () => {
+        if (!this.current() || !this.list.contains(control)) return;
+        this.input.value = '';
+        this.dialog.close();
+        link.click();
+      });
+      control.append($('svg', link).cloneNode(true), el('span', '', name));
+      controls.push(control);
+    }
+    return controls;
+  }
+  /** @param {string} id */
+  switchChat(id) {
+    if (!this.current()) return;
+    const { state } = this.chat;
+    if (!canOpenMatch(state, id)) {
+      this.clearResults();
+      this.setStatus('This chat is no longer available.');
+      return;
+    }
+    this.input.value = '';
+    this.dialog.close();
+    if (viewingChat(state) && state.selected === id && state.feed.loaded && !state.branch)
+      setNavigationOpen(false);
+    else void this.chat.actions.selectConversation(id);
+    $('#thread-title').focus({ preventScroll: true });
   }
   /** @param {SearchHit} hit */
   choose(hit) {
-    if (!this.dialog.open || !this.hits.includes(hit)) return;
+    if (!this.current() || !this.hits.includes(hit)) return;
     const { epoch } = this.chat.state;
     this.dialog.close();
     void openMessageTarget(this.chat, {
@@ -144,22 +226,28 @@ class SearchDialog {
       if (epoch === this.chat.state.epoch) this.chat.actions.handleError(error);
     });
   }
-  /** @param {SearchHit[]} items @param {string} query */
-  renderHits(items, query) {
+  /** @param {SearchHit[]} items @param {string} query @param {number} initialIndex */
+  renderHits(items, query, initialIndex) {
     // Look ahead one match without skipping it on the next page.
-    const offset = this.hits.length;
+    const offset = this.options.length;
+    const earlier = this.hits.length > 0;
     const batch = items.slice(0, PAGE_SIZE);
-    if (!offset && !batch.length) return this.clearResults('No matching messages.');
+    if (!earlier && !batch.length) return this.setStatus('No matching messages.');
     this.more.hidden = items.length <= PAGE_SIZE;
     this.more.textContent = EARLIER;
     const matches = prefixMatches(searchTerms(query));
     this.list.append(
-      ...batch.map((hit) => resultRow(hit, matches, (selected) => this.choose(selected))),
+      ...batch.map((hit, index) =>
+        row(messageOption(hit, matches, this), !earlier && !index ? 'Messages' : undefined),
+      ),
     );
     this.hits.push(...batch);
-    this.activeIndex = Math.min(offset, this.hits.length - 1);
-    if (offset) this.input.focus({ preventScroll: true });
-    highlightActive(this.input, this.list, this.activeIndex);
+    // A slow first response must never move Enter away from a chat the user chose.
+    if (!offset) this.highlight(0);
+    if (earlier && this.activeIndex === initialIndex) {
+      this.input.focus({ preventScroll: true });
+      this.highlight(Math.min(offset, this.options.length - 1));
+    }
     const total = plural(this.hits.length, 'matching message', 'matching messages');
     this.setStatus(this.more.hidden ? total : total + ' shown. More available.', { spoken: true });
   }
@@ -170,19 +258,23 @@ class SearchDialog {
   /** @param {import('../shared/api-client.js').ApiError} error */
   failed(error) {
     if (error.status === 401) return this.chat.actions.handleError(error);
-    if (!this.hits.length) return this.clearResults(error.message || 'Search failed.');
+    if (navigator.onLine === false) {
+      this.more.textContent = 'Try again';
+      return this.setStatus('Reconnect to search messages.');
+    }
+    if (!this.hits.length) return this.setStatus(error.message || 'Search failed.');
     this.more.textContent = 'Try again';
     this.setStatus('Couldn’t load earlier results. Try again.', { spoken: true });
   }
   /** @param {string} query */
   async run(query) {
     this.timer = null;
+    if (!this.current()) return;
     const request = new AbortController();
     this.request = request;
-    const { epoch } = this.chat.state;
-    const current = () =>
-      !request.signal.aborted && this.dialog.open && this.chat.state.epoch === epoch;
+    const current = () => !request.signal.aborted && this.current();
     const before = this.hits.at(-1)?.seq;
+    const initialIndex = this.activeIndex;
     const params = new URLSearchParams({ q: query, limit: String(PAGE_SIZE + 1) });
     if (before) {
       params.set('before', String(before));
@@ -194,7 +286,7 @@ class SearchDialog {
       if (!current()) return;
       if (!validPage(data, query, before))
         throw new Error('Couldn’t load the search results. Please try again.');
-      this.renderHits(data.items, query);
+      this.renderHits(data.items, query, initialIndex);
     } catch (error) {
       if (current()) this.failed(error);
     } finally {
@@ -206,14 +298,14 @@ class SearchDialog {
   }
   /** @param {number} delta */
   move(delta) {
-    if (!this.hits.length) return;
-    if (delta > 0 && this.activeIndex === this.hits.length - 1 && !this.more.hidden)
-      return this.earlier();
-    this.activeIndex = (this.activeIndex + delta + this.hits.length) % this.hits.length;
-    highlightActive(this.input, this.list, this.activeIndex);
+    const count = this.options.length;
+    if (!count) return;
+    if (delta > 0 && this.activeIndex === count - 1 && !this.more.hidden) return this.earlier();
+    this.highlight((this.activeIndex + delta + count) % count);
   }
   open() {
     if (!this.chat.state.me || this.dialog.open) return;
+    this.epoch = this.chat.state.epoch;
     this.dialog.showModal();
     this.input.focus();
     this.input.select();
@@ -222,12 +314,26 @@ class SearchDialog {
   }
   /** @param {string} value */
   schedule(value) {
-    this.cancel();
-    const query = value.trim();
     // Retire buttons and the active option before starting the debounce delay.
-    this.clearResults(query ? 'Searching…' : EMPTY_PROMPT);
-    if (query && this.dialog.open)
-      this.timer = window.setTimeout(() => void this.run(query), DEBOUNCE_MS);
+    this.clearResults();
+    if (!this.current()) return;
+    const query = value.trim();
+    const choices = this.shortcuts(query);
+    for (const match of chatMatches(this.chat.state, query)) {
+      const control = chatOption(match, () => {
+        if (this.list.contains(control)) this.switchChat(match.thread.id);
+      });
+      choices.push(control);
+    }
+    const heading = query ? 'Go to' : 'Recent';
+    this.list.append(...choices.map((control, index) => row(control, index ? undefined : heading)));
+    if (choices.length) this.highlight(0);
+    if (!searchTerms(query).length) {
+      if (!choices.length) return this.setStatus(query ? 'No matching chats.' : EMPTY_PROMPT);
+      return this.setStatus(plural(choices.length, 'chat', 'chats'), { spoken: true });
+    }
+    this.setStatus('Searching messages…');
+    this.timer = window.setTimeout(() => void this.run(query), DEBOUNCE_MS);
   }
   cancel() {
     this.more.disabled = false;
@@ -237,18 +343,24 @@ class SearchDialog {
     this.timer = null;
   }
   activateSelected() {
-    const selected = this.hits[this.activeIndex];
-    if (selected) this.choose(selected);
+    this.options[this.activeIndex]?.click();
   }
 }
 
 /** Wires the Cmd/Ctrl+K shortcut, sidebar Search button, and live search dialog. @param {Chat} chat */
 export function wireSearch(chat) {
   const search = new SearchDialog(chat);
+  const prompt = search.input.placeholder;
+  const compact = window.matchMedia('(max-width: 425px)');
+  const updatePrompt = () => {
+    search.input.placeholder = compact.matches ? 'Chats or messages…' : prompt;
+  };
+  updatePrompt();
+  compact.addEventListener('change', updatePrompt);
   const trigger = $('#open-search');
   const shortcut = isMac() ? '⌘K' : 'Ctrl K';
   $('kbd', trigger).textContent = shortcut;
-  trigger.title = 'Search messages (' + shortcut + ')';
+  trigger.title = trigger.getAttribute('aria-label') + ' (' + shortcut + ')';
   trigger.addEventListener('click', () => search.open());
   $('#search-close').addEventListener('click', () => search.dialog.close());
   search.dialog.addEventListener('click', (event) => {
@@ -256,19 +368,21 @@ export function wireSearch(chat) {
   });
   search.dialog.addEventListener('close', () => {
     // close is dispatched asynchronously. A quick reopen owns a newer query.
-    if (!search.dialog.open) {
-      search.cancel();
-      search.clearResults(EMPTY_PROMPT);
-    }
+    if (!search.dialog.open) search.clearResults();
   });
-  search.input.addEventListener('compositionstart', () => search.schedule(''));
+  search.input.addEventListener('compositionstart', () => search.clearResults());
   search.input.addEventListener('input', (event) => {
-    search.schedule(event instanceof InputEvent && event.isComposing ? '' : search.input.value);
+    if (event instanceof InputEvent && event.isComposing) search.clearResults();
+    else search.schedule(search.input.value);
   });
   search.input.addEventListener('compositionend', () => search.schedule(search.input.value));
   search.input.addEventListener('keydown', (event) => {
     if (event.isComposing) return;
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (event.key === 'Escape') {
+      // The first Escape in a populated search input would only erase the query.
+      event.preventDefault();
+      search.dialog.close();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       search.move(event.key === 'ArrowDown' ? 1 : -1);
     } else if (event.key === 'Enter') {

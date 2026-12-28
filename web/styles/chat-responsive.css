@@ -185,9 +185,6 @@
     gap: 0;
     padding-inline: var(--space-2);
   }
-  .topic-heading > div {
-    text-align: center;
-  }
   .topic-back {
     justify-self: start;
   }
@@ -198,7 +195,7 @@
     justify-content: center;
   }
   #topic-context-text {
-    flex: 0 1 auto;
+    text-align: center;
   }
   @media (max-width: 359px) {
     .conversation-heading,
@@ -246,8 +243,8 @@
   #topic-messages > .message {
     padding: var(--space-3) var(--space-2);
   }
-  .working-row,
-  #topic-working .working-row {
+  .working-line,
+  #topic-working .working-line {
     padding: var(--space-2);
   }
   .working-label {
@@ -330,8 +327,7 @@
     margin-inline: var(--space-2);
   }
   .message-day-divider,
-  .new-messages-divider,
-  #topic-messages > :is(.message-day-divider, .new-messages-divider) {
+  #topic-messages > .message-day-divider {
     margin: var(--space-2) var(--space-2);
   }
   .error-banner {
@@ -422,10 +418,6 @@
     padding: var(--space-2) var(--space-2-5);
   }
   .topic-context:before {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
     top: 50%;
     height: var(--touch-target);
     transform: translateY(-50%);
@@ -538,7 +530,8 @@
     width: 18px;
     height: 18px;
   }
-  /* Hidden, they wait 4px low; shown, they rise into place together. */
+  /* A jump focuses the message itself. Wait until a tap or focus on a control
+     to raise the bar, leaving the preceding line clear. */
   :is(#messages, #topic-messages) .message-reactions:before,
   :is(#messages, #topic-messages) .message :is(.reaction-add-inline, .message-action-touch),
   #messages .topic-actions .reply-count:not(.has-replies) {
@@ -550,15 +543,17 @@
       transform var(--motion-fast) var(--ease-out-quint);
   }
   :is(#messages, #topic-messages) .message.is-revealed .message-reactions:before,
-  :is(#messages, #topic-messages) .message:focus-within .message-reactions:before,
+  :is(#messages, #topic-messages) .message-body:focus-within .message-reactions:before,
   :is(#messages, #topic-messages) .message-reactions.picker-open:before,
   :is(#messages, #topic-messages)
-    .message:is(.is-revealed, :focus-within)
+    :is(.message.is-revealed, .message-body:focus-within)
     :is(.reaction-add-inline, .message-action-touch),
   :is(#messages, #topic-messages)
     .message-reactions.picker-open
     :is(.reaction-add-inline, .message-action-touch),
-  #messages > .topic-entry:focus-within .reply-count:not(.has-replies),
+  #messages
+    > .topic-entry:has(.message-body:focus-within, .topic-actions:focus-within)
+    .reply-count:not(.has-replies),
   #messages > .topic-entry > .message.is-revealed ~ .topic-actions .reply-count:not(.has-replies) {
     opacity: 1;
     pointer-events: auto;
@@ -626,6 +621,66 @@
   }
   .topic-entry.is-continuation:not(.is-unread-boundary, .no-replies) .topic-actions {
     margin-top: 0;
+  }
+}
+/* In the phone drawer, put the last message below the full name. A draft or
+   disabled status gets the space that would otherwise hold the time. */
+@media (max-width: 799px) {
+  .sidebar-lists .thread-item {
+    --rail-icon: 38px;
+    min-height: 64px;
+    gap: var(--space-3);
+    padding-block: var(--space-2);
+  }
+  .thread-item .avatar {
+    border-radius: var(--radius-avatar);
+    font-size: var(--text-base);
+  }
+  .conversation-avatar-stack .person-avatar {
+    width: 25px;
+    height: 25px;
+  }
+  .conversation-avatar-stack .person-avatar + .person-avatar {
+    top: 13px;
+    left: 13px;
+  }
+  .conversation-avatar-stack .avatar {
+    border-radius: var(--radius-avatar-sm);
+    font-size: var(--text-xs);
+  }
+  .thread-item .presence-dot {
+    width: 11px;
+    height: 11px;
+  }
+  .thread-copy {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: baseline;
+    row-gap: var(--space-0-5);
+  }
+  .thread-copy strong {
+    color: var(--ink);
+    font-size: var(--text-lg);
+    line-height: var(--leading-tight);
+  }
+  .thread-copy > .thread-preview {
+    grid-column: 1 / -1;
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    clip-path: none;
+    color: var(--muted);
+    font-size: var(--text-base);
+    line-height: var(--leading-snug);
+    text-overflow: ellipsis;
+  }
+  @media (min-width: 360px) {
+    .thread-item:not(:has(.draft-label, .thread-when:not(:empty))) .thread-time {
+      display: block;
+      grid-area: 1 / 2;
+      margin-left: var(--space-2);
+    }
   }
 }
 /* Shortcuts share one row on phones so chats stay close to the top, even with unread work. */

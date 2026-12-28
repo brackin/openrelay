@@ -7,7 +7,7 @@ import { notificationChoice, rememberNotifications, supportsMcpEvents } from './
 import { notificationFix, setupInstructions } from './agent-handoff.js';
 import { copyField } from './settings-content.js';
 
-const cost = 'Relay tells the app when messages arrive. Each run may use your provider’s credit.';
+const cost = 'Each run may use your provider’s credit.';
 const manual = 'Messages wait until you ask the agent to check.';
 
 /** @param {'agent'|'remote'} kind */

@@ -208,11 +208,8 @@ browserTest(
     assert.equal(await page.locator('#group-chats-title').textContent(), 'Group chats');
     assert.equal(await page.locator('#group-chats details, #group-chats summary').count(), 0);
     await groupRow.locator('.conversation-unread').waitFor();
-    assert.equal(
-      await page.locator(`#dm-list [data-id="${direct.thread_id}"] .thread-preview`).count(),
-      0,
-      'agent rows use name and activity without a third line',
-    );
+    const dm = page.locator(`#dm-list [data-id="${direct.thread_id}"]`);
+    assert.equal(await dm.locator('.thread-preview').isHidden(), true, 'compact desktop rail');
     assert.equal(
       await page.locator(`#dm-list [data-id="${direct.thread_id}"]`).getAttribute('title'),
       'A direct preview',
@@ -221,6 +218,17 @@ browserTest(
     await page.locator('#messages').getByText('A group update', { exact: true }).waitFor();
     await page.reload();
     await page.locator(`#group-list [data-id="${group.id}"].selected`).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('#open-nav').click();
+    await dm.locator('.thread-preview').waitFor();
+    assert.equal(await dm.locator('.thread-preview').innerText(), 'A direct preview');
+    assert.equal(await groupRow.locator('.thread-preview').innerText(), 'A group update');
+    assert.equal(await dm.locator('time').isVisible(), true);
+    assert.ok((await dm.boundingBox()).height >= 64);
+    assert.ok((await dm.locator('.person-avatar').boundingBox()).width >= 36);
+    await page.setViewportSize({ width: 320, height: 640 });
+    assert.equal(await dm.locator('time').isHidden(), true);
+    assert.equal(await dm.evaluate((row) => row.scrollWidth <= row.clientWidth), true);
   },
 );
 
@@ -302,6 +310,8 @@ browserTest(
     await toggle.click();
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
     await row.waitFor();
+    assert.equal(await row.locator('.thread-preview').textContent(), 'View conversation');
+    assert.doesNotMatch(await row.innerHTML(), /Agents comparing notes/);
     assert.equal(
       await toggle.locator('.conversation-unread').count(),
       0,

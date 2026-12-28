@@ -32,33 +32,21 @@
     --setting-gap: var(--space-2-5);
   }
   .agent-name-button {
-    grid-template: 'icon title arrow' auto 'icon status arrow' auto 'icon activity arrow' auto 'icon details arrow' auto / var(
-        --setting-track
-      ) minmax(0, 1fr) 16px;
-    gap: 0 var(--setting-gap);
-    overflow-wrap: anywhere;
     padding-block: var(--space-3);
-  }
-  .agent-info {
-    display: contents;
-  }
-  .agent-info strong {
-    grid-area: title;
-  }
-  .agent-activity {
-    grid-area: activity;
-  }
-  .agent-diagnostics {
-    grid-area: details;
-  }
-  .agent-delivery {
-    margin-top: var(--space-1);
   }
   .agent-facts dd {
     font-size: var(--text-sm);
   }
-  .agent-overview > .connection-actions:has(.text-button:not([hidden])) > .primary {
+  .agent-overview > .connection-actions > .primary,
+  .agent-overview #agent-check.text-button {
     flex-basis: 100%;
+  }
+  #agent-chat.primary {
+    flex: 1 0 auto;
+  }
+  .agent-overview > .connection-actions > .text-button {
+    flex-grow: 1;
+    justify-content: center;
   }
   .skill-editor {
     padding: var(--space-3-5);

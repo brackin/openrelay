@@ -6,8 +6,9 @@
 /** @import { Chat, ChatState, PaneName } from './chat-state.js' */
 import { hasVisibleText } from '../../scripts/shared/message-text.mjs';
 import { MentionComposer } from '../messages/message-mentions.js';
-import { $, el, icon } from '../shared/dom.js';
-import { paintActivity, personAvatar } from './chat-presence.js';
+import { $, button, el, icon, setText } from '../shared/dom.js';
+import { composingKey } from '../shared/submit-shortcut.js';
+import { paintActivity, paintComposerHint, personAvatar } from './chat-presence.js';
 import { PANES, PANE_NAMES, customChannel, TEAM_THREAD_ID } from './chat-state.js';
 import { canCompose, personName, recipients, selectedThread, title } from './chat-people.js';
 import { draft, saveDrafts, switchReplyDraft } from './chat-drafts.js';
@@ -85,18 +86,12 @@ function replyAnchor(message) {
 export function chooseReply(chat, message) {
   const { state } = chat,
     key = PANES.topic.key(state);
-  if (
-    !key ||
-    !state.branch ||
-    state.branch.root.closed_at ||
-    state.sending.has(key) ||
-    draft(state, 'topic').attempt
-  )
-    return;
+  if (!key || !state.branch || state.branch.root.closed_at || state.sending.has(key)) return;
   if (message && message.topic_root_id !== state.branch.root.id) return;
+  if (draft(state, 'topic').attempt) return;
   switchReplyDraft(state, key, message && replyAnchor(message));
   clearFeedback('topic');
-  part('topic', 'attention').open = false;
+  closeAttentionMenu(chat, part('topic', 'attention'));
   saveDrafts(state, key);
   renderComposer(chat, 'topic', { restore: true });
   part('topic', 'message').focus({ preventScroll: true });
@@ -121,6 +116,7 @@ function setTargets(chat, prefix, change) {
   if (value.attempt || state.sending.has(PANES[prefix].key(state))) return;
   clearFeedback(prefix);
   const before = attentionChoice(state, prefix, value);
+  delete value.failed;
   value.targets = change ? change(before.everyone ? ['all'] : before.selected) : [];
   value.manual = Boolean(change);
   delete value.expected;
@@ -154,6 +150,11 @@ function showDraft({ prefix, key, value }, restore) {
     input.value = value.text;
     input.dataset.context = key;
     clearFeedback(prefix);
+    if (value.failed && !value.attempt) {
+      const error = part(prefix, 'send-error');
+      error.textContent = 'Message not sent. Review your draft and try again.';
+      error.hidden = false;
+    }
   }
 }
 // Everyone's mark: a small people glyph on a blue tint, in the avatars' square.
@@ -224,6 +225,14 @@ function renderTargets(chat, { prefix, key }, candidates) {
       () => setTargets(chat, prefix, null),
     ),
   );
+  if (prefix === 'topic')
+    targets.append(
+      button(
+        'Return to thread',
+        { id: 'return-to-thread', class: 'text-button attention-clear' },
+        () => chooseReply(chat),
+      ),
+    );
   targets.dataset.members = signature;
   targets.dataset.context = key;
 }
@@ -233,6 +242,15 @@ function renderAttention(chat, view) {
   const { prefix, value, thread } = view;
   const attention = attentionChoice(chat.state, prefix, value);
   renderTargets(chat, view, attention.candidates);
+  if (prefix === 'topic') {
+    $('#return-to-thread').hidden = !value.anchor;
+    setText(
+      $('#reply-target-name'),
+      value.anchor
+        ? `Reply to ${personName(chat.state, value.anchor.sender_id)}’s message. Press Escape or choose Return to thread in Notify.`
+        : '',
+    );
+  }
   for (const check of part(prefix, 'targets').querySelectorAll('input'))
     check.checked =
       check.value === 'all' ? attention.everyone : attention.selected.includes(check.value);
@@ -255,7 +273,6 @@ function lockComposer(chat, { prefix, key, value }) {
   menu.dataset.locked = String(locked);
   summary.setAttribute('aria-disabled', String(locked));
   if (locked) closeAttentionMenu(chat, menu);
-  if (prefix === 'topic') $('#return-to-thread').toggleAttribute('disabled', locked);
   return busy;
 }
 // Who can read what the composer sends.
@@ -316,13 +333,15 @@ function renderUnconfirmed({ prefix, value }, busy) {
   part(prefix, 'send-error').hidden = preview?.dataset.sendKey === value.attempt.key;
   part(prefix, 'send-error').textContent = 'Delivery isn’t confirmed yet. Retry to finish sending.';
 }
-/** @param {ChatState} state @param {ComposerView} view */
-function showReplyTarget(state, view) {
-  const { anchor } = view.value;
-  $('#reply-target').hidden = !anchor;
-  $('#reply-target-name').textContent = anchor
-    ? 'Replying to ' + personName(state, anchor.sender_id)
-    : '';
+// A presence update need not touch the text, open menu or mention selection.
+/** @param {ChatState} state */
+export function refreshComposerHints(state) {
+  for (const prefix of PANE_NAMES) {
+    const key = PANES[prefix].key(state);
+    const value = key ? state.drafts.get(key) : undefined;
+    const ids = value?.text ? attentionChoice(state, prefix, value).expected : [];
+    paintComposerHint(state, prefix, ids);
+  }
 }
 // Shows a pane's draft, recipients and send state. restore puts the draft's text back in the
 // input even when the input already shows this draft.
@@ -333,11 +352,11 @@ export function renderComposer(chat, prefix, { restore = false } = {}) {
   if (!key || !state.me) return;
   /** @type {ComposerView} */
   const view = { prefix, key, value: draft(state, prefix), thread: selectedThread(state, prefix) };
-  if (prefix === 'topic') showReplyTarget(state, view);
   showDraft(view, restore);
   const attention = renderAttention(chat, view);
   const busy = lockComposer(chat, view);
   renderSendControls(state, view, { attention, busy });
+  paintComposerHint(state, prefix, attention.expected);
   chat.mentionComposers.get(prefix)?.sync();
   renderUnconfirmed(view, busy);
 }
@@ -358,7 +377,9 @@ function wireComposer(chat, prefix) {
     const value = draft(state, prefix);
     if (value.attempt || state.sending.has(PANES[prefix].key(state))) return;
     value.text = input.value;
+    if (prefix === 'topic') value.topicThreadId = PANES.topic.thread(state)?.id;
     delete value.needsReview;
+    delete value.failed;
     if (!value.text) delete value.expected;
     else if (prefix === 'topic' && !value.expected)
       value.expected = attentionChoice(state, prefix, value).expected;
@@ -388,15 +409,25 @@ function wireComposer(chat, prefix) {
     void chat.actions.send(prefix);
   });
   input.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+    if (event.defaultPrevented || composingKey(event)) return;
+    if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       if (!event.repeat) void chat.actions.send(prefix);
+    }
+    // The mention picker takes the first Escape while suggestions are open.
+    if (
+      event.key === 'Escape' &&
+      prefix === 'topic' &&
+      !event.repeat &&
+      draft(state, prefix).anchor
+    ) {
+      event.preventDefault();
+      chooseReply(chat);
     }
   });
 }
 /** @param {Chat} chat */
 export function wireComposerInputs(chat) {
-  $('#return-to-thread').addEventListener('click', () => chooseReply(chat));
   for (const prefix of PANE_NAMES) wireComposer(chat, prefix);
 }
 // The attention menus: a locked menu stays shut, one open menu at a time, and a click or focus

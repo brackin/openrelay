@@ -208,9 +208,6 @@ function showProgress(state, mcp, resume) {
   select.hidden =
     hasPacket || select.options.length === 1 || (!!select.value && select.options.length === 2);
   if (!connected) $('details#setup-preview').open = false;
-  $('#setup-heading').textContent = connected
-    ? 'Check the connection'
-    : 'Your agent will appear here';
   $('#setup-finish').classList.toggle('ready', connected);
   $('#setup-finish').classList.toggle('has-prompt', hasPacket);
   $('#setup-preview').hidden = !connected;

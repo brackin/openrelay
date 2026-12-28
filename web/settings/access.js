@@ -276,29 +276,25 @@ const loadInvites = listLoader('/invites', isOwner, (invites, more) => {
 function createKey() {
   const me = state.me;
   if (!me) return;
-  openModal(
-    'Create an access key',
-    'Create a replacement or a key for another client.',
-    async (data, current) => {
-      const epoch = state.epoch;
-      const principal_id = data.get('principal'),
-        label = data.get('label');
-      if (typeof principal_id !== 'string' || typeof label !== 'string')
-        throw new Error('Choose an identity and enter a label.');
-      const secret = await issueCredential('/tokens', { principal_id, label }).finally(() => {
-        if (epoch === state.epoch) void attempt(loadKeys);
+  openModal('Create an access key', '', async (data, current) => {
+    const epoch = state.epoch;
+    const principal_id = data.get('principal'),
+      label = data.get('label');
+    if (typeof principal_id !== 'string' || typeof label !== 'string')
+      throw new Error('Choose an identity and enter a label.');
+    const secret = await issueCredential('/tokens', { principal_id, label }).finally(() => {
+      if (epoch === state.epoch) void attempt(loadKeys);
+    });
+    if (epoch !== state.epoch || !state.me) return;
+    if (current())
+      await showSecret({
+        title: 'Save your new key',
+        description: 'This key is shown only once.',
+        label: 'Access key',
+        value: secret,
       });
-      if (epoch !== state.epoch || !state.me) return;
-      if (current())
-        await showSecret({
-          title: 'Save your new key',
-          description: 'This key is shown only once.',
-          label: 'Access key',
-          value: secret,
-        });
-      else toast('Key created. Revoke the unused key in Workspace.');
-    },
-  );
+    else toast('Key created. Revoke the unused key in Workspace.');
+  });
   field(
     'Key label',
     'label',

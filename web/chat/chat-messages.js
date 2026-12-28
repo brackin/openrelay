@@ -6,6 +6,7 @@
 /** @import { Chat } from './chat-state.js' */
 import { messageTime } from '../shared/time.js';
 import { chooseReply } from './chat-composer.js';
+import { draftLabel } from './chat-drafts.js';
 import { collapseLong } from '../messages/message-collapse.js';
 import { renderMessageMedia } from '../messages/message-media.js';
 import { taskIcon } from '../tasks/task-cards.js';
@@ -21,7 +22,7 @@ import {
   timeElement,
 } from './chat-people.js';
 import { personAvatar } from './chat-presence.js';
-import { actionButton, focusMark, restoreFocus } from './chat-dom.js';
+import { actionButton, focusMark, restoreFocus, setDraftLabel } from './chat-dom.js';
 import { editButton, canEdit, editedLabel, isEditing } from '../messages/message-editing.js';
 
 // Recipient IDs control delivery. A name typed in the body can be just a reference.
@@ -191,8 +192,8 @@ function replyPortraits({ state }, message) {
   symbol.classList.add('thread-link-icon');
   return symbol;
 }
-/** @param {Chat} chat @param {Message} message */
-function topicReplyButton(chat, message) {
+/** @param {Chat} chat @param {Message} message @param {string} draft */
+function topicReplyButton(chat, message, draft) {
   const count = Number(message.reply_count || 0);
   const label = count ? plural(count, 'reply', 'replies') : 'Reply';
   const control = actionButton(
@@ -200,24 +201,30 @@ function topicReplyButton(chat, message) {
       text: '',
       action: 'open-topic',
       id: message.id,
-      className: 'text-button reply-count' + (count ? ' has-replies' : ''),
+      className: 'text-button reply-count',
     },
     (event) => {
       void chat.actions.openTopic(message.id, { focus: event.isTrusted && event.detail === 0 });
     },
   );
-  if (count) control.append(replyPortraits(chat, message));
-  else {
+  if (count || draft) {
+    control.classList.add('has-replies');
+    control.append(replyPortraits(chat, message));
+  } else {
     const symbol = icon('M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12Z');
     symbol.classList.add('reply-icon');
     control.append(symbol);
     control.dataset.tip = 'Reply in thread';
   }
   control.append(el('span', 'reply-count-label', label));
+  setDraftLabel(control, draft);
   if (Number(message.unread_count) > 0 && count) {
-    const badge = el('span', 'unread-badge', 'New');
-    badge.setAttribute('aria-label', `${message.unread_count} unread messages in this thread`);
-    control.append(badge);
+    // The count covers the original as well as replies.
+    const unread =
+      plural(Number(message.unread_count), 'unread message', 'unread messages') + ' in this thread';
+    control.append(
+      el('span', { class: 'unread-badge', role: 'img', 'aria-label': unread, title: unread }),
+    );
   }
   const last = count ? messageTime(message.last_activity, { includeYear: false }) : '';
   if (last) control.append(el('span', 'reply-last', 'Last reply ' + last));
@@ -229,7 +236,10 @@ function topicReplyButton(chat, message) {
 export function updateTopicActions(chat, entry, message) {
   const { state } = chat;
   const actions = $('.topic-actions', entry);
+  const draft =
+    state.branch?.root.id === message.id ? '' : draftLabel(state, 'topic:' + message.id);
   const signature = JSON.stringify([
+    draft,
     message.reply_count || 0,
     message.unread_count || 0,
     message.last_activity || '',
@@ -242,7 +252,7 @@ export function updateTopicActions(chat, entry, message) {
   ]);
   if (actions.dataset.signature === signature) return;
   const focus = focusMark(actions);
-  const button = topicReplyButton(chat, /** @type {Message} A loaded row. */ (message));
+  const button = topicReplyButton(chat, /** @type {Message} A loaded row. */ (message), draft);
   entry.classList.toggle('no-replies', !button.classList.contains('has-replies'));
   actions.replaceChildren(button);
   actions.dataset.signature = signature;
@@ -265,18 +275,23 @@ export function wireMessageReveal() {
   const phone = matchMedia('(pointer: coarse), (max-width: 720px)');
   for (const list of [$('#messages'), $('#topic-root'), $('#topic-messages')])
     list.addEventListener('click', (event) => {
-      const row = reveal(list, event.target instanceof Element ? event.target : null);
+      if (!(event.target instanceof Element)) return;
+      const row = reveal(list, event.target);
       if (row && phone.matches && list.id !== 'topic-root') keepToolsInView(list, row);
     });
 }
 // Moves the revealed state to the tapped message, or puts it away. A tap on a control inside a
 // revealed message keeps it. Returns the newly revealed message.
-/** @param {HTMLElement} list @param {Element | null} target */
+/** @param {HTMLElement} list @param {Element} target */
 function reveal(list, target) {
-  const row = target?.closest('.message'),
+  const row = target.closest('.message'),
     shown = [...document.querySelectorAll('.message.is-revealed')];
+  if (target.closest('.message-reply-touch')) {
+    row?.classList.remove('is-revealed');
+    return null;
+  }
   if (row && shown.includes(row)) {
-    if (!target?.closest('button, a, input, textarea, select, summary, label'))
+    if (!target.closest('button, a, input, textarea, select, summary, label'))
       row.classList.remove('is-revealed');
     return null;
   }

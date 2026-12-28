@@ -86,7 +86,10 @@
   padding-right: calc(var(--tools-pad) + var(--tools-button) + var(--space-0-5));
 }
 /* Keep the action bar out of the way while typing. Tab can still reach the actions. */
-:is(.message, .topic-entry):is(:hover, :focus-within):not(:has(.message-editor:focus-within))
+:is(.message, .topic-entry):is(
+    :hover,
+    :has(.message-body:focus-within, .topic-actions:focus-within)
+  ):not(:has(.message-editor:focus-within))
   .reaction-tools,
 .reaction-tools:has([aria-expanded='true']) {
   /* Only a shown bar blurs: a blur on every hidden row costs a compositing layer each. */

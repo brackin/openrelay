@@ -45,6 +45,15 @@ for (const group of [false, true])
       page.on('request', (request) => paths.push(new URL(request.url()).pathname));
       await f.start('thread=' + root.thread_id);
       assert.deepEqual(await displayed(page), [root.id, first.id, nested.id]);
+      assert.equal(await page.locator('#thread-people').isVisible(), group);
+      const edges = await page
+        .locator('#messages .message-text')
+        .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().left));
+      assert.equal(new Set(edges).size, 1, 'all senders use the same text column');
+      assert.equal(
+        await page.locator('#messages .message-meta strong').nth(1).textContent(),
+        'Owner',
+      );
       assert.equal(await page.locator('#topic-panel').isHidden(), true);
       assert.equal(
         await page.locator('#messages .topic-actions,#messages [data-action="open-topic"]').count(),

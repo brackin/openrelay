@@ -393,11 +393,15 @@ test('Unread folds consecutive channel updates while keeping direct messages and
   assert.equal(await row(page, reply).isVisible(), false);
   const group = page.locator('.inbox-updates summary');
   assert.match(await group.innerText(), /2 earlier updates in Team/);
+  assert.equal(await group.locator('svg.disclosure-chevron').isVisible(), true);
+  assert.equal(await group.evaluate((node) => getComputedStyle(node).listStyleType), 'none');
   await group.focus();
   await page.keyboard.press('Enter');
   await row(page, reply).focus();
   const next = await f.send(f.grok, 'Fresh estimate', { reply_to: root.id, notify: 'all' });
   await row(page, next).waitFor();
+  assert.match(await group.innerText(), /3 earlier updates in Team/);
+  assert.equal(await group.locator('svg.disclosure-chevron').count(), 1);
   assert.equal(await row(page, reply).evaluate((item) => item === document.activeElement), true);
   assert.equal((await feed(f)).unread_count, 5, 'expanding previews leaves every message unread');
   await page.locator('[data-inbox-filter=all]').click();

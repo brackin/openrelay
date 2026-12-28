@@ -246,6 +246,7 @@ dialog select,
 .connect-card input,
 .connect-card select,
 .task-field textarea,
+.manual-check-prompt,
 .receiving-page input,
 .emoji-search {
   display: block;
@@ -260,6 +261,11 @@ dialog select,
   font: inherit;
   font-size: var(--field-font-size, inherit);
 }
+.manual-check-prompt {
+  min-height: 6rem;
+  resize: vertical;
+  font-size: var(--field-font-size, var(--text-base));
+}
 dialog input:not([type='checkbox']):not([type='file']):focus-visible,
 dialog select:focus-visible,
 dialog textarea:focus-visible,
@@ -270,10 +276,9 @@ dialog textarea:focus-visible,
 .connect-card input:focus-visible,
 .connect-card select:focus-visible,
 .task-field :focus-visible,
+.manual-check-prompt:focus-visible,
 .receiving-page input:focus-visible,
 .emoji-search:focus-visible,
-/* For inline editors, frame the writing surface. Its buttons retain individual focus rings. */
-:is(.composer-surface, .message-editor):has(> textarea:focus-visible),
 .skill-editor:focus-visible {
   outline: 2px solid var(--accent-line);
   outline-offset: 1px;

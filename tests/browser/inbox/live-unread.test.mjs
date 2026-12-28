@@ -23,6 +23,31 @@ async function waitUntil(run, predicate, message) {
   assert.fail(message + ': ' + JSON.stringify(value));
 }
 
+// Every arrival is announced, while only the first sender gets a visible dot.
+async function assertArrivalMarkers(page, ids) {
+  const { dots, labels } = await page.locator('#messages').evaluate((list) => {
+    const dots = [],
+      labels = [];
+    for (const row of list.querySelectorAll('.message[data-message]')) {
+      const id = row.dataset.message;
+      const mark = getComputedStyle(row.querySelector('.message-meta > strong'), '::after');
+      if (mark.content !== 'none' && mark.display !== 'none')
+        dots.push([id, mark.width, mark.height, mark.borderRadius]);
+      for (const label of row.querySelectorAll('.new-message-label.sr-only'))
+        labels.push([id, label.textContent.trim()]);
+    }
+    return { dots, labels };
+  });
+  assert.deepEqual(
+    dots,
+    ids.slice(0, 1).map((id) => [id, '7px', '7px', '50%']),
+  );
+  assert.deepEqual(
+    labels,
+    ids.map((id) => [id, 'New message.']),
+  );
+}
+
 browserTest(
   'recent chronological roots and paged replies receive their latest messages automatically',
   { timeout: 60000 },
@@ -124,13 +149,21 @@ browserTest(
       2,
       'arrival highlight remains after seen',
     );
-    assert.equal(await page.locator('#messages .new-messages-divider').innerText(), 'New messages');
-    const dayPill = () =>
-      page
+    await assertArrivalMarkers(page, [root.id, reply.id]);
+    assert.equal(
+      await page
+        .locator('#messages > .message-day-divider + .topic-entry.is-unread-boundary')
+        .getAttribute('data-message'),
+      root.id,
+      'the first sender follows the date without another divider',
+    );
+    assert.doesNotMatch(
+      await page
         .locator('#messages .message-day-divider > span')
         .first()
-        .evaluate((day) => getComputedStyle(day, '::after').content);
-    assert.match(await dayPill(), /New/, 'the day label shares the unread boundary');
+        .evaluate((day) => getComputedStyle(day, '::after').content),
+      /New/,
+    );
     await page
       .locator(`[data-action="thread"][data-id="${root.thread_id}"] .conversation-unread`)
       .waitFor({ state: 'hidden' });
@@ -142,13 +175,13 @@ browserTest(
       0,
       'durable seen state survives reload',
     );
-    assert.doesNotMatch(await dayPill(), /New/);
+    await assertArrivalMarkers(page, []);
     const latest = await f.send(muse, 'A live inline reply', {
       thread_id: root.thread_id,
       reply_to: reply.id,
     });
     await page.locator(`#messages .message.is-new[data-message="${latest.id}"]`).waitFor();
-    assert.doesNotMatch(await dayPill(), /New/, 'a later arrival has its own divider');
+    await assertArrivalMarkers(page, [latest.id]);
     await waitUntil(
       () => summary(f),
       (value) => value.conversations.length === 0,
@@ -165,7 +198,7 @@ browserTest(
     assert.equal((await f.status(reply)).readers.length, 0);
     await page.setViewportSize({ width: 390, height: 844 });
     await settleLayout(page);
-
+    await assertArrivalMarkers(page, [latest.id]);
     await captureProof(page, 'live-unread/mobile-unread-replies.png');
     await assertNoHorizontalOverflow(page);
   },

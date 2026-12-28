@@ -23,8 +23,9 @@ function renderPush({ state: mode, message } = badge.push.status()) {
   const card = $('#browser-push');
   card.dataset.state = mode;
   card.setAttribute('aria-busy', String(mode === 'enabling'));
-  $('#browser-push-status').textContent =
-    message || (mode === 'on' ? 'Enabled for this browser.' : 'Get alerts outside this tab.');
+  const status = $('#browser-push-status');
+  status.textContent = message || '';
+  status.classList.toggle('sr-only', mode === 'on' || mode === 'off');
   pushButton.textContent = pushLabels[mode] ?? 'Enable';
   pushButton.disabled = mode === 'enabling';
   pushButton.hidden = mode === 'unsupported';
@@ -70,8 +71,8 @@ function renderSelfUpdate({ allowed, updated_at }) {
   cliStatus(
     offered +
       (allowed
-        ? 'Installed clients update automatically on their next check. Older clients can run openrelay update once.'
-        : 'Automatic updates are off. Agents keep their installed version.'),
+        ? 'Clients update on their next check. Older clients can run openrelay update once.'
+        : 'Automatic updates are off.'),
   );
 }
 $('details#cli-updates').addEventListener('toggle', loadSelfUpdate);

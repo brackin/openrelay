@@ -3,7 +3,7 @@
 // avatars and conversation rows. Activity is optional metadata; a failed lookup shows unknown
 // activity and never blocks the chat.
 /** @import { AgentPresence } from '../types.js' */
-/** @import { Chat, ChatState } from './chat-state.js' */
+/** @import { Chat, ChatState, PaneName } from './chat-state.js' */
 import {
   agentActivity,
   activityClock,
@@ -13,7 +13,7 @@ import {
 } from '../settings/agent-activity.js';
 import { unauthorized } from '../shared/api-client.js';
 import { $, $$, el, setText } from '../shared/dom.js';
-import { METADATA_INTERVAL, paused } from './chat-state.js';
+import { METADATA_INTERVAL, PANES, paused, isChannel } from './chat-state.js';
 import { avatar, isMember, otherMembers, personName } from './chat-people.js';
 
 // Activity never establishes a receiving method. Only the owner sees the server observation.
@@ -28,18 +28,63 @@ export function receivingFor(state, id) {
   if (isReceiving(mode)) return mode;
 }
 
+/** @param {ChatState} state @param {string[]} ids */
+function attentionWarning(state, ids) {
+  if (ids.length > 1)
+    return { text: ids.length + ' agents need attention', href: '/agents.html#receiving' };
+  const name = personName(state, ids[0]);
+  return {
+    text: (name.length <= 30 ? name : '1 agent') + ' needs attention',
+    href: notificationSettings(ids[0]),
+  };
+}
+
+/** @param {ChatState} state @param {PaneName} prefix */
+function writingToChannel(state, prefix) {
+  const send = $(`button#${prefix}-send`),
+    thread = PANES[prefix].thread(state)?.id;
+  return (
+    state.me?.kind === 'owner' &&
+    !send.disabled &&
+    send.dataset.state === 'ready' &&
+    isChannel(thread)
+  );
+}
+/** @param {ChatState} state @param {PaneName} prefix @param {string[]} ids */
+export function paintComposerHint(state, prefix, ids) {
+  const hint = $(`a#${prefix}-receiving-note`);
+  const warnings = writingToChannel(state, prefix)
+    ? ids.filter((id) => receivingFor(state, id) === 'attention')
+    : [];
+  if (!warnings.length) {
+    if (hint.hidden) return;
+    hint.hidden = true;
+    hint.removeAttribute('href');
+    hint.textContent = '';
+    return;
+  }
+  const { text, href } = attentionWarning(state, warnings);
+  setText(hint, text);
+  if (hint.getAttribute('href') !== href) hint.setAttribute('href', href);
+  if (hint.hidden) hint.hidden = false;
+}
+
 // The single agent in my DM, never a group or a DM I observe.
-/** @param {ChatState} state */
-export function directAgent(state) {
-  const thread = state.threads.get(state.selected);
+/** @param {ChatState} state @param {import('../types.js').Thread} [thread] */
+export function directAgent(state, thread = state.threads.get(state.selected)) {
   const [agent, second] =
     thread?.kind === 'direct' && isMember(state, thread) ? otherMembers(state, thread) : [];
   return !second && agent?.kind === 'agent' ? agent.id : undefined;
 }
 
 /** @param {ChatState} state */
+export function ownerPeer(state) {
+  return state.me?.kind === 'owner' ? directAgent(state) : undefined;
+}
+
+/** @param {ChatState} state */
 export function paintReceivingHeading(state) {
-  const peer = directAgent(state);
+  const peer = ownerPeer(state);
   const mode = receivingFor(state, peer);
   const status = $('a#thread-receiving');
   if (mode && peer) status.href = notificationSettings(peer);
@@ -88,10 +133,11 @@ export function paintActivity(state, element) {
 }
 // Repaints every activity label, at most once a metadata interval unless forced.
 /** @param {Chat} chat */
-export function refreshActivity({ state, tasks, receipts }, { force = false } = {}) {
+export function refreshActivity({ state, tasks, receipts, actions }, { force = false } = {}) {
   if (!force && Date.now() - state.activityRenderedAt < METADATA_INTERVAL) return;
   for (const element of $$('[data-activity-id]')) paintActivity(state, element);
   paintReceivingHeading(state);
+  actions.refreshComposerHints();
   tasks.refreshReceiving();
   receipts.refreshReceiving();
   state.activityRenderedAt = Date.now();
@@ -105,9 +151,9 @@ export function personAvatar(state, id, { activity = false } = {}) {
   element.append(avatar(state, name, id));
   if (activity && state.people.get(id)?.kind === 'agent') {
     element.dataset.activityId = id;
-    const dot = el('span', 'presence-dot');
-    dot.setAttribute('role', 'img');
-    element.append(dot);
+    // Only the owner can see receiving status. Everyone gets the activity tooltip.
+    if (state.me?.kind === 'owner')
+      element.append(el('span', { class: 'presence-dot', role: 'img' }));
     paintActivity(state, element);
   }
   return element;

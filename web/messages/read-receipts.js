@@ -3,13 +3,15 @@
 /** @import { Message, Person, Reader } from '../types.js' */
 import { isRecord } from '../shared/api-client.js';
 import { clockTime, calendarDay } from '../shared/time.js';
+import { receivingLabel } from '../settings/agent-activity.js';
 import { createMetadataBatcher } from './message-metadata.js';
 import { dmDelivery } from './dm-delivery.js';
 import { $$, $, el, icon } from '../shared/dom.js';
 import { fitPopover, watchMessageAnchor } from './message-popover.js';
-/** @typedef {{recipient_id:string, name:string, kind:string, settled?:boolean, acked_at?:string|null}} Recipient */
+/** @typedef {{recipient_id:string, name:string, kind:string, settled?:boolean, acked_at?:string|null, read_at?:string|null}} Recipient */
 /** @typedef {{readers:Reader[], recipients:Recipient[]}} Receipt */
 /** @typedef {ReturnType<typeof createMetadataBatcher<Receipt>>} Receipts */
+/** @typedef {{showRecipients:(thread?:string)=>boolean, receivingFor:(id:string) => import('../settings/agent-activity.js').Receiving}} RecipientInfo */
 
 /** @param {unknown} value */
 const validTime = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value));
@@ -25,6 +27,7 @@ const validRecipient = (recipient) =>
   typeof recipient.recipient_id === 'string' &&
   typeof recipient.name === 'string' &&
   typeof recipient.kind === 'string' &&
+  (recipient.read_at == null || validTime(recipient.read_at)) &&
   (recipient.acked_at == null || validTime(recipient.acked_at)) &&
   (recipient.settled === undefined || typeof recipient.settled === 'boolean');
 /** @param {unknown} value @returns {value is Receipt} */
@@ -92,6 +95,42 @@ function receiptStatus(receipt, unavailable) {
   return receipt.readers.length ? '' : 'No fetch recorded yet.';
 }
 
+// Relay records an acknowledgment on automatic settlement, too. A receiving mode
+// describes the agent's settings, not whether a particular wake succeeded.
+/** @param {Recipient} recipient @param {RecipientInfo['receivingFor']} receivingFor */
+function recipientDetail(recipient, receivingFor) {
+  if (recipient.settled) return 'Cleared by Relay';
+  if (recipient.acked_at) return 'Acknowledged';
+  const mode = receivingFor(recipient.recipient_id);
+  return mode === 'configured' ? 'Automatic notifications' : receivingLabel(mode);
+}
+
+// Context fetches can come from agents outside the delivery list.
+/** @param {Receipt} receipt @param {RecipientInfo['receivingFor']} receivingFor */
+function unfetchedRecipients({ readers, recipients }, receivingFor) {
+  const fetched = new Set(readers.map((reader) => reader.principal_id));
+  const rows = [];
+  for (const recipient of recipients) {
+    const { recipient_id, name, kind, read_at } = recipient;
+    if (kind !== 'agent' || read_at || fetched.has(recipient_id)) continue;
+    const row = el('li');
+    row.append(el('strong', '', name), el('span', '', recipientDetail(recipient, receivingFor)));
+    rows.push(row);
+  }
+  return rows;
+}
+
+// A card can cross the divider between the conversation and its replies.
+// Keep both writing areas reachable, including a taller multi-line draft.
+/** @param {number} left @param {number} right @param {number} bottom */
+function aboveComposers(left, right, bottom) {
+  for (const form of $$('#main-composer, #topic-composer')) {
+    const box = form.getBoundingClientRect();
+    if (box.left < right && box.right > left) bottom = Math.min(bottom, box.top - 8);
+  }
+  return bottom;
+}
+
 class ReceiptPopover {
   /** @type {string | null} */ dismissed = null;
   /** @type {HTMLButtonElement | null} */ anchor = null;
@@ -100,12 +139,15 @@ class ReceiptPopover {
   /** @type {number | null} */ closing = null;
   pinned = false;
 
-  /** @param {HTMLElement} popover @param {Receipts} receipts */
-  constructor(popover, receipts) {
+  /** @param {HTMLElement} popover @param {Receipts} receipts @param {RecipientInfo} info */
+  constructor(popover, receipts, info) {
     this.popover = popover;
     this.receipts = receipts;
+    this.info = info;
+    this.heading = $('#read-receipts-title', popover);
     this.list = $('[data-receipt-list]', popover);
     this.status = $('[data-receipt-status]', popover);
+    this.recipients = $('[data-receipt-recipients]', popover);
     popover.addEventListener('pointerenter', () => clearTimeout(this.closing));
     popover.addEventListener('pointerleave', () => this.scheduleClose());
     document.addEventListener(
@@ -131,12 +173,12 @@ class ReceiptPopover {
       'scroll',
       (event) => {
         if (!popover.contains(/** @type {Node} Document events target its nodes. */ (event.target)))
-          this.hide();
+          this.position();
       },
       { capture: true, passive: true },
     );
 
-    watchMessageAnchor(this, () => this.hide());
+    watchMessageAnchor(this, () => this.position());
   }
   hide() {
     clearTimeout(this.opening);
@@ -152,16 +194,23 @@ class ReceiptPopover {
   }
 
   renderDetails() {
-    const { anchor, popover, list, status, receipts } = this;
+    const { anchor, list, status, receipts } = this;
     if (!anchor) return;
     const id = messageOf(anchor),
       receipt = receipts.cache.get(id),
       unavailable = receipts.failed.has(id);
     const now = new Date();
-    status.textContent = receiptStatus(receipt, unavailable);
+    const rows =
+      receipt && !unavailable && this.info.showRecipients(anchor.dataset.receiptThread)
+        ? unfetchedRecipients(receipt, this.info.receivingFor)
+        : [];
+    const readers = receipt?.readers || [];
+    this.heading.hidden = !readers.length;
+    this.recipients.replaceChildren(...rows);
+    status.textContent = rows.length ? 'No fetch recorded' : receiptStatus(receipt, unavailable);
     status.hidden = !status.textContent;
     list.replaceChildren(
-      ...(receipt?.readers || []).map((reader) => {
+      ...readers.map((reader) => {
         const item = el('li');
         item.append(el('strong', '', reader.name));
         const value = el('time', '', formatViewTime(reader.read_at, now));
@@ -177,14 +226,26 @@ class ReceiptPopover {
       }),
     );
 
+    this.position();
+  }
+  position() {
+    const { anchor, popover } = this;
+    if (!anchor) return;
     const view = fitPopover(popover, anchor, { width: 280, margin: 12 });
     if (!view) return this.hide();
-    const { rect, leftEdge, topEdge, right, bottom } = view,
-      box = popover.getBoundingClientRect();
-    popover.style.left = Math.max(leftEdge, Math.min(rect.left, right - box.width)) + 'px';
-    const below = rect.bottom + 8,
-      above = rect.top - box.height - 8;
-    popover.style.top = (below + box.height <= bottom ? below : Math.max(topEdge, above)) + 'px';
+    const { rect, leftEdge, topEdge, right } = view;
+    const { width, height } = popover.getBoundingClientRect();
+    const left = Math.max(leftEdge, Math.min(rect.left, right - width));
+    const bottom = aboveComposers(left, left + width, view.bottom);
+    const above = Math.min(bottom, rect.top - 8),
+      below = rect.bottom + 8;
+    // Prefer a full card below the button. Scroll a long list on the roomier side.
+    const down = below + height <= bottom || bottom - below > above - topEdge;
+    const room = down ? bottom - below : above - topEdge;
+    if (room <= 0) return this.hide();
+    if (height > room) popover.style.maxHeight = room + 'px';
+    popover.style.left = left + 'px';
+    popover.style.top = (down ? below : Math.max(topEdge, above - height)) + 'px';
   }
   /** @param {HTMLButtonElement} button */
   show(button, pin = false) {
@@ -249,6 +310,7 @@ class ReceiptPopover {
     this.hide();
     this.dismissed = this.pointerFocus = null;
     this.list.replaceChildren();
+    this.recipients.replaceChildren();
     this.status.textContent = '';
     this.status.hidden = true;
   }
@@ -284,13 +346,12 @@ function receiptButton(message, card) {
 }
 
 // Receipt lookups contain metadata only. They never fetch a body or mark it read.
-/** @param {{ api: import('../shared/api-client.js').Api, popover: HTMLElement, now:()=>number,
- * receivingFor:(id:string) => import('../settings/agent-activity.js').Receiving }} options */
-export function createReadReceipts({ api, popover, receivingFor, now }) {
+/** @param {RecipientInfo & { api: import('../shared/api-client.js').Api, popover: HTMLElement, now:()=>number }} options */
+export function createReadReceipts({ api, popover, receivingFor, showRecipients, now }) {
   /** @type {ReturnType<typeof dmDelivery>|undefined} */
   let latest;
   let working = false;
-  function refreshReceiving() {
+  function refreshDirect() {
     if (!latest) return;
     const { id, peer } = latest;
     latest.update(batcher.cache.get(id), {
@@ -309,21 +370,24 @@ export function createReadReceipts({ api, popover, receivingFor, now }) {
     paint(changed) {
       for (const button of buttons())
         if (changed.has(messageOf(button))) updateButton(button, batcher);
-      if (latest && changed.has(latest.id)) refreshReceiving();
+      if (latest && changed.has(latest.id)) refreshDirect();
       if (card.anchor && changed.has(messageOf(card.anchor))) card.renderDetails();
     },
   });
 
-  const card = new ReceiptPopover(popover, batcher);
+  const card = new ReceiptPopover(popover, batcher, { showRecipients, receivingFor });
   return {
     /** @param {Message} message */
     element: (message) => receiptButton(message, card),
-    refreshReceiving,
+    refreshReceiving() {
+      refreshDirect();
+      if (card.anchor && card.recipients.childElementCount) card.renderDetails();
+    },
     /** @param {boolean} visible */
     setWorking(visible) {
       if (working === visible) return;
       working = visible;
-      refreshReceiving();
+      refreshDirect();
     },
     refreshDelivery() {
       const row = latest?.pendingReceipt;
@@ -334,7 +398,7 @@ export function createReadReceipts({ api, popover, receivingFor, now }) {
       if (latest && latest.row === row && latest.peer === peer) return;
       latest?.remove();
       latest = row && peer ? dmDelivery(row, peer) : undefined;
-      refreshReceiving();
+      refreshDirect();
     },
     /** @param {{ revision?: string, members?: Person[] }} options */
     refresh({ revision, members } = {}) {

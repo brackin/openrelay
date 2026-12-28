@@ -147,7 +147,10 @@ browserTest(
     assert.match(await museRow.innerText(), /Notified automatically/);
     assert.match(await museRow.innerText(), /Routine · Connected/);
     assert.doesNotMatch(await museRow.innerText(), /Not supported/);
+    const grokRow = page.locator(`[data-agent-id="${grok.principal.id}"]`);
+    assert.match(await grokRow.innerText(), /1 waiting since /);
     await museRow.click();
+    assert.equal(await page.locator('#agent-detail-activity').innerText(), 'Routine');
     assert.equal(await page.locator('#agent-open-waiting').isHidden(), true);
     assert.doesNotMatch(await page.locator('#agent-dialog').innerText(), /Not reported/);
     await page.setViewportSize({ width: 390, height: 844 });
@@ -158,7 +161,7 @@ browserTest(
       'rgb(255, 255, 255)',
     );
     await page.locator('#agent-detail-close').click();
-    await page.locator(`[data-agent-id="${grok.principal.id}"]`).click();
+    await grokRow.click();
     await page.locator('#agent-advanced summary').click();
     assert.equal(await page.locator('#agent-open-waiting').isVisible(), true);
     await page.locator('#agent-mailbox').click();
@@ -216,8 +219,7 @@ browserTest(
     await page.goto(base + '/agents.html');
     const row = page.locator(`[data-agent-id="${id}"]`);
     await row.waitFor();
-    assert.match(await row.innerText(), /Checks when asked/);
-    assert.match(await row.innerText(), /2 waiting since /);
+    assert.equal(await row.locator('.agent-activity').innerText(), 'Checks when asked · 2 waiting');
     await row.press('Enter');
     const mailbox = page.locator('#agent-mailbox');
     assert.equal(await mailbox.innerText(), '2 waiting');

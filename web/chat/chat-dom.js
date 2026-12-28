@@ -133,6 +133,19 @@ export function paintEmpty({ kind, label, canSend, faces }) {
   $('p', box).textContent = text;
 }
 
+// The conversation list and reply buttons use the same text-only marker, never a draft preview.
+/** @param {Element} host @param {string | undefined} label */
+export function setDraftLabel(host, label) {
+  const previous = host.querySelector('.draft-label');
+  if (!label) {
+    previous?.remove();
+    return;
+  }
+  const marker = previous || el('span', 'draft-label');
+  marker.classList.toggle('is-warning', label !== 'Draft');
+  setText(marker, label);
+  if (!previous) host.append(marker);
+}
 // A row's unread dot, kept while it shows. arriving marks a new dot to fade in.
 /** @param {Element} host @param {{ show: unknown, count?: number, arriving?: boolean }} dot */
 export function setUnreadDot(host, { show, count, arriving = false }) {

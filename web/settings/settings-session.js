@@ -66,11 +66,11 @@ export function agentStatus(agent, loaded = state.statusLoaded) {
     return { label: 'Archived', help: 'Hidden from active lists. Past messages are kept.' };
   if (!connected) {
     if (agent.connection_state === 'disabled')
-      return { label: 'Disabled', help: 'Enable this agent under Advanced, then reconnect it.' };
+      return { label: 'Disabled', help: 'Enable, then reconnect to restore access.' };
     if (agent.connection_state === 'invited')
       return {
         label: 'Setup not finished',
-        help: 'Waiting for the agent to accept its invitation.',
+        help: 'Invitation pending.',
       };
     return { label: 'Not connected', help: 'Reconnect this agent using its existing identity.' };
   }
@@ -84,21 +84,14 @@ export function agentStatus(agent, loaded = state.statusLoaded) {
   if (wake.state === 'attention')
     return {
       ...status,
-      help: 'A notification failed or stalled. The agent may be missing messages.',
+      help: 'A notification failed or stalled.',
     };
-  if (wake.state === 'waiting')
-    return {
-      ...status,
-      help: 'Ask the agent to check Relay in its own app.',
-    };
+  if (wake.state === 'waiting') return { ...status, help: '' };
   const methods = wake.connections
     .filter((c) => c.configured)
     .map((c) => c.label)
     .join(' and ');
-  return {
-    ...status,
-    help: methods + ' · ' + agentWakeSummary(wake) + '. The agent host must be running to reply.',
-  };
+  return { ...status, help: [methods, agentWakeSummary(wake, '')].filter(Boolean).join(' · ') };
 }
 /** @param {Agent} agent */
 export function activity(agent) {

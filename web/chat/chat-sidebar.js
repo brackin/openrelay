@@ -13,21 +13,26 @@ import {
   PAGE_SIZE,
   TEAM_THREAD_ID,
   customChannel,
+  isChannel,
+  stillOpen,
   viewingChat,
 } from './chat-state.js';
-import {
-  absorbThread,
-  avatar,
-  contentPreview,
-  isMember,
-  otherMembers,
-  plural,
-  title,
-} from './chat-people.js';
+import { offerTaskFollowUp } from './chat-first-request.js';
+import { absorbThread, avatar, isMember, otherMembers, plural, title } from './chat-people.js';
+import { editThreadPreview, paintThreadPreview } from './chat-sidebar-preview.js';
 import { paintActivity, personAvatar } from './chat-presence.js';
-import { actionButton, focusMark, restoreFocus, markCurrent, setUnreadDot } from './chat-dom.js';
+import { conversationDraftLabels } from './chat-drafts.js';
+import {
+  actionButton,
+  focusMark,
+  restoreFocus,
+  markCurrent,
+  setDraftLabel,
+  setUnreadDot,
+} from './chat-dom.js';
 
 /** @typedef {Map<string, UnreadConversation>} UnreadSummary */
+/** @typedef {{ summary: UnreadSummary, drafts: Map<string, string>, arriving: boolean }} RowStatus */
 
 // The conversations each list showed with and without an unread dot, so a dot that appears
 // while the page is in use can fade in.
@@ -42,22 +47,23 @@ function shownDots() {
   );
 }
 // A full Team stays visible, with its capacity message. Private chats remain available.
-/** @param {ChatState} state @param {UnreadSummary} summary @param {boolean} arriving */
-function renderTeamLink(state, summary, arriving) {
+/** @param {ChatState} state @param {RowStatus} status */
+function renderTeamLink(state, { summary, drafts, arriving }) {
   const button = $('button#team-link');
   button.disabled = Boolean(state.teamError);
   button.title = state.teamError;
   if (state.teamError) button.setAttribute('aria-describedby', 'channel-status');
   else button.removeAttribute('aria-describedby');
   markCurrent(button, viewingChat(state) && state.selected === TEAM_THREAD_ID);
+  setDraftLabel(button, drafts.get(TEAM_THREAD_ID));
   setUnreadDot(button, { show: summary.get(TEAM_THREAD_ID)?.unread_count, arriving });
   const status = $('#channel-status');
   status.hidden = !state.teamError;
   status.textContent = state.teamError;
 }
 // Names from discovery stay visible even when a channel has no activity.
-/** @param {Chat} chat @param {UnreadSummary} summary @param {boolean} arriving */
-function renderCustomChannels(chat, summary, arriving) {
+/** @param {Chat} chat @param {RowStatus} status */
+function renderCustomChannels(chat, { summary, drafts, arriving }) {
   const { state } = chat,
     list = $('#custom-channels');
   $('#new-channel').hidden = state.me?.kind !== 'owner';
@@ -78,6 +84,7 @@ function renderCustomChannels(chat, summary, arriving) {
       );
     }
     markCurrent(row, viewingChat(state) && state.selected === id);
+    setDraftLabel(row, drafts.get(id));
     setUnreadDot(row, { show: summary.get(id)?.unread_count, arriving });
     return row;
   });
@@ -94,13 +101,6 @@ function renderUnreadTotal({ unread }, summary) {
   showBadgeCount($('#nav-unread'), total, unread.enabled);
   $('#open-nav').setAttribute('aria-label', total ? 'Chats, ' + label : 'Chats');
 }
-/** @param {Thread} thread @param {boolean} observer */
-const threadPreview = (thread, observer) =>
-  observer
-    ? 'View conversation'
-    : thread.last_message
-      ? contentPreview(thread.last_message).slice(0, 100)
-      : 'No messages yet';
 // One person's avatar with activity, two people's stacked, or the conversation's own.
 /** @param {ChatState} state @param {Person[]} participants @param {{ label: string, id: string }} thread */
 function threadPortrait(state, participants, { label, id }) {
@@ -137,44 +137,40 @@ function listFor(thread, { observer, participants }) {
 // conversation between agents I can read but not join, groups for the rest.
 /**
  * @param {Chat} chat @param {Thread} thread
- * @param {{ summary: UnreadSummary, shown: Map<string, boolean>, arriving: boolean }} dots
+ * @param {RowStatus & { shown: Map<string, boolean> }} status
  */
-function threadButton(chat, thread, { summary, shown, arriving }) {
+function threadButton(chat, thread, { summary, drafts, shown, arriving }) {
   const { state } = chat;
   const selected = viewingChat(state) && state.selected === thread.id,
     observer = thread.kind === 'direct' && !isMember(state, thread);
   const label = title(state, thread),
     button = actionButton(
-      {
-        text: '',
-        action: 'thread',
-        id: thread.id,
-        className: 'thread-item' + (selected ? ' selected' : ''),
-      },
+      { text: '', action: 'thread', id: thread.id, className: 'thread-item' },
       () => void chat.actions.selectConversation(thread.id),
     );
+  button.classList.toggle('selected', selected);
   button.setAttribute('aria-pressed', String(selected));
-  // Hovering a shortened name reveals it in full alongside the row's preview.
-  const copy = el('div', 'thread-copy'),
-    preview = threadPreview(thread, observer);
-  copy.append(el('strong', { title: `${label}\n${preview}` }, label));
-  button.title = preview;
+  const copy = el('div', 'thread-copy');
+  copy.append(el('strong', '', label));
+  button.append(copy);
   const participants = otherMembers(state, thread),
-    [only] = participants;
-  // A conversation with one agent shows its activity in place of the preview.
+    [only] = participants,
+    draft = drafts.get(thread.id);
+  // Keep the activity label available even when a phone shows the last message.
   if (participants.length === 1 && only.kind === 'agent') {
-    const activity = el('span', 'thread-activity');
+    const activity = el('span', 'thread-activity'),
+      status = el('span', { class: 'thread-when', 'aria-hidden': 'true' });
     activity.dataset.activityId = only.id;
     copy.append(activity);
-    button.append(copy, el('span', { class: 'thread-when', 'aria-hidden': 'true' }));
+    // Let "Disabled" sit below the name when a second status could squeeze it out.
+    (draft ? copy : button).append(status);
     paintActivity(state, activity);
-  } else {
-    copy.append(el('p', 'thread-preview', preview));
-    button.append(copy);
   }
+  paintThreadPreview(button, thread, observer);
   const portrait = threadPortrait(state, participants, { label, id: thread.id });
   const unreadCount = summary.get(thread.id)?.unread_count;
   button.prepend(portrait);
+  if (draft) setDraftLabel(button, draft);
   setUnreadDot(button, {
     show: unreadCount,
     count: unreadCount,
@@ -222,17 +218,17 @@ function renderFoldedSection(state, cfg, rows) {
     show: !open && rows.some((r) => r.querySelector('.conversation-unread')),
   });
 }
-/** @param {Chat} chat @param {UnreadSummary} summary @param {boolean} arriving */
-function renderThreadLists(chat, summary, arriving) {
+/** @param {Chat} chat @param {RowStatus} status */
+function renderThreadLists(chat, status) {
   const { state } = chat,
-    shown = shownDots();
+    rows = { ...status, shown: shownDots() };
   /** @type {Record<'direct' | 'agents' | 'group' | 'archived', HTMLButtonElement[]>} */
   const lists = { direct: [], agents: [], group: [], archived: [] };
   for (const thread of [...state.threads.values()].sort(
     (a, b) => Number(b.last_message_seq || 0) - Number(a.last_message_seq || 0),
   )) {
-    if (thread.id === TEAM_THREAD_ID || customChannel(thread.id)) continue;
-    const { button, list, empty } = threadButton(chat, thread, { summary, shown, arriving });
+    if (isChannel(thread.id)) continue;
+    const { button, list, empty } = threadButton(chat, thread, rows);
     if (list === 'archived' && empty && state.selected !== thread.id) continue;
     lists[list].push(button);
   }
@@ -268,13 +264,15 @@ export function renderSidebar(chat) {
   const focused = focusMark($('#sidebar'));
   markCurrent($('#inbox-link'), state.view === 'inbox' || state.view === 'waiting');
   markCurrent($('#tasks-link'), state.view === 'tasks');
-  const summary = chat.unread.conversations;
+  const summary = chat.unread.conversations,
+    drafts = conversationDraftLabels(state);
+  if (viewingChat(state) && state.selected) drafts.delete(state.selected);
   // Dots appear without motion until the person has used the page.
-  const arriving = chat.motion.armed;
-  renderTeamLink(state, summary, arriving);
-  renderCustomChannels(chat, summary, arriving);
+  const status = { summary, drafts, arriving: chat.motion.armed };
+  renderTeamLink(state, status);
+  renderCustomChannels(chat, status);
   renderUnreadTotal(chat, summary);
-  renderThreadLists(chat, summary, arriving);
+  renderThreadLists(chat, status);
   $('#more-threads').hidden = !state.threadPages.at(-1)?.hasMore;
   restoreFocus($('#sidebar'), focused);
   renderDirectPicker(state);
@@ -319,17 +317,23 @@ export async function loadThreadPage(chat, index = 0) {
   const epoch = state.epoch;
   state.threadBusy = true;
   $('button#more-threads').disabled = true;
+  // An edit can beat a list response that captured the previous text.
+  /** @type {Map<string, import('./chat-edits.js').Edit>} */
+  const pending = new Map();
+  state.edits.reads.add(pending);
   try {
     const result = await api(
       `/threads?sort=activity&order=desc&after=${encodeURIComponent(after)}&limit=${PAGE_SIZE}&sidebar=1`,
     );
     if (epoch !== state.epoch) return;
     absorbThreadPage(state, index, result);
+    pending.forEach((edit) => editThreadPreview(state, edit));
     renderSidebar(chat);
     return true;
   } catch (error) {
     if (epoch === state.epoch) throw error;
   } finally {
+    state.edits.reads.delete(pending);
     if (epoch === state.epoch) releaseThreadList(chat);
   }
 }
@@ -345,13 +349,34 @@ export function refreshThreadList(chat) {
     if (state.me && !state.syncing) chat.actions.scheduleLive(CHANGE_INTERVAL);
   });
 }
+/** @param {ChatState} state @param {boolean} open @param {import('./chat-state.js').AgentLink | null} [link] */
+export function setDirectPicker(state, open, link = null) {
+  state.pickerLink = link;
+  $('#new-dm-form').hidden = !open;
+  $('#new-dm').setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  const picker = $('select#dm-person');
+  if (link) {
+    // At boot the directory is ready before the first full sidebar render.
+    if (!state.metadataAt) renderDirectPicker(state);
+    picker.value = link.agent;
+  }
+  $('#dm-error').hidden = true;
+  picker.focus();
+}
 /** @param {Chat} chat @param {SubmitEvent} event */
 async function startDirect(chat, event) {
   const { state, api } = chat;
   event.preventDefault();
   const id = $('select#dm-person').value;
   if (!id) return;
-  const epoch = state.epoch;
+  const { pickerLink } = state;
+  const here = stillOpen(state);
+  const current = () =>
+    here() &&
+    state.pickerLink === pickerLink &&
+    !$('#new-dm-form').hidden &&
+    $('select#dm-person').value === id;
   $('button#start-dm').disabled = true;
   $('#dm-error').hidden = true;
   try {
@@ -359,15 +384,16 @@ async function startDirect(chat, event) {
       method: 'POST',
       data: { kind: 'direct', members: [id] },
     });
-    if (epoch !== state.epoch) return;
+    if (!current()) return;
     absorbThread(state, thread);
-    $('#new-dm-form').hidden = true;
-    $('#new-dm').setAttribute('aria-expanded', 'false');
+    setDirectPicker(state, false);
     const opened = chat.actions.selectConversation(thread.id);
+    const same = stillOpen(state);
     $('#thread-title').focus({ preventScroll: true });
     await opened;
+    if (same() && pickerLink?.agent === id) void offerTaskFollowUp(chat, pickerLink);
   } catch (error) {
-    if (epoch !== state.epoch) return;
+    if (!current()) return;
     if (!unauthorized(error)) {
       $('#dm-error').textContent = error.message;
       $('#dm-error').hidden = false;
@@ -390,8 +416,7 @@ export function wireNewDirect(chat) {
     opener = $('#new-dm');
   const close = (restoreFocus = false) => {
     if (form.hidden) return;
-    form.hidden = true;
-    opener.setAttribute('aria-expanded', 'false');
+    setDirectPicker(chat.state, false);
     if (restoreFocus) opener.focus();
   };
   wireFirstAgent(chat);
@@ -400,10 +425,7 @@ export function wireNewDirect(chat) {
       if (chat.state.me?.kind === 'owner') location.assign($('a#first-agent-connect').href);
       return;
     }
-    const opening = form.hidden;
-    form.hidden = !opening;
-    opener.setAttribute('aria-expanded', String(opening));
-    if (opening) $('#dm-person').focus();
+    setDirectPicker(chat.state, Boolean(form.hidden));
   });
   $('#cancel-dm').addEventListener('click', () => close(true));
   form.addEventListener('keydown', (e) => e.key === 'Escape' && (e.preventDefault(), close(true)));

@@ -9,7 +9,7 @@ import { createTasksStore } from './tasks-store.js';
 import { unauthorized } from '../shared/api-client.js';
 import { button, empty } from './task-controls.js';
 import { TaskDialogs } from './task-dialogs.js';
-import { renderTaskDetail } from './task-detail.js';
+import { refreshTaskFollowUp, renderTaskDetail } from './task-detail.js';
 /** @import { Task, Person, Message } from '../types.js' */
 /** @import { DirectorySource } from './task-roster.js' */
 /** @import { Api, ApiError } from '../shared/api-client.js' */
@@ -107,17 +107,24 @@ export class Tasks {
     if (blocked && this.current?.blocked_on)
       blocked.textContent = 'Needs input from ' + who(this.current.blocked_on);
     if (this.items) this.refreshOwners(this.items);
+    this.refreshReceiving();
   }
-  // Receiving is independent of task revisions. Avoid closing Activity or moving focus
-  // when agent metadata arrives after a task link.
+  // Only the owner can have a fresh observation. Update the link and action in
+  // place so a late presence or directory read leaves Activity and focus intact.
   refreshReceiving() {
-    const id = this.current?.requested_to;
-    if (!id || this.options.panel.hidden) return;
-    const link = $('a.task-receiving', this.view.detail);
+    const {
+      current,
+      options,
+      view: { detail },
+    } = this;
+    if (!current?.requested_to || options.panel.hidden) return;
+    const link = $('a.task-receiving', detail);
     if (!link) return;
-    const status = this.options.receivingFor(id);
+    const status = options.receivingFor(current.requested_to);
     link.hidden = !status;
     setText(link, status ? receivingLabel(status) : '');
+    const agent = status === 'manual' ? options.getPeople().get(current.requested_to) : undefined;
+    refreshTaskFollowUp(detail, current, agent);
   }
   /** @param {Rows} byId */
   refreshOwners(byId) {

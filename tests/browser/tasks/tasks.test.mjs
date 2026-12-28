@@ -1049,6 +1049,7 @@ test('a waiting task names its recipient and can be reassigned without losing th
   const { page, owner, muse, grok } = f;
   const { task } = await f.api('/tasks', owner.access_key, {
     title: 'Review the complete release checklist',
+    description: 'Check the installation steps on a new device.',
     requested_to: grok.principal.id,
     due_at: '2027-06-16T21:30:00Z',
   });
@@ -1058,6 +1059,9 @@ test('a waiting task names its recipient and can be reassigned without losing th
   const row = page.locator(`[data-task-row="${task.id}"]`);
   assert.equal(await groupOf(page, task.id), 'Waiting');
   const title = await row.locator('.task-row-title').boundingBox();
+  const preview = row.locator('.task-row-excerpt');
+  assert.equal(await preview.innerText(), task.description);
+  assert.equal(await preview.getAttribute('aria-hidden'), 'true');
   const due = await row.locator('.task-row-due').boundingBox();
   const name = await row.getByText('Grok Bot', { exact: true }).boundingBox();
   assert.ok(name.width > 40 && name.y >= title.y + title.height - 1);
@@ -1068,14 +1072,46 @@ test('a waiting task names its recipient and can be reassigned without losing th
   await detail.locator('.task-state-label').getByText('Waiting', { exact: true }).waitFor();
   const status = detail.getByRole('link', { name: 'Checks when asked' });
   assert.equal(await status.getAttribute('href'), '/agents.html#agent=' + grok.principal.id);
+  const message = (name) => detail.getByRole('link', { name: 'Message ' + name, exact: true });
+  const target = ({ principal }) => '/#dm=' + principal.id + '&aboutTask=' + task.id;
+  assert.equal(await message('Grok Bot').getAttribute('href'), target(grok));
+  assert.ok((await message('Grok Bot').boundingBox()).height >= 44);
+  const copy = button(detail, 'Copy prompt');
+  await detail.getByText('Ask Grok Bot to check Relay', { exact: true }).waitFor();
+  assert.ok((await copy.boundingBox()).height >= 44);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined });
+  });
+  await copy.click();
+  const fallback = detail.getByRole('textbox', { name: 'Prompt for the agent’s app' });
+  await fallback.waitFor();
+  const prompt = await fallback.inputValue();
+  assert.ok(
+    prompt.includes(f.base) && prompt.includes(grok.principal.id) && prompt.includes(task.id),
+  );
+  assert.ok(
+    !prompt.includes(task.title) &&
+      !prompt.includes(task.description) &&
+      !prompt.includes(owner.access_key),
+  );
+  assert.ok(
+    await fallback.evaluate(
+      (node) => node === document.activeElement && node.selectionEnd === node.value.length,
+    ),
+  );
+  await assertNoHorizontalOverflow(page, 'message and reassign fit a narrow screen');
   await detail.locator('.task-history > summary').click();
   await detail.locator('.task-history-record').first().waitFor();
   await waitForAppIdle(page);
   await page.context().setOffline(true);
   await detail.locator('.task-receiving').waitFor({ state: 'hidden' });
+  assert.equal(await message('Grok Bot').count(), 0);
+  assert.equal(await copy.count(), 0);
   assert.equal(await detail.locator('.task-history').evaluate((node) => node.open), true);
   await page.context().setOffline(false);
   await status.waitFor();
+  await message('Grok Bot').waitFor();
+  assert.equal(await fallback.count(), 0);
   assert.equal(await detail.locator('.task-history').evaluate((node) => node.open), true);
   await button(page, 'Reassign').click();
   const picker = page.locator('#task-owner-input');
@@ -1086,10 +1122,15 @@ test('a waiting task names its recipient and can be reassigned without losing th
   await dialogButton(page, 'Save changes').click();
   await detail.locator('.task-facts').getByText('Muse', { exact: true }).waitFor();
   assert.equal(await status.getAttribute('href'), '/agents.html#agent=' + muse.principal.id);
+  assert.equal(await message('Muse').getAttribute('href'), target(muse));
+  assert.equal(await message('Grok Bot').count(), 0);
+  await detail.getByText('Ask Muse to check Relay', { exact: true }).waitFor();
   await mutation(f, task.id, 'accept', {}, muse.token.token);
   await detail.locator('.task-state-label').getByText('Accepted', { exact: true }).waitFor();
   assert.equal(await button(page, 'Reassign').count(), 0);
   assert.equal(await status.count(), 0);
+  assert.equal(await message('Muse').count(), 0);
+  assert.equal(await copy.count(), 0);
 });
 
 test('linked task choices follow channel membership, including restored drafts and a stale save', async (t) => {

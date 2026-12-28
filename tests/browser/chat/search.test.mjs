@@ -45,6 +45,9 @@ browserTest(
     assert.deepEqual([newest, await active()].sort(), [dm.id, teamReply.id].sort());
     // Highlighted <mark> elements appear without raw HTML injection.
     assert.ok((await dialog.locator('.search-result mark').count()) >= 2);
+    const reply = dialog.locator(`.search-result[data-message="${teamReply.id}"]`);
+    assert.match(await reply.locator('.search-result-thread').innerText(), /#Team · in thread/);
+    assert.equal((await reply.locator('.avatar').boundingBox()).width, 28);
 
     // Enter right after an edit must not open a match for the previous words.
     await page.evaluate(() => {
@@ -207,6 +210,16 @@ browserTest(
     await input.fill('checkpoint');
     await rows.first().waitFor();
     assert.equal(await rows.count(), 20);
+    assert.ok(
+      await page.locator('#search-dialog').evaluate((dialog) => {
+        const results = dialog.querySelector('.search-body');
+        return (
+          results.scrollHeight > results.clientHeight &&
+          dialog.scrollHeight <= dialog.clientHeight + 1
+        );
+      }),
+      'only the results scroll when a page of matches exceeds the dialog height',
+    );
     const more = page.getByRole('button', { name: 'Show earlier results' });
     assert.equal(await more.count(), 1);
     await f.send(f.owner, 'Checkpoint after searching');

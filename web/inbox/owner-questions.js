@@ -4,7 +4,7 @@
 // can resolve it. The owner_questions cursor triggers a fresh read of /owner-questions.
 /** @import { Chat, ChatState } from '../chat/chat-state.js' */
 /** @typedef {import('../chat/chat-state.js').OwnerQuestion} OwnerQuestion */
-import { $, $$, button, el, icon, reconcileChildren } from '../shared/dom.js';
+import { $, $$, button, el, icon, reconcileChildren, returnFocus, setText } from '../shared/dom.js';
 import { showBadgeCount } from './inbox-badge.js';
 import { ago } from '../shared/time.js';
 import { avatar } from '../chat/chat-people.js';
@@ -54,31 +54,64 @@ export async function refreshQuestions(chat) {
 }
 
 /** @param {Chat} chat @param {OwnerQuestion} item */
-function rowFor(chat, item) {
-  const row = el('div', { class: 'waiting-item', role: 'listitem' });
+function rowFor(chat, item, preview = false) {
+  const row = el('div', { class: 'inbox-row waiting-item', role: preview ? 'group' : 'listitem' });
   row.dataset.ownerQuestion = item.topic_root_id;
   const open = button('', 'waiting-item-open', () => openQuestion(chat, row));
   open.innerHTML =
     '<span class="waiting-avatar" aria-hidden="true"></span><span class="waiting-copy"><span class="waiting-item-heading"><strong></strong>' +
-    '<span class="waiting-context"></span><time></time></span><span class="waiting-question"></span><span class="waiting-excerpt"></span></span>';
+    '<span class="waiting-context"></span><time></time></span><span class="waiting-question"></span></span>';
   const resolve = button('Resolve', 'waiting-resolve', () => {
     void resolveQuestion(chat, item.topic_root_id);
   });
+  if (preview) {
+    row.setAttribute('aria-label', 'Open question');
+    $('.waiting-question', open).id = 'waiting-preview-question';
+    resolve.setAttribute('aria-describedby', 'waiting-preview-question');
+    $('.waiting-avatar', open).append(icon(WAITING_ICON));
+  } else $('.waiting-copy', open).append(el('span', 'waiting-excerpt'));
   row.append(open, resolve);
   return row;
 }
 /** Shows a question in its row. @param {Chat} chat @param {HTMLElement} row @param {OwnerQuestion} item */
 function paintRow({ state }, row, item) {
-  const face = $('.waiting-avatar', row),
-    picture = avatar(state, item.asked_by_name, item.asked_by);
-  if (!face.firstElementChild?.isEqualNode(picture)) face.replaceChildren(picture);
-  $('strong', row).textContent = item.asked_by_name;
-  $('.waiting-context', row).textContent = contextLabel(item);
-  $('.waiting-question', row).textContent = item.question;
-  $('.waiting-excerpt', row).textContent = item.excerpt;
+  const excerpt = row.querySelector('.waiting-excerpt');
+  if (excerpt) {
+    const face = $('.waiting-avatar', row),
+      picture = avatar(state, item.asked_by_name, item.asked_by);
+    if (!face.firstElementChild?.isEqualNode(picture)) face.replaceChildren(picture);
+    setText(excerpt, item.excerpt);
+  }
+  setText($('strong', row), excerpt ? item.asked_by_name : `${item.asked_by_name} asked you`);
+  setText($('.waiting-context', row), contextLabel(item));
+  setText($('.waiting-question', row), item.question);
   const resolve = paintQuestionControls(state, row, item);
   resolve.setAttribute('aria-label', `Resolve ${item.asked_by_name}’s question`);
   return row;
+}
+/** Show the newest open question above both message filters, independent of unread state.
+ * @param {Chat} chat @param {OwnerQuestion | undefined} item */
+function paintPreview(chat, item) {
+  const preview = $('#waiting-preview'),
+    hidden = !item;
+  if (hidden && preview.hidden) return;
+  const row = preview.querySelector('div');
+  // Never reuse a focused Resolve button for a different question or a newer version.
+  if (
+    item &&
+    row?.dataset.ownerQuestion === item.topic_root_id &&
+    $('time', row).dateTime === item.asked_at
+  ) {
+    paintRow(chat, row, item);
+    return;
+  }
+  if (preview.contains(document.activeElement)) $('#waiting-link').focus({ preventScroll: true });
+  if (item) preview.replaceChildren(paintRow(chat, rowFor(chat, item, true), item));
+  else preview.replaceChildren();
+  if (preview.hidden !== hidden) {
+    preview.hidden = hidden;
+    chat.inbox.renderEmptyCopy();
+  }
 }
 /** The panel's list, empty state and status line. @param {Chat} chat */
 function renderPanel(chat) {
@@ -148,6 +181,7 @@ export function renderQuestions(chat) {
   $('#waiting-link').hidden = !isOwner(state);
   showBadgeCount($('#waiting-count'), total);
   badge.showQuestions(total);
+  paintPreview(chat, total ? state.questions.items[0] : undefined);
   if (isOwner(state)) renderPanel(chat);
   else $('.waiting-list').replaceChildren();
   renderQuestionBanners(chat);
@@ -163,22 +197,17 @@ function openQuestion(chat, row) {
     .catch((error) => chat.actions.handleError(error))
     .finally(() => row.removeAttribute('aria-busy'));
 }
-// After its row goes, focus moves to the next question, else the heading.
+// After its row goes, focus moves to the next question, else the Needs you filter.
 /** @param {string} rootId */
 function nextFocus(rootId) {
-  const row = $('#waiting-panel').querySelector(`[data-owner-question="${CSS.escape(rootId)}"]`);
-  if (!row?.contains(document.activeElement)) return null;
-  const next = /** @type {HTMLElement | null} */ (
-    row.nextElementSibling || row.previousElementSibling
-  );
-  return (
-    /** @type {HTMLElement} */ (next?.querySelector('.waiting-item-open') || $('#waiting-title'))
-  );
+  const row = document.activeElement?.closest('.waiting-item');
+  if (row?.getAttribute('data-owner-question') !== rootId) return null;
+  const next = row.nextElementSibling || row.previousElementSibling;
+  return next ? $('button.waiting-item-open', next) : $('#waiting-link');
 }
-/** @param {HTMLElement | null} focus */
+/** A delayed resolution must respect a switch back to messages. @param {HTMLElement | null} focus */
 function restoreFocus(focus) {
-  if (focus?.isConnected && !document.activeElement?.closest('.waiting-item'))
-    focus.focus({ preventScroll: true });
+  if (focus && !$('#inbox-panel').hidden) returnFocus(focus, $('#waiting-link'));
 }
 /** The same thread can already have a different question by the time the reply arrives.
  * @param {ChatState['questions']} questions @param {string} rootId @param {string} askedAt */

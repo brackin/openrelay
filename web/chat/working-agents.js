@@ -99,12 +99,12 @@ export function workingSentence(names, verb = 'working') {
 }
 /**
  * What the line says: one agent's own status as a phrase ending in "…", such as "Comparing flight
- * options…", or "Working" when it set none or several agents work.
- * @param {WorkingAgent[]} agents
+ * options…", or "Working" when it set none.
+ * @param {WorkingAgent} agent @param {'main'|'topic'} [pane]
  */
-export function workingLabel(agents) {
-  const status = agents.length === 1 ? agents[0].status : null;
-  if (!status) return 'Working';
+export function workingLabel({ status, topic }, pane) {
+  // A thread pickup in the main pane means its root isn't loaded yet.
+  if (!status) return topic && pane === 'main' ? 'Replying in a thread…' : 'Working';
   return /[!?…]$/.test(status) ? status : status.replace(/\.+$/, '') + '…';
 }
 /** How long an agent has worked: "", "8s", "42s", "1m 05s". @param {number} ms */

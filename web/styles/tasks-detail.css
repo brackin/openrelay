@@ -35,58 +35,14 @@
   width: 17px;
   height: 17px;
 }
-/* The status as a pill tinted by its colour: grey not started, violet up for grabs, blue under
-   way, amber blocked, green done. */
+/* Use the same status ring as the list and the card in chat. */
 .task-state-label {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1-5);
-  border-radius: var(--radius-pill);
+  gap: var(--space-2);
   color: var(--ink-secondary);
-  padding: 3px var(--space-2-5) 3px var(--space-2);
-  background: var(--wash);
-  font-size: var(--text-xs);
-  font-weight: 600;
-}
-.task-state-label:before {
-  content: '';
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-round);
-  background: var(--ink-faint);
-}
-.task-state-label.is-available {
-  background: var(--agent-soft);
-  color: var(--agent-ink);
-}
-.task-state-label.is-available:before {
-  background: var(--agent-ink);
-}
-.task-state-label.is-accepted {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.task-state-label.is-accepted:before {
-  background: var(--accent);
-}
-.task-state-label.is-blocked {
-  background: var(--warning-soft);
-  color: var(--warning);
-}
-.task-state-label.is-blocked:before {
-  background: var(--warning-mark);
-}
-.task-state-label.is-done {
-  background: color-mix(in srgb, var(--success-mark) 12%, var(--surface));
-  color: var(--success);
-}
-.task-state-label.is-done:before {
-  background: var(--success-mark);
-}
-.task-state-label.is-archived {
-  background: var(--wash);
-  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
 }
 .task-detail-body {
   padding: var(--space-5) var(--space-6) var(--space-6);
@@ -111,7 +67,7 @@
 .task-facts {
   display: grid;
   grid-template-columns: 108px minmax(0, 1fr);
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2-5) var(--space-3);
   margin: var(--space-5) 0;
   font-size: var(--text-sm);
@@ -188,7 +144,44 @@
   gap: var(--space-2);
   margin-top: var(--space-5);
 }
-.task-actions .task-quiet svg {
+.task-check {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  column-gap: var(--space-2);
+  flex-basis: 100%;
+  min-width: 0;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line-soft);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+.task-check-label {
+  font-weight: 500;
+}
+.task-check .text-button {
+  min-height: var(--control-height);
+  font-size: inherit;
+}
+.task-check :is(textarea, [role='status']) {
+  grid-column: 1/-1;
+}
+.task-check textarea {
+  margin: var(--space-1) 0 var(--space-2);
+}
+.task-check [role='status'] {
+  color: var(--muted);
+}
+.task-message {
+  max-width: 100%;
+}
+.task-message span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-actions svg {
   width: 15px;
   height: 15px;
 }

@@ -7,6 +7,7 @@ import { $$, el } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
 
 /**
+ * @typedef {{ message_ids: string[] } | { topic_id: string, through_seq: number }} ReadMark
  * @typedef {import('../types.js').UnreadConversation} UnreadConversation
  * @typedef {{ conversations:UnreadConversation[], unread_message_ids:string[] }} UnreadPage
  * @typedef {import('../chat/chat-state.js').Branch} Branch
@@ -14,9 +15,8 @@ import { unauthorized } from '../shared/api-client.js';
  */
 
 /**
- * Marks a message row new or not, with its screen-reader label, and returns the row's host: its
- * topic entry, if it has one. A reader entering at the unread boundary needs the sender and time,
- * even when the message follows the same person's earlier message.
+ * The first new message shows a dot, sender and time even in a run by the same person.
+ * Keep an accessible label on each arrival.
  * @param {HTMLElement} element @param {boolean} isNew @param {boolean} boundary
  */
 function markRow(element, isNew, boundary) {
@@ -31,22 +31,6 @@ function markRow(element, isNew, boundary) {
     element.querySelector('.message-meta')?.prepend(label);
   }
   if (!isNew) label?.remove();
-  return host;
-}
-
-// If the divider shares a line with a day or the thread's reply count,
-// mark that line here so unrelated DOM updates don't have to find it.
-/** @param {Element} list @param {Element | null} first */
-function markUnreadLine(list, first) {
-  const previous = first?.previousElementSibling;
-  const day = previous?.matches('.message-day-divider') ? previous : null;
-  const marked = list.querySelector('.message-day-divider.starts-unread');
-  if (marked !== day) {
-    marked?.classList.remove('starts-unread');
-    day?.classList.add('starts-unread');
-  }
-  if (list.id === 'topic-messages')
-    list.closest('.topic-scroll')?.classList.toggle('starts-unread', Boolean(first && !previous));
 }
 
 /** The message rows in root. @param {ParentNode} [root] */
@@ -74,7 +58,7 @@ export class HumanUnread {
   /** @type {Set<string>} */ arrival = new Set();
   /** @type {Set<string>} */ known = new Set();
 
-  /** @param {{ api: import('../shared/api-client.js').Api, onChange: () => void, refreshInbox: () => Promise<boolean>, onMarked?: (cursor: string, topic: boolean) => void }} options */
+  /** @param {{ api: import('../shared/api-client.js').Api, onChange: () => void, refreshInbox: () => Promise<boolean>, onMarked?: (cursor: string, mark: ReadMark) => void }} options */
   constructor(options) {
     this.options = options;
     document.addEventListener('visibilitychange', () => {
@@ -97,20 +81,14 @@ export class HumanUnread {
     if (identity) this.conversations.clear();
   }
 
-  // Marks one list's rows that arrived since the conversation opened, with a divider before the
-  // first. The root and its replies each have a divider only when each contains new content.
   /** @param {Element} list */
   decorateList(list) {
-    list.querySelectorAll('.new-messages-divider').forEach((element) => element.remove());
-    /** @type {Element | null} */ let first = null;
+    let first = true;
     for (const element of messageRows(list)) {
-      const isNew = this.enabled && this.arrival.has(messageId(element)),
-        boundary = isNew && !first;
-      const host = markRow(element, isNew, boundary);
-      if (boundary) first = host;
+      const isNew = this.enabled && this.arrival.has(messageId(element));
+      markRow(element, isNew, isNew && first);
+      if (isNew) first = false;
     }
-    markUnreadLine(list, first);
-    if (first) first.before(el('div', 'new-messages-divider', 'New messages'));
   }
   decorate() {
     keepMessagePosition(() => {
@@ -131,7 +109,7 @@ export class HumanUnread {
     )
       void this.refresh();
   }
-  // Keep the new-message divider for the life of the conversation even after
+  // Keep the arrival dot for the life of the conversation even after
   // the visible rows are marked seen.
   /** @param {Iterable<string>} ids */
   arrived(ids) {
@@ -253,7 +231,7 @@ export class HumanUnread {
     }
     return ids;
   }
-  /** @param {Record<string, unknown>} data @param {number} token */
+  /** @param {ReadMark} data @param {number} token */
   async postRead(data, token) {
     let cursor = '';
     const result = await this.options.api('/browser/read', {
@@ -264,8 +242,7 @@ export class HumanUnread {
       },
     });
     if (result?.ok !== true) throw new Error('Couldn’t confirm the read mark.');
-    if (token === this.generation && /^\d+$/.test(cursor))
-      this.options.onMarked?.(cursor, typeof data.topic_id === 'string');
+    if (token === this.generation && /^\d+$/.test(cursor)) this.options.onMarked?.(cursor, data);
   }
   // The server covers replies up to the snapshot. Roots and later arrivals still
   // need the ordinary visibility check before they can be marked.

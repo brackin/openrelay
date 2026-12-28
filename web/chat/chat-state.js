@@ -26,7 +26,8 @@ export const TEAM_THREAD_ID = 'thr_team';
  */
 /**
  * Where a link or notification asked to go once the page has loaded.
- * @typedef {{ taskId?: string | null, view?: string | null, thread?: string | null, topic: string | null, message: string | null,
+ * @typedef {{ agent: string, aboutTask: string | null }} AgentLink
+ * @typedef {{ taskId?: string | null, view?: string | null, thread?: string | null, direct?: AgentLink, topic: string | null, message: string | null,
  *   replyFrom?: string | null, firstRequest?: boolean }} Pending
  * @typedef {Record<string, unknown>} Changes The /browser/changes counters. A changed counter means that part needs reading again.
  * @typedef {'chat' | 'inbox' | 'tasks' | 'waiting'} ViewName The workspace shows a conversation, the Inbox, Tasks or what is waiting on the owner.
@@ -57,7 +58,7 @@ export const TEAM_THREAD_ID = 'thr_team';
  * the last few conversations left, by ID, to show at once when one opens again; they are a
  * preview only, replaced by the conversation's own load. draftGroups is absent for a single
  * array, null if splitting failed, or holds the last successful writes for this identity.
- * @typedef {{ me: Person | null, selected: string | null, view: ViewName, taskId: string | null,
+ * @typedef {{ me: Person | null, selected: string | null, view: ViewName, taskId: string | null, pickerLink: AgentLink | null,
  *   people: Map<string, Person>, threads: Map<string | null | undefined, Thread>,
  *   customChannels: Map<string,Thread>, channelVersion: number,
  *   teamError: string, threadPages: { next: string, hasMore: boolean }[],
@@ -88,6 +89,7 @@ export const TEAM_THREAD_ID = 'thr_team';
  *   openMessage: (target: { id: string, thread: string | null | undefined, known?: MessageTarget | null }) => Promise<void>,
  *   openDiscussion: (id: string) => Promise<void>,
  *   send: (prefix: PaneName) => Promise<void>,
+ *   refreshComposerHints: () => void,
  *   refreshThreadState: () => Promise<boolean>,
  *   renderThreadState: (rootId: string) => void,
  *   applyEdits: (edits: import('./chat-edits.js').Edit[]) => void,
@@ -155,6 +157,8 @@ export const PANE_NAMES = /** @type {PaneName[]} The keys of PANES. */ (Object.k
 export function customChannel(id) {
   return Boolean(id?.startsWith('thr_channel_'));
 }
+/** @param {string | null | undefined} id */
+export const isChannel = (id) => id === TEAM_THREAD_ID || customChannel(id);
 /** @param {string | null} threadId @returns {Feed} */
 export function emptyFeed(threadId) {
   return { threadId, ...emptyHistory() };
@@ -167,6 +171,7 @@ export function identityState(me, selected) {
     selected,
     view: 'chat',
     taskId: null,
+    pickerLink: null,
     people: new Map(),
     threads: new Map(),
     customChannels: new Map(),
@@ -234,6 +239,13 @@ export function createChatState() {
 /** @param {ChatState} state */
 export function viewingChat(state) {
   return state.view === 'chat';
+}
+// Agent links carry only identifiers. Do not mix in a task view, message jump or setup flag.
+/** @param {URLSearchParams} params */
+export function agentRoute(params) {
+  const agent = params.get('dm');
+  if (agent)
+    return { direct: { agent, aboutTask: params.get('aboutTask') }, topic: null, message: null };
 }
 // A setup link may arrive on first load or as a hash change in an open chat.
 /** @param {URLSearchParams} params */

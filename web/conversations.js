@@ -7,7 +7,7 @@
 // chat-transcript and chat-messages (rendering them), chat-edits (keeping edited messages
 // current), chat-composer and chat-send (writing),
 // chat-sidebar, chat-drafts, chat-scroll, chat-presence, chat-people and chat-dom.
-/** @import { Chat, ChatActions } from './chat/chat-state.js' */
+/** @import { Chat, ChatActions, Pending } from './chat/chat-state.js' */
 import { createApiClient, onSignedOut } from './shared/api-client.js';
 import { createReadReceipts } from './messages/read-receipts.js';
 import { activityClock } from './settings/agent-activity.js';
@@ -22,12 +22,24 @@ import { createTaskCards } from './tasks/task-cards.js';
 import { LiveUpdates } from './chat/live-updates.js';
 import { $, wireSkipLink } from './shared/dom.js';
 import { wireAppViewport } from './shared/pwa.js';
-import { createChatState, messageRoute, stillOpen } from './chat/chat-state.js';
+import {
+  agentRoute,
+  createChatState,
+  messageRoute,
+  stillOpen,
+  TEAM_THREAD_ID,
+} from './chat/chat-state.js';
+import { resolveAgentLink } from './chat/chat-agent-links.js';
 import { avatar, personName, title } from './chat/chat-people.js';
 import { receivingFor, refreshActivity, resetPresence } from './chat/chat-presence.js';
 import { draft, hasDraft } from './chat/chat-drafts.js';
 import { setError } from './chat/chat-dom.js';
-import { chooseReply, wireAttentionMenus, wireComposerInputs } from './chat/chat-composer.js';
+import {
+  chooseReply,
+  refreshComposerHints,
+  wireAttentionMenus,
+  wireComposerInputs,
+} from './chat/chat-composer.js';
 import { renderBranch } from './chat/chat-transcript.js';
 import { applyEdits } from './chat/chat-edits.js';
 import { updateTopicActions, wireMessageReveal } from './chat/chat-messages.js';
@@ -63,6 +75,7 @@ onSignedOut((error) => handleError(chat, error));
 const receipts = createReadReceipts({
   api,
   popover: $('#read-receipts-popover'),
+  showRecipients: (thread) => state.me?.kind === 'owner' && thread === TEAM_THREAD_ID,
   now: () => activityClock(state.presenceObservedAt, state.presenceReceivedAt),
   receivingFor: (id) => receivingFor(state, id),
 });
@@ -74,9 +87,15 @@ const unread = new HumanUnread({
   // The browser_reads cursor updates reply counts. A human mark changes neither agent receipts
   // nor reactions, which have independent cursors.
   refreshInbox: () => inbox.refresh(),
-  onMarked: (cursor, topic) => {
-    // A snapshot can arrive between opening the thread and saving its read mark.
-    if (topic || state.branch) state.rootStatusDirty = true;
+  onMarked: (cursor, mark) => {
+    // A thread's unread count includes its original post. Refresh the summary
+    // after reading that post even when the replies stayed closed.
+    if (
+      state.branch ||
+      'topic_id' in mark ||
+      mark.message_ids.some((id) => state.feed.items.get(id)?.reply_count)
+    )
+      state.rootStatusDirty = true;
     const next = BigInt(cursor);
     if (next > state.ownBrowserReads) state.ownBrowserReads = next;
   },
@@ -170,6 +189,7 @@ const actions = {
   openMessage: (target) => openMessage(chat, target),
   openDiscussion: (id) => openTaskDiscussion(chat, { id }),
   send: (prefix) => send(chat, prefix),
+  refreshComposerHints: () => refreshComposerHints(state),
   refreshThreadState: () => refreshRootStatus(chat),
   renderThreadState: (rootId) => {
     renderBranch(chat);
@@ -228,13 +248,26 @@ wireMessageReveal();
 // conversation with the thread or message it names, once that conversation has loaded.
 /** @param {URLSearchParams} route */
 function followRoute(route) {
+  const link = agentRoute(route);
+  if (link) {
+    if (!state.metadataAt) {
+      state.pending = link;
+      return;
+    }
+    const id = resolveAgentLink(chat, link.direct);
+    if (id) followConversation(id, link);
+    return;
+  }
   const taskId = route.get('task');
   if (selectView(chat, taskId === null ? route.get('view') : 'tasks', { taskId, hash: false }))
     return;
-  const threadId = route.get('thread') || 'thr_team',
-    target = { thread: threadId, ...messageRoute(route) };
+  const threadId = route.get('thread') || 'thr_team';
+  followConversation(threadId, { thread: threadId, ...messageRoute(route) });
+}
+/** @param {string} threadId @param {Pending} target */
+function followConversation(threadId, target) {
   // The fence is made after selecting, which moves the selection on.
-  const loading = selectConversation(chat, threadId, { hash: false, pending: target }),
+  const loading = selectConversation(chat, threadId, { hash: !!target.direct, pending: target }),
     current = stillOpen(state);
   void (async () => {
     await loading;

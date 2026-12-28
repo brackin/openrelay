@@ -1,14 +1,16 @@
-/* Each pane has one working row, aligned with the message to come. The faces stay still while
-   a single ring moves beside the status. */
+/* A single agent lines up with the message to come. Several agents share one
+   compact stack so each status stays next to its author and elapsed time. */
+.working-line {
+  padding: var(--space-2) var(--space-3);
+}
+#topic-working .working-line {
+  padding: var(--space-2-5) var(--space-5);
+}
 .working-row {
   display: flex;
   gap: var(--message-gap);
   min-width: 0;
-  padding: var(--space-2) var(--space-3);
   white-space: nowrap;
-}
-#topic-working .working-row {
-  padding: var(--space-2-5) var(--space-5);
 }
 .working-copy {
   display: grid;
@@ -32,7 +34,7 @@
   gap: var(--space-2);
   flex: none;
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   line-height: 18px;
 }
@@ -47,42 +49,11 @@
   display: none;
 }
 .working-label {
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   color: var(--ink-secondary);
   font-weight: 500;
   line-height: var(--leading-chat);
 }
-.working-faces {
-  position: relative;
-  flex: none;
-  align-self: flex-start;
-  height: var(--avatar-message);
-}
-/* The second agent's face, or "+2", on the lead avatar's lower right corner. */
-.working-companion {
-  position: absolute;
-  right: -6px;
-  bottom: -7px;
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  overflow: hidden;
-  border: 2px solid var(--surface);
-  border-radius: var(--radius-control);
-  background: var(--wash);
-  color: var(--ink-soft);
-  font-size: var(--text-4xs);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.working-companion > .avatar {
-  width: 100%;
-  height: 100%;
-  border-radius: var(--radius-badge);
-  font-size: var(--text-4xs);
-}
-/* The lead agent's avatar, as still as a message's. */
 .working-avatar {
   display: grid;
   flex: none;
@@ -100,6 +71,44 @@
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+}
+.working-group .working-row {
+  align-items: center;
+  min-height: 28px;
+}
+.working-group .working-avatar {
+  margin-inline: calc((var(--avatar-message) - 20px) / 2);
+  width: 20px;
+  height: 20px;
+}
+.working-group .working-avatar .avatar {
+  font-size: var(--text-3xs);
+  border-radius: var(--radius-avatar-sm);
+}
+.working-group .working-copy {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+}
+.working-group .working-name {
+  flex: none;
+  max-width: 35%;
+  font-size: var(--text-base);
+}
+.working-group .working-label {
+  font-weight: 400;
+}
+.working-group .openrelay-mark {
+  width: 14px;
+  height: 14px;
+}
+.working-more:not(:empty) {
+  display: block;
+  margin-left: calc(var(--avatar-message) + var(--message-gap));
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 24px;
 }
 /* A collapsed reply keeps the same signature in a single moving layer. */
 .reply-working .openrelay-mark {
@@ -165,14 +174,6 @@
 }
 .jump-latest:hover {
   background: var(--canvas);
-}
-.jump-latest.has-new {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
-}
-.jump-latest.has-new:hover {
-  background: var(--accent-hover);
 }
 .jump-latest [data-jump-count] {
   display: inline-block;
@@ -273,16 +274,41 @@
   background: var(--danger-soft-hover);
 }
 
-/* Human unread state stays separate from agent read receipts. A dot that appears while the
-   page is in use fades in; dots already there when it loads do not. */
+/* Only the first new sender gets a dot. Keep the same mark for unread
+   conversations, thread replies and arrivals below the reading position. */
+.message.is-unread-boundary .message-meta > strong::after,
+.jump-latest.has-new::before {
+  content: '';
+  display: inline-block;
+}
+.message.is-unread-boundary .message-meta > strong::after,
+.jump-latest.has-new::before,
+.unread-badge,
 .conversation-unread {
-  flex: 0 0 7px;
-  align-self: center;
+  flex: none;
   width: 7px;
   height: 7px;
-  margin-left: auto;
   border-radius: var(--radius-round);
   background: var(--accent);
+}
+.message.is-unread-boundary .message-meta > strong::after {
+  vertical-align: middle;
+  margin-left: var(--space-2);
+}
+.jump-latest.has-new::before {
+  margin-right: var(--space-1);
+}
+.conversation-unread {
+  align-self: center;
+  margin-left: auto;
+}
+@media (forced-colors: active) {
+  .message.is-unread-boundary .message-meta > strong::after,
+  .jump-latest.has-new::before,
+  .unread-badge,
+  .conversation-unread {
+    border: 2px solid Highlight;
+  }
 }
 .conversation-unread.is-arriving {
   animation: unread-in var(--motion-base) var(--ease-out-quint) both;
@@ -292,19 +318,6 @@
     opacity: 0;
     transform: scale(0.4);
   }
-}
-/* On its own, as wide as a day's divider, in accent. */
-.new-messages-divider {
-  color: var(--accent);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-.new-messages-divider:before,
-.new-messages-divider:after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--accent-line);
 }
 .mobile-nav {
   position: relative;
@@ -449,10 +462,6 @@
 }
 .message-delivery textarea {
   flex-basis: 100%;
-  min-width: 0;
-  min-height: 6rem;
-  resize: vertical;
-  font-size: var(--text-chat);
 }
 @media (pointer: coarse), (max-width: 720px) {
   .message-delivery :is(.message-receipt, .text-button) {
@@ -469,10 +478,11 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.receipt-heading {
-  margin: 0 0 7px;
+.receipt-heading,
+.receipt-status:has(+ .receipt-list:not(:empty)) {
+  margin: 0 0 var(--space-1-5);
   color: var(--muted);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   font-weight: 500;
   line-height: var(--leading-snug);
 }
@@ -482,8 +492,10 @@
   font-size: var(--text-xs);
   line-height: var(--leading-normal);
 }
-.receipt-status:not([hidden]) + .receipt-list:not(:empty) {
+.receipt-list:not(:empty) + .receipt-status {
   margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line-soft);
 }
 .receipt-list {
   display: flex;
@@ -492,6 +504,9 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.receipt-list:empty {
+  display: none;
 }
 .receipt-list li {
   display: grid;
@@ -506,12 +521,19 @@
   font-weight: 500;
   line-height: var(--leading-normal);
 }
-.receipt-list time {
+.receipt-list :is(time, span) {
   color: var(--muted);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   line-height: var(--leading-normal);
+  text-align: right;
+}
+.receipt-list time {
   white-space: nowrap;
+}
+[data-receipt-recipients] li {
+  grid-template-columns: minmax(0, 1fr) fit-content(70%);
+  gap: var(--space-3);
 }
 
 /* Empty, loading and error states. */

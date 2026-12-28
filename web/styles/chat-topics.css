@@ -16,7 +16,7 @@
   background: var(--wash);
   text-decoration: none;
 }
-/* A thread summary: who replied, how many replies, New, and when the last one came. */
+/* The thread summary keeps unread state beside the reply count. */
 .topic-actions .reply-count.has-replies {
   flex-wrap: wrap;
   row-gap: var(--space-1);
@@ -24,17 +24,15 @@
   max-width: 100%;
   padding: 2px var(--space-2) 2px var(--space-1-5);
   border-radius: var(--radius-md);
+  color: var(--ink-secondary);
   font-size: var(--text-sm);
 }
 .reply-count.has-replies:hover {
   background: var(--wash);
   color: var(--accent-hover);
 }
-.topic-entry.is-open .reply-count.has-replies {
-  background: transparent;
-}
 .topic-entry.is-open .has-replies .reply-count-label {
-  color: var(--accent-hover);
+  color: var(--ink);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -79,12 +77,7 @@
   color: var(--muted);
   stroke-width: 1.7;
 }
-.unread-badge {
-  flex-shrink: 0;
-  color: var(--accent);
-  font-weight: 600;
-}
-.unread-badge::before {
+.reply-last:not(.unread-badge + .reply-last)::before {
   content: '·' / '';
   margin-right: var(--space-2);
 }
@@ -129,21 +122,20 @@
 .topic-entry:has(.message-editor:focus-within) .reply-count:not(.has-replies) {
   pointer-events: none;
 }
-.topic-entry:is(:hover, :focus-within):not(:has(.message-editor:focus-within))
+.topic-entry:is(:hover, :has(.message-body:focus-within, .topic-actions:focus-within)):not(
+    :has(.message-editor:focus-within)
+  )
   .reply-count:not(.has-replies) {
   opacity: 1;
   transform: none;
 }
 /* Day dividers: hairlines either side of a small centred label. */
-.message-day-divider,
-.new-messages-divider {
+.message-day-divider {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   margin: var(--space-2) 0 var(--space-3);
   line-height: 20px;
-}
-.message-day-divider {
   color: var(--ink-quiet);
   font-size: var(--text-sm);
   font-weight: 500;
@@ -162,35 +154,26 @@
 .message-day-divider > span {
   flex-shrink: 0;
 }
-/* Share the existing divider. Assistive tech still gets the full "New messages" label. */
-:is(
-  .message-day-divider.starts-unread > span,
-  .topic-scroll.starts-unread #topic-reply-count
-)::after {
-  content: '· New' / '';
-  margin-left: var(--space-2);
-  color: var(--accent);
-  font-weight: 600;
-  word-spacing: var(--space-1);
-}
-.message-day-divider.starts-unread::before,
-.message-day-divider.starts-unread::after,
-.topic-scroll.starts-unread .topic-divider::after {
-  background: var(--accent-line);
-}
-.message-day-divider + .new-messages-divider,
-#topic-messages > .new-messages-divider:first-child {
-  margin: 0;
-}
-
 /* Flat thread replies use the same rhythm as the channel. */
 .topic-heading {
   justify-content: space-between;
-  background: var(--surface-subtle);
 }
-.topic-heading .eyebrow {
-  font-size: inherit;
-  font-weight: 400;
+.topic-heading > div {
+  position: relative;
+}
+.topic-heading h2 {
+  display: flex;
+  align-items: center;
+}
+#topic-context-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.topic-closed-chip {
+  flex: none;
 }
 .topic-back-short {
   display: none;
@@ -331,7 +314,6 @@
   }
 }
 .topic-context {
-  position: relative;
   display: flex;
   align-items: baseline;
   gap: var(--space-1-5);
@@ -347,21 +329,21 @@
   line-height: 16px;
   text-align: left;
 }
+/* Let either line take the reader back to the original message. */
+.topic-context::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
 .topic-context:hover {
   color: var(--ink);
 }
 .topic-context span {
   min-width: 0;
 }
-.topic-context > .eyebrow {
-  flex: none;
-  max-width: 45%;
-}
-.topic-context > span[aria-hidden] {
+#topic-reply-count {
   flex-shrink: 0;
-}
-#topic-context-text {
-  flex: 1;
+  max-width: 60%;
 }
 #topic-root {
   padding: var(--space-1) var(--space-5) var(--space-2-5);
@@ -370,7 +352,7 @@
   padding: var(--space-3) var(--space-5);
 }
 /* Dividers between replies line up with the replies' text column edges. */
-#topic-messages > :is(.message-day-divider, .new-messages-divider) {
+#topic-messages > .message-day-divider {
   margin-inline: var(--space-5);
 }
 #topic-messages .reaction-tools {
@@ -378,9 +360,5 @@
 }
 .topic-divider {
   display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  margin: var(--space-4) var(--space-5) var(--space-2-5);
-  color: var(--muted);
-  font-size: var(--text-sm);
+  margin: var(--space-3) var(--space-5);
 }

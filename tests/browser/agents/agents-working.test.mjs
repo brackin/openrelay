@@ -15,23 +15,23 @@ const spoken = (page) =>
           : '';
     return walk(root).trim();
   });
-// The row's status, the names it shows, and what sits at the avatar's corner.
+// The status and name when one agent is working.
 const label = (page) =>
   line(page)
     .locator('.working-label')
     .evaluate((node) => node.firstChild.nodeValue);
 const names = (page) => line(page).locator('.working-name').innerText();
-const corner = (page) =>
-  line(page)
-    .locator('.working-companion')
-    .evaluate((element) => ({
-      shown: !element.hidden && element.getBoundingClientRect().width > 0,
-      face:
-        element.querySelector('.avatar img')?.getAttribute('src') ??
-        element.querySelector('.avatar')?.textContent ??
-        null,
-      count: element.querySelector('.working-count')?.textContent ?? null,
-    }));
+async function say(f, agent, text) {
+  const response = await fetch(f.base + '/api/v1/me/working', {
+    method: 'PUT',
+    headers: {
+      Authorization: 'Bearer ' + agent.token.token,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ text }),
+  });
+  assert.equal(response.status, 200);
+}
 // A pickup: the agent's first retrieval of a message delivered to it.
 const pickUp = (f, agent, message) => f.api('/messages/' + message.id, agent.token.token);
 // Every request for who is working, by the identity it was fenced to.
@@ -46,7 +46,7 @@ function workingRequests(page) {
 }
 
 browserTest(
-  'a request picked up shows who is working under the last message, as one status line',
+  'a pickup shows each agent’s status and elapsed time in one live region',
   { timeout: 60000 },
   async (f) => {
     const { page, owner, muse, grok } = f;
@@ -66,7 +66,7 @@ browserTest(
     assert.equal(await names(page), 'Muse');
     assert.equal(await label(page), 'Working');
     assert.equal(await spoken(page), 'Muse is working');
-    assert.deepEqual(await corner(page), { shown: false, face: null, count: null });
+    assert.equal(await line(page).locator('.working-avatar').count(), 1);
     // The row counts the time at work in whole seconds, where a message shows its time; the status
     // region reads only who is working.
     await page.waitForFunction(() =>
@@ -124,29 +124,43 @@ browserTest(
     await page.waitForFunction(() =>
       document.querySelector('.working-announcement')?.textContent.includes('Grok Bot'),
     );
-    assert.equal(await names(page), 'Muse and Grok Bot', 'one row names both, longest first');
+    const rows = line(page).locator('.working-row');
+    assert.deepEqual(await rows.locator('.working-name').allInnerTexts(), ['Muse', 'Grok Bot']);
     assert.equal(await spoken(page), 'Muse and Grok Bot are working');
-    assert.equal(await line(page).locator('.working-row').count(), 1);
-    assert.equal(await line(page).locator('.working-avatar').count(), 1, 'one lead face');
-    // Grok Bot's face sits at the lead face's corner, inside the row's own space.
-    assert.deepEqual(await corner(page), { shown: true, face: '/avatars/grok.svg', count: null });
-    const fits = await line(page).evaluate((element) => {
-      const row = element.querySelector('.working-row').getBoundingClientRect(),
-        face = element.querySelector('.working-companion').getBoundingClientRect(),
-        copy = element.querySelector('.working-copy').getBoundingClientRect();
-      return face.bottom <= row.bottom && face.right <= copy.left;
-    });
-    assert.ok(fits, 'the corner face stays clear of the text and inside the row');
+    assert.equal(await rows.locator('.working-avatar').count(), 2);
+    assert.equal(await rows.locator('.openrelay-mark').count(), 1);
+    assert.equal(await rows.first().locator('.openrelay-mark').count(), 1);
+    await say(f, muse, 'Reviewing the tests');
+    await say(f, grok, 'Checking links');
+    await rows.first().getByText('Reviewing the tests…').waitFor();
+    await rows.last().getByText('Checking links…').waitFor();
     assert.equal(
-      await page.locator('#main-working > *').count(),
-      1,
-      'one line for every agent working here',
+      await spoken(page),
+      'Muse is working: Reviewing the tests. Grok Bot is working: Checking links',
     );
+    await page.waitForFunction(() => {
+      const elapsed = document.querySelectorAll('#main-working .working-elapsed');
+      return (
+        elapsed.length === 2 &&
+        elapsed[1].textContent &&
+        elapsed[0].textContent !== elapsed[1].textContent
+      );
+    });
+    await page.setViewportSize({ width: 320, height: 480 });
+    const dimensions = await rows.evaluateAll((items) =>
+      items.map((row) => ({
+        height: row.offsetHeight,
+        avatar: row.querySelector('.working-avatar').offsetWidth,
+        overflow: row.scrollWidth > row.clientWidth,
+      })),
+    );
+    assert.deepEqual(dimensions, Array(2).fill({ height: 28, avatar: 20, overflow: false }));
+    await assertNoHorizontalOverflow(page, 'both statuses fit on a small phone');
   },
 );
 
 browserTest(
-  'four agents show one row: two names, a count of the others, and +3 on the avatar',
+  'three compact rows show the earliest pickups and count additional agents',
   { timeout: 60000 },
   async (f) => {
     const { page, owner, muse, grok, codex } = f;
@@ -156,13 +170,22 @@ browserTest(
     await pickUp(f, muse, ask);
     await line(page).waitFor();
     for (const agent of [grok, codex, hermes]) await pickUp(f, agent, ask);
-    await page.waitForFunction(() =>
-      /2 others/.test(document.querySelector('.working-announcement')?.textContent || ''),
+    const more = line(page).locator('.working-more');
+    await more.filter({ hasText: '+1 more working' }).waitFor();
+    const visible = await line(page).locator('.working-name').allInnerTexts();
+    assert.equal(visible.length, 3);
+    assert.equal(visible[0], 'Muse');
+    assert.equal(
+      await spoken(page),
+      `Muse, ${visible[1]} and ${visible[2]} are working. 1 more working`,
     );
-    assert.equal(await names(page), 'Muse, Grok Bot and 2 others');
-    assert.equal(await line(page).locator('.working-row').count(), 1);
-    assert.deepEqual(await corner(page), { shown: true, face: null, count: '+3' });
-    assert.equal(await spoken(page), 'Muse, Grok Bot and 2 others are working');
+    await f.send(muse, 'I can take it.');
+    await page.waitForFunction(() => document.querySelector('.working-more')?.textContent === '');
+    assert.deepEqual((await line(page).locator('.working-name').allInnerTexts()).sort(), [
+      'Codex',
+      'Grok Bot',
+      'Hermes',
+    ]);
   },
 );
 
@@ -254,8 +277,9 @@ browserTest(
   { timeout: 60000 },
   async (f) => {
     const { page, owner, muse } = f;
+    const intro = await f.send(muse, 'What should we write?', { to: [owner.principal.id] });
     const ask = await f.send(owner, 'Could you draft the release summary?', {
-      to: [muse.principal.id],
+      thread_id: intro.thread_id,
     });
     await pickUp(f, muse, ask);
     await f.start();
@@ -298,9 +322,8 @@ browserTest(
       await page.evaluate(() =>
         Math.round(
           document.querySelector('#main-working .working-avatar').getBoundingClientRect().left -
-            document
-              .querySelector('#messages .topic-entry:last-child .person-avatar')
-              .getBoundingClientRect().left,
+            document.querySelector('#messages .topic-entry .person-avatar').getBoundingClientRect()
+              .left,
         ),
       ),
       0,
@@ -434,8 +457,8 @@ browserTest(
     await scroller.evaluate((scroll) => {
       scroll.scrollTop = scroll.scrollHeight;
     });
-    const next = await f.send(owner, 'Codex, one for you too.', {
-      mentions: [codex.principal.id],
+    const next = await f.send(owner, 'One more request for both of you.', {
+      mentions: [codex.principal.id, grok.principal.id],
     });
     await page.locator(`#messages .message[data-message="${next.id}"]`).waitFor();
     await waitForAppIdle(page);
@@ -449,6 +472,12 @@ browserTest(
         (await scroller.evaluate((scroll) => scroll.getBoundingClientRect().bottom)),
       'the line shows',
     );
+    await pickUp(f, grok, next);
+    await line(page).locator('.working-row').nth(1).waitFor();
+    assert.ok((await place()).fromEnd <= 2, 'still pinned as more agents join');
+    await f.send(grok, 'Done with my part.');
+    await line(page).locator('.working-row').nth(1).waitFor({ state: 'detached' });
+    assert.ok((await place()).fromEnd <= 2, 'still pinned as one agent remains');
     const reply = await f.send(codex, 'On it, done.');
     await page.locator(`#messages .message[data-message="${reply.id}"]`).waitFor();
     await line(page).waitFor({ state: 'detached' });
@@ -558,17 +587,6 @@ browserTest(
     await pickUp(f, muse, ask);
     await line(page).waitFor();
     assert.equal(await label(page), 'Working');
-    const say = async (text) => {
-      const response = await fetch(f.base + '/api/v1/me/working', {
-        method: 'PUT',
-        headers: {
-          Authorization: 'Bearer ' + muse.token.token,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ text }),
-      });
-      assert.equal(response.status, 200);
-    };
     const shows = (text) =>
       page.waitForFunction(
         (expected) =>
@@ -576,11 +594,11 @@ browserTest(
           expected,
         text,
       );
-    await say('Comparing flight options');
+    await say(f, muse, 'Comparing flight options');
     await shows('Comparing flight options…');
     assert.equal(await spoken(page), 'Muse is working: Comparing flight options');
     assert.equal(await names(page), 'Muse');
-    await say('');
+    await say(f, muse, '');
     await shows('Working');
     assert.equal(await spoken(page), 'Muse is working');
   },

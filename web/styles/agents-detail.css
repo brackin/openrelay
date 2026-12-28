@@ -94,8 +94,9 @@
 #agent-check-status {
   flex-basis: 100%;
 }
+#agent-detail-activity:empty,
 #agent-check-status:empty,
-#agent-detail-wake.primary .setting-icon {
+.agent-overview .primary .setting-icon {
   display: none;
 }
 .agent-overview:has(#agent-test-panel:not([hidden])) > .connection-actions,
@@ -132,6 +133,19 @@
 .agent-overview {
   padding-bottom: var(--space-5);
   border-bottom: 1px solid var(--line);
+}
+.agent-detail-group,
+#agent-advanced {
+  margin-top: var(--space-6);
+}
+.agent-detail-group > h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+#agent-advanced {
+  border-top: 1px solid var(--line-soft);
 }
 section.agent-detail-section:has(#agent-detail-update[hidden]) {
   display: none;
