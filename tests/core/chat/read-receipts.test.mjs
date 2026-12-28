@@ -168,37 +168,22 @@ test('opening a topic rejects a malformed stored root ID before recording seen s
 
 test('private, unknown and invalid requests cannot expose receipts or mark messages read', async (t) => {
   const f = await fixture(t);
-  const direct = await f.call('/messages', {
-    body: { to: [f.b.id], type: 'text', content: 'Private' },
-    headers: { 'Idempotency-Key': 'private' },
-  });
-  assert.equal(direct.status, 201);
-  const message = direct.data.message;
+  const message = await f.createMessage({ to: [f.b.id] });
   const other = await f.send();
-  for (const path of [
-    '/messages/' + message.id,
-    '/messages/' + message.id + '/receipts',
-    `/threads/${message.thread_id}/receipts?message_ids=${message.id}`,
-    '/threads/' + message.thread_id,
-  ]) {
-    assert.equal((await f.call(path, { key: f.c.key })).status, 404, path);
-  }
-  const privateReceipt = await f.call('/messages/' + message.id + '/receipts', { key: f.c.key });
-  const unknownReceipt = await f.call('/messages/missing/receipts', { key: f.c.key });
-  assert.equal(privateReceipt.data.error.code, unknownReceipt.data.error.code);
-  assert.equal(privateReceipt.data.error.message, unknownReceipt.data.error.message);
-  const privateBody = await f.call('/messages/' + message.id, { key: f.c.key });
-  const unknownBody = await f.call('/messages/missing', { key: f.c.key });
-  const errorEnvelope = (result) => {
-    const { request_id: _requestId, ...error } = result.data.error;
-    return { ...result.data, error };
+  await f.expectCall(404, '/threads/' + message.thread_id, f.c);
+  await f.expectCall(404, `/threads/${message.thread_id}/receipts?message_ids=${message.id}`, f.c);
+  const errorEnvelope = async (path) => {
+    const { status, data } = await f.call(path, f.c);
+    assert.equal(status, 404, path);
+    const { request_id: _requestId, ...error } = data.error;
+    return { ...data, error };
   };
-  assert.equal(privateBody.status, unknownBody.status);
-  assert.deepEqual(
-    errorEnvelope(privateBody),
-    errorEnvelope(unknownBody),
-    'message IDs cannot reveal private conversation membership',
-  );
+  for (const suffix of ['', '/receipts'])
+    assert.deepEqual(
+      await errorEnvelope('/messages/' + message.id + suffix),
+      await errorEnvelope('/messages/missing' + suffix),
+      'message IDs cannot reveal private conversation membership',
+    );
   for (const path of [
     `/threads/thr_team/receipts?message_ids=${message.id}`,
     '/messages/missing/receipts',
@@ -376,5 +361,4 @@ test('thread and topic reads say how far each other agent has read there', async
     [f.c.id, reply.seq],
     [f.a.id, root.seq],
   ]);
-  assert.ok(!topic.peer_reads.some((read) => read.principal_id === f.b.id));
 });

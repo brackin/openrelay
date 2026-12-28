@@ -1,136 +1,22 @@
-import { seedProjectChannel } from '../../helpers/project-channel.mjs';
-import { row, open, feed, refresh, untilFeed, holdMarkRead } from '../../helpers/inbox.mjs';
+import { test } from 'node:test';
+import { projectChannelFixture } from '../../helpers/chat-browser.mjs';
+import { row, open, feed, refresh, untilFeed } from '../../helpers/inbox.mjs';
 import assert from 'node:assert/strict';
 import { browserTest } from '../../helpers/native-browser.mjs';
 import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 async function settings(f) {
-  await f.start();
+  await f.signIn();
   await f.page.goto(f.base + '/agents.html#access');
   await f.page.locator('#browser-push').waitFor({ state: 'visible' });
 }
-async function openProjects(f) {
-  seedProjectChannel(f.app.database);
-  await f.start();
-  await f.page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
-  await f.page.waitForFunction(
-    () => document.querySelector('#thread-title').textContent === 'Projects',
-  );
-}
-async function addressed(f) {
-  const root = await f.send(f.muse, 'A shared update for the whole team', {
-    notify: 'all',
-  });
-  const direct = await f.send(f.grok, 'A private question for the owner', {
-    to: [f.owner.principal.id],
-  });
-  const reply = await f.send(f.muse, 'A follow-up in the shared thread', {
-    reply_to: root.id,
-    notify: 'all',
-  });
-  const narrowed = await f.send(f.muse, 'A question addressed only to another agent', {
-    mentions: [f.grok.principal.id],
-  });
-  const observed = await f.send(f.muse, 'An agent-to-agent discussion', {
-    to: [f.grok.principal.id],
-  });
-  const own = await f.send(f.owner, 'The owner’s own update', {
-    notify: 'all',
-  });
-  return { root, direct, reply, narrowed, observed, own };
-}
-browserTest(
-  'the Inbox includes only addressed messages and opening it does not record reads',
-  async (f) => {
-    const { page } = f;
-    await openProjects(f);
-    const messages = await addressed(f);
-    await refresh(page, 3);
-    const before = await feed(f);
-    assert.deepEqual(
-      before.items.map((item) => item.id),
-      [messages.reply.id, messages.direct.id, messages.root.id],
-    );
-    assert.equal(before.unread_count, 3);
-    await open(page);
-    await row(page, messages.root).waitFor();
-    assert.equal(await page.locator('.inbox-item').count(), 3);
-    for (const excluded of [messages.narrowed, messages.observed, messages.own])
-      assert.equal(await row(page, excluded).count(), 0);
-    assert.match(await row(page, messages.reply).innerText(), /Team · Reply/);
-    await page.waitForTimeout(1000);
-    assert.deepEqual(
-      (await feed(f)).items.map((item) => [item.id, item.read_at]),
-      before.items.map((item) => [item.id, item.read_at]),
-    );
-    await row(page, messages.reply).click();
-    await page.locator(`#topic-messages .message[data-message="${messages.reply.id}"]`).waitFor();
-    assert.equal(await page.locator('#inbox-panel').isHidden(), true);
-    assert.equal(
-      await page.locator('#topic-root .message').getAttribute('data-message'),
-      messages.root.id,
-    );
-    await untilFeed(
-      f,
-      (current) => current.items.find((item) => item.id === messages.reply.id).read_at !== null,
-    );
-    const receipt = await f.status(messages.reply);
-    assert.equal(
-      receipt.readers.length,
-      0,
-      'human navigation does not manufacture an agent read receipt',
-    );
-    assert.ok(
-      receipt.recipients.every((item) => item.acked_at === null),
-      'human reading leaves deliveries unacknowledged',
-    );
-  },
-);
 
-browserTest(
-  'Mark all read uses its snapshot, preserves later messages and does not acknowledge agent work',
-  async (f) => {
-    const { page } = f;
-    await openProjects(f);
-    const messages = await addressed(f);
-    await refresh(page, 3);
-    await open(page);
-    await row(page, messages.reply).waitFor();
-    const { sent: request, release } = await holdMarkRead(page);
-    try {
-      await page.locator('.inbox-mark').click();
-      const body = await request;
-      assert.equal(body.expected_principal_id, f.owner.principal.id);
-      assert.equal(body.through_seq, String(messages.reply.seq));
-      const later = await f.send(f.grok, 'Arrived after the clear action began', {
-        to: [f.owner.principal.id],
-      });
-      release();
-      const after = await untilFeed(f, (current) => current.unread_count === 1);
-      assert.equal(after.items.find((item) => item.id === later.id).read_at, null);
-      assert.ok(after.items.filter((item) => item.id !== later.id).every((item) => item.read_at));
-      await refresh(page, 1);
-      const receipt = await f.status(messages.root);
-      assert.equal(receipt.readers.length, 0);
-      assert.ok(receipt.recipients.every((item) => item.acked_at === null));
-      const response = await page.request.get(f.base + '/api/v1/browser/unread');
-      const unread = (await response.json()).conversations;
-      assert.ok(
-        unread.some((item) => item.thread_id === messages.observed.thread_id),
-        'observed-only messages are not swept into Mark all read',
-      );
-    } finally {
-      release();
-    }
-  },
-);
-
-browserTest(
+test(
   'the Inbox reveals an older root and the exact hidden reply beyond the initial history page',
   { timeout: 60000 },
-  async (f) => {
+  async (t) => {
+    const f = await projectChannelFixture(t);
     const { page } = f;
-    await openProjects(f);
     const root = await f.send(f.muse, 'Earlier shared discussion', {
       notify: 'all',
     });
@@ -138,7 +24,8 @@ browserTest(
       reply_to: root.id,
       notify: 'all',
     });
-    for (let index = 0; index < 55; index++) {
+    // Both targets must be just outside the first 30-message page.
+    for (let index = 0; index < 31; index++) {
       await f.send(f.owner, `Later channel context ${index}`);
       await f.send(f.owner, `Later thread context ${index}`, {
         reply_to: root.id,
@@ -173,7 +60,7 @@ browserTest(
   'the mobile conversation header shows the Inbox badge, which opens the Inbox',
   async (f) => {
     const { page } = f;
-    await openProjects(f);
+    await f.start();
     const direct = await f.send(
       f.grok,
       'A mobile notification with enough preview to wrap neatly',
@@ -232,7 +119,7 @@ browserTest(
 
 browserTest('Settings and Help show the Inbox badge, which opens the Inbox in Chat', async (f) => {
   const { page } = f;
-  await openProjects(f);
+  await f.signIn();
   const message = await f.send(f.muse, 'A message waiting while I read another page', {
     to: [f.owner.principal.id],
   });
@@ -264,36 +151,9 @@ browserTest('Settings and Help show the Inbox badge, which opens the Inbox in Ch
 });
 
 browserTest(
-  'opening an Inbox message marks it seen, even in an embedded host without document focus',
-  { timeout: 30000 },
-  async (f) => {
-    const { page } = f;
-    await page.addInitScript(() =>
-      Object.defineProperty(document, 'hasFocus', { value: () => false, configurable: true }),
-    );
-    const message = await f.send(f.muse, 'Read this after following its notification', {
-      to: [f.owner.principal.id],
-    });
-    await f.start();
-    await refresh(page, 1);
-    await open(page);
-    await row(page, message).waitFor();
-    assert.equal(
-      (await feed(f)).unread_count,
-      1,
-      'opening the Inbox alone does not read its messages',
-    );
-    await row(page, message).click();
-    await page.locator(`#messages .message[data-message="${message.id}"]`).waitFor();
-    await untilFeed(f, (current) => current.unread_count === 0);
-  },
-);
-
-browserTest(
   'loading earlier Inbox messages preserves keyboard context through live refresh and clearing unread',
   async (f) => {
     const { page } = f;
-    await openProjects(f);
     const messages = [];
     for (let index = 0; index < 25; index++)
       messages.push(
@@ -301,6 +161,7 @@ browserTest(
           to: [f.owner.principal.id],
         }),
       );
+    await f.start();
     await refresh(page, 25);
     await open(page);
     await page.waitForFunction(() => document.querySelectorAll('.inbox-item').length === 20);

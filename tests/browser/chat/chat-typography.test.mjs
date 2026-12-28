@@ -1,11 +1,6 @@
 import { seedProjectChannel } from '../../helpers/project-channel.mjs';
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  browserTest,
-  nativeBrowserFixture as fixture,
-  topicButton,
-} from '../../helpers/native-browser.mjs';
+import { browserTest, topicButton } from '../../helpers/native-browser.mjs';
 import { captureProof, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 import { waitForTopicEntrance } from '../../helpers/chat-browser.mjs';
 
@@ -162,50 +157,48 @@ async function assertInter(page, selector) {
   await cdp.detach();
 }
 
-test('sign-in, app connections, Help and Settings render the same bundled type as chat', async (t) => {
-  const { page, base, start } = await fixture(t);
-  await page.setViewportSize({ width: 320, height: 640 });
-  for (const [path, selector] of [
-    ['/manage.html', '#auth-submit'],
-    ['/mcp-connect.html', '#page-title'],
-    ['/guide.html', '.help-content h1'],
-    ['/agents.html', '.agent-info strong'],
-    ['/agents.html#connect-agent', '#connect-title'],
-    ['/agents.html#instructions', '.instruction-preview p'],
-    ['/agents.html#access', '#account-name'],
-  ]) {
-    if (path === '/agents.html') await start();
-    await page.goto(base + path);
-    await assertInter(page, selector);
-    if (path.endsWith('#connect-agent')) {
-      await page.click('[data-host="codex"]');
-      await assertInter(page, '#create-agent');
-      await assertInter(page, '#new-agent-form label');
-    }
-    await assertNoHorizontalOverflow(page, path);
-  }
-});
-
 browserTest(
-  'the self-hosted Inter font is served as WOFF2 and actually renders message glyphs',
-  { timeout: 30000 },
-  async ({ page, muse, send, start, base }) => {
-    await send(muse, 'Reliable context, thoughtfully shared.');
+  'the app serves licensed WOFF2 and renders Inter on every entry page',
+  async ({ page, base, start, send, muse }) => {
+    await send(muse, 'A sample message.');
     const downloaded = page.waitForResponse(
       (response) => new URL(response.url()).pathname === '/InterVariable.woff2',
     );
-    await start();
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto(base + '/manage.html');
+    await assertInter(page, '#auth-submit');
     const font = await downloaded;
     assert.equal(font.status(), 200);
     assert.match(font.headers()['content-type'], /font\/woff2/);
     const bytes = await font.body();
     assert.equal(bytes.subarray(0, 4).toString('ascii'), 'wOF2');
     assert.ok(bytes.length > 10000);
-    await assertInter(page, '#messages .message-text');
     const license = await page.request.get(base + '/Inter-LICENSE.txt');
     assert.equal(license.status(), 200);
     assert.match(license.headers()['content-type'], /^text\/plain/);
     assert.match(await license.text(), /SIL OPEN FONT LICENSE/i);
+    await assertNoHorizontalOverflow(page, '/manage.html');
+    for (const [path, selector] of [
+      ['/mcp-connect.html', '#page-title'],
+      ['/guide.html', '.help-content h1'],
+      ['/agents.html', '.agent-info strong'],
+      ['/agents.html#connect-agent', '#connect-title'],
+      ['/agents.html#instructions', '.instruction-preview p'],
+      ['/agents.html#access', '#account-name'],
+    ]) {
+      if (path === '/agents.html') {
+        await start();
+        await assertInter(page, '#messages .message-text');
+      }
+      await page.goto(base + path);
+      await assertInter(page, selector);
+      if (path.endsWith('#connect-agent')) {
+        await page.click('[data-host="codex"]');
+        await assertInter(page, '#create-agent');
+        await assertInter(page, '#new-agent-form label');
+      }
+      await assertNoHorizontalOverflow(page, path);
+    }
   },
 );
 

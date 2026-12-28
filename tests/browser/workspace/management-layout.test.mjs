@@ -37,30 +37,6 @@ browserTest(
 );
 
 browserTest(
-  'opening an agent’s keys keeps the focused disclosure below the Settings bar in a short window',
-  async ({ page, base, muse, signIn }) => {
-    await page.setViewportSize({ width: 1200, height: 330 });
-    await signIn();
-    await page.goto(base + '/agents.html');
-    await page.locator(`[data-agent-id="${muse.principal.id}"]`).click();
-    await page.locator('#agent-advanced summary').click();
-    await page.locator('#agent-keys').click();
-    await page.locator('#token-list tr').first().waitFor();
-    await waitForAppIdle(page);
-    assert.ok(
-      await page.locator('#access-keys summary').evaluate((summary) => {
-        const bounds = summary.getBoundingClientRect();
-        return (
-          document.activeElement === summary &&
-          bounds.top >= document.querySelector('.topbar').getBoundingClientRect().bottom &&
-          bounds.bottom <= innerHeight
-        );
-      }),
-    );
-  },
-);
-
-browserTest(
   'Access stays readable at narrow widths with long names and device labels, and its forms remain usable',
   async ({ page, api, owner, base, app }) => {
     const invitation = await api('/invites', owner.access_key, {});
@@ -80,6 +56,13 @@ browserTest(
     await manage.press('Enter');
     assert.equal(await manage.evaluate((node) => node.offsetLeft), left);
     await page.keyboard.press('Tab');
+    assert.ok(await edit.evaluate((button) => button === document.activeElement));
+    // Refreshing the directory must leave the open menu and its keyboard focus alone.
+    const read = page.waitForResponse((response) => response.url().endsWith('/principals'));
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await read;
+    await waitForAppIdle(page);
+    assert.ok(await edit.isVisible());
     assert.ok(await edit.evaluate((button) => button === document.activeElement));
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Space');

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { messagePosted } from '../../helpers/chat-browser.mjs';
 
 import {
   routeOnce,
@@ -140,11 +141,7 @@ browserTest(
         assert.equal(await pending.locator('[data-receipt-message]').count(), 0);
         assert.equal(await savedCount(f, content), 0, 'a visual preview creates no server message');
         assert.deepEqual(metadata, [], 'a pending row at the end needs no metadata refresh');
-        const response = page.waitForResponse(
-          (result) =>
-            new URL(result.url()).pathname === '/api/v1/messages' &&
-            result.request().method() === 'POST',
-        );
+        const response = page.waitForResponse(messagePosted);
         held.release();
         const confirmed = (await (await response).json()).message;
         await messageRow(page, confirmed, scope).waitFor();
@@ -199,11 +196,7 @@ browserTest(
     await failed.waitFor();
     assert.match(await failed.innerText(), /Send not confirmed/);
     assert.equal(await savedCount(f, content), 0);
-    const response = page.waitForResponse(
-      (result) =>
-        new URL(result.url()).pathname === '/api/v1/messages' &&
-        result.request().method() === 'POST',
-    );
+    const response = page.waitForResponse(messagePosted);
     await failed.locator('.message-send-retry').click();
     const saved = (await (await response).json()).message;
     await messageRow(page, saved).waitFor();
@@ -223,6 +216,21 @@ browserTest(
   { timeout: 30000 },
   async (f) => {
     const { page } = f;
+    await page.addInitScript(() => {
+      const send = window.fetch;
+      window.posts = [];
+      window.fetch = (input, options) => {
+        if (
+          new URL(input, location.href).pathname === '/api/v1/messages' &&
+          options?.method === 'POST'
+        )
+          window.posts.push({
+            preview: !!document.querySelector('#messages [data-send-key]'),
+            keyed: new Headers(options.headers).has('Idempotency-Key'),
+          });
+        return send(input, options);
+      };
+    });
     await f.start();
     assert.ok(f.app.browsers.clients.size > 0, 'the browser has a native live subscription');
     const held = await holdRequest(page, '**/api/v1/messages', { afterFetch: true });
@@ -231,6 +239,11 @@ browserTest(
       await page.locator('#main-message').fill(content);
       await page.locator('#main-message').press('Enter');
       const { message: saved } = await (await held.requested).json();
+      assert.deepEqual(
+        await page.evaluate(() => window.posts),
+        [{ preview: false, keyed: true }],
+        'delivery starts before painting the preview',
+      );
       await messageRow(page, saved).waitFor({ timeout: 7000 });
       assert.equal(
         await page.locator('#messages [data-send-key]').count(),
@@ -580,8 +593,11 @@ browserTest(
       await verifyFooter();
 
       await captureProof(page, 'design-details/failed-send-mobile-320.png');
+      const sent = page.waitForResponse(messagePosted);
       await page.locator('#main-send').click();
       await page.waitForFunction(() => document.querySelector('#main-message').value === '');
+      assert.deepEqual((await (await sent).json()).message.mentions, [muse.principal.id]);
+      assert.equal(await page.locator('#main-attention-label').innerText(), 'Notify: Everyone');
       assert.equal(
         await page.locator('#main-attention-label').getAttribute('aria-disabled'),
         'false',

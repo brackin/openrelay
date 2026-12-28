@@ -6,6 +6,7 @@ browserTest(
   { timeout: 30000 },
   async (f) => {
     const { page } = f;
+    await page.clock.install();
     await page.addInitScript(() => {
       const Source = window.EventSource;
       window.liveFrames = [];
@@ -26,7 +27,8 @@ browserTest(
     await page.waitForFunction(() => window.liveFrames.includes('ready'));
     await waitForAppIdle(page);
     const baseline = probes;
-    await page.waitForTimeout(2500);
+    await page.clock.fastForward(2500);
+    await waitForAppIdle(page);
     assert.equal(probes, baseline, 'healthy chat does not keep the old two-second polling loop');
     const message = await f.send(f.muse, 'A live update delivered over the open connection');
     await page

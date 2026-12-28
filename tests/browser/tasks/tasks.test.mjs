@@ -2,7 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { routeOnce, nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  holdRequest,
+  routeOnce,
+  nativeBrowserFixture,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 import { assertNoHorizontalOverflow, componentPage } from '../../helpers/browser.mjs';
 
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
@@ -50,6 +55,13 @@ async function mutation(f, id, action, fields = {}, key = f.owner.access_key) {
   assert.equal(response.status, 200, await response.clone().text());
   return response.json();
 }
+async function taskFromMessage(f, text) {
+  const message = await f.send(f.owner, text, { notify: 'all' });
+  const row = f.page.locator(`#messages > [data-message="${message.id}"]`);
+  await row.hover();
+  await row.getByRole('button', { name: 'Create task from message' }).click();
+  return message;
+}
 async function create(page, { title = 'Prepare a short research brief', owner } = {}) {
   await button(page, 'New task').click();
   await page.locator('#task-title-input').fill(title);
@@ -68,6 +80,7 @@ test(
     const f = await fixture(t),
       { page } = f;
     await tasks(page);
+    await page.locator('.tasks-empty', { hasText: 'No open tasks' }).waitFor();
     const add = button(page, 'New task');
     await page.setViewportSize({ width: 390, height: 844 });
     const target = await add.boundingBox();
@@ -288,12 +301,7 @@ test('an unfinished edit does not hide the next task drafted from chat', async (
   await title.fill('Keep my edit');
   await page.keyboard.press('Escape');
   await page.locator('#team-link').click();
-  const message = await f.send(f.owner, 'Another request', {
-    notify: 'all',
-  });
-  const row = page.locator(`[data-message="${message.id}"]`).first();
-  await row.hover();
-  await row.getByRole('button', { name: 'Create task from message' }).click();
+  const message = await taskFromMessage(f, 'Another request');
   await title.fill('Follow up in Team');
   await page.keyboard.press('Escape');
   await page.reload();
@@ -318,16 +326,7 @@ test(
   async (t) => {
     const f = await fixture(t),
       { page } = f;
-    const source = await f.send(f.owner, 'Someone compare the hotels', {
-      notify: 'all',
-    });
-    await page.locator(`[data-message="${source.id}"]`).first().waitFor();
-    await page.locator(`[data-message="${source.id}"]`).first().hover();
-    await page
-      .locator(`[data-message="${source.id}"]`)
-      .first()
-      .getByRole('button', { name: 'Create task from message' })
-      .click();
+    const source = await taskFromMessage(f, 'Someone compare the hotels');
     await page.locator('#task-title-input').fill('Compare hotels');
     assert.equal(
       await page.locator('#task-assignment-hint').innerText(),
@@ -452,7 +451,6 @@ test(
     assert.equal(task.source_message_id, null, 'creation from Tasks invents no chat source');
     await button(page, 'Accept task').click();
     await dialogButton(page, 'Accept task').click();
-    await button(page, 'Complete with result').waitFor();
     await button(page, 'Complete with result').click();
     await dialogButton(page, 'Complete with result').click();
     assert.equal((await f.api('/tasks/' + id, f.owner.access_key)).task.status, 'accepted');
@@ -481,16 +479,7 @@ test(
   async (t) => {
     const f = await fixture(t),
       { page } = f;
-    const source = await f.send(f.owner, 'Please check the trip timing', {
-      notify: 'all',
-    });
-    await page.locator(`[data-message="${source.id}"]`).first().waitFor();
-    await page.locator(`[data-message="${source.id}"]`).first().hover();
-    await page
-      .locator(`[data-message="${source.id}"]`)
-      .first()
-      .getByRole('button', { name: 'Create task from message' })
-      .click();
+    const source = await taskFromMessage(f, 'Please check the trip timing');
     await page.locator('#task-title-input').fill('Check Paris timing');
     await page.locator('#task-owner-input').selectOption(f.muse.principal.id);
     assert.equal(await page.getByText('Context & visibility', { exact: true }).count(), 0);
@@ -663,7 +652,7 @@ test(
 );
 
 test(
-  'task retries preserve the payload across a dropped and mismatched response and dialogs keep focus',
+  'keyboard task creation validates once and retries a lost or mismatched receipt without duplicates',
   { timeout: 70000 },
   async (t) => {
     const f = await fixture(t),
@@ -683,8 +672,12 @@ test(
       return route.fulfill({ response });
     });
     await button(page, 'New task').click();
-    await page.locator('#task-title-input').fill('Exactly one task');
-    await dialogButton(page, 'Create task').click();
+    const title = page.locator('#task-title-input');
+    await title.press('Meta+Enter');
+    assert.equal((await f.api('/tasks', f.owner.access_key)).items.length, 0);
+    assert.equal(await page.locator('.task-submit-hint').count(), 1);
+    await title.fill('Exactly one task');
+    await page.locator('#task-description-input').press('Meta+Enter');
     await button(page, 'Retry save').click();
     await waitForAppIdle(page);
     assert.equal(await page.locator('.task-dialog').isVisible(), true);
@@ -694,6 +687,9 @@ test(
     assert.equal(attempts.length, 3);
     assert.deepEqual(attempts[1], attempts[0]);
     assert.deepEqual(attempts[2], attempts[0]);
+    const created = (await f.api('/tasks', f.owner.access_key)).items;
+    assert.equal(created.length, 1);
+    assert.equal(created[0].available_to_agents, true);
     for (const width of [1280, 960, 736, 390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -800,7 +796,6 @@ test(
     await tasks(page);
     const id = await create(page, { owner: f.owner.principal.id });
     await mutation(f, id, 'accept');
-    await button(page, 'Complete with result').waitFor();
     await button(page, 'Complete with result').click();
     await page.locator('#task-action-text').fill('My carefully checked result.');
     await mutation(f, id, '', {
@@ -925,27 +920,6 @@ test('a failed task save can be resumed immediately and a rejected retry returns
   assert.equal(attempts, 2);
 });
 
-test(
-  'task shortcut validates required fields and creates only once',
-  { timeout: 70000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
-    await tasks(page);
-    await button(page, 'New task').click();
-    await page.locator('#task-title-input').press('Meta+Enter');
-    assert.equal((await f.api('/tasks', f.owner.access_key)).items.length, 0);
-    assert.equal(await page.locator('.task-submit-hint').count(), 1);
-    assert.equal(await page.locator('.task-placement').count(), 0);
-    await page.locator('#task-title-input').fill('Keyboard-created task');
-    await page.locator('#task-description-input').press('Meta+Enter');
-    await page.locator('.task-dialog').waitFor({ state: 'hidden' });
-    const items = (await f.api('/tasks', f.owner.access_key)).items;
-    assert.equal(items.length, 1);
-    assert.equal(items[0].available_to_agents, true);
-  },
-);
-
 test('switching tasks keeps the live rows and ignores an older detail still loading', async (t) => {
   const f = await fixture(t);
   const { page } = f;
@@ -959,24 +933,18 @@ test('switching tasks keeps the live rows and ignores an older detail still load
   page.on('request', (request) => {
     if (new URL(request.url()).pathname === '/api/v1/tasks') listCalls.push(request.url());
   });
-  const held = Promise.withResolvers();
-  const started = Promise.withResolvers();
-  await page.route('**/api/v1/tasks/' + first.id, async (route) => {
-    started.resolve();
-    await held.promise;
-    await route.continue();
-  });
+  const held = await holdRequest(page, '**/api/v1/tasks/' + first.id);
   const node = await row(second).elementHandle();
   try {
     await row(first).click();
-    await started.promise;
+    await held.requested;
     await row(second).click();
     await page
       .locator('.task-detail h2')
       .filter({ hasText: second.title })
       .waitFor({ timeout: 5000 });
   } finally {
-    held.resolve();
+    held.release();
   }
   await waitForAppIdle(page);
   assert.equal(await page.locator('.task-detail h2').textContent(), second.title);
@@ -1267,10 +1235,11 @@ test('without agents a new task starts with me and offers a deliberate future as
   assert.equal((await (await saved).json()).task.requested_to, owner.principal.id);
 });
 
-test('a failed filter change clears rows and pagination from the previous filter', async (t) => {
-  const f = await fixture(t),
+test('Tasks retries an incomplete list and clears old rows and pagination on a failed filter change', async (t) => {
+  const f = await nativeBrowserFixture(t),
     { page } = f;
   await f.api('/tasks', f.owner.access_key, { title: 'Still open' });
+  await f.start();
   await page.route('**/api/v1/tasks?*', async (route) => {
     if (new URL(route.request().url()).searchParams.get('status') === 'done')
       return route.fulfill({ status: 503, json: { error: { message: 'Try again' } } });
@@ -1280,21 +1249,16 @@ test('a failed filter change clears rows and pagination from the previous filter
       json: { ...(await response.json()), has_more: true },
     });
   });
-  await tasks(page);
-  await page.locator('.task-load-more').waitFor();
-  await page.click('.tasks-tab[data-filter="done"]');
-  await page.locator('.tasks-status.is-error').waitFor();
-  assert.equal(await page.locator('[data-task-row], .task-load-more').count(), 0);
-});
-
-test('a Tasks response with no items field reports a load error', async (t) => {
-  const { page } = await fixture(t);
   await routeOnce(page, '**/api/v1/tasks?*', (route) =>
     route.fulfill({ json: { has_more: false } }),
   );
   await tasks(page);
-  assert.equal(await page.locator('.tasks-status.is-error').isVisible(), true);
+  await page.locator('.tasks-status.is-error').waitFor();
   await button(page, 'Retry loading tasks').click();
-  await page.locator('.tasks-empty', { hasText: 'No open tasks' }).waitFor();
+  await page.locator('.task-load-more').waitFor();
+  await page.locator('[data-task-row]', { hasText: 'Still open' }).waitFor();
   assert.equal(await page.locator('.tasks-status.is-error').isVisible(), false);
+  await page.click('.tasks-tab[data-filter="done"]');
+  await page.locator('.tasks-status.is-error').waitFor();
+  assert.equal(await page.locator('[data-task-row], .task-load-more').count(), 0);
 });

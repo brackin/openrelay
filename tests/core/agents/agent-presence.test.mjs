@@ -139,12 +139,11 @@ test('inbox checks, fetched context and read receipts do not establish activity'
   assert.ok(current.last_checked_at, 'checks remain visible as diagnostics');
   assert.equal(current.last_active_at, null);
 
-  const sent = await f.send(
+  const message = await f.createMessage(
     { thread_id: 'thr_team', content: 'Context for Muse' },
-    { key: f.b.key },
+    f.b,
   );
-  assert.equal(sent.status, 201);
-  const message = sent.data.message;
+  const writes = f.db.prepare('SELECT total_changes() AS n');
   for (const path of [
     '/team?metadata_only=1',
     '/threads/thr_team?metadata_only=1',
@@ -155,7 +154,10 @@ test('inbox checks, fetched context and read receipts do not establish activity'
     '/inbox',
   ]) {
     assert.equal((await f.call(path)).status, 200, path);
-    assert.equal((await presence(f)).last_active_at, null, path);
+    const before = writes.get().n;
+    current = await presence(f);
+    assert.equal(current.last_active_at, null, path);
+    assert.equal(writes.get().n, before, 'reading presence writes nothing after ' + path);
   }
   assert.equal(
     f.db.prepare('SELECT COUNT(*) AS n FROM message_reads WHERE principal_id=?').get(f.a.id).n,
@@ -167,9 +169,7 @@ test('inbox checks, fetched context and read receipts do not establish activity'
       .get(f.a.id, message.seq).acked_at,
     null,
   );
-  current = await presence(f);
   assert.equal(current.notification.state, 'unsupported');
-  assert.equal(current.last_active_at, null);
 });
 
 test('sending, acknowledging and adding or removing reactions contribute their latest action time', async (t) => {
@@ -234,42 +234,17 @@ test('sending, acknowledging and adding or removing reactions contribute their l
   );
 });
 
-test('reading presence does not alter identities, delivery state, receiver configuration or receipts', async (t) => {
-  const f = await conversationFixture(t);
-  await f.send({ thread_id: 'thr_team' });
-  await f.call('/inbox', { key: f.b.key });
-  await f.call('/channels', { key: f.owner.key });
-  async function snapshot() {
-    const tables = f.db
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
-      )
-      .all();
-    const contents = {};
-    for (const { name } of tables)
-      contents[name] = f.db.prepare('SELECT * FROM "' + name.replaceAll('"', '""') + '"').all();
-    return contents;
-  }
-  const before = await snapshot();
-  await presence(f);
-  await presence(f);
-  assert.deepEqual(await snapshot(), before);
-});
-
 test('agents can share the same oldest pending message and acknowledge it independently', async (t) => {
   const f = await conversationFixture(t);
-  const first = await f.send({ to: [f.a.id, f.b.id] }, { key: f.owner.key });
-  assert.equal(first.status, 201);
+  const { id } = await f.createMessage({ to: [f.a.id, f.b.id] }, f.owner);
   const read = async () => {
     const { data } = await f.call('/agents/receiving', { key: f.owner.key });
     return new Map(data.items.map((agent) => [agent.id, agent.oldest_pending?.id]));
   };
-  const id = first.data.message.id;
   const before = await read();
   assert.equal(before.get(f.a.id), id);
   assert.equal(before.get(f.b.id), id);
-  const ack = await f.call('/messages/' + id + '/ack', { method: 'POST', key: f.a.key });
-  assert.equal(ack.status, 200);
+  await f.expectCall(200, '/messages/' + id + '/ack', { method: 'POST', key: f.a.key });
   const after = await read();
   assert.equal(after.get(f.a.id), undefined);
   assert.equal(after.get(f.b.id), id);

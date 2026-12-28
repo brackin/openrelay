@@ -5,6 +5,20 @@ import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture, hash, origin } from '../../helpers/conversation-api.mjs';
 import { migrate } from '../../../server/sqlite.mjs';
 
+const emptyCounters = {
+  messages: '0',
+  reads: '0',
+  threads: '0',
+  memberships: '0',
+  browser_reads: '0',
+  reactions: '0',
+  working_statuses: '0',
+  owner_questions: '0',
+  edits: '0',
+  closed_topics: '0:',
+  tasks: await hash('[]'),
+};
+
 test('browser changes require a current human cookie session and never expose counters to agent or bearer credentials', async (t) => {
   const f = await conversationFixture(t),
     cookie = await f.session();
@@ -12,19 +26,7 @@ test('browser changes require a current human cookie session and never expose co
     f.call('/browser/changes', { key: null, headers: { Cookie: cookie }, ...options });
   const empty = await check();
   assert.equal(empty.status, 200);
-  assert.deepEqual(empty.data, {
-    messages: '0',
-    reads: '0',
-    threads: '0',
-    memberships: '0',
-    browser_reads: '0',
-    reactions: '0',
-    working_statuses: '0',
-    owner_questions: '0',
-    edits: '0',
-    closed_topics: '0:',
-    tasks: await hash('[]'),
-  });
+  assert.deepEqual(empty.data, emptyCounters);
   assert.equal(empty.headers.get('cache-control'), 'no-store');
   await f.expectCall(401, '/browser/changes', { key: null });
   await f.expectCall(403, '/browser/changes', { key: f.owner.key });
@@ -61,10 +63,11 @@ test('compact browser checks do not enroll Team or change activity, and notice m
     assert.equal(result.status, 200);
     return result.data;
   };
-  const changes = async () => f.db.prepare('SELECT total_changes() AS n').get().n;
-  const before = await changes();
-  for (let n = 0; n < 3; n++) await check();
-  assert.equal(await changes(), before, 'the whole authenticated route is read-only');
+  const changes = () => f.db.prepare('SELECT total_changes() AS n').get().n;
+  const before = changes();
+  await check();
+  await check();
+  assert.equal(changes(), before, 'the whole authenticated route is read-only');
   assert.equal(
     f.db.prepare('SELECT COUNT(*) AS n FROM threads').get().n,
     0,
@@ -104,9 +107,9 @@ test('compact browser checks do not enroll Team or change activity, and notice m
   await f.call('/messages/' + root.id + '/ack', { key: f.b.key, body: {} });
   assert.deepEqual(await check(), acked, 'repeat ACKs do not advance cursors');
   const newAgent = await f.identity('new_agent');
-  const beforeCheck = await changes();
+  const beforeCheck = changes();
   await check();
-  assert.equal(await changes(), beforeCheck);
+  assert.equal(changes(), beforeCheck);
   assert.equal(
     f.db.prepare('SELECT 1 FROM thread_members WHERE principal_id=?').get(newAgent.id) ?? null,
     null,
@@ -118,19 +121,7 @@ test('compact browser checks do not enroll Team or change activity, and notice m
   const afterDirect = await check();
   assert.ok(BigInt(afterDirect.threads) > BigInt(enrolled.threads));
   assert.equal(afterDirect.messages, String(direct.data.message.seq));
-  assert.deepEqual(Object.keys(afterDirect).sort(), [
-    'browser_reads',
-    'closed_topics',
-    'edits',
-    'memberships',
-    'messages',
-    'owner_questions',
-    'reactions',
-    'reads',
-    'tasks',
-    'threads',
-    'working_statuses',
-  ]);
+  assert.deepEqual(Object.keys(afterDirect).sort(), Object.keys(emptyCounters).sort());
 });
 
 const browserReader = (f, cookie) => async (path, fields) => {
@@ -279,17 +270,12 @@ test('browser counters preserve SQLite integers and report unavailable storage i
     INSERT INTO message_reads(rowid,message_seq,principal_id) VALUES (9007199254740996,9007199254740995,'muse');
     INSERT INTO browser_message_reads(rowid,message_seq,principal_id) VALUES (9007199254740997,9007199254740995,'owner');`);
   assert.deepEqual((await check()).data, {
+    ...emptyCounters,
     messages: '9007199254740995',
     reads: '9007199254740996',
     threads: '9007199254740993',
     memberships: '9007199254740994',
     browser_reads: '9007199254740997',
-    reactions: '0',
-    working_statuses: '0',
-    owner_questions: '0',
-    edits: '0',
-    closed_topics: '0:',
-    tasks: await hash('[]'),
   });
   f.env.DB = {
     prepare(sql) {

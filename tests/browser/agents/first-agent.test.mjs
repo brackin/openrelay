@@ -7,12 +7,11 @@ async function workspace(t) {
   const f = await nativeBrowserFixture(t, { initialize: false });
   const { page, base, setupSecret } = f;
   page.setDefaultTimeout(9500);
-  await page.goto(base + '/');
-  await page.fill('#auth-name', 'Owner');
-  await page.fill('#auth-key', setupSecret);
-  await page.click('#auth-submit');
-  const key = await page.inputValue('#field-secret');
-  await page.click('#modal-submit');
+  const { access_key: key } = await f.api('/setup', null, {
+    name: 'Owner',
+    setup_secret: setupSecret,
+  });
+  await page.goto(base + '/#access_key=' + key);
   await page.waitForSelector('#first-agent-connect');
   return { ...f, key };
 }
@@ -524,7 +523,8 @@ test('multiple simultaneous MCP joins require choosing the intended agent', asyn
 });
 
 test('editing an older workspace starts with its published instructions', async (t) => {
-  const { page, base } = await workspace(t);
+  const { page, base, signIn } = await nativeBrowserFixture(t);
+  await signIn();
   const instructions = 'Ask before changing a shared deadline.';
   await page.route('**/api/v1/coordination', (route) =>
     route.fulfill({

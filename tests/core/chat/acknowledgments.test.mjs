@@ -2,11 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
 
-async function deliver(f, recipient = f.b) {
-  const sent = await f.send({ to: [recipient.id] });
-  assert.equal(sent.status, 201);
-  return sent.data.message;
-}
+const deliver = (f, recipient = f.b) => f.createMessage({ to: [recipient.id] });
 
 test('a failed 50-message ACK rolls the whole batch back and can be retried', async (t) => {
   const f = await conversationFixture(t);

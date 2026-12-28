@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { delimiter, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { serveCli } from '../../helpers/cli.mjs';
+import { cliEnv, cliFixture, runCli, serveCli } from '../../helpers/cli.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { runtimeRecipe } from '../../../scripts/listener/recipes.mjs';
 import {
@@ -25,6 +25,7 @@ test('setup validates interval boundaries and keeps workspace overrides local', 
     assert.throws(() => setupOptions(['--every', value]), /Use (setup|an interval)/);
   assert.throws(() => setupOptions(['--runtime', 'unknown']), /Use setup/);
   assert.throws(() => setupOptions(['--workspace', '--every', '1m']), /Missing --workspace/);
+  assert.throws(() => setupOptions(['--workspace', '/a', '--workspace', '/b']), /Duplicate/);
 });
 
 test('the selected skill directory respects explicit, host and runtime paths in that order', () => {
@@ -43,7 +44,48 @@ test('the selected skill directory respects explicit, host and runtime paths in 
   assert.equal(skillDirectory({ runtime: 'codex', env, target: '/chosen' }), '/chosen');
 });
 
-test('a new interval replaces a profile default and survives the next automatic setup', async (t) => {
+test('coordination CLI uses the selected private profile and only reads', async (t) => {
+  const calls = [];
+  const { root: directory, url } = await cliFixture(t, (req, res) => {
+    calls.push({ method: req.method, auth: req.headers.authorization });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(
+      JSON.stringify({
+        version: 3,
+        ...(req.url.endsWith('/coordination')
+          ? { instructions: 'Use short targeted questions.' }
+          : {}),
+      }),
+    );
+  });
+  const profile = join(directory, 'identity.json');
+  const identity = {
+    url,
+    token: 'fixture-only-private-key',
+    principal_id: 'agt_peer',
+    receiving: { mode: 'manual' },
+  };
+  await writeFile(profile, JSON.stringify(identity), { mode: 0o600 });
+  const run = async (args) => {
+    const { code, stdout, stderr } = await runCli(args, 'cli/openrelay.mjs', {
+      ...cliEnv(directory),
+      OPENRELAY_CONFIG: profile,
+    });
+    assert.equal(code, 0, stderr);
+    assert.ok(!stdout.includes(identity.token));
+    return JSON.parse(stdout);
+  };
+  assert.equal((await run(['coordination'])).version, 3);
+  assert.equal((await run(['coordination', 'check'])).version, 3);
+  assert.deepEqual(
+    calls.map((call) => call.method),
+    ['GET', 'GET'],
+  );
+  assert.ok(calls.every((call) => call.auth === 'Bearer ' + identity.token));
+  assert.deepEqual(JSON.parse(await readFile(profile, 'utf8')), identity);
+});
+
+test('a restored manual profile stays manual until a new interval overrides it', async (t) => {
   const home = await tempDirectory(t, 'openrelay-preference-');
   const profile = join(home, 'config.json');
   const identity = {
@@ -59,7 +101,14 @@ test('a new interval replaces a profile default and survives the next automatic 
     skillSource: resolve('skills/openrelay/SKILL.md'),
     env: { HOME: home, PATH: '' },
   };
-  assert.equal((await onboard(args)).status, 'manual');
+  const restored = await onboard(args);
+  assert.equal(restored.status, 'manual');
+  assert.deepEqual(restored.receiving, identity.receiving);
+  assert.deepEqual(
+    JSON.parse(await readFile(profile + '.onboarding.json', 'utf8')).receiving,
+    identity.receiving,
+  );
+  assert.deepEqual(JSON.parse(await readFile(profile, 'utf8')), identity);
   const preference = { mode: 'interval', minutes: 15 };
   const explicit = await onboard({ ...args, preference });
   assert.equal(explicit.status, 'native_wake_required');

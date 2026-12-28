@@ -9,113 +9,77 @@ import { promisify } from 'node:util';
 import { checkWorkspace } from '../../../scripts/smoke-workspace.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 
-async function setup(t) {
-  const cwd = await tempDirectory(t, 'openrelay-setup-');
-  return {
+const exec = promisify(execFile);
+const workspace = (t) => tempDirectory(t, 'openrelay-setup-');
+const setup = (cwd, file) =>
+  exec(process.execPath, [resolve('scripts/setup-local.mjs')], {
     cwd,
-    file: join(cwd, '.dev.vars'),
-    run: () => promisify(execFile)(process.execPath, [resolve('scripts/setup-local.mjs')], { cwd }),
-  };
-}
+    env: { PATH: process.env.PATH, OPENRELAY_ENV_FILE: file },
+  });
 
-test('first setup creates a private secret once without printing it', async (t) => {
-  const { file, run } = await setup(t);
-  const logs = await Promise.all([run(), run()]);
+test('concurrent setup creates one private secret and later runs preserve the complete configuration', async (t) => {
+  const cwd = await workspace(t);
+  const file = join(cwd, '.dev.vars');
+  const logs = await Promise.all([setup(cwd), setup(cwd)]);
   const contents = await readFile(file, 'utf8');
   assert.match(contents, /^SETUP_SECRET=[a-f0-9]{64}\n$/);
   if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o077, 0);
   assert.equal(logs.filter(({ stdout }) => stdout.includes('Created')).length, 1);
+  const config = 'PORT=3001\n' + contents;
+  await writeFile(file, config);
+  logs.push(await setup(cwd));
+  assert.equal(await readFile(file, 'utf8'), config);
   const secret = contents.trim().split('=')[1];
   for (const { stdout, stderr } of logs) assert.ok(!(stdout + stderr).includes(secret));
 });
 
-test('setup preserves the complete existing configuration', async (t) => {
-  const { file, run } = await setup(t);
-  const config = 'PORT=3001\nSETUP_SECRET=existing-disposable-test-secret\n';
-  await writeFile(file, config);
-  const { stdout, stderr } = await run();
-  assert.equal(await readFile(file, 'utf8'), config);
-  assert.doesNotMatch(stdout + stderr, /existing-disposable/);
-});
-
 test('a directory is not a usable environment file', async (t) => {
-  const { file, run } = await setup(t);
-  await mkdir(file);
-  await assert.rejects(run());
+  const cwd = await workspace(t);
+  await mkdir(join(cwd, '.dev.vars'));
+  await assert.rejects(setup(cwd));
 });
 
-test('local launch checks the installation and preserves an invalid configuration without exposing it', async (t) => {
-  const { cwd } = await setup(t);
+test('local launch checks the build and respects the default and custom environment files', async (t) => {
+  const cwd = await workspace(t);
   const root = join(cwd, 'New workspace');
   const start = join(root, 'server/start.mjs');
   for (const folder of ['server', 'scripts', 'dist/server'])
     await mkdir(join(root, folder), { recursive: true });
   await copyFile('server/start.mjs', start);
   await copyFile('scripts/setup-local.mjs', join(root, 'scripts/setup-local.mjs'));
-  const launch = () =>
-    promisify(execFile)(process.execPath, [start, '--local'], {
+  const launch = (file) =>
+    exec(process.execPath, [start, '--local'], {
       cwd,
-      env: { PATH: process.env.PATH },
+      env: { PATH: process.env.PATH, OPENRELAY_ENV_FILE: file },
     });
   await assert.rejects(launch(), { stderr: /Server build missing/ });
   const file = join(root, '.dev.vars');
   await assert.rejects(stat(file), { code: 'ENOENT' });
   await writeFile(join(root, 'dist/server/worker.mjs'), 'throw Error("Should not load")');
-  const config = 'SETUP_SECRET=short-sentinel\n';
-  await writeFile(file, config);
-  await assert.rejects(launch(), (error) => {
-    assert.match(error.stderr, /Check SETUP_SECRET/);
-    assert.doesNotMatch(error.stdout + error.stderr, /short-sentinel/);
-    return true;
-  });
-  assert.equal(await readFile(file, 'utf8'), config);
+  const rejectInvalid = async (target, override) => {
+    const config = 'SETUP_SECRET=short-sentinel\n';
+    await writeFile(target, config);
+    await assert.rejects(launch(override), (error) => {
+      assert.match(error.stderr, /Check SETUP_SECRET/);
+      assert.doesNotMatch(error.stdout + error.stderr, /short-sentinel/);
+      return true;
+    });
+    assert.equal(await readFile(target, 'utf8'), config);
+  };
+  await rejectInvalid(file);
   await assert.rejects(stat(join(cwd, '.dev.vars')), { code: 'ENOENT' });
-});
 
-test('OPENRELAY_ENV_FILE writes a private secret in a nested directory and works with --local', async (t) => {
-  const { cwd } = await setup(t);
-  const envFile = join(cwd, 'nested', 'data', '.dev.vars');
-  const { stdout, stderr } = await promisify(execFile)(
-    process.execPath,
-    [resolve('scripts/setup-local.mjs')],
-    { cwd, env: { PATH: process.env.PATH, OPENRELAY_ENV_FILE: envFile } },
-  );
+  // A relative override resolves from the launch directory. A valid default
+  // would reach the worker instead of reporting the bad custom secret.
+  await writeFile(file, 'SETUP_SECRET=valid-default-fixture-long-enough\n');
+  const relative = 'nested/data/.dev.vars';
+  const envFile = join(cwd, relative);
+  const { stdout, stderr } = await setup(cwd, envFile);
   const contents = await readFile(envFile, 'utf8');
   assert.match(contents, /^SETUP_SECRET=[a-f0-9]{64}\n$/);
   if (process.platform !== 'win32') assert.equal((await stat(envFile)).mode & 0o077, 0);
-  const secret = contents.trim().split('=')[1];
-  assert.ok(!(stdout + stderr).includes(secret));
-
-  const root = join(cwd, 'workspace');
-  for (const folder of ['server', 'scripts', 'dist/server'])
-    await mkdir(join(root, folder), { recursive: true });
-  await copyFile('server/start.mjs', join(root, 'server/start.mjs'));
-  await copyFile('scripts/setup-local.mjs', join(root, 'scripts/setup-local.mjs'));
-  await writeFile(join(root, 'dist/server/worker.mjs'), 'throw Error("Worker reached")');
-  await writeFile(envFile, 'SETUP_SECRET=too-short\n');
-  await assert.rejects(
-    promisify(execFile)(process.execPath, [join(root, 'server/start.mjs'), '--local'], {
-      cwd,
-      env: { PATH: process.env.PATH, OPENRELAY_ENV_FILE: 'nested/data/.dev.vars' },
-    }),
-    (error) => {
-      assert.match(error.stderr, /Check SETUP_SECRET/);
-      assert.doesNotMatch(error.stdout + error.stderr, /too-short/);
-      return true;
-    },
-  );
-});
-
-test('ensure-server is a no-op when dist/server/worker.mjs already exists', async (t) => {
-  const { cwd } = await setup(t);
-  await mkdir(join(cwd, 'dist/server'), { recursive: true });
-  await writeFile(join(cwd, 'dist/server/worker.mjs'), '// built\n');
-  const { stdout, stderr } = await promisify(execFile)(
-    process.execPath,
-    [resolve('scripts/build/ensure-server.mjs')],
-    { cwd },
-  );
-  assert.equal(stdout + stderr, '');
+  assert.ok(!(stdout + stderr).includes(contents.trim().split('=')[1]));
+  await rejectInvalid(envFile, relative);
 });
 
 test('Docker packaging keeps a non-root runtime, healthcheck and safe loopback Compose defaults', async () => {
@@ -148,7 +112,7 @@ test('Docker packaging keeps a non-root runtime, healthcheck and safe loopback C
 });
 
 test('startup preserves the original workspace and respects an explicit database path', async (t) => {
-  const { cwd } = await setup(t);
+  const cwd = await workspace(t);
   const server = resolve('server/start.mjs');
   const secret = 'disposable-setup-key-for-database-selection';
   const old = join(cwd, 'data/agentgram.sqlite');
@@ -180,7 +144,7 @@ test('startup preserves the original workspace and respects an explicit database
     }
   }
   await assert.rejects(
-    promisify(execFile)(process.execPath, [server], {
+    exec(process.execPath, [server], {
       cwd,
       env: { ...env, AGENTPEERCHAT_DATABASE: old },
     }),
@@ -195,15 +159,15 @@ test('startup preserves the original workspace and respects an explicit database
   assert.equal(await boot({}), true, 'an existing legacy database takes priority when both exist');
 });
 
-test('source builds notice changed inputs and missing browser outputs without Git', async (t) => {
-  const { cwd } = await setup(t);
+test('ensure-server skips packaged builds and detects changed source or missing browser outputs without Git', async (t) => {
+  const cwd = await workspace(t);
   for (const path of ['src', 'public/assets', 'dist/server'])
     await mkdir(join(cwd, path), { recursive: true });
-  for (const path of ['src/index.ts', 'public/assets/example.js', 'dist/server/worker.mjs'])
+  for (const path of ['public/assets/example.js', 'dist/server/worker.mjs'])
     await writeFile(join(cwd, path), 'original');
   const fingerprint = new URL('../../../scripts/build/fingerprint.mjs', import.meta.url);
   const stamp = async () =>
-    promisify(execFile)(
+    exec(
       process.execPath,
       [
         '--input-type=module',
@@ -216,11 +180,13 @@ test('source builds notice changed inputs and missing browser outputs without Gi
   await writeFile(npm, "console.log(process.argv.slice(2).join(' '))");
   const check = async () =>
     (
-      await promisify(execFile)(process.execPath, [resolve('scripts/build/ensure-server.mjs')], {
+      await exec(process.execPath, [resolve('scripts/build/ensure-server.mjs')], {
         cwd,
         env: { ...process.env, npm_execpath: npm },
       })
     ).stdout;
+  assert.equal(await check(), '', 'a packaged worker lacks both source and a build stamp');
+  await writeFile(join(cwd, 'src/index.ts'), 'original');
   await stamp();
   assert.equal(await check(), '');
   await writeFile(join(cwd, 'src/index.ts'), 'changed');

@@ -15,16 +15,15 @@ const reply = (path) => (path === '/push/key' ? { public_key: key } : { ok: true
 const holdBinding = (bound) => async (path, options) =>
   path !== '/push/key' && options.method === 'POST' ? bound.promise : reply(path);
 
-function fixture({ permission = 'granted', stored = [], api = reply } = {}) {
-  const storage = new Map(stored),
+function fixture({ permission = 'granted', api = reply } = {}) {
+  const storage = new Map(),
     events = new Map(),
     workerEvents = new Map(),
     calls = [],
-    states = [],
     pushed = [],
     unauthorized = [];
   const controls = { subscribe: null, request: null, unsubscribe: null },
-    counts = { permission: 0, register: 0, subscribe: 0, unsubscribe: 0 };
+    counts = { permission: 0, subscribe: 0, unsubscribe: 0 };
   let current = null,
     serial = 0;
   const environment = {
@@ -54,7 +53,6 @@ function fixture({ permission = 'granted', stored = [], api = reply } = {}) {
       serviceWorker: {
         addEventListener: (type, listener) => workerEvents.set(type, listener),
         async register() {
-          counts.register++;
           return registration;
         },
       },
@@ -93,7 +91,6 @@ function fixture({ permission = 'granted', stored = [], api = reply } = {}) {
   function make() {
     return new BrowserPush({
       environment,
-      onChange: (state) => states.push(state),
       onPush: (data) => pushed.push(data),
       onUnauthorized: (error) => unauthorized.push(error),
       api: async (path, options = {}) => {
@@ -102,15 +99,13 @@ function fixture({ permission = 'granted', stored = [], api = reply } = {}) {
       },
     });
   }
-  const client = make();
   return {
-    client,
+    client: make(),
     make,
     environment,
     controls,
     counts,
     calls,
-    states,
     storage,
     events,
     workerEvents,
@@ -163,7 +158,7 @@ test('enable requests permission immediately in the user action and waits for se
   );
 });
 
-test('permission alone is not opt-in; saved identity preference restores without prompting', async () => {
+test('a saved opt-in restores silently and its removal overrides the in-memory preference', async () => {
   const f = fixture();
   await f.client.setIdentity(person);
   assert.equal(f.client.status().state, 'off');
@@ -172,6 +167,11 @@ test('permission alone is not opt-in; saved identity preference restores without
   await f.client.setIdentity(person);
   assert.equal(f.client.status().state, 'on');
   assert.equal(f.counts.permission, 0);
+  assert.equal(f.counts.subscribe, 1);
+  f.storage.delete(preference(person.id));
+  await f.client.setIdentity(person);
+  assert.equal(f.client.status().state, 'off');
+  assert.equal(f.current(), null);
   assert.equal(f.counts.subscribe, 1);
 });
 
@@ -329,25 +329,6 @@ test('a foreign or unknown browser subscription is replaced, not attached to a n
   );
 });
 
-test('identity mismatch is not reported as on and a failed unsubscribe remains an explicit error', async () => {
-  const f = fixture({
-    api: async (path, options) => {
-      if (options.method === 'POST')
-        throw Object.assign(new Error('Your account changed.'), { status: 409 });
-      return reply(path);
-    },
-  });
-  await f.client.setIdentity(person);
-  assert.equal(await f.client.enable(), false);
-  assert.equal(f.client.status().state, 'error');
-  assert.equal(f.current(), null);
-  const g = await enabledFixture();
-  g.controls.unsubscribe = () => false;
-  assert.equal(await g.client.disable(), false);
-  assert.equal(g.client.status().state, 'error');
-  assert.match(g.client.status().message, /turn off/);
-});
-
 test('a subscription already removed by another tab is successfully considered off', async () => {
   const f = await enabledFixture();
   f.controls.unsubscribe = async (subscription) => {
@@ -364,6 +345,8 @@ test('an unsuccessful disable is retried on reload and never reported off while 
   const f = await enabledFixture();
   f.controls.unsubscribe = () => false;
   assert.equal(await f.client.disable(), false);
+  assert.equal(f.client.status().state, 'error');
+  assert.match(f.client.status().message, /turn off/);
   assert.ok(f.current());
   const next = f.make();
   await next.setIdentity(person);
@@ -432,15 +415,6 @@ test('retry after an unsuccessful enable preserves the synchronous permission ge
   assert.equal(await retried, true);
   assert.equal(f.client.status().state, 'on');
   assert.equal(f.storage.get(preference(person.id)), 'on');
-});
-
-test('removed persistent preferences do not fall back to stale in-memory opt-in on another page', async () => {
-  const f = await enabledFixture();
-  f.storage.delete(preference(person.id));
-  await f.client.setIdentity(person);
-  assert.equal(f.client.status().state, 'off');
-  assert.equal(f.current(), null);
-  assert.equal(f.counts.subscribe, 1);
 });
 
 test('unauthorized callbacks can reset identity without a stale operation replacing the signed-out state', async () => {
@@ -522,8 +496,9 @@ test('two tabs serialize subscription creation with their shared browser lock', 
   assert.equal(second.status().state, 'on');
 });
 
-test('subscription quota and endpoint conflicts remain actionable errors without signing the user out', async () => {
+test('binding conflicts and quota errors remain retryable without signing the user out', async () => {
   for (const [code, message] of [
+    [undefined, 'Your account changed.'],
     [
       'subscription_limit',
       'Too many browsers. Turn off notifications in another browser and try again.',

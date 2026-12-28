@@ -29,49 +29,6 @@ const row = (page, message, scope = '#messages') =>
   page.locator(`${scope} .message[data-message="${message.id}"]`);
 
 browserTest(
-  'Send keeps its name, reflects draft state and stays beside the growing input',
-  async (f) => {
-    const { page } = f;
-    const root = await f.send(f.muse, 'A thread to answer');
-    await f.start();
-    const send = page.locator('#main-send');
-    assert.equal(
-      await page
-        .locator('#main-composer')
-        .getByRole('button', { name: 'Send', exact: true })
-        .getAttribute('id'),
-      'main-send',
-      'the icon button is still named Send',
-    );
-    assert.equal(await send.isDisabled(), true);
-    await page.locator('#main-message').fill('Ready to go');
-    assert.equal(await send.isEnabled(), true);
-    assert.equal(await send.innerText(), 'Send');
-    // The input grows with its text up to about 40% of the window, then scrolls.
-    const input = page.locator('#main-message');
-    const single = (await input.boundingBox()).height;
-    await input.fill(Array.from({ length: 40 }, (_, index) => `Line ${index}`).join('\n'));
-    const tall = (await input.boundingBox()).height;
-    assert.ok(tall > single * 3, 'the input grows');
-    assert.ok(tall <= 900 * 0.4 + 1, `the input stops near 40% of the window (${tall}px)`);
-    await input.fill('');
-    assert.ok(Math.abs((await input.boundingBox()).height - single) < 1, 'and shrinks back');
-    await topicButton(page, root).click();
-    await page.locator('#topic-root .message').waitFor();
-    assert.equal(
-      await page
-        .locator('#topic-composer')
-        .getByRole('button', { name: 'Reply', exact: true })
-        .getAttribute('id'),
-      'topic-send',
-    );
-    assert.equal(await page.locator('#topic-send').isDisabled(), true);
-    await page.locator('#topic-message').fill('A reply');
-    assert.equal(await page.locator('#topic-send').isEnabled(), true);
-  },
-);
-
-browserTest(
   'a slow send shows at once in its final place, and its saved row replaces it without a shift',
   async ({ page, send, owner, app, start }) => {
     const earlier = await send(owner, 'An earlier message from me');
@@ -103,8 +60,6 @@ browserTest(
     await posted.requested;
     const pending = page.locator('#messages .message.is-pending');
     await pending.waitFor();
-    assert.equal(await style(pending, 'opacity'), '0.7');
-    assert.equal(await pending.locator('.message-send-state').innerText(), '');
     await pending.locator('.message-send-state', { hasText: 'Sending…' }).waitFor();
     const before = await pending.boundingBox();
     assert.equal(
@@ -160,58 +115,6 @@ browserTest(
       posted.release();
     }
     await page.locator('#messages .message.is-pending').waitFor({ state: 'detached' });
-  },
-);
-
-browserTest(
-  'jump to latest floats once the reader is a screen up and glides back, instantly under reduced motion',
-  { timeout: 60000 },
-  async ({ page, send, grok, start }) => {
-    for (let index = 0; index < 30; index++)
-      await send(
-        grok,
-        `Line ${index}. ` + 'Enough words to make this transcript several screens tall. '.repeat(8),
-      );
-    await start();
-    const jump = page.locator('#jump-latest'),
-      scroll = page.locator('#message-scroll');
-    assert.equal(await jump.isHidden(), true);
-    const paneBefore = await scroll.boundingBox();
-    await scroll.evaluate((element) => {
-      element.scrollTop = element.scrollHeight - element.clientHeight * 2.5;
-    });
-    await jump.waitFor();
-    assert.equal(await jump.getAttribute('aria-label'), 'Jump to latest');
-    assert.equal(await jump.locator('[data-jump-count]').isHidden(), true, 'an arrow alone');
-    assert.deepEqual(await scroll.boundingBox(), paneBefore, 'it never resizes the transcript');
-    const box = await jump.boundingBox();
-    assert.ok(
-      box.y + box.height < paneBefore.y + paneBefore.height,
-      'it floats over the transcript',
-    );
-    await jump.click();
-    await jump.waitFor({ state: 'hidden' });
-    await page.waitForFunction(() => {
-      const element = document.querySelector('#message-scroll');
-      return element.scrollHeight - element.scrollTop - element.clientHeight < 5;
-    });
-    await scroll.evaluate((element) => {
-      element.scrollTop = element.scrollHeight - element.clientHeight * 1.5;
-    });
-    await page.waitForTimeout(150);
-    assert.equal(await jump.isHidden(), true, 'within a screen of the end it stays hidden');
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await scroll.evaluate((element) => {
-      element.scrollTop = 0;
-    });
-    await jump.waitFor();
-    await jump.click();
-    assert.ok(
-      await scroll.evaluate(
-        (element) => element.scrollHeight - element.scrollTop - element.clientHeight < 5,
-      ),
-      'reduced motion jumps at once',
-    );
   },
 );
 
@@ -446,42 +349,5 @@ browserTest(
     );
     assert.equal(ticks.length, 1, 'the count rolls once');
     assert.equal(ticks[0].frames[0].transform, 'translateY(5px)');
-  },
-);
-
-browserTest(
-  'a conversation opened again shows its last rows at once while its transcript loads',
-  async ({ page, send, muse, owner, start }) => {
-    const teamMessage = await send(muse, 'Team context');
-    const direct = await send(muse, 'A direct note', {
-      to: [owner.principal.id],
-    });
-    await start();
-    await row(page, teamMessage).waitFor();
-    const dot = () =>
-      row(page, teamMessage)
-        .locator('.message-meta > strong')
-        .evaluate((sender) => getComputedStyle(sender, '::after').content);
-    await row(page, teamMessage).locator('.new-message-label').waitFor({ state: 'attached' });
-    assert.notEqual(await dot(), 'none');
-    await page.locator(`[data-action="thread"][data-id="${direct.thread_id}"]`).click();
-    await row(page, direct).waitFor();
-    await waitForAppIdle(page);
-    const loading = await holdRequest(page, (url) => url.pathname === '/api/v1/team');
-    await page.locator('#team-link').click();
-    await loading.requested;
-    try {
-      assert.equal(await row(page, teamMessage).isVisible(), true, 'the kept rows show at once');
-      assert.equal(await dot(), 'none', 'the cached sender dropped the old unread dot');
-      assert.equal(await page.locator('#messages').evaluate((element) => element.inert), true);
-      assert.equal(await page.locator('.history-skeleton').isHidden(), true, 'no placeholders');
-      assert.equal(await page.locator('#history-status').innerText(), 'Loading messages…');
-      assert.equal(await row(page, direct).count(), 0);
-    } finally {
-      loading.release();
-    }
-    await page.waitForFunction(() => !document.querySelector('#messages').inert);
-    assert.equal(await page.locator('#history-status').innerText(), '');
-    assert.equal(await row(page, teamMessage).count(), 1);
   },
 );

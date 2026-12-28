@@ -126,16 +126,6 @@ test('closing settles pending agent deliveries even after disabling or archiving
     assert.deepEqual(state(message, who), { acked_at: null, settled: 0 });
 });
 
-test('closing looks up deliveries by message without probing every agent', async (t) => {
-  const f = await conversationFixture(t);
-  const root = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
-  const plans = capturePlans(f.db, (sql) => /UPDATE deliveries/i.test(sql), planDetails);
-  await expectStatus(200, setClosed(f, root, true));
-  const plan = plans.flat().join('\n');
-  assert.match(plan, /SEARCH deliveries .*\(message_seq=\?\)/);
-  assert.match(plan, /SEARCH principals .*\(id=\?\)/);
-});
-
 test('closing takes a thread root and a boolean', async (t) => {
   const f = await conversationFixture(t);
   const root = await f.createMessage({ to: [f.b.id] });
@@ -163,12 +153,17 @@ test('closing settles deliveries without counting as agent activity, and open ta
     );
   const root = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
   const open = await cursor();
-  const close = (closed) =>
-    f.call(`/topics/${root.id}/closed`, { method: 'PUT', key: f.owner.key, body: { closed } });
-  assert.equal((await close(true)).status, 200);
+  const plans = capturePlans(f.db, (sql) => /UPDATE deliveries/i.test(sql), planDetails);
+  await expectStatus(200, setClosed(f, root, true));
+  const plan = plans.flat().join('\n');
+  assert.match(plan, /SEARCH deliveries .*\(message_seq=\?\)/);
+  assert.match(plan, /SEARCH principals .*\(id=\?\)/);
   assert.deepEqual((await f.call('/inbox')).data.items, []);
   assert.deepEqual(await lastAck(), [null, null, null]);
-  assert.notEqual(await cursor(), open);
-  await close(false);
-  assert.notEqual(await cursor(), open);
+  const closed = await cursor();
+  assert.notEqual(closed, open);
+  await expectStatus(200, setClosed(f, root, false));
+  const reopened = await cursor();
+  assert.notEqual(reopened, closed);
+  assert.notEqual(reopened, open);
 });

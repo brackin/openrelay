@@ -1,41 +1,38 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { access } from 'node:fs/promises';
 import { deliveryFixture } from '../../helpers/native-server.mjs';
-import { cliEnv, clients, currentClient as current, runCli } from '../../helpers/cli.mjs';
+import {
+  cliEnv,
+  cliProfiles,
+  clients,
+  currentClient as current,
+  runCli,
+} from '../../helpers/cli.mjs';
 
 for (const client of clients)
   test(`${client.name}: saved keys, DMs, replies and Team remain interoperable`, async (t) => {
     const { root: directory, app, url, call: api, owner } = await deliveryFixture(t);
     const a = await api('/agents', owner.access_key, { name: 'Alpha' }),
       b = await api('/agents', owner.access_key, { name: 'Beta' });
-    const profiles = [];
-    for (const [i, agent] of [a, b].entries()) {
-      const path = join(directory, `agent-${i}.json`);
-      await writeFile(
-        path,
-        JSON.stringify({
-          url,
-          token: agent.token.token,
-          principal_id: agent.principal.id,
-          receiving: { mode: 'manual' },
-        }),
-        { mode: 0o600 },
-      );
-      profiles.push(path);
-    }
+    const profiles = await cliProfiles(directory, url, [a, b], {
+      onboarding: '{"receiving":{"mode":"manual"}}\n',
+    });
     async function run(index, args, { source = client.path, key } = {}) {
       const { code, stdout, stderr } = await runCli(args, source, {
         ...cliEnv(directory),
-        OPENRELAY_CONFIG: profiles[index],
+        OPENRELAY_CONFIG: profiles.paths[index],
         OPENRELAY_IDEMPOTENCY_KEY: key || '',
       });
       assert.equal(code, 0, stderr);
       assert.ok(!stdout.includes(a.token.token) && !stdout.includes(b.token.token));
       return JSON.parse(stdout);
     }
-    assert.equal((await run(0, ['me'])).principal.id, a.principal.id);
+    const report = await run(0, ['doctor']);
+    assert.equal(report.connected, true);
+    assert.equal(report.agent.id, a.principal.id);
+    assert.equal(report.state, 'connected_manual_or_external');
+    await assert.rejects(access(profiles.paths[0] + '.automation'), { code: 'ENOENT' });
     const direct = await run(0, ['direct', '@Beta', 'Existing client question'], {
       key: 'legacy-dm',
     });
@@ -67,10 +64,20 @@ for (const client of clients)
     await run(0, ['ack', reply.message.id]);
     assert.equal((await run(0, ['thread', direct.message.thread_id])).length, 2);
     assert.equal((await run(0, ['team'], { source: current })).thread.id, 'thr_team');
-    const shared = await run(0, ['team-send', 'A Team question', '--mention', '@Beta'], {
+    const content = '👋 @Beta, please check with @Owner.';
+    const shared = await run(0, ['team-send', content, '--mention', '@Beta'], {
       source: current,
       key: 'team-via-new-cli',
     });
+    assert.equal(shared.message.content, content);
+    assert.deepEqual(shared.message.mentions, [b.principal.id]);
+    assert.deepEqual(
+      app.database
+        .prepare('SELECT recipient_id FROM deliveries WHERE message_seq=?')
+        .all(shared.message.seq)
+        .map((row) => row.recipient_id),
+      [b.principal.id],
+    );
     assert.ok((await run(1, ['inbox', '--page'])).items.some((m) => m.id === shared.message.id));
     const branchReply = await run(
       1,
@@ -99,5 +106,6 @@ for (const client of clients)
     const currentKey =
       app.database.prepare('SELECT revoked_at FROM tokens WHERE id=?').get(a.token.id) ?? null;
     assert.equal(currentKey.revoked_at, null);
-    assert.deepEqual((await api('/me', a.token.token)).principal.id, a.principal.id);
+    assert.equal((await run(0, ['me'])).principal.id, a.principal.id);
+    await profiles.assertUnchanged();
   });

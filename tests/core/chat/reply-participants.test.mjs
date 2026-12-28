@@ -80,39 +80,6 @@ test('long topics seek the earliest replies even when the third participant join
   );
 });
 
-test('private participant metadata respects conversation access and status polling never records body reads', async (t) => {
-  const f = await conversationFixture(t);
-  const root = await f.createMessage({ to: [f.b.id] });
-  const nested = await reply(f, root, f.b);
-  await reply(f, root, f.a, nested.id);
-  const shared = await f.createMessage({ thread_id: 'thr_team' });
-  const path = '/threads/' + root.thread_id + '/topics/status?message_ids=' + root.id;
-  await f.expectCall(401, path, { key: null });
-  for (const suffix of ['/topics', '/topics/status?message_ids=' + root.id])
-    await f.expectCall(404, '/threads/' + root.thread_id + suffix, { key: f.c.key });
-  await f.expectCall(
-    404,
-    '/threads/thr_team/topics/status?message_ids=' + [shared.id, root.id].join(','),
-    {
-      key: f.c.key,
-    },
-  );
-  const before = f.db.prepare('SELECT * FROM message_reads').all();
-  const deliveries = f.db
-    .prepare('SELECT * FROM deliveries ORDER BY message_seq,recipient_id')
-    .all();
-  const result = await f.call(path, { key: f.b.key });
-  assert.equal(result.status, 200);
-  assert.deepEqual(result.data.items[0].reply_participant_ids, [f.b.id, f.a.id]);
-  assert.equal('content' in result.data.items[0], false);
-  assert.deepEqual(f.db.prepare('SELECT * FROM message_reads').all(), before);
-  assert.deepEqual(
-    f.db.prepare('SELECT * FROM deliveries ORDER BY message_seq,recipient_id').all(),
-    deliveries,
-  );
-  assert.deepEqual(await participants(f, root), [f.b.id, f.a.id]);
-});
-
 test('participant metadata preserves bounded root pages, stable cursors and receipts only for returned roots', async (t) => {
   const f = await conversationFixture(t),
     roots = [];

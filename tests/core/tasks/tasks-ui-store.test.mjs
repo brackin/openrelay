@@ -62,40 +62,6 @@ function savedTask(id, title, revision) {
   return { task: { id, title, revision, requester_id: 'person' }, changed: true, replayed: false };
 }
 
-test('task retries retain the original body, key and revision across reopening', async () => {
-  const storage = memory(),
-    calls = [];
-  let fail = true;
-  const api = async (path, options) => {
-    calls.push({ path, ...structuredClone(options) });
-    if (fail) {
-      fail = false;
-      throw new Error('Connection closed');
-    }
-    return savedTask('tsk_once', 'Draft', 3);
-  };
-  const first = createTasksStore({ api, identity: { id: 'person' }, storage });
-  first.saveDraft({
-    task_id: 'tsk_once',
-    value: { title: 'Draft', available_to_agents: true, requested_to: null, expected_revision: 2 },
-  });
-  await assert.rejects(
-    first.mutate(
-      '/tasks/tsk_once',
-      { title: 'Draft', available_to_agents: true, requested_to: null, expected_revision: 2 },
-      { method: 'PATCH' },
-    ),
-  );
-  const resumed = createTasksStore({ api, identity: { id: 'person' }, storage });
-  assert.equal(storage.draft().value.title, 'Draft');
-  assert.equal(storage.draft().value.available_to_agents, true);
-  assert.equal(storage.draft().value.requested_to, null);
-  await resumed.retry();
-  assert.deepEqual(calls[1], calls[0]);
-  assert.equal(resumed.pending(), null);
-  assert.equal(storage.draft(), null);
-});
-
 test('damaged task retries never dispatch or consume unrelated drafts', async () => {
   const identity = { id: 'person' };
   const key = 'openrelay.task-edits.v1:person';
@@ -348,10 +314,18 @@ test('task creation replays the original key after lost response, session change
   assert.equal(f.db.prepare('SELECT COUNT(*) n FROM workspace_tasks').get().n, 1);
 });
 
-test('incomplete or unrelated task receipts retain the draft and the same retry after reload', async () => {
+test('a lost edit or an invalid receipt keeps the draft, key and revision across reloads', async () => {
   const storage = memory();
   const identity = { id: 'person' };
-  const draft = { task_id: 'tsk_edit', value: { title: 'Changes to keep' } };
+  const draft = {
+    task_id: 'tsk_edit',
+    value: {
+      title: 'Changes to keep',
+      available_to_agents: true,
+      requested_to: null,
+      expected_revision: 2,
+    },
+  };
   const receipt = {
     id: 'tsk_edit',
     title: draft.value.title,
@@ -365,15 +339,19 @@ test('incomplete or unrelated task receipts retain the draft and the same retry 
       identity,
       api: async (path, options) => {
         calls.push({ path, ...structuredClone(options) });
+        if (!result) throw new Error('Connection closed');
         return result;
       },
     });
-  const first = load({});
+  const first = load();
   first.saveDraft(draft);
   await assert.rejects(
-    first.mutate('/tasks/tsk_edit', { ...draft.value, expected_revision: 2 }, { method: 'PATCH' }),
-    /confirm/i,
+    first.mutate('/tasks/tsk_edit', draft.value, { method: 'PATCH' }),
+    /Connection closed/,
   );
+  assert.deepEqual(storage.draft(), draft);
+  await assert.rejects(load({}).retry(), /confirm/i);
+  assert.deepEqual(calls.at(-1), calls[0]);
   for (const bad of [null, {}, { ...receipt, id: 'tsk_elsewhere' }, { ...receipt, revision: 1 }]) {
     await assert.rejects(load({ task: bad, changed: true, replayed: true }).retry(), /confirm/i);
     assert.deepEqual(storage.draft(), draft);

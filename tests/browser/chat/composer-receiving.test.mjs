@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
-import { browserTest, dispatchOnline, topicButton } from '../../helpers/native-browser.mjs';
+import {
+  browserTest,
+  dispatchOnline,
+  topicButton,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 
 browserTest(
   'only notification problems for selected agents add a warning while typing',
@@ -77,8 +82,15 @@ browserTest('the receiving hint stays out of direct messages and non-owner draft
   assert.equal(await hint.isHidden(), true);
   const { invite } = await api('/invites', owner.access_key, {});
   const human = await api('/invites/redeem', null, { code: invite.code, name: 'Rae' });
+  const direct = await f.send(muse, 'Ready for review', { to: [human.principal.id] });
   await page.goto(base + '/#access_key=' + human.access_key);
   await page.locator('#thread-title').filter({ hasText: 'Team' }).waitFor();
+  const row = page.locator(`#dm-list [data-id="${direct.thread_id}"]`);
+  await row.waitFor();
+  await waitForAppIdle(page);
+  assert.equal(await row.locator('.presence-dot').count(), 0);
+  assert.equal(await row.locator('.thread-activity').textContent(), 'Active now');
+  assert.match(await row.locator('.person-avatar').getAttribute('title'), /Last active on Relay/);
   await page.locator('#main-message').fill('Human draft');
   assert.equal(await hint.isHidden(), true);
   assert.equal(await hint.textContent(), '');

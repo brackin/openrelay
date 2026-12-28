@@ -69,12 +69,10 @@ test(
     const reply = await f.send(grok, 'Agreed.', {
       reply_to: message.id,
     });
-    const before =
-      f.app.database
-        .prepare(
-          'SELECT (SELECT COUNT(*) FROM messages) AS messages,(SELECT COUNT(*) FROM deliveries) AS deliveries',
-        )
-        .get() ?? null;
+    const totals = f.app.database.prepare(
+      'SELECT (SELECT COUNT(*) FROM messages) AS messages,(SELECT COUNT(*) FROM deliveries) AS deliveries',
+    );
+    const before = totals.get();
     await f.start();
     await ready(page, message);
     await quick(page, message);
@@ -109,14 +107,7 @@ test(
         !document.querySelector(`[data-reactions-message="${id}"] [data-reaction-emoji="👍"]`),
       message.id,
     );
-    assert.deepEqual(
-      f.app.database
-        .prepare(
-          'SELECT (SELECT COUNT(*) FROM messages) AS messages,(SELECT COUNT(*) FROM deliveries) AS deliveries',
-        )
-        .get() ?? null,
-      before,
-    );
+    assert.deepEqual(totals.get(), before);
     assert.equal((await f.status(message)).readers.length, 0);
   },
 );
@@ -349,7 +340,7 @@ test(
     await quick(page, message);
     await count(page, message, '👍', 1);
     release();
-    await page.waitForTimeout(500);
+    await waitForAppIdle(page);
     assert.equal(
       await row(page, message).locator('[data-reaction-emoji="👍"] .reaction-count').textContent(),
       '1',
@@ -662,29 +653,6 @@ test(
   },
 );
 
-test('toggling one reaction leaves unrelated reaction controls untouched', async (t) => {
-  const f = await fixture(t),
-    { page, muse } = f;
-  const send = (content) => f.send(muse, content);
-  const other = await send('Unrelated message'),
-    target = await send('Target message');
-  await f.start();
-  await ready(page, other);
-  await ready(page, target);
-  const changes = await row(page, other).evaluateHandle((node) => {
-    const changes = [];
-    new MutationObserver((records) => changes.push(...records)).observe(node, {
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['aria-pressed'],
-    });
-    return changes;
-  });
-  await quick(page, target);
-  await count(page, target, '👍', 1);
-  assert.equal(await changes.evaluate((records) => records.length), 0);
-});
-
 test('switching the open picker targets only the new message and returns focus to its button', async (t) => {
   const f = await fixture(t),
     { page, muse } = f;
@@ -703,8 +671,22 @@ test('switching the open picker targets only the new message and returns focus t
   assert.equal(await add(first).getAttribute('aria-expanded'), 'false');
   assert.equal(await add(second).getAttribute('aria-expanded'), 'true');
   assert.equal(await page.locator('.emoji-search').inputValue(), '');
+  const changes = await row(page, first).evaluateHandle((node) => {
+    const changes = [];
+    new MutationObserver((records) => changes.push(...records)).observe(node, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['aria-pressed'],
+    });
+    return changes;
+  });
   await page.locator('.emoji-choice[data-emoji="🎉"]').click();
   await count(page, second, '🎉', 1);
+  assert.equal(
+    await changes.evaluate((records) => records.length),
+    0,
+    'unrelated reactions stay untouched',
+  );
   assert.equal(await row(page, first).locator('[data-reaction-emoji]').count(), 0);
   assert.equal(await add(second).evaluate((button) => document.activeElement === button), true);
 });

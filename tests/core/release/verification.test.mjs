@@ -6,8 +6,17 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { once } from 'node:events';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
+import { fingerprint } from '../../../scripts/build/fingerprint.mjs';
 
 const execFileAsync = promisify(execFile);
+
+async function copyVerifier(root) {
+  await mkdir(join(root, 'scripts/build'), { recursive: true });
+  for (const file of ['scripts/verify.mjs', 'scripts/build/fingerprint.mjs'])
+    await copyFile(file, join(root, file));
+}
 
 test(
   'verification replaces old success before work starts and records a failing phase',
@@ -15,11 +24,8 @@ test(
   async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'openrelay-verification-'));
     const result = join(root, 'test-results/verification-core.json');
-    await mkdir(join(root, 'scripts'));
+    await copyVerifier(root);
     await mkdir(join(root, 'test-results'));
-    await copyFile('scripts/verify.mjs', join(root, 'scripts/verify.mjs'));
-    await mkdir(join(root, 'scripts/build'));
-    await copyFile('scripts/build/fingerprint.mjs', join(root, 'scripts/build/fingerprint.mjs'));
     await writeFile(
       result,
       JSON.stringify({
@@ -43,16 +49,9 @@ process.exitCode = 23;\n`,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let output = '';
-    child.stdout.on('data', (chunk) => {
-      output += chunk;
-    });
-    child.stderr.on('data', (chunk) => {
-      output += chunk;
-    });
-    const finished = new Promise((resolve, reject) => {
-      child.once('error', reject);
-      child.once('close', resolve);
-    });
+    for (const stream of [child.stdout, child.stderr])
+      stream.on('data', (chunk) => (output += chunk));
+    const finished = once(child, 'close');
     t.after(async () => {
       await writeFile(join(root, 'release-build'), 'continue');
       await finished;
@@ -74,7 +73,7 @@ process.exitCode = 23;\n`,
       [{ name: 'lint', status: 'running' }],
     );
     await writeFile(join(root, 'release-build'), 'continue');
-    assert.equal(await finished, 1, output);
+    assert.deepEqual(await finished, [1, null], output);
     const failed = JSON.parse(await readFile(result, 'utf8'));
     assert.equal(failed.status, 'failed');
     assert.equal(failed.phases.length, 1);
@@ -85,24 +84,21 @@ process.exitCode = 23;\n`,
 );
 
 test('release-only inputs invalidate verification without forcing a server rebuild', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'relay-proof-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const source = new URL('../../../scripts/build/fingerprint.mjs', import.meta.url);
-  const hashes = async () => {
-    const { stdout } = await execFileAsync(
-      process.execPath,
-      [
-        '--input-type=module',
-        '-e',
-        `import { fingerprint } from '${source}'; console.log(fingerprint(), fingerprint(true))`,
-      ],
-      { cwd: root },
-    );
-    return stdout.trim().split(' ');
+  const root = await tempDirectory(t, 'relay-proof-');
+  // Fingerprinting reads relative paths synchronously. Restore the working
+  // directory before yielding to the next test or file operation.
+  const hashes = () => {
+    const previous = process.cwd();
+    try {
+      process.chdir(root);
+      return [fingerprint(), fingerprint(true)];
+    } finally {
+      process.chdir(previous);
+    }
   };
-  const [emptyBuild, emptyVerification] = await hashes();
+  const [emptyBuild, emptyVerification] = hashes();
   await writeFile(join(root, 'README.md'), 'Updated source package instructions');
-  let [build, verified] = await hashes();
+  let [build, verified] = hashes();
   assert.notEqual(build, emptyBuild, 'npm pack includes README.md in the served source archive');
   assert.notEqual(verified, emptyVerification);
   for (const file of [
@@ -123,7 +119,7 @@ test('release-only inputs invalidate verification without forcing a server rebui
   ]) {
     await mkdir(dirname(join(root, file)), { recursive: true });
     await writeFile(join(root, file), 'changed');
-    const [currentBuild, currentVerification] = await hashes();
+    const [currentBuild, currentVerification] = hashes();
     assert.equal(currentBuild, build);
     assert.notEqual(currentVerification, verified, file);
     verified = currentVerification;
@@ -131,12 +127,8 @@ test('release-only inputs invalidate verification without forcing a server rebui
 });
 
 test('verification shards cover nested files once without claiming the full suite', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'openrelay-shards-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  await mkdir(join(root, 'scripts'));
-  await copyFile('scripts/verify.mjs', join(root, 'scripts/verify.mjs'));
-  await mkdir(join(root, 'scripts/build'));
-  await copyFile('scripts/build/fingerprint.mjs', join(root, 'scripts/build/fingerprint.mjs'));
+  const root = await tempDirectory(t, 'openrelay-shards-');
+  await copyVerifier(root);
   const npm = join(root, 'mock-npm.mjs');
   await writeFile(npm, '');
   const env = { ...process.env, npm_execpath: npm };
@@ -178,8 +170,7 @@ test('verification shards cover nested files once without claiming the full suit
 });
 
 test('asset inspection uses staged bytes, including paths containing tabs and newlines', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'relay-staged-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDirectory(t, 'relay-staged-');
   const git = (...args) => execFileAsync('git', args, { cwd: root });
   const check = () =>
     execFileAsync(process.execPath, [resolve('scripts/check-repository-assets.mjs')], {
@@ -199,8 +190,7 @@ test('asset inspection uses staged bytes, including paths containing tabs and ne
 });
 
 test('migration history only grows at the end, including staged changes and merge results', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'relay-migrations-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDirectory(t, 'relay-migrations-');
   const git = (...args) =>
     execFileAsync(
       'git',

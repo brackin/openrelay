@@ -1,10 +1,11 @@
-// Regression tests converted from the audit reproductions.
 import assert from 'node:assert/strict';
 import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
-async function tasks(f) {
-  await f.page.locator('#tasks-link').click();
-  await waitForAppIdle(f.page);
+async function tasks({ page, base, signIn }) {
+  await signIn();
+  await page.goto(base + '/#view=tasks');
+  await page.locator('.task-row').first().waitFor();
+  await waitForAppIdle(page);
 }
 
 browserTest('editing another task preserves the standalone new-task draft', async (f) => {
@@ -15,7 +16,6 @@ browserTest('editing another task preserves the standalone new-task draft', asyn
       available_to_agents: true,
     })
   ).task;
-  await f.start();
   await tasks(f);
   await page.getByRole('button', { name: 'New task', exact: true }).click();
   await page.locator('#task-title-input').fill('Unsent task A with important work');
@@ -39,19 +39,9 @@ browserTest('a rejected save keeps the assignee locked on an accepted task', asy
       requested_to: f.muse.principal.id,
     })
   ).task;
-  const accepted = await fetch(f.base + '/api/v1/tasks/' + task.id + '/accept', {
-    method: 'POST',
-    headers: {
-      Authorization: 'Bearer ' + f.muse.token.token,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      expected_revision: task.revision,
-      idempotency_key: crypto.randomUUID(),
-    }),
+  await f.api('/tasks/' + task.id + '/accept', f.muse.token.token, {
+    expected_revision: task.revision,
   });
-  assert.equal(accepted.status, 200, await accepted.clone().text());
-  await f.start();
   await tasks(f);
   await page.locator(`[data-task-row="${task.id}"]`).click();
   await page.getByRole('button', { name: 'Edit task', exact: true }).click();
@@ -78,7 +68,6 @@ browserTest('task Activity retries after a transient history load failure', asyn
       available_to_agents: true,
     })
   ).task;
-  await f.start();
   await tasks(f);
   await page.locator(`[data-task-row="${task.id}"]`).click();
   await page.locator('.task-history summary').waitFor();

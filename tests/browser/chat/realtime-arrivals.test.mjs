@@ -10,28 +10,9 @@ const row = (page, message, scope = '#messages') =>
   page.locator(`${scope} .message[data-message="${message.id}"]`);
 const conversation = (page, id) => page.locator(`#dm-list [data-action="thread"][data-id="${id}"]`);
 
-async function holdNext(page, pathname) {
-  let release,
-    entered,
-    first = true;
-  const held = new Promise((resolve) => {
-    release = resolve;
-  });
-  const requested = new Promise((resolve) => {
-    entered = resolve;
-  });
-  await page.route(
-    (url) => (typeof pathname === 'function' ? pathname(url) : url.pathname === pathname),
-    async (route) => {
-      if (!first) return route.continue();
-      first = false;
-      const response = await route.fetch();
-      entered();
-      await held;
-      await route.fulfill({ response });
-    },
-  );
-  return { requested, release };
+function holdNext(page, pathname) {
+  const match = typeof pathname === 'function' ? pathname : (url) => url.pathname === pathname;
+  return holdRequest(page, match, { afterFetch: true });
 }
 
 browserTest(

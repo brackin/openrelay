@@ -2,55 +2,43 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { routeOnce, signOut, nativeBrowserFixture } from '../../helpers/native-browser.mjs';
 
-async function fixture(t, signedIn = true) {
+async function fixture(t) {
   const f = await nativeBrowserFixture(t);
-  if (signedIn) await f.signIn();
-  const requests = [];
-  f.page.on('request', (req) => {
-    const url = new URL(req.url());
-    if (url.pathname.startsWith('/api/v1/'))
-      requests.push({ path: url.pathname.slice(7), method: req.method() });
-  });
-  return { ...f, requests };
+  await f.signIn();
+  return f;
 }
 
-test(
-  'signed-out chat opens the sign-in page; private sign-in and wake links use the normal safe routes',
-  { timeout: 20000 },
-  async (t) => {
-    const { page, base, requests, owner, muse } = await fixture(t, false);
-    await page.goto(base + '/');
-    await page.locator('#auth-form').waitFor();
-    assert.equal(
-      new URL(page.url()).pathname + new URL(page.url()).hash,
-      '/manage.html#return=%2F',
+test('private sign-in and wake links use the normal safe routes', { timeout: 20000 }, async (t) => {
+  const { page, base, owner, muse } = await nativeBrowserFixture(t);
+  let exchanges = 0;
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/v1/session') exchanges++;
+  });
+  await page.goto(base + '/#access_key=' + owner.access_key);
+  await page.locator('#workspace').waitFor();
+  assert.ok(!page.url().includes(owner.access_key));
+  assert.equal(exchanges, 1);
+  // A render can replace the address before the queued hashchange runs.
+  for (const replace of [false, true]) {
+    const next = page.waitForResponse('**/api/v1/session');
+    await page.evaluate(
+      ({ key, replace }) => {
+        location.hash = 'access_key=' + key;
+        if (replace) history.replaceState(null, '', location.pathname);
+      },
+      { key: owner.access_key, replace },
     );
-    await page.goto(base + '/#access_key=' + owner.access_key);
-    await page.locator('#workspace').waitFor();
-    assert.ok(!page.url().includes(owner.access_key));
-    assert.equal(requests.filter((item) => item.path === '/session').length, 1);
-    // A render can replace the address before the queued hashchange runs.
-    for (const replace of [false, true]) {
-      const next = page.waitForResponse('**/api/v1/session');
-      await page.evaluate(
-        ({ key, replace }) => {
-          location.hash = 'access_key=' + key;
-          if (replace) history.replaceState(null, '', location.pathname);
-        },
-        { key: owner.access_key, replace },
-      );
-      assert.ok((await next).ok());
-      await page.waitForFunction(() => !location.hash.includes('access_key='));
-      await page.locator('#workspace').waitFor({ timeout: 5000 });
-      assert.equal(requests.filter((item) => item.path === '/session').length, replace ? 3 : 2);
-    }
-    await page.evaluate((id) => {
-      location.hash = 'wake-agent=' + id;
-    }, muse.principal.id);
-    await page.locator('#wake-dialog').waitFor({ timeout: 5000 });
-    assert.equal(new URL(page.url()).pathname, '/agents.html');
-  },
-);
+    assert.ok((await next).ok());
+    await page.waitForFunction(() => !location.hash.includes('access_key='));
+    await page.locator('#workspace').waitFor({ timeout: 5000 });
+    assert.equal(exchanges, replace ? 3 : 2);
+  }
+  await page.evaluate((id) => {
+    location.hash = 'wake-agent=' + id;
+  }, muse.principal.id);
+  await page.locator('#wake-dialog').waitFor({ timeout: 5000 });
+  assert.equal(new URL(page.url()).pathname, '/agents.html');
+});
 
 test(
   'closing a generated key and signing out clears private management DOM',
@@ -153,6 +141,7 @@ test(
     await page.locator('#workspace').waitFor({ timeout: 5000 });
     assert.equal(new URL(page.url()).pathname, '/');
     assert.equal(await page.locator('#account-name').textContent(), 'First owner');
+    await page.locator('#first-agent-connect').waitFor();
     assert.equal((await api('/me', key)).principal.kind, 'owner');
     await page.reload();
     await page.locator('#workspace').waitFor();

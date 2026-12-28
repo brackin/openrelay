@@ -1,9 +1,9 @@
 import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
-import { browserTest } from '../../helpers/native-browser.mjs';
+import { browserTest, routeOnce, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 browserTest(
-  'a late notification-link failure cannot replace the current conversation or sign-in state',
+  'notification links ignore stale failures but report errors on the active lookup',
   { timeout: 30000 },
   async ({ app, page, send, muse, start }) => {
     seedProjectChannel(app.database);
@@ -13,7 +13,12 @@ browserTest(
     await start();
     const { promise: held, resolve: release } = Promise.withResolvers();
     const { promise: waiting, resolve: arrived } = Promise.withResolvers();
-    await page.route(`**/api/v1/messages/${message.id}`, async (route) => {
+    const lookup = `**/api/v1/messages/${message.id}`;
+    const openLink = () =>
+      page.evaluate((id) => {
+        location.hash = new URLSearchParams({ thread: 'thr_team', message: id });
+      }, message.id);
+    await routeOnce(page, lookup, async (route) => {
       arrived();
       await held;
       await route.fulfill({
@@ -22,20 +27,16 @@ browserTest(
       });
     });
     try {
-      await page.evaluate((id) => {
-        location.hash = new URLSearchParams({ thread: 'thr_team', message: id });
-      }, message.id);
+      await openLink();
       await waiting;
       await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
       await page.waitForFunction(
         () => document.querySelector('#thread-title').textContent === 'Projects',
       );
-      const finished = page.waitForResponse((response) =>
-        response.url().endsWith(`/api/v1/messages/${message.id}`),
-      );
+      const finished = page.waitForResponse(lookup);
       release();
       await finished;
-      await page.waitForTimeout(250);
+      await waitForAppIdle(page);
       assert.equal(
         await page.locator('#workspace').isVisible(),
         true,
@@ -46,26 +47,15 @@ browserTest(
     } finally {
       release();
     }
-  },
-);
 
-browserTest(
-  'a current notification-link failure is shown in the app without an unhandled rejection',
-  { timeout: 30000 },
-  async ({ page, send, muse, start }) => {
-    const message = await send(muse, 'An addressed update', {
-      notify: 'all',
-    });
-    await start();
-    await page.route(`**/api/v1/messages/${message.id}`, (route) =>
+    // Following the same link again should surface a failure in the current view.
+    await routeOnce(page, lookup, (route) =>
       route.fulfill({
         status: 503,
         json: { error: { message: 'The linked message is temporarily unavailable.' } },
       }),
     );
-    await page.evaluate((id) => {
-      location.hash = new URLSearchParams({ thread: 'thr_team', message: id });
-    }, message.id);
+    await openLink();
     await page.locator('#workspace-error').waitFor({ state: 'visible' });
     assert.match(
       await page.locator('#workspace-error-text').textContent(),

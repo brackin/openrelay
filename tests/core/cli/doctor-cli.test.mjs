@@ -48,8 +48,11 @@ test('source, copied-source, detached and packaged doctor report the active clie
     NODE_OPTIONS: '--import=' + pathToFileURL(preload).href,
     OPENRELAY_DOCTOR_LOG: log,
   };
-  env.OPENRELAY_TOKEN = 'private-fixture-token';
   env.OPENRELAY_URL = 'https://doctor.example.test';
+  const missing = await runCli(['doctor'], 'cli/openrelay.mjs', env);
+  assert.equal(missing.code, 1);
+  assert.equal(JSON.parse(missing.stdout).state, 'not_connected');
+  env.OPENRELAY_TOKEN = 'private-fixture-token';
   for (const [entry, distribution] of [
     ['scripts/agent.mjs', 'source'],
     ['cli/openrelay.mjs', 'source'],
@@ -66,6 +69,7 @@ test('source, copied-source, detached and packaged doctor report the active clie
     assert.equal(report.server.version, pkg.version);
     assert.equal(report.client.update_available, false);
     assert.equal(report.connected, true);
+    assert.equal(report.agent.id, 'agt_fixture');
     assert.equal(report.receiving.verified, false);
     assert.equal(report.wake.last_accepted_at, '2026-11-19T00:00:00.000Z');
     assert.equal(report.wake.processing_verified, false);

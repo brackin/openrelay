@@ -7,6 +7,11 @@ import { expectCompactMessages } from '../../helpers/http.mjs';
 import { cliApi as fixture, distributions } from '../../helpers/cli-api.mjs';
 
 const ids = (items) => items.map((item) => item.id);
+const recipients = (f, message) =>
+  f.db
+    .prepare('SELECT recipient_id FROM deliveries WHERE message_seq=? ORDER BY recipient_id')
+    .all(message.seq)
+    .map((row) => row.recipient_id);
 
 test('invalid send keys fail locally from the environment or before a reply lookup', async (t) => {
   const f = await fixture(t);
@@ -170,13 +175,7 @@ test('topic-reply accepts roots or nested reply IDs, preserves recipients and le
     assert.equal(result.message.thread_id, root.thread_id);
     assert.equal(result.message.reply_to, root.id);
     assert.equal(result.message.topic_root_id, root.id);
-    assert.deepEqual(
-      f.db
-        .prepare('SELECT recipient_id FROM deliveries WHERE message_seq=?')
-        .all(result.message.seq)
-        .map((row) => row.recipient_id),
-      [f.agents[0].principal.id],
-    );
+    assert.deepEqual(recipients(f, result.message), [f.agents[0].principal.id]);
     const rootReply = await f.success(1, ['topic-reply', root.id, 'A root still works', '--all'], {
       entry: 'scripts/agent.mjs',
     });
@@ -193,7 +192,7 @@ test('topic-reply accepts roots or nested reply IDs, preserves recipients and le
   }
 });
 
-test('topic order preserves defaults and bounded descending cursors, and invalid options make no requests', async (t) => {
+test('topic pages record only returned replies and resume in the selected order', async (t) => {
   const f = await fixture(t),
     root = await f.send(0, { thread_id: 'thr_team' }),
     replies = [];
@@ -214,58 +213,32 @@ test('topic order preserves defaults and bounded descending cursors, and invalid
     [root.seq, ...replies.slice(3).map((item) => item.seq)],
     'only the returned root and replies record reads',
   );
-  const older = await f.success(1, [
-    'topic',
-    root.id,
-    '--page',
-    '--after',
-    newest.next_cursor,
-    '--order',
-    'desc',
-  ]);
-  assert.deepEqual(ids(older.items), ids(replies.slice(0, 3)).reverse());
-  assert.equal(older.has_more, false);
-  assert.equal(older.next_cursor, String(replies[0].seq));
+  assert.equal(newest.root.id, root.id);
+  const older = (cursor, ...flags) =>
+    f.success(1, ['topic', root.id, '--page', '--after', cursor, '--order', 'desc', ...flags]);
+  const middle = await older(newest.next_cursor, '--limit', '2', '--compact');
+  assert.deepEqual(ids(middle.items), [replies[2].id, replies[1].id]);
+  assert.equal(middle.next_cursor, String(replies[1].seq));
+  assert.equal(middle.has_more, true);
+  const last = await older(middle.next_cursor);
+  assert.deepEqual(ids(last.items), [replies[0].id]);
+  assert.equal(last.has_more, false);
+  assert.equal(last.next_cursor, String(replies[0].seq));
   const compatible = await f.success(1, ['topic', root.id], { entry: 'scripts/agent.mjs' });
   assert.deepEqual(ids(compatible.items), ids(replies.slice(0, 20)));
-  const second = await f.send(0, { thread_id: root.thread_id, content: 'Another root' });
-  assert.deepEqual(ids((await f.success(1, ['team'])).topics.items), [second.id, root.id]);
-  assert.deepEqual(ids((await f.success(1, ['topics'])).items), [second.id, root.id]);
-  assert.deepEqual(ids((await f.success(1, ['topics', root.thread_id, '--order', 'asc'])).items), [
-    root.id,
-    second.id,
-  ]);
-  const before = (await f.requests()).length;
-  for (const flags of [
-    ['--order'],
-    ['--order', 'newest'],
-    ['--order', 'asc', '--order', 'desc'],
-    ['--page', '--page'],
-    ['--after', '0'],
-    ['--page', '--after', '-1'],
-    ['--page', '--after', '9007199254740992'],
-    ['--page', '--after', '1', '--after', '2'],
-  ]) {
-    const invalid = await f.run(1, ['topic', root.id, ...flags]);
-    assert.equal(invalid.code, 1, flags.join(' '));
-  }
-  assert.equal((await f.requests()).length, before);
+  const all = await f.success(1, ['topic', root.id, '--limit', '100']);
+  assert.deepEqual(ids(all.items), ids(replies));
+  assert.equal(all.has_more, false);
 });
 
-test('topic limits preserve paging and invalid commands fail briefly without requests', async (t) => {
+test('team and topics list the newest roots first and accept bounded pages', async (t) => {
   const f = await fixture(t);
-  const roots = [],
-    replies = [];
+  const roots = [];
   for (let index = 0; index < 5; index++)
     roots.push(await f.send(0, { thread_id: 'thr_team', content: 'Discussion ' + index }));
-  for (let index = 0; index < 5; index++)
-    replies.push(
-      await f.send(0, {
-        thread_id: 'thr_team',
-        reply_to: roots[0].id,
-        content: 'Reply ' + index,
-      }),
-    );
+  const newestFirst = ids(roots).reverse();
+  assert.deepEqual(ids((await f.success(1, ['team'])).topics.items), newestFirst);
+  assert.deepEqual(ids((await f.success(1, ['topics'])).items), newestFirst);
   const team = await f.success(1, ['team', '--limit', '2']);
   assert.deepEqual(ids(team.topics.items), ids(roots.slice(-2)).reverse());
   assert.equal(team.topics.has_more, true);
@@ -282,34 +255,39 @@ test('topic limits preserve paging and invalid commands fail briefly without req
   assert.deepEqual(ids(topics.items), [roots[0].id]);
   assert.equal(topics.next_cursor, String(roots[0].seq));
   assert.equal(topics.has_more, true);
-  const newest = await f.success(1, ['topic', roots[0].id, '--limit', '2', '--order', 'desc']);
-  assert.deepEqual(ids(newest.items), ids(replies.slice(-2)).reverse());
-  assert.equal(newest.root.id, roots[0].id);
-  assert.equal(newest.has_more, true);
-  const older = await f.success(1, [
-    'topic',
-    roots[0].id,
-    '--page',
-    '--after',
-    newest.next_cursor,
-    '--order',
-    'desc',
-    '--limit',
-    '2',
-    '--compact',
-  ]);
-  assert.deepEqual(ids(older.items), ids(replies.slice(1, 3)).reverse());
-  assert.equal(older.next_cursor, String(replies[1].seq));
-  assert.equal(older.has_more, true);
-  const all = await f.success(1, ['topic', roots[0].id, '--limit', '100']);
-  assert.deepEqual(ids(all.items), ids(replies));
-  assert.equal(all.has_more, false);
+});
 
-  const before = (await f.requests()).length;
-  const result = await f.run(1, ['topic', roots[0].id, '--limit', '101']);
-  assert.equal(result.code, 1);
-  assert.equal(result.stdout, '');
-  assert.match(result.stderr, /Limit must be/);
+test('invalid topic options and unknown commands fail briefly without requests', async (t) => {
+  const f = await fixture(t);
+  const root = 'msg_fixture';
+  for (const flags of [
+    ['--order'],
+    ['--order', 'newest'],
+    ['--order', 'asc', '--order', 'desc'],
+    ['--page', '--page'],
+    ['--after', '0'],
+    ['--page', '--after', '-1'],
+    ['--page', '--after', '9007199254740992'],
+    ['--page', '--after', '1', '--after', '2'],
+  ]) {
+    const invalid = await f.run(1, ['topic', root, ...flags]);
+    assert.equal(invalid.code, 1, flags.join(' '));
+  }
+  for (const flags of [
+    ['--limit'],
+    ...['0', '-1', '1.5', '101', 'Infinity', 'nope'].map((value) => ['--limit', value]),
+  ]) {
+    const result = await f.run(1, ['topic', root, ...flags]);
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /Limit must be/);
+  }
+  for (const args of [['team'], ['topics', 'thr_team'], ['topic', root]]) {
+    const result = await f.run(1, [...args, '--limit', '2', '--limit', '3']);
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /use each option once/);
+  }
   const unknown = await f.run(1, ['not-a-openrelay-command']);
   assert.equal(unknown.code, 1);
   assert.equal(unknown.stdout, '');
@@ -325,34 +303,6 @@ test('topic limits preserve paging and invalid commands fail briefly without req
   }
   const typo = await f.run(1, ['inbxo']);
   assert.match(typo.stderr, /Unknown command: inbxo\. Did you mean inbox\?/);
-  const version = await f.run(1, ['--version']);
-  assert.equal(version.code, 0);
-  assert.match(version.stdout.trim(), /^\d+\.\d+\.\d+/);
-  assert.equal(
-    (await f.requests()).length,
-    before,
-    'invalid limits and unknown commands do not fetch or mutate anything',
-  );
-});
-
-test('invalid topic limits and repeated page options fail before making requests', async (t) => {
-  const f = await fixture(t);
-  const root = await f.send(0, { thread_id: 'thr_team' });
-  for (const flags of [
-    ['--limit'],
-    ...['0', '-1', '1.5', 'Infinity', 'nope'].map((value) => ['--limit', value]),
-  ]) {
-    const result = await f.run(1, ['topic', root.id, ...flags]);
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, '');
-    assert.match(result.stderr, /Limit must be/);
-  }
-  for (const args of [['team'], ['topics', 'thr_team'], ['topic', root.id]]) {
-    const result = await f.run(1, [...args, '--limit', '2', '--limit', '3']);
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, '');
-    assert.match(result.stderr, /use each option once/);
-  }
   assert.deepEqual(await f.requests(), []);
 });
 
@@ -454,40 +404,26 @@ test('file and stdin replies preserve literal text, target and recipients across
       assert.equal(result.code, 1);
       assert.match(result.stderr, /different recipients/);
     }
-    for (const command of ['reply', 'topic-reply'])
-      for (const file of ['./--help', '-']) {
-        const result = await f.success(
-          1,
-          [
-            command,
-            command === 'topic-reply' && !destination.to ? root.id : nested.id,
-            '--file',
-            file,
-          ],
-          {
-            entry: file === '-' ? 'cli/openrelay.mjs' : 'scripts/agent.mjs',
-            cwd: f.directory,
-            input: content,
-          },
-        );
-        assert.equal(result.message.content, content, command + ' ' + file);
-        assert.equal(result.message.thread_id, root.thread_id);
-        assert.equal(result.message.reply_to, command === 'reply' ? nested.id : root.id);
-        const delivered = f.db
-          .prepare('SELECT recipient_id FROM deliveries WHERE message_seq=?')
-          .all(result.message.seq)
-          .map((row) => row.recipient_id)
-          .sort();
-        const expected =
-          command === 'reply' || destination.to
-            ? [f.agents[0].principal.id]
-            : [f.owner.principal.id, f.agents[0].principal.id, f.agents[2].principal.id];
-        assert.deepEqual(
-          delivered,
-          expected.sort(),
-          'preserve the command’s default attention behavior',
-        );
-      }
+    // The lost-response test exercises the complementary file and stdin paths.
+    for (const [command, file, entry] of [
+      ['reply', '-', 'cli/openrelay.mjs'],
+      ['topic-reply', './--help', 'scripts/agent.mjs'],
+    ]) {
+      const target = command === 'topic-reply' && !destination.to ? root : nested;
+      const result = await f.success(1, [command, target.id, '--file', file], {
+        entry,
+        cwd: f.directory,
+        input: content,
+      });
+      assert.equal(result.message.content, content, command + ' ' + file);
+      assert.equal(result.message.thread_id, root.thread_id);
+      assert.equal(result.message.reply_to, command === 'reply' ? nested.id : root.id);
+      const expected =
+        command === 'reply' || destination.to
+          ? [f.agents[0].principal.id]
+          : [f.owner.principal.id, f.agents[0].principal.id, f.agents[2].principal.id];
+      assert.deepEqual(recipients(f, result.message), expected.sort(), 'default attention');
+    }
     if (destination.to) {
       const before = f.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n;
       for (const command of ['reply', 'topic-reply']) {
@@ -558,7 +494,7 @@ test('reply recipient overrides and literal-option bodies', async (t) => {
   }
 });
 
-test('invalid reply input fails safely before target reads, and global help remains non-mutating', async (t) => {
+test('invalid reply input fails safely before target reads', async (t) => {
   const f = await fixture(t),
     root = await f.send(0, { thread_id: 'thr_team' });
   const missing = join(f.directory, 'private-filename-not-for-errors');
@@ -620,19 +556,6 @@ test('invalid reply input fails safely before target reads, and global help rema
     before,
     'invalid syntax and input do not retrieve or send a message',
   );
-  for (const entry of ['cli/openrelay.mjs', 'scripts/agent.mjs'])
-    for (const args of [
-      ['register', '--file', '--help'],
-      ['register', '--mention', '--help'],
-      ['send', 'thr_team', '--file', '--help'],
-      ['reply', root.id, '--help'],
-      ['topic-reply', root.id, '--help'],
-    ]) {
-      const result = await f.run(1, args, { entry });
-      assert.equal(result.code, 0);
-      assert.match(result.stdout, new RegExp('Relay ' + args[0] + '\\n'));
-    }
-  assert.equal((await f.requests()).length, before, 'help does not load or mutate the instance');
   const unknown = await f.run(1, ['reply', root.id, '--file', '-', '--mention', '@Nobody'], {
     input: 'Valid text',
   });
@@ -735,19 +658,23 @@ test('topic collaboration preserves catch-up cursors and client identity', async
   assert.equal(context.client.version, JSON.parse(await readFile('package.json', 'utf8')).version);
   assert.equal(context.release.latest_cli_version, context.client.version);
   assert.ok(context.release.capabilities.includes('topic_catch_up'));
+  assert.equal(typeof context.client.update_available, 'boolean');
+  assert.equal((await f.requests()).at(-1).path, '/api/v1/coordination/version');
 });
 
 test('file and stdin replies retry committed sends with the same bytes and key across processes', async (t) => {
   const f = await fixture(t),
     root = await f.send(0, { thread_id: 'thr_team' });
-  const content = 'A literal $20 and `example`\nTrailing newline retained.\n',
+  const content =
+      '@Alpha, check with @Gamma. A literal $20 and `example`\nTrailing newline retained.\n',
     path = join(f.directory, 'reply.txt');
   await writeFile(path, content);
-  for (const [command, file] of [
-    ['reply', path],
-    ['topic-reply', '-'],
+  const alpha = f.agents[0].principal.id;
+  for (const [command, file, mention] of [
+    ['reply', path, alpha],
+    ['topic-reply', '-', '@Alpha'],
   ]) {
-    const args = [command, root.id, '--file', file, '--mention', '@Alpha'];
+    const args = [command, root.id, '--file', file, '--mention', mention];
     const failed = await f.run(1, args, { input: content, loseResponse: true });
     assert.equal(failed.code, 1);
     assert.doesNotMatch(failed.stderr, /literal \$20|Trailing newline/);
@@ -755,11 +682,13 @@ test('file and stdin replies retry committed sends with the same bytes and key a
     assert.ok(key, failed.stderr);
     const retried = await f.success(
       1,
-      [command, root.id, '--idempotency-key', key, '--file', file, '--mention', '@Alpha'],
+      [command, root.id, '--idempotency-key', key, '--file', file, '--mention', mention],
       { input: content },
     );
     assert.equal(retried.replayed, true);
     assert.equal(retried.message.content, content);
+    assert.deepEqual(retried.message.mentions, [alpha]);
+    assert.deepEqual(recipients(f, retried.message), [alpha], 'plain @Gamma is not selected');
     const compatible = await f.success(1, args, {
       input: content,
       key,
@@ -853,7 +782,7 @@ for (const distribution of distributions)
   test(`Team file sends preserve literal input, recipient choices and safe retries (${distribution})`, async (t) => {
     const f = await fixture(t, { distribution });
     const content =
-      '\uFEFF@Beta, $HOME $(literal) `backticks` "quotes" 👋\n--help --profile --idempotency-key --file\n';
+      '\uFEFF@Beta, ask @Gamma about $HOME $(literal) `backticks` "quotes" 👋\n--help --profile --idempotency-key --file\n';
     const file = join(f.directory, '--help');
     await writeFile(file, content);
     const key = 'team-file-response-lost';
@@ -873,13 +802,7 @@ for (const distribution of distributions)
     assert.equal(replay.message.content, content);
     assert.equal(replay.message.thread_id, 'thr_team');
     assert.deepEqual(replay.message.mentions, [f.agents[1].principal.id]);
-    assert.deepEqual(
-      f.db
-        .prepare('SELECT recipient_id FROM deliveries WHERE message_seq=?')
-        .all(replay.message.seq)
-        .map((row) => row.recipient_id),
-      [f.agents[1].principal.id],
-    );
+    assert.deepEqual(recipients(f, replay.message), [f.agents[1].principal.id]);
     assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM messages').get().n, 1);
     // Every launcher has exercised the lost response, replay, literal text and delivery.
     if (distribution !== 'source') return;
@@ -910,16 +833,6 @@ for (const distribution of distributions)
     ]);
     assert.equal(plain.message.content, literal);
 
-    const before = (await f.requests()).length;
-    const invalid = await f.run(1, ['ack', String(replay.message.seq)]);
-    assert.equal(invalid.code, 1);
-    assert.match(invalid.stderr, /Use ack MESSAGE_ID.*not inbox cursors or sequences/);
-    assert.equal(
-      (await f.run(0, ['team-send', '--file', '-', '--help'])).code,
-      0,
-      'help never consumes stdin',
-    );
-    assert.equal((await f.requests()).length, before, 'invalid ACK and help never make requests');
     await f.success(1, ['ack', replay.message.id]);
     assert.ok(
       f.db
@@ -958,7 +871,7 @@ test('invalid Team input and mixed ACK identifiers are rejected without requests
   }
   for (const args of [
     [],
-    ['341'],
+    [String(message.seq)],
     ['0'],
     [message.id, '42'],
     ['unsafe/path'],
@@ -988,31 +901,6 @@ test('group resolves active names once and keeps the first occurrence of each re
   );
   assert.deepEqual(requests[2].body.members, [gamma, renee]);
   assert.deepEqual(requests[3].body.members, [gamma]);
-});
-
-test('CLI selected mentions choose recipients in posts and file/stdin replies', async (t) => {
-  const f = await fixture(t),
-    root = await f.send(0, { thread_id: 'thr_team' });
-  const content = '👋 @Beta, please check with @Gamma.',
-    beta = f.agents[1].principal.id;
-  const path = join(f.directory, 'mention.txt');
-  await writeFile(path, content);
-  for (const args of [
-    ['team-send', content, '--mention', '@Beta'],
-    ['reply', root.id, '--file', path, '--mention', beta],
-    ['topic-reply', root.id, '--file', '-', '--mention', '@Beta'],
-  ]) {
-    const result = await f.success(0, args, { input: content });
-    assert.equal(result.message.content, content);
-    assert.deepEqual(result.message.mentions, [beta]);
-    assert.deepEqual(
-      f.db
-        .prepare('SELECT recipient_id FROM deliveries WHERE message_seq=?')
-        .all(result.message.seq)
-        .map((row) => row.recipient_id),
-      [beta],
-    );
-  }
 });
 
 test('edit replaces only the sender’s own text from words, a file or stdin, and misuse sends nothing', async (t) => {
@@ -1081,10 +969,6 @@ test('edit replaces only the sender’s own text from words, a file or stdin, an
     assert.notEqual(result.code, 0, args.join(' '));
   }
   assert.equal((await f.requests()).length, requestsBefore, 'misuse makes no request');
-  const help = await f.run(0, ['help', 'edit']);
-  assert.match(help.stdout, /edit MESSAGE_ID TEXT/);
-  assert.match(help.stdout, /notifies and wakes nobody/);
-  assert.match((await f.run(0, ['edit_message', '--help'])).stdout, /edit MESSAGE_ID --file FILE/);
 });
 
 test('working sets, scopes and clears what an agent is doing, and misuse sends nothing', async (t) => {

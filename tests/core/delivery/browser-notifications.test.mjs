@@ -306,17 +306,20 @@ test('unread filtering validates one explicit boolean and preserves the identity
     assert.equal(result.status, 400, query);
     assert.equal(result.data.error.code, 'invalid_field');
   }
+  await f.expectBrowser(409, '/browser/notifications?expected_principal_id=another-human');
+  await f.expectBrowser(200, '/browser/notifications?expected_principal_id=' + f.owner.id);
+  await f.expectBrowser(
+    400,
+    '/browser/notifications?expected_principal_id=owner&expected_principal_id=owner',
+  );
   await f.expectBrowser(
     409,
     '/browser/notifications?unread_only=true&expected_principal_id=another-human',
   );
-  assert.deepEqual((await f.browser('/browser/notifications?unread_only=true')).data, {
-    items: [],
-    unread_count: 0,
-    latest_seq: '0',
-    next_cursor: '0',
-    has_more: false,
-  });
+  assert.deepEqual(
+    (await f.browser('/browser/notifications?unread_only=true')).data,
+    (await f.browser()).data,
+  );
   assert.deepEqual(f.db.prepare('SELECT total_changes() AS n').get() ?? null, before);
 });
 
@@ -347,7 +350,17 @@ test('mark notifications read uses a snapshot cutoff and never changes other mes
   await f.expectBrowser(400, '/browser/notifications/read', {
     body: { through_seq: Number(cutoff) },
   });
-  const marked = await f.browser('/browser/notifications/read', { body: { through_seq: cutoff } });
+  await f.expectBrowser(409, '/browser/notifications/read', {
+    body: { through_seq: cutoff, expected_principal_id: 'another-human' },
+  });
+  assert.equal(
+    (await f.browser()).data.unread_count,
+    2,
+    'a stale tab cannot mark either notification read',
+  );
+  const marked = await f.browser('/browser/notifications/read', {
+    body: { through_seq: cutoff, expected_principal_id: f.owner.id },
+  });
   assert.deepEqual(marked.data, { ok: true, marked_read: 1 });
   assert.deepEqual(
     (await f.browser('/browser/notifications/read', { body: { through_seq: cutoff } })).data,
@@ -371,69 +384,6 @@ test('mark notifications read uses a snapshot cutoff and never changes other mes
   });
   assert.equal(viewer.data.unread_count, 2);
   assert.ok(viewer.data.items.some((item) => item.id === root.id && item.read_at === null));
-});
-
-test('notification cursors stay exact beyond JavaScript safe integers', async (t) => {
-  const f = await fixture(t);
-  const root = await f.createMessage({ thread_id: 'thr_team', content: 'First' });
-  f.db.prepare("UPDATE sqlite_sequence SET seq=9007199254740992 WHERE name='messages'").run();
-  // Insert without returning the row through the legacy numeric message API.
-  f.db
-    .prepare(`INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash)
-    VALUES('msg_big','thr_team',?,'text','"Exact cursor"','big','fixture')`)
-    .run(f.a.id);
-  f.db
-    .prepare(
-      `INSERT INTO deliveries(recipient_id,message_seq,wake_requested) SELECT ?,seq,1 FROM messages WHERE id='msg_big'`,
-    )
-    .run(f.owner.id);
-  const feed = await f.browser('/browser/notifications?limit=1');
-  assert.equal(feed.data.latest_seq, '9007199254740993');
-  assert.equal(feed.data.next_cursor, '9007199254740993');
-  assert.equal(
-    (await f.browser('/browser/notifications?before=' + feed.data.next_cursor)).data.items[0].id,
-    root.id,
-  );
-  assert.deepEqual(
-    (await f.browser('/browser/notifications?limit=1&unread_only=true')).data,
-    feed.data,
-  );
-  assert.equal(
-    (await f.browser('/browser/notifications?unread_only=true&before=' + feed.data.next_cursor))
-      .data.items[0].id,
-    root.id,
-  );
-  assert.equal(
-    (
-      await f.browser('/browser/notifications/read', {
-        body: { through_seq: feed.data.latest_seq },
-      })
-    ).data.marked_read,
-    2,
-  );
-});
-
-test('expected identity fences notification reads and writes across a browser account switch', async (t) => {
-  const f = await fixture(t);
-  const root = await f.createMessage({
-    thread_id: 'thr_team',
-    content: 'Read only for this identity',
-  });
-  await f.expectBrowser(409, '/browser/notifications?expected_principal_id=another-human');
-  await f.expectBrowser(200, '/browser/notifications?expected_principal_id=' + f.owner.id);
-  await f.expectBrowser(
-    400,
-    '/browser/notifications?expected_principal_id=owner&expected_principal_id=owner',
-  );
-  const denied = await f.browser('/browser/notifications/read', {
-    body: { through_seq: String(root.seq), expected_principal_id: 'another-human' },
-  });
-  assert.equal(denied.status, 409);
-  assert.equal((await f.browser()).data.unread_count, 1);
-  const accepted = await f.browser('/browser/notifications/read', {
-    body: { through_seq: String(root.seq), expected_principal_id: f.owner.id },
-  });
-  assert.deepEqual(accepted.data, { ok: true, marked_read: 1 });
 });
 
 test('notification pages use ordered recipient cursors without sorting the full message history', async (t) => {

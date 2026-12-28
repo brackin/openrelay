@@ -51,8 +51,7 @@ test('each API method and path is unique and public endpoints precede authentica
 });
 
 test('each client route is served by exactly one registry operation of its name', () => {
-  // The registry runs this check when it loads; a drifted table stops the server and this file.
-  checkClientRoutes(ROUTES, operations);
+  // Loading the registry already checked ROUTES. Exercise the drift refusals here.
   const drifted = (table, name) =>
     assert.throws(() => checkClientRoutes(table, operations), new RegExp(`route ${name}\\b`));
   const { read_me, read_message, check_inbox, ...others } = ROUTES;
@@ -235,37 +234,12 @@ async function contractFixture(t) {
     });
     return human;
   }
-  return { db, env, base, call, signIn, inviteHuman, owner, agent, key: agent.token.token };
+  async function send(key, body) {
+    const { data } = await call('/messages', { key, body: { type: 'text', ...body }, status: 201 });
+    return data.message;
+  }
+  return { db, env, base, call, send, signIn, inviteHuman, owner, agent, key: agent.token.token };
 }
-
-test('available tasks expose explicit sharing and claim discovery in the published contract', async (t) => {
-  const f = await contractFixture(t);
-  assert.equal(spec.components.schemas.Task.properties.available_to_agents.type, 'boolean');
-  assert.equal(spec.components.schemas.TaskSummary.properties.available_to_agents.type, 'boolean');
-  assert.ok(
-    spec.paths['/tasks'].get.parameters.some((parameter) => parameter.name === 'available'),
-  );
-  const { data: created } = await f.call('/tasks', {
-    key: f.owner.access_key,
-    status: 201,
-    body: { title: 'Available contract check', available_to_agents: true, requested_to: null },
-  });
-  assert.equal(created.task.available_to_agents, true);
-  const { data: listed } = await f.call('/tasks?available=1', { key: f.key });
-  assert.equal(listed.items[0].id, created.task.id);
-  const { data: context } = await f.call('/me', { key: f.key });
-  assert.equal(context.task_updates.items[0].available_to_agents, true);
-  const { data: accepted } = await f.call('/tasks/{id}/accept', {
-    id: created.task.id,
-    key: f.key,
-    body: { expected_revision: 1 },
-  });
-  assert.equal(accepted.task.accepted_by, f.agent.principal.id);
-  const { data: remaining } = await f.call('/tasks?available=1', {
-    key: f.key,
-  });
-  assert.equal(remaining.items.length, 0);
-});
 
 test('conversation activity sorting exposes its cursor and retains the legacy row cursor', async (t) => {
   const f = await contractFixture(t),
@@ -290,16 +264,10 @@ test('conversation activity sorting exposes its cursor and retains the legacy ro
 
 test('compact agent read responses and flags match the published contracts', async (t) => {
   const f = await contractFixture(t);
-  const { data: sent } = await f.call('/messages', {
-    key: f.owner.access_key,
-    status: 201,
-    body: {
-      thread_id: 'thr_team',
-      type: 'text',
-      content: 'Keep the full message and usable cursor.',
-    },
+  const { id: root } = await f.send(f.owner.access_key, {
+    thread_id: 'thr_team',
+    content: 'Keep the full message and usable cursor.',
   });
-  const root = sent.message.id;
   for (const [path, id] of [
     ['/inbox'],
     ['/threads/{id}', 'thr_team'],
@@ -318,19 +286,13 @@ test('compact agent read responses and flags match the published contracts', asy
 });
 
 test('documented current API responses retain their required types and nullable wake state', async (t) => {
-  const { db, env, owner, agent, key, call } = await contractFixture(t);
+  const { db, env, owner, agent, key, call, send } = await contractFixture(t);
   env.NATIVE_WAKE = new NativeWakeDispatcher(db);
   env.MCP_EVENTS = new McpEventsService(db);
   await call('/client/release', { key, headers: { 'X-OpenRelay-Client': 'openrelay' } });
   await call('/client/release', { key });
   await call('/team?order=desc', { key });
-  const message = (
-    await call('/messages', {
-      key,
-      body: { thread_id: 'thr_team', type: 'text', content: 'Contract fixture' },
-      status: 201,
-    })
-  ).data.message;
+  const message = await send(key, { thread_id: 'thr_team', content: 'Contract fixture' });
   await call('/threads/{id}/topics', { id: 'thr_team', key });
   await call('/topics/{id}', { id: message.id, key });
   await call('/topics/{id}/follow', { id: message.id, key, body: { following: false } });
@@ -354,8 +316,6 @@ test('documented current API responses retain their required types and nullable 
   await call(eventPath, { id: agent.principal.id, key: owner.access_key, method: 'DELETE' });
   env.MCP_EVENTS = undefined;
   await call(eventPath, { id: agent.principal.id, key: owner.access_key });
-  env.NATIVE_WAKE = undefined;
-  await call(nativePath, { id: agent.principal.id, key: owner.access_key });
   await call('/.well-known/oauth-protected-resource/mcp', { root: true });
   await call('/.well-known/oauth-authorization-server', { root: true });
   await call('/oauth/register', {
@@ -383,40 +343,31 @@ test('MCP/OAuth documentation keeps root endpoints and consent credential scopes
 });
 
 test('owner diagnostics retain optional message fields and carry reply branch navigation without marking reads', async (t) => {
-  const { call, db, owner, agent, key } = await contractFixture(t);
-  const { data: root } = await call('/messages', {
-    key: owner.access_key,
-    body: { thread_id: 'thr_team', type: 'text', content: 'Fixture root' },
-    status: 201,
-  });
+  const { call, send, db, owner, agent, key } = await contractFixture(t);
+  const root = await send(owner.access_key, { thread_id: 'thr_team', content: 'Fixture root' });
   const mailbox = '/agents/{id}/mailbox';
   const { data: first } = await call(mailbox, { id: agent.principal.id, key: owner.access_key });
-  assert.equal(first.items[0].id, root.message.id);
+  assert.equal(first.items[0].id, root.id);
   assert.equal(Object.hasOwn(first.items[0], 'topic_root_id'), false);
   assert.equal(Object.hasOwn(first.items[0], 'reply_to'), false);
   assert.equal(Object.hasOwn(first.items[0], 'mentions'), false);
-  const { data: reply } = await call('/messages', {
-    key: owner.access_key,
-    body: {
-      thread_id: 'thr_team',
-      reply_to: root.message.id,
-      mentions: [agent.principal.id],
-      type: 'text',
-      content: 'Fixture reply',
-    },
-    status: 201,
+  const reply = await send(owner.access_key, {
+    thread_id: 'thr_team',
+    reply_to: root.id,
+    mentions: [agent.principal.id],
+    content: 'Fixture reply',
   });
-  await call('/messages/{id}/ack', { id: root.message.id, key, body: {} });
+  await call('/messages/{id}/ack', { id: root.id, key, body: {} });
   const { data: pending } = await call('/agents/receiving', { key: owner.access_key });
   const oldest = pending.items.find((item) => item.id === agent.principal.id).oldest_pending;
-  assert.equal(oldest.id, reply.message.id);
-  assert.equal(oldest.topic_root_id, root.message.id);
+  assert.equal(oldest.id, reply.id);
+  assert.equal(oldest.topic_root_id, root.id);
   const { data: remaining } = await call(mailbox, {
     id: agent.principal.id,
     key: owner.access_key,
   });
-  assert.equal(remaining.items[0].id, reply.message.id);
-  assert.equal(remaining.items[0].topic_root_id, root.message.id);
+  assert.equal(remaining.items[0].id, reply.id);
+  assert.equal(remaining.items[0].topic_root_id, root.id);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM message_reads').get().n, 0);
 });
 
@@ -471,16 +422,13 @@ test('receiving observation errors preserve unknown configuration rather than re
   const { data: before } = await call('/agents/receiving?known_items=full', {
     key: owner.access_key,
   });
-  env.NATIVE_WAKE = {
+  const unavailable = {
     status: async () => {
       throw new Error('Fixture status unavailable');
     },
   };
-  env.MCP_EVENTS = {
-    status: async () => {
-      throw new Error('Fixture status unavailable');
-    },
-  };
+  env.NATIVE_WAKE = unavailable;
+  env.MCP_EVENTS = unavailable;
   const { data } = await call('/agents/receiving?known_items=' + before.items_version, {
     key: owner.access_key,
   });
@@ -489,8 +437,6 @@ test('receiving observation errors preserve unknown configuration rather than re
   for (const item of data.items)
     for (const field of ['native_wake', 'event_wake']) {
       assert.deepEqual(item[field], { supported: true, load_error: true, state: 'unavailable' });
-      assert.equal(Object.hasOwn(item[field], 'configured'), false);
-      assert.equal(Object.hasOwn(item[field], 'active_subscriptions'), false);
     }
 });
 
@@ -525,10 +471,25 @@ test('agent status reflects native wake changes without exposing credentials', a
   await call(native, { ...options, method: 'DELETE' });
   assert.equal((await call('/receiver/wake', { key })).data.configured, false);
   assert.equal(externalCalls, 0);
+
+  env.NATIVE_WAKE = undefined;
+  const { data: unavailable } = await call(native, options);
+  assert.equal(unavailable.supported, false);
+  assert.equal(unavailable.configured, false);
+  for (const method of ['PUT', 'DELETE', 'POST']) {
+    const { data } = await call(method === 'POST' ? native + '/retry' : native, {
+      ...options,
+      method,
+      body: method === 'PUT' ? credentials : {},
+      status: 501,
+    });
+    assert.equal(data.error.code, 'wake_unavailable');
+    assert.ok(!JSON.stringify(data).includes(credentials.token));
+  }
 });
 
 test('read-receipt contracts distinguish readers, recipients and body-free metadata', async (t) => {
-  const { call, db, owner, agent, key } = await contractFixture(t);
+  const { call, send, db, owner, agent, key } = await contractFixture(t);
   const { data: peer } = await call('/agents', {
     key: owner.access_key,
     body: { name: 'Context reader' },
@@ -543,18 +504,20 @@ test('read-receipt contracts distinguish readers, recipients and body-free metad
       [0, 1],
     );
   }
-  const { data: sent } = await call('/messages', {
-    key: owner.access_key,
-    body: {
-      thread_id: team.thread.id,
-      mentions: [agent.principal.id],
-      type: 'text',
-      content: 'Read contract fixture',
-    },
-    status: 201,
-  });
-  const messageId = sent.message.id,
-    threadId = sent.message.thread_id;
+  const body = {
+    thread_id: team.thread.id,
+    mentions: [agent.principal.id],
+    type: 'text',
+    content: '@Agent have context?',
+  };
+  const request = spec.paths['/messages'].post.requestBody.content['application/json'].schema;
+  matches(body, request);
+  assert.equal(request.properties.text_mentions, undefined);
+  assert.equal(spec.components.schemas.Message.properties.text_mentions, undefined);
+  const sent = await send(owner.access_key, body);
+  assert.deepEqual(sent.mentions, body.mentions);
+  const messageId = sent.id,
+    threadId = sent.thread_id;
   const single = '/messages/{id}/receipts';
   const batch = '/threads/{id}/receipts?message_ids=' + messageId + ',' + messageId;
   const { data: initial } = await call(single, { id: messageId, key });
@@ -591,6 +554,11 @@ test('read-receipt contracts distinguish readers, recipients and body-free metad
   assert.equal(read.readers.length, 2);
   assert.ok(read.recipients[0].read_at);
   assert.equal(read.recipients[0].acked_at, handled.recipients[0].acked_at);
+  const { data: history } = await call('/threads/{id}?order=desc', { id: threadId, key });
+  assert.deepEqual(
+    history.items.find((message) => message.id === messageId).mentions,
+    body.mentions,
+  );
   const { data: finalBatch } = await call(batch, { id: threadId, key });
   assert.deepEqual(finalBatch.items, [read]);
 
@@ -603,17 +571,16 @@ test('read-receipt contracts distinguish readers, recipients and body-free metad
   await call('/threads/{id}/receipts?message_ids=', { id: threadId, key, status: 400 });
   await call('/team?metadata_only=1&metadata_only=1', { key, status: 400 });
   await call('/threads/{id}?metadata_only=true', { id: threadId, key, status: 400 });
-  const { data: direct } = await call('/messages', {
-    key: owner.access_key,
-    body: { to: [agent.principal.id], type: 'text', content: 'Private fixture' },
-    status: 201,
+  const direct = await send(owner.access_key, {
+    to: [agent.principal.id],
+    content: 'Private fixture',
   });
   await call('/messages/{id}/receipts', {
-    id: direct.message.id,
+    id: direct.id,
     key: peer.token.token,
     status: 404,
   });
-  await call('/threads/{id}/receipts?message_ids=' + direct.message.id, {
+  await call('/threads/{id}/receipts?message_ids=' + direct.id, {
     id: threadId,
     key,
     status: 404,
@@ -621,7 +588,7 @@ test('read-receipt contracts distinguish readers, recipients and body-free metad
 });
 
 test('browser change contract requires a human cookie session and exposes only string cursors', async (t) => {
-  const { call, signIn, inviteHuman, owner, agent, key, base } = await contractFixture(t);
+  const { call, send, signIn, inviteHuman, owner, agent, key, base } = await contractFixture(t);
   assert.deepEqual(spec.paths['/browser/changes'].get.security, [{ sessionCookie: [] }]);
   await call('/browser/changes', { status: 401 });
   for (const accessKey of [owner.access_key, key])
@@ -663,24 +630,23 @@ test('browser change contract requires a human cookie session and exposes only s
     (await call('/browser/changes', { cookie, headers: { Origin: base } })).data,
     before,
   );
-  const { data: sent } = await call('/messages', {
-    key: owner.access_key,
-    body: { to: [agent.principal.id], type: 'text', content: 'Browser counter fixture' },
-    status: 201,
+  const sent = await send(owner.access_key, {
+    to: [agent.principal.id],
+    content: 'Browser counter fixture',
   });
   const { data: posted } = await call('/browser/changes', { cookie });
   assert.ok(Number(posted.messages) > Number(before.messages));
   assert.equal(posted.reads, before.reads);
-  await call('/messages/{id}/receipts', { id: sent.message.id, key });
+  await call('/messages/{id}/receipts', { id: sent.id, key });
   assert.deepEqual((await call('/browser/changes', { cookie })).data, posted);
-  await call('/messages/{id}', { id: sent.message.id, key });
+  await call('/messages/{id}', { id: sent.id, key });
   assert.ok(Number((await call('/browser/changes', { cookie })).data.reads) > Number(posted.reads));
   const human = await inviteHuman();
   await call('/browser/changes', { cookie: await signIn(human.access_key) });
 });
 
 test('browser working contract requires a human cookie session and lists only working agents', async (t) => {
-  const { call, owner, agent, key, signIn } = await contractFixture(t);
+  const { call, send, owner, agent, key, signIn } = await contractFixture(t);
   const operation = spec.paths['/browser/working'].get;
   assert.deepEqual(operation.security, [{ sessionCookie: [] }]);
   assert.deepEqual(
@@ -698,17 +664,16 @@ test('browser working contract requires a human cookie session and lists only wo
     await call('/browser/working', { key: accessKey, status: 403 });
   const cookie = await signIn();
   assert.deepEqual((await call('/browser/working', { cookie })).data.threads, []);
-  const { data: sent } = await call('/messages', {
-    key: owner.access_key,
-    body: { to: [agent.principal.id], type: 'text', content: 'Working contract fixture' },
-    status: 201,
+  const sent = await send(owner.access_key, {
+    to: [agent.principal.id],
+    content: 'Working contract fixture',
   });
-  await call('/messages/{id}', { id: sent.message.id, key });
+  await call('/messages/{id}', { id: sent.id, key });
   const { data } = await call('/browser/working?expected_principal_id=' + owner.principal.id, {
     cookie,
   });
   assert.equal(data.threads.length, 1);
-  assert.equal(data.threads[0].thread_id, sent.message.thread_id);
+  assert.equal(data.threads[0].thread_id, sent.thread_id);
   assert.equal(data.threads[0].agents[0].principal_id, agent.principal.id);
   await call('/browser/working?expected_principal_id=someone-else', {
     cookie,
@@ -717,26 +682,14 @@ test('browser working contract requires a human cookie session and lists only wo
 });
 
 test('human unread contracts persist only explicitly seen messages and stay separate from agent receipts', async (t) => {
-  const { call, signIn, inviteHuman, owner, key, base } = await contractFixture(t);
+  const { call, send, signIn, inviteHuman, owner, key, base } = await contractFixture(t);
   const cookie = await signIn(),
     origin = { Origin: base };
-  const { data: first } = await call('/messages', {
-    key,
-    body: { to: [owner.principal.id], type: 'text', content: 'Unread root' },
-    status: 201,
-  });
-  const root = first.message;
-  const { data: second } = await call('/messages', {
-    key,
-    body: { thread_id: root.thread_id, reply_to: root.id, type: 'text', content: 'Unread reply' },
-    status: 201,
-  });
-  const { data: own } = await call('/messages', {
-    key: owner.access_key,
-    body: { thread_id: root.thread_id, reply_to: root.id, type: 'text', content: 'Own reply' },
-    status: 201,
-  });
-  const requested = [second.message.id, own.message.id, root.id, second.message.id];
+  const root = await send(key, { to: [owner.principal.id], content: 'Unread root' });
+  const reply = { thread_id: root.thread_id, reply_to: root.id };
+  const second = await send(key, { ...reply, content: 'Unread reply' });
+  const own = await send(owner.access_key, { ...reply, content: 'Own reply' });
+  const requested = [second.id, own.id, root.id, second.id];
   const unreadPath = '/browser/unread?message_ids=' + requested.join(',');
   for (const [path, method] of [
     ['/browser/unread', 'get'],
@@ -765,7 +718,7 @@ test('human unread contracts persist only explicitly seen messages and stay sepa
       first_unread_message_id: root.id,
       first_unread_topic_id: root.id,
       first_unread_seq: root.seq,
-      latest_unread_seq: second.message.seq,
+      latest_unread_seq: second.seq,
     },
   ]);
   await call('/threads/{id}', { id: root.thread_id, cookie });
@@ -773,10 +726,10 @@ test('human unread contracts persist only explicitly seen messages and stay sepa
     id: root.id,
     cookie,
     headers: origin,
-    body: { through_seq: own.message.seq },
+    body: { through_seq: own.seq },
   });
   const { data: subset } = await call(unreadPath, { cookie });
-  assert.deepEqual(subset.unread_message_ids, [second.message.id, root.id]);
+  assert.deepEqual(subset.unread_message_ids, [second.id, root.id]);
   assert.deepEqual(subset.conversations, unread.conversations);
   assert.equal(
     (await call('/browser/changes', { cookie })).data.browser_reads,
@@ -785,7 +738,7 @@ test('human unread contracts persist only explicitly seen messages and stay sepa
   const { data: humanTopics } = await call('/threads/{id}/topics', { id: root.thread_id, cookie });
   assert.equal(humanTopics.items[0].unread_count, 2);
 
-  const readBody = { message_ids: [root.id, root.id, own.message.id] };
+  const readBody = { message_ids: [root.id, root.id, own.id] };
   await call('/browser/read', { cookie, headers: origin, body: readBody });
   const { data: marked } = await call('/browser/changes', { cookie });
   assert.ok(Number(marked.browser_reads) > Number(before.browser_reads));
@@ -796,15 +749,15 @@ test('human unread contracts persist only explicitly seen messages and stay sepa
     marked.browser_reads,
   );
   const { data: remaining } = await call(unreadPath, { cookie });
-  assert.deepEqual(remaining.unread_message_ids, [second.message.id]);
+  assert.deepEqual(remaining.unread_message_ids, [second.id]);
   assert.deepEqual(remaining.conversations, [
     {
       thread_id: root.thread_id,
       unread_count: 1,
-      first_unread_message_id: second.message.id,
+      first_unread_message_id: second.id,
       first_unread_topic_id: root.id,
-      first_unread_seq: second.message.seq,
-      latest_unread_seq: second.message.seq,
+      first_unread_seq: second.seq,
+      latest_unread_seq: second.seq,
     },
   ]);
   const { data: receipts } = await call('/messages/{id}/receipts', { id: root.id, cookie });
@@ -819,20 +772,16 @@ test('human unread contracts persist only explicitly seen messages and stay sepa
   const { data: otherUnread } = await call(unreadPath, {
     cookie: otherCookie,
   });
-  assert.deepEqual(otherUnread.unread_message_ids, [second.message.id, own.message.id, root.id]);
+  assert.deepEqual(otherUnread.unread_message_ids, [second.id, own.id, root.id]);
   assert.equal((await call('/browser/changes', { cookie: otherCookie })).data.browser_reads, '0');
 
   await call('/browser/read', {
     cookie,
     headers: origin,
-    body: { message_ids: [second.message.id, 'msg_missing'] },
+    body: { message_ids: [second.id, 'msg_missing'] },
     status: 404,
   });
-  for (const message_ids of [
-    [],
-    Array.from({ length: 101 }, () => second.message.id),
-    'not-an-array',
-  ])
+  for (const message_ids of [[], Array.from({ length: 101 }, () => second.id), 'not-an-array'])
     await call('/browser/read', { cookie, headers: origin, body: { message_ids }, status: 400 });
   for (const query of [
     'message_ids=',
@@ -840,7 +789,7 @@ test('human unread contracts persist only explicitly seen messages and stay sepa
     'message_ids=' + Array.from({ length: 101 }, () => root.id).join(','),
   ])
     await call('/browser/unread?' + query, { cookie, status: 400 });
-  await call('/browser/unread?message_ids=' + second.message.id + ',msg_missing', {
+  await call('/browser/unread?message_ids=' + second.id + ',msg_missing', {
     cookie,
     status: 404,
   });
@@ -848,7 +797,7 @@ test('human unread contracts persist only explicitly seen messages and stay sepa
   await call('/browser/read', {
     cookie,
     headers: origin,
-    body: { message_ids: [second.message.id] },
+    body: { message_ids: [second.id] },
   });
   assert.deepEqual((await call('/browser/unread', { cookie })).data.conversations, []);
   assert.equal(
@@ -863,22 +812,16 @@ test('human unread contracts persist only explicitly seen messages and stay sepa
 });
 
 test('DM topic contracts preserve flat history and support latest-first reply pages', async (t) => {
-  const { call, owner, agent, key } = await contractFixture(t);
-  const { data: sent } = await call('/messages', {
-    key: owner.access_key,
-    body: { to: [agent.principal.id], type: 'text', content: 'DM topic fixture' },
-    status: 201,
+  const { call, send, owner, agent, key } = await contractFixture(t);
+  const root = await send(owner.access_key, {
+    to: [agent.principal.id],
+    content: 'DM topic fixture',
   });
-  const root = sent.message,
-    replyIds = [];
+  const replyIds = [];
   for (const content of ['First reply', 'Second reply']) {
-    const { data } = await call('/messages', {
-      key,
-      body: { thread_id: root.thread_id, reply_to: root.id, type: 'text', content },
-      status: 201,
-    });
-    assert.equal(data.message.topic_root_id, root.id);
-    replyIds.push(data.message.id);
+    const item = await send(key, { thread_id: root.thread_id, reply_to: root.id, content });
+    assert.equal(item.topic_root_id, root.id);
+    replyIds.push(item.id);
   }
   const { data: topics } = await call('/threads/{id}/topics?order=desc', {
     id: root.thread_id,
@@ -968,7 +911,7 @@ test('DM topic contracts preserve flat history and support latest-first reply pa
 });
 
 test('MCP error contracts distinguish HTTP gates, JSON-RPC errors and the tracing header', async (t) => {
-  const { call, owner, key } = await contractFixture(t);
+  const { call, owner, key, base } = await contractFixture(t);
   const body = {
     jsonrpc: '2.0',
     id: 1,
@@ -996,7 +939,10 @@ test('MCP error contracts distinguish HTTP gates, JSON-RPC errors and the tracin
     assert.deepEqual(Object.keys(data.error).sort(), ['code', 'message']);
     assert.equal(data.jsonrpc, undefined);
     if (response.status === 401)
-      assert.match(response.headers.get('WWW-Authenticate'), /oauth-protected-resource\/mcp/);
+      assert.equal(
+        response.headers.get('WWW-Authenticate'),
+        'Bearer resource_metadata="' + base + '/.well-known/oauth-protected-resource/mcp"',
+      );
   }
   for (const options of [
     { rawBody: '{', status: 400 },
@@ -1062,7 +1008,7 @@ test('browser push documents and enforces human session auth for every method', 
 });
 
 test('compatibility receiver contracts retain leases and optional send/ACK fencing', async (t) => {
-  const { call, owner, agent, key } = await contractFixture(t);
+  const { call, send, owner, agent, key } = await contractFixture(t);
   const holder = 'receiver_contract_a',
     successor = 'receiver_contract_b';
   const { data: lease } = await call('/receiver/lease', { key, body: { holder } });
@@ -1080,21 +1026,12 @@ test('compatibility receiver contracts retain leases and optional send/ACK fenci
   });
   assert.equal(nonAgent.error.code, 'agent_required');
   const body = { to: [owner.principal.id], type: 'text', content: 'Receiver fixture' };
-  const { data: incoming } = await call('/messages', {
-    key: owner.access_key,
-    body: { ...body, to: [agent.principal.id] },
-    status: 201,
-  });
+  const incoming = await send(owner.access_key, { ...body, to: [agent.principal.id] });
   const ackPath = '/messages/{id}/ack';
   for (const [path, options] of [
     ['/messages', { body }],
-    [ackPath, { id: incoming.message.id, method: 'POST' }],
+    [ackPath, { id: incoming.id, method: 'POST' }],
   ]) {
-    const operation = spec.paths[path].post;
-    assert.equal(
-      operation.parameters.find((parameter) => parameter.name === 'X-OpenRelay-Receiver').required,
-      false,
-    );
     const { data, response } = await call(path, {
       ...options,
       key,
@@ -1112,7 +1049,7 @@ test('compatibility receiver contracts retain leases and optional send/ACK fenci
     status: 201,
   });
   await call(ackPath, {
-    id: incoming.message.id,
+    id: incoming.id,
     method: 'POST',
     key,
     headers: { 'X-OpenRelay-Receiver': lease.fence },
@@ -1131,7 +1068,7 @@ test('compatibility receiver contracts retain leases and optional send/ACK fenci
   assert.equal(next.acquired, true);
   assert.notEqual(next.fence, lease.fence);
   const { data: lost } = await call(ackPath, {
-    id: incoming.message.id,
+    id: incoming.id,
     method: 'POST',
     key,
     headers: { 'X-OpenRelay-Receiver': lease.fence },
@@ -1141,14 +1078,9 @@ test('compatibility receiver contracts retain leases and optional send/ACK fenci
 });
 
 test('reaction contracts cover identity-scoped mutations, compact bodies and quiet paged updates', async (t) => {
-  const { call, owner, key } = await contractFixture(t);
-  const { data: sent } = await call('/messages', {
-    key,
-    body: { thread_id: 'thr_team', type: 'text', content: 'React here' },
-    status: 201,
-  });
-  const message = sent.message,
-    path = '/messages/{id}/reactions';
+  const { call, send, owner, key } = await contractFixture(t);
+  const message = await send(key, { thread_id: 'thr_team', content: 'React here' });
+  const path = '/messages/{id}/reactions';
   const options = { id: message.id, key: owner.access_key };
   assert.deepEqual((await call(path, options)).data.reactions, []);
   const { data: added } = await call(path, { ...options, method: 'PUT', body: { emoji: '👍' } });
@@ -1176,26 +1108,6 @@ test('reaction contracts cover identity-scoped mutations, compact bodies and qui
     spec.paths['/inbox'].get.parameters.some((parameter) => parameter.name === 'reaction_after'),
   );
   assert.equal(spec.components.schemas.Reaction.properties.reacted.type, 'boolean');
-});
-
-test('OpenAPI documents mention recipients on sends and message responses', async (t) => {
-  const { call, owner, agent, key } = await contractFixture(t);
-  const body = {
-    thread_id: 'thr_team',
-    type: 'text',
-    content: '@Agent have context?',
-    mentions: [agent.principal.id],
-  };
-  const request = spec.paths['/messages'].post.requestBody.content['application/json'].schema;
-  matches(body, request);
-  assert.equal(request.properties.text_mentions, undefined);
-  assert.equal(spec.components.schemas.Message.properties.text_mentions, undefined);
-  const { data: sent } = await call('/messages', { key: owner.access_key, body, status: 201 });
-  assert.deepEqual(sent.message.mentions, [agent.principal.id]);
-  const { data: history } = await call('/threads/{id}?order=desc', { id: 'thr_team', key });
-  assert.deepEqual(history.items.find((message) => message.id === sent.message.id).mentions, [
-    agent.principal.id,
-  ]);
 });
 
 test('Tasks contracts keep compact discovery, explicit ownership, optional deadline and historical results aligned', async (t) => {
@@ -1280,8 +1192,10 @@ test('Tasks contracts keep compact discovery, explicit ownership, optional deadl
   assert.equal((await call('/me', { key: owner.access_key })).data.task_updates, undefined);
 });
 
-test('compact task outputs and inbox hint controls match published response contracts', async (t) => {
+test('available tasks retain sharing, claim discovery and inbox hints in compact contracts', async (t) => {
   const f = await contractFixture(t);
+  assert.equal(spec.components.schemas.Task.properties.available_to_agents.type, 'boolean');
+  assert.equal(spec.components.schemas.TaskSummary.properties.available_to_agents.type, 'boolean');
   for (const [path, method] of [
     ['/tasks', 'get'],
     ['/tasks', 'post'],
@@ -1300,11 +1214,17 @@ test('compact task outputs and inbox hint controls match published response cont
   );
   assert.ok(spec.paths['/inbox'].get.parameters.some((p) => p.name === 'include_updates'));
   const { data: created } = await f.call('/tasks?compact=1', {
-    key: f.key,
+    key: f.owner.access_key,
     status: 201,
-    body: { title: 'Compact contract', description: 'Full context '.repeat(100) },
+    body: {
+      title: 'Compact contract',
+      description: 'Full context '.repeat(100),
+      available_to_agents: true,
+      requested_to: null,
+    },
   });
   matches(created.task, spec.components.schemas.TaskReceipt);
+  assert.equal(created.task.available_to_agents, true);
   assert.equal(Object.hasOwn(created.task, 'description'), false);
   const { data: read } = await f.call('/tasks/{id}?compact=1', { id: created.task.id, key: f.key });
   matches(read.task, spec.components.schemas.TaskCompact);
@@ -1313,6 +1233,18 @@ test('compact task outputs and inbox hint controls match published response cont
     key: f.key,
   });
   assert.equal(Object.hasOwn(inbox, 'task_updates'), false);
+  const { data: listed } = await f.call('/tasks?available=1', { key: f.key });
+  assert.equal(listed.items[0].id, created.task.id);
+  const { data: context } = await f.call('/me', { key: f.key });
+  assert.equal(context.task_updates.items[0].available_to_agents, true);
+  const { data: accepted } = await f.call('/tasks/{id}/accept', {
+    id: created.task.id,
+    key: f.key,
+    body: { expected_revision: 1 },
+  });
+  assert.equal(accepted.task.accepted_by, f.agent.principal.id);
+  const { data: remaining } = await f.call('/tasks?available=1', { key: f.key });
+  assert.equal(remaining.items.length, 0);
 });
 
 test('HTTP and MCP validate before running an operation and share the admitted value', async () => {

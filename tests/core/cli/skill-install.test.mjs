@@ -61,13 +61,7 @@ test('skill --install DIRECTORY reports the actual install path as skill_directo
     { code: 'ENOENT' },
     'a skill-only update must not install receiving',
   );
-  assert.equal(
-    await access(join(target, 'SKILL.md')).then(
-      () => true,
-      () => false,
-    ),
-    true,
-  );
+  await access(join(target, 'SKILL.md'));
   for (const name of await readdir('skills/openrelay/references')) {
     assert.equal(
       await readFile(join(target, 'references', name), 'utf8'),
@@ -75,12 +69,9 @@ test('skill --install DIRECTORY reports the actual install path as skill_directo
       `Installed reference ${name} must match its packaged source`,
     );
   }
-  assert.equal(
-    await access(join(home, '.agents', 'skills', 'openrelay', 'SKILL.md')).then(
-      () => true,
-      () => false,
-    ),
-    false,
+  await assert.rejects(
+    access(join(home, '.agents', 'skills', 'openrelay', 'SKILL.md')),
+    { code: 'ENOENT' },
     'an explicit install directory must not fall back to the shared default',
   );
 });

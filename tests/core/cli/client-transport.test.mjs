@@ -170,10 +170,12 @@ test('reads and acknowledgments retry, but unrelated mutations never do', async 
 test('permanent errors and long server cooldowns are not retried', async () => {
   for (const status of [400, 401, 403, 404, 409, 422]) {
     const h = harness([json({ error: { message: 'Rejected' } }, status)]);
-    await assert.rejects(
-      requestJSON(url, { method: 'POST', send: true }, h.options),
-      new RegExp(`${status}: Rejected`),
-    );
+    await assert.rejects(requestJSON(url, { method: 'POST', send: true }, h.options), (error) => {
+      assert.match(error.message, new RegExp(`${status}: Rejected`));
+      assert.equal(error.deliveryUncertain, undefined);
+      assert.equal(error.idempotencyKey, undefined);
+      return true;
+    });
     assert.equal(h.requests.length, 1);
   }
   const h = harness([
@@ -307,15 +309,6 @@ test('uncertain sends expose their retry key without bodies, credentials or unsa
       },
     );
   }
-  const permanent = harness([json({ error: { message: 'Rejected' } }, 403)]);
-  await assert.rejects(
-    requestJSON(url, { method: 'POST', send: true }, permanent.options),
-    (error) => {
-      assert.equal(error.deliveryUncertain, undefined);
-      assert.equal(error.idempotencyKey, undefined);
-      return true;
-    },
-  );
 });
 
 test('route() encodes each path value as one segment and needs one value per parameter', () => {

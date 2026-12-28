@@ -128,7 +128,7 @@ test('metadata preserves progress through an oversized legacy first message with
     method: 'PUT',
     body: { emoji: '👍' },
   });
-  const oversized = 'x'.repeat(pageBytes + 1);
+  const oversized = '界'.repeat(100000);
   f.db
     .prepare('UPDATE messages SET content=? WHERE seq=?')
     .run(JSON.stringify(oversized), first.seq);

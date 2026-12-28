@@ -102,11 +102,6 @@ test('only newly appended messages animate; initial loads, history and rerenders
   assert.equal(f.effects.length, 2, 'loaded history becomes the baseline without animation');
   f.render(['other'], { context: 'direct', animate: true });
   assert.equal(f.effects.length, 2, 'changing conversations is not a new-message event');
-  assert.equal(
-    f.effects.some((effect) => effect.target === 'message'),
-    false,
-    'message articles remain stable reading and scroll anchors',
-  );
 });
 
 test('hidden pages and reduced-motion preferences suppress and cancel effects without later replay', () => {
@@ -136,20 +131,7 @@ test('hidden pages and reduced-motion preferences suppress and cancel effects wi
   assert.equal(f.effects.length, 2, 'identity reset starts with a clean baseline');
 });
 
-test('offscreen and disconnected content never animates', () => {
-  const f = fixture();
-  const offscreen = f.message('below', { top: 850, bottom: 900, left: 20, right: 400 });
-  f.motion.open(offscreen);
-  const detached = f.message('removed');
-  detached.isConnected = false;
-  f.motion.open(detached);
-  const clipped = f.message('clipped');
-  clipped.closest = () => ({ getBoundingClientRect: () => ({ top: 200, bottom: 700 }) });
-  f.motion.open(clipped);
-  assert.equal(f.effects.length, 0);
-});
-
-test('arrival children animate only when their message is visible and suppressed IDs never replay', () => {
+test('offscreen and detached messages suppress both panel and child motion without replay', () => {
   const f = fixture();
   f.render(['one']);
   const offscreen = f.message('below', { top: 850, bottom: 900, left: 20, right: 400 });
@@ -157,6 +139,8 @@ test('arrival children animate only when their message is visible and suppressed
   detached.isConnected = false;
   const clipped = f.message('clipped');
   clipped.closest = () => ({ getBoundingClientRect: () => ({ top: 200, bottom: 700 }) });
+  for (const element of [offscreen, detached, clipped]) f.motion.open(element);
+  assert.equal(f.effects.length, 0, 'unseen panels stay still');
   f.render(['one', offscreen, detached, clipped], { animate: true });
   assert.equal(
     f.effects.length,

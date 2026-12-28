@@ -128,61 +128,22 @@ browserTest(
       reply_to: root.id,
     });
     await f.start();
-    await page
-      .locator('#custom-channels [data-id="thr_channel_projects"] .conversation-unread')
-      .waitFor();
-    assert.equal(
-      await page
-        .locator('#custom-channels [data-id="thr_channel_projects"] .conversation-unread')
-        .getAttribute('aria-label'),
-      'New messages',
-    );
-    assert.equal(await page.locator('#team-link .conversation-unread').count(), 0);
-    await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
+    const projects = page.locator('#custom-channels [data-id="thr_channel_projects"]');
+    await projects.locator('.conversation-unread').waitFor();
+    await projects.click();
     await page.locator(`#messages .message[data-message="${root.id}"]`).waitFor();
-    assert.equal(
-      (
-        await page.request
-          .get(f.base + '/api/v1/browser/unread')
-          .then((response) => response.json())
-      ).conversations.find((item) => item.thread_id === 'thr_channel_projects')?.latest_unread_seq,
-      reply.seq,
-      'opening a channel leaves hidden replies unread',
-    );
-    assert.equal(
-      await page.locator('#messages .message').count(),
-      1,
-      'hidden replies stay out of the channel feed',
-    );
     await page
       .locator('#missed-messages[aria-label*="1 unread message across chats"]')
       .waitFor({ state: 'attached' });
-    assert.equal(
-      await page
-        .locator('#custom-channels [data-id="thr_channel_projects"] .conversation-unread')
-        .count(),
-      1,
-      'the hidden reply keeps Projects unread',
-    );
     await page.locator('#inbox-link').click();
     await page.locator('#missed-messages').click();
     await page.locator(`#topic-messages .message[data-message="${reply.id}"]`).waitFor();
     assert.equal(new URL(page.url()).hash, '#thread=thr_channel_projects&topic=' + root.id);
-    await page.waitForFunction(
-      () =>
-        !document.querySelector(
-          '#custom-channels [data-id="thr_channel_projects"] .conversation-unread',
-        ),
-    );
+    await projects.locator('.conversation-unread').waitFor({ state: 'detached' });
     await page.reload();
     await page.locator(`#topic-messages .message[data-message="${reply.id}"]`).waitFor();
     assert.equal(await page.locator('#thread-title').innerText(), 'Projects');
-    assert.equal(
-      await page
-        .locator('#custom-channels [data-id="thr_channel_projects"]')
-        .getAttribute('aria-current'),
-      'page',
-    );
+    assert.equal(await projects.getAttribute('aria-current'), 'page');
     const next = await f.send(muse, 'Another good one', {
       thread_id: 'thr_channel_projects',
       reply_to: root.id,

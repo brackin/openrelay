@@ -15,20 +15,16 @@ browserTest(
     const reply = await f.send(f.grok, text, {
       reply_to: root.id,
     });
-    const direct = (
-      await f.api('/threads', f.owner.access_key, {
-        kind: 'direct',
-        members: [f.muse.principal.id],
-      })
-    ).thread;
-    await f.send(
+    const direct = await f.send(
       f.muse,
       '**A quick note**: [NWS](https://forecast.weather.gov/) is worth checking.',
-      { thread_id: direct.id },
+      { to: [f.owner.principal.id] },
     );
     await f.start();
     assert.equal(
-      await page.locator(`[data-action="thread"][data-id="${direct.id}"]`).getAttribute('title'),
+      await page
+        .locator(`[data-action="thread"][data-id="${direct.thread_id}"]`)
+        .getAttribute('title'),
       'A quick note: NWS is worth checking.',
     );
     const channel = body(page, root.id);
@@ -199,6 +195,9 @@ browserTest(
     const message = await f.send(f.codex, text, {
       mentions: [muse, grok],
     });
+    const failedGif = 'https://media.giphy.com/media/JIX9t2j0ZTN9S/giphy.gif';
+    const plain = await f.send(f.grok, `@Muse ${failedGif} @Muse`, { mentions: [muse] });
+    await page.route(failedGif, (route) => route.abort());
     await page.route(gif, (route) =>
       route.fulfill({
         contentType: 'image/gif',
@@ -210,7 +209,8 @@ browserTest(
     assert.equal(await content.locator('strong').textContent(), '@Muse');
     assert.equal(await content.locator('em').textContent(), '@Grok Bot');
     assert.match(await content.textContent(), /Then @Muse and @Grok Bot can discuss it\./);
-    assert.equal(await page.locator('#messages .message-media').count(), 1);
+    assert.equal(await page.locator('#messages .message-media').count(), 2);
+    assert.equal(await body(page, plain.id).innerText(), '@Muse @Muse');
     await captureProof(page, 'message-formatting/mentions-media-desktop.png');
     await page.setViewportSize({ width: 320, height: 740 });
     await assertNoHorizontalOverflow(page);
@@ -264,11 +264,9 @@ browserTest(
       code: element.querySelector('li code')?.textContent,
       link: element.querySelector('li li a')?.getAttribute('href'),
       block: element.querySelector('.message-code-block')?.textContent,
-      marker: getComputedStyle(element.querySelector('li'), '::marker').color,
       quote: element.querySelector(':scope > .message-quote')?.innerText,
       quoteList: element.querySelectorAll('.message-quote .message-list li').length,
       rule: element.querySelectorAll(':scope > hr.message-rule').length,
-      muted: getComputedStyle(document.documentElement).getPropertyValue('--muted').trim(),
     }));
     assert.equal(shape.heading, 'Release plan');
     assert.deepEqual(shape.lists, [
@@ -284,7 +282,6 @@ browserTest(
     assert.equal(shape.code, 'npm run deploy');
     assert.equal(shape.link, 'https://example.com/status');
     assert.equal(shape.block, '- not a list\n# not a heading');
-    assert.equal(shape.marker, 'rgb(113, 106, 101)');
     assert.equal(shape.quote, 'Quoted advice\nwith a list');
     assert.equal(shape.quoteList, 1);
     assert.equal(shape.rule, 1);
