@@ -106,15 +106,15 @@ const mailbox = operation({
     'topic_root_id identifies the reply branch for conversation links; reply_to/mentions remain optional. Totals are unfiltered. ' +
     'Pages are bounded to 256 KiB of items, with at least one item for progress. No credentials or receiver metadata.',
   responses: AgentMailbox,
-  run({ env, p }, { params, query }) {
-    const result = agentMailbox(env, params.id, {
-      viewer: p.id,
+  run(c, { params, query }) {
+    const result = agentMailbox(c.env, params.id, {
+      viewer: c.p.id,
       status: query.status,
       before: query.before ?? String(Number.MAX_SAFE_INTEGER),
       limit: query.limit,
       q: query.q ?? '',
     });
-    return reply({ ...result, ...withPageMetadata(env, p, result) });
+    return reply(withPageMetadata(c, result));
   },
 });
 /** Agent observation operations, in route order. */

@@ -3,8 +3,9 @@ import type { Env, Message, Page, Principal } from '../types';
 import { many, num, shape } from '../db';
 import { decodedMessagePage } from '../store';
 import { withMessageReactions } from './reactions';
+import { projectMessagePage } from './message-pages';
 
-type MessageReference = Pick<Message, 'id' | 'seq' | 'type' | 'content' | 'mentions'>;
+type MessageReference = Pick<Message, 'id' | 'seq' | 'sender_id' | 'mentions'>;
 
 // Body routes authorize and bound their input first; enrichment never records reads.
 export function withMessageMetadata<T extends MessageReference>(
@@ -35,14 +36,17 @@ export function broadcastSequences(
   );
   return new Set(broader.map((row) => row.seq));
 }
-export function withPageMetadata<T extends MessageReference>(
-  env: Env,
-  principal: Principal,
-  page: Page<T>,
+// Apply the final byte limit after every projection, including compact sender names.
+// The cursor and retrieval receipts must describe the same set of messages.
+export function withPageMetadata<T extends Page<MessageReference>>(
+  { env, p }: { env: Env; p: Principal },
+  page: T,
+  compact = false,
 ) {
-  return decodedMessagePage(
-    withMessageMetadata(env, principal, page.items),
-    page.next_cursor,
-    page.has_more,
+  const result = projectMessagePage(
+    env,
+    { ...page, items: withMessageMetadata(env, p, page.items) },
+    compact,
   );
+  return { ...result, ...decodedMessagePage(result.items, page.next_cursor, page.has_more) };
 }

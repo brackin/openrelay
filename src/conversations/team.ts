@@ -3,13 +3,13 @@ import * as z from 'zod/v4';
 import type { Env, Principal } from '../types';
 import { conversationAccess, threadMembers, threadMetadata } from './conversation-access';
 import { fail } from '../security';
-import { historyRange, isMessageRow, messagePage, decodedMessagePage } from '../store';
+import { historyRange, isMessageRow, messagePage } from '../store';
 import { unreadRange } from '../messages/unread-range';
 import { messageIds, metadataOnly, recordMessageReads } from '../messages/read-receipts';
-import { withMessageMetadata } from '../messages/message-metadata';
+import { withPageMetadata } from '../messages/message-metadata';
 import { requireTeam, teamDirectory, TEAM_THREAD_ID } from './channels';
 import { customChannels, channelSummary } from './custom-channels';
-import { projectMessagePage, agentReads } from '../messages/message-pages';
+import { agentReads } from '../messages/message-pages';
 import { topicPaging } from './topics';
 import { compact, operation, reply, pathId, type Operation, type SignedIn } from '../operations';
 import { both, many, maybe, shape, text, num, optional } from '../db';
@@ -61,7 +61,8 @@ const topicStatusColumns = (p: Principal) => `
   (SELECT closed_at FROM closed_topics closed WHERE closed.topic_root_id=root.id) AS closed_at`;
 type TopicQuery = { after: string; limit: number; order: 'asc' | 'desc'; compact: boolean };
 /** A page of a conversation's topic roots with reply and unread status, as `p` may read it. */
-function listTopics({ env, p }: Pick<SignedIn, 'env' | 'p'>, threadId: string, query: TopicQuery) {
+function listTopics(c: Pick<SignedIn, 'env' | 'p'>, threadId: string, query: TopicQuery) {
+  const { env, p } = c;
   const after = Number(query.after),
     count = query.limit;
   const [range, params] = historyRange('root.seq', query.order, after);
@@ -93,13 +94,9 @@ function listTopics({ env, p }: Pick<SignedIn, 'env' | 'p'>, threadId: string, q
   );
   // Reuse the byte bound from normal history, then keep the stable root-seq cursor.
   const page = messagePage(results, after, count);
-  const items = withMessageMetadata(
-    env,
-    p,
-    query.compact ? page.items : withReplyParticipants(env, page.items),
-  );
-  const output = projectMessagePage(
-    env,
+  const items = query.compact ? page.items : withReplyParticipants(env, page.items);
+  const output = withPageMetadata(
+    c,
     {
       ...page,
       items: withOwnerQuestions(
@@ -109,11 +106,8 @@ function listTopics({ env, p }: Pick<SignedIn, 'env' | 'p'>, threadId: string, q
     },
     query.compact,
   );
-  // Questions, reply participants and sender names also count toward the
-  // item budget. Both the cursor and retrieval receipts follow this final cut.
-  const bounded = decodedMessagePage(output.items, after, page.has_more);
-  recordMessageReads(env, p, bounded.items);
-  return bounded;
+  recordMessageReads(env, p, output.items);
+  return output;
 }
 const pages =
   'Root message sequence is the cursor. order=desc with after=0 starts at the newest root; continue with next_cursor and the same order. Replies do not reorder roots. ' +

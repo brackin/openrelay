@@ -9,7 +9,7 @@ import { decodeMessage, isMessageRow, messagePage, messageHistory } from '../sto
 import { peerReads, recordMessageReads } from '../messages/read-receipts';
 import { withMessageMetadata, withPageMetadata } from '../messages/message-metadata';
 import { storedNotificationPreview } from '../delivery/notification-preview';
-import { projectMessagePage, agentReads, messagePaging } from '../messages/message-pages';
+import { agentReads, messagePaging } from '../messages/message-pages';
 import { order } from './thread-list';
 import {
   after,
@@ -33,11 +33,6 @@ import { both, exists, many, one, run, shape, text, num, maybe } from '../db';
 import { id, TopicBranch, TopicCatchUp } from '../api-schemas';
 import { ownerQuestionField } from './owner-questions';
 
-/** A message's edited_at, as reads carry it: only once the sender edited it. */
-function editedAt(row: Parameters<typeof decodeMessage>[0]) {
-  const { edited_at } = decodeMessage(row);
-  return edited_at === undefined ? {} : { edited_at };
-}
 /** A top-level message the caller may read; missing, private and reply IDs are all 'Topic not found.' */
 export function rootAccess(env: Env, rootId: string, p: Principal) {
   const [readable, params] = readableBy('messages.thread_id', p);
@@ -142,7 +137,8 @@ const catchUp = operation({
     'my_last_reply_seq is the caller’s latest reply, not a read or ACK watermark. No cursor is stored. ' +
     'Only returned bodies record agent retrieval; no topic marker, human seen state, delivery ACK or wake changes. Topic access matches ordinary reads.',
   responses: TopicCatchUp,
-  run({ env, p }, { params, query }) {
+  run(c, { params, query }) {
+    const { env, p } = c;
     const root = rootAccess(env, params.id, p),
       start = Number(query.after);
     const context = catchUpContext(env, root, p.id);
@@ -165,9 +161,8 @@ const catchUp = operation({
       context.snapshot_seq,
       query.limit + 1,
     );
-    const page = withPageMetadata(env, p, messagePage(rows, start, query.limit));
-    const output = projectMessagePage(
-      env,
+    const output = withPageMetadata(
+      c,
       {
         topic: {
           id: root.id,
@@ -177,17 +172,17 @@ const catchUp = operation({
           sender_id: root.sender_id,
           sender_name: context.sender_name,
           created_at: root.created_at,
-          ...editedAt(root),
+          ...(root.edited_at === null ? {} : { edited_at: root.edited_at }),
           ...(context.closed_at === null ? {} : { closed_at: context.closed_at }),
           ...ownerQuestionField(env, root.id),
         },
-        ...page,
+        ...messagePage(rows, start, query.limit),
         snapshot_seq: context.snapshot_seq,
         my_last_reply_seq: context.my_last_reply_seq,
       },
       query.compact,
     );
-    recordMessageReads(env, p, page.items);
+    recordMessageReads(env, p, output.items);
     return reply(output);
   },
 });
@@ -264,7 +259,8 @@ const readTopic = operation({
     'order=desc with after=0 starts at the latest replies; continue with next_cursor and the same order for older replies. Missing, private and non-root IDs return 404. ' +
     agentReads,
   responses: TopicBranch,
-  run({ env, p }, { params, query }) {
+  run(c, { params, query }) {
+    const { env, p } = c;
     const root = rootAccess(env, params.id, p);
     const page = messageHistory(env.DB, { topic: root.id }, query);
     const followers = query.compact
@@ -281,13 +277,13 @@ const readTopic = operation({
       ...(p.kind === 'owner' ? { topic_revision } : {}),
       root: withMessageMetadata(env, p, [decodeMessage(root)])[0],
       thread_id: root.thread_id,
-      ...withPageMetadata(env, p, page),
+      ...page,
       followers,
       ...state,
       ...ownerQuestionField(env, root.id),
     };
-    const output = projectMessagePage(env, result, query.compact);
-    recordMessageReads(env, p, [root, ...result.items]);
+    const output = withPageMetadata(c, result, query.compact);
+    recordMessageReads(env, p, [root, ...output.items]);
     return reply(output);
   },
 });

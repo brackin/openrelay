@@ -22,7 +22,7 @@ import {
   recordMessageReads,
 } from '../messages/read-receipts';
 import { withPageMetadata } from '../messages/message-metadata';
-import { projectMessagePage, agentReads, messagePaging } from '../messages/message-pages';
+import { agentReads, messagePaging } from '../messages/message-pages';
 import { listThreads, order, principalSummary, threadSummary } from './thread-list';
 import {
   compact,
@@ -239,17 +239,18 @@ const renameThread = operation({
 });
 
 function threadHistory(
-  { env, p }: SignedIn,
+  c: SignedIn,
   thread: string,
   query: Parameters<typeof messageHistory>[2] & { compact: boolean },
 ) {
-  const page = withPageMetadata(env, p, messageHistory(env.DB, { thread }, query));
-  const output = projectMessagePage(
-    env,
+  const { env, p } = c;
+  const page = messageHistory(env.DB, { thread }, query);
+  const output = withPageMetadata(
+    c,
     { ...page, peer_reads: peerReads(env.DB, p.id, thread) },
     query.compact,
   );
-  recordMessageReads(env, p, page.items);
+  recordMessageReads(env, p, output.items);
   return output;
 }
 const readThread = operation({
