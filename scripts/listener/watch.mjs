@@ -15,17 +15,21 @@ import { readJSON, locked, connectionEnv } from './context.mjs';
 
 /** @typedef {import('./context.mjs').ListenerContext} ListenerContext */
 
+// Both the supervisor and its watch must agree when the first periodic
+// check is due. Only an isolated test fixture shortens the installed interval.
+/** @param {ListenerContext} ctx */
+function periodMs(ctx) {
+  if (!ctx.settings) throw Error('No listener installed for this profile.');
+  return Number(ctx.env.OPENRELAY_TEST_LISTEN_PERIOD_MS) || ctx.settings.every_seconds * 1000;
+}
 /**
  * listen foreground: supervise a process-managed listener in this process.
  * @param {ListenerContext} ctx
  */
 export async function foreground(ctx) {
-  const { settings, root, profile, cli, hostEnv } = ctx;
-  if (!settings) throw Error('No listener installed for this profile.');
+  const { root, profile, cli, hostEnv } = ctx;
+  const everySeconds = periodMs(ctx) / 1000;
   if (!ctx.processManaged) throw Error('Foreground supervising requires --manager process.');
-  // Only an isolated test fixture shortens the periodic check; installed settings never do.
-  const everySeconds =
-    Number(ctx.env.OPENRELAY_TEST_LISTEN_PERIOD_MS) / 1000 || settings.every_seconds;
   return locked(ctx.at('supervisor-lock.json'), () =>
     supervise({ root, profile, cli, env: hostEnv, everySeconds }),
   );
@@ -108,7 +112,9 @@ async function receive(ctx, engine, delivery) {
  * @param {ListenerContext} ctx @param {NativeRuntime|null} engine
  */
 function startupDelay(ctx, engine) {
-  return ctx.processManaged && !engine && ctx.env.OPENRELAY_EVENT_STREAM !== '0' ? 1000 : null;
+  if (!ctx.processManaged || engine || ctx.env.OPENRELAY_EVENT_STREAM === '0') return null;
+  // Do not race a periodic check that will already run within this window.
+  return periodMs(ctx) > 1000 ? 1000 : null;
 }
 /**
  * listen watch. `runCheck` runs one listen run check in this process; it reads the profile and
