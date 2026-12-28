@@ -24,6 +24,7 @@ export const activeStates = ['queued', 'sending', 'retrying', 'rate_limited'];
  * @typedef {{ [column: string]: any }} QueueRow
  * @typedef {{
  *   table: string, key: string, clears: string, deferred: string, timeoutMs: number,
+ *   subscriptions?: { maxPerAgent: number, principal: string },
  *   time: (ms: number) => string | number,
  *   accepted: (status: number | null) => boolean,
  *   delay: (attempts: number) => number,
@@ -50,10 +51,17 @@ export class Outbox {
     this.revision = database.prepare(
       "SELECT total_changes() || '/' || data_version AS version FROM pragma_data_version",
     );
-    const { table, key } = transport;
+    const { table, key, subscriptions } = transport;
+    // See past a full set of subscriptions for each busy agent, plus one
+    // more row to detect a backlog. Native targets have one key per agent.
+    const limit = MAX_IN_FLIGHT * (subscriptions?.maxPerAgent ?? 1) + 1;
+    const due = `SELECT ${key},next_attempt_at FROM ${table} WHERE state IN ('queued','sending','retrying','rate_limited')
+      AND next_attempt_at<=? AND (lease_id IS NULL OR lease_until<=?) ORDER BY next_attempt_at,${key} LIMIT ${limit}`;
+    // Apply the bound before looking up the owners of the candidate callbacks.
     this.dueRows = database.prepare(
-      `SELECT ${key},next_attempt_at FROM ${table} WHERE state IN ('queued','sending','retrying','rate_limited')
-      AND next_attempt_at<=? AND (lease_id IS NULL OR lease_until<=?) ORDER BY next_attempt_at,${key} LIMIT ${MAX_IN_FLIGHT + 1}`,
+      subscriptions
+        ? `SELECT due.*,${subscriptions.principal} AS principal_id FROM (${due}) due ORDER BY next_attempt_at,${key}`
+        : due,
     );
     this.releaseHandled = database.prepare(
       wakeSettlementSql(transport) + ' RETURNING next_attempt_at',
@@ -209,6 +217,10 @@ export class Outbox {
     const failed = completed.find((result) => result.status === 'rejected');
     if (failed) throw failed.reason;
   }
+  /** @param {QueueRow[]} rows */
+  prioritize(rows) {
+    return rows;
+  }
   tick() {
     const stamp = this.clock(),
       { key } = this.transport;
@@ -224,7 +236,8 @@ export class Outbox {
     if (this.timer && next) this.schedule(Number(next.next_attempt_at));
     // Reserve each key before dispatch. A settings change can replace a lease
     // while a request is still in flight. The new target waits for its own slot.
-    for (const row of due) {
+    const candidates = due.length + this.inFlight.size > MAX_IN_FLIGHT ? this.prioritize(due) : due;
+    for (const row of candidates) {
       const id = String(row[key]);
       if (this.inFlight.has(id)) {
         this.backlog = true;

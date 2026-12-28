@@ -30,6 +30,8 @@ export const TEAM_THREAD_ID = 'thr_team';
  * @typedef {{ taskId?: string | null, view?: string | null, thread?: string | null, direct?: AgentLink, topic: string | null, message: string | null,
  *   replyFrom?: string | null, firstRequest?: boolean }} Pending
  * @typedef {Record<string, unknown>} Changes The /browser/changes counters. A changed counter means that part needs reading again.
+ * @typedef {{ snapshot: Changes, force: boolean, metadataFresh: boolean, visible: boolean }} DetailRequest
+ * @typedef {{ running?: boolean, changes?: Changes, pending?: DetailRequest, retry?: 'visible' | 'force' }} DetailLane
  * @typedef {'chat' | 'inbox' | 'tasks' | 'waiting'} ViewName The workspace shows a conversation, the Inbox, Tasks or what is waiting on the owner.
  * @typedef {keyof typeof PANES} PaneName
  * @typedef {Pick<Message, 'id' | 'thread_id'> & {seq:number|string, topic_root_id?:string|null}} MessageTarget
@@ -67,8 +69,7 @@ export const TEAM_THREAD_ID = 'thr_team';
  *   sending: Set<string | null>, closingTopics: Set<string>,
  *   awaitingReplies: {seq:number,started:number,selection:number,root?:string}[],
  *   editor: import('../messages/message-editing.js').Editor | null, syncing: boolean, forceSync: boolean, changes: Changes | null,
- *   detailsRunning: boolean, detailsChanges: Changes | null,
- *   detailsPending: { snapshot: Changes, force: boolean, metadataFresh: boolean } | null, metadataAt: number, retryDelay: number, retryAt: number,
+ *   details: Map<string, DetailLane>, detailsRevision: number, metadataAt: number, retryDelay: number, retryAt: number,
  *   working: Working, questions: Questions, edits: EditsLane, ownBrowserReads: bigint }} IdentityState
  * The page's own state, which outlives identities.
  * @typedef {{ epoch: number, selection: number, branchSelection: number, pending: Pending | null, signIn: AbortController | null, changeQueued: boolean,
@@ -195,9 +196,8 @@ export function identityState(me, selected) {
     syncing: false,
     forceSync: false,
     changes: null,
-    detailsRunning: false,
-    detailsPending: null,
-    detailsChanges: null,
+    details: new Map(),
+    detailsRevision: 0,
     metadataAt: 0,
     retryDelay: CHANGE_INTERVAL,
     retryAt: 0,
@@ -331,4 +331,17 @@ export function failedSyncDelay(state, error) {
     return 0;
   }
   return state.retryDelay;
+}
+
+// Each refresh lane compares against its own last successful snapshot.
+/** @param {Changes | null | undefined} previous @param {Changes} snapshot @param {boolean} force */
+export function changesSince(previous, snapshot, force) {
+  /** @param {...string} keys */
+  return (...keys) => force || !previous || keys.some((key) => snapshot[key] !== previous[key]);
+}
+// Ignore the SSE echo of this tab's own POST /browser/read; another tab's mark has a higher cursor.
+/** @param {ChatState} state @param {Changes} snapshot */
+export function hasExternalBrowserRead(state, snapshot) {
+  const value = snapshot.browser_reads;
+  return typeof value === 'string' && /^\d+$/.test(value) && BigInt(value) > state.ownBrowserReads;
 }

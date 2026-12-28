@@ -134,33 +134,12 @@ export function runnerPipes(child) {
   return { forceStop, failure: () => failure };
 }
 
-/**
- * Runs a subprocess with bounded output and a hang bound; resolves its stdout.
- * @param {string[]} argv
- * @param {{ cwd?: string, env?: NodeJS.ProcessEnv, timeout: number, input?: string }} options
- * @returns {Promise<string>}
- */
-export async function processRun(argv, options) {
-  const child = spawn(argv[0], argv.slice(1), {
-    cwd: options.cwd,
-    detached: process.platform !== 'win32',
-    env: options.env,
-    // Provider diagnostics can contain credentials. Discard stderr at the source.
-    stdio: ['pipe', 'pipe', 'ignore'],
-  });
-  const limit = 4 * 1024 * 1024;
-  /** @type {Buffer[]} */
-  const chunks = [];
-  let bytes = 0;
+/** @param {import('node:child_process').ChildProcess} child
+ * @param {{timeout:number,signal?:AbortSignal}} options */
+function guardRunner(child, options) {
   let timedOut = false;
   const { forceStop, failure } = runnerPipes(child);
-  // Count raw bytes. Decode only once, since a character can span two writes.
-  child.stdout.on('data', (chunk) => {
-    bytes += chunk.length;
-    if (bytes > limit) forceStop();
-    else chunks.push(chunk);
-  });
-  /** @type {NodeJS.Timeout | undefined} */ let killTimer;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */ let killTimer;
   const timer = setTimeout(() => {
     timedOut = true;
     signalWorker(child, 'SIGTERM');
@@ -176,21 +155,61 @@ export async function processRun(argv, options) {
     // The local supervisor gives its workers three seconds to stop.
     killTimer = setTimeout(forceStop, 2000).unref();
   });
+  options.signal?.addEventListener('abort', forceStop, { once: true });
+  return {
+    forceStop,
+    check() {
+      if (options.signal?.aborted) interrupted = true;
+      if (interrupted || timedOut) throw stoppedRunnerError(child, interrupted);
+      const cleanup = failure();
+      if (cleanup) throw cleanup;
+    },
+    release() {
+      options.signal?.removeEventListener('abort', forceStop);
+      clearTimeout(timer);
+      clearTimeout(killTimer);
+      stopForwarding();
+    },
+  };
+}
+
+/**
+ * Runs a subprocess with bounded output and a hang bound; resolves its stdout.
+ * @param {string[]} argv
+ * @param {{ cwd?: string, env?: NodeJS.ProcessEnv, timeout: number, input?: string, maxBuffer?:number, signal?:AbortSignal }} options
+ * @returns {Promise<string>}
+ */
+export async function processRun(argv, options) {
+  options.signal?.throwIfAborted();
+  const child = spawn(argv[0], argv.slice(1), {
+    cwd: options.cwd,
+    detached: process.platform !== 'win32',
+    env: options.env,
+    // Provider diagnostics can contain credentials. Discard stderr at the source.
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  const limit = options.maxBuffer ?? 4 * 1024 * 1024;
+  /** @type {Buffer[]} */
+  const chunks = [];
+  let bytes = 0;
+  const guard = guardRunner(child, options);
+  // Count raw bytes. Decode only once, since a character can span two writes.
+  child.stdout.on('data', (chunk) => {
+    bytes += chunk.length;
+    if (bytes > limit) guard.forceStop();
+    else chunks.push(chunk);
+  });
   child.stdin.on('error', () => {});
   child.stdin.end(options.input || '');
   try {
     const [code, signal] = await once(child, 'close').catch(() => {
       throw new Error('Runtime executable unavailable.');
     });
-    if (interrupted || timedOut) throw stoppedRunnerError(child, interrupted);
-    const cleanup = failure();
-    if (cleanup) throw cleanup;
+    guard.check();
     if (code !== 0 || bytes > limit) throw new Error('Runtime failed (' + (code ?? signal) + ').');
     return Buffer.concat(chunks).toString('utf8');
   } finally {
-    clearTimeout(timer);
-    clearTimeout(killTimer);
-    stopForwarding();
+    guard.release();
   }
 }
 
@@ -341,7 +360,12 @@ export async function probeMailbox(ctx, native = false) {
         'This listener requires /probe. Upgrade the OpenRelay server or use summary --once to check manually.',
       );
     if (native) throw error;
-    throw new Error('Runtime failed (1).');
+    const failure = new Error('Runtime failed (1).');
+    // An independent watch needs the cooldown, but no server diagnostics
+    // belong in the persisted error or the standalone CLI result.
+    if (ctx.nativeEngine === null)
+      Object.assign(failure, { status: error.status, retryAfter: error.retryAfter });
+    throw failure;
   }
   return checkedProbe(answer, ctx.identity.principal_id);
 }

@@ -3,7 +3,13 @@
 import { hostCliTurn } from './native-host-cli.mjs';
 import { NativePool } from './native-pool.mjs';
 import { AcpHost } from './native-acp.mjs';
-import { preflight, prepareCodex, finalText } from './native-codex.mjs';
+import {
+  preflight,
+  prepareCodex,
+  finalText,
+  earlyCompletion,
+  completedTurn,
+} from './native-codex.mjs';
 import { InterruptedTurn, NativePeer, awaitResult } from './native-peer.mjs';
 import { rm } from 'node:fs/promises';
 import { nativeSession, beginTurn, taskCheckpoint } from './native-session.mjs';
@@ -73,6 +79,9 @@ export class NativeRuntime {
     this.serial = Promise.resolve();
     this.pool =
       runner.isolated_workspace === true ? new NativePool(this, NativeRuntime) : undefined;
+  }
+  get warm() {
+    return [this.codex, this.acp.peer, ...this.claude.values()].some((p) => p && !p.closed);
   }
   /** @param {NativeInput} task @returns {Promise<string>} */
   run(task) {
@@ -218,9 +227,22 @@ export class NativeRuntime {
 
   /** @param {NativePeer} p @param {{binding:Binding,prompt:string,checkpoint?:Checkpoint,skill:{name:string,path:string},signal?:AbortSignal}} options */
   async runCodex(p, { binding, prompt, checkpoint, skill, signal }) {
-    let nativeTurn;
+    /** @type {string|undefined} */
+    let accepted;
+    /** @type {ReturnType<typeof setTimeout>|undefined} */
+    let deadline;
     /** @type {CompletedItem[]} */
     const items = [];
+    /** @param {HostTurn} t */
+    const finish = (t) => {
+      if (accepted && t.id !== accepted) return;
+      if (!accepted) {
+        const match = earlyCompletion(t, items, prompt);
+        if (match === 'exact') deadline = setTimeout(() => void p.close(), 2000);
+        if (match === 'stale') return;
+      }
+      return completedTurn(t, items);
+    };
     const completed = awaitResult(
       p,
       /** @param {CodexEvent} m */
@@ -228,18 +250,8 @@ export class NativeRuntime {
         if (m.type === 'native_disconnected') throw Error('Codex disconnected before completion.');
         if (m.method === 'item/completed' && m.params.threadId === binding.native_id)
           items.push(m.params);
-        if (m.method === 'turn/completed' && m.params.threadId === binding.native_id) {
-          const t = m.params.turn;
-          if (t.status !== 'completed') throw Error('Codex turn ended ' + t.status + '.');
-          return {
-            ...t,
-            items: t.items?.length
-              ? t.items
-              : items
-                  .filter((event) => !event.turnId || event.turnId === t.id)
-                  .map((event) => event.item),
-          };
-        }
+        if (m.method === 'turn/completed' && m.params.threadId === binding.native_id)
+          return finish(m.params.turn);
       },
       { timeout: this.runner.timeout_seconds * 1000, signal },
     );
@@ -248,25 +260,28 @@ export class NativeRuntime {
     let turn;
     try {
       await beginTurn(checkpoint, binding.native_id, signal);
-      nativeTurn = await p.request('turn/start', {
+      const nativeTurn = await p.request('turn/start', {
         threadId: binding.native_id,
         input: [
           { type: 'skill', name: skill.name, path: skill.path },
           { type: 'text', text: prompt },
         ],
       });
+      accepted = nativeTurn.turn.id;
+      clearTimeout(deadline);
       await taskCheckpoint(checkpoint, {
         phase: 'running',
         native_id: binding.native_id,
-        native_turn_id: nativeTurn.turn.id,
+        native_turn_id: accepted,
       });
       turn = await completed;
     } catch (e) {
+      clearTimeout(deadline);
       await p.close();
       throw e;
     }
     const text = turn && finalText(turn);
-    if (!turn || turn.id !== nativeTurn.turn.id || turn.status !== 'completed' || !text)
+    if (!turn || turn.id !== accepted || turn.status !== 'completed' || !text)
       throw Error('Codex did not produce a successful answer for this accepted turn.');
     return text;
   }
@@ -306,19 +321,17 @@ export class NativeRuntime {
         fresh ? '--session-id' : '--resume',
         binding.native_id,
       ]);
-      this.claude.set(key, p);
-      // Bound resident processes. Evicted sessions are resumed by their exact ID.
-      if (this.claude.size > 4) {
-        const [oldKey, old] = [...this.claude][0];
-        if (oldKey !== key) {
-          await old.close();
-          this.claude.delete(oldKey);
-        }
-      }
-    } else {
-      // Protect recently active chats when a fifth conversation needs a worker.
-      this.claude.delete(key);
-      this.claude.set(key, p);
+    }
+    // A resumed process is as recent as a reused one. Discard disconnected
+    // sessions before evicting a live process, then use least recent activity.
+    this.claude.delete(key);
+    this.claude.set(key, p);
+    if (this.claude.size > 4) {
+      const candidates = [...this.claude];
+      const [oldKey, old] =
+        candidates.find(([id, peer]) => id !== key && peer.closed) ?? candidates[0];
+      await old.close();
+      this.claude.delete(oldKey);
     }
     return { peer: p, binding, fresh };
   }

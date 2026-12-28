@@ -77,6 +77,217 @@ async function listener(t, isolated, handler) {
   };
 }
 
+test('isolated recovery skips a busy chat and its queued follow-up, keeping both under the same lease', async (t) => {
+  const f = await listener(t, true);
+  const first = await f.send(),
+    queued = await f.send(),
+    other = await f.send(await f.reviewer());
+  const release = Promise.withResolvers();
+  const start = f.engine.run;
+  f.engine.run = async (input) => {
+    const answer = await start(input);
+    if (input.message.id === first.id) await release.promise;
+    return answer;
+  };
+  const drain = f.drain();
+  drain.catch(() => {});
+  const receipt = (id) => readState(f.ctx.at('receipts/' + id + '.json'));
+  try {
+    await t.waitFor(
+      async () => {
+        assert.ok(f.started.includes(first.id));
+        assert.equal((await receipt(other.id))?.phase, 'acked');
+      },
+      { timeout: 10000 },
+    );
+    assert.ok(f.lease());
+    assert.equal((await receipt(first.id)).phase, 'queued');
+    assert.equal(await receipt(queued.id), null);
+  } finally {
+    release.resolve();
+    assert.equal((await drain).acknowledged, 3);
+  }
+  assert.equal(f.lease(), undefined);
+  assert.deepEqual(
+    f.started.filter((id) => id !== other.id),
+    [first.id, queued.id],
+  );
+});
+
+test('isolated recovery uses a free slot on the next page without reading past it', async (t) => {
+  const pages = [];
+  const f = await listener(t, true, {
+    async fetch(request, env, ctx) {
+      const url = new URL(request.url);
+      if (url.pathname !== '/api/v1/inbox') return worker.fetch(request, env, ctx);
+      pages.push(url.searchParams.get('after'));
+      url.searchParams.set('limit', '2');
+      const response = await worker.fetch(new Request(url, request), env, ctx);
+      const page = await response.json();
+      page.context.principal.name = 'Page ' + pages.length;
+      return Response.json(page);
+    },
+  });
+  const first = await f.send(),
+    queued = await f.send(),
+    followup = await f.send();
+  const reviewer = await f.reviewer();
+  const other = await f.send(reviewer),
+    later = await f.send(reviewer);
+  const gate = Promise.withResolvers();
+  const names = new Map();
+  const start = f.engine.run;
+  f.engine.run = async (input) => {
+    names.set(input.message.id, input.recipientName);
+    const answer = await start(input);
+    if (input.message.id === first.id) await gate.promise;
+    return answer;
+  };
+  const drain = f.drain();
+  drain.catch(() => {});
+  try {
+    await t.waitFor(
+      async () => {
+        const receipt = await readState(f.ctx.at('receipts/' + other.id + '.json'));
+        assert.equal(receipt?.phase, 'acked');
+        assert.ok(f.started.includes(first.id));
+      },
+      { timeout: 10000 },
+    );
+    assert.deepEqual(pages, ['0', String(queued.seq)]);
+    assert.ok(f.lease());
+    assert.equal(f.started.length, 2);
+  } finally {
+    gate.resolve();
+    assert.equal((await drain).acknowledged, 5);
+  }
+  assert.deepEqual(pages, ['0', String(queued.seq), String(other.seq), String(later.seq)]);
+  assert.deepEqual(
+    f.started.filter((id) => id !== other.id && id !== later.id),
+    [first.id, queued.id, followup.id],
+  );
+  assert.deepEqual(
+    [first, queued, followup, other, later].map((m) => names.get(m.id)),
+    ['Page 1', 'Page 1', 'Page 2', 'Page 2', 'Page 3'],
+  );
+  assert.equal(f.lease(), undefined);
+});
+
+test('a failed isolated session leaves its follow-up unclaimed and lets the other chat finish once', async (t) => {
+  const f = await listener(t, true);
+  const first = await f.send(),
+    queued = await f.send(),
+    reviewer = await f.reviewer();
+  const other = await f.send(reviewer),
+    later = await f.send(reviewer);
+  const start = f.engine.run;
+  f.engine.run = async (input) => {
+    const answer = await start(input);
+    if (input.message.id === first.id) throw Error('Session setup failed');
+    return answer;
+  };
+  for (let i = 0; i < 2; i++) await assert.rejects(f.drain(), /Session setup failed/);
+  assert.deepEqual(
+    f.started.filter((id) => id !== first.id),
+    [other.id, later.id],
+  );
+  assert.equal(await readState(f.ctx.at('receipts/' + queued.id + '.json')), null);
+  assert.equal(f.lease(), undefined);
+  f.engine.run = start;
+  assert.equal((await f.drain()).acknowledged, 2);
+  assert.deepEqual(f.started.slice(-2), [first.id, queued.id]);
+});
+
+for (const commit of ['early', 'late', 'held']) {
+  test(
+    'a stalled isolated send frees a pickup slot only with a matching ACK, commit=' + commit,
+    { timeout: 15000 },
+    async (t) => {
+      const f = await listener(t, true);
+      const slow = await f.send(),
+        reviewer = await f.reviewer(),
+        fast = await f.send(reviewer);
+      const stop = new AbortController();
+      f.engine.signal = stop.signal;
+      const host = Promise.withResolvers(),
+        response = Promise.withResolvers();
+      const saved = Promise.withResolvers(),
+        blocked = Promise.withResolvers(),
+        checked = Promise.withResolvers();
+      const start = f.engine.run,
+        api = f.ctx.api;
+      f.engine.run = async (input) => {
+        const answer = await start(input);
+        if (input.message.id === slow.id) await host.promise;
+        return answer;
+      };
+      const reads = [];
+      f.ctx.api = async (target, options) => {
+        if (options.headers?.['X-OpenRelay-Ack-Input'] === fast.id) {
+          if (commit === 'early') {
+            const result = await api(target, options);
+            blocked.resolve();
+            await response.promise;
+            return result;
+          }
+          blocked.resolve();
+          if (commit === 'late') {
+            await checked.promise;
+            const result = await api(target, options);
+            saved.resolve();
+            await response.promise;
+            return result;
+          }
+          await response.promise;
+        }
+        const value = await api(target, options);
+        if (target.path.endsWith('/receipts')) {
+          reads.push(value.message_id);
+          checked.resolve();
+        }
+        return value;
+      };
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const running = watchNative(f.ctx, f.engine, { stopped: stop.signal });
+      running.catch(() => {});
+      try {
+        await blocked.promise;
+        const lease = f.lease();
+        const next = await f.send(reviewer);
+        t.mock.timers.tick(250);
+        await checked.promise;
+        await settle();
+        assert.deepEqual(reads, [fast.id]);
+        const receipt = f.ctx.at('receipts/' + fast.id + '.json');
+        assert.equal((await readState(receipt)).phase, 'completed');
+        if (commit === 'late') {
+          await saved.promise;
+          assert.ok(!f.started.includes(next.id));
+          t.mock.timers.tick(1500);
+        }
+        if (commit === 'held') {
+          assert.ok(!f.started.includes(next.id));
+          response.resolve();
+        }
+        await t.waitFor(() => assert.ok(f.started.includes(next.id)), { timeout: 5000 });
+        assert.deepEqual(f.lease(), lease);
+        if (commit === 'late') assert.deepEqual(reads, [fast.id, fast.id]);
+        if (commit !== 'held') assert.equal((await readState(receipt)).phase, 'completed');
+        response.resolve();
+        host.resolve();
+        await t.waitFor(() => assert.equal(f.lease(), undefined), { timeout: 5000 });
+        assert.equal((await readState(receipt)).phase, 'acked');
+        assert.deepEqual(f.started, [slow.id, fast.id, next.id]);
+      } finally {
+        response.resolve();
+        host.resolve();
+        stop.abort();
+        await running;
+      }
+    },
+  );
+}
+
 for (const stolen of [false, true]) {
   const reason = stolen ? 'another receiver taking over' : 'a dropped renewal response';
   test(
@@ -403,7 +614,9 @@ for (const isolated of [false, true]) {
       assert.deepEqual(f.started, []);
       assert.equal(f.lease(), undefined);
       const replies = f.db
-        .prepare('SELECT reply_to,content FROM messages WHERE sender_id=? ORDER BY seq')
+        .prepare(
+          'SELECT a.reply_to,a.content FROM messages a JOIN messages m ON m.id=a.reply_to WHERE a.sender_id=? ORDER BY m.seq',
+        )
         .all(f.ctx.identity.principal_id);
       assert.deepEqual(
         replies.map((r) => [r.reply_to, JSON.parse(r.content)]),

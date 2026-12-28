@@ -120,3 +120,26 @@ test('a missing executable disconnects once across spawn error and close', async
   await peer.close();
   assert.deepEqual(events, [{ type: 'native_disconnected' }]);
 });
+
+test(
+  'a refused group signal warns once without stranding a warm peer or exposing host output',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const { peer, events } = host(t, 'process.stdin.resume()');
+    const kill = process.kill;
+    t.mock.method(process, 'kill', (pid, signal) => {
+      if (pid === -peer.child.pid)
+        throw Object.assign(Error('private host diagnostic'), { code: 'EPERM' });
+      return kill(pid, signal);
+    });
+    const warnings = [];
+    t.mock.method(process, 'emitWarning', (text) => warnings.push(text));
+    const pending = assert.rejects(peer.request('wait', {}), /disconnected/);
+    const exit = once(peer.child, 'exit');
+    await Promise.all([peer.close(), pending, exit]);
+    assert.deepEqual(events, [{ type: 'native_disconnected' }]);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /cleanup failed/);
+    assert.doesNotMatch(warnings[0], /private host diagnostic/);
+  },
+);

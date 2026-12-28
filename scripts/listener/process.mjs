@@ -111,20 +111,27 @@ async function serve(path, { purpose, limit }, answer) {
     server.once('error', fail);
     server.listen(path, () => ok(undefined));
   });
-  await chmod(path, 0o600);
+  // An independent watch can continue without its socket on unsupported
+  // hosts. Do not leave a bound server behind if setup failed after listen.
+  await chmod(path, 0o600).catch((error) => {
+    server.close();
+    throw error;
+  });
   return async () => {
     await new Promise((r) => server.close(r));
     await rm(path, { force: true });
   };
 }
-// A timer check for a native receiver runs in the resident watch, which owns its sessions.
-/** @type {(root: string) => Promise<{ forwarded: true, awaiting_processing: true } | null>} */
-export const forwardCheck = (root) =>
-  ask(runtimeSocket(root), 'check', { timeout: 2000, late: forwarded });
-/** @type {(root: string, requestCheck: () => void) => Promise<() => Promise<void>>} */
-export const serveChecks = (root, requestCheck) =>
+// A native watch owns its sessions and handles the whole check. An independent
+// watch only continues a managed page after the timer's own check has finished.
+/** @typedef {'check' | 'more'} CheckRequest */
+/** @type {(root: string, request?: CheckRequest) => Promise<{ forwarded: true, awaiting_processing: true } | null>} */
+export const forwardCheck = (root, request = 'check') =>
+  ask(runtimeSocket(root), request, { timeout: 2000, late: forwarded });
+/** @type {(root: string, requestCheck: () => void, request?: CheckRequest) => Promise<() => Promise<void>>} */
+export const serveChecks = (root, requestCheck, request = 'check') =>
   serve(runtimeSocket(root), { purpose: 'Runtime socket', limit: 32 }, (line) => {
-    if (line !== 'check\n') return null;
+    if (line !== request + '\n') return null;
     requestCheck();
     return JSON.stringify(forwarded);
   });

@@ -28,3 +28,20 @@ These are the medians of three consecutive runs on macOS arm64 with Node 24.23.0
 | 80 ms | Waiting | 182.5 / 235.1 | 80.7 / 140.9 | 86.8 / 146.3 |
 
 With 80 ms added RTT, the warm listener saved a reply in 141 ms instead of 682 ms. At both RTTs, SSE started and completed six HTTP requests before the warm prompt. The waiting listener started one request for the next turn and completed zero additional round trips before prompting. On loopback, the waiting listener saved isolated replies sooner but took 8.9 ms longer between replies to queued messages.
+
+## Broadcast pickups
+
+Run `python3 scripts/benchmark.py --test tests/performance/receiver-broadcast.mjs` to measure a post addressed to 1, 8 or 31 agents already waiting on `/receiver/next`. The [fixture](receiver-broadcast.mjs) uses loopback HTTP and a temporary SQLite file. It checks every pickup against the committed message before clearing that round's deliveries.
+
+The clock runs from the post-commit hint to Node’s HTTP `finish` event on the sender, first pickup and last pickup responses. This excludes upload, the initial message write, client processing and inference. Each cell gives the median of three run medians in milliseconds, with one warmup and five samples per run. Runs alternated on a shared machine with Node 24.23.0 and SQLite 3.55.0. Both cases used the same worker, with either the `7a1a265` hub or the batched hub.
+
+| Waiting recipients | Hub | Sender | First pickup | Last pickup |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | Original | 1.21 | 1.22 | 1.22 |
+| 1 | Batched | 1.90 | 1.92 | 1.92 |
+| 8 | Original | 8.72 | 8.73 | 8.77 |
+| 8 | Batched | 1.58 | 1.58 | 11.01 |
+| 31 | Original | 45.79 | 45.80 | 47.82 |
+| 31 | Batched | 1.87 | 1.87 | 47.96 |
+
+The first waiting recipient still wakes immediately. Other waits resume in groups of up to four so the server can finish earlier responses between synchronous claim transactions. The last pickup still pays for the whole group. The single-recipient case was 0.7 ms slower in this sample and takes no additional event-loop turn. Absolute times vary with disk and machine load. The [receiver tests](../core/server/receiver-wait.test.mjs) check ordering, cancellation, revocation and shutdown without timing thresholds.

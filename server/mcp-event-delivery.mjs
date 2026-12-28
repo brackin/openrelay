@@ -14,6 +14,7 @@ import { LEASE_MS, MAX_ATTEMPTS, Outbox, WINDOW_MS } from './outbox.mjs';
  */
 export const COOLDOWN = 2000;
 export const MAX_DELIVERIES = 120;
+export const MAX_SUBSCRIPTIONS = 8;
 /** @param {number | string | null | undefined} value */
 export const iso = (value) => (value == null ? null : new Date(value).toISOString());
 // Any 2xx accepts an event. Blocked, invalid or oversized deliveries fail at once.
@@ -21,6 +22,10 @@ export const iso = (value) => (value == null ? null : new Date(value).toISOStrin
 const transport = {
   table: 'mcp_event_queue',
   key: 'subscription_id',
+  subscriptions: {
+    maxPerAgent: MAX_SUBSCRIPTIONS,
+    principal: '(SELECT principal_id FROM mcp_event_subscriptions WHERE id=subscription_id)',
+  },
   clears: 'batch_seq=NULL,event_id=NULL,event_body=NULL',
   deferred: 'mcp_event_dispatch_deferred',
   timeoutMs: 10000,
@@ -145,8 +150,24 @@ export class McpEventDelivery extends Outbox {
         .get(principal, through)
     );
   }
-  /** @type {Map<string, {controller: AbortController, revision: string}>} */
+  /** @type {Map<string, {controller: AbortController, revision: string, principal: string}>} */
   sending = new Map();
+  // When due subscriptions compete for slots, give each agent a turn before
+  // starting its next callback. Stable sorting keeps deadline order within a turn.
+  /** @param {QueueRow[]} rows */
+  prioritize(rows) {
+    const counts = new Map();
+    const reserve = (/** @type {string} */ principal) => {
+      const count = counts.get(principal) ?? 0;
+      counts.set(principal, count + 1);
+      return count;
+    };
+    for (const { principal } of this.sending.values()) reserve(principal);
+    return rows
+      .map((row) => ({ row, rank: reserve(row.principal_id) }))
+      .sort((a, b) => a.rank - b.rank)
+      .map(({ row }) => row);
+  }
   /** @type {import('node:sqlite').StatementSync | undefined} */
   activeSubscription;
   /** Stop a removed subscription or an obsolete signing key. @param {string} id @param {string} [liveRevision] */
@@ -161,7 +182,9 @@ export class McpEventDelivery extends Outbox {
     let active = 0;
     for (const row of /** @type {QueueRow[]} */ (
       this.db
-        .prepare('SELECT * FROM mcp_event_subscriptions WHERE principal_id=? LIMIT 8')
+        .prepare(
+          `SELECT * FROM mcp_event_subscriptions WHERE principal_id=? LIMIT ${MAX_SUBSCRIPTIONS}`,
+        )
         .all(principal)
     ))
       if (this.ended(row, stamp)) {
@@ -252,7 +275,7 @@ export class McpEventDelivery extends Outbox {
       batchSeq: batch.seq,
     };
     const controller = new AbortController();
-    this.sending.set(id, { controller, revision: row.revision });
+    this.sending.set(id, { controller, revision: row.revision, principal: row.principal_id });
     try {
       const attempt = await this.deliver(row, event, controller);
       this.recordAttempt(row, claim, attempt);

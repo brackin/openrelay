@@ -55,7 +55,7 @@ export class NativePeer {
       this.exited.resolve(undefined);
       this.retire();
       // A tool can keep a dead host's pipes open. Only signal this peer's own group.
-      if (process.platform !== 'win32') signalWorker(this.child, 'SIGKILL');
+      if (process.platform !== 'win32') this.signal('SIGKILL');
     });
     this.child.once('close', stop);
   }
@@ -124,6 +124,21 @@ export class NativePeer {
     // Publish the shutdown promise before notifying any reentrant listener.
     return (this.closing ??= Promise.resolve().then(() => this.stop()));
   }
+  // A group signal can fail even after the host has exited. Neither the
+  // exit callback nor a shutdown timer can propagate an error to the caller.
+  warned = false;
+  /** @param {NodeJS.Signals} signal */
+  signal(signal) {
+    try {
+      signalWorker(this.child, signal);
+    } catch {
+      if (this.warned) return;
+      this.warned = true;
+      process.emitWarning(
+        'Native worker cleanup failed. Check for running processes before retrying.',
+      );
+    }
+  }
   async stop() {
     clearTimeout(this.drain);
     for (const w of this.waiters.values()) {
@@ -138,11 +153,11 @@ export class NativePeer {
       child.stdin.end();
       // Give ACP a chance to read its final cancellation and EOF. Escalate
       // before the supervisor's three-second shutdown deadline.
-      const terminate = () => signalWorker(child, 'SIGTERM');
+      const terminate = () => this.signal('SIGTERM');
       const grace = this.jsonrpc ? setTimeout(terminate, 250) : undefined;
       if (!grace) terminate();
       const force = setTimeout(() => {
-        signalWorker(child, 'SIGKILL');
+        this.signal('SIGKILL');
         this.exited.resolve(undefined);
       }, 2000);
       await this.exited.promise;

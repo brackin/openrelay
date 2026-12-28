@@ -86,7 +86,7 @@ export async function holdLease(call, engine, existing) {
  * A drain under a lease: the instance, where results are saved, the engine, the lease fence
  * header, and whether the receiver stopped or lost its lease.
  * @typedef {{ confirm?: boolean,call: InstanceCall, identity: import('./native-runtime.mjs').Identity, root: string, deferred?: ReadonlySet<string>,
- *   setWorking: (id: string,active:boolean) => void,
+ *   setWorking: (id: string,active:boolean) => void, hostErrors?: Map<string,Error>,
  *   engine: import('./native-runtime.mjs').NativeRuntime, headers: Record<string, string>, signal: AbortSignal }} Drain
  */
 /** @type {(root: string, message: Message) => string} */
@@ -159,6 +159,12 @@ async function runMessage(drain, message, { receipt, context, fresh, prepared })
       ...context,
       ...(prepared && { onHostStart: prepared.onHostStart }),
     });
+  } catch (error) {
+    // A broken isolated host cannot run later turns in its own session.
+    // Keep its receipt and report the failure after serving the other chats.
+    if (!drain.hostErrors || signal.aborted || error instanceof InterruptedTurn) throw error;
+    drain.hostErrors.set(message.thread_id, error);
+    throw new InterruptedTurn();
   } finally {
     setWorking(message.id, false);
   }
@@ -246,7 +252,7 @@ export async function preparePickup(drain, pickup, attempt) {
     ...drain,
     headers: { ...drain.headers, 'X-OpenRelay-Turn': attempt, 'X-OpenRelay-Input': message.id },
   };
-  return async () => {
+  return async (/** @type {() => void} */ delivering) => {
     const start = performance.now();
     let host = start;
     const result = await runMessage(turn, message, {
@@ -262,6 +268,7 @@ export async function preparePickup(drain, pickup, attempt) {
     });
     const answer = performance.now();
     drain.signal.throwIfAborted();
+    delivering();
     await deliver({ ...turn, confirm: true }, message, result);
     return {
       queue_ms: Math.round(host - start),
@@ -386,6 +393,42 @@ export class InterruptedMailbox extends InterruptedTurn {
     this.retryClaims = waiting.size > 0;
   }
 }
+// A slot belongs to a conversation through its send and ACK. Claim the oldest
+// eligible input without queuing a follow-up behind its own busy session.
+/** @typedef {{message:Message, context:Context}} Pending */
+/** @param {Pending[]} pending @param {(item:Pending)=>Promise<void>} handle
+ * @param {(()=>Promise<{items: Pending[]}>)|undefined} next */
+async function isolatedPage(pending, handle, next) {
+  const busy = new Set();
+  /** @type {Error|undefined} */
+  let failure;
+  /** @type {Promise<number>|undefined} */
+  let reading;
+  const worker = async () => {
+    while (!failure) {
+      const index = pending.findIndex(({ message }) => !busy.has(message.thread_id));
+      if (index < 0) {
+        // Share one continuation if both slots open while reading it.
+        if (next) {
+          reading = next().then((page) => pending.push(...page.items));
+          next = undefined;
+        }
+        if (!reading) return;
+        await reading;
+        reading = undefined;
+        continue;
+      }
+      const [input] = pending.splice(index, 1);
+      busy.add(input.message.thread_id);
+      await handle(input);
+      busy.delete(input.message.thread_id);
+    }
+  };
+  // Never release the fence while a companion is still sending its result.
+  const run = () => worker().catch((error) => (failure ??= error));
+  await Promise.all([run(), run()]);
+  if (failure) throw failure;
+}
 /**
  * Processes pending pages until one is empty or the receiver stops. A message whose turn was
  * interrupted stays pending without holding up the others, and is reported at the end.
@@ -399,9 +442,8 @@ async function drainMailbox(drain) {
   const waiting = new Set();
   let processed = 0,
     modelTurns = 0,
-    after = '0',
-    more = true;
-  while (more) {
+    after = '0';
+  const read = async () => {
     drain.signal.throwIfAborted();
     // Historical quiet FYIs remain readable during active tasks, without starting
     // automatic model turns when a new addressed message wakes this receiver.
@@ -412,36 +454,44 @@ async function drainMailbox(drain) {
       signal: drain.signal,
     });
     const context = mailboxContext(page, drain.identity.principal_id, after);
-    for (const message of page.items) {
-      // Automatic fallback scans leave interrupted inputs, host sessions
-      // and existing claims untouched while handling other messages.
-      if (drain.deferred?.has(message.id)) {
-        interrupted.push(message.id);
-        continue;
-      }
-      const ran = await processMessage(drain, message, context).catch((error) => {
-        if (error instanceof UnavailableClaim) waiting.add(message.id);
-        if (
-          error instanceof InterruptedTurn ||
-          [
-            'idempotency_conflict',
-            'delivery_changed',
-            'thread_closed',
-            'audience_changed',
-            'reply_destination_mismatch',
-            'choose_recipients',
-          ].includes(error.code)
-        )
-          return null;
-        throw error;
-      });
-      if (ran === null) interrupted.push(message.id);
-      else if (ran !== undefined) processed++;
-      if (ran) modelTurns++;
+    if (page.items.length) after = page.next_cursor;
+    return { items: page.items.map((message) => ({ message, context })), more: page.has_more };
+  };
+  const handle = async (/** @type {Pending} */ { message, context }) => {
+    if (drain.hostErrors?.has(message.thread_id)) return;
+    // Automatic fallback scans leave interrupted inputs, host sessions
+    // and existing claims untouched while handling other messages.
+    if (drain.deferred?.has(message.id)) {
+      interrupted.push(message.id);
+      return;
     }
-    after = page.next_cursor;
-    more = page.items.length > 0;
+    const ran = await processMessage(drain, message, context).catch((error) => {
+      if (error instanceof UnavailableClaim) waiting.add(message.id);
+      if (
+        error instanceof InterruptedTurn ||
+        [
+          'idempotency_conflict',
+          'delivery_changed',
+          'thread_closed',
+          'audience_changed',
+          'reply_destination_mismatch',
+          'choose_recipients',
+        ].includes(error.code)
+      )
+        return null;
+      throw error;
+    });
+    if (ran === null) interrupted.push(message.id);
+    else if (ran !== undefined) processed++;
+    if (ran) modelTurns++;
+  };
+  for (;;) {
+    const page = await read();
+    if (!page.items.length) break;
+    if (drain.hostErrors) await isolatedPage(page.items, handle, page.more ? read : undefined);
+    else for (const item of page.items) await handle(item);
   }
+  if (drain.hostErrors?.size) throw drain.hostErrors.values().next().value;
   if (interrupted.length) throw new InterruptedMailbox(interrupted, waiting);
   return {
     model_started: modelTurns > 0,
@@ -466,6 +516,7 @@ export async function drainNative({ identity, root, engine, request = requestJSO
       root,
       engine,
       deferred,
+      hostErrors: engine.runner?.isolated_workspace === true ? new Map() : undefined,
       headers: { 'X-OpenRelay-Receiver': lease.fence },
       setWorking: lease.setWorking,
       signal: lease.signal,

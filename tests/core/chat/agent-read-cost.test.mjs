@@ -95,3 +95,18 @@ test('wake context can omit the caller avatar while full and compact inboxes kee
   delete full.principal.avatar;
   assert.deepEqual(reduced, full);
 });
+
+test('contact lookups can skip avatar bytes without changing directory order or identities', async (t) => {
+  const f = await conversationFixture(t);
+  const avatar = 'data:image/png;base64,' + 'A'.repeat(60_000);
+  f.db.prepare('UPDATE principals SET avatar=?').run(avatar);
+  const headers = { 'X-OpenRelay-Omit-Avatar': '1' };
+  const full = (await f.call('/principals')).data.items;
+  const reduced = (await f.call('/principals', { headers })).data.items;
+  assert.ok(full.length > 1 && full.every((person) => person.avatar === avatar));
+  assert.deepEqual(
+    reduced,
+    full.map(({ avatar: _avatar, ...person }) => person),
+  );
+  assert.equal((await f.call('/principals', { headers, key: null })).status, 401);
+});

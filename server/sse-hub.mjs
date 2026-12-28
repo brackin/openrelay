@@ -1,7 +1,7 @@
 // @ts-check
 // Shared body-free SSE invalidation hub for browser and agent streams: per-principal & global
 // connection caps, burst debouncing, heartbeat token revalidation, backpressure eviction and
-// drained shutdown. Held agent pickups share the caps and wake immediately on a targeted hint.
+// drained shutdown. Held agent pickups share the caps and yield between broadcast batches.
 const encoder = new TextEncoder();
 /** @param {string} event */
 const frame = (event) => encoder.encode(`event: ${event}\ndata: {}\n\n`);
@@ -288,9 +288,16 @@ export class BrowserEventsService extends SseHub {
 }
 
 /** @typedef {'work' | 'closed' | 'timeout' | 'busy'} WaitResult */
+/** @typedef {(result:WaitResult)=>void} FinishWait */
+const pickupBatch = 4;
+
 export class AgentEventsService extends SseHub {
-  /** @type {Map<string, Set<(result:WaitResult)=>void>>} */
+  /** @type {Map<string, Set<FinishWait>>} */
   waiters = new Map();
+  /** @type {Set<FinishWait>} */
+  deferred = new Set();
+  /** @type {(() => void) | null} */
+  cancelPickups = null;
   waiting = 0;
 
   /** @param {string} principal */
@@ -316,6 +323,7 @@ export class AgentEventsService extends SseHub {
       /** @param {WaitResult} result */
       const finish = (result) => {
         if (!group.delete(finish)) return;
+        this.deferred.delete(finish);
         this.waiting--;
         if (!group.size) this.waiters.delete(principal);
         clearTimeout(timer);
@@ -338,14 +346,43 @@ export class AgentEventsService extends SseHub {
     if (group) for (const finish of group) finish('work');
   }
 
+  // Each resumed pickup runs a synchronous SQLite transaction. Give the
+  // sender and earlier pickups a turn to finish their responses in between.
+  schedulePickups() {
+    if (this.cancelPickups || !this.deferred.size) return;
+    const timer = setImmediate(() => {
+      this.cancelPickups = null;
+      let count = 0;
+      for (const finish of this.deferred) {
+        finish('work');
+        if (++count === pickupBatch) break;
+      }
+      this.schedulePickups();
+    });
+    this.cancelPickups = () => clearImmediate(timer);
+  }
+
   /** @param {string[]} recipients */
   notify(recipients) {
-    // A held request can start work immediately, before the next SSE batch.
-    if (this.waiting) for (const id of recipients) this.notifyWaiters(id);
+    if (!this.waiting) return super.notify(recipients);
+    // The first waiting agent still wakes inline, including on a targeted
+    // send. Queue exact waits so duplicate hints coalesce and a later request
+    // for the same principal cannot inherit a cancelled or settled wake.
+    let first = true;
+    for (const id of recipients) {
+      const group = this.waiters.get(id);
+      if (!group) continue;
+      if (first) this.notifyWaiters(id);
+      else for (const finish of group) this.deferred.add(finish);
+      first = false;
+    }
+    this.schedulePickups();
     super.notify(recipients);
   }
 
   close() {
+    this.cancelPickups?.();
+    this.cancelPickups = null;
     for (const group of this.waiters.values()) for (const finish of group) finish('closed');
     return super.close();
   }

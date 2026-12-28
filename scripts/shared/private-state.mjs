@@ -207,8 +207,8 @@ export async function lockCursor(path) {
 
 // A release can come from another process. A change only prompts another
 // exclusive lock attempt. Poll as a fallback for missed events and dead owners.
-/** @param {string} path @param {AbortSignal|undefined} signal */
-async function waitForWorkspace(path, signal) {
+/** @param {string} path @param {AbortSignal|undefined} signal @param {number} fallbackMs */
+export async function waitForLockChange(path, signal, fallbackMs) {
   const change = new AbortController();
   /** @type {import('node:fs').FSWatcher | undefined} */ let watcher;
   try {
@@ -219,9 +219,19 @@ async function waitForWorkspace(path, signal) {
     if (error.code === 'ENOENT') return;
   }
   try {
-    await pause(200, signal ? AbortSignal.any([signal, change.signal]) : change.signal);
+    await pause(fallbackMs, signal ? AbortSignal.any([signal, change.signal]) : change.signal);
   } finally {
     watcher?.close();
+  }
+}
+
+/** @param {string} path @param {AbortSignal|undefined} signal @param {number} fallbackMs */
+export async function waitForLock(path, signal, fallbackMs) {
+  for (;;) {
+    signal?.throwIfAborted();
+    const release = await takeLock(path);
+    if (release) return release;
+    await waitForLockChange(path, signal, fallbackMs);
   }
 }
 
@@ -239,13 +249,7 @@ export async function workspaceTurn(cwd, signal, work) {
       .digest('hex') + '.json',
   );
 
-  /** @type {Awaited<ReturnType<typeof takeLock>>} */
-  let release = null;
-  while (!release) {
-    if (signal?.aborted) throw Error('Receiver stopped before this workspace became available.');
-    release = await takeLock(path);
-    if (!release) await waitForWorkspace(path, signal);
-  }
+  const release = await waitForLock(path, signal, 200);
   try {
     signal?.throwIfAborted();
     return await work();

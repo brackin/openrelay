@@ -11,6 +11,7 @@ const acks = [ROUTES.ack_message, ROUTES.acknowledge_message].map(({ method, pat
   method,
   path: new RegExp(path.replace(/\{\w+\}/g, '[^/]+') + '$'),
 }));
+const messagePath = new RegExp(ROUTES.read_message.path.replace('{id}', '[^/]+') + '$');
 /** @param {URL} url */
 export const instanceProtocol = (url) =>
   url.protocol === 'https:' ||
@@ -103,13 +104,21 @@ function encodeBody(body) {
 /**
  * Reads, acknowledgments and keyed sends may be retried.
  * @param {string} method
- * @param {boolean} send
  * @param {string} pathname
+ * @param {{ send:boolean, headers:Record<string,string> }} options
  */
-function retryPolicy(method, send, pathname) {
+function retryPolicy(method, pathname, { send, headers }) {
   const write = send || acks.some((ack) => method === ack.method && ack.path.test(pathname));
-  const probe = method === 'GET' && pathname.endsWith(ROUTES.probe.path);
-  return { retryable: method === 'GET' || write, quickRetry: write || probe };
+  // Identity and routing lookups can hold up the actual send. A full contact
+  // directory (with avatars) or a page of history may legitimately take longer.
+  const lookup =
+    method === 'GET' &&
+    (pathname.endsWith(ROUTES.probe.path) ||
+      pathname.endsWith(ROUTES.read_me.path) ||
+      messagePath.test(pathname) ||
+      (pathname.endsWith(ROUTES.list_principals.path) &&
+        headers['X-OpenRelay-Omit-Avatar'] === '1'));
+  return { retryable: method === 'GET' || write, quickRetry: write || lookup };
 }
 /**
  * Reject invalid HTTP header bytes before fetch can mistake a local error for an
@@ -149,7 +158,7 @@ function prepareRequest(
     signal,
     send,
     key,
-    ...retryPolicy(method, send, pathname),
+    ...retryPolicy(method, pathname, { send, headers }),
   };
 }
 /** @typedef {ReturnType<typeof prepareRequest>} PreparedRequest */

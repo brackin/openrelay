@@ -3,7 +3,7 @@
 import { InterruptedTurn } from './native-peer.mjs';
 import { writeState } from '../shared/private-state.mjs';
 /** @import { NativePeer } from './native-peer.mjs' */
-/** @import { Session, HostTurn, Checkpoint } from './native-runtime.mjs' */
+/** @import { Session, HostTurn, HostItem, CompletedItem, Checkpoint } from './native-runtime.mjs' */
 /** @typedef {{cwd:string,peerId:string}} Workspace */
 /** @typedef {Session & {marker:string,fresh?:boolean}} Input */
 
@@ -22,6 +22,38 @@ export const finalText = (turn) =>
     .map((i) => i.text || '')
     .join('\n')
     .trim();
+
+/** @param {HostItem[]|undefined} items */
+function userInput(items) {
+  const content = items?.find((item) => item.type === 'userMessage')?.content;
+  return Array.isArray(content) ? content.find((item) => item?.type === 'text')?.text : content;
+}
+
+// Only an exact echo from this turn can shorten the wait for a missing
+// turn/start response. Untagged streamed items cannot establish that identity.
+/** @param {HostTurn} turn @param {CompletedItem[]} items @param {string} prompt */
+export function earlyCompletion(turn, items, prompt) {
+  if (!turn.id) return;
+  const text =
+    userInput(turn.items) ??
+    userInput(items.filter((event) => event.turnId === turn.id).map((event) => event.item));
+  if (text === prompt) return 'exact';
+  const header = text?.split(/\r?\n/, 1)[0];
+  if (header?.startsWith('[OpenRelay message ') && !prompt.startsWith(header + '\n'))
+    return 'stale';
+}
+
+/** @param {HostTurn} turn @param {CompletedItem[]} items */
+export function completedTurn(turn, items) {
+  if (turn.status !== 'completed') throw Error('Codex turn ended ' + turn.status + '.');
+  if (turn.items?.length) return turn;
+  return {
+    ...turn,
+    items: items
+      .filter((event) => !event.turnId || event.turnId === turn.id)
+      .map((event) => event.item),
+  };
+}
 
 /** @param {NativePeer} p @param {string} threadId @param {{marker:string,checkpoint?:Checkpoint,fresh?:boolean}} options */
 async function codexHistory(p, threadId, { marker, checkpoint, fresh }) {
@@ -44,10 +76,7 @@ async function codexHistory(p, threadId, { marker, checkpoint, fresh }) {
     if (turnId && turn.id !== turnId) return false;
     // The receiver writes the marker as the first line of its prompt. A quoted
     // marker in a peer message, tool output or another text block is not a turn.
-    const content = turn.items?.find((item) => item.type === 'userMessage')?.content;
-    const text = Array.isArray(content)
-      ? content.find((item) => item?.type === 'text')?.text
-      : content;
+    const text = userInput(turn.items);
     if (typeof text !== 'string') return false;
     const header = text.split(/\r?\n/, 1)[0];
     return header === marker || header === legacy;

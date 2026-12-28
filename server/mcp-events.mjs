@@ -3,7 +3,13 @@
 // engine, with callback verification, renewal and secret rotation.
 // Callback URLs go through outbox.mjs and webhook-fetch.mjs; never fetch them directly.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { McpEventDelivery, iso, MAX_DELIVERIES, COOLDOWN } from './mcp-event-delivery.mjs';
+import {
+  McpEventDelivery,
+  iso,
+  MAX_DELIVERIES,
+  MAX_SUBSCRIPTIONS,
+  COOLDOWN,
+} from './mcp-event-delivery.mjs';
 import {
   McpEventError,
   denied,
@@ -15,7 +21,7 @@ import {
 } from './mcp-event-protocol.mjs';
 export { McpEventError } from './mcp-event-protocol.mjs';
 import { tx } from './sqlite.mjs';
-import { COALESCE_MS as COALESCE, activeStates } from './outbox.mjs';
+import { activeStates } from './outbox.mjs';
 /**
  * @typedef {import('./outbox.mjs').QueueRow} QueueRow
  * @typedef {import('./outbox.mjs').WakeAgent} WakeAgent
@@ -219,7 +225,7 @@ export class McpEventsService extends McpEventDelivery {
       stamp = this.clock();
     const active = this.evictEnded(binding.principal_id, stamp);
     const { id, prior } = this.owned(binding, target.url);
-    if (!prior && active >= 8)
+    if (!prior && active >= MAX_SUBSCRIPTIONS)
       throw new McpEventError(
         -32000,
         'subscription_limit',
@@ -236,17 +242,19 @@ export class McpEventsService extends McpEventDelivery {
     this.binding(context);
     const plan = renewal(prior, target, this.clock());
     const subscription = { binding, id, prior, target, cached, ...plan };
-    tx(this.db, () => {
+    const deadline = tx(this.db, () => {
       this.checkChange(context, 'subscribe', subscription);
       this.checkUnchanged(id, prior);
       this.saveSubscription(subscription);
       this.db
         .prepare('INSERT OR IGNORE INTO mcp_event_limits(principal_id) VALUES(?)')
         .run(binding.principal_id);
-      this.queueSubscription(subscription);
+      return this.queueSubscription(subscription);
     });
     // Abort only after the new revision committed. An ordinary renewal keeps its lease.
     this.cancelDelivery(id, plan.revision);
+    // A mail hint can fire before verification finishes and find no subscription.
+    if (this.timer && typeof deadline === 'number') this.schedule(deadline);
     return {
       ...(context.requestKey || context.expected
         ? { _meta: { 'openrelay/revision': plan.revision } }
@@ -318,32 +326,31 @@ export class McpEventsService extends McpEventDelivery {
         !!this.db
           .prepare("SELECT 1 FROM mcp_event_queue WHERE subscription_id=? AND state='failed'")
           .get(id));
-    this.db
+    return this.db
       .prepare(`INSERT INTO mcp_event_queue(subscription_id,target_seq,state,next_attempt_at,updated_at)
           SELECT :id,COALESCE(MAX(message_seq),0),CASE WHEN MAX(message_seq) IS NOT NULL THEN 'queued' ELSE 'idle' END,
-            CASE WHEN MAX(message_seq) IS NOT NULL THEN :readyAt END,:savedAt
+            CASE WHEN MAX(message_seq) IS NOT NULL THEN :savedAt END,:savedAt
           FROM deliveries WHERE recipient_id=:principal AND acked_at IS NULL AND wake_requested=1
           ON CONFLICT(subscription_id) DO UPDATE SET
             target_seq=MAX(target_seq,excluded.target_seq),
             accepted_seq=CASE WHEN :restart THEN 0 ELSE accepted_seq END,
             state=CASE WHEN :restart THEN excluded.state WHEN :rotated AND state='sending' THEN 'queued' ELSE state END,
-            next_attempt_at=CASE WHEN :restart THEN excluded.next_attempt_at WHEN :rotated AND state='sending' THEN MAX(:readyAt,cooldown_until) ELSE next_attempt_at END,
+            next_attempt_at=CASE WHEN :restart THEN MAX(excluded.next_attempt_at,cooldown_until) WHEN :rotated AND state='sending' THEN MAX(:savedAt,cooldown_until) ELSE next_attempt_at END,
             lease_id=CASE WHEN :releaseLease THEN NULL ELSE lease_id END,
             lease_until=CASE WHEN :releaseLease THEN NULL ELSE lease_until END,
             attempts=CASE WHEN :restart THEN 0 ELSE attempts END,
             batch_seq=CASE WHEN :restart THEN NULL ELSE batch_seq END,
             event_id=CASE WHEN :restart THEN NULL ELSE event_id END,
             event_body=CASE WHEN :restart THEN NULL ELSE event_body END,
-            updated_at=excluded.updated_at`)
-      .run({
+            updated_at=excluded.updated_at RETURNING next_attempt_at`)
+      .get({
         id,
-        readyAt: savedAt + COALESCE,
         savedAt,
         principal: binding.principal_id,
         restart: Number(restart),
         rotated: Number(rotated),
         releaseLease: Number(rotated || revived),
-      });
+      })?.next_attempt_at;
   }
   /** @param {EventContext} context @param {unknown} params */
   async unsubscribe(context, params) {
@@ -422,6 +429,7 @@ export class McpEventsService extends McpEventDelivery {
    */
   async retry(principal, id, approve) {
     return this.exclusive(principal, async () => {
+      let deadline = Infinity;
       tx(this.db, () => {
         approve?.();
         const results = /** @type {QueueRow[]} */ (
@@ -435,23 +443,27 @@ export class McpEventsService extends McpEventDelivery {
           targetSeq = this.pendingWake(principal, 'latest', Number.MAX_SAFE_INTEGER);
         for (const row of results) {
           if (this.ended(row, stamp)) continue;
-          this.db
+          const updated = this.db
             .prepare(`UPDATE mcp_event_queue SET target_seq=?,accepted_seq=0,batch_seq=NULL,event_id=NULL,event_body=NULL,
           state=?,attempts=0,next_attempt_at=CASE WHEN ? THEN MAX(?,cooldown_until) ELSE NULL END,
           lease_id=NULL,lease_until=NULL,last_accepted_at=NULL,last_http_status=NULL,updated_at=?
-          WHERE subscription_id=? AND state NOT IN (${activeStates.map(() => '?').join(',')}) AND (lease_id IS NULL OR lease_until<=?)`)
-            .run(
+          WHERE subscription_id=? AND state NOT IN (${activeStates.map(() => '?').join(',')}) AND (lease_id IS NULL OR lease_until<=?)
+          RETURNING next_attempt_at`)
+            .get(
               targetSeq ?? 0,
               targetSeq !== null ? 'queued' : 'idle',
               Number(targetSeq !== null),
-              stamp + COALESCE,
+              stamp,
               stamp,
               row.id,
               ...activeStates,
               stamp,
             );
+          if (typeof updated?.next_attempt_at === 'number')
+            deadline = Math.min(deadline, updated.next_attempt_at);
         }
       });
+      if (this.timer && Number.isFinite(deadline)) this.schedule(deadline);
       return this.status(principal);
     });
   }

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { AgentEventsService } from '../../../server/sse-hub.mjs';
 import { deliveryFixture, nativeServer } from '../../helpers/native-server.mjs';
 
@@ -24,6 +25,112 @@ test('post-commit hints immediately release only addressed waiters without any S
   assert.equal(hub.timer, null);
   await app.close();
   assert.equal(await idle, 'closed');
+});
+
+test('a broadcast releases the first waiting agent immediately, then yields between bounded batches', async (t) => {
+  const hub = new AgentEventsService();
+  t.after(() => hub.close());
+  const ids = Array.from({ length: 10 }, (_, i) => 'agent-' + i);
+  const pending = ids.map((id) => hub.wait(id, t.signal, 20000));
+  hub.notify(['offline', ...ids, ...ids]);
+  assert.equal(hub.connectionCount(ids[0]), 0);
+  assert.equal(hub.waiting, 9);
+  await nextTurn();
+  assert.equal(hub.waiting, 5);
+  await nextTurn();
+  assert.equal(hub.waiting, 1);
+  assert.deepEqual(
+    await Promise.all(pending),
+    ids.map(() => 'work'),
+  );
+  assert.equal(hub.waiting, 0);
+  const single = hub.wait('single', t.signal, 20000);
+  hub.notify(['offline', 'single']);
+  assert.equal(hub.waiting, 0);
+  assert.equal(await single, 'work');
+});
+
+test('deferred hints belong only to the original waits across abort, ACK, another send and shutdown', async (t) => {
+  const hub = new AgentEventsService();
+  t.after(() => hub.close());
+  const abort = new AbortController();
+  const first = hub.wait('first', t.signal, 20000);
+  const interrupted = hub.wait('abort', abort.signal, 20000);
+  const settled = hub.wait('ack', t.signal, 20000);
+  const current = hub.wait('second', t.signal, 20000);
+  hub.notify(['first', 'abort', 'ack', 'second']);
+  abort.abort();
+  hub.notifyWaiters('ack');
+  hub.notify(['second']);
+  assert.deepEqual(await Promise.all([first, interrupted, settled, current]), [
+    'work',
+    'closed',
+    'work',
+    'work',
+  ]);
+  const next = hub.wait('abort', t.signal, 20000);
+  const rearmed = hub.wait('ack', t.signal, 20000);
+  await nextTurn();
+  assert.equal(hub.waiting, 2);
+  hub.notify(['abort', 'ack']);
+  await hub.close();
+  assert.equal(await next, 'work');
+  assert.equal(await rearmed, 'closed');
+  assert.equal(hub.waiting, 0);
+});
+
+test('a broadcast can finish before a later pickup, which still rechecks its key', async (t) => {
+  const { app, owner, call } = await deliveryFixture(t, { autoStart: false });
+  const agents = [];
+  for (const name of ['One', 'Two']) {
+    const { principal, token } = await call('/agents', owner.access_key, { name });
+    agents.push({ id: principal.id, token: token.token });
+  }
+  // Explicit mentions are routed in ID order.
+  const [first, second] = agents.sort((a, b) => (a.id < b.id ? -1 : 1));
+  const ready = Promise.withResolvers();
+  const hub = app.agentEvents;
+  const wait = hub.wait.bind(hub);
+  t.mock.method(hub, 'wait', (...args) => {
+    const pending = wait(...args);
+    if (hub.waiting === 2) ready.resolve();
+    return pending;
+  });
+  const pick = (agent) =>
+    call('/receiver/next', agent.token, {
+      holder: crypto.randomUUID(),
+      attempt: crypto.randomUUID(),
+      wait_ms: 20000,
+    });
+  const results = Promise.allSettled([pick(first), pick(second)]);
+  await Promise.race([ready.promise, results]);
+  assert.equal(hub.waiting, 2);
+  let waiting;
+  app.server.once('request', (_req, res) =>
+    res.once('finish', () => {
+      waiting = hub.waiting;
+      app.database
+        .prepare('UPDATE tokens SET revoked_at=? WHERE principal_id=?')
+        .run(new Date().toISOString(), second.id);
+    }),
+  );
+  const { message } = await call(
+    '/messages',
+    owner.access_key,
+    {
+      thread_id: 'thr_team',
+      type: 'text',
+      content: 'Question',
+      mentions: [first.id, second.id],
+    },
+    { send: true },
+  );
+  const [claimed, rejected] = await results;
+  assert.equal(waiting, 1);
+  assert.equal(claimed.value.message.id, message.id);
+  assert.equal(rejected.reason.status, 401);
+  assert.equal(app.database.prepare('SELECT COUNT(*) n FROM delivery_turns').get().n, 1);
+  assert.equal(app.database.prepare('SELECT COUNT(*) n FROM message_reads').get().n, 1);
 });
 
 test('single and batch acknowledgments wake the waiting agent without another SSE hint', async (t) => {

@@ -322,8 +322,10 @@ export async function emitReactionUpdates({
   const value = await load(after);
   const page = reactionPage(value, inbox);
   validateReactionPage(page, after, limit);
-  const emit = async () =>
-    writeJSONOutput(project ? await project(value, expectedPrincipalId) : value, output, compact);
+  // The inbox and start projections keep the validated reaction page by reference.
+  // Finish their release checks before locking, then filter the shared page at publication.
+  const result = project ? await project(value, expectedPrincipalId) : value;
+  const emit = () => writeJSONOutput(result, output, compact);
   if (!state) return emit();
   const unlock = await lockCursor(state.directory);
   try {

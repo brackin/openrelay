@@ -24,7 +24,7 @@ const unsubscribe = (url = callback) => ({
 const error = (code, reason) => (e) =>
   e instanceof McpEventError && e.code === code && (!reason || e.reason === reason);
 
-async function fixture(t, { path = ':memory:', fetcher } = {}) {
+async function fixture(t, { path = ':memory:', fetcher, pollIntervalMs } = {}) {
   const db = openDatabase(path);
   migrate(db, 'migrations');
   let stamp = Date.now() + 10000;
@@ -39,6 +39,7 @@ async function fixture(t, { path = ':memory:', fetcher } = {}) {
   };
   const events = new McpEventsService(db, {
     clock,
+    pollIntervalMs,
     fetcher: fetcher ? (url, options) => fetcher(url, options, standard) : standard,
   });
   t.after(async () => {
@@ -244,6 +245,49 @@ test('delivery intent is atomic, recipient-scoped and coalesced without leaking 
   assert.equal((await f.events.status('a')).subscriptions[0].stalled, true);
   await f.ack();
   assert.equal((await f.events.status('a')).subscriptions[0].state, 'idle');
+});
+
+test('verification and owner retries schedule pending mail immediately, subject to cooldown', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const challenge = Promise.withResolvers();
+  const f = await fixture(t, {
+    pollIntervalMs: 60000,
+    fetcher: async (url, options, standard) => {
+      if (JSON.parse(options.body).type === 'verification') await challenge.promise;
+      return standard(url, options);
+    },
+  });
+  const tick = async (ms) => {
+    f.advance(ms);
+    t.mock.timers.tick(ms);
+    await new Promise(setImmediate);
+  };
+  f.events.start();
+  await tick(1);
+  const subscribing = f.events.subscribe(f.context(), input());
+  const message = await f.send();
+  f.events.onMessage();
+  await tick(1);
+  assert.equal(f.calls.length, 0, 'No delivery while the challenge is outstanding');
+  challenge.resolve();
+  const sub = await subscribing;
+  assert.equal(f.row(sub.id).next_attempt_at, f.clock());
+  await tick(1);
+  assert.equal(f.row(sub.id).accepted_seq, message.seq);
+  assert.equal(f.calls.length, 2);
+
+  const cooldown = f.row(sub.id).cooldown_until;
+  await tick(1500);
+  await f.events.retry('a');
+  assert.equal(f.row(sub.id).next_attempt_at, cooldown);
+  await tick(499);
+  assert.equal(f.calls.length, 2);
+  await tick(1);
+  assert.equal(f.calls.length, 3);
+  await tick(2001);
+  await f.events.retry('a', sub.id);
+  await tick(1);
+  assert.equal(f.calls.length, 4, 'An eligible retry need not wait for a safety poll');
 });
 
 test('pending attention is signaled on first activation, while refresh does not create duplicate wakes', async (t) => {

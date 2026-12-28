@@ -5,6 +5,8 @@ import { instanceApi, requestJSON } from '../../../scripts/shared/transport.mjs'
 import { startEventStream } from '../../../scripts/listener/event-stream.mjs';
 import { route } from '../../../scripts/shared/routes.mjs';
 import { openSession } from '../../../scripts/commands/session.mjs';
+import { clientUpdateNotice } from '../../../scripts/update/update.mjs';
+import { cliFixture } from '../../helpers/cli.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -437,18 +439,92 @@ test('only quick idempotent exchanges reserve time for a stalled first attempt',
     ['POST', '/messages/msg_1/ack', false, 1500],
     ['POST', '/inbox/ack', false, 1500],
     ['GET', '/probe', false, 1500],
+    ['GET', '/me', false, 1500],
+    ['GET', '/messages/msg_1', false, 1500],
+    ['GET', '/messages/msg_1/receipts', false, 30000],
+    ['PATCH', '/messages/msg_1', false, 30000],
+    ['GET', '/principals', false, 1500, { 'X-OpenRelay-Omit-Avatar': '1' }],
+    ['GET', '/principals', false, 30000],
     ['GET', '/inbox', false, 30000],
     ['POST', '/receiver/next', false, 30000],
     ['POST', '/threads', false, 30000],
   ];
-  for (const [method, path, send, deadline] of targets) {
+  for (const [method, path, send, deadline, headers] of targets) {
     const h = harness([json({ ok: true })]);
-    await requestJSON('https://example.invalid/api/v1' + path, { method, send }, h.options);
+    await requestJSON(
+      'https://example.invalid/api/v1' + path,
+      { method, send, headers },
+      h.options,
+    );
     assert.equal(deadlines.pop(), deadline, path);
   }
   const h = harness([new Error('lost'), json({ ok: true })]);
   await requestJSON(url, { method: 'POST', send: true }, h.options);
   assert.deepEqual(deadlines, [1500, 29750]);
+});
+
+test('named replies reuse the connection for both lookups and the send', async (t) => {
+  const calls = [];
+  const f = await cliFixture(t, async (req, res) => {
+    calls.push({
+      path: req.url,
+      method: req.method,
+      socket: req.socket,
+      omit: req.headers['x-openrelay-omit-avatar'],
+    });
+    const body = [];
+    for await (const chunk of req) body.push(chunk);
+    const message = { thread_id: 'thr_team', id: 'msg_1' };
+    const reply = req.url.endsWith('/principals')
+      ? { items: [{ id: 'agt_other', name: 'Other', active: 1 }] }
+      : { message: body.length ? JSON.parse(Buffer.concat(body)) : message };
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(reply));
+  });
+  const result = await f.run(
+    ['reply', 'msg_1', 'Hello', '--mention', '@Other', '--idempotency-key', 'fixture'],
+    'cli/openrelay.mjs',
+  );
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).message.mentions, ['agt_other']);
+  assert.deepEqual(
+    calls.map(({ method, path, omit }) => [method, path, omit]),
+    [
+      ['GET', '/api/v1/principals', '1'],
+      ['GET', '/api/v1/messages/msg_1', undefined],
+      ['POST', '/api/v1/messages', undefined],
+    ],
+  );
+  assert.equal(new Set(calls.map(({ socket }) => socket)).size, 1);
+  assert.equal((await f.run(['principals'], 'cli/openrelay.mjs')).code, 0);
+  assert.equal(calls.at(-1).omit, undefined);
+});
+
+test('a stalled update notice stops after its own deadline without inferring permission', async (t) => {
+  const latest = '9.9.9';
+  await requestJSON(
+    url,
+    {},
+    harness([json({}, 200, { 'X-OpenRelay-CLI-Version': latest })]).options,
+  );
+  const timeout = new AbortController();
+  const deadlines = [];
+  t.mock.method(AbortSignal, 'timeout', (ms) => {
+    deadlines.push(ms);
+    return timeout.signal;
+  });
+  let observed;
+  const request = async (_target, options) => {
+    observed = options?.signal;
+    timeout.abort();
+    observed?.throwIfAborted();
+  };
+  const notice = await clientUpdateNotice({ request, current: '1.0.0' });
+  assert.deepEqual(deadlines, [1000]);
+  assert.equal(observed, timeout.signal);
+  assert.equal(notice.latest_version, latest);
+  assert.equal(notice.allowed, null);
+  assert.equal(notice.required, null);
 });
 
 test('a refused waiting pickup exposes its retry delay to the watch without replaying the POST', async () => {

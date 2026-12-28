@@ -107,3 +107,39 @@ test('a new reply after a complete summary seeks past seen history without skipp
   assert.match(plans[0], /COVERING INDEX messages_thread_sender/);
   assert.match(plans[1], /SEARCH m USING INTEGER PRIMARY KEY \(rowid>\?\)/);
 });
+
+test('opening a topic skips the proven seen prefix and honors an invalidated earlier gap', async (t) => {
+  const { db, call, createMessage, session } = await conversationFixture(t);
+  const browser = { key: null, headers: { Cookie: await session(), Origin: origin } };
+  const root = await createMessage({ thread_id: 'thr_team' });
+  const post = () => createMessage({ reply_to: root.id });
+  const old = await post();
+  const fresh = await post();
+  const later = await post();
+  db.prepare(`INSERT INTO browser_message_reads(principal_id,message_seq)
+    SELECT 'owner',seq FROM messages WHERE seq<=?`).run(old.seq);
+  const unread = async () => (await call('/browser/unread', browser)).data.conversations[0];
+  assert.equal((await unread()).first_unread_seq, fresh.seq);
+  // Observe attempts before INSERT OR IGNORE can discard a duplicate.
+  db.exec(`CREATE TEMP TABLE attempted(seq INTEGER);
+    CREATE TEMP TRIGGER observe_mark BEFORE INSERT ON browser_message_reads
+    BEGIN INSERT INTO attempted VALUES(NEW.message_seq); END`);
+  const open = async () => {
+    const body = { topic_id: root.id, through_seq: fresh.seq };
+    assert.equal((await call('/browser/read', { ...browser, body })).status, 200);
+    assert.equal((await unread()).first_unread_seq, later.seq);
+  };
+  await open();
+  assert.deepEqual(
+    db
+      .prepare('SELECT seq FROM attempted')
+      .all()
+      .map((row) => row.seq),
+    [fresh.seq],
+  );
+  db.prepare("DELETE FROM browser_message_reads WHERE principal_id='owner' AND message_seq=?").run(
+    old.seq,
+  );
+  await open();
+  assert.ok(db.prepare('SELECT 1 FROM attempted WHERE seq=?').get(old.seq));
+});

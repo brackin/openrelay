@@ -6,7 +6,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { ignoreInternalWrites, tx } from './sqlite.mjs';
 import { failLeasedBatch } from './wake-settlement.mjs';
 import { WAKE_PROVIDERS, validateNativeWakeTarget } from './wake-target.mjs';
-import { COALESCE_MS, LEASE_MS, MAX_ATTEMPTS, Outbox, WINDOW_MS, activeStates } from './outbox.mjs';
+import { LEASE_MS, MAX_ATTEMPTS, Outbox, WINDOW_MS, activeStates } from './outbox.mjs';
 
 /**
  * @typedef {import('./outbox.mjs').QueueRow} QueueRow
@@ -218,7 +218,7 @@ export class NativeWakeDispatcher extends Outbox {
   }
   /** @param {string} principal @param {(revision:string)=>void} [approve] */
   async retry(principal, approve) {
-    tx(this.db, () => {
+    const deadline = tx(this.db, () => {
       if (approve) {
         const target = this.db
           .prepare('SELECT revision FROM native_wake_targets WHERE principal_id=?')
@@ -228,7 +228,7 @@ export class NativeWakeDispatcher extends Outbox {
       const stamp = this.clock();
       // An explicit new request may re-check accepted-but-unhandled mail. Repeated
       // clicks do not replace an active batch, skip its cooldown, or reset quotas.
-      this.db
+      return this.db
         .prepare(`INSERT INTO native_wake_queue(principal_id,target_seq,batch_seq,event_id,state,next_attempt_at,updated_at)
       SELECT ?,d.message_seq,d.message_seq,?,'queued',?,? FROM deliveries d
       WHERE d.recipient_id=? AND d.acked_at IS NULL AND d.wake_requested=1
@@ -239,18 +239,20 @@ export class NativeWakeDispatcher extends Outbox {
         event_id=excluded.event_id,event_body=NULL,state='queued',next_attempt_at=MAX(excluded.next_attempt_at,native_wake_queue.cooldown_until),
         accepted_seq=0,attempts=0,lease_id=NULL,lease_until=NULL,last_http_status=NULL,updated_at=excluded.updated_at
       WHERE native_wake_queue.state NOT IN ('queued','sending','retrying','rate_limited')
-        AND (native_wake_queue.lease_id IS NULL OR native_wake_queue.lease_until<=?)`)
-        .run(
+        AND (native_wake_queue.lease_id IS NULL OR native_wake_queue.lease_until<=?)
+      RETURNING next_attempt_at`)
+        .get(
           principal,
           'wake_manual_' + randomUUID(),
-          stamp + COALESCE_MS,
+          stamp,
           iso(stamp),
           principal,
           principal,
           principal,
           stamp,
-        );
+        )?.next_attempt_at;
     });
+    if (this.timer && typeof deadline === 'number') this.schedule(deadline);
     return this.status(principal);
   }
   /** @param {string} principal @param {number} stamp */

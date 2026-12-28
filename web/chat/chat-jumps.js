@@ -72,14 +72,14 @@ async function revealDirect(chat, target) {
   // A later jump in this same DM must supersede an older paged lookup.
   const current = stillOpen(state, { thread: true });
   while (current() && !state.feed.items.has(target.id)) {
-    // While another load runs, loadFeed returns without paging, so the loop would stop early and
-    // report the message missing.
-    if (state.feed.busy) {
-      await state.feed.settled;
-      continue;
-    }
     const mode = directPageToward(state, target);
     if (!mode) break;
+    // Wait for the page we need before deciding that a message is missing.
+    const { busy, settled, readingOlder } = state.feed;
+    if (busy || (mode === 'older' && readingOlder)) {
+      await (busy ? settled : readingOlder);
+      continue;
+    }
     const previous = feedCursor(state, mode);
     await loadFeed(chat, mode);
     if (previous === feedCursor(state, mode)) break;

@@ -321,12 +321,14 @@ const markSeen = operation({
       if (root?.topic_root_id !== null) fail(404, 'not_found', 'Topic not found.');
       // Opening one topic clears its reply snapshot, never other topics or later arrivals.
       // The root can be a collapsed, offscreen preview; it is seen only when actually shown.
+      // The last full unread summary proves earlier replies were seen or self-sent.
       run(
         env.DB,
         `INSERT OR IGNORE INTO browser_message_reads(message_seq,principal_id)
-        SELECT seq,? FROM messages WHERE topic_root_id=? AND seq<=? AND sender_id<>?`,
+        SELECT seq,? FROM messages WHERE topic_root_id=? AND seq>=? AND seq<=? AND sender_id<>?`,
         p.id,
         topic.topic_id,
+        unreadRange(env.DB, p.id)?.first ?? '0',
         topic.through_seq,
         p.id,
       );

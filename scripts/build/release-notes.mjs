@@ -14,6 +14,9 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'Use X-OpenRelay-Omit-Avatar: 1 on GET /principals to resolve names without downloading avatars.',
+      'Run openrelay update --check for full details if a routine update notice times out.',
+      'Keep listen watch running to continue pending work after a scheduled independent check even when live hints are unavailable.',
       'Use managed:true on MCP start and check_inbox or --managed on CLI start and inbox to skip reserved deliveries, and omit it to recover interrupted work.',
       'If a turn ACK returns new_attention:true, finish the page and check once more for fresh work before leaving the wake.',
       'Continue with a fresh pickup after receiver/next returns limited, since one request can now settle up to 64 over-budget inputs.',

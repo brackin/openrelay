@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { pause, takeLock, writeState } from '../shared/private-state.mjs';
+import { pause, waitForLock, writeState } from '../shared/private-state.mjs';
 import { MESSAGE_ONLY_INBOX, route } from '../shared/routes.mjs';
 import { advertisedCliVersion, retryAfterDelay } from '../shared/transport.mjs';
 import { scheduleUpdate } from '../update/auto-update.mjs';
@@ -143,9 +143,12 @@ class Receiver {
     this.capacity = engine.runner.isolated_workspace === true ? 2 : 1;
     /** @type {Map<string,Promise<void>>} */
     this.active = new Map();
+    /** @type {Set<string>} */
+    this.confirmed = new Set();
+    this.progress = Promise.withResolvers();
     /** @type {Lease|undefined} */
     this.lease = undefined;
-    /** @type {Awaited<ReturnType<typeof takeLock>>} */
+    /** @type {Awaited<ReturnType<typeof waitForLock>> | null} */
     this.unlock = null;
     this.failure = new AbortController();
     this.reporting = Promise.resolve();
@@ -210,15 +213,6 @@ class Receiver {
     }
     return { proof, resume: false };
   }
-  /** @param {AbortSignal} signal */
-  async lockCheck(signal) {
-    // Keep installation and manual checks available during idle waits.
-    while (!this.unlock) {
-      signal.throwIfAborted();
-      this.unlock = await takeLock(this.ctx.at('lock.json'));
-      if (!this.unlock) await pause(100, signal);
-    }
-  }
   /** @param {Pickup} pickup @param {Ticket} proof */
   async start(pickup, proof) {
     const { ctx, engine, identity } = this;
@@ -240,7 +234,8 @@ class Receiver {
       signal,
       setWorking,
     };
-    await this.lockCheck(signal);
+    // Keep installation and manual checks available during idle waits.
+    this.unlock ??= await waitForLock(ctx.at('lock.json'), signal, 100);
     // Until both files are durable, next.json can still recover this claim.
     const [run] = await Promise.all([
       preparePickup(drain, pickup, proof.attempt),
@@ -261,7 +256,10 @@ class Receiver {
   launch(pickup, run) {
     const checked_at = new Date().toISOString();
     const id = pickup.message.id;
-    const work = run()
+    const finished = new AbortController();
+    const work = run(() => {
+      if (this.capacity === 2) this.checkDelayedSend(id, finished.signal).catch(() => {});
+    })
       .then((timings) => {
         // Record status in completion order without blocking later host turns.
         const model_finished_at = new Date().toISOString();
@@ -280,8 +278,55 @@ class Receiver {
       .catch(() => {
         this.failure.abort();
       })
-      .finally(() => this.active.delete(id));
+      .finally(() => {
+        finished.abort();
+        this.active.delete(id);
+        this.confirmed.delete(id);
+        this.notify();
+      });
     this.active.set(id, work);
+    this.notify();
+  }
+  notify() {
+    this.progress.resolve(undefined);
+    this.progress = Promise.withResolvers();
+  }
+  // Two occupied slots leave no parked pickup to observe a commit. A
+  // slow post may commit after the first check. Allow one further read
+  // after the transport's first attempt, only for a known pending delivery.
+  /** @param {string} id @param {AbortSignal} signal */
+  async checkDelayedSend(id, signal) {
+    for (const delay of [250, 1500]) {
+      await pause(delay, signal);
+      signal.throwIfAborted();
+      if (this.active.size === 1) await this.progress.promise;
+      signal.throwIfAborted();
+      const own = await this.deliveryReceipt(id, signal);
+      if (!own || own.settled) return;
+      if (own.acked_at) {
+        // Keep the original write, lease and report alive until actual confirmation.
+        this.confirmed.add(id);
+        this.notify();
+        return;
+      }
+    }
+  }
+  /** @param {string} id @param {AbortSignal} signal */
+  async deliveryReceipt(id, signal) {
+    const principal = this.identity.principal_id;
+    const receipt = await this.ctx.api(route('get_message_receipts', id), {
+      headers: { 'X-OpenRelay-Expected-Principal': principal },
+      signal,
+    });
+    signal.throwIfAborted();
+    if (receipt?.message_id !== id || !Array.isArray(receipt.recipients)) return;
+    return receipt.recipients.find(
+      (/** @type {{recipient_id:string}} */ row) => row?.recipient_id === principal,
+    );
+  }
+  activeInputs() {
+    const skip = this.active.size === 2 ? this.confirmed.values().next().value : undefined;
+    return [...this.active.keys()].filter((id) => id !== skip);
   }
   /** @param {string} membership_cursor @param {{checked_at:string,model_finished_at:string,timings:Record<string,number>}} result */
   async report(membership_cursor, result) {
@@ -334,7 +379,7 @@ class Receiver {
     await validate(ctx, engine);
     // A turn may finish while the proof is written. Use one snapshot for
     // both the lease handoff and server-side wait condition.
-    const active = [...this.active.keys()];
+    const active = this.activeInputs();
     const ticket = await this.ticket(!active.length);
     if (!ticket) return false;
     const { proof, resume } = ticket;
@@ -395,8 +440,10 @@ class Receiver {
     await this.retirePrevious();
     try {
       while (!this.stopped.aborted && !this.failure.signal.aborted) {
-        if (this.active.size >= 2) await Promise.race(this.active.values());
-        else if (!(await this.step())) break;
+        // Allow one extra HTTP confirmation, never an extra running turn.
+        if (this.active.size > 2 || (this.active.size === 2 && !this.confirmed.size)) {
+          await this.progress.promise;
+        } else if (!(await this.step())) break;
       }
     } finally {
       await Promise.all(this.active.values());

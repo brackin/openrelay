@@ -11,7 +11,16 @@ async function fakeHost() {
     appendFileSync(process.env.TRACE_FILE, JSON.stringify({ pid: process.pid, ...event }) + '\n');
   const send = (packet) => console.log(JSON.stringify({ jsonrpc: '2.0', ...packet }));
   log({ args });
-  if (args[0] === 'config') return console.log(JSON.stringify(GATEWAY));
+  if (args[0] === 'config') {
+    if (existsSync('gateway-helper')) {
+      const { spawn } = await import('node:child_process');
+      spawn(process.execPath, ['-e', 'setTimeout(()=>{},15000)'], {
+        stdio: ['ignore', 'inherit', 'inherit'],
+      }).unref();
+    }
+    if (existsSync('gateway-wait')) await new Promise((resolve) => setTimeout(resolve, 15000));
+    return console.log(JSON.stringify(GATEWAY));
+  }
   if (args[0] === 'agent') {
     const sessionId = args[args.indexOf('--session-id') + 1];
     return console.log(

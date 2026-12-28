@@ -129,6 +129,32 @@ for (const host of ['hermes', 'opencode', 'openclaw', 'codex', 'claude']) {
   );
 }
 
+test('a disconnected Claude session frees a slot before any warm session is evicted', async (t) => {
+  const { engine, run, events } = await setup(t, 'claude');
+  for (let i = 1; i <= 4; i++) await run(i, i);
+  const workers = [...engine.claude.values()];
+  await workers[3].close();
+  await run(5, 5);
+  for (let i = 1; i <= 3; i++) await run('again' + i, i);
+  assert.equal((await events()).filter((e) => e.args).length, 5);
+  assert.equal(engine.claude.size, 4);
+  assert.ok(workers.slice(0, 3).every((p) => !p.closed));
+});
+
+test('resuming a disconnected Claude host refreshes its place in the eviction order', async (t) => {
+  const { engine, run, events } = await setup(t, 'claude');
+  for (let i = 1; i <= 4; i++) await run(i, i);
+  const [first, second] = engine.claude.values();
+  await first.close();
+  await run('resume', 1);
+  await run(5, 5);
+  await run('again', 1);
+  const hosts = (await events()).filter((e) => e.args);
+  assert.equal(hosts.length, 6);
+  assert.equal(hosts[4].args.at(-1), hosts[0].args.at(-1));
+  assert.ok(second.closed);
+});
+
 test('ACP keeps conversations separate and returns only the final text or a completed Hermes tool decision', async (t) => {
   const { run, events } = await setup(t, 'hermes');
   assert.equal(await run(1), 'Confirmed.');
@@ -211,6 +237,43 @@ test('a remote OpenClaw Gateway is never given local work', async (t) => {
     args[1][args[1].indexOf('--session-id') + 1],
     args[2][args[2].indexOf('--session-id') + 1],
   );
+});
+
+test(
+  'an OpenClaw gateway probe drains its answer and stops helpers holding its pipes',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const { root, run, events } = await setup(t, 'openclaw');
+    await writeFile(join(root, 'gateway-helper'), '');
+    const groups = [];
+    const kill = process.kill;
+    t.mock.method(process, 'kill', (pid, signal) => {
+      if (pid < 0 && signal === 'SIGKILL') groups.push(-pid);
+      return kill(pid, signal);
+    });
+    assert.equal(await run(1), 'Confirmed.');
+    const [config, host] = await events();
+    assert.equal(config.args[0], 'config');
+    assert.equal(host.args[0], 'acp');
+    assert.deepEqual(groups, [config.pid]);
+  },
+);
+
+test('cancelling an OpenClaw gateway probe leaves the turn queued', async (t) => {
+  const { root, run, events } = await setup(t, 'openclaw');
+  await writeFile(join(root, 'gateway-wait'), '');
+  const controller = new AbortController();
+  const checkpoint = { phase: 'queued', save: async () => {} };
+  const pending = assert.rejects(run(1, 'one', { signal: controller.signal, checkpoint }), {
+    name: 'AbortError',
+  });
+  await t.waitFor(async () => assert.equal((await events())[0].args[0], 'config'));
+  controller.abort();
+  await pending;
+  assert.equal(checkpoint.phase, 'queued');
+  const trace = await events();
+  assert.equal(trace.length, 1);
+  assert.throws(() => process.kill(trace[0].pid, 0), { code: 'ESRCH' });
 });
 
 for (const reason of ['shutdown', 'timeout']) {

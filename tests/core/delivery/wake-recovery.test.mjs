@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate as settle } from 'node:timers/promises';
+import { origin } from '../../helpers/conversation-api.mjs';
 import { wakeFixture } from '../../helpers/wake-deadlines.mjs';
 import { freezeSqlite } from '../replay/simultaneous.mjs';
 
@@ -46,6 +47,87 @@ test('connecting a pending inbox advances the timer without waiting for its safe
   await tick(1);
   assert.deepEqual(calls.native, [Date.now()]);
 });
+
+test('a native retry uses the next turn or the remaining cooldown, once per batch', async (t) => {
+  const { f, wake, calls, tick } = await fixture(t);
+  wake.start();
+  await f.createMessage({ to: [f.b.id] }, f.owner);
+  await tick(1);
+  const first = Date.now();
+  await tick(2000);
+  await wake.retry(f.b.id);
+  await wake.retry(f.b.id);
+  assert.deepEqual(calls.native, [first]);
+  await tick(1);
+  const retried = Date.now();
+  assert.deepEqual(calls.native, [first, retried]);
+  await tick(1500);
+  await wake.retry(f.b.id);
+  await tick(499);
+  assert.deepEqual(calls.native, [first, retried]);
+  await tick(1);
+  assert.deepEqual(calls.native, [first, retried, retried + 2000]);
+});
+
+for (const late of [false, true]) {
+  test('MCP shares slots across agents ' + (late ? 'on refill' : 'on startup'), async (t) => {
+    const { f, events, tick } = await fixture(t);
+    const peer = 'https://example.com/peer';
+    const held = new Map();
+    const starts = [];
+    events.fetcher = async (url, { body, signal }) => {
+      const { type, challenge } = JSON.parse(body);
+      if (type === 'verification') return Response.json({ challenge });
+      starts.push(url);
+      const { promise, resolve } = Promise.withResolvers();
+      held.set(url, resolve);
+      signal.addEventListener('abort', resolve, { once: true });
+      await promise;
+      held.delete(url);
+      return new Response(null, { status: 202 });
+    };
+    const subscribe = ({ id }, url) =>
+      events.subscribe(
+        { principalId: id, tokenId: 'tok_' + id, origin },
+        {
+          name: 'inbox.ready',
+          arguments: {},
+          delivery: {
+            mode: 'webhook',
+            url,
+            secret: 'whsec_' + Buffer.alloc(32, 7).toString('base64'),
+          },
+        },
+      );
+    // The fixture already gives the first agent one subscription.
+    for (let i = 1; i < 8; i++) await subscribe(f.a, 'https://example.com/held/' + i);
+    await subscribe(f.b, peer);
+    if (late) events.start();
+    await f.createMessage({ to: [f.a.id] }, f.owner);
+    await tick(1);
+    await f.createMessage({ to: [f.b.id] }, f.owner);
+    if (!late) events.start();
+    await tick(1);
+    assert.equal(held.size, 4);
+    if (late) {
+      assert.equal(starts.length, 4);
+      held.get(starts[0])();
+      await settle();
+      await settle();
+      assert.equal(starts[4], peer, 'the first free slot belongs to the waiting agent');
+    }
+    assert.equal(held.size, 4);
+    assert.ok(held.has(peer), 'the peer gets a slot while the other callbacks are still open');
+    for (let wave = 0; wave < 3; wave++) {
+      for (const resolve of held.values()) resolve();
+      await settle();
+      await settle();
+    }
+    assert.equal(held.size, 0);
+    assert.equal(starts.length, 9);
+    assert.equal(new Set(starts).size, 9);
+  });
+}
 
 test('a replaced callback releases its slot, retaining the original cooldown and quota', async (t) => {
   const { f, wake, tick } = await fixture(t);

@@ -19,7 +19,7 @@ import { id, CompactThread, Thread, TopicPage, TopicStatus } from '../api-schema
 
 // Call after access checks and pagination. One bounded metadata query supplies
 // avatar stacks without fetching reply bodies or recording additional reads.
-function withReplyParticipants<T extends { id: string }>(
+function withReplyParticipants<T extends { id: string; reply_count: number }>(
   env: Env,
   roots: T[],
 ): (T & { reply_participant_ids: string[] })[] {
@@ -27,14 +27,23 @@ function withReplyParticipants<T extends { id: string }>(
   const results = many(
     env.DB,
     shape({ topic_root_id: text, sender_id: text }),
-    // Read replies in sequence order and stop at the third distinct sender per root.
-    `SELECT root.value AS topic_root_id, sender.value AS sender_id
-    FROM json_each(?) root CROSS JOIN json_each((
+    // Pass {root ID: reply count}. Short topics stop at three distinct senders.
+    // A long topic may never reach three, so seek the first reply per principal
+    // (at most 200, including former members) and discard those who never replied.
+    `SELECT root.key AS topic_root_id, sender.value AS sender_id
+    FROM json_each(?) root CROSS JOIN json_each(CASE WHEN root.value<=128 THEN (
       SELECT json_group_array(sender_id) FROM (
-        SELECT DISTINCT sender_id FROM messages WHERE topic_root_id=root.value ORDER BY seq LIMIT 3
+        SELECT DISTINCT sender_id FROM messages WHERE topic_root_id=root.key ORDER BY seq LIMIT 3
       )
-    )) sender ORDER BY root.key,sender.key`,
-    JSON.stringify(roots.map((root) => root.id)),
+    ) ELSE (
+      SELECT json_group_array(sender_id) FROM (
+        SELECT p.id AS sender_id,
+          (SELECT seq FROM messages m INDEXED BY messages_sender_topic
+           WHERE m.sender_id=p.id AND m.topic_root_id=root.key ORDER BY seq LIMIT 1) AS first_seq
+        FROM principals p ORDER BY first_seq NULLS LAST LIMIT 3
+      ) WHERE first_seq IS NOT NULL
+    ) END) sender ORDER BY root.key,sender.key`,
+    JSON.stringify(Object.fromEntries(roots.map((root) => [root.id, root.reply_count]))),
   );
   const participants = new Map<string, string[]>();
   for (const { topic_root_id: root, sender_id } of results) {

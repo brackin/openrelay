@@ -171,7 +171,10 @@ export async function openSession(command, args, entry) {
       env: process.env,
       principal: profileIdentity()?.principal.id,
     });
-    if (command === 'start' && target.path === route('check_inbox').path)
+    if (
+      (command === 'start' && target.path === route('check_inbox').path) ||
+      (command !== 'principals' && target.path === route('list_principals').path)
+    )
       prepared.headers['X-OpenRelay-Omit-Avatar'] = '1';
     const data = await requestJSON(base + target.path + (options.query ?? ''), {
       ...prepared,

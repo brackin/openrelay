@@ -140,6 +140,16 @@ test('a full isolated pool evicts idle workers and each chat expires independent
   assert.ok(workers.slice(1, 5).every((w) => w.peer.closing));
 });
 
+test('an exited isolated host frees a slot ahead of the least recently used warm worker', async (t) => {
+  const { run, workers } = await fixture(t);
+  for (const id of ['one', 'two', 'three', 'four']) await run(id);
+  await workers[3].peer.close();
+  await run('five');
+  for (const id of ['one', 'two', 'three']) await run('again-' + id, id);
+  assert.equal(workers.length, 5);
+  assert.ok(workers.slice(0, 3).every(({ peer }) => !peer.closed));
+});
+
 test('isolated workers reject a different workspace or a replaced conversation directory', async (t) => {
   const { root, cwd, runner, run, workers, started } = await fixture(t);
   runner.cwd = root;

@@ -11,7 +11,7 @@ import { NativeRuntime } from './native-runtime.mjs';
 import { InterruptedMailbox } from './native-mailbox.mjs';
 import { InterruptedTurn } from './native-peer.mjs';
 import { startEventStream } from './event-stream.mjs';
-import { backoff, pause, writeState } from '../shared/private-state.mjs';
+import { backoff, pause, waitForLockChange, writeState } from '../shared/private-state.mjs';
 import { retryAfterDelay } from '../shared/transport.mjs';
 import { readJSON, locked, connectionEnv } from './context.mjs';
 
@@ -36,9 +36,8 @@ export async function foreground(ctx) {
     supervise({ root, profile, cli, env: hostEnv, everySeconds }),
   );
 }
-/** @param {{skipped?:boolean, more_available?:boolean, success?:boolean}} value @param {number|undefined} resumeAt */
+/** @param {{more_available?:boolean, success?:boolean}} value @param {number|undefined} resumeAt */
 function afterCheck(value, resumeAt) {
-  if (value?.skipped) return { retry: 1000 };
   // The drain only advertises another page after making progress.
   if (value?.more_available) return { retry: 0 };
   if (value?.success && resumeAt !== undefined)
@@ -70,14 +69,22 @@ async function afterFailure(error, failures, { native, stopped, wake, connected 
 }
 /** @param {number | undefined} handoff */
 const readyToResume = (handoff) => handoff !== undefined && Date.now() >= handoff;
+// A timer check or install can release the lock just after a wake. Request
+// another exclusive check on release, or after a second if the event is lost.
+/** @param {string} path @param {AbortSignal} stopped @param {AbortController} wake */
+async function wakeOnRelease(path, stopped, wake) {
+  await waitForLockChange(path, AbortSignal.any([stopped, wake.signal]), 1000);
+  wake.abort();
+}
 /**
- * The delivery loop. After each check it waits for the next request, looks again shortly when
+ * The delivery loop. After each check it waits for the next request, watches for release when
  * another process holds the check lock, or retries a failure with backoff. Requests that arrive
  * while a check runs are served together by the next one.
  * @param {AbortSignal} stopped
+ * @param {string} lockPath
  * @param {(deferred?: ReadonlySet<string>) => Promise<any>} check
  */
-function deliveries(stopped, check) {
+function deliveries(stopped, lockPath, check) {
   let wake = new AbortController();
   let forwarded = false;
   /** @type {{status?: number, retryAfter?: string} | undefined} */
@@ -130,13 +137,15 @@ function deliveries(stopped, check) {
         wake = new AbortController();
         try {
           const value = await check(deferred);
+          if (value?.skipped) {
+            await wakeOnRelease(lockPath, stopped, wake);
+            continue;
+          }
           const next = afterCheck(value, resumeAt);
           retry = next.retry;
           handoff = next.resumeAt;
-          if (!value?.skipped) {
-            failures = 0;
-            deferred = undefined;
-          }
+          failures = 0;
+          deferred = undefined;
         } catch (error) {
           await failed(error);
         }
@@ -243,10 +252,14 @@ export async function watch(ctx, runCheck) {
     process.once('SIGTERM', stop);
     process.once('SIGINT', stop);
     const engine = await residentRuntime(ctx, settings.runner_file, controller.signal);
-    const delivery = deliveries(controller.signal, (deferred) => runCheck(engine, deferred));
-    const stopHost = engine ? await serveChecks(ctx.root, delivery.forward) : null;
-    // Keep the resident watch process alive until SIGTERM/SIGINT even when SSE is unsupported
-    // or disabled and no native runtime socket holds a ref'd handle.
+    const delivery = deliveries(controller.signal, ctx.at('lock.json'), (deferred) =>
+      runCheck(engine, deferred),
+    );
+    const stopHost = engine
+      ? await serveChecks(ctx.root, delivery.forward)
+      : await serveChecks(ctx.root, delivery.request, 'more').catch(() => null);
+    // Independent listeners can still receive hints and run periodic checks
+    // on hosts without local sockets. Stay alive even if SSE is disabled too.
     const keepAlive = setInterval(() => {}, 60000);
     try {
       await listen(ctx, engine, { signal: controller.signal, delivery });

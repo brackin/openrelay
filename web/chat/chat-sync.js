@@ -5,7 +5,7 @@
 // working) refresh on their own path so a slow one never holds up the next message. Each step
 // is fenced by the identity it started with; see docs/architecture.md, Chat sync.
 /** @import { Person, Thread } from '../types.js' */
-/** @import { Changes, Chat, ChatState } from './chat-state.js' */
+/** @import { Changes, Chat, ChatState, DetailRequest, DetailLane } from './chat-state.js' */
 import { activeRead, supersedeStalled, syncRead } from './active-read.js';
 import {
   CHANGE_INTERVAL,
@@ -15,6 +15,8 @@ import {
   TEAM_THREAD_ID,
   emptyFeed,
   customChannel,
+  changesSince,
+  hasExternalBrowserRead,
   paused,
   stillOpen,
   viewingChat,
@@ -144,14 +146,8 @@ async function refreshMetadata(chat, { includeThreads = true } = {}) {
   refreshActivity(chat, { force: true });
   return listed !== false;
 }
-// Each refresh lane compares against its own last successful snapshot.
-/** @param {Changes | null | undefined} previous @param {Changes} snapshot @param {boolean} force */
-function changesSince(previous, snapshot, force) {
-  /** @param {...string} keys */
-  return (...keys) => force || !previous || keys.some((key) => snapshot[key] !== previous[key]);
-}
 // Keep the ACK cursor with the receipts. A working-only sync can advance
-// detailsChanges without fetching a receipt. Only a complete transcript with
+// the snapshot without fetching a receipt. Only a complete transcript with
 // a fresh roster can establish the next page for reuse.
 /** @param {ChatState} state @param {Changes} snapshot */
 function receiptRevision(state, snapshot) {
@@ -162,66 +158,69 @@ function receiptRevision(state, snapshot) {
   const { messages, browser_reads, ...other } = snapshot;
   return JSON.stringify([threadId, other]);
 }
-// Decide all lookups before starting any of them. A scrolled transcript also needs new reply counts.
-/** @param {ChatState} state @param {NonNullable<ChatState['detailsPending']>} request */
-function detailChanges(state, { snapshot, force, metadataFresh }) {
-  const changed = changesSince(state.detailsChanges, snapshot, force);
+/** @param {ChatState} state @param {DetailLane} lane @param {DetailRequest} request */
+function detailChanges(state, lane, { snapshot, force, metadataFresh, visible }) {
+  const changed = changesSince(lane.changes, snapshot, force);
   const metadata =
     !metadataFresh &&
     (changed('threads', 'memberships') || Date.now() - state.metadataAt >= METADATA_INTERVAL);
   const content = changed('messages', 'memberships'),
     taskChanges = changed('tasks', 'memberships');
   // Anything shown may have changed: new content, new metadata or a scrolled transcript.
-  const reconcile = metadata || state.visibleDirty;
+  const reconcile = metadata || visible;
   const shown = content || reconcile;
   const reuse = content && !force && !metadataFresh && !reconcile;
-  state.visibleDirty = false;
   const reads = shown || (changed('browser_reads') && hasExternalBrowserRead(state, snapshot));
   return { changed, metadata, content, taskChanges, shown, reads, reuse };
 }
 
-// Ignore the SSE echo of this tab's own POST /browser/read; another tab's mark has a higher cursor.
-/** @param {ChatState} state @param {Changes} snapshot */
-function hasExternalBrowserRead(state, snapshot) {
-  const value = snapshot.browser_reads;
-  return typeof value === 'string' && /^\d+$/.test(value) && BigInt(value) > state.ownBrowserReads;
-}
-
-/** @param {Chat} chat @param {NonNullable<ChatState['detailsPending']>} request */
-function startDetails(chat, request) {
+// A new snapshot can arrive before any one of these reads finishes. Compare
+// with that read's last successful snapshot when its slot is free. In particular
+// a slow reaction or Inbox count must never queue the next delivery receipt.
+/** @param {Chat} chat @param {DetailRequest} request */
+function refreshDetails(chat, request) {
   const { state, receipts, reactions, unread, tasks, taskCards } = chat;
-  const { changed, metadata, content, taskChanges, shown, reads, reuse } = detailChanges(
-    state,
-    request,
-  );
-  const receiptPage = shown || changed('reads') || receipts.needsRefresh();
-  const jobs = /** @satisfies {[unknown, () => unknown][]} */ ([
-    [metadata, () => refreshMetadata(chat, { includeThreads: false })],
-    [
-      receiptPage,
-      () =>
-        receipts.refresh({
-          revision: receiptRevision(state, request.snapshot),
-          members: reuse ? state.feed.members : undefined,
-        }),
-    ],
+  state.visibleDirty = false;
+  /** @param {string} name @param {DetailRead} read */
+  function queue(name, read) {
+    const lane = state.details.get(name) ?? {};
+    state.details.set(name, lane);
+    lane.pending = {
+      ...request,
+      force: request.force || !!lane.pending?.force,
+      visible: request.visible || !!lane.pending?.visible,
+    };
+    if (!lane.running) void drainDetails(chat, lane, read);
+  }
+  queue('directory', ({ metadata }) => {
+    if (metadata) return refreshMetadata(chat, { includeThreads: false });
+  });
+  queue('receipts', ({ shown, changed, reuse }, snapshot) => {
+    if (shown || changed('reads') || receipts.needsRefresh())
+      return receipts.refresh({
+        revision: receiptRevision(state, snapshot),
+        members: reuse ? state.feed.members : undefined,
+      });
     // A standalone delivery ACK moves the working cursor without a read.
-    [!receiptPage && changed('working_statuses'), () => receipts.refreshDelivery()],
-    [shown || changed('reactions') || reactions.needsRefresh(), reactions.refresh],
-    // The Inbox count is read after shown messages are marked, so one you are reading never
-    // bumps it for a moment.
-    [reads, () => unread.refreshAndCount()],
-    [taskChanges || metadata, tasks.refresh],
-    // Asking, replacing or resolving a question moves its own cursor.
-    [changed('owner_questions', 'threads'), () => refreshQuestions(chat)],
-    [
-      taskChanges || content || taskCards.needsRefresh(),
-      () => taskCards.refresh({ force: taskChanges }),
-    ],
-  ])
-    .filter(([wanted]) => wanted)
-    .map(([, start]) => start());
-  return Promise.allSettled(jobs);
+    if (changed('working_statuses')) return receipts.refreshDelivery();
+  });
+  queue('reactions', ({ shown, changed }) => {
+    if (shown || changed('reactions') || reactions.needsRefresh()) return reactions.refresh();
+  });
+  // Keep the Inbox count after the seen mark, so a message being read never bumps it.
+  queue('unread', ({ reads }) => {
+    if (reads) return unread.refreshAndCount();
+  });
+  queue('tasks', ({ taskChanges, metadata }) => {
+    if (taskChanges || metadata) return tasks.refresh();
+  });
+  queue('questions', ({ changed }) => {
+    if (changed('owner_questions', 'threads')) return refreshQuestions(chat);
+  });
+  queue('cards', ({ taskChanges, content }) => {
+    if (taskChanges || content || taskCards.needsRefresh())
+      return taskCards.refresh({ force: taskChanges });
+  });
 }
 // A rejected read reports its error once all sibling requests have settled. A partial
 // read returns false so we retry without advancing the cursor.
@@ -232,46 +231,45 @@ function readsComplete(results) {
   return results.every((result) => result.status === 'fulfilled' && result.value !== false);
 }
 
-/** @param {Chat} chat @param {NonNullable<ChatState['detailsPending']>} pending */
-async function updateDetails(chat, pending) {
+/** @typedef {(changes: ReturnType<typeof detailChanges>, snapshot: Changes) => unknown} DetailRead */
+/** @param {Chat} chat @param {DetailLane} lane @param {DetailRead} read */
+async function drainDetails(chat, lane, read) {
   const { state } = chat;
-  const epoch = state.epoch,
-    same = stillOpen(state, { thread: true });
-  try {
-    const results = await startDetails(chat, pending);
-    if (epoch !== state.epoch) return;
-    if (readsComplete(results) && same()) {
-      state.detailsChanges = pending.snapshot;
-      return;
-    }
-  } catch (error) {
-    if (epoch === state.epoch) chat.actions.handleError(error);
-  }
-  if (epoch !== state.epoch) return;
-  state.visibleDirty = true;
-  if (!state.syncing) scheduleLive(chat, CHANGE_INTERVAL);
-}
-
-// Only one detail refresh runs at a time. Keep the newest queued snapshot and preserve any
-// forced refresh. This work never holds up the independent transcript request.
-/** @param {Chat} chat @param {NonNullable<ChatState['detailsPending']>} request */
-async function refreshDetails(chat, request) {
-  const { state } = chat;
-  state.detailsPending = {
-    ...request,
-    force: request.force || Boolean(state.detailsPending?.force),
-  };
-  if (state.detailsRunning) return;
   const epoch = state.epoch;
-  state.detailsRunning = true;
+  lane.running = true;
   try {
-    while (epoch === state.epoch && state.detailsPending && !paused()) {
-      const pending = state.detailsPending;
-      state.detailsPending = null;
-      await updateDetails(chat, pending);
+    while (epoch === state.epoch && lane.pending && !paused()) {
+      const request = lane.pending;
+      lane.pending = undefined;
+      // Preserve an explicit force. A partial lookup only needs the rows
+      // still missing, plus changes since this lane's last successful read.
+      if (lane.retry) request[lane.retry] = true;
+      const changes = detailChanges(state, lane, request);
+      const done = await updateDetail(chat, () => read(changes, request.snapshot));
+      if (epoch !== state.epoch) return;
+      ++state.detailsRevision;
+      if (done) lane.changes = request.snapshot;
+      finishDetail(chat, lane, done ? undefined : request);
     }
   } finally {
-    if (epoch === state.epoch) state.detailsRunning = false;
+    lane.running = false;
+  }
+}
+/** @param {Chat} chat @param {DetailLane} lane @param {DetailRequest} [failed] */
+function finishDetail(chat, lane, failed) {
+  lane.retry = failed && (failed.force ? 'force' : 'visible');
+  if (failed && !chat.state.syncing) scheduleLive(chat, nextSyncDelay(chat, true));
+}
+/** @param {Chat} chat @param {() => unknown} read */
+async function updateDetail(chat, read) {
+  const { state } = chat;
+  const epoch = state.epoch,
+    current = stillOpen(state, { thread: true });
+  try {
+    return (await read()) !== false && current();
+  } catch (error) {
+    if (epoch === state.epoch) chat.actions.handleError(error);
+    return false;
   }
 }
 // The opening snapshot starts before /me. Only the sign-in that consumes it can report a failure.
@@ -299,11 +297,19 @@ function snapshotChanges(state, snapshot, { forced, listed }) {
   const content = (viewingChat(state) && !state.feed.loaded) || changed('messages', 'memberships');
   return { content, threads: !listed && (content || changed('threads') || state.threadListDirty) };
 }
-// A link waits to open until the chat it names has loaded: a message link opened earlier would
-// select that chat again and restart its load.
-/** @param {ChatState} state */
-function pendingReady(state) {
-  return viewingChat(state) && Boolean(state.pending) && state.feed.loaded;
+// Start a saved link only once its conversation is loaded. A slow message
+// lookup or unread refresh must not hold up the next live sync.
+/** @param {Chat} chat */
+async function followPending(chat) {
+  const { state } = chat;
+  if (!viewingChat(state) || !state.pending || !state.feed.loaded) return;
+  const current = stillOpen(state);
+  try {
+    await openPending(chat);
+    if (current()) updateHash(state);
+  } catch (error) {
+    if (current()) chat.actions.handleError(error);
+  }
 }
 /** @typedef {{ epoch: number, started: number, same: () => boolean, forced: boolean }} Sync */
 // Estimate presentation at the first task after the next visible frame. Keep
@@ -354,7 +360,7 @@ function commitSync(chat, snapshot, { same, forced, complete, metadataFresh }) {
   if (complete && same()) state.changes = snapshot;
   // Details refresh even when the snapshot is not kept, so a transcript still loading or just
   // switched cannot hold up unread counts, receipts and tasks.
-  void refreshDetails(chat, { snapshot, force: forced, metadataFresh });
+  refreshDetails(chat, { snapshot, force: forced, metadataFresh, visible: state.visibleDirty });
   state.retryDelay = CHANGE_INTERVAL;
 }
 // The Working line has its own lane, so a pickup or status never waits behind slower details. It
@@ -438,11 +444,7 @@ async function applySnapshot(chat, sync, { snapshot, metadataFresh, pages }) {
     }
     complete = readsComplete(results);
   }
-  if (pendingReady(state)) {
-    await openPending(chat);
-    if (epoch !== state.epoch) return false;
-    updateHash(state);
-  }
+  void followPending(chat);
   commitSync(chat, snapshot, { ...sync, complete, metadataFresh });
   return complete;
 }
@@ -454,8 +456,12 @@ function nextSyncDelay(chat, success) {
   const { state } = chat;
   if (state.changeQueued || state.forceSync) return 0;
   if (!success) return state.feed.moreLatest || state.branch?.moreLatest ? 0 : state.retryDelay;
-  if (state.threadListDirty) return CHANGE_INTERVAL;
-  return liveInterval(chat);
+  // A busy metadata batch can report a partial read before this sync
+  // finishes. Keep its short retry without delaying an active reply check.
+  const interval = liveInterval(chat);
+  if (state.threadListDirty || [...state.details.values()].some((lane) => lane.retry))
+    return Math.min(interval, CHANGE_INTERVAL);
+  return interval;
 }
 // Says what went wrong, where the transcript would be if none has loaded, and backs off.
 /** @param {Chat} chat @param {any} error */

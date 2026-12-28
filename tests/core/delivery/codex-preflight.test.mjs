@@ -181,3 +181,54 @@ test('a timed out Codex preflight retires the peer before accepting a new turn',
   assert.equal(f.checkpoint.phase, 'queued');
   assert.equal(f.calls.includes('turn/start'), false);
 });
+
+for (const missing of [true, false]) {
+  test(
+    'a Codex completion before ' + (missing ? 'a lost' : 'a delayed') + ' turn/start response',
+    { timeout: 5000 },
+    async (t) => {
+      const f = await fixture(t, 'turn/start');
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const running = f.run(true);
+      await f.waiting;
+      const input = f.requests.at(-1).params.input;
+      const emit = (method, params) => {
+        for (const receive of f.peer.listeners) receive({ method, params });
+      };
+      const answer = { type: 'agentMessage', text: 'Current answer' };
+      const user = { type: 'userMessage', content: input };
+      const turn = { id: 'current', status: 'completed', items: [user, answer] };
+      // An unrelated completion and a quote of this prompt on the same thread
+      // cannot shorten the timeout for a model that is still running.
+      emit('turn/completed', { threadId: 'other', turn });
+      emit('turn/completed', {
+        threadId: 'one',
+        turn: {
+          ...turn,
+          id: 'old',
+          items: [{ type: 'userMessage', content: '[OpenRelay message msg_b]\n' + input[1].text }],
+        },
+      });
+      t.mock.timers.tick(10000);
+      assert.equal(f.peer.closed, false);
+      if (missing) {
+        const failure = assert.rejects(running, /disconnected/);
+        emit('item/completed', { threadId: 'one', turnId: turn.id, item: user });
+        emit('turn/completed', { threadId: 'one', turn: { ...turn, items: [answer] } });
+        t.mock.timers.tick(2000);
+        await failure;
+        assert.equal(f.peer.closed, true);
+        assert.equal(f.checkpoint.phase, 'running');
+        assert.equal(f.checkpoint.native_turn_id, undefined);
+      } else {
+        emit('turn/completed', { threadId: 'one', turn });
+        t.mock.timers.tick(1999);
+        f.response.resolve({ turn });
+        assert.equal(await running, answer.text);
+        t.mock.timers.tick(10000);
+        assert.equal(f.peer.closed, false);
+        assert.equal(f.checkpoint.native_turn_id, turn.id);
+      }
+    },
+  );
+}

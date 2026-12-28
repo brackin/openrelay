@@ -3,6 +3,7 @@ import { sendWithEnter, controlTime, startChat, hint } from '../../helpers/chat-
 import {
   browserTest,
   holdRequest,
+  routeOnce,
   topicButton,
   waitForAppIdle,
 } from '../../helpers/native-browser.mjs';
@@ -243,3 +244,159 @@ for (const kind of ['DM', 'topic'])
       );
     },
   );
+
+for (const kind of ['DM', 'topic'])
+  browserTest('new replies pass an outstanding older page in a ' + kind, async (f) => {
+    const { page, send, owner, muse } = f;
+    const direct = kind === 'DM';
+    const root = await send(owner, 'Opening question', direct ? { to: [muse.principal.id] } : {});
+    const destination = direct ? { thread_id: root.thread_id } : { reply_to: root.id };
+    const history = direct ? [root] : [];
+    for (let i = 0; i < 31; i++) history.push(await send(owner, 'Earlier ' + i, destination));
+    await startChat(f, direct ? 'thread=' + root.thread_id : 'topic=' + root.id);
+    const scope = direct ? '#messages' : '#topic-messages';
+    const more = page.locator(direct ? '#more-messages' : '#more-replies');
+    const path = '/api/v1/' + (direct ? 'threads/' + root.thread_id : 'topics/' + root.id);
+    const earlier = (url) =>
+      url.pathname === path &&
+      url.searchParams.get('order') === 'desc' &&
+      url.searchParams.get('after') !== '0';
+    const first = page.waitForRequest((req) => earlier(new URL(req.url())));
+    const held = await holdRequest(page, earlier, { afterFetch: true });
+    try {
+      await more.click();
+      await held.requested;
+      const reply = await send(muse, 'An answer while reading history', destination);
+      history.push(reply);
+      await hint(page);
+      const row = page.locator(scope + ' .message[data-message="' + reply.id + '"]');
+      await row.waitFor({ timeout: 5000 });
+      await waitForAppIdle(page, await first);
+      assert.equal(await more.isDisabled(), true);
+      assert.equal(await page.locator(scope).getAttribute('aria-busy'), 'true');
+    } finally {
+      held.release();
+    }
+    await waitForAppIdle(page);
+    assert.equal(await page.locator(scope).getAttribute('aria-busy'), 'false');
+    assert.deepEqual(
+      await page
+        .locator(scope + ' .message')
+        .evaluateAll((rows) => rows.map((row) => row.dataset.message)),
+      history.map((message) => message.id),
+    );
+  });
+
+browserTest(
+  'a pending saved message lookup cannot block arrivals after switching chats',
+  async ({ page, send, owner, muse, signIn, base }) => {
+    await controlTime(page);
+    const root = await send(owner, 'Linked Team message');
+    const dm = await send(muse, 'Another conversation', { to: [owner.principal.id] });
+    await signIn();
+    const held = await holdRequest(page, '**/api/v1/messages/' + root.id);
+    try {
+      await page.goto(base + '/#thread=thr_team&message=' + root.id);
+      const lookup = await held.requested;
+      await waitForAppIdle(page, lookup);
+      await hint(page, 'ready');
+      await waitForAppIdle(page, lookup);
+      await page.locator('#dm-list [data-id="' + dm.thread_id + '"]').click();
+      await page.locator('#messages .message[data-message="' + dm.id + '"]').waitFor();
+      await waitForAppIdle(page, lookup);
+      const arrival = await send(muse, 'New answer', { thread_id: dm.thread_id });
+      await hint(page);
+      await page
+        .locator('#messages .message[data-message="' + arrival.id + '"]')
+        .waitFor({ timeout: 5000 });
+    } finally {
+      held.release();
+    }
+    await waitForAppIdle(page);
+    assert.equal(new URL(page.url()).hash, '#thread=' + dm.thread_id);
+    assert.equal(await page.locator('#topic-panel').isHidden(), true);
+  },
+);
+
+browserTest('closing a thread keeps pending counts for the same channel', async (f) => {
+  const { page, send, muse, owner } = f;
+  const other = await send(owner, 'Unrelated question');
+  await startChat(f);
+  const root = await ask(page);
+  await topicButton(page, other).click();
+  await waitForAppIdle(page);
+  const path = '**/api/v1/threads/thr_team/topics/status?*';
+  const first = page.waitForRequest(path);
+  const held = await holdRequest(page, path, { afterFetch: true });
+  try {
+    await send(muse, 'Here is your reply', { reply_to: root.id });
+    await hint(page);
+    await held.requested;
+    await waitForAppIdle(page, await first);
+    await page.locator('#close-topic').click();
+  } finally {
+    held.release();
+  }
+  await waitForAppIdle(page);
+  assert.equal(await topicButton(page, root).locator('.reply-count-label').innerText(), '1 reply');
+});
+
+browserTest('a stream of overlapping count requests still shows new replies', async (f) => {
+  const { page, send, muse } = f;
+  await startChat(f);
+  const root = await ask(page);
+  const label = topicButton(page, root).locator('.reply-count-label');
+  const path = '**/api/v1/threads/thr_team/topics/status?*';
+  const first = await holdRequest(page, path, { afterFetch: true });
+  let second;
+  try {
+    await send(muse, 'First reply', { reply_to: root.id });
+    await hint(page);
+    const captured = await first.requested;
+    assert.equal((await captured.json()).items[0].reply_count, 1);
+    second = await holdRequest(page, path);
+    await send(muse, 'Next reply', { reply_to: root.id });
+    await hint(page);
+    const pending = await second.requested;
+    first.release();
+    await waitForAppIdle(page, pending);
+    assert.equal(await label.innerText(), '1 reply');
+  } finally {
+    first.release();
+    second?.release();
+  }
+  await waitForAppIdle(page);
+  assert.equal(await label.innerText(), '2 replies');
+});
+
+browserTest('a failed card lookup retries only the newly visible card', async (f) => {
+  const { page, owner } = f;
+  const post = (title) =>
+    f.api('/tasks', owner.access_key, {
+      title,
+      thread_id: f.team.id,
+      requested_to: f.muse.principal.id,
+      post_to_chat: {},
+    });
+  const first = (await post('Earlier item')).task;
+  const second = (await post('Other item')).task;
+  await startChat(f);
+  const card = (task) => page.locator('#messages .task-card[data-task-id="' + task.id + '"]');
+  await card(first).getByText(first.title, { exact: true }).waitFor();
+  await card(second).getByText(second.title, { exact: true }).waitFor();
+  const ids = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith('/api/v1/tasks/')) ids.push(path.split('/').pop());
+  });
+  // A freshly rendered card for an existing task has no data-loaded mark.
+  await card(second).evaluate((element) => delete element.dataset.loaded);
+  await routeOnce(page, '**/api/v1/tasks/' + second.id, (route) =>
+    route.fulfill({ status: 503, json: { error: { message: 'Offline' } } }),
+  );
+  await hint(page);
+  await card(second).getByText('Task unavailable', { exact: true }).waitFor();
+  await page.clock.fastForward(2100);
+  await card(second).getByText(second.title, { exact: true }).waitFor({ timeout: 5000 });
+  assert.deepEqual(ids, [second.id, second.id]);
+});

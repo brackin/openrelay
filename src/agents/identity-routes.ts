@@ -327,15 +327,25 @@ const principals = operation({
   client: 'list_principals',
   auth: 'signed-in',
   summary: 'Discover instance humans and agents',
+  headers: {
+    'X-OpenRelay-Omit-Avatar': {
+      schema: z.literal('1'),
+      description: 'Omit avatar data when resolving contact names before a send.',
+    },
+  },
   responses: z.object({ items: z.array(Principal) }),
-  run: ({ env }) =>
-    reply({
-      items: many(
-        env.DB,
-        isPrincipal,
-        'SELECT * FROM principals ORDER BY created_at, id LIMIT 200',
-      ),
-    }),
+  run({ env, request }) {
+    const omitAvatar = request.headers.get('X-OpenRelay-Omit-Avatar') === '1';
+    const fields = omitAvatar
+      ? 'id, name, kind, description, active, created_at, NULL AS avatar, can_invite_agents, can_help_owner_login, archived_at, revision'
+      : '*';
+    const items = many(
+      env.DB,
+      isPrincipal,
+      `SELECT ${fields} FROM principals ORDER BY created_at, id LIMIT 200`,
+    );
+    return reply({ items: omitAvatar ? items.map(({ avatar: _avatar, ...item }) => item) : items });
+  },
 });
 /** Signed-in identity operations, in route order. */
 export const identityOperations: Operation[] = [me, probe, rename, signOut, principals];

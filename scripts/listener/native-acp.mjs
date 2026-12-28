@@ -1,8 +1,7 @@
 // @ts-check
 // One ACP connection per resident listener. The mailbox owns acceptance and delivery.
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { basename } from 'node:path';
+import { processRun } from './context.mjs';
 import { writeState } from '../shared/private-state.mjs';
 import { isMessageText, MAX_TEXT_BYTES } from '../shared/message-text.mjs';
 import { InterruptedTurn } from './native-peer.mjs';
@@ -17,7 +16,6 @@ import { beginTurn } from './native-session.mjs';
  * @typedef {{protocolVersion?:number,agentCapabilities?:{loadSession?:boolean,sessionCapabilities?:{resume?:object}}}} Hello
  * @typedef {(argv:string[],options:{cwd:string,env:NodeJS.ProcessEnv,timeout:number,jsonrpc:boolean}) => NativePeer} Spawn
  */
-const execute = promisify(execFile);
 // A busy listener may receive work continuously and never reach idle expiry.
 const MAX_SESSIONS = 16;
 
@@ -27,7 +25,7 @@ const MAX_SESSIONS = 16;
 async function localGateway(runner, env, signal) {
   if (!runner.agent_id || !/^[a-z0-9_-]+$/i.test(runner.agent_id) || env.OPENCLAW_GATEWAY_URL)
     return false;
-  const { stdout } = await execute(runner.argv[0], ['config', 'get', 'gateway.mode', '--json'], {
+  const stdout = await processRun([runner.argv[0], 'config', 'get', 'gateway.mode', '--json'], {
     cwd: runner.cwd,
     env,
     signal,

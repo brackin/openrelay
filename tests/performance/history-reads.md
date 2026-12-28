@@ -28,3 +28,18 @@ Median of three run medians in milliseconds, on macOS arm64 with Node 24.23.0 an
 - The notification count still checks addressed deliveries. Topic participants stop at three unique repliers. Counting replies still visits the topic index, and fewer than three senders may require reading every reply.
 - A partial index skips replies on root pages. A second index looks up tasks by requester. The candidate lookup stops at 129 entries, including duplicates, then uses ordinary pagination when there are too many. Access is checked again on every result.
 - Both indexes require space and add maintenance to writes. On a separate file with 50,000 roots, 50,000 deliveries and 50,000 tasks, migration 0069 took 70 ms and grew the database by 1.55 MiB. This is one local upgrade with short synthetic IDs.
+
+## Topic status and seen replies
+
+Run `python3 scripts/benchmark.py tests/performance/topic-refresh.mjs` with the [shared timing helper](README.md#shared-timing). Two agents alternate replies. After a complete human unread summary, the owner refreshes topic status and opens the topic. Each timed opening follows one new reply and a fresh summary. The fixture checks the participant order, counts and saved seen state.
+
+On Node 24.23.0 with SQLite 3.55.0, these are main-thread CPU medians in milliseconds for eleven authenticated in-memory requests after three warmups. Each build ran once on a shared machine. Disk, network and rendering costs are excluded.
+
+| Request | Earlier replies | `7a1a265` | With range and sender lookups |
+| --- | ---: | ---: | ---: |
+| Topic status | 8 | 0.536 | 0.514 |
+| Opened-topic seen update | 8 | 0.489 | 0.524 |
+| Topic status | 50,000 | 13.476 | 2.307 |
+| Opened-topic seen update | 50,000 | 33.962 | 0.235 |
+
+For up to 128 replies the participant query stops at the third distinct sender. Longer topics use the existing sender and topic index to find each principal’s first reply, including former members. Counting replies still visits the topic index. An opened-topic seen update now starts at the same proven lower bound as the unread summary. An old unread gap, a different viewer or a cold connection can still require visiting earlier replies.

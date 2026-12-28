@@ -5,7 +5,8 @@
 /**
  * @typedef {{ items: Message[], next_cursor: string, has_more: boolean }} Page
  * @typedef {{ items: Map<string, Message>, olderCursor: string, hasOlder: boolean, latestSeq: number,
- *   loaded: boolean, busy: boolean, moreLatest?: boolean, settled?: Promise<void>, root?: { seq: number } }} PagedHistory
+ *   loaded: boolean, busy: boolean, moreLatest?: boolean, settled?: Promise<void>,
+ *   readingOlder?: Promise<void>, root?: { seq: number } }} PagedHistory
  * @typedef {'initial' | 'latest' | 'older'} PageMode
  */
 
@@ -20,12 +21,12 @@ export const emptyHistory = () => ({
 });
 
 /**
- * The mode a load runs in, or its result when there is nothing to load: false while another load
- * runs, true when no older page remains. A history not loaded yet starts with its newest page.
+ * Initial history establishes both cursors. Once loaded, new arrivals can pass
+ * an older page in flight. Two readers must never advance the same cursor.
  * @param {PagedHistory} view @param {PageMode} mode @returns {PageMode | boolean}
  */
 function loadMode(view, mode) {
-  if (view.busy) return false;
+  if (view.busy || (view.readingOlder && mode !== 'latest')) return false;
   if (!view.loaded) return 'initial';
   if (mode === 'older' && !view.hasOlder) return true;
   return mode;
@@ -82,27 +83,35 @@ function mergePage(view, mode, page) {
   return { added, more, canContinue: more && view.latestSeq > previous };
 }
 /**
- * Marks a history busy, with a settled promise for those waiting on it, and shows an initial
- * load's placeholder. Returns the function that settles it.
+ * A message jump may be waiting on either cursor. Keep the shared controls
+ * busy until the last outstanding page has finished.
  * @param {PagedHistory} view @param {PageMode} mode
- * @param {{ list: HTMLElement, more: HTMLButtonElement, initial?: () => void }} parts
+ * @param {HistoryOptions} parts
  */
-function holdHistory(view, mode, { list, more, initial }) {
+function holdHistory(view, mode, { list, more, initial, valid }) {
   /** @type {() => void} */ let settled = () => {};
-  view.settled = new Promise((resolve) => {
+  /** @type {Promise<void>} */
+  const pending = new Promise((resolve) => {
     settled = resolve;
   });
-  view.busy = true;
+  const older = mode === 'older';
+  if (older) view.readingOlder = pending;
+  else {
+    view.settled = pending;
+    view.busy = true;
+    view.moreLatest = false;
+  }
   list.setAttribute('aria-busy', 'true');
   more.disabled = true;
   if (mode === 'initial') initial?.();
-  return settled;
-}
-/** @param {PagedHistory} view @param {HTMLElement} list @param {HTMLButtonElement} more */
-function releaseHistory(view, list, more) {
-  view.busy = false;
-  list.setAttribute('aria-busy', 'false');
-  more.disabled = false;
+  return () => {
+    settled();
+    if (older) view.readingOlder = undefined;
+    else view.busy = false;
+    if (!valid() || view.busy || view.readingOlder) return;
+    list.setAttribute('aria-busy', 'false');
+    more.disabled = false;
+  };
 }
 
 /**
@@ -156,16 +165,14 @@ export async function loadPages(view, requested, options) {
   if (mode !== 'latest' && options.first) options = { ...options, first: undefined };
   const settled = holdHistory(view, mode, options);
   try {
-    view.moreLatest = false;
     const batch = await readBatch(view, mode, options);
     if (!batch || !options.valid()) return false;
-    view.moreLatest = batch.canContinue;
+    if (mode !== 'older') view.moreLatest = batch.canContinue;
     return !batch.more;
   } catch (error) {
     if (options.valid()) throw error;
     return false;
   } finally {
     settled();
-    if (options.valid()) releaseHistory(view, options.list, options.more);
   }
 }

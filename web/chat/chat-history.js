@@ -88,6 +88,7 @@ export async function loadFeed(chat, mode = 'latest', { signal, first } = {}) {
   if (!thread && !team) return false;
   // Each conversation selected and each sign-in or sign-out replaces state.feed.
   const valid = () => feed === state.feed;
+  const latest = feed.settled;
   return loadPages(feed, mode, {
     list: $('#messages'),
     more: $('button#more-messages'),
@@ -106,6 +107,8 @@ export async function loadFeed(chat, mode = 'latest', { signal, first } = {}) {
         { mode, valid, signal },
       ),
     accept: (result) => {
+      // A newer page can update membership while this older page is on the way.
+      if (mode === 'older' && latest !== feed.settled) return result.topics || result;
       // Only Team and DM history include a current roster. The independent sidebar
       // request can overwrite state.threads with a different snapshot.
       feed.members = result.thread?.members;
@@ -113,6 +116,11 @@ export async function loadFeed(chat, mode = 'latest', { signal, first } = {}) {
       return result.topics || result;
     },
     finish: (mode, added) => {
+      // A concurrent count request didn't include these older roots.
+      if (mode === 'older' && latest !== feed.settled && thread?.kind !== 'direct') {
+        state.rootStatusDirty = true;
+        if (!state.syncing) chat.actions.scheduleLive(0);
+      }
       renderHeading(chat);
       if (mode !== 'latest' || added)
         renderFeed(chat, { pin: mode === 'initial', added: mode === 'latest' && added });
@@ -125,6 +133,7 @@ export async function loadBranch(chat, mode = 'latest', { signal, first } = {}) 
   const branch = state.branch;
   if (!state.me || !branch) return true;
   const valid = () => branch === state.branch,
+    latest = branch.settled,
     closed = isClosed(chat);
   return loadPages(branch, mode, {
     list: $('#topic-messages'),
@@ -141,6 +150,8 @@ export async function loadBranch(chat, mode = 'latest', { signal, first } = {}) 
     accept: (result) => {
       if (result.thread_id !== state.selected || result.root?.id !== branch.root.id)
         throw Object.assign(new Error('This thread is in another conversation.'), { status: 404 });
+      // Older history contributes replies without replacing the live root.
+      if (mode === 'older' && latest !== branch.settled) return result;
       const root = result.root;
       applyNewerEdit(root, branch.root);
       applyClosure(root, result);
@@ -236,7 +247,7 @@ export function refreshCounts(chat, changed, externalRead) {
   )
     return;
   state.rootStatusDirty = false;
-  const current = stillOpen(state, { thread: true });
+  const current = stillOpen(state);
   void refreshRootStatus(chat).catch((error) => {
     if (!current()) return;
     chat.actions.handleError(error);
@@ -255,16 +266,33 @@ async function readCounts({ state, api }, path, current) {
     () => current() && awaitedRoots(state).length > 0,
   );
 }
-// Refreshes the reply counts under channel messages. Resolves to false when the conversation or
-// thread changed before the counts arrived.
+// A steady stream of changes can start a new count request before every
+// previous one finishes. Show replies as soon as we know about them, but
+// never roll back a newer count or replace the open thread's own state.
+/** @param {ChatState} state @param {Partial<Message> & { id: string }} status */
+function advancesCount(state, status) {
+  const root = state.feed.items.get(status.id);
+  return (
+    root &&
+    status.id !== state.branch?.root.id &&
+    (status.reply_count ?? 0) > (root.reply_count ?? 0) &&
+    (status.last_seq ?? 0) > (root.last_seq ?? root.seq)
+  );
+}
+/** @param {ChatState} state */
+function channelFeed(state) {
+  const { feed } = state;
+  if (!viewingChat(state) || !feed.loaded || !feed.items.size) return;
+  if (state.threads.get(feed.threadId)?.kind !== 'direct') return feed;
+}
+// Closing the reply panel leaves the same channel rows on screen. Their
+// counts still apply until a different conversation replaces them.
 /** @param {Chat} chat */
 export async function refreshRootStatus(chat) {
   const { state } = chat;
-  if (!viewingChat(state)) return true;
-  const feed = state.feed;
-  if (!feed.loaded || !feed.items.size || state.threads.get(feed.threadId)?.kind === 'direct')
-    return true;
-  const same = stillOpen(state, { thread: true });
+  const feed = channelFeed(state);
+  if (!feed) return true;
+  const same = stillOpen(state);
   const ids = statusIds(state, feed);
   // A later status request can finish while this one is still in transit.
   const request = (feed.statusRequest ?? 0) + 1;
@@ -279,7 +307,12 @@ export async function refreshRootStatus(chat) {
     if (!current()) return false;
     throw error;
   }
-  if (!current()) return false;
+  if (!same()) return false;
+  if (!current()) {
+    const advances = result.items.filter((item) => advancesCount(state, item));
+    if (advances.length) applyRootStatus(chat, feed, advances);
+    return false;
+  }
   applyRootStatus(chat, feed, result.items);
   // Updating counts must not remount message bodies, interrupt arrival animations,
   // reset reading timers, or discard selected text.

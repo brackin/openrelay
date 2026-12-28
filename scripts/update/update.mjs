@@ -51,8 +51,9 @@ const nextStep = (allowed, required) =>
 export async function clientUpdateNotice({ request, current }) {
   const latest = advertisedCliVersion();
   if (!latest || compareVersions(current, latest) !== -1) return null;
-  // The notice still names the advertised version. update --check reports the details.
-  const release = await readRelease(request).catch(() => null);
+  // A slow release server must not consume the wake's entire request budget.
+  // Keep the advertised version but never schedule an update without permission.
+  const release = await readRelease(request, AbortSignal.timeout(1000)).catch(() => null);
   const required = release ? belowMinimum(release, current) : null;
   const allowed = release?.allowed ?? null;
   return {
@@ -279,10 +280,11 @@ function savedOrigin(instance, savedUrl) {
 /**
  * The instance's release, or a clear refusal from an instance that does not describe one.
  * @param {Request} request
+ * @param {AbortSignal} [signal] Only routine notices have a shorter deadline.
  */
-async function readRelease(request) {
+async function readRelease(request, signal) {
   try {
-    return checkedRelease(await request(route('read_client_release')));
+    return checkedRelease(await request(route('read_client_release'), { signal }));
   } catch (error) {
     if (error.status === 404)
       throw new Error(

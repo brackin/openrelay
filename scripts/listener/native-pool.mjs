@@ -69,7 +69,15 @@ export class NativePool {
 
   async idleWorker() {
     while (this.workers.size >= MAX_WORKERS) {
-      for (const [key, worker] of this.workers) if (!worker.pending) return { key, worker };
+      // An exited host or a legacy CLI leaves a slot with no process to reuse.
+      // Preserve the least-recently-used order among the remaining warm peers.
+      let oldest;
+      for (const [key, worker] of this.workers) {
+        if (worker.pending) continue;
+        if (!worker.warm) return { key, worker };
+        oldest ??= { key, worker };
+      }
+      if (oldest) return oldest;
       await Promise.race([...this.workers.values()].map((worker) => worker.serial));
     }
   }

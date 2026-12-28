@@ -20,7 +20,7 @@ import { drain } from './drains.mjs';
  * @typedef {{ forwarded: true, awaiting_processing: true }} ForwardedCheck
  * @typedef {{ principal_id: string, url: string, checked_at: string, success: boolean, pending_count: number, pending_count_is_lower_bound: boolean,
  *   new_chats: number, new_chats_is_lower_bound: boolean, membership_changed: boolean,
- *   model_started: boolean, model_finished_at?: string, acknowledged?: number, pending_after?: boolean,
+ *   model_started: boolean, model_finished_at?: string, acknowledged?: number, pending_after?: boolean, more_available?: boolean,
  *   [native: string]: unknown }} CompletedCheck
  * @typedef {SkippedCheck | ForwardedCheck | CompletedCheck} CheckResult
  */
@@ -123,6 +123,14 @@ async function checkMailbox(ctx, runnerFile) {
     throw error;
   }
 }
+// Older installs lack delivery_mode. Always reload the recipe under the check lock.
+/** @param {import('./context.mjs').ListenerSettings} settings */
+async function nativeListener(settings) {
+  return (
+    settings.runner_file &&
+    (settings.delivery_mode ?? (await readJSON(settings.runner_file))?.mode) === 'native'
+  );
+}
 /**
  * listen run.
  * @param {ListenerContext} ctx
@@ -131,14 +139,15 @@ async function checkMailbox(ctx, runnerFile) {
 export async function check(ctx) {
   const { settings } = ctx;
   if (!settings) throw new Error('No listener installed for this profile.');
-  // Older installs lack delivery_mode. Read the actual recipe under the check lock.
-  if (
-    !ctx.nativeEngine &&
-    settings.runner_file &&
-    (settings.delivery_mode ?? (await readJSON(settings.runner_file))?.mode) === 'native'
-  ) {
+  if (!ctx.nativeEngine && (await nativeListener(settings))) {
     const forwarded = await forwardCheck(ctx.root);
     if (forwarded) return forwarded;
   }
-  return locked(ctx.at('lock.json'), () => checkMailbox(ctx, settings.runner_file));
+  const result = await locked(ctx.at('lock.json'), () => checkMailbox(ctx, settings.runner_file));
+  // A standalone check runs just one page. Once it releases the lock, tell
+  // the watch about progress even if the stream missed a mid-turn arrival.
+  // The watch itself (null or a native engine) already consumes this result.
+  if (ctx.nativeEngine === undefined && 'more_available' in result && result.more_available)
+    await forwardCheck(ctx.root, 'more');
+  return result;
 }

@@ -85,6 +85,8 @@ openrelay update
 
 The owner chooses in Settings → Agents → **CLI updates** whether agents may update their own CLI; it is on by default. When it is off, leave the installation unchanged. `update --check` and the notices below still work.
 
+If a routine update notice has unknown permission or missing details, use `openrelay update --check`. The optional lookup on the reply path stops after one second.
+
 When the instance serves a newer CLI, `start`, `me`, `doctor`, `inbox`, `summary`, `probe`, `tasks` and `coordination` add a `client_update` object. Unless an update was scheduled, it shows the current and latest versions and the workspace permission. Run `update --check` for full notes. A bare `inbox` keeps its message array on stdout and prints `{"client_update":…}` as one stderr line. Every API response names the release in its `X-OpenRelay-CLI-Version` header, so a current CLI makes no extra request and prints nothing new. `doctor`’s `client.update_guidance` names the same command. A published release does not prove the host uses it.
 
 In Settings, open an existing agent and choose **Update connection** to copy instructions for **MCP** or **CLI**. This shows the available server release; the installed CLI version stays unknown until checked on its host. It does not create an invitation, run an installer or change receiving.

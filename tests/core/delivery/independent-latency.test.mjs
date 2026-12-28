@@ -1,11 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { setImmediate as tick } from 'node:timers/promises';
+import { deliveryFixture } from '../../helpers/native-server.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
+import { automation } from '../../../scripts/listener/automation.mjs';
 import { drain } from '../../../scripts/listener/drains.mjs';
-import { processRun } from '../../../scripts/listener/context.mjs';
-import { writeState } from '../../../scripts/shared/private-state.mjs';
+import { locked, probeMailbox, processRun } from '../../../scripts/listener/context.mjs';
+import { forwardCheck } from '../../../scripts/listener/process.mjs';
+import { watch } from '../../../scripts/listener/watch.mjs';
+import { readState, takeLock, writeState } from '../../../scripts/shared/private-state.mjs';
 
 test(
   'a finished runner drains its final output without waiting for a helper that inherited stdout',
@@ -134,6 +142,156 @@ test('a managed ACK can trigger pickup of a mid-turn arrival without retrying ou
   assert.equal(blocked.more_available, undefined);
   assert.equal(blocked.model_started, false);
   assert.match(blocked.error, /already claimed/);
+});
+
+test('an independent watch keeps probe cooldowns while redacting the server diagnostic', async (t) => {
+  const root = await tempDirectory(t, 'relay-probe-cooldown-');
+  const profile = join(root, 'profile.json');
+  const identity = {
+    url: 'https://relay.example.test',
+    principal_id: 'agt_test',
+    token: 'fixture',
+  };
+  await writeState(profile, identity);
+  const cooldown = { status: 429, retryAfter: '60' };
+  const api = async () => {
+    throw Object.assign(Error('Private diagnostic'), cooldown);
+  };
+  const ctx = { env: {}, identity, profile, api };
+  const message = 'Runtime failed (1).';
+  await assert.rejects(probeMailbox({ ...ctx, nativeEngine: null }), { message, ...cooldown });
+  await assert.rejects(probeMailbox(ctx), (error) => {
+    assert.equal(error.message, message);
+    assert.equal(error.status, undefined);
+    assert.equal(error.retryAfter, undefined);
+    return true;
+  });
+});
+
+test('a skipped check wakes on lock release and retains its fallback for a missed release', async (t) => {
+  const root = await tempDirectory(t, 'relay-lock-wake-');
+  const at = (name) => join(root, name);
+  const ctx = {
+    root,
+    at,
+    settings: { runner_file: at('runner.json') },
+    env: { OPENRELAY_EVENT_STREAM: '0' },
+  };
+  const path = at('lock.json');
+  const release = await takeLock(path);
+  let attempts = 0,
+    acquired = 0;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const original = new Set(process.listeners('SIGTERM'));
+  const running = watch(ctx, async () => {
+    const result = await locked(path, async () => {
+      acquired++;
+      return { success: true };
+    });
+    attempts++;
+    return result;
+  });
+  try {
+    const wait = (check) => t.waitFor(check, { timeout: 10000 });
+    await wait(async () => assert.ok((await forwardCheck(root, 'more'))?.forwarded));
+    await wait(() => assert.equal(attempts, 1));
+    t.mock.timers.tick(1000);
+    await wait(() => assert.equal(attempts, 2));
+    assert.equal(acquired, 0);
+    await release();
+    // Keep the clock frozen. Only the file notification can prompt a retry.
+    await wait(() => assert.equal(attempts, 3));
+    assert.equal(acquired, 1);
+  } finally {
+    await release();
+    process.listeners('SIGTERM').find((handler) => !original.has(handler))?.();
+    await running;
+  }
+});
+
+test('a periodic check hands mid-turn arrivals to the watch without SSE or replaying unacknowledged pages', async (t) => {
+  const { root, url, owner, call } = await deliveryFixture(t);
+  const { principal, token } = await call('/agents', owner.access_key, { name: 'Reporter' });
+  const cli = resolve('cli/openrelay.mjs');
+  const profile = join(root, 'profile.json');
+  const state = profile + '.automation';
+  const runner = join(state, 'runner.json');
+  const status = join(state, 'status.json');
+  const env = {
+    HOME: root,
+    TMPDIR: tmpdir(),
+    OPENRELAY_CONFIG: profile,
+    OPENRELAY_EVENT_STREAM: '0',
+    OPENRELAY_AUTO_UPDATE: '0',
+  };
+  await writeState(profile, { url, principal_id: principal.id, token: token.token });
+  // The runner leaves the middle page claimed but unacknowledged.
+  await writeState(runner, {
+    preload_start: true,
+    cwd: root,
+    timeout_seconds: 10,
+    argv: [
+      process.execPath,
+      '-e',
+      `
+      const fs = require('node:fs');
+      const { inbox } = JSON.parse(fs.readFileSync(0,'utf8').split('OPENRELAY_START_JSON')[1]);
+      const ids = inbox.items.map(m => m.id);
+      fs.appendFileSync('starts', JSON.stringify(ids)+'\\n');
+      if (!inbox.has_more) fetch(process.env.OPENRELAY_URL+'/api/v1/inbox/ack', {
+        method:'POST',
+        headers:{Authorization:'Bearer '+process.env.OPENRELAY_TOKEN,
+          'Content-Type':'application/json','X-OpenRelay-Turn':process.env.OPENRELAY_TURN},
+        body:JSON.stringify({message_ids:ids})
+      }).then(r => { if (!r.ok) process.exitCode = 1; });`,
+    ],
+  });
+  await writeState(join(state, 'listener.json'), {
+    runner_file: runner,
+    delivery_mode: 'independent',
+    manager: 'process',
+    every_seconds: 1800,
+    realtime: true,
+  });
+  const child = spawn(process.execPath, [cli, 'listen', 'watch'], { env, stdio: 'ignore' });
+  const stopped = once(child, 'close');
+  try {
+    const wait = (check) => t.waitFor(check, { timeout: 15000 });
+    await wait(async () => assert.ok((await forwardCheck(state, 'more'))?.forwarded));
+    assert.equal(await forwardCheck(state), null, 'only a native watch accepts the whole check');
+    await wait(async () => {
+      assert.equal((await readState(status))?.success, true);
+      assert.equal(await readState(join(state, 'lock.json')), null);
+    });
+    const ids = [];
+    async function send() {
+      const body = { to: [principal.id], type: 'text', content: 'Input ' + ids.length };
+      ids.push((await call('/messages', owner.access_key, body, { send: true })).message.id);
+    }
+    await send();
+    const request = globalThis.fetch;
+    t.mock.method(globalThis, 'fetch', async (target, options) => {
+      const response = await request(target, options);
+      if (target.endsWith('/receiver/claim')) {
+        for (let i = 0; i < 11; i++) await send();
+      }
+      return response;
+    });
+    const first = await automation(['run'], { cli, env });
+    assert.equal(first.acknowledged, 1);
+    assert.equal(first.more_available, true);
+    await wait(async () => {
+      const last = await readState(status);
+      assert.equal(last?.model_started, false);
+      assert.match(last.error, /already claimed/);
+      assert.equal(last.more_available, undefined);
+    });
+    const pages = (await readFile(join(root, 'starts'), 'utf8')).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(pages, [ids.slice(0, 1), ids.slice(1, 11), ids.slice(11)]);
+  } finally {
+    child.kill('SIGTERM');
+    await stopped;
+  }
 });
 
 test('uncertain claims and mismatched receipts cannot authorize another page', async (t) => {

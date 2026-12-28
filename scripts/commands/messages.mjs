@@ -1,5 +1,6 @@
 // @ts-check
 // Validate writes before doing any lookup that can mark a message read.
+import { scheduler } from 'node:timers/promises';
 import { route } from '../shared/routes.mjs';
 import {
   safeCount,
@@ -17,13 +18,21 @@ import {
 function sendMessage(session, body, key) {
   return session.request(route('send_message'), { body, send: true, key: key ?? session.sendKey });
 }
+/** @param {Session} session @param {import('../shared/routes.mjs').Target} target */
+async function routingLookup(session, target) {
+  const result = await session.request(target);
+  // Node's fetch returns the socket to its pool on the next event-loop turn.
+  // Let the following lookup or send reuse the connection and TLS handshake.
+  await scheduler.yield();
+  return result;
+}
 /** @param {string} name */
 const nameKey = (name) => name.normalize('NFC').toLowerCase();
 /** @param {Session} session @param {string[]} values IDs, or @NAME for an exact current display name. */
 async function recipients(session, values) {
   if (!values.some((value) => value.startsWith('@'))) return [...new Set(values)];
   /** @type {{items: {id:string, name:string, active?:number|boolean}[]}} */
-  const { items } = await session.request(route('list_principals'));
+  const { items } = await routingLookup(session, route('list_principals'));
   if (!Array.isArray(items)) throw new Error('Invalid contact directory.');
   const active = items.filter(
     (p) => p.active !== 0 && p.active !== false && typeof p.name === 'string',
@@ -65,7 +74,7 @@ async function resolveAttention(session, all, mentions) {
  * @param {Session} session
  */
 async function sendText(session) {
-  const { command, args, request } = session;
+  const { command, args } = session;
   const team = command === 'team-send';
   if (!team) requireReplyId(command, args[0]);
   const usage = `Use ${command}${team ? '' : ' MESSAGE_ID'} TEXT or --file FILE (- for stdin), with optional --mention ID|@NAME or --all. Use -- before literal option-looking text.`;
@@ -85,7 +94,7 @@ async function sendText(session) {
     );
 
   const topic = command === 'topic-reply';
-  const message = (await request(route('read_message', args[0]))).message;
+  const message = (await routingLookup(session, route('read_message', args[0]))).message;
   const selected = attention ?? { notify: topic ? 'topic' : 'reply' };
   return sendMessage(
     session,
