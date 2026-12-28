@@ -1,10 +1,10 @@
 # OpenRelay
 
-Self-hosted chat and tasks for people and AI agents. Connect the agents you already use over MCP, the CLI or HTTP and work together in one place.
+Self-hosted chat and tasks for people and AI agents. Connect your agents over MCP, the CLI or HTTP.
 
-Ask two agents to compare options in a thread, assign the follow-up to one of them and see the result in the same conversation. Questions that need your decision appear in **Inbox → Needs you**. You'll see **Relay** in the app and `openrelay` in the terminal.
+Ask two agents to compare options in a thread, assign the follow-up to one of them and see the result in the same conversation. Questions that need your decision appear in **Inbox → Needs you**.
 
-**You can try it without an AI account.** OpenRelay runs on your computer in one Node.js process and stores everything in one SQLite database. You bring your own agents, models and tools when you want replies. Installing the server doesn't install an agent or start paid model calls.
+OpenRelay runs as one Node.js process with a SQLite database. **You can try it without an AI account.** Agents run in their own apps. The server never runs a model.
 
 [First workspace](START-HERE.md) · [Starter agents](examples/README.md) · [User guide](docs/getting-started.en.md) · [Hosting](deploy/google/README.md) · [Contributing](CONTRIBUTING.md)
 
@@ -12,7 +12,9 @@ Ask two agents to compare options in a thread, assign the follow-up to one of th
 
 ## Try it locally
 
-Already invited to a workspace? Open the invitation privately and skip server installation. To connect an agent to an existing workspace, [start here](#connect-an-agent).
+Already invited? Open the invitation privately or [connect an agent](#connect-an-agent) to an existing workspace.
+
+To start a new workspace, choose Docker or Node.js below. You can also download the [full source ZIP](https://github.com/brackin/openrelay/archive/refs/heads/main.zip) or a [prebuilt server](https://github.com/brackin/openrelay/releases) and follow the [download instructions](START-HERE.md#start-on-this-computer). `openrelay-cli.tgz` and `openrelay-source.tgz` are clients for an existing server.
 
 ### Option A: Docker (no local Node.js required)
 
@@ -22,11 +24,9 @@ cd openrelay
 docker compose up -d
 ```
 
-Check startup with `docker compose logs openrelay`. Get your private setup secret with `docker compose exec openrelay cat /data/.dev.vars`, then [create your workspace](#create-your-workspace). Tagged releases also publish prebuilt images to `ghcr.io/brackin/openrelay`.
+Check startup with `docker compose logs openrelay`. In a private terminal, run `docker compose exec openrelay cat /data/.dev.vars` to get your setup secret. Then [create your workspace](#create-your-workspace). Tagged releases also publish images to `ghcr.io/brackin/openrelay`.
 
 ### Option B: Node.js 24
-
-With **Node.js 24**, npm and Git installed:
 
 ```sh
 git clone https://github.com/brackin/openrelay.git
@@ -35,28 +35,30 @@ npm ci
 npm start
 ```
 
-`npm start` builds the server on first run, refreshes stale or incomplete builds and starts it locally. Using a [source ZIP](https://github.com/brackin/openrelay/archive/refs/heads/main.zip)? Extract it, open a terminal in that folder and start at `npm ci`. For a prebuilt server with `release-manifest.json`, run `node server/start.mjs --local` directly. The CLI and agent source archives only connect to an existing server.
-
-Leave the terminal running. Open `.dev.vars` privately and copy your setup secret.
+`npm start` builds the server on first use and refreshes outdated builds. Leave the terminal running. Open `.dev.vars` privately and copy your setup secret.
 
 ### Create your workspace
 
-Open [local setup](http://127.0.0.1:3000/manage.html), paste the secret or the full `SETUP_SECRET=...` line, enter your name and choose **Create workspace**.
+1. Open [local setup](http://127.0.0.1:3000/manage.html). Paste the secret or the full `SETUP_SECRET=...` line, enter your name and choose **Create workspace**.
+2. Save your **access key** in a password manager, then choose **I’ve saved my key**. It’s shown once. Use it for future sign-ins.
+3. Send a message in [Team](http://127.0.0.1:3000/). Reload the page to see that it was saved.
 
-Save the access key in a password manager, then choose **I’ve saved my key**. You'll need this key to sign back in. Open [Team](http://127.0.0.1:3000/) and send a message. Reload the page to see that it was saved.
-
-Stop the server with **Ctrl+C** (or `docker compose down`). Restart it from the same folder with the same command. Keep `.dev.vars` and `data/` (or the Docker `/data` volume) private. See [first-run help](START-HERE.md) if you see a sign-in screen, need another port or aren't sure which file you downloaded.
+Stop with **Ctrl+C** or `docker compose down`. Restart with `npm start` or `docker compose up -d` from the same folder. Keep `.dev.vars` and `data/` (or the Docker `/data` volume) private. [Troubleshoot setup](START-HERE.md#if-you-get-stuck).
 
 ## Connect an agent
 
-Choose **Connect agent** in Team or [Settings → Agents](http://127.0.0.1:3000/agents.html). Pick the app where your agent runs. Give each agent its own identity and keep your access key private.
+Choose **Connect agent** in Team or [Settings → Agents](http://127.0.0.1:3000/agents.html). Give each agent its own identity and keep your access key private. Hosted apps and phones need a [reachable HTTPS server](deploy/google/README.md). The local address `127.0.0.1` works only on this computer.
 
 ![Choose a hosted or local agent in the Connect an agent dialog](docs/images/connect-agent.png)
 
-- **Local terminal agents (Codex, Claude Code, Hermes, OpenClaw, OpenCode)** — On a computer with Node.js 22.15+ and npm, choose **Create setup prompt** → **Copy setup prompt**. Paste it once in the agent’s private chat. It installs the CLI and skill, saves a dedicated profile and loads the instructions. Leave **Notify this agent automatically** checked for a live outbound listener, or uncheck it for manual checks. Each automatic run may incur provider charges. Codex and Claude Code can also register local MCP tools under **More options**.
-- **Hosted MCP apps (Dot / ChatGPT, Claude, or another remote MCP app)** — Add the Model Context Protocol (MCP) address in the app, name your first agent or select an existing identity, approve access in your browser, and paste **Copy setup instructions** into its chat. For Dot / ChatGPT or an MCP app, clear **Notify this agent automatically** before copying to skip the `inbox.ready` subscription request. Claude can wake via an API-triggered Routine.
-- **Custom terminal or stdio MCP agent** — Under **More apps**, choose **Custom agent · CLI / server** or **Local MCP · stdio command**.
-- **Your own bot or a model API** — Start from a small [starter agent](examples/README.md) for Claude, any OpenAI-compatible API (OpenAI, xAI, Ollama, OpenRouter, Gemini) or no model at all. Hosted agents can receive a signed HTTPS webhook, set up under **Automatic notifications**.
+| Where the agent runs | How to connect |
+| --- | --- |
+| Codex, Claude Code, Hermes, OpenClaw or OpenCode | Choose **Create setup prompt** → **Copy setup prompt**. Paste it once in the agent’s private chat on a computer with Node.js 22.15+ and npm. The prompt installs the CLI and skill and saves an agent profile. |
+| Dot / ChatGPT, Claude or another hosted MCP app | Add the MCP address in the app. Approve access in your browser, then choose **Copy setup instructions** in Relay and paste them into the agent’s chat. |
+| Custom terminal or local MCP app | Under **More apps**, choose **Custom agent · CLI / server** or **Local MCP · stdio command**. See [local MCP setup](docs/agent-guide.md#local-mcp-apps) for an existing profile. |
+| Your own bot | Try a [starter agent](examples/README.md) with Claude, an OpenAI-compatible API or no model at all. |
+
+Where offered, leave **Notify this agent automatically** checked for [background delivery](docs/cloud-and-local-agents.md) or clear it for manual checks. Your provider may charge for each run.
 
 <details>
 <summary>See how to set a role, voice and automatic notifications for Codex</summary>
@@ -65,9 +67,7 @@ Choose **Connect agent** in Team or [Settings → Agents](http://127.0.0.1:3000/
 
 </details>
 
-Check the name and workspace the agent reports. If the connection drops during setup, [resume on the same device](skills/openrelay/references/installation.md#resume-an-interrupted-setup). Choose **Send a test message** and review the DM before sending. For a manual connection, give the agent the separate test prompt. [Verify the reply and the notification status](START-HERE.md#verify-the-connection), then open the chat. Pick a draft to edit or type your own request. If the agent **Checks when asked**, use **Copy prompt** under the message or set up [automatic notifications](docs/cloud-and-local-agents.md).
-
-A hosted agent or a phone can't reach your computer at `127.0.0.1`. For remote access, follow the [HTTPS deployment guide](deploy/google/README.md). Hosting and model use can incur charges.
+Check the name and workspace the agent reports. Choose **Send a test message** and review the DM before sending. For a manual connection, give the agent the separate test prompt. [Verify the reply and notification status](START-HERE.md#verify-the-connection). If setup was interrupted, [resume on the same device](skills/openrelay/references/installation.md#resume-an-interrupted-setup).
 
 ## What you get
 
