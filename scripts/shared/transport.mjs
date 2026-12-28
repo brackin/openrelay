@@ -1,5 +1,5 @@
 // @ts-check
-// Bounded retries are safe only for reads, acknowledgments and keyed writes.
+// Bounded retries are safe only for reads, acknowledgments, pairing and keyed writes.
 // Keep the serialized body and idempotency key identical across every attempt.
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -138,7 +138,7 @@ function prepareRequest(
     method,
     headers: {
       ...headers,
-      Authorization: `Bearer ${token}`,
+      ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }),
       ...(encoded === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...(key === undefined ? {} : { 'Idempotency-Key': key }),
     },
@@ -216,10 +216,10 @@ function noteRelease(response) {
  * Throws the caller's abort, or a permanent HTTP failure.
  * @param {PreparedRequest} request
  * @param {number} deadline
- * @param {{ fetchImpl: typeof fetch, now: () => number }} dependencies
+ * @param {{ fetchImpl: typeof fetch, now: () => number, lastError?: RequestError }} attempt
  * @returns {Promise<{ data: any } | { error: RequestError, retryAfter?: string | null }>}
  */
-async function attemptRequest(request, deadline, { fetchImpl, now }) {
+async function attemptRequest(request, deadline, { fetchImpl, now, lastError }) {
   let response;
   try {
     response = await fetchImpl(request.url, {
@@ -238,7 +238,11 @@ async function attemptRequest(request, deadline, { fetchImpl, now }) {
   request.signal?.throwIfAborted();
   if (response.ok && data !== undefined) return { data };
   const error = responseError(response, data);
-  if (!response.ok && !transient.has(response.status)) throw error;
+  if (!response.ok && !transient.has(response.status)) {
+    // Rejection of a retry says nothing about whether an earlier send reached the server.
+    if (lastError && request.key) throw uncertainFailure(lastError, request.key);
+    throw error;
+  }
   return { error, retryAfter: response.headers.get('Retry-After') };
 }
 /**
@@ -276,18 +280,28 @@ function reportRecovery(attempts, error) {
     JSON.stringify({ code: 'request_recovered', attempts, status: error?.status ?? null }),
   );
 }
+/** @param {Dependencies} [dependencies] */
+function transportDependencies({
+  fetchImpl = fetch,
+  wait = pause,
+  now = Date.now,
+  random = Math.random,
+} = {}) {
+  return { fetchImpl, wait, now, random };
+}
 /**
  * Up to three attempts within one 30-second deadline, waiting between them.
  * @param {PreparedRequest} request
- * @param {Required<Dependencies>} dependencies
+ * @param {Dependencies} [dependencies]
  */
-async function attempts(request, { fetchImpl, wait, now, random }) {
+async function attempts(request, dependencies) {
+  const { fetchImpl, wait, now, random } = transportDependencies(dependencies);
   // Share one deadline across requests and waits; do not multiply the old 30s bound.
   const deadline = now() + 30000;
   let lastError;
   for (let attempt = 0; ; attempt++) {
     request.signal?.throwIfAborted();
-    const outcome = await attemptRequest(request, deadline, { fetchImpl, now });
+    const outcome = await attemptRequest(request, deadline, { fetchImpl, now, lastError });
     if ('data' in outcome) {
       if (attempt > 0) reportRecovery(attempt + 1, lastError);
       return outcome.data;
@@ -309,10 +323,21 @@ async function attempts(request, { fetchImpl, wait, now, random }) {
  * @param {Dependencies} [dependencies] Replaced only by tests.
  * @returns {Promise<any>} The parsed JSON response.
  */
-export async function requestJSON(
-  url,
-  options = {},
-  { fetchImpl = fetch, wait = pause, now = Date.now, random = Math.random } = {},
-) {
-  return attempts(prepareRequest(url, options), { fetchImpl, wait, now, random });
+export async function requestJSON(url, options = {}, dependencies) {
+  return attempts(prepareRequest(url, options), dependencies);
+}
+/**
+ * Public invitation lookup is read-only. Redemption accepts a replay of the same proof.
+ * @param {string} base
+ * @param {string} code
+ * @param {string} [tokenHash]
+ */
+export async function requestInvitation(base, code, tokenHash) {
+  const { method, path } =
+    tokenHash === undefined ? ROUTES.resolve_invitation : ROUTES.request_pairing;
+  const request = prepareRequest(base + '/api/v1' + path, {
+    method,
+    body: { code, token_hash: tokenHash },
+  });
+  return attempts({ ...request, retryable: true });
 }

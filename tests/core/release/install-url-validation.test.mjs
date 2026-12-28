@@ -9,7 +9,7 @@ import { tempDirectory } from '../../helpers/temp-directory.mjs';
 const repository = resolve(import.meta.dirname, '../../..');
 const token = 'agt_installer_test_private_key';
 
-async function install(t, url) {
+async function install(t, url, firstStatus = 0) {
   const directory = await tempDirectory(t, 'openrelay-install-url-');
   const profile = join(directory, 'identity.json'),
     log = join(directory, 'requests.jsonl'),
@@ -18,10 +18,16 @@ async function install(t, url) {
     preload,
     `
 import {appendFile} from 'node:fs/promises';
+let firstStatus = process.argv[1].endsWith('install.mjs') ? ${firstStatus} : 0;
 globalThis.fetch=async (input,options={})=>{
  const url=new URL(input),headers=new Headers(options.headers);
  await appendFile(process.env.INSTALL_TEST_REQUEST_LOG,JSON.stringify({url:url.href,method:options.method||'GET',authorized:headers.get('Authorization')==='Bearer ${token}',redirect:options.redirect})+'\\n');
  const pathname=url.pathname;
+ if (firstStatus) {
+   const status = firstStatus;
+   firstStatus = 0;
+   return Response.json({error:{message:headers.get('Authorization')}},{status});
+ }
  const data=pathname.endsWith('/api/v1/me')?{principal:{id:'agt_fixture',name:'Fixture',kind:'agent'}}
   :pathname.endsWith('/api/v1/principals')?{items:[{id:'usr_fixture',kind:'owner'}]}
   :pathname.endsWith('/api/v1/messages')?{message:{id:'msg_fixture'}}:null;
@@ -70,6 +76,21 @@ globalThis.fetch=async (input,options={})=>{
   );
   return { ...result, requests, profile };
 }
+
+test('interactive setup retries an unavailable instance but stops at a rejected key', async (t) => {
+  const url = 'https://openrelay.example';
+  const recovered = await install(t, url, 503);
+  assert.equal(recovered.code, 0, recovered.stderr);
+  assert.deepEqual(
+    recovered.requests.map((request) => new URL(request.url).pathname),
+    ['/api/v1/me', '/api/v1/me', '/api/v1/principals', '/api/v1/me'],
+  );
+  const denied = await install(t, url, 401);
+  assert.equal(denied.code, 1);
+  assert.match(denied.stderr, /access key is invalid/);
+  assert.equal(denied.requests.length, 1);
+  await assert.rejects(readFile(denied.profile), { code: 'ENOENT' });
+});
 
 test('damaged connection instructions are refused without printing the key or a stack trace', async (t) => {
   const root = await tempDirectory(t, 'openrelay-install-input-');
