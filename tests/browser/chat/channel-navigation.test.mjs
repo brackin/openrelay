@@ -150,7 +150,9 @@ browserTest(
       1,
       'hidden replies stay out of the channel feed',
     );
-    await page.waitForFunction(() => document.querySelector('#missed-count').textContent === '1');
+    await page
+      .locator('#missed-messages[aria-label*="1 unread message across chats"]')
+      .waitFor({ state: 'attached' });
     assert.equal(
       await page
         .locator('#custom-channels [data-id="thr_channel_projects"] .conversation-unread')
@@ -158,6 +160,7 @@ browserTest(
       1,
       'the hidden reply keeps Projects unread',
     );
+    await page.locator('#inbox-link').click();
     await page.locator('#missed-messages').click();
     await page.locator(`#topic-messages .message[data-message="${reply.id}"]`).waitFor();
     assert.equal(new URL(page.url()).hash, '#thread=thr_channel_projects&topic=' + root.id);

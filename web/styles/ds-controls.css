@@ -297,8 +297,6 @@ textarea::placeholder {
 }
 /* Cards and panels: bordered surfaces; a panel sits on the canvas color. */
 .card,
-.receiving-list,
-.receiving-detail,
 .mailbox-workspace,
 .task-card {
   border: 1px solid var(--line);

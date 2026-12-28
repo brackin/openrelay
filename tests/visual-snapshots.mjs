@@ -1,11 +1,13 @@
-// Visual regression helper, not part of `npm test`. Seeds a disposable workspace with fixed
-// timestamps and screenshots every main surface at desktop and phone sizes.
+// Visual regression helper, not part of `npm test`. Capture first use and a populated
+// workspace with fixed timestamps at desktop and phone sizes.
 //   node tests/visual-snapshots.mjs <output-directory>
 //   node tests/visual-snapshots.mjs --preview <output-directory>  (keep real avatars)
 //   node tests/visual-snapshots.mjs --compare <before-directory> <after-directory>
+import { hash } from 'node:crypto';
 import { mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import sharp from 'sharp';
+import { settleLayout } from './helpers/browser.mjs';
 import { nativeBrowserFixture, trackRequests, waitForAppIdle } from './helpers/native-browser.mjs';
 
 const viewports = {
@@ -13,6 +15,74 @@ const viewports = {
   phone: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
 };
 const clock = new Date('2026-06-15T15:00:00Z');
+
+function screenshots(page, output, size) {
+  // Random IDs pick different avatar tones. Keep the initials and icons visible
+  // even in native dialogs, where overlay masks can fall behind the top layer.
+  const style = process.argv.includes('--preview')
+    ? ''
+    : '.avatar:not(:has(> img)) { background-color: var(--avatar-bg) !important; color: var(--avatar-ink) !important; }';
+  return async (name, ready, fullPage = false) => {
+    await page.locator(ready).first().waitFor();
+    await waitForAppIdle(page);
+    await page.evaluate(() => document.fonts.ready);
+    await settleLayout(page);
+    if (
+      await page
+        .locator('#field-secret:visible, #invitation-packet:visible, #test-instructions:visible')
+        .count()
+    )
+      throw new Error('Private setup fields are visible on ' + name);
+    await page.screenshot({
+      path: join(output, `${name}-${size}.png`),
+      animations: 'disabled',
+      fullPage,
+      style,
+    });
+  };
+}
+
+async function firstConnection(t, output, size, pageOptions) {
+  const { page, base, setupSecret, api } = await nativeBrowserFixture(t, {
+    initialize: false,
+    pageOptions,
+  });
+  const shot = screenshots(page, output, size);
+  await page.goto(base + '/');
+  await shot('setup-workspace', '#auth-name');
+  await page.fill('#auth-name', 'Sam');
+  await page.fill('#auth-key', setupSecret);
+  await page.click('#auth-submit');
+  await page.click('#modal-submit');
+  await shot('setup-first-agent', '#first-agent-connect');
+  await page.click('#first-agent-connect');
+  await shot('setup-hosts', '[data-host="codex"]');
+  await page.click('[data-host="codex"]');
+  await page.fill('#agent-name', 'Echo');
+  await page.uncheck('#agent-auto-wake');
+  await shot('setup-configure', '#create-agent');
+  await page.click('#create-agent');
+  const invitation = await page.getAttribute('#open-invitation[href]', 'href');
+  const code = new URLSearchParams(new URL(invitation, base).hash.slice(1)).get('agent-invite');
+
+  // Resume from Team so the pending state has no one-time invitation on screen.
+  await page.goto(base + '/');
+  await page.click('#first-agent-connect');
+  await shot('setup-pending', '#setup-replace');
+  const token = 'agt_' + crypto.randomUUID().replaceAll('-', '');
+  await api('/pairings/request', null, { code, token_hash: hash('sha256', token) });
+  // Allow the same checks an owner sees to advance both dialogs automatically.
+  await shot('setup-manual', '#setup-test');
+  await page.click('#setup-test');
+  await shot('setup-confirm', '#test-send');
+  await page.click('#test-send');
+  await shot('setup-delivered', '#test-copy');
+  const [test] = (await api('/inbox', token)).items;
+  await api('/messages/' + test.id + '/ack', token, {});
+  await api('/messages', token, { type: 'text', content: 'Received.', reply_to: test.id });
+  await shot('setup-replied', '#test-open[href*="replyFrom="]');
+  await page.close();
+}
 
 async function compare(before, after) {
   let worst = 0;
@@ -180,13 +250,15 @@ async function capture(output) {
     database
       .prepare('UPDATE invites SET expires_at=?')
       .run(new Date(clock.getTime() + 86400000).toISOString());
+    // Capture only the consent screen. The displayed return port stays fixed.
+    const redirect = 'http://127.0.0.1:45678/fixture-callback';
     const client = await (
       await fetch(base + '/oauth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           client_name: 'Visual check',
-          redirect_uris: [base + '/fixture-callback'],
+          redirect_uris: [redirect],
           token_endpoint_auth_method: 'none',
         }),
       })
@@ -197,38 +269,31 @@ async function capture(output) {
       new URLSearchParams({
         response_type: 'code',
         client_id: client.client_id,
-        redirect_uri: base + '/fixture-callback',
+        redirect_uri: redirect,
         code_challenge: 'a'.repeat(43),
         code_challenge_method: 'S256',
         state: 'visual',
       });
 
     for (const [size, options] of Object.entries(viewports)) {
-      const context = await f.browser.newContext({
+      const pageOptions = {
         ...options,
         deviceScaleFactor: 1,
         timezoneId: 'UTC',
         locale: 'en-US',
-      });
+      };
+      await firstConnection(t, output, size, pageOptions);
+      const context = await f.browser.newContext(pageOptions);
       const page = await context.newPage();
       trackRequests(page);
       await page.clock.setFixedTime(clock);
-      const shot = async (name, ready, fullPage = false) => {
-        if (ready) await page.locator(ready).first().waitFor({ state: 'visible' });
-        await waitForAppIdle(page);
-        await page.evaluate(() => document.fonts.ready);
-        await page.waitForTimeout(250);
-        // Avatar tones derive from random ids, so their boxes are masked.
-        await page.screenshot({
-          path: join(output, `${name}-${size}.png`),
-          animations: 'disabled',
-          fullPage,
-          mask: process.argv.includes('--preview') ? [] : [page.locator('.avatar:visible')],
-        });
-      };
-      const open = async (url, ready) => {
+      const shot = screenshots(page, output, size);
+      const navigate = async (url) => {
         await page.goto('about:blank');
         await page.goto(base + url);
+      };
+      const open = async (url, ready) => {
+        await navigate(url);
         await page.locator(ready).first().waitFor();
         await page.evaluate(() => scrollTo(0, 0));
         await shot(
@@ -244,8 +309,7 @@ async function capture(output) {
       await page.locator('#workspace').waitFor({ state: 'visible' });
       await waitForAppIdle(page);
       const chat = async (name, hash, ready) => {
-        await page.goto('about:blank');
-        await page.goto(base + '/' + hash);
+        await navigate('/' + hash);
         await shot(name, ready);
       };
       await chat('chat-team', '#thread=' + team.id, '#messages .message');
@@ -279,13 +343,15 @@ async function capture(output) {
       await chat('chat-dm-working', '#thread=' + dm.thread_id, '#main-working .working-line');
       await page.unroute('**/api/v1/browser/working?*');
       await chat('tasks', '#view=tasks', '.task-row');
-      await chat('task-detail', '#task=' + task.id, '.task-detail-body');
       await page.getByRole('button', { name: 'New task' }).click();
       await shot('task-dialog', '.task-dialog');
+      await page.keyboard.press('Escape');
+      await chat('task-detail', '#task=' + task.id, '.task-detail-body');
       database.prepare('DELETE FROM browser_message_reads').run();
       await chat('inbox', '#view=inbox', '.inbox-item');
       if (size === 'phone') {
-        await chat('chat-nav', '#thread=' + team.id, '#messages .message');
+        await navigate('/#thread=' + team.id);
+        await page.locator('#messages .message').first().waitFor();
         await page.locator('#open-nav').click();
         await shot('chat-nav', '.sidebar');
       }
@@ -295,12 +361,13 @@ async function capture(output) {
       await page.keyboard.press('Escape');
       await page.locator('.agent-name-button').first().click();
       await shot('settings-agent-dialog', '#agent-dialog');
-      await open('/agents.html#instructions', '.skill-card');
+      await open('/agents.html#instructions', '#skill-preview');
       await open('/agents.html#access', '.access-keys');
-      await open('/agents.html#receiving', '.receiving-list');
-      await page.locator('[data-receiving-agent]').first().click();
-      await shot('settings-diagnostics-detail', '.receiving-detail', true);
-      await page.locator('[data-mailbox-agent]').first().click();
+      await open('/agents.html#receiving', '#agent-list .agent-name-button');
+      await page.locator('#agent-list .agent-name-button').first().click();
+      await page.locator('#agent-advanced summary').click();
+      await shot('settings-diagnostics-detail', '#agent-advanced[open]');
+      await page.locator('#agent-mailbox').click();
       await shot('settings-mailbox', '.mailbox-workspace', true);
       await page.goto(authorize);
       await shot('mcp-connect', '#consent');

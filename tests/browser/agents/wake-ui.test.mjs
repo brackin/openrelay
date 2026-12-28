@@ -191,12 +191,15 @@ test('diagnostic actions and mailbox filters fit their pane on touch screens', a
     const overflow = await page.locator(selector).evaluate((el) => el.scrollWidth - el.clientWidth);
     assert.ok(overflow <= 1, selector + ' overflows by ' + overflow + 'px');
   };
-  await fits('.receiving-scroll');
+  await fits('#agent-list');
   await page.setViewportSize({ width: 1200, height: 800 });
-  await page.locator(`[data-receiving-agent="${muse.principal.id}"]`).click();
-  await page.locator('.receiving-detail').waitFor();
-  await fits('.receiving-scroll');
+  await page.locator(`[data-agent-id="${muse.principal.id}"]`).click();
+  await page.locator('#agent-dialog').waitFor();
+  await fits('#agent-dialog');
   await page.setViewportSize({ width: 320, height: 680 });
+  await fits('#agent-dialog');
+  await page.locator('#agent-detail-close').click();
+  await fits('#agent-list');
   await fits('.receiving-filters');
   await mailbox.click();
   await page.locator('.mailbox-message').first().waitFor();
@@ -208,9 +211,9 @@ test('opening diagnostics moves focus to the detail once and closing returns to 
   const { page, origin } = await fixture(t);
   await page.setViewportSize({ width: 840, height: 400 });
   await page.goto(origin + '/agents.html#receiving');
-  const row = page.locator('[data-receiving-agent="work"]');
-  const close = page.getByRole('button', { name: 'Close details' });
-  const mailbox = page.locator('[data-receiving-action="mailbox"]');
+  const row = page.locator('[data-agent-id="work"]');
+  const close = page.getByRole('button', { name: 'Close agent details' });
+  const mailbox = page.locator('#agent-mailbox');
   const focused = async (control) => {
     assert.ok(
       await control.evaluate((el) => {
@@ -233,12 +236,31 @@ test('opening diagnostics moves focus to the detail once and closing returns to 
   await focused(mailbox);
   assert.equal(await page.evaluate(() => scrollY), offset);
   await close.press('Enter');
+  // The dialog's queued close event restores focus to the refreshed row.
+  await page.locator('[data-agent-id="work"]:focus').waitFor();
   await focused(row);
-  await row.press('Enter');
   const disabled = page.locator('[data-receiving-filter="disabled"]');
   await disabled.click();
-  await close.press('Enter');
   await focused(disabled);
+  assert.equal(await row.isHidden(), true);
+  assert.equal(await page.locator('.receiving-empty').isVisible(), true);
+});
+
+test('closing details returns to the active filter when a message stops waiting', async (t) => {
+  const { page, base, signIn, muse, owner, send, api } = await nativeBrowserFixture(t);
+  const id = muse.principal.id;
+  const message = await send(owner, 'Please review', { to: [id] });
+  await signIn();
+  await page.goto(base + '/agents.html#receiving');
+  const waiting = page.locator('[data-receiving-filter="attention"]');
+  await waiting.click();
+  const row = page.locator(`[data-agent-id="${id}"]`);
+  await row.press('Enter');
+  await api('/messages/' + message.id + '/ack', muse.token.token, {});
+  await dispatchOnline(page);
+  await row.waitFor({ state: 'detached' });
+  await page.locator('#agent-detail-close').press('Enter');
+  await page.locator('[data-receiving-filter="attention"]:focus').waitFor();
 });
 
 test(
@@ -477,7 +499,7 @@ test(
     await page.clock.install({ time: new Date('2026-12-01T12:00:00Z') });
     await page.clock.pauseAt(new Date('2026-12-01T12:00:01Z'));
     await page.goto(origin + '/agents.html#receiving');
-    await page.locator('[data-receiving-agent="muse"]').waitFor();
+    await page.locator('[data-agent-id="muse"]').waitFor();
     await waitForAppIdle(page);
     assert.equal(calls(), 1);
     await page.route('**/agents/receiving*', (route) => route.fulfill({ status: 503, json: {} }), {
@@ -486,7 +508,7 @@ test(
     await page.clock.fastForward(15000);
     await warning.waitFor();
     await waitForAppIdle(page);
-    assert.match(await page.innerText('.receiving-list'), /Status unavailable/);
+    assert.match(await page.innerText('#agent-list'), /Status unavailable/);
     await page.clock.fastForward(29999);
     assert.equal(calls(), 1);
     await page.clock.fastForward(1);

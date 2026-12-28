@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { browserTest } from '../../helpers/native-browser.mjs';
 
 browserTest(
-  'unified Connect Agent dialog saves up-front role/voice, enables Codex auto-wake + MCP in one prompt, and updates the live checklist',
+  'unified Connect Agent dialog saves up-front role/voice, enables Codex auto-wake + MCP in one prompt, and shows observed connection status',
   async (f) => {
     const { page, base, owner, api } = f;
     await f.start();
     await page.goto(base + '/agents.html#connect-agent');
 
-    // Dot / ChatGPT tile is surfaced prominently first.
+    // Hosted options remain available with a clear reachability requirement.
     assert.match(await page.innerText('[data-host="chatgpt"]'), /Dot \/ ChatGPT/);
 
     // Choose Codex: auto-wake is checked by default; optional local MCP add-on is available.
@@ -53,16 +53,19 @@ browserTest(
     assert.equal(saved.instructions, 'Own backend implementation and tests.');
     assert.equal(saved.voice, 'Concise and technical.');
 
-    // Switch to existing connected agent Muse and verify the live 4-step checklist renders.
+    // A previous send from another context cannot count as a reply to this test.
+    await f.send(f.muse, 'Earlier work', { to: [owner.principal.id] });
     await page.click('#close-invitation');
     await page.selectOption('#setup-host', 'mcp');
     await page.selectOption('#setup-agent', f.muse.principal.id);
-    await page.waitForSelector('#setup-checklist:not([hidden])');
-    const checklistText = await page.innerText('#setup-checklist');
-    assert.match(checklistText, /Signed in/);
-    assert.match(checklistText, /Instructions loaded/);
-    assert.match(checklistText, /Automatic replies/);
-    assert.match(checklistText, /Test reply/);
+    await page.locator('#setup-test').waitFor();
+    assert.match(await page.innerText('#setup-status'), /Muse connected/);
+    assert.match(await page.innerText('#setup-mode'), /Checks when asked/);
+    assert.doesNotMatch(
+      await page.innerText('#setup-finish'),
+      /Reply observed|Test reply|Waiting for listener/,
+    );
+    assert.equal(await page.isVisible('#setup-instructions-status'), true);
 
     // Remote MCP prompt includes get_context + inbox.ready in a single pass.
     const remotePrompt = await page.inputValue('#setup-instructions');

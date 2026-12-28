@@ -135,7 +135,21 @@ test(
     await page.locator('#field-secret').waitFor();
     const key = await page.locator('#field-secret').inputValue();
     assert.match(key, /^agt_/);
-    await page.locator('#modal-submit').click();
+    assert.equal(await page.isVisible('#modal-close'), false);
+    await page.keyboard.press('Escape');
+    await page.locator('#modal-error').filter({ hasText: 'Save your key' }).waitFor();
+    assert.ok((await page.inputValue('#field-secret')) === key);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    });
+    await page.getByRole('button', { name: 'Copy to clipboard' }).click();
+    await page.locator('#modal [role=status]').filter({ hasText: 'manually' }).waitFor();
+    assert.ok(
+      await page
+        .locator('#field-secret')
+        .evaluate((box) => box.selectionStart === 0 && box.selectionEnd === box.value.length),
+    );
+    await page.getByRole('button', { name: 'I’ve saved my key' }).click();
     await page.locator('#workspace').waitFor({ timeout: 5000 });
     assert.equal(new URL(page.url()).pathname, '/');
     assert.equal(await page.locator('#account-name').textContent(), 'First owner');

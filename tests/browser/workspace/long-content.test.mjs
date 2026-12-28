@@ -44,12 +44,11 @@ browserTest(
     await f.signIn();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(base + '/agents.html#receiving');
-    const count = page.locator('.receiving-list td[data-label]').first();
+    const count = page.locator('#agent-list .agent-activity').first();
     await count.waitFor();
-    const label = () => count.evaluate((node) => getComputedStyle(node, '::before').content);
-    assert.match(await label(), /Pending/);
+    assert.match(await count.innerText(), /0 waiting/);
     await page.setViewportSize({ width: 1280, height: 900 });
-    assert.equal(await label(), 'none');
+    assert.match(await count.innerText(), /0 waiting/);
   },
 );
 

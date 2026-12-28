@@ -33,12 +33,24 @@ browserTest(
 
     const link = page.locator('#waiting-link'),
       count = page.locator('#waiting-count');
+    const inbox = page.locator('#inbox-link');
+    await page.locator('#inbox-link[data-open-questions]').waitFor();
+    assert.equal(await page.locator('#sidebar #waiting-link').count(), 0);
+    assert.equal(
+      await page.locator('#inbox-count').isHidden(),
+      true,
+      'questions are separate from unread messages',
+    );
+    await inbox.click();
     await link.waitFor();
-    assert.equal(await link.locator('span').first().innerText(), 'Waiting on you');
+    assert.equal(await link.locator('span').first().innerText(), 'Needs you');
     assert.equal(await count.innerText(), '1');
     await link.click();
     await page.locator('#waiting-panel').waitFor();
-    assert.equal(await link.getAttribute('aria-current'), 'page');
+    assert.equal(await inbox.getAttribute('aria-current'), 'page');
+    assert.equal(await link.getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('.inbox-mark').isVisible(), false);
+    assert.equal(await page.locator('#inbox-panel [aria-pressed=true]').count(), 1);
     assert.match(page.url(), /#view=waiting$/);
     const row = page.locator(`#waiting-panel [data-owner-question="${hotels.id}"]`);
     await row.waitFor();
@@ -100,10 +112,12 @@ browserTest(
 
     // The other question goes when Grok clears it; the count and entry go quiet.
     await question(f, f.grok, budget);
+    await page.locator('#inbox-link[data-open-questions]').waitFor({ state: 'detached' });
+    await inbox.click();
     await count.waitFor({ state: 'hidden' });
     await link.click();
     await page.locator('#waiting-empty').waitFor();
-    assert.equal(await page.locator('#waiting-empty h2').innerText(), 'Nothing is waiting on you');
+    assert.equal(await page.locator('#waiting-empty h2').innerText(), 'No open questions');
   },
 );
 
@@ -131,13 +145,19 @@ browserTest(
     assert.ok(box && box.width >= 44 && box.height >= 44, 'Resolve has a touch target');
     const panel = await page.locator('#waiting-panel').boundingBox();
     assert.ok(panel && panel.width <= 390, 'the panel fits the phone');
-    await page.locator('#waiting-open-nav').click();
     const link = page.locator('#waiting-link');
-    await link.waitFor();
     assert.ok((await link.boundingBox()).height >= 44);
+    await page.locator('#inbox-open-nav').click();
+    assert.equal(await page.locator('#inbox-link').getAttribute('aria-current'), 'page');
+    await page.locator('#close-nav').click();
+    await resolve.waitFor();
+    await page.locator('[data-inbox-filter=all]').click();
+    assert.equal(await link.getAttribute('aria-pressed'), 'false');
+    assert.equal(await page.locator('#inbox-messages').isVisible(), true);
+    assert.match(page.url(), /#view=inbox$/);
     await link.click();
 
-    // Another person sees the question in the thread, without Resolve or a sidebar entry.
+    // Another person sees the question in the thread, without Resolve or the owner filter.
     const invitation = await f.api('/invites', f.owner.access_key, {});
     const person = await f.api('/invites/redeem', null, {
       code: invitation.invite.code,
@@ -167,7 +187,7 @@ browserTest(
     await banner.waitFor();
     assert.equal(await banner.locator('.owner-question-label').innerText(), 'Muse asked Owner');
     assert.equal(await banner.locator('button').isHidden(), true);
-    assert.equal(await other.locator('#waiting-link').isHidden(), true);
+    assert.equal(await other.locator('#waiting-link').evaluate((node) => node.hidden), true);
 
     // The owner resolves it from the list on the phone; the other person's banner goes too.
     await resolve.click();
@@ -188,6 +208,7 @@ browserTest(
     const root = await f.send(f.owner, 'The same decision thread');
     await question(f, f.muse, root, 'First question?');
     await f.start();
+    await page.click('#inbox-link');
     await page.click('#waiting-link');
     const row = page.locator(`#waiting-panel [data-owner-question="${root.id}"]`);
     await row.waitFor();

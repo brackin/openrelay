@@ -6,7 +6,7 @@
   margin-bottom: var(--space-2);
   padding: var(--space-2-5);
   font: inherit;
-  font-size: var(--text-sm);
+  font-size: var(--field-font-size, var(--text-sm));
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
@@ -16,6 +16,9 @@
   padding: 0;
   margin: var(--space-3) 0;
   border: 0;
+}
+.profile-icons:has(#new-agent-icons .agent-icon-choice:only-child) {
+  display: none;
 }
 .agent-icon-options {
   display: flex;

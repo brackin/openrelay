@@ -1,40 +1,45 @@
 // @ts-check
 // Fields for creating and editing a task. The dialog handles submission and retries.
 import { $ } from '../shared/dom.js';
-/** @import {Person, Task} from '../types.js' */
+/** @import {Person, Task, Thread} from '../types.js' */
+/** @import {TaskDirectory} from './task-roster.js' */
 /**
  * @typedef {{accepted_by?:string|null,requested_to?:string|null,available_to_agents?:boolean}} Assignment
  * @typedef {{thread_id?:string|null,source_message_id?:string|null,post_to_chat?:{reply_to?:string}}} Context
  * @typedef {{task:Task|null,draft:Assignment & Context & {title:string,description?:string,expected_revision?:number},context:Context}} Editor
- * @typedef {{name:(id:string|null)=>string,face:(id:string|null,anyAgent?:boolean)=>HTMLElement,me?:string}} Directory
  */
 const ANY_AGENT = 'any_agent';
 /** @param {Assignment|Task} task */
 const assignmentValue = (task) =>
   task.accepted_by || (task.available_to_agents ? ANY_AGENT : task.requested_to || '');
-/** @param {HTMLSelectElement} owner @param {{me?:string,noAgents:boolean,conversation:boolean}} options */
-function assignmentHint(owner, { me, noAgents, conversation }) {
+/** @typedef {{me?:string,noAgents:boolean,conversation:boolean,unchanged:boolean}} AssignmentInfo */
+/** @param {AssignmentInfo} info */
+function offerHint({ noAgents, conversation, unchanged }) {
+  if (noAgents) return 'An agent can claim this once they join.';
+  const scope = conversation ? 'in this conversation' : 'in the workspace';
+  return unchanged
+    ? `Any agent ${scope} can accept.`
+    : `All agents ${scope} get the offer. One can accept.`;
+}
+/** @param {HTMLSelectElement} owner @param {AssignmentInfo} info */
+function assignmentHint(owner, info) {
+  const { me, conversation, unchanged } = info;
   if (owner.dataset.locked === 'true')
     return 'Release this task before assigning it to someone else.';
-  if (owner.value === me) return 'You’ll be responsible for this task.';
-  if (owner.value === ANY_AGENT) {
-    if (noAgents) return 'An agent can claim this once they join.';
-    return conversation
-      ? 'This conversation’s agents can claim it.'
-      : 'Any workspace agent can claim it.';
-  }
+  if (owner.value === me) return 'You’ll need to accept this task.';
+  if (owner.value === ANY_AGENT) return offerHint(info);
   if (!owner.value)
     return conversation
       ? 'Unassigned. No agent will be notified.'
       : 'Only you. No agent will be notified.';
-  return owner.selectedOptions[0]?.disabled
-    ? 'Current assignment kept. This agent is inactive.'
-    : 'They’ll be notified and asked to accept.';
+  if (owner.selectedOptions[0]?.disabled)
+    return 'This agent is inactive. The assignment is unchanged.';
+  return unchanged ? 'Waiting for them to accept.' : 'They’ll be asked to accept.';
 }
 
 // The disabled placeholder preserves the existing inactive assignee without
 // making them selectable for a new task.
-/** @param {HTMLSelectElement} owner @param {string} value @param {{current:boolean,name:Directory['name']}} selection */
+/** @param {HTMLSelectElement} owner @param {string} value @param {{current:boolean,name:TaskDirectory['name']}} selection */
 function selectAssignee(owner, value, { current, name }) {
   if (![...owner.options].some((option) => option.value === value)) {
     const label = !value
@@ -60,37 +65,67 @@ function lockAssignment(owner, task) {
   owner.dataset.locked = String(owner.disabled);
 }
 
-/** @param {HTMLFormElement} form @param {Directory['face']} face @param {boolean} required */
-function assigneePicker(form, face, required) {
+/** @param {HTMLFormElement} form @param {Editor} editor @param {TaskDirectory} directory */
+function assigneePicker(form, { task, draft, context }, directory) {
+  const { face, conversationTitle } = directory;
+  const me = directory.me();
   const owner = $('select#task-owner-input', form);
   const hint = $('#task-assignment-hint', form);
   const connect = $('.task-assign a', form);
-  owner.required = required;
+  const conversation = Boolean(task?.thread_id || context.thread_id || draft.thread_id);
+  const postsCard = !task && context.post_to_chat;
+  let noAgents = false;
+  let destination = '';
+  owner.required = !task;
   owner.setCustomValidity('Wait for task members to load.');
   let shown = face(null);
   owner.before(shown);
-  function show() {
+  /** @param {boolean} unchanged */
+  function show(unchanged) {
     const chosen = owner.value === ANY_AGENT ? face(null, true) : face(owner.value || null);
     shown.replaceWith(chosen);
     shown = chosen;
+    // A missing draft recipient must never turn into a workspace-wide offer.
+    const unavailable = owner.selectedOptions[0]?.disabled && !unchanged;
+    const warning = unavailable ? 'This person is unavailable. Choose someone from the list.' : '';
+    owner.setCustomValidity(warning);
+    hint.textContent =
+      warning || destination + assignmentHint(owner, { me, noAgents, conversation, unchanged });
   }
-  return { owner, hint, connect, show };
+  /** @param {Person[]} members @param {string} value @param {{empty:boolean,thread?:Thread}} scope */
+  function populate(members, value, { empty, thread }) {
+    noAgents = empty;
+    // A draft resumed from Tasks still posts a card in the original conversation.
+    if (postsCard && thread) destination = `Posts in ${conversationTitle(thread)}. `;
+    connect.hidden =
+      !noAgents || !members.some((person) => person.id === me && person.kind === 'owner');
+    owner.replaceChildren();
+    if (!noAgents || !connect.hidden || value === ANY_AGENT)
+      owner.append(new Option(noAgents ? 'A future agent' : 'Any agent', ANY_AGENT));
+    for (const person of members.toSorted((a, b) => a.name.localeCompare(b.name)))
+      owner.append(new Option(person.id === me ? 'Me' : person.name, person.id));
+  }
+  const unavailable = () => {
+    hint.textContent = 'Couldn’t load members. Reopen this draft to try again.';
+    owner.setCustomValidity(hint.textContent);
+  };
+  return { owner, me, populate, show, unavailable };
 }
 
-/** @param {HTMLFormElement} form @param {Editor} editor @param {Directory} directory */
-function assignmentField(form, { task, draft, context }, { name, face, me }) {
-  const { owner, hint, connect, show } = assigneePicker(form, face, !task);
+/** @param {HTMLFormElement} form @param {Editor} editor @param {TaskDirectory} directory */
+function assignmentField(form, editor, directory) {
+  const { task, draft } = editor;
+  const { owner, me, populate, show, unavailable } = assigneePicker(form, editor, directory);
   let baseAssignment = assignmentValue(task || draft);
   const fresh =
     !task && draft.available_to_agents === undefined && draft.requested_to === undefined;
   let ready = false;
-  let noAgents = false;
-  const linked = Boolean(task?.thread_id || context.thread_id || draft.thread_id);
 
   /** @param {string} value */
   const current = (value) => Boolean(task && value === baseAssignment);
   /** @param {string} value */
-  const select = (value) => selectAssignee(owner, value, { current: current(value), name });
+  const select = (value) =>
+    selectAssignee(owner, value, { current: current(value), name: directory.name });
   // Accepted work keeps its owner; release it before reassigning.
   lockAssignment(owner, task);
   /** @param {Person[]} agents */
@@ -99,36 +134,20 @@ function assignmentField(form, { task, draft, context }, { name, face, me }) {
     if (!fresh) return assignmentValue({ ...task, ...draft });
     return agents.length > 1 ? ANY_AGENT : (agents[0]?.id ?? me);
   }
-  const updateHint = () => {
-    show();
-    // A missing draft recipient must never turn into a workspace-wide offer.
-    const unavailable = owner.selectedOptions[0]?.disabled && !current(owner.value);
-    const warning = unavailable ? 'This person is unavailable. Choose someone from the list.' : '';
-    owner.setCustomValidity(warning);
-    hint.textContent = warning || assignmentHint(owner, { me, noAgents, conversation: linked });
-  };
+  const updateHint = () => show(current(owner.value));
   owner.addEventListener('change', updateHint);
 
   return {
-    /** @param {Person[]} members */
-    refreshPeople(members) {
+    owner,
+    unavailable,
+    /** @param {Person[]} members @param {Thread} [thread] */
+    refreshPeople: (members, thread) => {
       const agents = members.filter((person) => person.kind === 'agent');
-      noAgents = agents.length === 0;
-      connect.hidden =
-        !noAgents || !members.some((person) => person.id === me && person.kind === 'owner');
       const value = selectedOwner(agents);
       ready = true;
-      owner.replaceChildren();
-      if (!noAgents || !connect.hidden || value === ANY_AGENT)
-        owner.append(new Option(noAgents ? 'A future agent' : 'Any agent', ANY_AGENT));
-      for (const person of members.toSorted((a, b) => a.name.localeCompare(b.name)))
-        owner.append(new Option(person.id === me ? 'Me' : person.name, person.id));
+      populate(members, value, { empty: !agents.length, thread });
       select(value);
       updateHint();
-    },
-    unavailable() {
-      hint.textContent = 'Couldn’t load members. Reopen this draft to try again.';
-      owner.setCustomValidity(hint.textContent);
     },
     changes() {
       if (ready) return current(owner.value) ? {} : assignmentChanges(owner.value);
@@ -146,7 +165,7 @@ function assignmentField(form, { task, draft, context }, { name, face, me }) {
   };
 }
 
-/** @param {HTMLFormElement} form @param {Editor} editor @param {Directory} directory */
+/** @param {HTMLFormElement} form @param {Editor} editor @param {TaskDirectory} directory */
 export function taskFields(form, { task, draft, context }, directory) {
   form.prepend(document.importNode($('template#task-editor-fields').content, true));
   const title = $('input#task-title-input', form);
@@ -165,9 +184,9 @@ export function taskFields(form, { task, draft, context }, directory) {
   let baseRevision = draft.expected_revision || task?.revision;
   return {
     title,
-    /** @param {Person[]} members */
-    refreshPeople: (members) => assignment.refreshPeople(members),
-    unavailable: () => assignment.unavailable(),
+    assignee: assignment.owner,
+    refreshPeople: assignment.refreshPeople,
+    unavailable: assignment.unavailable,
     data() {
       const fields = {
         title: title.value.trim(),

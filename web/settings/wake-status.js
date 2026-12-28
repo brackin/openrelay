@@ -1,6 +1,7 @@
 // @ts-check
-// Shared presentation only. Wake configuration and retries belong in Settings.
-/** @import { Agent, EventWakeStatus, NativeWakeStatus } from '../types.js' */
+// Shared by the owner presence projection and Settings. Configuration and retries stay in Settings.
+/** @import { EventWakeStatus, NativeWakeStatus } from '../types.js' */
+/** @import { Receiving } from './agent-activity.js' */
 /**
  * The receiving list can carry either an observed status or a failed lookup.
  * @typedef {EventWakeStatus['subscriptions'][number]} Subscription
@@ -14,52 +15,72 @@ export const subscriptionActive = (value) =>
   value?.active !== false &&
   !['expired', 'revoked', 'disabled', 'disconnected'].includes(value?.state);
 
-/** With messages waiting, the first entry state found, in this order, names the status. @type {[string[], string][]} */
-const pendingLabels = [
-  [['failed', 'invalid', 'expired', 'revoked', 'disabled'], 'Needs attention'],
-  [['accepted'], 'Request accepted — waiting for agent'],
-  [['retrying', 'rate_limited'], 'Retrying delivery'],
-  [['queued', 'sending'], 'Inbox check queued'],
+// Keep the owner observation independent of how Settings describes it.
+const wakeLabels = {
+  unavailable: 'Status unavailable',
+  unsupported: 'Unavailable on this server',
+  disconnected: 'Not connected',
+  connected: 'Connected',
+  attention: 'Needs attention',
+  accepted: 'Request accepted — waiting for agent',
+  retrying: 'Retrying delivery',
+  queued: 'Inbox check queued',
+};
+/** With messages waiting, the first matching state wins. @type {[string[], keyof typeof wakeLabels][]} */
+const pendingStates = [
+  [['failed', 'invalid', 'expired', 'revoked', 'disabled'], 'attention'],
+  [['accepted'], 'accepted'],
+  [['retrying', 'rate_limited'], 'retrying'],
+  [['queued', 'sending'], 'queued'],
 ];
 
-/** @param {Wake} value */
-function disconnectedLabel(value) {
+/** @param {Wake} value @returns {keyof typeof wakeLabels} */
+function disconnectedState(value) {
   return pendingWake(value) &&
     value.subscriptions?.some((entry) => ['expired', 'revoked'].includes(entry.state))
-    ? 'Needs attention'
-    : 'Not connected';
+    ? 'attention'
+    : 'disconnected';
 }
 
-/** @param {Wake|null|undefined} value */
-export function wakeSummary(value) {
-  if (!value || value.load_error) return 'Status unavailable';
-  if (value.supported === false) return 'Unavailable on this server';
-  if (!value.configured) return disconnectedLabel(value);
+/** @param {Wake|null|undefined} value @returns {keyof typeof wakeLabels} */
+function wakeState(value) {
+  if (!value || value.load_error) return 'unavailable';
+  if (value.supported === false) return 'unsupported';
+  if (!value.configured) return disconnectedState(value);
+  if (!pendingWake(value)) return 'connected';
   const entries = Array.isArray(value.subscriptions)
     ? value.subscriptions.filter(subscriptionActive)
     : [value];
-  if (!pendingWake(value)) return 'Connected';
-  if (entries.some((entry) => entry.stalled)) return 'Needs attention';
+  if (entries.some((entry) => entry.stalled)) return 'attention';
   return (
-    pendingLabels.find(([states]) =>
+    pendingStates.find(([states]) =>
       entries.some((entry) => states.includes(entry.state ?? '')),
-    )?.[1] ?? 'Connected'
+    )?.[1] ?? 'connected'
   );
 }
+/** @param {Wake|null|undefined} value */
+export const wakeSummary = (value) => wakeLabels[wakeState(value)];
 
 /**
  * @typedef {{ label: string, text: string, configured: boolean, uncertain: boolean,
  *   attention: boolean }} WakeConnection
  * @typedef {'unknown' | 'attention' | 'connected' | 'waiting'} WakeState
  */
+/** @type {Record<WakeState, Receiving>} */
+const receivingModes = {
+  unknown: undefined,
+  attention: 'attention',
+  connected: 'configured',
+  waiting: 'manual',
+};
 /**
  * An agent's wake-up connections in GET /agents/receiving, Routine then MCP Events, and their
  * overall state, most severe first: 'unknown' when a status failed to load, 'attention', then
  * 'connected' when one is set up, else 'waiting' for the agent's next check. The one source for
- * the Settings card (agentWakeSummary) and connection diagnostics (receivingConnections), which
- * only word it differently. The notification envelope is not read: the server has no live
+ * the owner presence projection and Settings. The notification envelope is not read: the server has no live
  * connection and always reports it unsupported or disabled.
- * @param {Pick<Agent,'native_wake'|'event_wake'|'event_stream'>} receiving @returns {{ state: WakeState, connections: WakeConnection[] }}
+ * @param {{ native_wake?: Wake|null|undefined, event_wake?: Wake|null|undefined, event_stream?: {connected:boolean}|null|undefined }} receiving
+ * @returns {{ state: WakeState, connections: WakeConnection[], receiving: Receiving }}
  */
 export function agentWake(receiving) {
   /** @type {[string, Wake|null|undefined][]} */
@@ -69,19 +90,19 @@ export function agentWake(receiving) {
   ];
   const connections = wakes.flatMap(([label, value]) => {
     if (!value) return [];
-    const text = wakeSummary(value);
+    const status = wakeState(value);
     return {
       label,
-      text,
+      text: wakeLabels[status],
       configured: !!value.configured,
-      uncertain: !!value.load_error,
-      attention: text === 'Needs attention',
+      uncertain: status === 'unavailable',
+      attention: status === 'attention',
     };
   });
   if (receiving.event_stream?.connected) {
     connections.push({
       label: 'Live stream',
-      text: 'Connected',
+      text: wakeLabels.connected,
       configured: true,
       uncertain: false,
       attention: false,
@@ -97,7 +118,7 @@ export function agentWake(receiving) {
       : any('configured')
         ? 'connected'
         : 'waiting';
-  return { state, connections };
+  return { state, connections, receiving: receivingModes[state] };
 }
 
 const cardTexts = {
@@ -111,6 +132,8 @@ export function agentWakeSummary(wake) {
   if (!wake) return cardTexts.unknown;
   const { state, connections } = wake;
   if (state !== 'connected') return cardTexts[state];
-  const notable = connections.find((value) => value.configured && value.text !== 'Connected');
+  const notable = connections.find(
+    (value) => value.configured && value.text !== wakeLabels.connected,
+  );
   return notable ? 'Notifications: ' + notable.text : 'Receives message notifications';
 }

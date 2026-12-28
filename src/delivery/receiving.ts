@@ -3,6 +3,7 @@ import type { Env } from '../types';
 import type { z } from 'zod/v4';
 import type { WakeWebhookStatus } from '../status-schemas';
 import { WEBHOOK_STATES } from '../../scripts/shared/routes.mjs';
+import { agentWake } from '../../web/settings/wake-status.js';
 import {
   ignoreInternalWrites,
   literal,
@@ -107,8 +108,9 @@ const notificationStatus = (active: number) => ({
 });
 
 // Connected means an active identity with a usable access key; it does not prove which transport is awake.
-const CONNECTION_STATE = `CASE WHEN p.active = 1 AND EXISTS (SELECT 1 FROM tokens t WHERE t.principal_id = p.id AND t.kind = 'access'
-    AND ${usableToken('t')}) THEN 'connected'
+const CONNECTED = `p.active = 1 AND EXISTS (SELECT 1 FROM tokens t WHERE t.principal_id = p.id AND t.kind = 'access'
+    AND ${usableToken('t')})`;
+const CONNECTION_STATE = `CASE WHEN ${CONNECTED} THEN 'connected'
   WHEN p.active = 0 AND EXISTS (SELECT 1 FROM tokens t WHERE t.principal_id = p.id AND t.kind = 'access') THEN 'disabled'
   WHEN EXISTS (SELECT 1 FROM pairings q WHERE q.principal_id = p.id AND q.status = 'invited'
     AND q.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now') AND q.created_by IN (SELECT id FROM principals WHERE kind = 'owner')) THEN 'invited'
@@ -132,12 +134,12 @@ const eventStreamStatus = (env: Env, id: string, active: number) => {
 };
 
 type WakeStatus = Record<string, unknown>;
+type WakePage = { id: string; active: number; pending: number; oldest: string | null }[];
+const unavailable = { supported: true, load_error: true, state: 'unavailable' };
 export interface WakeStatusService {
   status(principal: string): Promise<WakeStatus>;
   // Native services can read a whole page from this request's agent and delivery snapshot.
-  statusPage?(
-    agents: { id: string; active: number; pending: number; oldest: string | null }[],
-  ): ReadonlyMap<string, WakeStatus>;
+  statusPage?(agents: WakePage): ReadonlyMap<string, WakeStatus>;
 }
 
 // Count outstanding attention once per recipient, excluding quiet mail. MCP's sequence
@@ -225,7 +227,6 @@ export async function receivingStatus(env: Env) {
     env,
     results.flatMap((p) => (p.pending_count ? [p.id] : [])),
   );
-  const unavailable = { supported: true, load_error: true, state: 'unavailable' };
   async function observe(service: WakeStatusService | undefined, kind: 'native' | 'events') {
     if (!service || !results.length) return null;
     if (counts && service.statusPage) {
@@ -272,8 +273,67 @@ export async function receivingStatus(env: Env) {
   return { items, observed_at: new Date().toISOString(), check_resolution_seconds: 30 };
 }
 
+// A single indexed seek for the oldest addressed delivery is enough to detect a stalled wake.
+// If the first sequence exceeds MCP's ceiling, no pending event can be delivered over MCP.
+const PRESENCE_WAKE = `LEFT JOIN messages pending ON pending.seq=(
+      SELECT message_seq FROM deliveries INDEXED BY deliveries_pending_attention
+      WHERE recipient_id=p.id AND acked_at IS NULL AND wake_requested=1 ORDER BY message_seq LIMIT 1)`;
+const PRESENCE_FIELDS = `${CONNECTED} AS connected, pending.created_at AS oldest,
+    COALESCE(pending.seq > ${Number.MAX_SAFE_INTEGER}, 0) AS overflow`;
+
+// An older host may lack batched observations. Avoid per-agent lookups on this hot path.
+function presenceWakes(service: WakeStatusService | undefined, agents: WakePage) {
+  if (!service) return () => null;
+  const statuses = service.statusPage?.(agents);
+  return (id: string) => {
+    const status = statuses?.get(id);
+    return typeof status?.configured === 'boolean' ? status : unavailable;
+  };
+}
+
+function presenceReceiving(
+  env: Env,
+  agents: {
+    id: string;
+    active: number;
+    connected: number;
+    oldest: string | null;
+    overflow: number;
+  }[],
+) {
+  const modes = new Map<string, ReturnType<typeof agentWake>['receiving']>();
+  const page = agents
+    .filter((agent) => agent.connected)
+    .map(({ id, active, oldest, overflow }) => ({
+      id,
+      active,
+      oldest,
+      overflow,
+      pending: Number(oldest !== null),
+    }));
+  if (!page.length || (env.AGENT_EVENTS && !env.AGENT_EVENTS.connectionCount)) return modes;
+  try {
+    const native = presenceWakes(env.NATIVE_WAKE, page);
+    const eventPage = page.some((agent) => agent.overflow)
+      ? page.map((agent) => (agent.overflow ? { ...agent, pending: 0 } : agent))
+      : page;
+    const events = presenceWakes(env.MCP_EVENTS, eventPage);
+    for (const { id, active } of page) {
+      const wake = agentWake({
+        native_wake: native(id),
+        event_wake: events(id),
+        event_stream: eventStreamStatus(env, id, active),
+      });
+      modes.set(id, wake.receiving);
+    }
+  } catch {
+    // Keep activity available even if a notification service is temporarily unavailable.
+  }
+  return modes;
+}
+
 // A small presence view for IM chrome; no delivery counts, bodies or credentials.
-export function agentPresence(env: Env) {
+export function agentPresence(env: Env, owner: boolean) {
   const results = many(
     env.DB,
     shape({
@@ -283,19 +343,27 @@ export function agentPresence(env: Env) {
       last_sent_at: maybe(text),
       last_ack_at: maybe(text),
       last_reacted_at: maybe(text),
+      connected: num,
+      oldest: maybe(text),
+      overflow: num,
     }),
     `SELECT p.id, p.active, a.last_checked_at,
-    ${RECENT_ACTIVITY},
+    ${RECENT_ACTIVITY}, ${owner ? PRESENCE_FIELDS : '0 AS connected, NULL AS oldest, 0 AS overflow'},
     (SELECT MAX(r.created_at) FROM reaction_events r WHERE r.principal_id=p.id) AS last_reacted_at
     FROM principals p LEFT JOIN agent_receiving_activity a ON a.principal_id=p.id
+    ${owner ? PRESENCE_WAKE : ''}
     WHERE p.kind='agent' AND p.archived_at IS NULL ORDER BY p.created_at, p.id LIMIT 200`,
   );
   // Inbox/probe reads (including read receipts) can come from an unattended
   // receiver. Only observed message actions establish activity, never wake state.
-  const items = results.map(({ last_sent_at, last_ack_at, last_reacted_at, ...p }) => ({
-    ...p,
+  const receiving = owner ? presenceReceiving(env, results) : null;
+  const items = results.map((p) => ({
+    id: p.id,
+    active: p.active,
+    last_checked_at: p.last_checked_at,
+    receiving: receiving?.get(p.id),
     last_active_at:
-      [last_sent_at, last_ack_at, last_reacted_at]
+      [p.last_sent_at, p.last_ack_at, p.last_reacted_at]
         .filter((value): value is string => value !== null)
         .sort()
         .at(-1) ?? null,

@@ -2,12 +2,11 @@
 // Human Inbox: messages addressed to the signed-in human, with Unread/All filters, bounded
 // paging, Mark all read and opening the exact message in chat.
 import { getChatMotion } from '../chat/chat-motion.js';
-import { $, $$, button, reconcileChildren, setText } from '../shared/dom.js';
+import { $, $$, button, el, reconcileChildren, setText } from '../shared/dom.js';
 import { messageTime } from '../shared/time.js';
 import { dayDividers } from '../chat/chat-dom.js';
 import { addEarlier, markNotifications, readNotifications } from './notification-page.js';
 import { signedOut } from '../shared/api-client.js';
-import { showBadgeCount } from './inbox-badge.js';
 
 /**
  * @import { Person, NotificationItem } from '../types.js'
@@ -15,7 +14,7 @@ import { showBadgeCount } from './inbox-badge.js';
  * @import { NotificationPage } from './notification-page.js'
  * @typedef {{ container:HTMLElement, api:Api, avatar:(name:string, id:string)=>HTMLElement,
  *   onMenu:()=>void, badge: ReturnType<typeof import('./inbox-badge.js').createInboxBadge>, onOpen:(item:NotificationItem)=>Promise<unknown>,
- *   onRead:()=>Promise<void> }} InboxOptions
+ *   onMessages:()=>void, onRead:()=>Promise<void> }} InboxOptions
  */
 const LIMIT = 100;
 // What each filter says when it has no messages, and when it shows only the latest LIMIT.
@@ -57,6 +56,19 @@ function paintRow(row, item) {
   return row;
 }
 
+// A burst in one channel can push a direct message off screen. Keep the latest message
+// visible and preserve the reader’s open disclosure when more updates arrive.
+/** @param {HTMLButtonElement[]} rows @param {string} title */
+function earlierUpdates(rows, title) {
+  const group =
+    rows[0].closest('details') || rows.at(-1)?.closest('details') || el('details', 'inbox-updates');
+  const summary = group.querySelector('summary') || el('summary');
+  setText(summary, `${rows.length} earlier updates in ${title}`);
+  if (rows.some((row) => row === document.activeElement)) group.open = true;
+  reconcileChildren(group, [summary, ...rows]);
+  return group;
+}
+
 // Page reads belong to the selected filter. Mark all read belongs to the signed-in
 // human and must settle even when the user switches filters during the write.
 export class Inbox {
@@ -83,6 +95,7 @@ export class Inbox {
     /** @template {string} S @param {S} selector */
     this.find = (selector) => $(selector, container);
     this.list = this.find('.inbox-list');
+    this.messages = this.find('#inbox-messages');
     this.title = this.find('h1');
     this.filters = [...$$('button[data-inbox-filter]', container)];
     this.find('#inbox-open-nav').addEventListener('click', options.onMenu);
@@ -98,10 +111,12 @@ export class Inbox {
     for (const tab of this.filters)
       tab.addEventListener('click', () => {
         const next = tab.dataset.inboxFilter;
-        if ((next !== 'unread' && next !== 'all') || next === this.filter) return;
+        if (next !== 'unread' && next !== 'all') return;
+        const changed = next !== this.filter;
         this.filter = next;
-        this.clearPage();
-        void this.refresh();
+        if (changed) this.clearPage();
+        if (this.messages.hidden) options.onMessages();
+        else if (changed) void this.refresh();
       });
   }
 
@@ -116,15 +131,16 @@ export class Inbox {
   }
 
   /** @param {boolean} visible */
-  setVisible(visible) {
+  setVisible(visible, waiting = false) {
     const opening = this.container.hidden && visible;
     this.container.hidden = !visible;
-    if (!visible) {
+    this.messages.hidden = waiting;
+    this.find('#waiting-panel').hidden = !waiting;
+    this.renderFilters();
+    if (!visible || waiting) {
       this.loading = null;
       this.queued = false;
-      return;
-    }
-    void this.refresh();
+    } else void this.refresh();
     if (opening) {
       getChatMotion(this.container.ownerDocument).open(this.container);
       this.title.focus({ preventScroll: true });
@@ -132,7 +148,8 @@ export class Inbox {
   }
 
   clearPage() {
-    this.find('.inbox-scroll').scrollTop = 0;
+    this.renderFilters();
+    this.messages.scrollTop = 0;
     this.page = null;
     this.list.replaceChildren();
     this.loading = null;
@@ -155,7 +172,7 @@ export class Inbox {
   refresh(more = false) {
     if (!this.identity) return Promise.resolve(false);
     // A background badge cannot replace the last page the reader actually saw.
-    if (this.container.hidden) return this.options.badge.refresh();
+    if (this.container.hidden || this.messages.hidden) return this.options.badge.refresh();
     if (this.loading) {
       if (!more) this.queued = true;
       return this.loading;
@@ -244,14 +261,22 @@ export class Inbox {
     return row;
   }
 
+  renderFilters() {
+    const waiting = this.messages.hidden;
+    this.find('#waiting-link').setAttribute('aria-pressed', String(waiting));
+    for (const button of this.filters)
+      button.setAttribute(
+        'aria-pressed',
+        String(!waiting && button.dataset.inboxFilter === this.filter),
+      );
+  }
+
   /** @param {string} error */
   renderToolbar(error) {
-    const { filters, filter, marking, loading, identity, find } = this;
+    const { marking, loading, identity, find } = this;
     const count = this.page ? this.page.unread_count : 0;
-    for (const button of filters)
-      button.setAttribute('aria-pressed', String(button.dataset.inboxFilter === filter));
-    showBadgeCount(find('.inbox-unread-total'), count);
     const mark = find('button.inbox-mark');
+    mark.hidden = !count;
     mark.disabled = !count || marking;
     setText($('.inbox-mark-label', mark), marking ? 'Marking…' : 'Mark all read');
     const notice = error || (!this.page ? 'Loading your inbox…' : '');
@@ -281,7 +306,7 @@ export class Inbox {
   // A directory refresh can finish after the page. Build at most one icon
   // per sender and leave unchanged images mounted.
   refreshPeople() {
-    if (this.container.hidden || !this.page) return;
+    if (this.container.hidden || this.messages.hidden || !this.page) return;
     const senders = new Map(this.page.items.map((item) => [item.id, item.sender]));
     /** @type {Map<string,HTMLElement>} */
     const icons = new Map();
@@ -304,12 +329,25 @@ export class Inbox {
 
     /** @type {Element[]} */
     const nodes = [];
-    page?.items.forEach((item) => {
+    /** @type {HTMLButtonElement[]} */
+    let run = [];
+    let thread = '',
+      title = '';
+    const flush = () => {
+      if (run.length >= 3) nodes.push(run[0], earlierUpdates(run.slice(1), title));
+      else nodes.push(...run);
+      run = [];
+    };
+    for (const item of page?.items ?? []) {
       const divider = dividerFor(item);
+      if (divider || item.thread_id !== thread) flush();
       if (divider) nodes.push(divider);
-      const row = previous.get(item.id) ?? this.rowFor(item.id);
-      nodes.push(paintRow(row, item));
-    });
+      // DMs and the unfiltered chronological history always stay flat.
+      thread = this.filter === 'unread' && item.conversation.kind === 'group' ? item.thread_id : '';
+      title = item.conversation.title;
+      run.push(paintRow(previous.get(item.id) ?? this.rowFor(item.id), item));
+    }
+    flush();
     reconcileChildren(list, nodes);
     this.refreshPeople();
   }

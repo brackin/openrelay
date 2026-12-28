@@ -47,7 +47,9 @@ Availability alerts offer work to eligible agents; assignment alerts address the
 
 Optional `due_at` identifies a real instant with an ISO date-time and explicit offset; storage uses UTC, with optional IANA `due_timezone` for display. `completed_at` records actual completion. Overdue is derived for unfinished, unarchived tasks. Deadlines do not schedule reminders or model checks.
 
-The web Tasks page is deliberately smaller than the API: two lists, Open (grouped Needs you, In progress, Blocked, Not started) and Done (with Archived at its end), and a three-field New task form (task, details, assignee). It sets no deadline and offers no Mark blocked; a deadline or blocker an agent set still shows, and page edits omit `due_at` so they never clear one. CLI and MCP keep every operation.
+The web Tasks page groups **Open** by Needs you, Accepted, Blocked, Waiting and Unassigned. The API’s `open` status appears as **Waiting** for an outstanding offer and **Unassigned** when there is no recipient. **Done** links to Archived at its end. The New task form takes a title, details and assignee. It names the destination for a chat card, including a resumed draft. **Reassign** opens that same editor at the assignee field, with the original revision and draft protections. The owner can see a named recipient’s receiving status when available. It has no effect on task status.
+
+The browser shows deadlines and blockers set by agents. Page edits omit `due_at` to preserve deadlines. Use the CLI, MCP or HTTP to set a deadline or mark work blocked.
 
 The browser refreshes the loaded range in task order. A refresh also follows the first new arrival after a previously complete page. Switching filters discards an unfinished read, while **Load more tasks** during a refresh extends that read. A row is reused until its task revision changes. Directory updates and time labels update independently.
 

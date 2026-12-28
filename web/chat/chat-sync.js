@@ -109,7 +109,7 @@ async function refreshMetadata(chat, { includeThreads = true } = {}) {
   chat.inbox.refreshPeople();
   renderCurrentChannel(chat);
   renderSidebar(chat);
-  refreshActivity(state, { force: true });
+  refreshActivity(chat, { force: true });
   return listed !== false;
 }
 // Each refresh lane compares against its own last successful snapshot.
@@ -173,17 +173,20 @@ function startDetails(chat, request) {
     state,
     request,
   );
+  const receiptPage = shown || changed('reads') || receipts.needsRefresh();
   const jobs = /** @satisfies {[unknown, () => unknown][]} */ ([
     [metadata, () => refreshMetadata(chat, { includeThreads: false })],
     [counts, () => refreshRootStatus(chat)],
     [
-      shown || changed('reads') || receipts.needsRefresh(),
+      receiptPage,
       () =>
         receipts.refresh({
           revision: receiptRevision(state, request.snapshot),
           members: reuse ? state.feed.members : undefined,
         }),
     ],
+    // A standalone delivery ACK moves the working cursor without a read.
+    [!receiptPage && changed('working_statuses'), () => receipts.refreshDelivery()],
     [shown || changed('reactions') || reactions.needsRefresh(), reactions.refresh],
     // The Inbox count is read after shown messages are marked, so one you are reading never
     // bumps it for a moment.
@@ -420,7 +423,7 @@ export async function refresh(chat, force = false, opening) {
   // Recorded before the pause check: a force asked for while hidden or offline would be lost.
   state.forceSync ||= force;
   if (!state.me || paused()) return;
-  refreshActivity(state);
+  refreshActivity(chat);
   // Before the syncing check: agent presence would otherwise wait until no sync is running.
   void refreshPresence(chat, { force });
   if (state.syncing) return;

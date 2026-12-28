@@ -4,7 +4,7 @@ import { threadMetadataPath } from '../chat/chat-people.js';
 import { taskOwnerSymbol } from './task-cards.js';
 
 /** @import { Person, Thread } from '../types.js' */
-/** @typedef {{directoryReady:()=>boolean,getPeople:()=>Map<string, Person>,getThread:(id:string)=>Thread|undefined}} DirectorySource */
+/** @typedef {{directoryReady:()=>boolean,getPeople:()=>Map<string, Person>,getThread:(id:string)=>Thread|undefined,conversationTitle:(thread:Thread)=>string}} DirectorySource */
 /** @typedef {ReturnType<typeof taskDirectory>} TaskDirectory */
 /** @param {Person} p */
 function personVersion(p) {
@@ -12,7 +12,10 @@ function personVersion(p) {
 }
 
 /** @param {DirectorySource} source @param {()=>{id:string,name?:string}|undefined} getIdentity */
-export function taskDirectory({ directoryReady, getPeople, getThread }, getIdentity) {
+export function taskDirectory(
+  { directoryReady, getPeople, getThread, conversationTitle },
+  getIdentity,
+) {
   const people = () =>
     directoryReady() ? [...getPeople().values()].filter((person) => Boolean(person.active)) : [];
   const name = (/** @type {string | null} */ id) => {
@@ -37,16 +40,18 @@ export function taskDirectory({ directoryReady, getPeople, getThread }, getIdent
     return node;
   };
   const version = () => JSON.stringify([...getPeople().values()].map(personVersion));
-  return { people, name, who, personLabel, face, getThread, me, version };
+  return { people, name, who, personLabel, face, getThread, conversationTitle, me, version };
 }
 
 // A task linked to a conversation can be assigned to its active members or the owner.
 // An open draft may predate the sidebar. A direct metadata read supersedes that snapshot.
 /** @param {Person[]} roster @param {Thread|undefined} current */
 function rosterVersion(roster, current) {
-  return JSON.stringify(
-    [roster, current?.members ?? current?.participants].map((list) => list?.map(personVersion)),
-  );
+  return JSON.stringify([
+    current?.title,
+    roster.map(personVersion),
+    (current?.members ?? current?.participants)?.map(personVersion),
+  ]);
 }
 
 /** @param {{threadId?:string|null,fields:ReturnType<typeof import('./task-editor.js').taskFields>,
@@ -75,8 +80,11 @@ export function editorRoster({
     const eligible = roster.filter(
       (p) => p.active && (!threadId || p.kind === 'owner' || ids.has(p.id)),
     );
-    const signature = JSON.stringify(eligible.map((p) => [p.id, p.name, p.avatar, p.kind]));
-    if (previous !== signature) fields.refreshPeople(eligible);
+    const signature = JSON.stringify([
+      thread?.title,
+      eligible.map((p) => [p.id, p.name, p.avatar, p.kind]),
+    ]);
+    if (previous !== signature) fields.refreshPeople(eligible, thread);
     previous = signature;
     return true;
   }

@@ -145,7 +145,7 @@ function metadataCache({ merge, rows, prefix }, skip) {
 }
 
 /** @typedef {{ revision: string, ids: Set<string> }} Coverage */
-/** @template T @typedef {{ revision?: string, canReuse?: (item: T) => boolean }} RefreshOptions */
+/** @template T @typedef {{ revision?: string, canReuse?: (item: T) => boolean, row?: HTMLElement }} RefreshOptions */
 /** @param {string} kind @param {{ threadId: string, ids: string[] }} batch */
 function metadataUrl(kind, { threadId, ids }) {
   return `/threads/${encodeURIComponent(threadId)}/${kind}?message_ids=${ids.map(encodeURIComponent).join(',')}`;
@@ -158,20 +158,27 @@ function metadataUrl(kind, { threadId, ids }) {
  * @typedef {{ api: import('../shared/api-client.js').Api, kind: string, prefix: string, rows: () => HTMLElement[],
  *   merge: (item:unknown, previous:T | undefined) => T | null, busy?: (id:string) => boolean, paint: (ids:Set<string>) => void }} BatchOptions
  */
-/** @template T @param {BatchOptions<T>} options */
-export function createMetadataBatcher(options) {
-  const { api, kind, prefix, rows, busy, paint } = options;
+// A single outstanding delivery can settle without any read. Recheck
+// just that row without measuring or advancing the rotating page.
+/** @template T @param {BatchOptions<T>} source @param {number} rotation @param {HTMLElement} [row] */
+function metadataPage({ rows, prefix }, rotation, row) {
+  if (document.hidden) return [];
+  return messageMetadataBatches(row ? [row] : rows(), prefix, rotation);
+}
+/** @template T @param {BatchOptions<T>} source */
+export function createMetadataBatcher(source) {
+  const { api, kind, busy, paint } = source;
   // Each in-flight read owns a set of IDs superseded by a local write.
   /** @type {Set<string> | null} */
   let pending = null;
   let rotation = 0;
   /** @type {Coverage | null} */
   let previous = null;
-  const { cache, failed, applyBatch, needed, needsRefresh } = metadataCache(options, (id) =>
+  const { cache, failed, applyBatch, needed, needsRefresh } = metadataCache(source, (id) =>
     Boolean(pending?.has(id) || busy?.(id)),
   );
-  /** @param {{ids: string[]}[]} batches @param {PromiseSettledResult<unknown>[]} responses */
-  function applyResponses(batches, responses) {
+  /** @param {{ids: string[]}[]} batches @param {PromiseSettledResult<unknown>[]} responses @param {boolean} rotate */
+  function applyResponses(batches, responses, rotate) {
     let complete = true;
     const changed = new Set();
     for (const [index, response] of responses.entries()) {
@@ -179,14 +186,14 @@ export function createMetadataBatcher(options) {
       const data = response.status === 'fulfilled' ? response.value : null;
       if (!applyBatch(batches[index].ids, data, changed)) complete = false;
     }
-    rotation += 20;
+    if (rotate) rotation += 20;
     if (changed.size) paint(changed);
     return complete;
   }
   /** @param {RefreshOptions<T>} options */
   async function refresh(options = {}) {
     if (pending) return false;
-    const page = document.hidden ? [] : messageMetadataBatches(rows(), prefix, rotation);
+    const page = metadataPage(source, rotation, options.row);
     const batches = needed(page, previous, options);
     previous = null;
     if (!page.length) return true;
@@ -197,7 +204,7 @@ export function createMetadataBatcher(options) {
         batches.map((batch) => api(metadataUrl(kind, batch))),
       );
       if (pending !== request) return false;
-      const complete = applyResponses(batches, responses);
+      const complete = applyResponses(batches, responses, !options.row);
       if (complete && options.revision)
         previous = { revision: options.revision, ids: new Set(page.flatMap((batch) => batch.ids)) };
       return complete;

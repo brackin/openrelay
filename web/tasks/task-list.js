@@ -2,7 +2,7 @@
 // The current list belongs to one identity and filter. Only changed task revisions need new rows.
 import { $$, el, reconcileChildren, setText } from '../shared/dom.js';
 import { addPage, forwardPage } from '../shared/pages.js';
-import { taskIcon } from './task-cards.js';
+import { TASK_STATUS, taskIcon, taskStatus } from './task-cards.js';
 import { button, empty } from './task-controls.js';
 import { refreshRowTime, taskRow } from './task-row.js';
 /** @import { Task, TaskSummary } from '../types.js' */
@@ -40,7 +40,13 @@ export const pickedUp = (before, after) =>
 function groups(filter, items, me) {
   if (filter !== 'open') return [[FILTERS[filter].label, [...items.values()]]];
   /** @type {Record<string, TaskSummary[]>} */
-  const buckets = { mine: [], accepted: [], blocked: [], open: [] };
+  const buckets = {
+    'Needs you': [],
+    [TASK_STATUS.accepted]: [],
+    [TASK_STATUS.blocked]: [],
+    [TASK_STATUS.open]: [],
+    [TASK_STATUS.unassigned]: [],
+  };
   for (const task of items.values()) {
     const mine =
       me &&
@@ -48,14 +54,9 @@ function groups(filter, items, me) {
       (task.blocked_on === me ||
         task.accepted_by === me ||
         (task.status === 'open' && task.requested_to === me));
-    buckets[mine ? 'mine' : task.status]?.push(task);
+    buckets[mine ? 'Needs you' : taskStatus(task)]?.push(task);
   }
-  return [
-    ['Needs you', buckets.mine],
-    ['In progress', buckets.accepted],
-    ['Blocked', buckets.blocked],
-    ['Not started', buckets.open],
-  ];
+  return Object.entries(buckets);
 }
 
 /**

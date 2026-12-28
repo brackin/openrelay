@@ -72,7 +72,7 @@ export const TEAM_THREAD_ID = 'thr_team';
  *   syncRead: { controller: AbortController, interrupted: boolean } | null,
  *   liveTimer: number | null, rootStatusDirty: boolean, visibleDirty: boolean, presence: Map<string, import('../settings/agent-activity.js').Presence>, presenceAvailable: boolean,
  *   presenceObservedAt: string | null, presenceReceivedAt: number, activityRenderedAt: number,
- *   presencePending: { stale: boolean } | null, presenceRequestedAt: number }} PageState
+ *   presencePending: { stale: boolean, retry: boolean } | null, presenceRequestedAt: number }} PageState
  * @typedef {PageState & IdentityState} ChatState
  */
 /**

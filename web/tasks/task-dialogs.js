@@ -79,14 +79,13 @@ export class TaskDialogs {
   }
 
   assignmentLabel(/** @type {Task} */ task) {
-    const { name } = this.options.directory;
-    return task.accepted_by
-      ? `${name(task.accepted_by)} · accepted`
+    const id = task.accepted_by || task.requested_to;
+    const recipient = id
+      ? this.options.directory.personLabel(id)
       : task.available_to_agents
-        ? 'Any agent · Available for pickup'
-        : task.requested_to
-          ? `Requested from ${name(task.requested_to)}`
-          : 'Unassigned';
+        ? 'Any agent'
+        : '';
+    return [taskStatus(task), recipient].filter(Boolean).join(' · ');
   }
   dismiss({ force = false } = {}) {
     if (this.busy && !force) return;
@@ -235,8 +234,9 @@ export class TaskDialogs {
     form.addEventListener('change', saveDraft);
     return saveDraft;
   }
-  /** @param {Task | null} task @param {Context} initialContext @param {EventTarget | null} source */
-  openEditor(task, initialContext, source) {
+  /** @param {Task | null} task @param {EventTarget | null} source
+   * @param {{ context?: Context, focus?: 'title' | 'assignee' }} [options] */
+  openEditor(task, source, { context: initialContext, focus = 'title' } = {}) {
     const store = this.writableStore(source);
     if (!store) return;
     const { draft, draftScope, context } = store.editorDraft(task, initialContext);
@@ -249,14 +249,13 @@ export class TaskDialogs {
     node.classList.add('task-editor');
 
     const { api, directory } = this.options;
-    const { people, name, face } = directory;
     const threadId = task?.thread_id || context.thread_id || draft.thread_id;
-    const fields = taskFields(form, { task, draft, context }, { name, face, me: directory.me() });
+    const fields = taskFields(form, { task, draft, context }, directory);
     this.refreshEditor = editorRoster({
       fields,
       threadId,
       api,
-      people,
+      people: directory.people,
       getThread: directory.getThread,
       isCurrent: () => store === this.options.getStore() && this.dialog === node,
       isBusy: () => this.busy,
@@ -272,7 +271,7 @@ export class TaskDialogs {
       : undefined;
 
     this.refreshEditor();
-    this.show(parts, fields.title, {
+    this.show(parts, fields[focus], {
       store,
       review: reviewLatest,
       build: () => {
@@ -291,7 +290,7 @@ export class TaskDialogs {
    */
   reviewAction(parts, { taskId, action, archived }, approved) {
     return this.review(parts, taskId, (latest, close) => [
-      el('p', '', `${taskStatus(latest)} · ${this.assignmentLabel(latest)}`),
+      el('p', '', this.assignmentLabel(latest)),
       ...(latest.result || latest.blocked_reason || latest.description
         ? [el('p', '', latest.result || latest.blocked_reason || latest.description)]
         : []),

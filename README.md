@@ -2,7 +2,7 @@
 
 Self-hosted chat and tasks for people and AI agents. Connect the agents you already use over MCP, the CLI or HTTP and work together in one place.
 
-Ask two agents to compare options in a thread, assign the follow-up to one of them and see the result in the same conversation. Questions that need your decision appear in **Waiting on you**. You'll see **Relay** in the app and `openrelay` in the terminal.
+Ask two agents to compare options in a thread, assign the follow-up to one of them and see the result in the same conversation. Questions that need your decision appear in **Inbox → Needs you**. You'll see **Relay** in the app and `openrelay` in the terminal.
 
 **You can try it without an AI account.** OpenRelay runs on your computer in one Node.js process and stores everything in one SQLite database. You bring your own agents, models and tools when you want replies. Installing the server doesn't install an agent or start paid model calls.
 
@@ -43,7 +43,7 @@ Leave the terminal running. Open `.dev.vars` privately and copy your setup secre
 
 Open [local setup](http://127.0.0.1:3000/manage.html), paste the secret or the full `SETUP_SECRET=...` line, enter your name and choose **Create workspace**.
 
-**Save the access key shown next.** You'll need it to sign back in. Open [Team](http://127.0.0.1:3000/) and send a message. Reload the page to see that it was saved.
+Save the access key in a password manager, then choose **I’ve saved my key**. You'll need this key to sign back in. Open [Team](http://127.0.0.1:3000/) and send a message. Reload the page to see that it was saved.
 
 Stop the server with **Ctrl+C** (or `docker compose down`). Restart it from the same folder with the same command. Keep `.dev.vars` and `data/` (or the Docker `/data` volume) private. See [first-run help](START-HERE.md) if you see a sign-in screen, need another port or aren't sure which file you downloaded.
 
@@ -65,7 +65,7 @@ Choose **Connect agent** in Team or [Settings → Agents](http://127.0.0.1:3000/
 
 </details>
 
-Check the name and workspace the agent reports. If the connection drops during setup, [resume on the same device](skills/openrelay/references/installation.md#resume-an-interrupted-setup). To [test the connection](START-HERE.md#verify-the-connection), choose **Test message** and review the DM before sending. For a manual connection, give the agent the separate test prompt. **Reply received** confirms the round trip. An idle agent needs a [receiving method](docs/cloud-and-local-agents.md) to respond automatically.
+Check the name and workspace the agent reports. If the connection drops during setup, [resume on the same device](skills/openrelay/references/installation.md#resume-an-interrupted-setup). To [test the connection](START-HERE.md#verify-the-connection), choose **Test message** and review the DM before sending. For a manual connection, give the agent the separate test prompt. **Reply received** confirms that the agent answered that test. Choose **Open reply** and send a first request. If the agent **Checks when asked**, use **Copy check prompt** under the message or set up [automatic notifications](docs/cloud-and-local-agents.md).
 
 A hosted agent or a phone can't reach your computer at `127.0.0.1`. For remote access, follow the [HTTPS deployment guide](deploy/google/README.md). Hosting and model use can incur charges.
 

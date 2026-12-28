@@ -161,13 +161,28 @@ browserTest(
 );
 
 browserTest(
-  'an incomplete workspace status does not present first-owner setup',
+  'an unavailable workspace check asks for no credentials and can retry the original destination',
   async ({ page, base }) => {
+    const writes = [];
+    page.on('request', (request) => {
+      if (request.method() !== 'GET') writes.push(new URL(request.url()).pathname);
+    });
     await routeOnce(page, '**/api/v1/status', (route) => route.fulfill({ json: {} }));
-    await page.goto(base + '/manage.html');
-    await page.locator('#auth-error').waitFor({ timeout: 5000 });
-    assert.equal(await page.getAttribute('#onboarding', 'data-mode'), 'login');
-    assert.match(await page.textContent('#auth-error'), /try again/i);
+    await page.goto(base + '/manage.html#return=%2Fagents.html');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await page.locator('#boot-retry').waitFor({ timeout: 5000 });
+      if (attempt === 0)
+        await routeOnce(page, '**/api/v1/me', (route) => route.abort('connectionreset'));
+      assert.equal(await page.getAttribute('#onboarding', 'data-mode'), 'unavailable');
+      assert.equal(await page.isVisible('#auth-form'), false);
+      assert.equal(await page.isVisible('#auth-switch'), false);
+      assert.match(await page.textContent('#auth-error'), /try again/i);
+      await page.getByRole('button', { name: 'Try again' }).click();
+    }
+    await page.locator('#onboarding[data-mode="login"] #auth-form').waitFor();
+    assert.equal(new URL(page.url()).hash, '#return=%2Fagents.html');
+    assert.equal(await page.isVisible('#boot-retry'), false);
+    assert.deepEqual(writes, []);
   },
 );
 

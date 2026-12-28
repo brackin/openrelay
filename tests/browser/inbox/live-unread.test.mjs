@@ -156,7 +156,7 @@ browserTest(
     );
     assert.equal(await page.locator('#topic-panel').isHidden(), true);
     // The database write can complete before the browser receives its unread summary.
-    await page.locator('#missed-messages').waitFor({ state: 'hidden', timeout: 5000 });
+    await page.locator('#missed-messages[hidden]').waitFor({ state: 'attached', timeout: 5000 });
     assert.equal(
       (await f.status(root)).readers.length,
       0,
@@ -256,7 +256,7 @@ browserTest(
       await page.locator(`[data-action="thread"][data-id="${root.thread_id}"]`).count(),
       0,
     );
-    await page.locator('#missed-messages').waitFor();
+    await page.locator('#inbox-link').click();
     await page.locator('#missed-messages').click();
     await page.locator(`#messages .message[data-message="${root.id}"]`).waitFor();
     assert.equal(await page.locator('#thread-title').innerText(), 'Muse');
@@ -294,6 +294,7 @@ browserTest(
     );
     assert.equal(value.conversations[0].unread_count, 7, 'messages not loaded yet stay unread');
     assert.equal(value.conversations[0].first_unread_message_id, root.id);
+    await page.locator('#inbox-link').click();
     await page.locator('#missed-messages').click();
     await page.locator(`#messages .message[data-message="${root.id}"]`).waitFor();
     await waitUntil(

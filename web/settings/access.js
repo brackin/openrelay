@@ -1,15 +1,14 @@
 // @ts-check
-// Settings → Workspace and connection diagnostics. The Settings session owns identity.
+// Settings → Workspace. The Settings session owns identity.
 import { createAppExperience } from '../shared/pwa.js';
 import { disableControls, renderRows, tree } from './settings-content.js';
 import { issueCredential, restoreRequests } from './credential-requests.js';
 import { exportHistory } from './history-export.js';
-import { ReceivingPage } from './receiving-status.js';
 import { toast, openModal, field, closeModal, showSecret } from '../shared/modal.js';
 import { $, el, button, returnFocus } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
 import { api, state, isOwner } from './settings-session.js';
-import { personAvatar, renderAccount, renderPeople, editPrincipal } from './access-people.js';
+import { renderAccount, renderPeople, editPrincipal } from './access-people.js';
 /** @import {Principal} from './settings-session.js' */
 
 /** @type {Principal[]} */ let principals = [];
@@ -82,23 +81,6 @@ function renderPrincipals() {
   renderPeople(principals, { start: startThread, starting: startingThread, edit, toggle });
 }
 
-export const receivingPage = new ReceivingPage({
-  api,
-  avatar: personAvatar,
-  openWake: (agent) => {
-    location.hash = 'wake-agent=' + encodeURIComponent(agent.id);
-  },
-  openConversation: async (pending) => {
-    if (!pending?.thread_id) {
-      toast('No pending conversation for this agent.');
-      return;
-    }
-    const target = new URLSearchParams({ thread: pending.thread_id });
-    if (pending.id) target.set('topic', pending.topic_root_id || pending.id);
-    location.assign('/#' + target);
-  },
-});
-
 // Leaving Workspace invalidates pending reads even on a round trip to the same tab.
 function leaveWorkspace() {
   navigation++;
@@ -114,7 +96,6 @@ export function reset() {
   view = null;
   restoreRequests();
   startingThread = false;
-  receivingPage.reset();
   renderAccount(state.me);
   for (const node of document.querySelectorAll('.owner-only'))
     node.toggleAttribute('hidden', !isOwner());
@@ -123,7 +104,6 @@ export function reset() {
 /** @param {string} next */
 export function show(next) {
   if (view === next) return;
-  if (view === 'receiving') receivingPage.stop();
   if (view === 'access') leaveWorkspace();
   else navigation++;
   view = next;
@@ -135,7 +115,6 @@ export function show(next) {
       keys.scrollIntoView({ block: 'start' });
     }
   }
-  if (view === 'receiving') receivingPage.render();
 }
 /** Opens a direct conversation. Signing out or leaving Workspace before it starts cancels the redirect. @param {string} id */
 async function startThread(id) {

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { componentPage } from '../../helpers/browser.mjs';
 import { jsonInit } from '../../helpers/http.mjs';
 import {
   browserTest,
@@ -143,4 +145,144 @@ browserTest('a standalone ACK prevents reuse on the next DM arrival', async (f) 
   await waitForReceipt(f, second);
   assert.ok(requested(f).some((ids) => ids.includes(second.id) && ids.includes(old.id)));
   assert.equal(await f.receipt(old).getAttribute('aria-label'), 'No read receipt yet');
+});
+
+browserTest(
+  'a standalone ACK retires only the open DM prompt without recording a read',
+  async (f) => {
+    const { page, owner, muse } = f;
+    const direct = { to: [muse.principal.id] };
+    const old = await f.send(owner, 'Earlier request', direct);
+    const last = await f.send(owner, 'Current request', direct);
+    await f.start('thread=' + last.thread_id);
+    const line = page.locator('#messages .message-delivery');
+    const copy = line.getByRole('button', { name: 'Copy check prompt' });
+    await copy.waitFor();
+    await waitForAppIdle(page);
+    requested(f);
+    await f.api('/messages/' + last.id + '/ack', muse.token.token, {});
+    await line.getByRole('button', { name: 'Delivery cleared' }).waitFor({ timeout: 8000 });
+    assert.equal(await copy.isVisible(), false);
+    assert.equal((await f.status(last)).recipients[0].read_at, null);
+    assert.deepEqual(requested(f), [[last.id]]);
+
+    const working = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/v1/browser/working',
+    );
+    await f.api('/messages/' + old.id + '/ack', muse.token.token, {});
+    await working;
+    await waitForAppIdle(page);
+    assert.deepEqual(requested(f), [], 'the latest delivery was already cleared');
+  },
+);
+
+browserTest(
+  'only the latest request in my DM shows a check prompt and its delivery evidence',
+  async (f) => {
+    const { page, owner, muse, send, api } = f;
+    const direct = { to: [muse.principal.id] };
+    const old = await send(owner, 'Earlier request', direct);
+    const last = await send(owner, 'Check this private draft', direct);
+    await f.start('thread=' + last.thread_id);
+    const line = page.locator('#messages .message-delivery');
+    const copy = line.getByRole('button', { name: 'Copy check prompt' });
+    await copy.waitFor();
+    assert.equal(await line.count(), 1);
+    assert.equal(await f.receipt(last).innerText(), 'Delivered to inbox');
+    assert.equal(await f.receipt(old).locator('svg').isVisible(), true);
+    await page.evaluate(() =>
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: async (value) => {
+            window.promptText = value;
+          },
+        },
+      }),
+    );
+    await copy.click();
+    await line.getByText('Copied. Paste in the agent’s app.').waitFor();
+    const prompt = await page.evaluate(() => window.promptText);
+    assert.ok(prompt.includes(last.id) && prompt.includes(muse.principal.id));
+    assert.ok(
+      !prompt.includes(old.id) &&
+        !prompt.includes(last.content) &&
+        !prompt.includes(owner.access_key),
+    );
+    assert.equal((await f.status(last)).recipients[0].read_at, null);
+    await api('/messages/' + last.id, muse.token.token);
+    await line.getByRole('button', { name: 'Retrieved' }).waitFor();
+    assert.equal(await copy.isVisible(), false);
+    await f.receipt(last).focus();
+    await page
+      .locator('#read-receipts-popover .receipt-list')
+      .getByText('Muse', { exact: true })
+      .waitFor();
+    await page.keyboard.press('Escape');
+    await api('/messages/' + last.id + '/ack', muse.token.token, {});
+    await line.getByRole('button', { name: 'Delivery cleared' }).waitFor({ timeout: 8000 });
+    await send(muse, 'A separate update', { thread_id: last.thread_id });
+    await line.waitFor({ state: 'detached' });
+    assert.equal(await f.receipt(last).getAttribute('aria-label'), 'Read by Muse');
+    assert.equal(await f.receipt(last).locator('svg').isVisible(), true);
+  },
+);
+
+test('phone delivery guidance follows the current receipt and receiving mode even without clipboard access', async (t) => {
+  const page = await componentPage(
+    t,
+    `
+    <meta name="viewport" content="width=device-width">
+    <link rel="stylesheet" href="/styles/design-system.css">
+    <link rel="stylesheet" href="/styles/chat.css">
+    <article class="message is-continuation is-own-latest" style="width: 235px">
+      <div class="message-body">
+        <div class="message-meta"><button class="message-receipt" data-receipt-message="msg_one"></button></div>
+        <p class="message-text">Review the launch plan.</p>
+        <div class="message-reactions"></div>
+      </div>
+    </article>`,
+    { viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true },
+  );
+  await page.evaluate(async () => {
+    const { dmDelivery } = await import('/messages/dm-delivery.js');
+    const hint = dmDelivery(document.querySelector('.message'), 'agt_one');
+    window.showDelivery = ({ receiving, failed, other, cleared }) =>
+      hint.update(
+        {
+          readers: [],
+          recipients: [
+            { recipient_id: other ? 'agt_other' : 'agt_one', kind: 'agent', settled: cleared },
+          ],
+        },
+        failed,
+        receiving,
+      );
+  });
+  const show = (state) => page.evaluate((args) => window.showDelivery(args), state);
+  const line = page.locator('.message-delivery');
+  const copy = line.locator('.text-button').first();
+  await show({ receiving: 'manual' });
+  for (const control of [copy, line.locator('.message-receipt')]) {
+    const bounds = await control.boundingBox();
+    assert.ok(bounds.height >= 44 && bounds.x + bounds.width <= 235);
+  }
+  await copy.tap();
+  await line.locator('textarea:focus').waitFor();
+  assert.ok(await line.locator('textarea').evaluate((el) => el.selectionEnd === el.value.length));
+  await show({ receiving: 'attention' });
+  assert.equal(await line.locator('textarea').isVisible(), false);
+  assert.equal(
+    await line.getByRole('link').getAttribute('href'),
+    '/agents.html#wake-agent=agt_one',
+  );
+  for (const state of [
+    { receiving: 'configured' },
+    { receiving: undefined },
+    { other: true },
+    { failed: true },
+    { cleared: true },
+  ]) {
+    await show({ receiving: 'manual', ...state });
+    assert.equal(await line.locator('.text-button:visible').count(), 0);
+  }
 });

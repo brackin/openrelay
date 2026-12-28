@@ -1,19 +1,13 @@
 // @ts-check
 // Each profile edit and update request belongs to the agent selected when it began.
 import { unauthorized } from '../shared/api-client.js';
-import {
-  disableControls,
-  profileIcon,
-  createIconPicker,
-  copyField,
-  say,
-} from './settings-content.js';
+import { disableControls, createIconPicker, copyField, say } from './settings-content.js';
 import { firstAgentChoice } from './first-agent.js';
 import { AgentInstructions } from './agent-instructions.js';
 import { AgentTest } from './agent-test.js';
-import { ago } from '../shared/time.js';
+import { conversationLink, renderAgentFacts } from './receiving-status.js';
 import { $, returnFocus } from '../shared/dom.js';
-import { state, api, isOwner, dateText, agentStatus, setError } from './settings-session.js';
+import { state, api, isOwner, setError } from './settings-session.js';
 /** @typedef {import('./settings-session.js').Agent} Agent */
 /** A semantic version as /status reports it. @param {unknown} version @returns {version is string} */
 const isRelease = (version) =>
@@ -49,7 +43,7 @@ export class AgentDetails {
   updateRequest = 0;
   /** @type {string|null} */ updateVersion = null;
   /** @param {{refresh:()=>Promise<void>,renderAgents:()=>void,
-   * connect:(agent?:Agent,mode?:'stdio'|'invite')=>void,keys:(agent:Agent)=>void,notify:(agent:Agent)=>void}} actions */
+   * connect:(agent?:Agent,mode?:'stdio'|'invite')=>void,keys:(agent:Agent)=>void,mailbox:(agent:Agent)=>void,notify:(agent:Agent)=>void}} actions */
   constructor(actions) {
     this.actions = actions;
     this.wireActions();
@@ -80,7 +74,7 @@ export class AgentDetails {
   detailBusy(value) {
     this.busy = value;
     disableControls(
-      '#agent-profile-form input, #agent-profile-form button, #agent-detail-wake, #agent-detail-update, #agent-local-mcp, #agent-detail-invite, #agent-detail-disable, #agent-detail-archive, #agent-detail-remove, #agent-reconnect, #agent-keys',
+      '#agent-profile-form input, #agent-profile-form button, #agent-detail-wake, #agent-detail-update, #agent-local-mcp, #agent-detail-invite, #agent-detail-disable, #agent-detail-archive, #agent-detail-remove, #agent-reconnect, #agent-keys, #agent-mailbox, #agent-open-waiting',
       value,
     );
   }
@@ -113,27 +107,8 @@ export class AgentDetails {
       return;
     }
     this.detailAgent = agent;
-    this.renderAgentFacts(agent);
+    renderAgentFacts(agent);
     this.renderAgentControls(agent);
-  }
-  /** @param {Agent} agent */
-  renderAgentFacts(agent) {
-    const connected = agent.connection_state === 'connected',
-      status = agentStatus(agent);
-    $('#agent-detail-icon').replaceChildren(profileIcon(agent));
-    $('#agent-detail-title').textContent = agent.name;
-    $('#agent-detail-status').textContent =
-      connected && state.statusLoaded ? 'Access granted · ' + status.label : status.label;
-    $('#agent-detail-activity').textContent = status.help;
-    for (const [id, date] of [
-      ['agent-last-check', agent.last_checked_at],
-      ['agent-last-sent', agent.last_sent_at],
-    ]) {
-      const cell = $('#' + id);
-      cell.textContent = state.statusLoaded ? ago(date, state.observedAt) || 'Never' : '–';
-      cell.title = date ? dateText(date) : '';
-    }
-    $('#agent-waiting').textContent = state.statusLoaded ? String(agent.pending_count ?? '–') : '–';
   }
   /** @param {Agent} agent */
   renderAgentControls(agent) {
@@ -146,7 +121,7 @@ export class AgentDetails {
   }
   /** Receiving status already includes the editable profile. Open without another directory request.
    * @param {Agent} agent */
-  openAgent(agent, test = false) {
+  openAgent(agent) {
     if (!isOwner()) return;
     this.detailEpoch++;
     this.detailAgent = agent;
@@ -162,11 +137,6 @@ export class AgentDetails {
     this.updateAgentDetail();
     if (!this.dialog.open) this.dialog.showModal();
     this.dialog.scrollTop = 0;
-    if (test) {
-      $('.verify-track').hidden = false;
-      this.agentTest.show();
-      $('#test-title').focus();
-    }
   }
   /** Closes the dialog unless the owner keeps unsaved instructions. Returns whether it closed. */
   close() {
@@ -291,6 +261,23 @@ export class AgentDetails {
       $('#agent-profile-result').textContent = 'Changes saved.';
     });
   }
+  afterClose() {
+    if (this.dialog.open) return;
+    const id = this.detailAgent?.id ?? '';
+    returnFocus(
+      document.querySelector(`#agent-list [data-agent-id="${CSS.escape(id)}"]`),
+      $('#receiving:not([hidden]) [aria-pressed="true"]') ?? $('#add-agent'),
+    );
+    if (new URLSearchParams(location.hash.slice(1)).get('agent') === id)
+      history.replaceState(null, '', location.pathname);
+    this.detailEpoch++;
+    this.detailAgent = null;
+    this.agentInstructions.select(null);
+    if (!this.agentTest.inSetup) this.agentTest.setAgent(null);
+    $('form#agent-profile-form').reset();
+    this.iconPicker.set(null);
+    this.resetConnectionUpdate();
+  }
   wireActions() {
     $('#agent-profile-form').addEventListener('submit', (event) => {
       event.preventDefault();
@@ -300,21 +287,7 @@ export class AgentDetails {
       e.preventDefault();
       this.close();
     });
-    this.dialog.addEventListener('close', () => {
-      if (this.dialog.open) return;
-      const id = this.detailAgent?.id ?? '';
-      returnFocus(document.querySelector(`#agent-list [data-agent-id="${CSS.escape(id)}"]`));
-      if (new URLSearchParams(location.hash.slice(1)).get('agent') === id)
-        history.replaceState(null, '', location.pathname);
-      this.detailEpoch++;
-      this.detailAgent = null;
-      this.agentInstructions.select(null);
-      $('.verify-track').hidden = true;
-      this.agentTest.setAgent(null);
-      $('form#agent-profile-form').reset();
-      this.iconPicker.set(null);
-      this.resetConnectionUpdate();
-    });
+    this.dialog.addEventListener('close', () => this.afterClose());
     /** @param {string} sel @param {(event:MouseEvent)=>unknown} fn */
     const on = (sel, fn) => $(sel).addEventListener('click', fn);
     on('#agent-detail-disable', () => this.toggleAccess());
@@ -324,6 +297,14 @@ export class AgentDetails {
     on('#agent-reconnect', () => this.reconnect());
     on('#agent-local-mcp', () => this.reconnect('stdio'));
     on('#agent-detail-invite', () => this.reconnect('invite'));
+    on('#agent-mailbox', () => {
+      const agent = this.editableAgent;
+      if (agent && this.close()) this.actions.mailbox(agent);
+    });
+    on('#agent-open-waiting', () => {
+      const message = this.editableAgent?.oldest_pending;
+      if (message && state.statusLoaded && this.close()) location.assign(conversationLink(message));
+    });
     on('#agent-keys', () => {
       const agent = this.detailAgent;
       if (!agent || !isOwner() || !this.close()) return;
@@ -333,10 +314,23 @@ export class AgentDetails {
     on('#agent-detail-wake', () => this.detailAgent && this.actions.notify(this.detailAgent));
     on('#agent-detail-skill', (e) => !this.close() && e.preventDefault());
     on('#test-customize', () => {
+      const { inSetup, target } = this.agentTest;
       this.agentTest.close();
+      if (inSetup && target) {
+        $('dialog#connect-dialog').close();
+        this.openAgent(target);
+      }
       $('details#agent-instructions').open = true;
+      $('#agent-instructions summary').focus();
     });
-    on('#test-another', () => this.close() && this.actions.connect());
+    on('#test-another', () => {
+      if (this.agentTest.inSetup) {
+        this.agentTest.close();
+        // Begin a new setup even when this dialog resumed a previous invitation.
+        if (location.hash === '#first-agent') history.replaceState(null, '', '#connect-agent');
+      } else if (!this.close()) return;
+      this.actions.connect();
+    });
   }
   /** @param {'stdio'|'invite'} [mode] */
   reconnect(mode) {

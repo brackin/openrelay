@@ -174,6 +174,8 @@ test('a dropped invitation check can resume in the same tab without keeping a li
   for (let i = 0; i < 2; i++) {
     await page.locator('#invite-error').waitFor();
     assert.equal(new URL(page.url()).hash, '');
+    assert.equal(await page.isVisible('#invite-summary'), false);
+    assert.match(await page.innerText('#invite-error'), /Keep this tab open/);
     assert.equal(await page.locator('#invite-command').textContent(), '');
     assert.equal(await retry.isVisible(), true);
     await retry.click();
@@ -185,6 +187,18 @@ test('a dropped invitation check can resume in the same tab without keeping a li
     /SKILL_HOST=hermes .*agp_repeat.*--manual/,
   );
   assert.deepEqual(attempts, Array(3).fill('agp_repeat'));
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined });
+  });
+  assert.equal(await page.isVisible('#invite-command'), false);
+  await page.click('#copy-invite-command');
+  await page.locator('#invite-copy-status').filter({ hasText: 'manually' }).waitFor();
+  assert.equal(await page.isVisible('#invite-command'), true);
+  assert.ok(
+    await page
+      .locator('#invite-command')
+      .evaluate((code) => getSelection().toString() === code.textContent),
+  );
 });
 
 test('invitation navigation and Back ignore old resolutions and clear the active invitation', async (t) => {

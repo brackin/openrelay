@@ -242,10 +242,11 @@ browserTest(
       .find((item) => item.principal.id === id);
     await f.signIn();
     await page.goto(base + '/agents.html#receiving');
-    await page.locator(`[data-receiving-agent="${id}"]`).click();
-    const setup = page.locator('[data-receiving-action="setup"]');
+    await page.locator(`[data-agent-id="${id}"]`).click();
+    const setup = page.locator('#agent-detail-wake');
     assert.equal(await setup.isHidden(), true);
-    await page.locator(`[data-receiving-agent="${f.muse.principal.id}"]`).click();
+    await page.locator('#agent-detail-close').click();
+    await page.locator(`[data-agent-id="${f.muse.principal.id}"]`).click();
     assert.equal(await setup.isVisible(), true);
     await page.goto(base + '/agents.html#wake-agent=' + id);
     await page

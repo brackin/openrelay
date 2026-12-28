@@ -39,14 +39,19 @@ export function taskOwnerSymbol(available = false) {
 }
 /** @import { Task as Detail, TaskSummary, Message } from '../types.js' */
 /** @typedef {Detail | TaskSummary} Task */
+export const TASK_STATUS = {
+  open: 'Waiting',
+  accepted: 'Accepted',
+  blocked: 'Blocked',
+  done: 'Done',
+  unassigned: 'Unassigned',
+};
 /** @param {Task} task */
 export function taskStatus(task) {
-  return task.archived
-    ? 'Archived'
-    : task.status === 'open' && task.available_to_agents
-      ? 'Available for pickup'
-      : { open: 'Open', accepted: 'Accepted', blocked: 'Blocked', done: 'Done' }[task.status] ||
-        'Open';
+  if (task.archived) return 'Archived';
+  if (task.status === 'open' && !task.requested_to && !task.available_to_agents)
+    return TASK_STATUS.unassigned;
+  return TASK_STATUS[task.status];
 }
 /** @param {Task | null} task */
 export function dueLabel(task, { full = false } = {}) {

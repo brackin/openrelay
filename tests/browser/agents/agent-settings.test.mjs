@@ -30,7 +30,10 @@ test('a test DM needs confirmation, targets one agent and tracks pickup, ACK and
   assert.match(await row(f, muse).innerText(), /Waiting for first inbox check/);
   await row(f, muse).click();
   assert.equal(await page.locator('#agent-last-check').innerText(), 'Never');
-  assert.equal(await page.locator('#agent-detail-status').innerText(), 'Access granted · Manual');
+  assert.equal(
+    await page.locator('#agent-detail-status').innerText(),
+    'Access granted · Checks when asked',
+  );
   await page.click('#agent-test');
   assert.match(await page.innerText('#test-status'), /may charge/);
   await page.click('#test-cancel');
@@ -63,6 +66,7 @@ test('a test DM needs confirmation, targets one agent and tracks pickup, ACK and
   assert.equal(recipients[0].acked_at, null);
   await page.waitForFunction(() => document.querySelector('#agent-waiting').textContent === '1');
   await f.api('/topics/' + id + '/catch-up?after=0&limit=1', muse.token.token);
+  await page.click('#test-options summary');
   await page.click('#test-refresh');
   await status(page, 'Message retrieved');
   assert.equal(await page.isVisible('#test-instructions'), false);
@@ -137,7 +141,8 @@ test('an interrupted test send retries with the same key after reload without du
   assert.ok(keys[0]);
   assert.deepEqual(keys, [keys[0], keys[0], keys[0]]);
   assert.equal((await f.api('/inbox', muse.token.token)).items.length, 1);
-  await page.click('#test-send');
+  await page.click('#test-options summary');
+  await page.click('#test-new');
   await status(page, 'Send a test DM to Muse?');
   await page.click('#test-cancel');
   assert.equal(keys.length, 3);

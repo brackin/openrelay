@@ -82,7 +82,11 @@ browserTest(
     assert.match(await page.locator('#open-nav').getAttribute('aria-label'), /unread message/);
     await page.locator('#open-nav').click();
     assert.equal(await page.locator('#open-nav').getAttribute('aria-expanded'), 'true');
-    assert.match(await page.locator('#missed-messages').innerText(), /Jump to unread/);
+    assert.equal(await page.locator('#sidebar #missed-messages').count(), 0);
+    assert.match(
+      await page.locator('#inbox-panel #missed-messages').textContent(),
+      /Jump to unread/,
+    );
     await page.locator('#close-nav').click();
     assert.equal(await page.locator('#open-nav').getAttribute('aria-expanded'), 'false');
     await topicButton(page, root).click();

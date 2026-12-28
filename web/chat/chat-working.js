@@ -1,13 +1,12 @@
 // @ts-check
-// The working read runs independently of slower metadata. Each paint derives the lines,
-// reply hints and DM indicators from the same pickups and the messages already on screen.
+// The working read runs independently of slower metadata. Each paint derives the lines
+// and reply hints from the pickups and messages already on screen.
 /** @import { Chat, ChatState, PaneName } from './chat-state.js' */
-/** @import { Message, Thread } from '../types.js' */
+/** @import { Message } from '../types.js' */
 /** @import { WorkingAgent } from './working-agents.js' */
 import { unauthorized } from '../shared/api-client.js';
-import { $, $$, el, openrelayMark, setText } from '../shared/dom.js';
+import { $, el, openrelayMark, setText } from '../shared/dom.js';
 import { PANES, PANE_NAMES, viewingChat } from './chat-state.js';
-import { isMember, otherMembers } from './chat-people.js';
 import { profileIcon } from './conversation-view.js';
 import { keepPlace } from './chat-scroll.js';
 import {
@@ -28,23 +27,6 @@ function* loadedMessages(state, id) {
   if (state.branch?.thread_id === id) yield* state.branch.items.values();
   const latest = state.threads.get(id)?.last_message;
   if (latest) yield latest;
-}
-
-// Look at conversations with pickups only. Keep the original pickups until expiry. A
-// local message may drop out of the loaded history when the reader switches conversations.
-/** @param {ChatState} state @param {number} now */
-function activeThreads(state, now) {
-  /** @type {Map<string, WorkingAgent[]>} */
-  const active = new Map();
-  for (const [id, agents] of state.working.threads) {
-    if (agents.every((agent) => agent.expiresAt <= now)) {
-      state.working.threads.delete(id);
-      continue;
-    }
-    const live = stillWorking(agents, now, loadedMessages(state, id));
-    if (live.length) active.set(id, live);
-  }
-  return active;
 }
 
 /** @param {ChatState} state */
@@ -73,27 +55,6 @@ function places(state, agents, topic) {
   }
   return shown;
 }
-// The agent in a DM of mine with one agent, else null.
-/** @param {ChatState} state @param {Thread | undefined} thread */
-function directAgent(state, thread) {
-  if (thread?.kind !== 'direct' || !isMember(state, thread)) return null;
-  const others = otherMembers(state, thread);
-  const [only] = others;
-  return others.length === 1 && only.kind === 'agent' ? only.id : null;
-}
-
-/** @param {ChatState} state */
-export function workingDirects(state, active = activeThreads(state, Date.now())) {
-  /** @type {Map<string, WorkingAgent>} */
-  const rows = new Map();
-  for (const [id, agents] of active) {
-    const agent = directAgent(state, state.threads.get(id));
-    const match = agents.find((item) => item.id === agent);
-    if (match) rows.set(id, match);
-  }
-  return rows;
-}
-
 /** @param {ChatState} state @param {WorkingAgent} agent */
 const agentName = (state, agent) => state.people.get(agent.id)?.name || agent.name || 'An agent';
 
@@ -234,35 +195,6 @@ function paintReplyLinks({ state }, links) {
     actions.append(note);
   }
 }
-// A DM's heading says "Working…" while an agent works in it: beside the title, and on a phone
-// under it in place of the subtitle.
-/** @param {Chat} chat @param {Map<string, WorkingAgent[]>} [active] */
-export function paintWorkingHeading({ state }, active) {
-  const thread = state.threads.get(state.selected);
-  const working =
-    viewingChat(state) &&
-    thread?.kind === 'direct' &&
-    (active ?? activeThreads(state, Date.now())).has(thread.id);
-  $('#thread-working').hidden = !working;
-  $('#thread-summary').hidden = working;
-}
-// A DM row shows “Working…” while its agent works there.
-/** @param {HTMLElement} row @param {boolean} working */
-export function paintWorkingRow(row, working) {
-  const label = row.querySelector(':scope > .thread-working');
-  row.classList.toggle('is-working', working);
-  if (!working) label?.remove();
-  else if (!label) {
-    const added = el('span', 'thread-working shimmer', 'Working…');
-    added.append(
-      el('span', { class: 'shimmer-band', 'aria-hidden': 'true', 'data-text': 'Working…' }),
-    );
-    const when = row.querySelector(':scope > .thread-when');
-    if (when) when.after(added);
-    else row.append(added);
-  }
-}
-
 // Tick once per second only for a visible elapsed time. Otherwise wake at the next expiry.
 /** @param {Chat} chat @param {number} now
  * @param {{lines: WorkingAgent[], all: WorkingAgent[]}} visible */
@@ -291,21 +223,18 @@ function scheduleTick(chat, now, { lines, all }) {
 export function renderWorking(chat, { quiet = false, render } = {}) {
   const { state } = chat,
     now = Date.now();
-  const active = activeThreads(state, now);
   const keys = openPanes(state);
-  const agents = active.get(keys.main) || [];
+  // Only the open transcript needs an expiry timer. Recheck older pickups on navigation.
+  const pickups = state.working.threads.get(keys.main);
+  const agents = pickups ? stillWorking(pickups, now, loadedMessages(state, keys.main)) : [];
   const shown = places(state, agents, keys.topic);
   for (const prefix of PANE_NAMES) {
     paintLine(chat, prefix, { agents: shown[prefix], key: keys[prefix], render, quiet, now });
   }
   paintReplyLinks(chat, shown.links);
-  paintWorkingHeading(chat, active);
-  const rows = workingDirects(state, active);
-  for (const row of $$('#dm-list > .thread-item'))
-    paintWorkingRow(row, rows.has(row.dataset.id || ''));
   scheduleTick(chat, now, {
     lines: [...shown.main, ...shown.topic],
-    all: [...agents, ...rows.values()],
+    all: agents,
   });
 }
 /**
@@ -337,7 +266,7 @@ export async function refreshWorking(chat) {
     return true;
   }
 }
-// Leaving an identity: no timer, no line and no "Working…" heading.
+// Leaving an identity clears timers and visible work.
 /** @param {ChatState} state */
 export function stopWorking(state) {
   clearTimeout(state.working.timer);
@@ -348,6 +277,4 @@ export function stopWorking(state) {
     slot.dataset.thread = '';
   }
   for (const note of document.querySelectorAll('.reply-working')) note.remove();
-  $('#thread-working').hidden = true;
-  $('#thread-summary').hidden = false;
 }

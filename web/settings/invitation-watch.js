@@ -1,5 +1,6 @@
 // @ts-check
-// Only the opaque request ID survives a reload. Recover the identity, never the link.
+// Recover an invitation by request ID. The optional automatic-check preference
+// records an agent ID in this tab, never an invitation link or a credential.
 /** @param {string} key @param {string} [value] */
 function storedRequest(key, value) {
   try {
@@ -12,11 +13,33 @@ function storedRequest(key, value) {
   return '';
 }
 
+// The prompt's requested mode is only a preference. It says nothing about a live receiver.
+function automaticPreference() {
+  let key = '',
+    id = '';
+  return {
+    /** @param {string} ownerKey */
+    start(ownerKey) {
+      key = ownerKey + ':auto';
+      id = storedRequest(key);
+    },
+    /** @param {string} agent */
+    set(agent) {
+      id = agent;
+      if (key) storedRequest(key, id);
+    },
+    get agent() {
+      return id;
+    },
+  };
+}
+
 /**
  * @typedef {{ principal_id: string, status: 'invited'|'pending'|'approved'|'rejected'|'expired' }} Receipt
  * @param {{ api: import('../shared/api-client.js').Api, onStatus: (receipt: Receipt, pending: boolean) => void, onFailure: (error: any) => void }} options
  */
 export function invitationWatch({ api, onStatus, onFailure }) {
+  const automatic = automaticPreference();
   let key = '',
     request = '',
     timer = 0,
@@ -41,6 +64,7 @@ export function invitationWatch({ api, onStatus, onFailure }) {
   function start(owner) {
     stop();
     key = 'openrelay-invitation:' + owner;
+    automatic.start(key);
   }
   function resume() {
     request = storedRequest(key);
@@ -72,5 +96,6 @@ export function invitationWatch({ api, onStatus, onFailure }) {
       }
     }
   }
-  return { start, resume, remember, check, schedule, stop, active: () => Boolean(request) };
+  const active = () => Boolean(request);
+  return { start, resume, remember, check, schedule, stop, automatic, active };
 }

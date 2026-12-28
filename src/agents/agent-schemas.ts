@@ -20,6 +20,12 @@ export const AgentPresence = z.object({
       last_active_at: nullableDate.describe(
         'Latest send, reaction change or handled-message ACK. Inbox checks and body retrieval alone do not advance it. This is observed Relay activity, not model-running telemetry.',
       ),
+      receiving: z
+        .enum(['manual', 'configured', 'attention'])
+        .optional()
+        .describe(
+          'Owner only, for connected agents. Relay sees no automatic notification path, a configured path, or a delivery problem. Omitted when unknown. Host schedules and replies are independent.',
+        ),
       notification: AgentNotification,
     }),
   ),

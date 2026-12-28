@@ -23,7 +23,7 @@ let busy = false;
 const api = createApiClient();
 wireSkipLink();
 
-$('#workspace-host').textContent = location.hostname;
+$('#workspace-host').textContent = location.host;
 
 /** @param {'loading' | 'consent' | 'unavailable' | 'redirecting'} section */
 function show(section) {
@@ -73,10 +73,12 @@ function updateChoice() {
   role.disabled = voice.disabled = name.disabled;
   $('fieldset#new-agent-profile').disabled = name.disabled;
   name.required = isNew;
+  $('#agent-help').hidden = Boolean(selected);
   note.hidden = !selected;
   note.textContent = selected
-    ? `This app will use ${selected.name}’s identity and will be able to read its existing conversations.`
+    ? `This app can read ${selected.name}’s existing conversations and send messages as this agent.`
     : '';
+  select.setAttribute('aria-describedby', selected ? 'selected-agent-note' : 'agent-help');
   approve.disabled = busy || !(selected || (isNew && name.value.trim()));
 }
 
@@ -87,12 +89,7 @@ function renderConsent(result) {
   details = result;
   $('#app-name').textContent = result.client.name;
   $('#callback-host').textContent = result.client.redirect_host;
-  const loopback = localHosts.includes(new URL(result.client.redirect_uri).hostname);
-  const loopbackNotice = $('#loopback-notice');
-  loopbackNotice.hidden = !loopback;
-  loopbackNotice.textContent = loopback
-    ? `Local app (${result.client.redirect_host}): grants MCP tools on this computer, not cloud MCP Events. For automatic replies here, use openrelay listen (or connect via ChatGPT Plugins for Dot cloud events).`
-    : '';
+  $('#loopback-notice').hidden = !localHosts.includes(new URL(result.client.redirect_uri).hostname);
   select.replaceChildren(
     new Option('Choose an agent', ''),
     ...result.agents.map((agent) => new Option(agent.name, agent.id)),
@@ -104,7 +101,7 @@ function renderConsent(result) {
   const expiry = new Date(result.expires_at);
   $('#expires-at').textContent = Number.isNaN(expiry.getTime())
     ? ''
-    : `This request expires at ${expiry.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`;
+    : `Request expires at ${expiry.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`;
   $('#consent-error').hidden = true;
   updateChoice();
   show('consent');

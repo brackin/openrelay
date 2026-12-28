@@ -130,74 +130,6 @@
 .topic-actions:has(> .reply-working) .reply-last {
   display: none;
 }
-/* "Working…" on an agent's DM row takes the place of its short time. */
-.thread-item.is-working > .thread-when {
-  display: none;
-}
-.thread-working,
-.conversation-working {
-  flex-shrink: 0;
-  font-size: var(--text-sm);
-  font-weight: 500;
-  line-height: var(--leading-snug);
-}
-/* Text a light band sweeps across. The band and the copy of the text it carries move in opposite
-   directions, so the copy's letters stay over the text's while the band crosses them: only
-   transforms move. The text keeps its own color; the band is decoration. */
-.shimmer {
-  position: relative;
-  display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  vertical-align: top;
-  color: var(--ink-secondary);
-  white-space: nowrap;
-}
-.thread-working,
-.conversation-working {
-  color: var(--muted);
-}
-.shimmer-band {
-  position: absolute;
-  inset: 0;
-  -webkit-mask: linear-gradient(90deg, transparent 20%, black 50%, transparent 80%) no-repeat;
-  mask: linear-gradient(90deg, transparent 20%, black 50%, transparent 80%) no-repeat;
-  transform: translateX(-80%);
-  animation: shimmer-band var(--motion-shimmer) linear infinite;
-  pointer-events: none;
-}
-.shimmer-band::after {
-  content: attr(data-text);
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  color: var(--working-shimmer);
-  text-overflow: ellipsis;
-  transform: translateX(80%);
-  animation: shimmer-copy var(--motion-shimmer) linear infinite;
-}
-@keyframes shimmer-band {
-  from {
-    transform: translateX(-80%);
-  }
-  to {
-    transform: translateX(180%);
-  }
-}
-@keyframes shimmer-copy {
-  from {
-    transform: translateX(80%);
-  }
-  to {
-    transform: translateX(-180%);
-  }
-}
-/* Reduced motion: still text. */
-@media (prefers-reduced-motion: reduce) {
-  .shimmer-band {
-    display: none;
-  }
-}
 /* Jump to latest floats at the transcript's bottom centre. Its negative top margin cancels its
    height, so showing or hiding it never resizes the transcript or moves a row. It shows "N new"
    while arrivals wait below, and an arrow alone when the reader is a screen or more above the end. */
@@ -361,20 +293,6 @@
     transform: scale(0.4);
   }
 }
-.missed-messages {
-  margin-top: var(--space-0-5);
-}
-#missed-count {
-  margin-left: auto;
-  color: var(--accent);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.missed-messages:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
 /* On its own, as wide as a day's divider, in accent. */
 .new-messages-divider {
   color: var(--accent);
@@ -500,6 +418,43 @@
 }
 .message-receipt svg {
   flex-shrink: 0;
+}
+/* The newest DM keeps the same receipt and popover, with the status in words
+   under the message and room for one next step. */
+.message-delivery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  grid-column: 1/-1;
+  column-gap: var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+.message-delivery .message-receipt {
+  margin: 0 0 0 calc(-1 * var(--space-1));
+  align-self: center;
+  cursor: pointer;
+}
+.message-delivery .message-receipt :is(svg, [data-receipt-count]),
+.message-delivery > span:empty {
+  display: none;
+}
+.message-delivery :is(.message-receipt, .text-button) {
+  min-height: 32px;
+  font-size: inherit;
+}
+.message-delivery textarea {
+  flex-basis: 100%;
+  min-width: 0;
+  min-height: 6rem;
+  resize: vertical;
+  font-size: var(--text-chat);
+}
+@media (pointer: coarse), (max-width: 720px) {
+  .message-delivery :is(.message-receipt, .text-button) {
+    min-height: var(--touch-target);
+  }
 }
 .receipt-popover {
   position: fixed;

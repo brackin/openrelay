@@ -4,11 +4,46 @@
 // activity and never blocks the chat.
 /** @import { AgentPresence } from '../types.js' */
 /** @import { Chat, ChatState } from './chat-state.js' */
-import { agentActivity, activityClock } from '../settings/agent-activity.js';
+import {
+  agentActivity,
+  activityClock,
+  isReceiving,
+  receivingLabel,
+} from '../settings/agent-activity.js';
 import { unauthorized } from '../shared/api-client.js';
-import { $$, el } from '../shared/dom.js';
+import { $, $$, el, setText } from '../shared/dom.js';
 import { METADATA_INTERVAL, paused } from './chat-state.js';
-import { avatar, personName } from './chat-people.js';
+import { avatar, isMember, otherMembers, personName } from './chat-people.js';
+
+// Activity never establishes a receiving method. Only the owner sees the server observation.
+/** @param {ChatState} state @param {string | null | undefined} id */
+export function receivingFor(state, id) {
+  if (!id || state.me?.kind !== 'owner' || !state.presenceAvailable) return;
+  const age = Date.now() - state.presenceReceivedAt;
+  if (age < 0 || age > 2 * METADATA_INTERVAL) return;
+  const item = state.presence.get(id);
+  if (item?.active !== 1) return;
+  const mode = item.receiving;
+  if (isReceiving(mode)) return mode;
+}
+
+// The single agent in my DM, never a group or a DM I observe.
+/** @param {ChatState} state */
+export function directAgent(state) {
+  const thread = state.threads.get(state.selected);
+  const [agent, second] =
+    thread?.kind === 'direct' && isMember(state, thread) ? otherMembers(state, thread) : [];
+  return !second && agent?.kind === 'agent' ? agent.id : undefined;
+}
+
+/** @param {ChatState} state */
+export function paintReceivingHeading(state) {
+  const mode = receivingFor(state, directAgent(state));
+  const status = $('#thread-receiving');
+  setText(status, mode ? receivingLabel(mode) : '');
+  status.hidden = !mode;
+  $('#thread-summary').hidden = Boolean(mode);
+}
 
 /** @param {ChatState} state @param {string | undefined} id */
 function activityFor(state, id) {
@@ -17,37 +52,44 @@ function activityFor(state, id) {
     now: activityClock(state.presenceObservedAt, state.presenceReceivedAt),
   });
 }
-// Paints an activity label or avatar. A sidebar row's dot says it; the full label stays the row's
-// accessible text and tooltip, and only "Disabled" shows as words. A Notify menu row shows the
-// full label.
+/** @param {HTMLElement} element @param {ReturnType<typeof activityFor>} activity */
+function paintThreadActivity(element, activity) {
+  element.textContent = activity.label;
+  const status = element.closest('.thread-item')?.querySelector('.thread-when');
+  if (status instanceof HTMLElement) {
+    status.textContent = activity.state === 'disabled' ? activity.label : '';
+    status.title = activity.detail;
+  }
+}
+// The dot and Notify menu describe receiving. Recent actions stay available separately.
 /** @param {ChatState} state @param {HTMLElement} element */
 export function paintActivity(state, element) {
-  const activity = activityFor(state, element.dataset.activityId);
-  element.title = activity.detail;
-  // A Notify menu row shows the full label, green while active.
+  const id = element.dataset.activityId;
+  const activity = activityFor(state, id);
+  const mode = receivingFor(state, id);
+  const label = mode && receivingLabel(mode);
+  element.title = label ? label + '. ' + activity.detail : activity.detail;
   if (element.classList.contains('attention-activity')) {
-    element.textContent = activity.label;
-    element.classList.toggle('is-active', activity.state === 'active');
+    element.textContent = label || activity.label;
+    element.classList.toggle('is-active', mode === 'configured');
   }
-  if (element.classList.contains('thread-activity')) {
-    element.textContent = activity.label;
-    const status = element.closest('.thread-item')?.querySelector('.thread-when');
-    if (status instanceof HTMLElement) {
-      status.textContent = activity.state === 'disabled' ? activity.label : '';
-      status.title = activity.detail;
-    }
-  }
+  if (element.classList.contains('thread-activity')) paintThreadActivity(element, activity);
   const dot = element.querySelector('.presence-dot');
   if (dot) {
     dot.className = 'presence-dot is-' + activity.state;
-    dot.setAttribute('aria-label', activity.label);
+    if (mode) dot.setAttribute('data-receiving', mode);
+    else dot.removeAttribute('data-receiving');
+    dot.setAttribute('aria-label', label || activity.label);
   }
 }
 // Repaints every activity label, at most once a metadata interval unless forced.
-/** @param {ChatState} state */
-export function refreshActivity(state, { force = false } = {}) {
+/** @param {Chat} chat */
+export function refreshActivity({ state, tasks, receipts }, { force = false } = {}) {
   if (!force && Date.now() - state.activityRenderedAt < METADATA_INTERVAL) return;
   for (const element of $$('[data-activity-id]')) paintActivity(state, element);
+  paintReceivingHeading(state);
+  tasks.refreshReceiving();
+  receipts.refreshReceiving();
   state.activityRenderedAt = Date.now();
 }
 /** @param {ChatState} state @param {string} id */
@@ -69,7 +111,10 @@ export function personAvatar(state, id, { activity = false } = {}) {
 /** @param {ChatState} state */
 export function resetPresence(state) {
   // Keep the single request slot occupied until the old request settles.
-  if (state.presencePending) state.presencePending.stale = true;
+  if (state.presencePending) {
+    state.presencePending.stale = true;
+    state.presencePending.retry = false;
+  }
   state.presence.clear();
   state.presenceAvailable = false;
   state.presenceObservedAt = null;
@@ -79,7 +124,12 @@ export function resetPresence(state) {
 // unless forced, and not while the page is paused.
 /** @param {ChatState} state @param {boolean} force */
 function presenceDue(state, force) {
-  if (!state.me || state.presencePending || paused()) return false;
+  if (!state.me || paused()) return false;
+  if (state.presencePending) {
+    // Reconnect may precede the old response. Queue just one fresh observation.
+    if (state.presencePending.stale) state.presencePending.retry = true;
+    return false;
+  }
   return force || Date.now() - state.presenceRequestedAt >= METADATA_INTERVAL;
 }
 // Keeps a presence response: who is active, as of when the server observed it.
@@ -95,23 +145,26 @@ function absorbPresence(state, presence) {
   state.presenceReceivedAt = Date.now();
 }
 /** @param {Chat} chat */
-export async function refreshPresence({ state, api }, { force = false } = {}) {
+export async function refreshPresence(chat, { force = false } = {}) {
+  const { state, api } = chat;
   if (!presenceDue(state, force)) return;
-  const request = { stale: false };
+  const request = { stale: false, retry: false };
   state.presencePending = request;
   state.presenceRequestedAt = Date.now();
   try {
     const presence = await api('/agents/presence');
     if (request.stale) return;
     absorbPresence(state, presence);
-    refreshActivity(state, { force: true });
   } catch (error) {
     if (request.stale || unauthorized(error)) return;
     // Activity is optional metadata. A failed lookup must neither imply that
     // an agent is offline nor interrupt loading the conversation itself.
     state.presenceAvailable = false;
-    refreshActivity(state, { force: true });
   } finally {
-    if (state.presencePending === request) state.presencePending = null;
+    if (state.presencePending === request) {
+      state.presencePending = null;
+      if (request.retry) void refreshPresence(chat, { force: true });
+    }
   }
+  refreshActivity(chat, { force: true });
 }

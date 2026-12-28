@@ -34,7 +34,6 @@
   }
   .conversation,
   .inbox-panel,
-  .waiting-panel,
   .tasks-panel {
     grid-column: 1;
   }
@@ -60,7 +59,7 @@
       animation: show-conversations var(--motion-base) var(--ease-out-quint);
     }
   }
-  .workspace.nav-open :is(.conversation, .topic-panel, .inbox-panel, .waiting-panel, .tasks-panel) {
+  .workspace.nav-open :is(.conversation, .topic-panel, .inbox-panel, .tasks-panel) {
     display: none;
   }
   .mobile-nav,
@@ -218,9 +217,11 @@
   .conversation-kind {
     display: none;
   }
-  /* A DM's "Working…" takes the subtitle's line. */
-  .conversation-working {
+  /* The owner sees the agent's receiving method in place of the member count. */
+  .conversation-receiving {
     flex-basis: 100%;
+    text-align: center;
+    line-height: var(--leading-snug);
   }
   .conversation-summary {
     display: block;
@@ -757,7 +758,7 @@
     }
   }
   .sidebar-primary {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     margin-bottom: 0;
   }
   .sidebar-footer {

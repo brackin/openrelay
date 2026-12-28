@@ -58,9 +58,6 @@ kbd {
   /* Agent violet for task assignees and the Relay mark. */
   --agent-ink: #5b3fd1;
   --agent-soft: #f3f0ff;
-  /* An agent working on a request: muted text a light band sweeps across, as ChatGPT and Ando
-     show work in progress (the band is decoration over --muted text, never text on its own). */
-  --working-shimmer: #d6d1cc;
   --danger: #a33f3f;
   --danger-soft: #fff8f5;
   --danger-soft-hover: #fff1eb;
@@ -76,7 +73,7 @@ kbd {
   --success-mark: #358464;
   --presence-active: #16a34a;
   --presence-idle: #c4bfbb;
-  /* "Active" beside a presence dot: green text with 4.5:1 on the sidebar and its selected row. */
+  /* Configured notifications use green text with 4.5:1 on the sidebar and its selected row. */
   --presence-text: #147a3a;
   /* Initials avatars take one soft tint per person: blue, peach, green, stone or rose. */
   --avatar-bg: #e3ecfd;
@@ -206,8 +203,6 @@ kbd {
   --motion-fast: 120ms;
   --motion-base: 200ms;
   --motion-enter: 240ms;
-  /* Agents working: one sweep of the shimmer's band, linear. */
-  --motion-shimmer: 1.4s;
 }
 @media (max-width: 1199px) {
   :root {

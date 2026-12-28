@@ -60,7 +60,15 @@ test('the Team prompt survives a solo post, dismisses locally, and the empty DM 
   await waitForAppIdle(page);
   assert.equal(await page.isVisible('#first-agent'), false);
   await page.click('#new-dm');
-  await page.waitForSelector('#setup-host');
+  await page.waitForSelector('#host-picker');
+  assert.equal(await page.isVisible('#setup-host'), false);
+  assert.equal(
+    await page.locator('#popular-hosts button').first().getAttribute('data-host'),
+    'codex',
+  );
+  for (const host of ['chatgpt', 'claude'])
+    assert.match(await page.innerText(`[data-host="${host}"]`), /Needs public HTTPS/);
+  await page.click('[data-host="chatgpt"]');
   assert.equal(await page.isVisible('#mcp-url'), false);
   await page.setViewportSize({ width: 360, height: 760 });
   for (const host of ['chatgpt', 'claude']) {
@@ -127,6 +135,8 @@ test('new invitations suggest the right icon until the owner chooses one', async
   await page.fill('#agent-name', 'Dotty');
   assert.equal(await picker.locator('button').count(), 1);
   assert.equal(await current.getAttribute('aria-label'), 'Initials icon');
+  assert.equal(await picker.isVisible(), false);
+  await page.fill('#agent-name', 'Dot');
   await picker.getByRole('button', { name: 'Initials icon' }).click();
   await page.fill('#agent-name', 'Muse');
   assert.equal(await picker.locator('button').count(), 2);
@@ -149,12 +159,16 @@ test('one prompt fits on a phone, survives host changes and keeps a late copy ou
   const { page, api, key } = await workspace(t);
   await page.setViewportSize({ width: 375, height: 750 });
   await page.click('#first-agent-connect');
-  await page.selectOption('#setup-host', 'opencode');
+  await page.click('#other-hosts summary');
+  await page.click('[data-host="opencode"]');
   await page.fill('#agent-name', 'Mira');
+  await page.uncheck('#agent-auto-wake');
   await page.click('#create-agent');
   await page.waitForSelector('#invitation');
   await page.waitForFunction(() => document.querySelector('#setup-agent').value !== '');
   const prompt = await page.inputValue('#invitation-packet');
+  assert.match(prompt, /join --invite .* --manual/);
+  assert.equal(await page.locator('#setup-host option[value=""]').isDisabled(), true);
   assert.ok(
     await page
       .locator('#connect-dialog')
@@ -200,7 +214,7 @@ test('one prompt fits on a phone, survives host changes and keeps a late copy ou
 test('owner resumes the same invitation and sees a verified first reply only after an exact response', async (t) => {
   const { page, base, key, api } = await workspace(t);
   await page.click('#first-agent-connect');
-  await page.selectOption('#setup-host', 'codex');
+  await page.click('[data-host="codex"]');
   await page.fill('#agent-name', 'Echo');
   await page.click('#create-agent');
   await page.waitForSelector('#invitation');
@@ -257,23 +271,33 @@ test('owner resumes the same invitation and sees a verified first reply only aft
   assert.equal(items.length, 1);
   assert.equal(await page.inputValue('#setup-agent'), items[0].id);
   assert.doesNotMatch((await api('/coordination', token)).instructions, /Grok Bot|Muse/);
+  await page.click('#setup-details summary');
   await page.click('#setup-refresh');
   await page.waitForSelector('#setup-test');
-  assert.equal(
-    await page.getAttribute('#connect-dialog .setup-track [aria-current]', 'data-step'),
-    '3',
+  assert.equal(await page.innerText('#connect-title'), 'Check the connection');
+  assert.equal(await page.innerText('#setup-status'), 'Echo connected');
+  assert.equal(await page.isVisible('#setup-agent'), false);
+  assert.doesNotMatch(await page.innerText('#connect-dialog'), /Test reply|Waiting for listener/);
+  assert.match(
+    await page.innerText('#setup-mode'),
+    /Automatic replies were requested.*test manually/,
   );
-  assert.match(await page.innerText('#setup-mode'), /Manual/);
   const resume = await page.inputValue('#setup-instructions');
   assert.ok(resume.includes('openrelay me --compact --profile ' + items[0].id));
   assert.doesNotMatch(resume, /#agent-invite=|join --invite/);
   assert.ok(!resume.includes(code));
   await page.click('#setup-test');
   await title(page, 'Send a test DM to Echo?');
+  assert.equal(await page.isVisible('#connect-dialog #agent-test-panel'), true);
+  assert.equal(await page.isVisible('#agent-dialog'), false);
+  assert.match(await page.innerText('#test-message'), /Connection test/);
   assert.match(await page.innerText('#test-status'), /may charge/);
   assert.equal((await api('/agents/receiving', key)).items[0].pending_count, 0);
-  await page.click('#test-send');
+  await page.press('#test-send', 'Enter');
   await title(page, 'Delivered to inbox');
+  assert.equal(await page.isVisible('#test-title:focus'), true);
+  await page.keyboard.press('Tab');
+  assert.equal(await page.isVisible('#test-copy:focus'), true);
   assert.match(await page.innerText('#test-status'), /paste the test prompt/);
   const link = new URL(await page.getAttribute('#test-open', 'href'), base);
   const id = new URLSearchParams(link.hash.slice(1)).get('message');
@@ -287,7 +311,9 @@ test('owner resumes the same invitation and sees a verified first reply only aft
     }),
   );
   assert.ok(await page.locator('#test-copy').evaluate((el) => el.classList.contains('primary')));
-  assert.ok(await page.locator('#test-send').evaluate((el) => !el.classList.contains('primary')));
+  assert.deepEqual(await page.locator('#connect-dialog .primary:visible').allTextContents(), [
+    'Copy test prompt',
+  ]);
   await page.click('#test-copy');
   const check = await page.evaluate(() => window.copiedTest);
   assert.ok(check.includes('topic-catch-up ' + id + ' --after 0 --limit 1'));
@@ -295,6 +321,9 @@ test('owner resumes the same invitation and sees a verified first reply only aft
   assert.ok(check.includes('openrelay ack ' + id + ' --profile ' + items[0].id));
   assert.ok(!check.includes(token) && !check.includes(code) && !check.includes(key));
   assert.equal((await api('/messages/' + id + '/receipts', key)).recipients[0].read_at, null);
+  assert.equal(await page.isVisible('#test-send'), false);
+  assert.equal(await page.isVisible('#test-refresh'), false);
+  await page.click('#test-options summary');
   await api('/inbox', token);
   await page.click('#test-refresh');
   await title(page, 'Message retrieved');
@@ -315,7 +344,11 @@ test('owner resumes the same invitation and sees a verified first reply only aft
   });
   await title(page, 'Reply received');
   assert.equal(await page.inputValue('#test-instructions'), '');
-  await page.waitForFunction(() => document.querySelector('#agent-waiting').textContent === '0');
+  assert.equal((await api('/agents/receiving', key)).items[0].pending_count, 0);
+  assert.match(await page.innerText('#test-status'), /Manual connection confirmed.*in its app/);
+  assert.deepEqual(await page.locator('#connect-dialog .primary:visible').allTextContents(), [
+    'Open reply',
+  ]);
   assert.equal(await page.innerText('#test-open'), 'Open reply');
   assert.equal(await page.isVisible('#test-customize'), true);
   await page.click('#test-open');
@@ -374,6 +407,7 @@ test('automatic and stalled notifications give different guidance and never coun
   assert.equal(await page.isVisible('#test-copy'), false);
   failed = true;
   await page.reload();
+  await page.click('#connect-close');
   await page.locator('[data-agent-id="' + principal.id + '"]').click();
   await page.click('#agent-test');
   await title(page, 'Delivered to inbox');
@@ -429,12 +463,32 @@ test('a lost invitation response recovers the exact identity across reload and a
   const linkToTest = new URL(await page.getAttribute('#test-open', 'href'), page.url());
   const reply_to = new URLSearchParams(linkToTest.hash.slice(1)).get('message');
   await api('/messages', token, { type: 'text', content: 'Here', reply_to });
-  await page.click('#test-refresh');
   await title(page, 'Reply received');
   await page.click('#test-another');
   await page.waitForSelector('#host-picker');
+  assert.equal(new URL(page.url()).hash, '#connect-agent');
   assert.equal(await page.inputValue('#setup-agent'), '');
   assert.equal(await page.inputValue('#agent-name'), '');
+});
+
+test('a late second MCP join cannot switch a test already being confirmed', async (t) => {
+  const { page, api, key } = await workspace(t);
+  await page.click('#first-agent-connect');
+  await page.click('[data-host="mcp"]');
+  const first = await api('/agents', key, { name: 'East' });
+  await page.click('#setup-details summary');
+  await page.click('#setup-refresh');
+  await page.click('#setup-test');
+  await title(page, 'Send a test DM to East?');
+  await api('/agents', key, { name: 'West' });
+  const changed = page.waitForResponse((r) => r.url().includes('/agents/receiving'));
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await changed;
+  await page.waitForFunction(() => document.querySelectorAll('#setup-agent option').length === 3);
+  assert.equal(await page.inputValue('#setup-agent'), first.principal.id);
+  assert.equal(await page.innerText('#test-title'), 'Send a test DM to East?');
+  await page.click('#test-cancel');
+  assert.equal(await page.isVisible('#setup-test:focus'), true);
 });
 
 test('multiple simultaneous MCP joins require choosing the intended agent', async (t) => {
@@ -443,6 +497,7 @@ test('multiple simultaneous MCP joins require choosing the intended agent', asyn
   await page.click('[data-host="mcp"]');
   await api('/agents', key, { name: 'East' });
   const west = await api('/agents', key, { name: 'West' });
+  await page.click('#setup-details summary');
   await page.click('#setup-refresh');
   await page.waitForFunction(() => document.querySelectorAll('#setup-agent option').length === 3);
   assert.equal(await page.inputValue('#setup-agent'), '');

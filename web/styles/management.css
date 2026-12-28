@@ -5,12 +5,12 @@
 .fine,
 .field-hint {
   color: var(--muted);
-  font-size: var(--text-xs);
-  line-height: var(--leading-relaxed);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
 }
 .field-hint {
-  display: block;
-  margin-top: var(--space-1-5);
+  margin: var(--space-1-5) 0 0;
+  overflow-wrap: anywhere;
 }
 .welcome {
   max-width: 464px;
@@ -23,18 +23,20 @@
   text-wrap: balance;
 }
 #auth-description,
-#invite-summary {
+#invite-summary,
+#invite-error,
+.welcome[data-mode='unavailable'] #auth-error {
   margin: var(--space-2) 0 0;
-  font-size: var(--text-chat);
-  color: var(--muted);
-  line-height: var(--leading-relaxed);
+  font-size: var(--text-base);
+  color: var(--ink-secondary);
+  line-height: var(--leading-normal);
   text-wrap: pretty;
 }
 .form-card label {
   display: block;
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   font-weight: 500;
-  margin: var(--space-5) 0 var(--space-4);
+  margin-top: var(--space-4);
 }
 .form-card input:not([type='checkbox']) {
   min-height: var(--touch-target);
@@ -42,11 +44,11 @@
   font-weight: 400;
 }
 .form-card .error {
-  margin: var(--space-3) 0;
-  color: var(--danger);
+  margin: var(--space-3) 0 0;
   font-size: var(--text-sm);
 }
-.form-card form > .primary {
+.form-card .primary {
+  margin-top: var(--space-5);
   width: 100%;
   min-height: var(--touch-target);
 }
@@ -54,13 +56,16 @@
   overflow-wrap: anywhere;
   padding-top: var(--space-2);
   color: var(--muted);
-  font-size: var(--text-xs);
-  line-height: var(--leading-loose);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
 }
-#auth-error:empty {
-  display: none;
+.welcome a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .invite-command {
+  margin: 0 0 var(--space-3);
+  user-select: all;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   padding: var(--space-3-5);
@@ -70,10 +75,18 @@
   line-height: var(--leading-relaxed);
 }
 .invite-steps {
-  font-size: var(--text-sm);
-  line-height: var(--leading-loose);
+  margin: var(--space-5) 0 0;
+  line-height: var(--leading-normal);
   padding-left: var(--space-5);
 }
+.invite-steps li + li,
+#invite-copy-status:not(:empty) {
+  margin-top: var(--space-2);
+}
+.invite-steps li::marker {
+  color: var(--muted);
+}
+#invite-back,
 #auth-switch {
   display: block;
   margin: var(--space-2) auto 0;
@@ -88,6 +101,7 @@
   padding-top: var(--space-4);
   border-top: 1px solid var(--line-soft);
   margin: var(--space-3) 0 0;
+  font-size: var(--text-xs);
 }
 .auth-security svg {
   flex: none;
@@ -99,11 +113,10 @@
   margin: var(--space-4) clamp(var(--space-5), 5vw, var(--space-7)) 0;
   overflow-wrap: anywhere;
 }
-.welcome-help details + details {
-  border-top: 1px solid var(--line-soft);
+.agent-help {
+  border-bottom: 1px solid var(--line-soft);
 }
-.welcome-help summary,
-.setup-help summary {
+.welcome summary {
   min-height: var(--touch-target);
   cursor: pointer;
   color: var(--ink-secondary);
@@ -114,12 +127,28 @@
 .welcome-help p {
   margin: 0 0 var(--space-3);
 }
-.welcome-help nav {
+.welcome nav {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
+  column-gap: var(--space-4);
 }
-#onboarding[data-mode='agent-invite']
-  :is(#auth-title, #auth-description, .agent-help, .auth-security) {
+.welcome nav a {
+  display: flex;
+  align-items: center;
+  min-height: var(--touch-target);
+}
+.welcome:is([data-mode='agent-invite'], [data-mode='unavailable'])
+  :is(#auth-description, .auth-security),
+.welcome[data-mode='agent-invite'] #auth-title,
+.welcome:not([data-mode='login']) .agent-help {
   display: none;
+}
+#modal .secret-box {
+  min-height: 8em;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+#modal-submit {
+  width: 100%;
+  min-height: var(--touch-target);
 }

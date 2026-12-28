@@ -192,12 +192,11 @@ browserTest(
       (await api('/pairings/request', null, { code, token_hash: tokenHash })).pairing.status,
       'approved',
     );
+    await page.locator('#setup-details summary').click();
     await page.locator('#setup-refresh').click();
-    await page.waitForFunction(
-      () =>
-        document.querySelector('#setup-status').textContent ===
-        'Access granted · Waiting for first inbox check',
-    );
+    await page.locator('#setup-test').waitFor();
+    assert.equal(await page.innerText('#setup-status'), 'Hermes connected');
+    assert.equal(await page.textContent('#setup-activity'), 'Waiting for first inbox check');
     assert.equal(await page.locator('#setup-notifications').isVisible(), true);
     assert.equal((await page.locator(`[data-agent-id="${hermes.id}"]`).count()) > 0, true);
     assert.equal((await api('/me', token)).principal.id, hermes.id);
@@ -448,9 +447,13 @@ test('phone setup advances the current step and keeps instructions actions in vi
   await f.start();
   await page.goto(f.base + '/agents.html');
   await page.click('#add-agent');
-  const steps = page.locator('#connect-dialog .setup-track li');
+  assert.equal(await page.isVisible('#host-picker'), true);
   await page.click('[data-host="hermes"]');
-  assert.equal(await steps.nth(1).getAttribute('aria-current'), 'step');
+  assert.equal(await page.isVisible('#host-picker'), false);
+  assert.equal(await page.isVisible('#agent-name:focus'), true);
+  assert.deepEqual(await page.locator('#connect-dialog .primary:visible').allTextContents(), [
+    'Create setup prompt',
+  ]);
   await page.keyboard.press('Escape');
   await page.locator('[data-agent-id="' + muse.principal.id + '"]').click();
   await page.click('#agent-instructions summary');

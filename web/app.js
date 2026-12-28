@@ -6,7 +6,7 @@ import { exchangeKey, restoreAccount } from './shared/browser-session.js';
 import { createAccount, SETUP_PROOF } from './shared/account-recovery.js';
 import { inviteCommand } from './settings/agent-handoff.js';
 import { closeModal, showSecret } from './shared/modal.js';
-import { $, wireSkipLink } from './shared/dom.js';
+import { $, el, wireSkipLink } from './shared/dom.js';
 import { wireSubmitShortcut } from './shared/submit-shortcut.js';
 /** @type {{ authMode: keyof typeof AUTH_MODES, destination: string | null, flow: AbortController }} */
 const state = {
@@ -22,64 +22,85 @@ wireSkipLink();
 const AUTH_MODES = {
   setup: {
     placeholder: 'Paste your setup secret',
-    'auth-title': 'Create your private workspace',
-    'auth-description': 'Start on your own. Invite people or connect agents when you’re ready.',
+    busy: 'Creating workspace…',
+    'auth-title': 'Create your workspace',
+    'auth-description':
+      'You’ll be the owner. Invite people and connect agents whenever you’re ready.',
     'key-label': 'Setup secret',
     'auth-submit': 'Create workspace',
-    'auth-switch': 'I have an invitation',
   },
   invite: {
     placeholder: 'agi_…',
-    'auth-title': 'Join the conversation',
-    'auth-description': 'Enter your name and one-time invitation code.',
+    busy: 'Joining…',
+    'auth-title': 'Join this workspace',
+    'auth-description': 'Use your invitation once. You’ll get your own key for future sign-ins.',
     'key-label': 'Invitation code',
     'auth-submit': 'Accept invitation',
     'auth-switch': 'I already have an access key',
   },
   login: {
     placeholder: 'agt_…',
-    'auth-title': 'Open your workspace',
-    'auth-description': 'Enter the access key you saved when you joined.',
+    busy: 'Signing in…',
+    'auth-title': 'Sign in to Relay',
+    'auth-description': 'Use the access key you saved when you joined.',
     'key-label': 'Access key',
-    'auth-submit': 'Open workspace',
+    'auth-submit': 'Sign in',
     'auth-switch': 'I have an invitation',
   },
 };
 // A new link supersedes the previous form, its cookie exchange and any open key dialog.
 function beginFlow() {
   state.flow.abort();
+  $('#invite-command').textContent = '';
   closeModal();
   state.flow = new AbortController();
   return state.flow.signal;
 }
 /** @param {boolean} busy */
 function submitting(busy) {
-  $('button#auth-submit').disabled = $('button#auth-switch').disabled = busy;
+  const submit = $('button#auth-submit');
+  submit.disabled = $('button#auth-switch').disabled = busy;
+  const mode = AUTH_MODES[state.authMode];
+  submit.textContent = busy ? mode.busy : mode['auth-submit'];
 }
-/** @param {keyof typeof AUTH_MODES | 'agent-invite'} mode */
+/** @param {keyof typeof AUTH_MODES | 'agent-invite' | 'unavailable'} mode */
 function showOnboarding(mode) {
-  const agentInvite = mode === 'agent-invite';
+  const agentInvite = mode === 'agent-invite',
+    unavailable = mode === 'unavailable';
   const form = $('form#auth-form'),
     skip = $('a.skip-link');
   form.reset();
-  form.hidden = agentInvite;
+  form.hidden = agentInvite || unavailable;
   skip.href = agentInvite ? '#agent-invite' : '#onboarding';
-  skip.textContent = agentInvite ? 'Skip to invitation' : 'Skip to sign-in';
+  skip.textContent = agentInvite
+    ? 'Skip to invitation'
+    : unavailable
+      ? 'Skip to retry'
+      : 'Skip to sign-in';
+  $('#boot-state').hidden = true;
+  $('#boot-retry').hidden = !unavailable;
+  $('#auth-error').textContent = '';
   $('#agent-invite').hidden = !agentInvite;
   $('#onboarding').hidden = false;
   $('#onboarding').dataset.mode = mode;
   $('#setup-help').hidden = mode !== 'setup';
-  $('#auth-switch').hidden = agentInvite || mode === 'setup';
+  $('#auth-switch').hidden = form.hidden || mode === 'setup';
 }
 /** @param {keyof typeof AUTH_MODES} mode */
 function authMode(mode) {
   state.authMode = mode;
   showOnboarding(mode);
-  $('#invite-command').textContent = '';
-  $('#auth-error').textContent = '';
   $('#setup-key-hint').hidden = mode !== 'setup';
-  const { placeholder, ...text } = AUTH_MODES[mode];
+  $('#auth-key').setAttribute(
+    'aria-describedby',
+    mode === 'setup' ? 'setup-key-hint auth-error' : 'auth-error',
+  );
+  const { placeholder, busy, ...text } = AUTH_MODES[mode];
   for (const [id, value] of Object.entries(text)) $('#' + id).textContent = value;
+  if ($('button#auth-submit').disabled) $('#auth-submit').textContent = busy;
+  if (mode === 'login' && state.destination?.startsWith('/mcp-connect.html?'))
+    $('#auth-description').textContent =
+      'Sign in as the workspace owner to review the app’s request before granting access.';
   $('#name-label').hidden = mode === 'login';
   $('input#auth-name').required = mode !== 'login';
   $('input#auth-key').placeholder = placeholder;
@@ -91,9 +112,11 @@ $('#auth-switch').addEventListener('click', () => {
   if (state.authMode === 'invite') {
     invitation = key.value;
     authMode('login');
+    key.focus();
   } else {
     authMode('invite');
     key.value = invitation;
+    $('#auth-name').focus();
   }
 });
 /** @param {import('./shared/api-client.js').ApiError} error */
@@ -109,7 +132,7 @@ function showSignInError(error) {
     state.authMode === 'setup' && error.status === 403
       ? 'That setup secret doesn’t match this server. Check the value after SETUP_SECRET= and try again.'
       : error.message;
-  if (state.authMode === 'setup') $('details#setup-help').open = true;
+  if (state.authMode === 'setup' && error.status === 403) $('details#setup-help').open = true;
 }
 // Accept a pasted .dev.vars line as well as a raw setup secret.
 function formCredential() {
@@ -131,9 +154,11 @@ async function submitForm(signal) {
     if (signal.aborted) return;
     await showSecret({
       title: 'Save your access key',
-      description: 'Save this sign-in key in a password manager. You’ll only see it once.',
+      description:
+        'You’ll need this key to sign in again. Save it in a password manager now. Relay only shows it once.',
       label: 'Access key',
       value: account.key,
+      acknowledgement: 'I’ve saved my key',
     });
     if (signal.aborted) return;
     account.forget();
@@ -188,8 +213,11 @@ function continueSession(automatic) {
       /* storage unavailable */
     }
     authMode('login');
-    $('#auth-error').textContent =
-      'That page could not open with this session. Sign in again, or open Settings.';
+    $('#auth-error').replaceChildren(
+      'That page could not open with this session. Sign in again or open ',
+      el('a', { href: '/agents.html' }, 'Settings'),
+      '.',
+    );
     return;
   }
   location.replace(target);
@@ -237,7 +265,7 @@ function linkCredentials(params) {
 // Returns whether the page is leaving.
 /** @param {URLSearchParams} params @param {boolean} credential */
 function leavesForLink(params, credential) {
-  state.destination = linkedDestination(params) ?? state.destination;
+  state.destination = linkedDestination(params);
   if (state.destination && !params.get('wake-agent') && !credential) {
     location.replace(state.destination);
     return true;
@@ -265,23 +293,40 @@ async function startUnlinked(signal) {
   continueSession(true);
 }
 /** @param {import('./shared/api-client.js').ApiError} error */
-function showBootError(error) {
+function temporaryFailure(error) {
+  return !error.status || [408, 429].includes(error.status) || error.status >= 500;
+}
+/** @param {import('./shared/api-client.js').ApiError} error @param {boolean} checking */
+function showBootError(error, checking) {
+  // An unavailable status or session endpoint tells us nothing about who can sign in.
+  // Retry only those reads, never a private link or a sign-in request.
+  if (checking && temporaryFailure(error)) {
+    showOnboarding('unavailable');
+    $('#auth-title').textContent = 'Workspace unavailable';
+    $('#auth-error').textContent = error.message;
+    return;
+  }
   let resume = false;
   try {
     resume = Boolean(sessionStorage.getItem(SETUP_PROOF));
   } catch {}
   authMode(resume ? 'setup' : 'login');
+  if (resume) {
+    $('#auth-title').textContent = 'Finish workspace setup';
+    $('#auth-description').textContent =
+      'Enter the same name and setup secret to recover your sign-in key.';
+  }
   if (error.status !== 401) $('#auth-error').textContent = error.message;
 }
 async function boot() {
   const signal = beginFlow();
-  const current = () => !signal.aborted;
   invitation = '';
   $('#onboarding').hidden = true;
+  $('#boot-state').hidden = false;
   submitting(false);
+  const params = new URLSearchParams(location.hash.slice(1));
+  const { key, agentInvite, invite, credential } = linkCredentials(params);
   try {
-    const params = new URLSearchParams(location.hash.slice(1));
-    const { key, agentInvite, invite, credential } = linkCredentials(params);
     if (leavesForLink(params, credential)) return;
     if (credential) history.replaceState(null, '', location.pathname + location.search);
     if (key) {
@@ -299,15 +344,11 @@ async function boot() {
     }
     await startUnlinked(signal);
   } catch (error) {
-    if (current()) showBootError(error);
-  } finally {
-    $('#boot-state').hidden = true;
+    if (!signal.aborted) showBootError(error, !credential);
   }
 }
-window.addEventListener('hashchange', () => {
-  state.destination = null;
-  void boot();
-});
+window.addEventListener('hashchange', boot);
+$('#boot-retry').addEventListener('click', boot);
 /** @param {string} code @param {string | null} host @param {AbortSignal} signal */
 async function showAgentInvitation(code, host, signal) {
   showOnboarding('agent-invite');
@@ -315,36 +356,43 @@ async function showAgentInvitation(code, host, signal) {
   retry.hidden = true;
   $('#invite-error').hidden = true;
   $('#invite-steps').hidden = true;
+  $('details#invite-preview').open = false;
   $('#invite-copy-status').textContent = '';
-  $('#invite-command').textContent = '';
+  $('#invite-title').textContent = 'Connect your agent';
+  $('#invite-summary').hidden = false;
   $('#invite-summary').textContent = 'Checking this invitation…';
   try {
     const resolved = await api('/pairings/resolve', { method: 'POST', data: { code } });
     if (signal.aborted) return;
     $('#invite-summary').textContent =
-      `This invitation is open until ${new Date(resolved.invitation.expires_at).toLocaleString()}. Follow the steps below to join.`;
+      `This invitation is open until ${new Date(resolved.invitation.expires_at).toLocaleString()}.`;
     $('#invite-command').textContent = inviteCommand(location.origin, code, host || '');
     $('#invite-steps').hidden = false;
   } catch (error) {
     if (signal.aborted) return;
-    const transient = !error.status || [408, 429].includes(error.status) || error.status >= 500;
-    $('#invite-summary').textContent = transient
-      ? 'Couldn’t check this invitation. Keep this tab open and retry when connected.'
-      : 'This invitation link cannot be used.';
+    const transient = temporaryFailure(error);
+    $('#invite-summary').hidden = true;
+    $('#invite-title').textContent = transient
+      ? 'Couldn’t check this invitation'
+      : 'Invitation unavailable';
     const detail = $('#invite-error');
     detail.hidden = false;
-    detail.textContent =
-      error.status === 410
-        ? 'It is invalid, already used or expired. If setup was interrupted, check the saved profile or retry the original command on the same device. Otherwise ask the owner for a new link.'
-        : error.message;
-    if (transient) {
-      // The address bar is already clear. Keep the code only for this sign-in flow.
-      retry.hidden = false;
-      retry.addEventListener('click', () => void showAgentInvitation(code, host, signal), {
-        once: true,
-        signal,
-      });
+    if (!transient) {
+      detail.textContent =
+        error.status === 410
+          ? 'This link is invalid, already used or expired. If setup stopped, check the saved profile or retry the original command on the same device. Otherwise ask the owner for a new link.'
+          : error.message;
+      return;
     }
+    // The address bar is already clear. Keep the code only for this sign-in flow.
+    detail.textContent = error.status
+      ? 'Keep this tab open and try again in a moment.'
+      : 'Keep this tab open and try again when you’re connected.';
+    retry.hidden = false;
+    retry.addEventListener('click', () => void showAgentInvitation(code, host, signal), {
+      once: true,
+      signal,
+    });
   }
 }
 $('#invite-back').addEventListener('click', () => {
@@ -352,11 +400,17 @@ $('#invite-back').addEventListener('click', () => {
   authMode('login');
 });
 $('#copy-invite-command').addEventListener('click', async () => {
+  const { signal } = state.flow;
+  const command = $('#invite-command');
   try {
-    await navigator.clipboard.writeText($('#invite-command').textContent);
-    $('#invite-copy-status').textContent = 'Copied. Run it in the invited Agent’s terminal.';
+    await navigator.clipboard.writeText(command.textContent);
+    if (!signal.aborted)
+      $('#invite-copy-status').textContent = 'Copied. Run it in the agent’s private terminal.';
   } catch {
-    $('#invite-copy-status').textContent = 'Select and copy the command above manually.';
+    if (signal.aborted) return;
+    $('details#invite-preview').open = true;
+    getSelection()?.selectAllChildren(command);
+    $('#invite-copy-status').textContent = 'Copy the selected command manually.';
   }
 });
 void boot();

@@ -31,7 +31,7 @@ const presence = operation({
   responses: AgentPresence,
   run({ env, p }) {
     if (p.kind === 'agent') fail(403, 'human_required', 'Use a signed-in workspace viewer.');
-    return reply(agentPresence(env));
+    return reply(agentPresence(env, p.kind === 'owner'));
   },
 });
 

@@ -2,13 +2,17 @@ import { readFile } from 'node:fs/promises';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { receivingConnections } from '../../../web/settings/receiving-status.js';
+import { agentStatus } from '../../../web/settings/settings-session.js';
 import { agentWake, agentWakeSummary } from '../../../web/settings/wake-status.js';
 import { importSource } from '../../../scripts/build/source-bundle.mjs';
 import { migrate, openDatabase } from '../../../server/sqlite.mjs';
 import { NativeWakeDispatcher } from '../../../server/wake-dispatcher.mjs';
 import { McpEventsService } from '../../../server/mcp-events.mjs';
 import { capturePlans } from '../../helpers/query-plans.mjs';
+
+function receivingStatusForTest(agent) {
+  return agentStatus({ ...agent, connection_state: agent.active ? 'connected' : 'disabled' }, true);
+}
 
 test('diagnostics and the Settings card read one wake status and agree', () => {
   const routine = (extra) => ({ supported: true, configured: true, ...extra });
@@ -17,7 +21,7 @@ test('diagnostics and the Settings card read one wake status and agree', () => {
   const cases = [
     [
       { native_wake: routine({ state: 'idle' }), event_wake: off },
-      'Connected',
+      'Notifications set up',
       'Receives message notifications',
     ],
     [
@@ -26,7 +30,7 @@ test('diagnostics and the Settings card read one wake status and agree', () => {
         native_wake: routine({ state: 'accepted', pending_wake_count: 2 }),
         event_wake: off,
       },
-      'Connected',
+      'Notifications set up',
       'Notifications: Request accepted — waiting for agent',
     ],
     [
@@ -40,7 +44,7 @@ test('diagnostics and the Settings card read one wake status and agree', () => {
     ],
     [
       { native_wake: off, event_wake: off },
-      'Messages wait for the next check',
+      'Checks when asked',
       'Messages wait for the next check',
     ],
     [
@@ -55,23 +59,24 @@ test('diagnostics and the Settings card read one wake status and agree', () => {
         last_checked_at: new Date().toISOString(),
         pending_count: 2,
       },
-      'Messages wait for the next check',
+      'Checks when asked',
       'Messages wait for the next check',
     ],
     // The server has no live connection; its notification envelope is not a wake-up.
     [
       { native_wake: off, event_wake: off, notification: { state: 'connected' } },
-      'Messages wait for the next check',
+      'Checks when asked',
       'Messages wait for the next check',
     ],
   ];
   for (const [fields, label, card] of cases) {
     const agent = { active: 1, pending_count: 0, ...fields };
-    assert.equal(receivingConnections(agent).label, label, JSON.stringify(fields));
+    assert.equal(receivingStatusForTest(agent).label, label, JSON.stringify(fields));
     assert.equal(agentWakeSummary(agentWake(agent)), card, JSON.stringify(fields));
   }
-  const disabled = receivingConnections({ ...cases[0][0], active: 0, pending_count: 9 });
-  assert.deepEqual(disabled, { label: 'Disabled', tone: '', details: [] });
+  const disabled = receivingStatusForTest({ ...cases[0][0], active: 0, pending_count: 9 });
+  assert.equal(disabled.label, 'Disabled');
+  assert.equal(disabled.wake, undefined);
 });
 const { receivingStatus, recordInboxCheck } = await importSource(
   "export * from './src/delivery/receiving.ts';",
@@ -254,21 +259,21 @@ test('native and MCP Events diagnostics agree with saved configuration and never
       subscriptions: [{ state: 'accepted' }],
     },
   };
-  const view = receivingConnections(agent);
-  assert.equal(view.label, 'Connected');
+  const view = receivingStatusForTest(agent);
+  assert.equal(view.label, 'Notifications set up');
   assert.equal(
-    view.details.find((item) => item.label === 'MCP Events').text,
+    view.wake.connections.find((item) => item.label === 'MCP Events').text,
     'Request accepted — waiting for agent',
   );
   assert.equal(
-    receivingConnections({ ...agent, event_wake: { supported: true, load_error: true } }).label,
+    receivingStatusForTest({ ...agent, event_wake: { supported: true, load_error: true } }).label,
     'Status unavailable',
   );
   assert.equal(
-    receivingConnections({ ...agent, event_wake: { supported: true, configured: false } }).label,
-    'Messages wait for the next check',
+    receivingStatusForTest({ ...agent, event_wake: { supported: true, configured: false } }).label,
+    'Checks when asked',
   );
-  const failed = receivingConnections({
+  const failed = receivingStatusForTest({
     ...agent,
     event_wake: null,
     native_wake: {
@@ -280,8 +285,8 @@ test('native and MCP Events diagnostics agree with saved configuration and never
     },
   });
   assert.equal(failed.label, 'Needs attention');
-  assert.equal(failed.tone, 'stale');
-  assert.equal(failed.details[0].text, 'Needs attention');
+  assert.equal(failed.wake.state, 'attention');
+  assert.equal(failed.wake.connections[0].text, 'Needs attention');
 });
 
 test('the receiving contract describes the revision used for guarded edits', async (t) => {

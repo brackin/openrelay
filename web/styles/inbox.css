@@ -1,9 +1,29 @@
-/* The Inbox reads like a conversation: one 48px heading holds the title, the Unread/All switch
-   and Mark all read, and rows sit in the transcript's centred column under its day dividers. */
+/* Questions and messages share one heading. Only messages get the read actions. */
 .inbox-heading h1:focus,
-.waiting-heading h1:focus,
+#waiting-title:focus,
 .tasks-heading h1:focus {
   outline: none;
+}
+.inbox-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-3);
+}
+.inbox-actions:not(:has(button:not([hidden]))) {
+  display: none;
+}
+.inbox-actions .inbox-mark {
+  margin-left: auto;
+}
+.missed-messages {
+  gap: var(--space-1-5);
+  font-size: var(--text-sm);
+}
+.missed-messages svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.8;
 }
 .inbox-mark:not(:disabled):hover {
   background: var(--accent-tint);
@@ -12,8 +32,7 @@
 .inbox-mark:disabled {
   color: var(--muted);
 }
-.inbox-scroll,
-.waiting-scroll {
+.inbox-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -22,8 +41,7 @@
   scrollbar-gutter: stable both-edges;
   padding: var(--space-4) var(--space-6) var(--space-6);
 }
-.inbox-feed,
-.waiting-feed {
+.inbox-feed {
   width: 100%;
   max-width: var(--chat-column);
   margin: 0 auto;
@@ -31,6 +49,18 @@
 .inbox-list {
   container: inbox-list / inline-size;
   width: 100%;
+}
+.inbox-updates summary {
+  width: fit-content;
+  margin-left: calc(var(--avatar-message) + var(--message-gap) + var(--space-3));
+  padding-block: var(--space-2);
+  overflow-wrap: anywhere;
+  color: var(--ink-secondary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.inbox-updates summary:hover {
+  color: var(--accent);
 }
 .inbox-list > .message-day-divider {
   margin: var(--space-3) 0 var(--space-1-5);
@@ -208,24 +238,13 @@
   line-height: var(--leading-normal);
 }
 @media (max-width: 720px) {
-  .inbox-heading,
-  .waiting-heading {
+  .inbox-heading {
     gap: var(--space-1);
   }
-  /* On a phone Mark all read keeps its name for assistive tech and shows its icon. */
-  .inbox-mark-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
   .inbox-mark {
-    padding: 0;
+    padding-inline: var(--space-1);
   }
-  .inbox-scroll,
-  .waiting-scroll {
+  .inbox-scroll {
     padding: var(--space-3) var(--space-3-5) var(--space-6);
   }
   .inbox-item,
@@ -239,9 +258,30 @@
   .inbox-item-heading {
     gap: var(--space-1-5);
   }
+  .inbox-updates summary {
+    margin-left: calc(var(--avatar-message) + var(--message-gap));
+  }
+}
+@media (max-width: 440px) {
+  .inbox-filters button {
+    gap: var(--space-1);
+    padding-inline: var(--space-1-5);
+  }
+}
+@media (max-width: 359px) {
+  /* A compact heading keeps all three filters and their counts at the narrowest widths. */
+  .inbox-heading:has(#waiting-link:not([hidden])) h1 {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
 }
 @media (pointer: coarse), (max-width: 720px) {
-  .inbox-mark {
+  .inbox-updates summary,
+  .inbox-mark,
+  .missed-messages {
     min-width: var(--touch-target);
     min-height: var(--touch-target);
   }

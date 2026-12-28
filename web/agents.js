@@ -2,18 +2,10 @@
 // Settings page controller (/agents.html): sections for agents (#agent=, #connect-agent, #wake-agent=,
 // owner diagnostics at #receiving), shared instructions (#instructions) and Workspace (#access).
 import { onSignedOut } from './shared/api-client.js';
-import { disableControls, profileIcon, keepFocus, tree } from './settings/settings-content.js';
-import {
-  state,
-  api,
-  isOwner,
-  dateText,
-  setError,
-  agentsByName,
-  agentStatus,
-  activity,
-} from './settings/settings-session.js';
-import { readReceiving } from './settings/receiving-status.js';
+import { disableControls, profileIcon } from './settings/settings-content.js';
+import { state, api, isOwner, dateText, setError } from './settings/settings-session.js';
+import { AgentDirectory, readReceiving } from './settings/receiving-status.js';
+import { AgentMailbox } from './settings/agent-mailbox.js';
 import { badge, resetPreferences } from './settings/settings-preferences.js';
 import { AgentConnection } from './settings/agent-connection.js';
 import { AgentDetails } from './settings/agent-details.js';
@@ -22,7 +14,7 @@ import * as access from './settings/access.js';
 import { forgetIdentityDrafts } from './chat/draft-store.js';
 import { SharedInstructions } from './settings/shared-instructions.js';
 import { WakeDialog } from './settings/wake-dialog.js';
-import { $, el, button, icon, wireSkipLink } from './shared/dom.js';
+import { $, wireSkipLink } from './shared/dom.js';
 import { watchPage } from './shared/pwa.js';
 import { wireSubmitShortcut } from './shared/submit-shortcut.js';
 wireSubmitShortcut();
@@ -54,7 +46,8 @@ const connection = new AgentConnection({
   setBusy,
   refresh: reload,
   handleError,
-  openAgent: (agent, test) => details.openAgent(agent, test),
+  openAgent: (agent) => details.openAgent(agent),
+  test: () => details.agentTest,
   notify,
 });
 const details = new AgentDetails({
@@ -62,8 +55,33 @@ const details = new AgentDetails({
   renderAgents,
   notify,
   keys: access.showAgentKeys,
+  mailbox: (agent) => openMailbox(agent, true),
   connect: (agent, mode) => connection.openConnection(agent, mode),
 });
+const directory = new AgentDirectory({
+  openAgent: (agent) => details.openAgent(agent),
+  openMailbox,
+});
+const mailbox = new AgentMailbox({
+  api,
+  avatar: profileIcon,
+  onBack(id, fromDetails) {
+    $('#agents-section').hidden = false;
+    const agent = state.agents.find((item) => item.id === id);
+    if (agent && fromDetails) {
+      details.openAgent(agent);
+      $('#agent-mailbox').focus();
+    } else {
+      const row = $(`[data-mailbox-agent="${CSS.escape(id)}"]`);
+      (row ?? $('#receiving:not([hidden]) [aria-pressed="true"]') ?? $('#add-agent')).focus();
+    }
+  },
+});
+/** @param {Agent} agent */
+function openMailbox(agent, fromDetails = false) {
+  $('#agents-section').hidden = true;
+  mailbox.open(agent, fromDetails);
+}
 // Without a message, sends the person to the one sign-in page, which returns here afterwards.
 function showSignedOut(message = '') {
   shared.reset();
@@ -76,6 +94,8 @@ function showSignedOut(message = '') {
   state.observedAt = 0;
   showCapacity([]);
   access.reset();
+  directory.filter = 'all';
+  mailbox.reset();
   details.reset();
   connection.reset();
   wakeDialog.reset();
@@ -97,57 +117,10 @@ function handleError(error, scope = 'action') {
   else setError(error.message, scope);
 }
 
-/** @param {Agent} agent */
-function agentRow(agent) {
-  const { label, help } = agentStatus(agent);
-  const row = button(
-    '',
-    {
-      class: 'agent-name-button',
-      'data-agent-id': agent.id,
-      'data-agent-action': 'details',
-      'aria-haspopup': 'dialog',
-    },
-    () => details.openAgent(agent),
-  );
-  const subtitle = el(
-    'span',
-    'agent-activity',
-    agent.connection_state === 'connected' ? activity(agent) : help,
-  );
-  const stamp = agent.last_checked_at ?? agent.last_sent_at;
-  if (stamp) subtitle.title = dateText(stamp);
-  const pending = agent.pending_count;
-  if (state.statusLoaded && pending) subtitle.append(' · ' + pending + ' waiting');
-  const status = el('span', 'agent-delivery', label);
-  if (label === 'Needs attention') status.classList.add('attention');
-  if (label === 'Automatic') status.classList.add('automatic');
-  return tree(
-    el('article', 'agent-card'),
-    tree(
-      row,
-      profileIcon(agent),
-      tree(el('span', 'agent-info'), el('strong', '', agent.name), subtitle),
-      status,
-      icon('m9 5 7 7-7 7'),
-    ),
-  );
-}
 function renderAgents() {
-  const list = $('#agent-list'),
-    toggle = $('input#show-archived');
-  const all = agentsByName(),
-    active = all.filter((agent) => !agent.archived_at);
-  const archived = all.length !== active.length;
-  if (!archived) toggle.checked = false;
-  $('.show-archived').hidden = !archived;
-  const visible = toggle.checked ? all : active;
-  keepFocus(list, 'data-agent-id', () => list.replaceChildren(...visible.map(agentRow)));
-  $('#agent-count').textContent = state.statusLoaded ? String(active.length) : '–';
-  $('#no-agents').hidden = !state.statusLoaded || visible.length > 0;
+  directory.render();
   if ($('dialog#connect-dialog').open) connection.updateSetupProgress();
   details.updateAgentDetail();
-  if (!$('#receiving').hidden) access.receivingPage.render();
 }
 /** @param {boolean} value */
 function setBusy(value) {
@@ -188,7 +161,7 @@ async function refreshAgents(current) {
     showCapacity(snapshot.full_channels);
     state.observedAt = snapshot.observedAt || Date.now();
     state.statusLoaded = true;
-    if (paused() && settingsView() === 'receiving') {
+    if (paused() && directory.expanded) {
       markReceivingUnavailable();
       return false;
     }
@@ -257,9 +230,10 @@ async function refresh({ force = false } = {}) {
   }
 }
 function scheduleRefresh() {
-  const diagnostics = settingsView() === 'receiving';
-  const delay = diagnostics ? 15000 : 20000;
-  retryDelay = diagnostics && !state.statusLoaded ? Math.min((retryDelay || delay) * 2, 300000) : 0;
+  const showDiagnostics = directory.expanded;
+  const delay = showDiagnostics ? 15000 : 20000;
+  retryDelay =
+    showDiagnostics && !state.statusLoaded ? Math.min((retryDelay || delay) * 2, 300000) : 0;
   refreshTimer = window.setTimeout(
     () => {
       if (!paused()) void details.agentTest.inspect();
@@ -273,25 +247,30 @@ const views = {
   agents: ['agents-section', 'agents-tab'],
   instructions: ['instructions', 'instructions-tab'],
   access: ['access', 'access-tab'],
-  receiving: ['receiving', 'agents-tab'],
 };
 /** @returns {keyof typeof views} */
 function settingsView() {
-  if (location.hash === '#access' || (location.hash === '#receiving' && isOwner()))
-    return /** @type {'access' | 'receiving'} */ (location.hash.slice(1));
+  if (location.hash === '#access') return 'access';
   return isOwner() && location.hash !== '#instructions' ? 'agents' : 'instructions';
 }
-function renderSettingsView(navigate = false) {
-  const view = settingsView(),
-    [panelId, tab] = views[view],
-    panel = $('#' + panelId),
-    entering = navigate && panel.hidden;
-  for (const [name, [section]] of Object.entries(views)) $('#' + section).hidden = name !== view;
+/** @param {keyof typeof views} view */
+function selectSection(view) {
   $('#agents-tab').hidden = !isOwner();
-  for (const id of ['agents-tab', 'instructions-tab', 'access-tab']) {
-    if (id === tab) $('#' + id).setAttribute('aria-current', 'page');
-    else $('#' + id).removeAttribute('aria-current');
+  for (const [name, [section, tab]] of Object.entries(views)) {
+    $('#' + section).hidden = name !== view;
+    if (name === view) $('#' + tab).setAttribute('aria-current', 'page');
+    else $('#' + tab).removeAttribute('aria-current');
   }
+  if (mailbox.agent) $('#agents-section').hidden = true;
+}
+function renderSettingsView(navigate = false) {
+  if (navigate && mailbox.agent) mailbox.reset();
+  const view = settingsView(),
+    [panelId] = views[view],
+    panel = $('#' + panelId),
+    changed = directory.showDiagnostics(),
+    entering = navigate && (panel.hidden || changed);
+  selectSection(view);
   // Only a section change moves the reader. A link to an agent’s keys can then focus that row.
   if (entering) {
     window.scrollTo(0, 0);
@@ -347,7 +326,7 @@ async function consumeWakeLink() {
 wireSkipLink();
 window.addEventListener('hashchange', () => {
   void routeSettings();
-  if (settingsView() === 'receiving' || retryDelay) void refresh();
+  if (directory.expanded || retryDelay) void refresh();
 });
 async function boot() {
   const epoch = state.epoch;
@@ -378,7 +357,10 @@ async function boot() {
     if (epoch === state.epoch) showSignedOut(error.status === 401 ? '' : error.message);
   }
 }
-$('#show-archived').addEventListener('change', () => renderAgents());
+$('#agents-tab').addEventListener('click', () => {
+  // A second click on the current tab does not fire hashchange.
+  if (mailbox.agent && location.hash === '#agents') renderSettingsView(true);
+});
 $('#retry-refresh').addEventListener('click', () => {
   setError();
   void reload();
@@ -392,7 +374,7 @@ refreshButton.addEventListener('click', () => void refresh());
 function resumeSettings() {
   if (paused()) {
     clearTimeout(refreshTimer);
-    if (state.statusLoaded && settingsView() === 'receiving') {
+    if (state.statusLoaded && directory.expanded) {
       markReceivingUnavailable();
       renderAgents();
     }

@@ -74,7 +74,8 @@ test('new local MCP invitation separates the executable config from the private 
   page.setDefaultTimeout(7500);
   await f.start();
   await page.goto(base + '/agents.html#connect-agent');
-  await page.selectOption('#setup-host', 'opencode');
+  await page.click('#other-hosts summary');
+  await page.click('[data-host="opencode"]');
   await page.waitForSelector('#agent-name');
   assert.equal(await page.isVisible('#local-config'), false);
   await page.fill('#agent-name', 'Desk');

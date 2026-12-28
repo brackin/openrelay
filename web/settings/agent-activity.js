@@ -1,7 +1,20 @@
 // @ts-check
 // Recent actions show activity, independent of whether the agent is running.
-/** @typedef {{id:string, active?:boolean|number, last_active_at?:string|null}} Presence */
+/** @typedef {import('../types.js').AgentPresence['items'][number]['receiving']} Receiving */
+/** @typedef {{id:string, active?:boolean|number, last_active_at?:string|null, receiving?: Receiving}} Presence */
 import { elapsedLabel } from '../shared/time.js';
+const receivingLabels = {
+  manual: 'Checks when asked',
+  configured: 'Notifications set up',
+  attention: 'Needs attention',
+};
+/** @param {unknown} value @returns {value is NonNullable<Receiving>} */
+export const isReceiving = (value) =>
+  typeof value === 'string' && Object.hasOwn(receivingLabels, value);
+/** @param {Receiving} status */
+export const receivingLabel = (status) =>
+  isReceiving(status) ? receivingLabels[status] : 'Status unavailable';
+
 const ACTIVE_WINDOW = 2 * 60 * 1000;
 const ACTIVITY_NOTE =
   'Based on messages, reactions, and handled messages on Relay. This does not confirm the agent is currently running; inbox checks do not count.';
@@ -49,8 +62,7 @@ export function agentActivity(record, { available = false, now = Date.now() } = 
   return activitySince(timestamp, now);
 }
 
-// Use the server observation time so a skewed device clock cannot turn an old
-// activity timestamp into a green dot. Keep aging between metadata requests.
+// Use server time for recent actions even on a skewed device clock, and age them between reads.
 /** @param {string|null} observedAt @param {number} receivedAt */
 export function activityClock(observedAt, receivedAt, now = Date.now()) {
   const observed = typeof observedAt === 'string' ? Date.parse(observedAt) : NaN;

@@ -29,9 +29,11 @@ test('saved links preserve onboarding, route conversations to main chat, and cle
     })
   ).message;
   await page.goto(base + '/#agent-invite=' + encodeURIComponent(invite.pairing.code));
-  await page.locator('#invite-command').waitFor({ state: 'visible' });
+  await page.locator('#copy-invite-command').waitFor({ state: 'visible' });
   assert.equal(new URL(page.url()).pathname, '/manage.html');
   assert.equal(await page.locator('#auth-form').isHidden(), true);
+  assert.equal(await page.locator('#invite-command').isHidden(), true);
+  await page.locator('#invite-preview summary').click();
   assert.match(await page.locator('#agent-invite').innerText(), /openrelay join --invite/);
   // A retired owner sign-in link only opens the ordinary sign-in form.
   await page.goto(base + '/manage.html#owner-login=retired-link');

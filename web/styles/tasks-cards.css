@@ -196,17 +196,6 @@
   .tasks-panel.has-task .tasks-layout {
     grid-template-columns: minmax(240px, 1fr) minmax(340px, 46%);
   }
-  /* In the narrow split view, a deadline and a long name can crowd out the entire title. */
-  .tasks-panel.has-task .task-row:has(.task-row-due) {
-    grid-template-columns: 16px minmax(0, 1fr);
-    row-gap: var(--space-1);
-  }
-  .tasks-panel.has-task .task-row-meta:has(.task-row-due) {
-    grid-column: 2;
-    justify-self: start;
-    max-width: 100%;
-    font-size: var(--text-xs);
-  }
   .task-detail-body {
     padding: var(--space-5);
   }
@@ -215,11 +204,27 @@
   .tasks-panel.has-task .tasks-layout {
     grid-template-columns: minmax(0, 1fr);
   }
-  .tasks-panel.has-task .tasks-list {
+  /* In one pane, the task itself owns the toolbar. Back restores the list and its filters. */
+  .tasks-panel.has-task .tasks-list,
+  .tasks-panel.has-task .tasks-heading,
+  .task-detail-close {
     display: none;
+  }
+  .task-detail-heading {
+    padding-inline: var(--space-2);
+    background: var(--surface);
+  }
+  .task-detail-back {
+    display: inline-flex;
+    gap: var(--space-1);
+    margin: 0;
+    padding-inline: var(--space-1) var(--space-2);
+    color: var(--ink);
+    font-size: var(--text-base);
   }
   .task-detail {
     border-left: 0;
+    background: var(--surface);
   }
   .task-detail-body {
     max-width: 640px;
@@ -233,13 +238,7 @@
   .tasks-list {
     padding: var(--space-3) var(--space-2) var(--space-6);
   }
-  .task-row-meta {
-    max-width: 150px;
-    gap: var(--space-2);
-    font-size: var(--text-xs);
-  }
-  /* On phones the avatar and New task icon retain their accessible labels. */
-  .task-row-owner > span:last-child,
+  /* The New task icon retains its accessible label. */
   .tasks-new > span {
     position: absolute;
     width: 1px;
@@ -289,7 +288,7 @@
     justify-content: flex-end;
   }
   .task-detail-body {
-    padding: var(--space-5) var(--pane-gutter);
+    padding: var(--space-5) var(--space-4);
   }
   .task-facts {
     grid-template-columns: 104px minmax(0, 1fr);
@@ -355,14 +354,9 @@
   display: none;
 }
 @media (pointer: coarse), (max-width: 720px) {
-  /* Touch: 16px text so focus never zooms, and a pill tall enough to tap. */
-  .task-dialog.task-editor .task-compose > textarea.task-details-field,
-  .task-dialog.task-editor .task-assignee > select {
+  /* Match the shared touch controls so focus never zooms. */
+  .task-dialog.task-editor .task-compose > textarea.task-details-field {
     font-size: var(--text-lg);
-  }
-  .task-assignee {
-    height: var(--touch-target);
-    padding: 0 var(--space-3) 0 var(--space-2);
   }
   .message-action-touch {
     display: inline-flex;
@@ -382,7 +376,8 @@
     display: none;
   }
   .task-list-back,
-  .task-list-more {
+  .task-list-more,
+  .task-history summary {
     min-height: var(--touch-target);
   }
 }

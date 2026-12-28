@@ -3,6 +3,7 @@ import { messagePosted, savedDrafts } from '../../helpers/chat-browser.mjs';
 import assert from 'node:assert/strict';
 import {
   browserTest,
+  holdRequest,
   waitForAppIdle,
   dispatchOnline,
   topicButton,
@@ -160,6 +161,36 @@ browserTest(
       beforeFreshCheck + 1,
       'the explicit refresh adds one lookup without repeating the stale request',
     );
+  },
+);
+
+browserTest(
+  'reconnecting behind a stalled presence read queues a single replacement when it settles',
+  async ({ page, start, send, owner, muse }, t) => {
+    const direct = await send(owner, 'Please review', { to: [muse.principal.id] });
+    await start('thread=' + direct.thread_id);
+    const heading = page.locator('#thread-receiving');
+    await heading.waitFor();
+    const path = '/api/v1/agents/presence';
+    const held = await holdRequest(page, '**' + path);
+    t.after(() => held.release());
+    let reads = 0;
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === path) reads++;
+    });
+    await dispatchOnline(page);
+    const stale = await held.requested;
+    await waitForAppIdle(page, stale);
+    // Keep the old response in flight across the network change.
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await heading.waitFor({ state: 'hidden' });
+    for (let i = 0; i < 2; i++) await dispatchOnline(page);
+    await waitForAppIdle(page, stale);
+    assert.equal(reads, 1, 'no overlapping presence reads');
+    held.release();
+    await waitForAppIdle(page);
+    assert.equal(reads, 2, 'the foreground refresh does not wait for a later sync');
+    assert.equal(await heading.isVisible(), true);
   },
 );
 

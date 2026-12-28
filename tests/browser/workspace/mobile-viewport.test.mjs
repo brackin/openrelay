@@ -411,19 +411,20 @@ test('a keyboard over the drawer or rail leaves the full menu scrollable', async
 test('the short landscape menu fits workspace actions, channels and sign out', async (t) => {
   const { page } = await phone(t);
   await page.locator('#open-nav').tap();
+  await page.locator('#inbox-link').tap();
   await page.locator('#missed-messages').waitFor();
+  await page.locator('#inbox-open-nav').tap();
   for (const size of [short, [594, 406], [568, 320], folded]) {
     await resize(page, size);
+    await page.locator('#close-nav').tap();
+    for (const selector of ['#waiting-link', '#missed-messages']) {
+      await assertVisible(page, selector);
+      assert.ok((await page.locator(selector).boundingBox()).height >= 44);
+    }
+    await page.locator('#inbox-open-nav').tap();
     const list = await page.locator('.sidebar-lists').boundingBox();
     assert.ok(list.height >= 100, 'channel list height at ' + size + ' was ' + list.height);
-    for (const selector of [
-      '#tasks-link',
-      '#inbox-link',
-      '#waiting-link',
-      '#missed-messages',
-      '#team-link',
-      '#logout',
-    ]) {
+    for (const selector of ['#tasks-link', '#inbox-link', '#team-link', '#logout']) {
       await assertVisible(page, selector);
       assert.ok((await page.locator(selector).boundingBox()).height >= 44);
     }

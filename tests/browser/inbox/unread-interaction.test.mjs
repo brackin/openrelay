@@ -30,6 +30,7 @@ browserTest(
       'other conversations stay unread',
     );
     await page.locator(`[data-action="open-topic"][data-id="${root.id}"] .unread-badge`).waitFor();
+    await page.locator('#inbox-link').click();
     await page.locator('#missed-messages').click();
     await page.locator(`#topic-messages [data-message="${reply.id}"]`).waitFor();
     await waitForUnread(
@@ -38,13 +39,14 @@ browserTest(
       'opening the thread marks its reply seen',
     );
     await page.waitForFunction(() => !document.querySelector('#team-link .conversation-unread'));
+    await page.locator('#inbox-link').click();
     await page.locator('#missed-messages').click();
     await waitForUnread(
       f,
       (items) => !items.length,
       'opening the direct conversation marks it seen',
     );
-    await page.locator('#missed-messages').waitFor({ state: 'hidden' });
+    await page.locator('#missed-messages[hidden]').waitFor({ state: 'attached' });
     assert.equal(
       (await f.status(root)).readers.length,
       0,
@@ -83,11 +85,12 @@ browserTest(
       await page.locator(`#messages .message[data-message="${report.id}"]`).innerText(),
       /Build report/,
     );
+    await page.locator('#inbox-link').click();
     await page.locator('#missed-messages').click();
     const json = page.locator(`#messages .message[data-message="${card.id}"] pre`);
     assert.deepEqual(JSON.parse(await json.textContent()), card.content);
     await waitForUnread(f, (items) => !items.length, 'Jump to unread reaches the old Wiki card');
-    await page.locator('#missed-messages').waitFor({ state: 'hidden' });
+    await page.locator('#missed-messages[hidden]').waitFor({ state: 'attached' });
     assert.equal(await page.locator('#workspace-error').isVisible(), false);
   },
 );
@@ -128,6 +131,7 @@ browserTest(
     await page.evaluate(() => {
       window.holdResize = true;
     });
+    await page.locator('#inbox-link').click();
     await page.locator('#missed-messages').click();
     const target = page.locator(`#messages .message[data-message="${first.id}"]:focus`);
     await target.waitFor({ state: 'attached' });
@@ -177,6 +181,7 @@ browserTest(
       },
     );
     try {
+      await page.locator('#inbox-link').click();
       await page.locator('#missed-messages').click();
       await waiting.promise;
       assert.equal(
