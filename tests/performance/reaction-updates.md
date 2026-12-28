@@ -4,27 +4,28 @@ The [benchmark](reaction-updates.mjs) times authenticated reads through the buil
 
 ## Reproduce
 
-Follow the [comparison setup](README.md) with Node 24. Build the candidate and a clean checkout of `d7639ac` with the same [benchmark helpers](README.md#shared-timing). Alternate the order of the two builds on successive runs.
+Follow the [comparison setup](README.md) with Node 24. Build the candidate and a clean checkout of `8aa0593` with the same [benchmark helpers](README.md#shared-timing). Alternate the order of the two builds on successive runs.
 
 ```sh
 node tests/performance/reaction-updates.mjs
 node --test tests/core/chat/reactions.test.mjs
 ```
 
-Pass `none`, `light` or `dense` to the benchmark for one workload. All three start with 50,000 Team messages split evenly across four authors.
+Pass a workload name to run a single case. The first three cases start with 50,000 Team messages split evenly across four authors. The sparse case starts with 50,000 messages by the viewer and 5,000 by another author. Only the other author receives reactions.
 
 | Workload | Reaction events | Pending deliveries for the viewer |
 | --- | ---: | ---: |
 | `none` | 0 | 1 |
 | `light` | 1,351, one per 37 messages | 1 |
 | `dense` | 150,000, three per message | 0 |
+| `sparse` | 5,000, all on the other author's messages | 1 |
 
-The first two add one addressed message. The current cursor is the global maximum. The saved cursor comes from the viewer's feed, with a few unrelated events still ahead of it. The dense run also checks a new viewer before posting, after one post, after receiving one reaction and after adding 12,500 more posts with no further reactions. This exposes the cost of searching a busy workspace for an infrequent recipient.
+Every case except `dense` adds one addressed message. The current cursor is the global maximum. The saved cursor comes from the viewer's feed. It stays at zero in the sparse case, so each wake checks the same 5,000-event range. The dense run also checks a new viewer before posting, after one post, after receiving one reaction and after adding 12,500 more posts with no further reactions. This exposes the cost of searching a busy workspace for an infrequent recipient.
 
 ## Query plans
 
-The original query required a temporary sort and probed the reaction index for each authored message even with a current cursor. A primary-key lookup now checks for newer events. When at most 256 sequence numbers remain, the event range covers the whole request. For longer ranges, an indexed check for a 257th authored message keeps short histories on the sender indexes.
+Before migration 0076, a sparse result could make each Inbox read search the 256 newest events and then probe the reaction index once for every message the viewer had written. The sparse fixture exercises this case even when the viewer supplies the last saved cursor.
 
-For longer histories SQLite searches up to 256 sequence numbers from the newest event or from the supplied cursor. This fits a 50-item page plus a lookahead when roughly one in five events qualifies. If the range cannot supply the required rows, the sender indexes answer the full query. A long history with few relevant events can still require a probe per authored message plus the bounded search. Gaps from deleted channels can also trigger this fallback.
+The server checks the latest event by primary key. If the cursor is current, the read ends there. Otherwise SQLite seeks the author's range in [`reaction_author_events`](../../migrations/0076_reaction_authors.sql) in either direction. The index contains one pointer per reaction event from another person. The sparse fixture has zero matching pointers for the viewer. Events on messages in conversations the author has since left can still require membership checks.
 
-The [regression tests](../core/chat/reactions.test.mjs) check both query plans, membership, self-reactions, gaps and exact decimal cursors. Only an additional visible event can set `has_more` on a forward page. The recent page always returns `has_more: false`.
+The [regression tests](../core/chat/reactions.test.mjs) check the query plans, backfill, deletion, membership, self-reactions, gaps and 64-bit cursors. The server verifies the sender and current membership before applying the page limit. Only an additional visible event can set `has_more` on a forward page. The recent page always returns `has_more: false`.

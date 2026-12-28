@@ -408,7 +408,38 @@ test('the last human contribution is bounded by the claimed input and its own to
   }
 });
 
-test('a claim can stop at the newest eligible human without scanning the channel or sorting a topic', async (t) => {
+test('a claim uses sequence order across humans even when timestamps tie and a sender left', async (t) => {
+  const f = await conversationFixture(t);
+  const root = await f.createMessage({ thread_id: 'thr_team' }, f.b);
+  const agentOnly = await f.createMessage({ reply_to: root.id }, f.b);
+  const person = await f.identity('other_human', 'human');
+  f.db
+    .prepare("INSERT INTO thread_members(thread_id,principal_id) VALUES('thr_team',?)")
+    .run(person.id);
+  const owner = await f.createMessage({ reply_to: root.id }, f.owner);
+  const human = await f.createMessage({ reply_to: root.id }, person);
+  const tail = await f.createMessage({ reply_to: root.id }, f.b);
+  await f.createMessage({ reply_to: root.id }, f.owner);
+  f.db.prepare("UPDATE messages SET created_at='2026-01-01T00:00:00.000Z'").run();
+  f.db
+    .prepare("DELETE FROM thread_members WHERE thread_id='thr_team' AND principal_id=?")
+    .run(person.id);
+  for (const [input, epoch] of [
+    [agentOnly, 0],
+    [owner, owner.seq],
+    [human, human.seq],
+    [tail, human.seq],
+  ]) {
+    assert.equal(await claim(f, input, f.a, crypto.randomUUID()), 'claimed');
+    assert.equal(
+      f.db.prepare('SELECT human_seq FROM delivery_turns WHERE message_seq=?').get(input.seq)
+        .human_seq,
+      epoch,
+    );
+  }
+});
+
+test('a claim seeks the last reply per human without walking agent-only topic history', async (t) => {
   const f = await conversationFixture(t);
   const root = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
   const input = await f.createMessage({ reply_to: root.id }, f.b);
@@ -425,6 +456,9 @@ test('a claim can stop at the newest eligible human without scanning the channel
     .all()
     .map((row) => row.detail)
     .join('\n');
-  assert.match(plan, /SEARCH .* USING INDEX messages_topic /);
-  assert.doesNotMatch(plan, /SCAN |TEMP B-TREE/);
+  assert.match(
+    plan,
+    /SEARCH .* USING INDEX messages_sender_topic \(sender_id=\? AND topic_root_id=\? AND (?:rowid|seq)<\?\)/,
+  );
+  assert.doesNotMatch(plan, /SCAN m\b|TEMP B-TREE/);
 });

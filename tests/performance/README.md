@@ -22,6 +22,7 @@ To measure a change, build the last known good version and the candidate in sepa
 | When does a stored wake become deliverable? | [Deadlines](wake-deadlines.md) and [callback concurrency](wake-slots.md) |
 | How long does a warm listener take to prompt the agent and save its reply? | [Native reply latency](reply-latency.md) |
 | How much work does an MCP poll do while a receiver is busy or retrying? | [MCP event backlog](mcp-event-backlog.md) |
+| How much does unrelated history cost hosted MCP receivers? | [Hosted wake costs](hosted-wake.md) |
 | How much time does the first inbox wake add? | [First inbox page](wake-start.md) |
 | How many SQLite commits does a batch need? | [Acknowledgments and rollback](batch-ack.md) |
 | How much do unrelated agents affect closing a topic? | [Topic closure and delivery settlement](topic-close.md) |

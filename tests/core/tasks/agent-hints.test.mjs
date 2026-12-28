@@ -103,3 +103,43 @@ test('attention-only reads skip quiet history while ordinary reads keep it', asy
   assert.equal((await call('/probe?attention_only=1', b)).data.pending, false);
   assert.deepEqual(await inbox('?include_acked=1&attention_only=1'), [addressed.id]);
 });
+
+test('warm MCP wakes reuse only the viewer’s current task hints across chat writes', async (t) => {
+  const f = await conversationFixture(t);
+  const { db, a, b, owner } = f;
+  await f.call('/channels', a);
+  await f.call('/channels', b);
+  const group = (await f.createMessage({ to: [a.id] }, owner)).thread_id;
+  db.prepare(`INSERT INTO workspace_tasks(id,title,requester_id,thread_id,available_to_agents,revision,created_at,updated_at,updated_by)
+    VALUES('offer','Review','owner',?,1,1,'now','now','owner')`).run(group);
+  const prepare = db.prepare.bind(db);
+  let scans = 0;
+  db.prepare = (sql) => {
+    const statement = prepare(sql);
+    if (sql.includes('FROM workspace_tasks') && sql.includes('available_to_agents')) {
+      const all = statement.all.bind(statement);
+      statement.all = (...args) => {
+        scans++;
+        return all(...args);
+      };
+    }
+    return statement;
+  };
+  const hints = async (agent) =>
+    (
+      await mcpCall(f, agent.key, 'start', { attention_only: true })
+    ).structuredContent.inbox.task_updates.items.map((row) => row.title);
+  assert.deepEqual(await hints(a), ['Review']);
+  assert.deepEqual(await hints(b), []);
+  const initial = scans;
+  assert.ok(initial >= 2);
+  await f.createMessage({ thread_id: 'thr_team' }, owner);
+  assert.deepEqual(await hints(a), ['Review']);
+  assert.deepEqual(await hints(b), []);
+  assert.equal(scans, initial);
+  db.exec("UPDATE workspace_tasks SET title='Edited',revision=2");
+  assert.deepEqual(await hints(a), ['Edited']);
+  db.prepare('DELETE FROM thread_members WHERE thread_id=? AND principal_id=?').run(group, a.id);
+  assert.deepEqual(await hints(a), []);
+  assert.deepEqual(await hints(b), []);
+});

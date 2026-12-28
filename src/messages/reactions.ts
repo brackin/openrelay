@@ -172,49 +172,26 @@ function updateRows(env: Env, { id }: Principal, query: UpdateQuery) {
   const after = BigInt(query.after ?? '0');
   const last = latestEvent(env, id, after);
   if (last === after) return [];
-  // CROSS JOIN keeps the chosen table outermost. Both plans apply the same visibility rules.
-  const read = (first: 'events' | 'messages', low: bigint, high: bigint) =>
-    many(
-      DB,
-      isUpdate,
-      `SELECT CAST(e.seq AS TEXT) AS seq,m.id AS message_id,m.thread_id,e.emoji,e.action,
-        e.principal_id,p.name,p.kind,e.created_at
-      FROM ${first === 'events' ? 'reaction_events e CROSS JOIN messages m' : 'messages m CROSS JOIN reaction_events e'}
-        ON m.seq=e.message_seq JOIN principals p ON p.id=e.principal_id
-      WHERE m.sender_id=? AND e.principal_id<>? AND e.seq>? AND e.seq<=?
-        AND ${memberOf('m.thread_id')}
-      ORDER BY e.seq ${recent ? 'DESC' : 'ASC'} LIMIT ?`,
-      id,
-      id,
-      low,
-      high,
-      id,
-      needed,
-    );
-
-  const eventWindow = 256n;
-  if (last - after <= eventWindow) return read('events', after, last);
-  // For short sender histories it's cheaper to probe each message directly.
-  const morePostsThan = (offset: bigint) =>
-    offset <= 4096n &&
-    exists(DB, 'SELECT 1 FROM messages WHERE sender_id=? LIMIT 1 OFFSET ?', id, offset);
-  if (morePostsThan(eventWindow)) {
-    const rows = recent
-      ? read('events', last - eventWindow, last)
-      : read('events', after, after + eventWindow);
-    if (rows.length === needed) return rows;
-    // Finish a short sparse range in order instead of probing every post by a busy author.
-    // Bound the offset check even for large gaps in the event sequence.
-    const rest = last - after - eventWindow;
-    if (rest <= eventWindow || morePostsThan(rest)) {
-      const remaining = recent
-        ? read('events', after, last - eventWindow)
-        : read('events', after + eventWindow, last);
-      return rows.concat(remaining);
-    }
-  }
-  // A sparse window cannot prove the page is complete, including the has_more lookahead.
-  return read('messages', after, last);
+  // The author index is only a candidate list. Check the original event,
+  // current sender and current membership before the page limit and lookahead.
+  return many(
+    DB,
+    isUpdate,
+    `SELECT CAST(e.seq AS TEXT) AS seq,m.id AS message_id,m.thread_id,e.emoji,e.action,
+      e.principal_id,p.name,p.kind,e.created_at
+    FROM reaction_author_events a
+      CROSS JOIN reaction_events e ON e.seq=a.event_seq
+      CROSS JOIN messages m ON m.seq=e.message_seq
+      JOIN principals p ON p.id=e.principal_id
+    WHERE a.author_id=? AND a.event_seq>? AND a.event_seq<=?
+      AND m.sender_id=a.author_id AND e.principal_id<>a.author_id
+      AND ${memberOf('m.thread_id', 'a.author_id')}
+    ORDER BY a.event_seq ${recent ? 'DESC' : 'ASC'} LIMIT ?`,
+    id,
+    after,
+    last,
+    needed,
+  );
 }
 
 export function reactionUpdates(env: Env, principal: Principal, query: UpdateQuery) {
