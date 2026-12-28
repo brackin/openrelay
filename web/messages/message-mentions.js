@@ -4,6 +4,7 @@
 import { getChatMotion } from '../chat/chat-motion.js';
 import { profileIcon } from '../chat/conversation-view.js';
 import { el, viewportBox } from '../shared/dom.js';
+import { composingKey } from '../shared/submit-shortcut.js';
 
 let serial = 0;
 /** @param {unknown} value */
@@ -18,9 +19,6 @@ function portrait(person) {
   avatar.classList.add('mention-avatar');
   return avatar;
 }
-// A key that belongs to text composition (IME) rather than to the picker.
-/** @param {KeyboardEvent} event */
-const composingKey = (event) => event.isComposing || event.keyCode === 229;
 /**
  * What a key does while suggestions are open: Escape closes them, the arrows move the choice,
  * and Enter or Tab without modifiers chooses.

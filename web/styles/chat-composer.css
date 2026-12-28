@@ -62,54 +62,6 @@
     display: none;
   }
 }
-#reply-target:not([hidden]) {
-  display: flex;
-  align-items: center;
-  margin: 0 var(--space-2) 0 var(--space-4);
-  border-bottom: 1px solid var(--line-soft);
-}
-#reply-reference {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: 1;
-  min-width: 0;
-  min-height: var(--touch-target);
-  padding: 0;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  font-size: var(--text-sm);
-  color: var(--muted);
-  opacity: 1;
-}
-#reply-reference:hover:enabled #reply-target-name {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-#reply-reference span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-#reply-target-name {
-  flex: none;
-  max-width: 62%;
-  color: var(--ink-secondary);
-  font-weight: 500;
-}
-#reply-excerpt:not(:empty)::before {
-  content: '·' / '';
-  margin-right: var(--space-2);
-}
-#return-to-thread {
-  flex: none;
-  justify-content: center;
-  width: var(--touch-target);
-  min-height: var(--touch-target);
-  font-size: var(--text-lg);
-  color: var(--ink-secondary);
-}
 .composer-surface {
   container: composer / inline-size;
   position: relative;
@@ -117,10 +69,6 @@
   border-radius: var(--radius-composer);
   background: var(--surface);
   box-shadow: var(--shadow-composer);
-}
-/* Focus follows the existing edge of the editor. */
-:is(.composer-surface, .message-editor):has(> textarea:focus-visible) {
-  border-color: var(--muted);
 }
 @media (forced-colors: active) {
   :is(.composer-surface, .message-editor):has(> textarea:focus-visible) {
@@ -494,7 +442,7 @@
 }
 .attention-menu .attention-clear {
   width: 100%;
-  min-height: 34px;
+  min-height: var(--touch-target);
   margin-top: var(--space-1);
   padding: 0 var(--space-2);
   border-top: 1px solid var(--line-soft);

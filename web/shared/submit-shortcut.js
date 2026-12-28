@@ -12,14 +12,16 @@ export const submitKeys = () => (isMac() ? '⌘↵' : 'Ctrl+Enter');
 /** The shortcut as aria-keyshortcuts names it. */
 export const submitKeyNames = () => (isMac() ? 'Meta+Enter' : 'Control+Enter');
 
+/** Let input methods handle their own Enter and Escape keys. @param {KeyboardEvent} event */
+export const composingKey = (event) => event.isComposing || event.keyCode === 229;
+
 /** @param {KeyboardEvent} event */
 const isSubmitKey = (event) =>
   event.key === 'Enter' &&
   (event.metaKey || event.ctrlKey) &&
   !event.altKey &&
   !event.shiftKey &&
-  !event.isComposing &&
-  event.keyCode !== 229;
+  !composingKey(event);
 
 /** The field the keys were typed in, unless it is read-only or disabled. @param {EventTarget | null} target */
 function editable(target) {

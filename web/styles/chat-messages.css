@@ -129,6 +129,7 @@
   field-sizing: content;
   border: 0;
   background: transparent;
+  caret-color: var(--accent);
   font-size: var(--text-chat);
   line-height: var(--leading-chat);
 }

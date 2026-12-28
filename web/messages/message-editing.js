@@ -10,6 +10,7 @@ import { hasVisibleText, messageTooLong } from '../../scripts/shared/message-tex
 import { unauthorized } from '../shared/api-client.js';
 import { actionButton, actionSelector } from '../chat/chat-dom.js';
 import { $, el, icon } from '../shared/dom.js';
+import { composingKey } from '../shared/submit-shortcut.js';
 
 const PENCIL = 'M4 20h4.5L19 9.5a2.1 2.1 0 0 0-3-3L5.5 17 4 20ZM14.5 8l3 3';
 
@@ -119,7 +120,7 @@ function wireEditor(editor) {
     syncSave(editor);
   });
   field.addEventListener('keydown', (event) => {
-    if (event.isComposing || event.keyCode === 229) return;
+    if (composingKey(event)) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();

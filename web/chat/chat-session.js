@@ -46,9 +46,7 @@ function startIdentity(chat, me, selected = null) {
     branchSelection: state.branchSelection + 1,
   });
   chat.actions.refreshComposerHints();
-  $('#reply-target').hidden = true;
   $('#reply-target-name').textContent = '';
-  $('#reply-excerpt').textContent = '';
   for (const component of [chat.badge, chat.inbox, chat.tasks, chat.taskCards])
     component.setIdentity(me);
   renderQuestions(chat);
@@ -86,8 +84,10 @@ function leave(chat, { discardDrafts = false } = {}) {
     const input = part(prefix, 'message');
     input.value = '';
     delete input.dataset.context;
-    part(prefix, 'targets').replaceChildren();
-    part(prefix, 'targets').dataset.members = '';
+    const targets = part(prefix, 'targets');
+    targets.replaceChildren();
+    delete targets.dataset.members;
+    delete targets.dataset.context;
   }
   $('#workspace').hidden = true;
   $('#boot-error').hidden = true;

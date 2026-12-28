@@ -289,43 +289,36 @@ test('named replies, separate side drafts and clearing the last person survive a
   await row.locator('.message-reply-desktop').click();
   assert.equal(await input.inputValue(), '');
   assert.equal(await label.innerText(), 'Notify: Muse');
-  const reference = page.locator('#reply-reference');
-  assert.deepEqual(await reference.locator('span').allTextContents(), [
-    'Replying to Muse',
-    'One detail?',
-  ]);
-  const target = page.locator('#reply-target');
-  assert.equal(
-    await target.evaluate((el) => getComputedStyle(el).backgroundColor),
-    'rgba(0, 0, 0, 0)',
-  );
-  const header = await reference
-    .locator('span')
-    .evaluateAll((spans) => spans.map((span) => span.getBoundingClientRect().top));
-  assert.equal(header[0], header[1], 'the reference uses one line');
-  const composer = page.locator('#topic-composer .composer-surface');
-  const border = () => composer.evaluate((el) => getComputedStyle(el).borderColor);
-  const focused = await border();
-  assert.equal(await composer.evaluate((el) => getComputedStyle(el).outlineStyle), 'none');
-  await reference.focus();
-  assert.notEqual(await border(), focused, 'focus is visible on the existing edge');
-  await input.focus();
+  const surface = page.locator('#topic-composer .composer-surface');
+  const back = page.getByRole('button', { name: 'Return to thread', exact: true });
+  assert.equal(await surface.locator('#reply-reference, #reply-excerpt').count(), 0);
+  assert.match(await input.ariaSnapshot(), /Reply in this discussion/);
+  assert.match(await page.locator('#reply-target-name').textContent(), /Muse/);
+  await input.pressSequentially('@Mu');
+  await page.locator('.mention-picker:visible').waitFor();
+  await input.press('Escape');
+  assert.equal(await input.inputValue(), '@Mu', 'Escape dismisses mention suggestions first');
   await input.fill('Specific answer');
-  await reference.click();
-  assert.ok(await row.evaluate((element) => element === document.activeElement));
+  await input.press('Escape');
+  assert.equal(await input.inputValue(), 'Group draft');
+  await row.hover();
+  await row.locator('.message-reply-desktop').click();
   assert.equal(await input.inputValue(), 'Specific answer');
   await page.reload();
-  await page.locator('#reply-excerpt').filter({ hasText: 'One detail?' }).waitFor();
-  await page.locator('#return-to-thread').click();
-  assert.equal(await reference.isHidden(), true);
+  await label.filter({ hasText: 'Notify: Muse' }).waitFor();
+  await label.click();
+  await back.click();
   assert.equal(await input.inputValue(), 'Group draft');
+  assert.ok(await input.evaluate((el) => el === document.activeElement));
+  assert.equal(await page.locator('#reply-target-name').textContent(), '');
   await page.setViewportSize({ width: 390, height: 844 });
   await row.locator('.message-text').click();
   await row.locator('.message-reply-touch').click({ timeout: 3500 });
   assert.equal(await input.inputValue(), 'Specific answer');
-  assert.equal(await reference.isVisible(), true);
+  assert.equal(await label.innerText(), 'Notify: Muse');
   assert.equal(await row.evaluate((el) => el.classList.contains('is-revealed')), false);
   await label.click();
+  assert.ok(await back.isVisible());
   await page.locator('#topic-targets input[value="' + muse.principal.id + '"]').uncheck();
   assert.equal(await page.locator('#topic-send').isDisabled(), true);
   await page.locator('#topic-targets [data-action="clear-targets"]').click();

@@ -6,20 +6,13 @@
 /** @import { Chat, ChatState, PaneName } from './chat-state.js' */
 import { hasVisibleText } from '../../scripts/shared/message-text.mjs';
 import { MentionComposer } from '../messages/message-mentions.js';
-import { $, el, icon, setText } from '../shared/dom.js';
+import { $, button, el, icon, setText } from '../shared/dom.js';
+import { composingKey } from '../shared/submit-shortcut.js';
 import { paintActivity, paintComposerHint, personAvatar } from './chat-presence.js';
 import { PANES, PANE_NAMES, customChannel, TEAM_THREAD_ID } from './chat-state.js';
-import {
-  canCompose,
-  contentPreview,
-  personName,
-  recipients,
-  selectedThread,
-  title,
-} from './chat-people.js';
+import { canCompose, personName, recipients, selectedThread, title } from './chat-people.js';
 import { draft, saveDrafts, switchReplyDraft } from './chat-drafts.js';
-import { actionButton, messageRow } from './chat-dom.js';
-import { revealUnread } from './chat-scroll.js';
+import { actionButton } from './chat-dom.js';
 
 /**
  * A composer's parts and their tags.
@@ -93,18 +86,12 @@ function replyAnchor(message) {
 export function chooseReply(chat, message) {
   const { state } = chat,
     key = PANES.topic.key(state);
-  if (
-    !key ||
-    !state.branch ||
-    state.branch.root.closed_at ||
-    state.sending.has(key) ||
-    draft(state, 'topic').attempt
-  )
-    return;
+  if (!key || !state.branch || state.branch.root.closed_at || state.sending.has(key)) return;
   if (message && message.topic_root_id !== state.branch.root.id) return;
+  if (draft(state, 'topic').attempt) return;
   switchReplyDraft(state, key, message && replyAnchor(message));
   clearFeedback('topic');
-  part('topic', 'attention').open = false;
+  closeAttentionMenu(chat, part('topic', 'attention'));
   saveDrafts(state, key);
   renderComposer(chat, 'topic', { restore: true });
   part('topic', 'message').focus({ preventScroll: true });
@@ -238,6 +225,14 @@ function renderTargets(chat, { prefix, key }, candidates) {
       () => setTargets(chat, prefix, null),
     ),
   );
+  if (prefix === 'topic')
+    targets.append(
+      button(
+        'Return to thread',
+        { id: 'return-to-thread', class: 'text-button attention-clear' },
+        () => chooseReply(chat),
+      ),
+    );
   targets.dataset.members = signature;
   targets.dataset.context = key;
 }
@@ -247,6 +242,15 @@ function renderAttention(chat, view) {
   const { prefix, value, thread } = view;
   const attention = attentionChoice(chat.state, prefix, value);
   renderTargets(chat, view, attention.candidates);
+  if (prefix === 'topic') {
+    $('#return-to-thread').hidden = !value.anchor;
+    setText(
+      $('#reply-target-name'),
+      value.anchor
+        ? `Reply to ${personName(chat.state, value.anchor.sender_id)}’s message. Press Escape or choose Return to thread in Notify.`
+        : '',
+    );
+  }
   for (const check of part(prefix, 'targets').querySelectorAll('input'))
     check.checked =
       check.value === 'all' ? attention.everyone : attention.selected.includes(check.value);
@@ -269,7 +273,6 @@ function lockComposer(chat, { prefix, key, value }) {
   menu.dataset.locked = String(locked);
   summary.setAttribute('aria-disabled', String(locked));
   if (locked) closeAttentionMenu(chat, menu);
-  if (prefix === 'topic') $('#return-to-thread').toggleAttribute('disabled', locked);
   return busy;
 }
 // Who can read what the composer sends.
@@ -330,20 +333,6 @@ function renderUnconfirmed({ prefix, value }, busy) {
   part(prefix, 'send-error').hidden = preview?.dataset.sendKey === value.attempt.key;
   part(prefix, 'send-error').textContent = 'Delivery isn’t confirmed yet. Retry to finish sending.';
 }
-/** @param {ChatState} state @param {ComposerView} view */
-function showReplyTarget(state, view) {
-  const { anchor } = view.value;
-  // Only quote a parent that is already here. A restored side draft can predate
-  // the loaded page. It still names its recipient and keeps the original target.
-  const parent = anchor && state.branch?.items.get(anchor.id);
-  $('#reply-target').hidden = !anchor;
-  $('button#reply-reference').disabled = !parent;
-  setText(
-    $('#reply-target-name'),
-    anchor ? 'Replying to ' + personName(state, anchor.sender_id) : '',
-  );
-  setText($('#reply-excerpt'), parent ? contentPreview(parent).slice(0, 180) : '');
-}
 // A presence update need not touch the text, open menu or mention selection.
 /** @param {ChatState} state */
 export function refreshComposerHints(state) {
@@ -363,7 +352,6 @@ export function renderComposer(chat, prefix, { restore = false } = {}) {
   if (!key || !state.me) return;
   /** @type {ComposerView} */
   const view = { prefix, key, value: draft(state, prefix), thread: selectedThread(state, prefix) };
-  if (prefix === 'topic') showReplyTarget(state, view);
   showDraft(view, restore);
   const attention = renderAttention(chat, view);
   const busy = lockComposer(chat, view);
@@ -421,19 +409,25 @@ function wireComposer(chat, prefix) {
     void chat.actions.send(prefix);
   });
   input.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+    if (event.defaultPrevented || composingKey(event)) return;
+    if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       if (!event.repeat) void chat.actions.send(prefix);
+    }
+    // The mention picker takes the first Escape while suggestions are open.
+    if (
+      event.key === 'Escape' &&
+      prefix === 'topic' &&
+      !event.repeat &&
+      draft(state, prefix).anchor
+    ) {
+      event.preventDefault();
+      chooseReply(chat);
     }
   });
 }
 /** @param {Chat} chat */
 export function wireComposerInputs(chat) {
-  $('#reply-reference').addEventListener('click', () => {
-    const anchor = draft(chat.state, 'topic').anchor;
-    if (anchor) revealUnread(messageRow($('#topic-messages'), anchor.id, '.message'));
-  });
-  $('#return-to-thread').addEventListener('click', () => chooseReply(chat));
   for (const prefix of PANE_NAMES) wireComposer(chat, prefix);
 }
 // The attention menus: a locked menu stays shut, one open menu at a time, and a click or focus

@@ -76,6 +76,53 @@ browserTest(
 );
 
 browserTest(
+  'DM, channel and reply composers keep the same light edge while writing',
+  async ({ page, send, owner, muse, start }) => {
+    const direct = await send(muse, 'A direct note.', { to: [owner.principal.id] });
+    const root = await send(owner, 'Check this layout.');
+    const reply = await send(muse, 'Looks good.', { reply_to: root.id });
+    const frame = (prefix) =>
+      page.locator(`#${prefix}-composer .composer-surface`).evaluate((el) => {
+        const style = getComputedStyle(el);
+        return [
+          style.border,
+          style.borderRadius,
+          style.backgroundColor,
+          style.boxShadow,
+          style.outlineStyle,
+        ];
+      });
+    await start('thread=' + direct.thread_id);
+    await page.locator('#main-message').blur();
+    const resting = await frame('main');
+    assert.equal(resting.at(-1), 'none');
+    await page.locator('#main-message').fill('Direct draft');
+    assert.deepEqual(await frame('main'), resting);
+    await page.locator('#team-link').click();
+    await page.locator('#main-message').fill('Channel draft');
+    assert.deepEqual(await frame('main'), resting);
+    await topicButton(page, root).click();
+    const row = page.locator(`#topic-messages .message[data-message="${reply.id}"]`);
+    await row.waitFor();
+    const field = page.locator('#topic-message');
+    const height = () =>
+      page.locator('#topic-composer .composer-surface').evaluate((el) => el.offsetHeight);
+    const before = await height();
+    await row.hover();
+    await row.locator('.message-reply-desktop').click();
+    await field.fill('A short reply');
+    assert.deepEqual(await frame('topic'), resting);
+    assert.equal(await height(), before, 'selecting a parent adds no extra row');
+    await page.emulateMedia({ forcedColors: 'active' });
+    assert.equal(
+      (await frame('topic')).at(-1),
+      'solid',
+      'system high contrast focus remains visible',
+    );
+  },
+);
+
+browserTest(
   'mobile chat distinguishes notification targets from visibility and keeps reply context available',
   { timeout: 60000 },
   async ({ page, owner, muse, grok, send, start }) => {
