@@ -22,6 +22,8 @@ browserTest(
     await page.locator('#topic-message').fill('Private reply draft');
     await page.locator('#close-topic').click();
     assert.equal(await reply.locator('.draft-label').innerText(), 'Draft');
+    assert.equal(await reply.getAttribute('data-tip'), null);
+    assert.equal(await reply.locator('.thread-link-icon').count(), 1);
     await dm.click();
     assert.equal(await team.locator('.draft-label').innerText(), 'Draft');
     await page.locator('#main-message').fill('Private DM draft');
@@ -41,6 +43,8 @@ browserTest(
     await page.locator('#topic-message').fill('  ');
     await page.locator('#close-topic').click();
     assert.equal(await reply.locator('.draft-label').count(), 0);
+    assert.equal(await reply.getAttribute('data-tip'), 'Reply in thread');
+    assert.equal(await reply.locator('.reply-icon').count(), 1);
     await dm.click();
     assert.equal(await page.locator('#main-message').inputValue(), 'Private DM draft');
     assert.equal(await page.locator('#sidebar .draft-label').count(), 0);

@@ -15,7 +15,7 @@ const projectChannel = (items) => items.find((item) => item.thread_id === 'thr_c
 async function assertReplyDot(page, root, label) {
   const badge = topicButton(page, root).getByRole('img', { name: label, exact: true });
   await badge.waitFor();
-  assert.equal(await badge.getAttribute('title'), label);
+  assert.equal(await topicButton(page, root).getAttribute('title'), label);
   assert.equal(await badge.textContent(), '');
   assert.deepEqual(
     await badge.evaluate((element) => [
@@ -26,6 +26,29 @@ async function assertReplyDot(page, root, label) {
     [7, 7, '50%'],
   );
 }
+
+browserTest(
+  'a click on the unread dot opens the thread even if another tab clears it mid-click',
+  async ({ page, base, send, owner, muse, start }) => {
+    const root = await send(owner, 'Release discussion');
+    const reply = await send(muse, 'Ready for review', { reply_to: root.id });
+    await start();
+    const trigger = topicButton(page, root);
+    const dot = trigger.locator('.unread-badge');
+    const box = await dot.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    const marked = await page.request.post(base + '/api/v1/browser/read', {
+      headers: { Origin: base },
+      data: { message_ids: [reply.id] },
+    });
+    assert.ok(marked.ok());
+    await dot.waitFor({ state: 'detached' });
+    await page.mouse.up();
+    await page.locator('#topic-messages .message').waitFor();
+    assert.equal(await trigger.getAttribute('title'), null);
+  },
+);
 
 browserTest(
   'opening a channel marks its shown messages seen; a hidden reply keeps it unread until its thread opens',

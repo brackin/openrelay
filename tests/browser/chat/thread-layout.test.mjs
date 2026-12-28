@@ -332,8 +332,7 @@ browserTest(
     await waitForAppIdle(page);
     await settleLayout(page);
 
-    // Receipt updates can replace the summary. Measure its labels in one frame.
-    const clipped = await topicButton(page, closed).evaluateAll(([summary]) => {
+    const clipped = await topicButton(page, closed).evaluate((summary) => {
       return ['.reply-count-label', '.unread-badge', '.reply-closed', '.reply-last'].filter(
         (label) => {
           const el = summary.querySelector(label);
@@ -484,44 +483,27 @@ for (const width of [1024, 800])
       });
       await start();
       const trigger = topicButton(page, latest);
-      await trigger.scrollIntoViewIfNeeded();
-      await settleLayout(page);
-      const distanceFromBottom = () =>
-        page
-          .locator('#message-scroll')
-          .evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight);
-      assert.ok((await distanceFromBottom()) <= 2, 'the channel starts at the latest discussion');
+      const assertLatestVisible = async (when) => {
+        await settleLayout(page);
+        const { gap, visible } = await trigger.evaluate((button) => {
+          const scroll = button.closest('#message-scroll');
+          const pane = scroll.getBoundingClientRect();
+          const box = button.getBoundingClientRect();
+          return {
+            gap: scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight,
+            visible: box.height > 0 && box.top >= pane.top && box.bottom <= pane.bottom + 1,
+          };
+        });
+        assert.ok(gap <= 2, `channel is ${gap}px from the bottom ${when}`);
+        assert.ok(visible, `latest reply button is in view ${when}`);
+      };
 
+      await assertLatestVisible('on load');
       await trigger.click();
       await page.locator('#topic-messages .message').waitFor();
-      await settleLayout(page);
-      assert.ok(
-        (await distanceFromBottom()) <= 2,
-        'opening the narrower side thread preserves the bottom of the channel',
-      );
-      // Read the current chip and pane together. A receipt/unread update can replace
-      // the chip between Playwright resolving its handle and measuring that handle.
-      const { pane, button } = await page.evaluate((id) => {
-        const scroll = document.querySelector('#message-scroll');
-        const chip = [...scroll.querySelectorAll('[data-action="open-topic"]')].find(
-          (element) => element.dataset.id === id,
-        );
-        return {
-          pane: scroll.getBoundingClientRect().toJSON(),
-          button: chip?.getClientRects().length ? chip.getBoundingClientRect().toJSON() : null,
-        };
-      }, latest.id);
-      assert.ok(button, 'the selected reply chip is rendered');
-      assert.ok(
-        button.y >= pane.y && button.y + button.height <= pane.y + pane.height + 1,
-        'the selected reply chip remains in the visible channel',
-      );
+      await assertLatestVisible('with the thread open');
 
       await page.locator('#close-topic').click();
-      await settleLayout(page);
-      assert.ok(
-        (await distanceFromBottom()) <= 2,
-        'closing the thread preserves the latest channel position',
-      );
+      await assertLatestVisible('after closing the thread');
     },
   );

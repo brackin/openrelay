@@ -111,7 +111,7 @@ export const TEAM_THREAD_ID = 'thr_team';
  *   taskCards: ReturnType<typeof import('../tasks/task-cards.js').createTaskCards>,
  *   liveUpdates: import('./live-updates.js').LiveUpdates,
  *   mentionComposers: Map<PaneName, import('../messages/message-mentions.js').MentionComposer>,
- *   messageSignatures: WeakMap<Element, string>,
+ *   messageSignatures: WeakMap<Element, readonly unknown[]>,
  *   actions: ChatActions,
  * }} Chat
  */

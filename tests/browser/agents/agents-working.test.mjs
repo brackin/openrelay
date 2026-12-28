@@ -519,6 +519,14 @@ browserTest(
     );
     assert.equal(await line(page).count(), 0, 'the channel shows no row for it');
 
+    const indicator = await entry.locator('.reply-working').evaluateHandle((node) => node);
+    await f.send(owner, 'Please include the time zone.', { reply_to: root.id });
+    await entry.getByText('2 replies', { exact: true }).waitFor();
+    assert.ok(
+      await indicator.evaluate((node) => node.isConnected),
+      'the activity mark keeps animating',
+    );
+
     // Open, the row moves into the thread under its last reply, lined up with the replies.
     await entry.locator('.reply-count').click();
     const thread = page.locator('#topic-working > .working-line');
