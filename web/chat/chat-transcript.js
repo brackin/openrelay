@@ -5,7 +5,6 @@
 // for the receipts, reactions, unread marks and task cards of what it shows.
 /** @import { Message } from '../types.js' */
 /** @import { Branch, Chat, ChatState, Feed, FeedPosition, PaneName } from './chat-state.js' */
-import { hasTranscriptInteraction } from './chat-motion.js';
 import { messageGrouping, pendingMessage, setArrivalPill } from './chat-feedback.js';
 import { $$, $, el, reconcileChildren, setPageTitle } from '../shared/dom.js';
 import {
@@ -34,13 +33,7 @@ import { draft } from './chat-drafts.js';
 import { renderThreadClosing } from './thread-closing.js';
 import { renderQuestionBanners } from '../inbox/owner-questions.js';
 import { part, renderComposer } from './chat-composer.js';
-import {
-  farFromEnd,
-  finishScroll,
-  nearBottom,
-  readAnchor,
-  rememberChannel,
-} from './chat-scroll.js';
+import { farFromEnd, finishScroll, readPosition, rememberChannel } from './chat-scroll.js';
 import {
   endPreview,
   dayDividers,
@@ -247,13 +240,6 @@ function savedSend(chat, before, mine) {
     ? { id: mine.id, entered: chat.motion.entering(row) }
     : null;
 }
-// Where the reader is: pinned to the end, or at the first row in view.
-/** @param {Element} scroll @param {PaneName} prefix @param {RenderOptions} options */
-function readPlace(scroll, prefix, { pin, position }) {
-  const pinned =
-    position?.pinned ?? (pin || (nearBottom(scroll) && !hasTranscriptInteraction(scroll)));
-  return { pinned, anchor: position?.anchor || readAnchor(scroll, PANES[prefix].row) };
-}
 // Arrivals from others that the reader has not scrolled down to, counted until they reach the end.
 /** @param {Feed | Branch} view @param {{ pinned: boolean, added: boolean, fresh: number }} arrivals */
 function countArrivals(view, { pinned, added, fresh }) {
@@ -297,12 +283,13 @@ function needsMetadata(state, scroll, { pendingOnly, deferMetadata }) {
 // unread divider never moves rows after they show.
 /** @param {Chat} chat @param {TranscriptPane} pane @param {RenderOptions} options */
 function renderTranscript(chat, pane, options) {
-  const { pin, added = false, position } = options;
+  const { pin, position } = options;
+  const added = Boolean(options.added);
   const { prefix, view } = pane,
     list = $(PANES[prefix].list),
     scroll = $(PANES[prefix].scroll);
   const refresh = needsMetadata(chat.state, scroll, options);
-  const { pinned, anchor } = readPlace(scroll, prefix, { pin, position }),
+  const place = position ?? readPosition(scroll, PANES[prefix].row, { pin }),
     focus = focusMark(list);
   const messages = [...view.items.values()].sort((a, b) => a.seq - b.seq);
   const before = pendingRow(list);
@@ -314,13 +301,13 @@ function renderTranscript(chat, pane, options) {
   renderWorking(chat, { render: prefix });
   restoreFocus(list, focus);
   markOwnLatest(list, mine);
-  countArrivals(view, { pinned, added, fresh: fresh.length });
+  countArrivals(view, { pinned: place.pinned, added, fresh: fresh.length });
   if (added) chat.unread.arrived(fresh);
   if (refresh) chat.unread.decorate();
   else chat.unread.rendered();
   if (!position || scroll.getClientRects().length) {
     if (position) refitMessages(list);
-    finishScroll(scroll, anchor, pinned);
+    finishScroll(scroll, place);
   }
   settleTranscript(chat, prefix, {
     list,

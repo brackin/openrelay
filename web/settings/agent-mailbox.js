@@ -1,7 +1,7 @@
 // @ts-check
-// Settings agent mailbox view: paged list of an agent's messages with detail pane and back
-// navigation.
-import { $, $$, el, button } from '../shared/dom.js';
+// An agent's read-only mailbox. Selecting a message updates only the reader and the
+// two selection states. Paging keeps the reader and earlier rows mounted.
+import { $, $$, el, button, setText } from '../shared/dom.js';
 import { appendPage } from '../shared/pages.js';
 import { unauthorized } from '../shared/api-client.js';
 import { keepFocus, tree, say } from './settings-content.js';
@@ -107,25 +107,28 @@ export class AgentMailbox {
     this.root.hidden = true;
     $('.mailbox-identity h2').textContent = '';
     $('.mailbox-identity .avatar')?.remove();
-    this.reader.replaceChildren();
-    this.list.replaceChildren();
   }
   clearResults() {
     clearTimeout(this.searchTimer);
     this.items = [];
     this.cursor = null;
     this.request = null;
-    this.selected = null;
-    $('.mailbox-workspace').classList.remove('is-reading');
+    this.list.replaceChildren();
+    this.showMessage();
   }
 
-  renderReader() {
+  /** @param {MailboxMessage} [m] */
+  showMessage(m) {
     const { reader, list, agent, notice } = this;
     const { avatar, openConversation } = this.options;
-    const m = this.items.find((item) => item.id === this.selected);
+    this.selected = m?.id ?? null;
+    $('.mailbox-workspace').classList.toggle('is-reading', !!m);
+    list.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
     const template = $(m ? 'template#mailbox-message' : 'template#mailbox-placeholder');
     reader.replaceChildren(document.importNode(template.content, true));
     if (!m || !agent) return;
+    const row = $(`button[data-mailbox-message="${CSS.escape(m.id)}"]`, list);
+    row.setAttribute('aria-pressed', 'true');
     $('.mailbox-reader-top', reader).append(badge(m));
     $('.mailbox-author', reader).prepend(
       avatar({ id: m.sender_id, name: m.sender_name, avatar: m.sender_avatar }),
@@ -142,9 +145,8 @@ export class AgentMailbox {
       ? new Date(m.acked_at).toLocaleString()
       : 'Awaiting Agent processing';
     $('.mailbox-reader-back', reader).addEventListener('click', () => {
-      this.selected = null;
-      this.render();
-      $(`button[data-mailbox-message="${CSS.escape(m.id)}"]`, list)?.focus();
+      this.showMessage();
+      row.focus();
     });
     $('.mailbox-reader-footer button', reader).addEventListener(
       'click',
@@ -161,13 +163,12 @@ export class AgentMailbox {
       button(
         '',
         {
-          class: 'mailbox-message' + (this.selected === m.id ? ' selected' : ''),
+          class: 'mailbox-message',
           'data-mailbox-message': m.id,
-          'aria-pressed': String(this.selected === m.id),
+          'aria-pressed': 'false',
         },
         () => {
-          this.selected = m.id;
-          this.render();
+          this.showMessage(m);
           this.reader.querySelector('button')?.focus();
         },
       ),
@@ -197,24 +198,19 @@ export class AgentMailbox {
   }
 
   render(loading = !!this.request) {
-    const { agent, items, list } = this;
+    const { agent, items } = this;
     if (!agent) return;
     const identity = $('.mailbox-identity');
     $('.mailbox-identity h2').textContent = agent.name;
     identity.querySelector('.avatar')?.remove();
     identity.prepend(this.options.avatar(agent));
     this.renderTabs();
-    keepFocus(list, 'data-mailbox-message', () =>
-      list.replaceChildren(...items.map((item) => this.messageButton(item))),
-    );
     $('.mailbox-list-pane').setAttribute('aria-busy', String(loading));
     $('#mailbox-count').textContent = items.length ? `${items.length} loaded` : '';
     const loadMore = $('button.mailbox-more');
     loadMore.hidden = !this.cursor;
     $('button#mailbox-refresh').disabled = loadMore.disabled = loading;
     loadMore.textContent = loading ? 'Loading messages…' : 'Load older messages';
-    $('.mailbox-workspace').classList.toggle('is-reading', !!this.selected);
-    this.renderReader();
     const empty = $('.mailbox-empty');
     empty.hidden = items.length > 0;
     empty.replaceChildren();
@@ -229,11 +225,21 @@ export class AgentMailbox {
 
   /** @param {AgentMailboxPage} result @param {boolean} append */
   applyPage(result, append) {
+    const { list, items } = this;
     this.agent = result.agent;
     this.totals = result.totals;
-    this.items = append ? appendPage(this.items, result.items) : result.items;
     this.cursor = result.has_more ? result.next_cursor : null;
-    if (!this.items.some((item) => item.id === this.selected)) this.selected = null;
+    if (append) {
+      this.items = appendPage(items, result.items);
+      list.append(...this.items.slice(items.length).map((item) => this.messageButton(item)));
+      if (this.selected) setText($('[data-recipient]', this.reader), result.agent.name);
+      return;
+    }
+    this.items = result.items;
+    keepFocus(list, 'data-mailbox-message', () =>
+      list.replaceChildren(...this.items.map((item) => this.messageButton(item))),
+    );
+    this.showMessage(this.items.find((item) => item.id === this.selected));
   }
   /** @param {string} id @param {boolean} append */
   path(id, append) {

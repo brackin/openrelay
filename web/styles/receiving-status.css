@@ -352,7 +352,7 @@
   background: var(--wash);
 }
 .receiving-list tr.selected,
-.mailbox-message.selected {
+.mailbox-message[aria-pressed='true'] {
   background: var(--selected);
 }
 .mailbox-message:focus-visible {

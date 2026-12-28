@@ -175,7 +175,7 @@ function tokenRow(token) {
     });
   });
   return tree(
-    el('tr'),
+    el('tr', { 'data-token': token.id }),
     el('td', '', token.label),
     el('td', '', token.principal_name),
     el('td', '', token.revoked_at ? 'Revoked' : expired ? 'Expired' : 'Active'),
@@ -200,7 +200,7 @@ function inviteRow(invite) {
     }),
   );
   return tree(
-    el('div', 'invite-row'),
+    el('div', { class: 'invite-row', 'data-invite': invite.id }),
     tree(
       el('div', '', inviteStatus(invite, expires)),
       el('small', '', `Expires ${expires.toLocaleString()}`),
@@ -228,28 +228,35 @@ function listLoader(path, enabled, render) {
   let latest = 0;
   return async () => {
     if (view !== 'access' || !enabled()) return;
-    const request = ++latest,
-      page = navigation;
+    latest++;
+    const page = navigation;
     const principal = path === '/tokens' ? filter?.id : undefined;
     const query = new URLSearchParams();
     if (principal) query.set('principal_id', principal);
     const results = new Map();
-    async function load() {
-      const { items, next_cursor } = await api(path + (query.size ? '?' + query : ''));
-      if (
-        request !== latest ||
-        page !== navigation ||
-        view !== 'access' ||
-        (path === '/tokens' && filter?.id !== principal)
-      )
-        return;
+    // An unchanged refresh keeps the button. Paging uses the current generation
+    // without superseding a refresh, and only while that same button is mounted.
+    /** @param {HTMLButtonElement} [trigger] */
+    async function load(trigger) {
+      const request = latest;
+      const current = () =>
+        request === latest &&
+        page === navigation &&
+        view === 'access' &&
+        (path !== '/tokens' || filter?.id === principal) &&
+        (!trigger || trigger.isConnected);
+      const result = await api(path + (query.size ? '?' + query : '')).catch((error) => {
+        if (current()) throw error;
+      });
+      if (!current()) return;
+      const { items, next_cursor } = result;
       for (const item of items) results.set(item.id, item);
       const more = next_cursor
         ? button('Show more', 'button secondary', () => {
-            if (!more) return;
+            if (!more?.isConnected || more.disabled) return;
             more.disabled = true;
             query.set('cursor', next_cursor);
-            return attempt(load).finally(() => {
+            return attempt(() => load(more)).finally(() => {
               more.disabled = false;
             });
           })

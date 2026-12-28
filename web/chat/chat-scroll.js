@@ -11,22 +11,31 @@ import { highlightMessage, setArrivalPill } from './chat-feedback.js';
 import { $$, $ } from '../shared/dom.js';
 import { messageRow } from './chat-dom.js';
 
-/** @param {Element} pane @param {string} selector */
-function firstVisible(pane, selector) {
-  const top = pane.getBoundingClientRect().top;
+/** @param {Element} pane @param {string} selector @param {string|null} [preferredId] */
+function firstVisible(pane, selector, preferredId) {
+  const { top, bottom } = pane.getBoundingClientRect();
+  const preferred = preferredId && messageRow(pane, preferredId, selector);
+  if (preferred instanceof HTMLElement) {
+    // Keep the discussion the user opened in place when earlier messages rewrap.
+    const y = preferred.getBoundingClientRect().top;
+    if (y >= top && y < bottom) return { row: preferred, offset: y - top };
+  }
   for (const row of $$(selector, pane)) {
     const rect = row.getBoundingClientRect();
     if (rect.bottom > top) return { row, offset: rect.top - top };
   }
   return { row: null, offset: 0 };
 }
-/** @param {Element} container @param {string} selector @returns {Anchor} */
-export function readAnchor(container, selector) {
-  const { row, offset } = firstVisible(container, selector);
+// A pinned transcript never restores a row, so skip the walk through its history.
+/** @param {Element} container @param {string} selector
+ * @param {{pin?:boolean, atEnd?:boolean, preferredId?:string|null}} options @returns {FeedPosition} */
+export function readPosition(container, selector, { pin, atEnd, preferredId } = {}) {
+  if (pin || ((atEnd ?? nearBottom(container)) && !hasTranscriptInteraction(container)))
+    return { pinned: true };
+  const { row, offset } = firstVisible(container, selector, preferredId);
   return {
-    id: row?.dataset.message,
-    offset,
-    scroll: container.scrollTop,
+    pinned: false,
+    anchor: { id: row?.dataset.message, offset, scroll: container.scrollTop },
   };
 }
 // A short channel transcript rests on the composer: its column's auto top margin takes the spare
@@ -76,12 +85,12 @@ export function scrollToEnd(container, smooth) {
   container.scrollTo({ top: container.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
 }
 // Settles a transcript after a render: pinned to its end, else back at its anchor.
-/** @param {Element} container @param {Anchor} anchor @param {boolean} pinned */
-export function finishScroll(container, anchor, pinned) {
-  if (pinned) {
+/** @param {Element} container @param {FeedPosition} position */
+export function finishScroll(container, position) {
+  if (position.pinned) {
     restingColumn(container)?.style.removeProperty('margin-top');
     container.scrollTop = container.scrollHeight;
-  } else restoreAnchor(container, anchor);
+  } else restoreAnchor(container, position.anchor);
 }
 // Changes a transcript's content outside a render without moving its reader, as quiet metadata
 // does: a reader right at the end stays there, anyone else keeps the first row in view where it
@@ -92,15 +101,14 @@ export function keepPlace(container, selector, change) {
     change();
     return;
   }
-  const pinned =
-      container.scrollHeight - container.scrollTop - container.clientHeight <= 2 &&
-      !hasTranscriptInteraction(container),
-    anchor = readAnchor(container, selector);
+  const position = readPosition(container, selector, {
+    atEnd: container.scrollHeight - container.scrollTop - container.clientHeight <= 2,
+  });
   change();
-  finishScroll(container, anchor, pinned);
+  finishScroll(container, position);
 }
 // Reactions and unread markers can change both panes at once. Measure them before
-// painting, then restore the same live rows. Full renders use IDs instead (readAnchor).
+// painting, then restore the same live rows. Full renders use IDs instead (readPosition).
 /**
  * @param {() => void} paint
  * @param {{within?: Element, pin?: (distance:number) => boolean, onLayout?: () => unknown}} options
@@ -133,25 +141,12 @@ export function keepMessagePosition(
 export function captureFeedPosition(state, preferredId = null) {
   const scroll = $('#message-scroll');
   if (!scroll.getClientRects().length) return state.branch?.channelPosition;
-  const anchor = readAnchor(scroll, '.topic-entry');
-  const preferred = preferredId && messageRow(scroll, preferredId, '.topic-entry');
-  if (preferred) {
-    const bounds = scroll.getBoundingClientRect(),
-      top = preferred.getBoundingClientRect().top;
-    // Keep the discussion the user opened in place. Anchoring a mostly hidden
-    // preceding message lets its newly wrapped lines push this one down.
-    if (top >= bounds.top && top < bounds.bottom) {
-      anchor.id = preferredId;
-      anchor.offset = top - bounds.top;
-    }
-  }
-  return { anchor, pinned: nearBottom(scroll) && !hasTranscriptInteraction(scroll) };
+  return readPosition(scroll, '.topic-entry', { preferredId });
 }
 // While a reply thread is open, remembers the channel's place for when it closes.
 /** @param {ChatState} state */
 export function rememberChannel(state) {
-  if (state.branch && $('#message-scroll').getClientRects().length)
-    state.branch.channelPosition = captureFeedPosition(state);
+  if (state.branch) state.branch.channelPosition = captureFeedPosition(state);
 }
 // A jump can precede both the scroll event and the first resize after the mobile drawer
 // closes. Remember the new position immediately so the old conversation's end pin cannot win.
