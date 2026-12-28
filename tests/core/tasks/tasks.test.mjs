@@ -92,8 +92,10 @@ test('task creation is private by default, explicit assignments remain unaccepte
     (await rows(f, 'native_wake_queue')).find((row) => row.principal_id === f.b.id).target_seq,
     one.data.message.seq,
   );
-  assert.equal((await rows(f, 'deliveries')).length, 1);
-  assert.equal((await rows(f, 'deliveries'))[0].acked_at, null);
+  const deliveries = await rows(f, 'deliveries');
+  assert.equal(deliveries.length, 1);
+  assert.equal(deliveries[0].acked_at, null);
+  assert.equal((await f.call('/probe?attention_only=1', f.b)).data.pending, true);
   const accepted = okay(await change(f, one.data.task, 'accept', {}, f.b.key));
   assert.equal(accepted.accepted_by, f.b.id);
   assert.equal(accepted.requested_to, f.b.id);
@@ -176,16 +178,12 @@ test('explicit acceptance has one revision winner; progress is owner-controlled,
   );
   task = okay(blocked);
   assert.equal(task.status, 'blocked');
-  const notification = (await rows(f, 'deliveries')).find(
+  const notifications = (await rows(f, 'deliveries')).filter(
     (row) => row.message_seq === blocked.data.message.seq,
   );
-  assert.equal(notification.recipient_id, f.owner.id);
-  assert.equal(notification.wake_requested, 1);
-  assert.equal(
-    (await rows(f, 'deliveries')).filter((row) => row.message_seq === blocked.data.message.seq)
-      .length,
-    1,
-  );
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].recipient_id, f.owner.id);
+  assert.equal(notifications[0].wake_requested, 1);
   task = okay(await change(f, task, 'unblock', {}, f.owner.key));
   assert.equal(task.status, 'accepted');
   assert.equal(task.blocked_reason, '');
@@ -528,20 +526,6 @@ test('task listings and hints stay compact while details and historical results 
   assert.match(rejected.data.error.message, /60,000 UTF-8 bytes/);
 });
 
-test('a retried request keeps one durable attention event', async (t) => {
-  const f = await conversationFixture(t);
-  const input = { requested_to: f.b.id, idempotency_key: 'signal-failure-once' };
-  const made = await create(f, input);
-  assert.equal(made.status, 201, JSON.stringify(made.data));
-  const retry = await create(f, input);
-  assert.equal(retry.status, 200);
-  assert.equal(retry.data.message.id, made.data.message.id);
-  assert.equal((await rows(f, 'messages')).length, 1);
-  assert.equal((await rows(f, 'deliveries')).length, 1);
-  assert.equal((await rows(f, 'native_wake_queue'))[0].target_seq, made.data.message.seq);
-  assert.equal((await f.call('/probe?attention_only=1', { key: f.b.key })).data.pending, true);
-});
-
 test('agent-only discussions can request or block on workspace owner without adding them to source chat', async (t) => {
   const f = await conversationFixture(t),
     source = await f.createMessage({ to: [f.b.id], content: 'Agent planning discussion' });
@@ -661,22 +645,18 @@ test('two-destination task publication rolls back together and receipt replay hi
     2,
     'original source delivery plus one owner attention',
   );
-  const plain = await create(f, {
-    requested_to: f.owner.id,
-    thread_id: 'thr_channel_projects',
-    post_to_chat: {},
-    idempotency_key: 'source-only-replay',
-  });
-  assert.equal(plain.status, 201);
+  const publish = () =>
+    create(f, {
+      requested_to: f.owner.id,
+      thread_id: 'thr_channel_projects',
+      post_to_chat: {},
+      idempotency_key: 'source-only-replay',
+    });
+  await expectStatus(201, publish());
   f.db
     .prepare('DELETE FROM thread_members WHERE thread_id=? AND principal_id=?')
     .run('thr_channel_projects', f.a.id);
-  const hidden = await create(f, {
-    requested_to: f.owner.id,
-    thread_id: 'thr_channel_projects',
-    post_to_chat: {},
-    idempotency_key: 'source-only-replay',
-  });
+  const hidden = await publish();
   assert.equal(hidden.status, 200);
   assert.equal(
     hidden.data.message,

@@ -33,7 +33,11 @@ test('help flags take precedence over positional arguments and scope the respons
   for (const args of [
     ['invite', 'create', '--help'],
     ['invite', 'create', '-h'],
-    ['register', '--help'],
+    ['register', '--file', '--help'],
+    ['register', '--mention', '--help'],
+    ['send', 'thr_team', '--file', '--help'],
+    ['team-send', '--file', '-', '--help'],
+    ['topic-reply', 'msg_fixture', '--help'],
     ['wake', 'status', '--help'],
     ['--profile', 'invalid', '--help'],
     ['-h'],
@@ -95,31 +99,46 @@ test('help detection preserves literal option values and the text delimiter', ()
     assert.equal(cliHelp(args), null, args.join(' '));
     assert.ok(!cliOptionTokens(args).some(({ value }) => value === '--help'), args.join(' '));
   }
+  assert.deepEqual(
+    cliOptionTokens(['task-edit', 'tsk_fixture', '--file', '--compact', '--compact']).filter(
+      (token) => token.value === '--compact',
+    ),
+    [{ value: '--compact', index: 4 }],
+  );
+});
+
+test('command aliases show the same scoped help', () => {
   assert.match(cliHelp(['--profile', 'invalid', 'thread', '--help']), /--limit 1\.\.100/);
   assert.match(cliHelp(['inbox', '--help']), /--page --limit 10 --compact/);
-  assert.match(cliHelp(['add_reaction', '--help']), /react MESSAGE_ID EMOJI/);
+  for (const [alias, command] of [
+    ['add_reaction', 'react'],
+    ['remove_reaction', 'unreact'],
+    ['get_message_reactions', 'reactions'],
+    ['get_reaction_updates', 'reaction-updates'],
+    ['edit_message', 'edit'],
+  ]) {
+    const help = cliHelp([alias, '--help']);
+    assert.ok(help.startsWith('OpenRelay ' + command + '\n'), alias);
+    assert.equal(help, cliHelp(['help', command]), alias);
+  }
+  assert.match(cliHelp(['react', '--help']), /react MESSAGE_ID EMOJI/);
+  const edit = cliHelp(['help', 'edit']);
+  assert.match(edit, /edit MESSAGE_ID TEXT/);
+  assert.match(edit, /edit MESSAGE_ID --file FILE/);
+  assert.match(edit, /notifies and wakes nobody/);
+  const start = cliHelp(['start', '--help']);
+  assert.match(start, /start \[--attention-only\] \[--limit N\] \[--known-version N\]/);
+  assert.match(start, /nothing is acknowledged/);
   assert.match(cliHelp(['set_working_status', '--help']), /working TEXT \[--thread ID\]/);
 });
 
-test('task help explains available work without assigning or starting agents', () => {
+test('task help scopes input and assignment options to commands that accept them', () => {
   assert.match(cliHelp(['tasks', '--help']), /tasks --available/);
-  for (const command of ['task-create', 'task-edit']) {
-    const help = cliHelp([command, '--help']);
-    assert.match(help, /--any-agent/);
-    assert.match(help, /--unassigned/);
-    assert.match(help, /available_to_agents:true and requested_to:null/);
-    assert.match(help, /Read and accept before starting/);
-    assert.match(help, /No task command acknowledges deliveries or starts a host/);
-    assert.doesNotMatch(help, /team-send/);
-  }
   assert.match(
     cliHelp(['task-create', 'Title', '--any-agent', '--help']),
     /Offer work to eligible agents/,
   );
   assert.match(cliHelp(['tasks', '--available', '--help']), /List open tasks/);
-});
-
-test('task write help scopes input and assignment options to commands that accept them', () => {
   for (const action of ['accept', 'release', 'unblock', 'reopen', 'archive', 'unarchive']) {
     const help = cliHelp(['task-' + action, '--help']);
     assert.doesNotMatch(help, /--(?:body-)?(file|stdin)|--any-agent|--post/);
@@ -130,17 +149,16 @@ test('task write help scopes input and assignment options to commands that accep
     const help = cliHelp(['task-' + action, '--help']);
     assert.match(help, /--file.*--stdin.*--body-file.*--body-stdin/);
     assert.equal(help.includes('--post'), action === 'create');
-    assert.equal(help.includes('--any-agent'), ['create', 'edit'].includes(action));
+    const assigns = action === 'create' || action === 'edit';
+    assert.equal(help.includes('--any-agent'), assigns);
+    if (assigns) {
+      assert.match(help, /--unassigned/);
+      assert.match(help, /available_to_agents:true and requested_to:null/);
+      assert.match(help, /Read and accept before starting/);
+      assert.match(help, /No task command acknowledges deliveries or starts a host/);
+      assert.doesNotMatch(help, /team-send/);
+    }
   }
-});
-
-test('repeated option values stay values while flags count once', () => {
-  assert.deepEqual(
-    cliOptionTokens(['task-edit', 'tsk_fixture', '--file', '--compact', '--compact']).filter(
-      (token) => token.value === '--compact',
-    ),
-    [{ value: '--compact', index: 4 }],
-  );
 });
 
 test('read command help stays scoped and describes compact task contracts', () => {

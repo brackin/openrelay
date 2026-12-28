@@ -64,19 +64,30 @@ browserTest(
     });
     await f.start();
     await dot(page).waitFor();
+    assert.equal(await dot(page).getAttribute('aria-label'), 'New messages');
+    assert.equal(await page.locator('#team-link .conversation-unread').count(), 0);
     await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
     await page.locator(`#messages .message[data-message="${root.id}"]`).waitFor();
     await waitForUnread(
       f,
       (items) => {
         const value = projectChannel(items);
-        return value?.unread_count === 1 && value.first_unread_message_id === reply.id;
+        return (
+          value?.unread_count === 1 &&
+          value.first_unread_message_id === reply.id &&
+          value.latest_unread_seq === reply.seq
+        );
       },
       'the shown root is seen',
     );
     assert.equal(
       await page.locator('#messages .message.is-unread-boundary').getAttribute('data-message'),
       root.id,
+    );
+    assert.equal(
+      await page.locator('#messages .message').count(),
+      1,
+      'replies stay out of the channel',
     );
     assert.equal(await dot(page).count(), 1, 'the hidden reply keeps the channel unread');
     // The opening page counted both root and reply. The seen mark updates

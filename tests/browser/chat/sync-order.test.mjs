@@ -112,18 +112,23 @@ test('a replaced DM bootstrap cannot reveal its linked row in the new session', 
   assert.equal(await page.locator('#main-message').inputValue(), '');
 });
 
-test('a sync replaced while opening a linked message does no more work', async (t) => {
+test('a link opens in the first sync and stops when the sign-in changes', async (t) => {
   const f = await fixture(t),
     { page } = f;
   const message = await f.send(f.muse, 'The linked message.');
+  const beforeLink = [];
   const release = await replaceHeldSync(
     f,
-    (request) => path(request) === '/api/v1/messages/' + message.id,
+    (request) => {
+      for (const [stage, matches] of stages) if (matches(request)) beforeLink.push(stage);
+      return path(request) === '/api/v1/messages/' + message.id;
+    },
     `&thread=${f.team.id}&message=${message.id}`,
   );
   const hash = await page.evaluate(() => location.hash),
     later = recordWork(page);
   await release();
+  assert.deepEqual(beforeLink, ['change snapshot', 'roster bootstrap', 'transcript']);
   assert.deepEqual(later, [], 'the replaced sync must not refresh anything after the link');
   assert.equal(await page.evaluate(() => location.hash), hash);
 });
@@ -246,35 +251,4 @@ test('a signed-out or agent identity cannot open browser chat even with a failed
   assert.ok(!calls.includes('/api/v1/team'));
   assert.ok(!calls.includes('/api/v1/browser/working'));
   assert.ok(!calls.includes('/api/v1/browser/read'));
-});
-
-test('the first sync reads the change snapshot before the data it covers, then opens the link', async (t) => {
-  const f = await fixture(t),
-    { page, base, owner } = f;
-  const message = await f.send(f.muse, 'The linked message.');
-  const names = new Map([
-    ['/api/v1/browser/changes', 'changes'],
-    ['/api/v1/principals', 'roster'],
-    ['/api/v1/messages/' + message.id, 'link'],
-  ]);
-  const order = [];
-  page.on('request', (request) => {
-    const name = transcript(request) ? 'transcript' : names.get(path(request));
-    if (name) order.push(name);
-  });
-  await page.goto(
-    `${base}/#access_key=${owner.access_key}&thread=${f.team.id}&message=${message.id}`,
-  );
-  await page.locator('#workspace').waitFor({ state: 'visible' });
-  const deadline = Date.now() + 10000;
-  while (!order.includes('link') && Date.now() < deadline)
-    await new Promise((done) => setTimeout(done, 25));
-  await waitForAppIdle(page);
-  const first = (name) => order.indexOf(name);
-  assert.ok(first('changes') >= 0 && first('changes') < first('roster'), order.join(' '));
-  assert.ok(first('changes') < first('transcript'), order.join(' '));
-  // The link opens in the same sync that loaded its conversation, before the next sync starts.
-  const next = order.indexOf('changes', first('changes') + 1);
-  assert.ok(first('link') > first('transcript'), order.join(' '));
-  assert.ok(next < 0 || first('link') < next, order.join(' '));
 });

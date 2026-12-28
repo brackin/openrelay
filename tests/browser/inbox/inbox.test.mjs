@@ -1,14 +1,19 @@
 import { row, open, feed, refresh, untilFeed, holdMarkRead } from '../../helpers/inbox.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { projectChannelFixture as fixture } from '../../helpers/chat-browser.mjs';
+import { projectChannelFixture as fixture, unread } from '../../helpers/chat-browser.mjs';
 import {
+  holdRequest,
   routeOnce,
   signOut,
   waitForAppIdle,
   dispatchOnline,
 } from '../../helpers/native-browser.mjs';
 import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
+
+const unreadPage = (url) =>
+  url.pathname === '/api/v1/browser/notifications' &&
+  url.searchParams.get('unread_only') === 'true';
 
 test(
   'Inbox shares addressed notifications, keeps previews unread and opens exact replies and DMs without losing drafts',
@@ -19,49 +24,59 @@ test(
     const root = await f.send(f.muse, 'A shared update', {
       notify: 'all',
     });
+    const dm = await f.send(f.muse, 'A direct question', { to: [f.owner.principal.id] });
     const reply = await f.send(f.grok, 'The exact reply to open', {
       reply_to: root.id,
       notify: 'all',
     });
-    const dm = await f.send(f.muse, 'A direct question', {
-      to: [f.owner.principal.id],
-    });
-    const excluded = await f.send(f.muse, 'Only another agent needs this', {
-      mentions: [f.grok.principal.id],
-    });
+    await f.send(f.muse, 'For another agent', { mentions: [f.grok.principal.id] });
+    await f.send(f.muse, 'Agent discussion', { to: [f.grok.principal.id] });
+    await f.send(f.owner, 'My own update', { notify: 'all' });
     await page.locator('#main-message').fill('Keep this Projects draft');
     await refresh(page, 3);
     await open(page);
     await row(page, reply).waitFor();
-    assert.equal(await page.locator('.inbox-item').count(), 3);
-    assert.equal(await row(page, excluded).count(), 0);
+    const ids = [reply.id, dm.id, root.id];
+    assert.deepEqual(
+      await page
+        .locator('.inbox-item')
+        .evaluateAll((items) => items.map((item) => item.dataset.inboxMessage)),
+      ids,
+    );
     assert.match(await row(page, reply).innerText(), /Team · Reply/);
     assert.match(page.url(), /#view=inbox$/);
-    await page.waitForTimeout(1000);
-    assert.ok(
-      (await feed(f)).items.every((item) => item.read_at === null),
-      'previews are not reads',
+    await waitForAppIdle(page);
+    const previews = await feed(f);
+    assert.equal(previews.unread_count, 3);
+    assert.deepEqual(
+      previews.items.map((item) => [item.id, item.read_at]),
+      ids.map((id) => [id, null]),
     );
-    const receipts = await f.status(reply);
-    assert.equal(receipts.readers.length, 0);
-    assert.ok(receipts.recipients.every((item) => !item.acked_at));
+    // Embedded hosts can display the conversation without giving the document focus.
+    await page.addInitScript(() =>
+      Object.defineProperty(document, 'hasFocus', { value: () => false, configurable: true }),
+    );
     await page.reload();
     await page.locator('#inbox-panel').waitFor({ state: 'visible' });
-    await row(page, reply).waitFor();
     await row(page, reply).click();
     await page.locator(`#topic-messages .message[data-message="${reply.id}"]`).waitFor();
     assert.equal(await page.locator('#topic-root .message').getAttribute('data-message'), root.id);
     assert.equal(await page.locator('#inbox-panel').isHidden(), true);
     await untilFeed(f, (data) => data.items.find((item) => item.id === reply.id)?.read_at);
+    const receipts = await f.status(reply);
+    assert.equal(receipts.readers.length, 0, 'previewing and opening are not agent reads');
+    assert.ok(receipts.recipients.every((item) => item.acked_at === null));
     await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
     await page.waitForFunction(
       () => document.querySelector('#thread-title').textContent === 'Projects',
     );
     assert.equal(await page.locator('#main-message').inputValue(), 'Keep this Projects draft');
     await open(page);
+    assert.equal((await feed(f)).items.find((item) => item.id === dm.id).read_at, null);
     await row(page, dm).click();
     await page.locator(`#messages .message[data-message="${dm.id}"]`).waitFor();
     assert.equal(await page.locator('#topic-panel').isHidden(), true);
+    await untilFeed(f, (data) => data.items.find((item) => item.id === dm.id)?.read_at);
   },
 );
 
@@ -144,9 +159,8 @@ test(
       to: [f.owner.principal.id],
     });
     await row(page, before).waitFor();
-    const second = await f.send(f.grok, 'Arrives while Inbox is open', {
-      to: [f.owner.principal.id],
-    });
+    const observed = await f.send(f.muse, 'Agent discussion', { to: [f.grok.principal.id] });
+    const second = await f.send(f.grok, 'Arrives while Inbox is open', { notify: 'all' });
     await row(page, second).waitFor();
     await refresh(page, 2);
     const { sent: request, release } = await holdMarkRead(page);
@@ -159,7 +173,13 @@ test(
         to: [f.owner.principal.id],
       });
       release();
-      await untilFeed(f, (data) => data.unread_count === 1);
+      const after = await untilFeed(f, (data) => data.unread_count === 1);
+      assert.equal(after.items.find((item) => item.id === later.id).read_at, null);
+      assert.ok(after.items.filter((item) => item.id !== later.id).every((item) => item.read_at));
+      assert.ok(
+        (await unread(f)).some((item) => item.thread_id === observed.thread_id),
+        'Mark all read leaves observed-only messages alone',
+      );
       await page.waitForFunction(
         (id) =>
           document.querySelectorAll('.inbox-item').length === 1 &&
@@ -170,9 +190,9 @@ test(
       await page.locator('.inbox-mark').click();
       await page.locator('.inbox-empty').waitFor({ state: 'visible' });
       assert.match(await page.locator('.inbox-empty h2').innerText(), /all caught up/);
-      const receipt = await f.status(first);
+      const receipt = await f.status(second);
       assert.equal(receipt.readers.length, 0);
-      assert.ok(receipt.recipients.every((item) => !item.acked_at));
+      assert.ok(receipt.recipients.every((item) => item.acked_at === null));
     } finally {
       release();
     }
@@ -191,8 +211,9 @@ test(
       { to: [f.owner.principal.id] },
     );
     await refresh(page, 1);
-    await page.route('**/api/v1/browser/notifications?*', (route) =>
-      new URL(route.request().url()).searchParams.get('unread_only') === 'true'
+    let offline = true;
+    await page.route(unreadPage, (route) =>
+      offline
         ? route.fulfill({ status: 503, json: { error: { message: 'Temporarily unavailable' } } })
         : route.continue(),
     );
@@ -203,7 +224,7 @@ test(
       true,
       'an error is not an empty inbox',
     );
-    await page.unroute('**/api/v1/browser/notifications?*');
+    offline = false;
     // Automatic reconciliation may also recover as soon as the fixture is healthy.
     // Dispatch directly to exercise Retry without racing its disappearance.
     await page.locator('.inbox-retry').dispatchEvent('click');
@@ -229,25 +250,14 @@ test(
     }
     await page.setViewportSize({ width: 1280, height: 900 });
     await waitForAppIdle(page);
-    const { promise: held, resolve: release } = Promise.withResolvers();
-    const { promise: waiting, resolve: entered } = Promise.withResolvers();
-    await page.route('**/api/v1/browser/notifications?*', async (route) => {
-      if (new URL(route.request().url()).searchParams.get('unread_only') !== 'true') {
-        await route.continue();
-        return;
-      }
-      const response = await route.fetch();
-      entered();
-      await held;
-      await route.fulfill({ response });
-    });
+    const { requested, release } = await holdRequest(page, unreadPage, { afterFetch: true });
     try {
       await dispatchOnline(page);
-      await waiting;
+      await requested;
       await signOut(page);
       await page.locator('#auth-form').waitFor({ state: 'visible' });
       release();
-      await page.waitForTimeout(200);
+      await waitForAppIdle(page);
       assert.equal(await page.locator('.inbox-item').count(), 0);
       assert.equal(await page.locator('#inbox-panel').isHidden(), true);
     } finally {
@@ -306,35 +316,19 @@ test(
     await open(page);
     await row(page, first).waitFor();
     await waitForAppIdle(page);
-    const { promise: heldOld, resolve: releaseOld } = Promise.withResolvers();
-    const { promise: waitingOld, resolve: enteredOld } = Promise.withResolvers();
-    const { promise: finishedOld, resolve: completeOld } = Promise.withResolvers();
-    let captured = false;
-    await page.route('**/api/v1/browser/notifications?*', async (route) => {
-      if (captured || new URL(route.request().url()).searchParams.get('unread_only') !== 'true') {
-        await route.continue();
-        return;
-      }
-      captured = true;
-      const response = await route.fetch();
-      enteredOld();
-      await heldOld;
-      await route.fulfill({ response });
-      completeOld();
-    });
+    const { requested, release } = await holdRequest(page, unreadPage, { afterFetch: true });
     try {
       await dispatchOnline(page);
-      await waitingOld;
+      await requested;
       await page.locator('.inbox-mark').click();
       await page.locator('.inbox-empty').waitFor({ state: 'visible' });
-      releaseOld();
-      await finishedOld;
+      release();
       await waitForAppIdle(page);
       assert.equal(await page.locator('.inbox-item').count(), 0);
       assert.equal(await page.locator('#inbox-count').isHidden(), true);
       assert.equal((await feed(f)).unread_count, 0);
     } finally {
-      releaseOld();
+      release();
     }
   },
 );

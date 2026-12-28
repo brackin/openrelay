@@ -1,18 +1,12 @@
 import assert from 'node:assert/strict';
-import { browserTest, topicButton } from '../../helpers/native-browser.mjs';
+import { waitForUnread } from '../../helpers/chat-browser.mjs';
+import {
+  browserTest,
+  dispatchOnline,
+  topicButton,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
-
-async function waitForUnread(f, predicate) {
-  const until = Date.now() + 8000;
-  do {
-    const response = await f.page.request.get(f.base + '/api/v1/browser/unread');
-    assert.equal(response.status(), 200);
-    const result = await response.json();
-    if (predicate(result.conversations)) return result;
-    await new Promise((done) => setTimeout(done, 100));
-  } while (Date.now() < until);
-  assert.fail('Expected browser unread state was not reached');
-}
 
 browserTest(
   'skip navigation focuses the workspace without a full-pane outline and preserves control focus rings',
@@ -50,33 +44,7 @@ browserTest(
 );
 
 browserTest(
-  'opening a desktop thread keeps the original unboxed and marks its reply link',
-  async (f) => {
-    const { page, owner, muse } = f;
-    const root = await f.send(owner, 'Please review the two layouts.');
-    await f.send(muse, 'I prefer the first.', { reply_to: root.id });
-    await f.start('thread=thr_team&topic=' + root.id);
-    await page.locator('#topic-messages .message').waitFor();
-    await page.mouse.move(1, 1);
-    const entry = page.locator('#messages .topic-entry.is-open');
-    const state = await entry.evaluate((el) => {
-      const surface = getComputedStyle(el, '::after');
-      return [
-        surface.backgroundColor,
-        surface.boxShadow,
-        getComputedStyle(el.querySelector('.reply-count-label')).textDecorationLine,
-      ];
-    });
-    assert.deepEqual(state, ['rgba(0, 0, 0, 0)', 'none', 'underline']);
-    const backgrounds = await page
-      .locator('.conversation, .topic-panel, .topic-heading, .topic-panel .composer')
-      .evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).backgroundColor));
-    assert.equal(new Set(backgrounds).size, 1, 'thread and channel share one plain surface');
-  },
-);
-
-browserTest(
-  'DM, channel and reply composers keep the same light edge while writing',
+  'chat composers share one light edge and only the open thread link is underlined',
   async ({ page, send, owner, muse, start }) => {
     const direct = await send(muse, 'A direct note.', { to: [owner.principal.id] });
     const root = await send(owner, 'Check this layout.');
@@ -101,9 +69,32 @@ browserTest(
     await page.locator('#team-link').click();
     await page.locator('#main-message').fill('Channel draft');
     assert.deepEqual(await frame('main'), resting);
-    await topicButton(page, root).click();
+    // Keep the pointer off the row so the hover transition cannot tint the selected state.
+    const trigger = topicButton(page, root);
+    assert.equal(
+      await trigger
+        .locator('.reply-count-label')
+        .evaluate((el) => getComputedStyle(el).textDecorationLine),
+      'none',
+    );
+    await trigger.press('Enter');
     const row = page.locator(`#topic-messages .message[data-message="${reply.id}"]`);
     await row.waitFor();
+    const entry = page.locator('#messages .topic-entry.is-open');
+    const state = await entry.evaluate((el) => {
+      const surface = getComputedStyle(el, '::after');
+      return [
+        surface.backgroundColor,
+        surface.boxShadow,
+        getComputedStyle(el.querySelector('.reply-count-label')).textDecorationLine,
+      ];
+    });
+    assert.deepEqual(state, ['rgba(0, 0, 0, 0)', 'none', 'underline']);
+    const backgrounds = await page
+      .locator('.conversation, .topic-panel, .topic-heading, .topic-panel .composer')
+      .evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).backgroundColor));
+    assert.equal(new Set(backgrounds).size, 1, 'thread and channel share one plain surface');
+
     const field = page.locator('#topic-message');
     const height = () =>
       page.locator('#topic-composer .composer-surface').evaluate((el) => el.offsetHeight);
@@ -187,10 +178,6 @@ browserTest(
       'a compact preview is not a read receipt',
     );
     assert.equal(
-      await page.locator(`#topic-messages [data-message="${reply.id}"] .reply-quote`).count(),
-      0,
-    );
-    assert.equal(
       await page
         .locator('#topic-messages .reply-quote,#topic-messages [data-action="reply"]')
         .count(),
@@ -244,11 +231,31 @@ browserTest(
         reply_to: root.id,
       });
     await page.setViewportSize({ width: 390, height: 844 });
+    const agentUpdates = [];
+    page.on('request', (request) => {
+      const path = new URL(request.url()).pathname;
+      if (
+        request.method() === 'POST' &&
+        /^\/api\/v1\/(topics\/[^/]+\/read|messages\/[^/]+\/ack)$/.test(path)
+      )
+        agentUpdates.push(path);
+    });
     // Open the thread directly so Team does not show the original first.
     await f.signIn();
     await page.goto(f.base + '/#thread=' + root.thread_id + '&topic=' + root.id);
     await page.locator('#topic-messages .message').last().waitFor();
-    await waitForUnread(f, (conversations) => conversations.length === 0);
+    await waitForUnread(
+      f,
+      (conversations) => conversations.length === 0,
+      'the entire thread is seen',
+    );
+    await dispatchOnline(page);
+    await waitForAppIdle(page);
+    assert.deepEqual(
+      agentUpdates,
+      [],
+      'human reads never acknowledge deliveries or advance agent markers',
+    );
     const summaryTop = await page
       .locator('#topic-context')
       .evaluate((element) => element.getBoundingClientRect().top);

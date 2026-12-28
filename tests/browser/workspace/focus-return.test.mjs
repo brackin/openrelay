@@ -46,26 +46,6 @@ browserTest(
 );
 
 browserTest(
-  'editing the shared instructions moves focus into the editor and back',
-  { timeout: 60000 },
-  async (f) => {
-    const { page, base } = f;
-    await f.signIn();
-    await page.goto(base + '/agents.html#instructions');
-    const edit = page.locator('#edit-skill'),
-      editor = page.locator('#skill-instructions');
-    await press(edit);
-    await focused(page, '#skill-instructions');
-    await press(page.locator('#cancel-skill'));
-    await focused(page, '#edit-skill');
-    await press(edit);
-    await editor.fill((await editor.inputValue()) + '\nKeep answers short.');
-    await press(page.locator('#save-skill'));
-    await focused(page, '#edit-skill');
-  },
-);
-
-browserTest(
   'revoking a key or an invitation and disabling a contact keep focus on the page',
   { timeout: 60000 },
   async (f) => {
@@ -128,23 +108,9 @@ browserTest(
 );
 
 browserTest(
-  'choosing a view in the phone drawer moves focus to its menu button',
-  { timeout: 60000 },
-  async (f) => {
-    seedProjectChannel(f.app.database);
-    const { page } = f;
-    await f.start();
-    await page.setViewportSize({ width: 390, height: 844 });
-    await press(page.locator('#open-nav'));
-    await press(page.locator('#custom-channels [data-id="thr_channel_projects"]'));
-    await page.locator('#thread-title', { hasText: 'Projects' }).waitFor();
-    await focused(page, '#open-nav');
-  },
-);
-
-browserTest(
-  'Escape closes the innermost phone control before the drawer',
-  async ({ page, start }) => {
+  'phone navigation returns focus after closing nested controls or choosing a view',
+  async ({ page, start, app }) => {
+    seedProjectChannel(app.database);
     await page.setViewportSize({ width: 390, height: 744 });
     await start();
     await press(page.locator('#open-nav'));
@@ -160,6 +126,11 @@ browserTest(
     await page.keyboard.press('Escape');
     await focused(page, '#new-dm');
     await page.keyboard.press('Escape');
+    await focused(page, '#open-nav');
+
+    await press(page.locator('#open-nav'));
+    await press(page.locator('#custom-channels [data-id="thr_channel_projects"]'));
+    await page.locator('#thread-title', { hasText: 'Projects' }).waitFor();
     await focused(page, '#open-nav');
 
     await press(page.locator('#open-nav'));

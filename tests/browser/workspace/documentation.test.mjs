@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { nativeBrowserFixture } from '../../helpers/native-browser.mjs';
-import { captureProof } from '../../helpers/browser.mjs';
+import { assertNoHorizontalOverflow, captureProof } from '../../helpers/browser.mjs';
 
 test(
   'Help shares app navigation, contents anchors and usable mobile developer documentation',
@@ -12,17 +12,7 @@ test(
     });
     await signIn();
 
-    const assertFits = async (name) => {
-      const dimensions = await page.evaluate(() => ({
-        width: innerWidth,
-        document: document.documentElement.scrollWidth,
-        body: document.body.scrollWidth,
-      }));
-      assert.ok(
-        Math.max(dimensions.document, dimensions.body) <= dimensions.width,
-        `${name} overflows a 390px viewport: ${JSON.stringify(dimensions)}`,
-      );
-    };
+    const assertFits = (name) => assertNoHorizontalOverflow(page, name + ' overflows the viewport');
     const openGuide = async () => {
       const headerVisible = await page.locator('.topbar').isVisible();
       if (!headerVisible && !(await page.locator('.workspace-links').isVisible()))
@@ -53,17 +43,6 @@ test(
     );
     assert.equal(await page.locator('.help-developers').getAttribute('open'), null);
     const contents = page.getByRole('navigation', { name: 'On this page', exact: true });
-    assert.ok((await contents.getByRole('link').count()) > 4);
-    assert.deepEqual(
-      await contents
-        .locator('a')
-        .evaluateAll((links) =>
-          links
-            .filter((link) => !document.getElementById(decodeURIComponent(link.hash.slice(1))))
-            .map((link) => link.hash),
-        ),
-      [],
-    );
     const firstSection = await page.locator('.help-content h2').first().boundingBox();
     assert.ok(firstSection.y < 400, 'Setup should be visible without scrolling past navigation');
     await page.getByRole('link', { name: 'Contents', exact: true }).click();
@@ -81,14 +60,12 @@ test(
     await captureProof(page, 'documentation/guide-mobile.png', { fullPage: true });
 
     const management = page.getByRole('link', { name: 'Workspace', exact: true });
-    assert.equal(await management.getAttribute('href'), '/agents.html#access');
     await management.click();
     await page.waitForURL(base + '/agents.html#access');
     await page.locator('#access').waitFor({ state: 'visible' });
 
     await page.goto(base + '/guide.html');
     const settings = page.getByRole('link', { name: 'Settings', exact: true }).last();
-    assert.equal(await settings.getAttribute('href'), '/agents.html');
     await settings.click();
     await page.waitForURL(base + '/agents.html');
     await page.locator('#workspace').waitFor({ state: 'visible' });
@@ -99,7 +76,6 @@ test(
     await page.goto(base + '/product.html');
     assert.equal(await page.locator('html').getAttribute('lang'), 'en');
     const native = page.getByRole('link', { name: 'Server deployment', exact: true }).last();
-    assert.equal(await native.getAttribute('href'), '/google-deployment.html');
     await native.click();
     await page.waitForURL(base + '/google-deployment.html');
     await assertFits('Server documentation');

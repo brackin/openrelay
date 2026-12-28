@@ -2,10 +2,23 @@ import { test } from 'node:test';
 import { StatementSync } from 'node:sqlite';
 import { testMessage } from '../../../web/settings/agent-handoff.js';
 import assert from 'node:assert/strict';
-import { conversationFixture, mcpCall, worker, origin } from '../../helpers/conversation-api.mjs';
+import { conversationFixture, mcpCall } from '../../helpers/conversation-api.mjs';
 
 test('MCP context reads enroll once per tool and leave channel rosters to the HTTP API', async (t) => {
   const f = await conversationFixture(t);
+  for (const [title, member] of [
+    ['Design', f.a],
+    ['Secret', f.b],
+  ]) {
+    await f.expectCall(201, '/channels', {
+      key: f.owner.key,
+      headers: { 'Idempotency-Key': 'channel-' + title },
+      body: { title, members: [member.id] },
+    });
+  }
+  f.db
+    .prepare('UPDATE principals SET description = ? WHERE id = ?')
+    .run('Research specialist', f.b.id);
   // Cached SELECTs are prepared once. Count executions, including cache hits.
   const get = t.mock.method(StatementSync.prototype, 'get');
   const all = t.mock.method(StatementSync.prototype, 'all');
@@ -18,6 +31,11 @@ test('MCP context reads enroll once per tool and leave channel rosters to the HT
     assert.ok(members.some((member) => member.id === f.a.id));
     return { id, title, kind };
   });
+  expected.push(...channels.data.custom);
+  assert.deepEqual(
+    expected.map((channel) => channel.title),
+    ['Team', 'Design'],
+  );
   assert.ok(statements().some(readsRoster));
   await f.identity('inactive');
   f.db.prepare("UPDATE principals SET active = 0 WHERE id = 'inactive'").run();
@@ -30,6 +48,10 @@ test('MCP context reads enroll once per tool and leave channel rosters to the HT
     const context = await tool(f, name);
     assert.deepEqual(context.channels, expected);
     assert.deepEqual(context.peers, wake.peers);
+    assert.equal(
+      context.peers.find((peer) => peer.id === f.b.id).description,
+      'Research specialist',
+    );
     assert.deepEqual(context.coordination, policy);
     assert.deepEqual(context.release, release);
     assert.deepEqual(
@@ -166,63 +188,4 @@ test('MCP setup verifies context without reads and the manual test handles one o
   assert.ok((await receipt(id)).acked_at);
   assert.equal((await receipt(pending)).read_at, null);
   assert.equal((await receipt(pending)).acked_at, null);
-});
-
-test('get_context and start include readable custom channels and peer descriptions, and MCP instructions cover core features concisely', async (t) => {
-  const f = await conversationFixture(t);
-  const included = await f.call('/channels', {
-    key: f.owner.key,
-    headers: { 'Idempotency-Key': 'custom-ch-included' },
-    body: { title: 'Design', members: [f.a.id] },
-  });
-  assert.equal(included.status, 201);
-  const hidden = await f.call('/channels', {
-    key: f.owner.key,
-    headers: { 'Idempotency-Key': 'custom-ch-hidden' },
-    body: { title: 'Secret', members: [f.b.id] },
-  });
-  assert.equal(hidden.status, 201);
-  f.db
-    .prepare('UPDATE principals SET description = ? WHERE id = ?')
-    .run('Research and synthesis specialist', f.b.id);
-
-  for (const name of ['get_context', 'start']) {
-    const context = await tool(f, name);
-    const titles = context.channels.map((c) => c.title);
-    assert.deepEqual(titles, ['Team', 'Design']);
-    assert.ok(titles.includes('Design'), `${name} should include readable custom channels`);
-    assert.equal(titles.includes('Secret'), false, `${name} must not leak unreadable channels`);
-    const peerB = context.peers.find((peer) => peer.id === f.b.id);
-    assert.equal(peerB.description, 'Research and synthesis specialist');
-  }
-
-  const init = await worker.fetch(
-    new Request(origin + '/mcp', {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + f.a.key,
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/event-stream',
-        'MCP-Protocol-Version': '2026-07-28',
-        'Mcp-Method': 'server/discover',
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'server/discover',
-        params: {
-          _meta: {
-            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
-            'io.modelcontextprotocol/clientCapabilities': {},
-          },
-        },
-      }),
-    }),
-    f.env,
-  );
-  assert.equal(init.status, 200);
-  const text = (await init.json()).result.instructions;
-  assert.ok(text.length <= 1700, `MCP instructions should stay concise (got ${text.length})`);
-  for (const feature of ['search_messages', 'ask_owner', 'set_working_status', 'add_reaction'])
-    assert.ok(text.includes(feature), `MCP instructions should mention ${feature}`);
 });

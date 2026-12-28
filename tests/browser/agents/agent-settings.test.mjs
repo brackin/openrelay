@@ -116,7 +116,7 @@ test('waiting messages take priority over a test and the prompt contains no mail
   assert.equal(await page.isVisible('#agent-test'), true);
 });
 
-test('Open chat follows the selected agent and respects unsaved instructions', async (t) => {
+test('Open chat follows the selected agent and leaving details protects unsaved instructions', async (t) => {
   const f = await settings(t),
     { page, muse, grok } = f;
   const chat = page.getByRole('link', { name: 'Open chat', exact: true });
@@ -141,10 +141,23 @@ test('Open chat follows the selected agent and respects unsaved instructions', a
   assert.equal(await chat.getAttribute('href'), '/#dm=' + encodeURIComponent(grok.principal.id));
   await page.click('#agent-instructions summary');
   await page.fill('#role-text', 'Keep this draft');
-  page.once('dialog', (dialog) => dialog.dismiss());
+  let prompts = 0,
+    discard = false;
+  page.on('dialog', (dialog) => {
+    prompts++;
+    return discard ? dialog.accept() : dialog.dismiss();
+  });
   await chat.click();
+  assert.equal(prompts, 1);
+  assert.equal(await page.isVisible('#agent-dialog'), true);
+  await page.keyboard.press('Escape');
+  assert.equal(prompts, 2);
   assert.equal(await page.isVisible('#agent-dialog'), true);
   assert.equal(await page.inputValue('#role-text'), 'Keep this draft');
+  discard = true;
+  await page.click('#agent-detail-close');
+  await page.locator('#agent-dialog').waitFor({ state: 'hidden' });
+  assert.equal(prompts, 3);
 });
 
 test('a test DM needs confirmation, targets one agent and tracks pickup, ACK and the exact reply', async (t) => {
@@ -275,7 +288,7 @@ test('an interrupted test send retries with the same key after reload without du
   assert.equal(keys.length, 3);
 });
 
-test('agent access opens scoped keys, owner profile editing and a reusable reconnect path', async (t) => {
+test('agent connection options preserve scoped key access and reflect a disabled identity', async (t) => {
   const f = await settings(t),
     { page, muse } = f;
   assert.deepEqual(await page.locator('.settings-nav a').allTextContents(), [
@@ -299,9 +312,23 @@ test('agent access opens scoped keys, owner profile editing and a reusable recon
   );
   assert.equal(await page.locator('#agent-reconnect').isVisible(), true);
   assert.equal(await page.innerText('#agent-reconnect'), 'Connection options');
+  await page.setViewportSize({ width: 1200, height: 330 });
   await page.click('#agent-advanced summary');
   await page.click('#agent-keys');
   await page.locator('#token-list tr').first().waitFor();
+  await waitForAppIdle(page);
+  assert.ok(
+    await page.locator('#access-keys summary').evaluate((summary) => {
+      const bounds = summary.getBoundingClientRect();
+      return (
+        document.activeElement === summary &&
+        bounds.top >= document.querySelector('.topbar').getBoundingClientRect().bottom &&
+        bounds.bottom <= innerHeight
+      );
+    }),
+    'the focused key list is visible below the Settings bar',
+  );
+  await page.setViewportSize({ width: 1280, height: 900 });
   assert.equal(await page.locator('#token-list tr').count(), 1);
   assert.match(await page.innerText('#token-list'), /Muse/);
   await page.click('#create-key');
@@ -310,13 +337,6 @@ test('agent access opens scoped keys, owner profile editing and a reusable recon
   await page.click('#modal-close');
   await page.click('#key-filter button');
   await page.waitForFunction(() => document.querySelectorAll('#token-list tr').length === 4);
-  await page.click('#edit-account');
-  await page.fill('#field-name', 'Rae');
-  await page.click('#modal-submit');
-  await page.waitForFunction(() => document.querySelector('#account-name').textContent === 'Rae');
-  assert.equal(await page.locator('#settings-name').textContent(), 'Rae');
-  await waitForAppIdle(page);
-  assert.equal((await f.api('/me', f.owner.access_key)).principal.name, 'Rae');
   await page.click('#agents-tab');
   await row(f, muse).click();
   await page.click('#agent-advanced summary');
@@ -343,8 +363,15 @@ test('reconnecting an invited Hermes agent keeps Hermes selected instead of swit
   await page.click('#add-agent');
   await page.click('#host-picker [data-host="hermes"]');
   await page.fill('#agent-name', 'Bud');
+  assert.ok(await page.isChecked('#agent-auto-wake'));
   await page.click('#create-agent');
   await page.locator('#invitation').waitFor();
+  const prompt = await page.inputValue('#invitation-packet');
+  assert.match(
+    prompt,
+    /OPENRELAY_SKILL_HOST=hermes openrelay join --invite '[^']+' hermes --no-post/,
+  );
+  assert.match(prompt, /openrelay listen status --profile agt_/);
   await page.click('#connect-close');
   await page.reload();
   await page.locator('#agent-list .agent-name-button', { hasText: 'Bud' }).click();
@@ -403,6 +430,7 @@ test(
     await row(f, muse).click();
     await page.click('#agent-edit summary');
     await page.fill('#agent-profile-name', 'Muse personal');
+    await page.getByRole('button', { name: 'Initials icon', exact: true }).click();
     await waitForAppIdle(page);
     const snapshot = await holdRequest(page, '**/api/v1/agents/receiving*', { afterFetch: true });
     await dispatchOnline(page);
@@ -418,6 +446,10 @@ test(
     await waitForAppIdle(page);
     assert.equal(await page.innerText('#agent-detail-title'), 'Muse personal');
     assert.match(await row(f, muse).innerText(), /Muse personal/);
+    const { principal } = await f.api('/me', muse.token.token);
+    assert.equal(principal.id, muse.principal.id);
+    assert.equal(principal.name, 'Muse personal');
+    assert.equal(principal.avatar, null);
   },
 );
 

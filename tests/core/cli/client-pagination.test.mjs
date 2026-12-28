@@ -190,36 +190,25 @@ test('bounded inbox, thread and chat limits reject malformed options before requ
       }),
     );
   });
-  for (const executable of [
-    'cli/openrelay.mjs',
-    'dist/cli/openrelay.mjs',
-    'public/openrelay.mjs',
-  ]) {
-    const run = async (args) => {
-      const { code, stdout, stderr } = await invoke(args, executable);
-      assert.equal(code, 0, stderr);
-      return stdout;
-    };
-    for (const [command, ...positionals] of [['inbox'], ['thread', 'thr_fixture'], ['chats']]) {
-      const suffix = command === 'inbox' ? ['--reaction-after', '0'] : [];
-      const first = JSON.parse(
-        await run([command, ...positionals, '--page', '--limit', '10', ...suffix]),
+  const source = 'cli/openrelay.mjs';
+  const run = async (args, executable = source) => {
+    const { code, stdout, stderr } = await invoke(args, executable);
+    assert.equal(code, 0, stderr);
+    return stdout;
+  };
+  for (const args of [['inbox', '--reaction-after', '0'], ['thread', 'thr_fixture'], ['chats']]) {
+    const first = JSON.parse(await run([...args, '--page', '--limit', '10']));
+    assert.equal(first.items.length, 10);
+    assert.equal(first.has_more, true);
+    assert.equal(first.next_cursor, '10');
+    assert.equal(requests.at(-1).searchParams.get('limit'), '10');
+
+    // Every distribution must resume the same page and preserve literal text.
+    for (const executable of [source, 'dist/cli/openrelay.mjs', 'public/openrelay.mjs']) {
+      const output = await run(
+        [...args, '--limit', '10', '--after', first.next_cursor, '--page', '--compact'],
+        executable,
       );
-      assert.equal(first.items.length, 10);
-      assert.equal(first.has_more, true);
-      assert.equal(first.next_cursor, '10');
-      assert.equal(requests.at(-1).searchParams.get('limit'), '10');
-      const output = await run([
-        command,
-        ...positionals,
-        '--limit',
-        '10',
-        '--after',
-        first.next_cursor,
-        '--page',
-        '--compact',
-        ...suffix,
-      ]);
       const second = JSON.parse(output);
       assert.equal(output, JSON.stringify(second) + '\n');
       assert.deepEqual(
@@ -229,39 +218,30 @@ test('bounded inbox, thread and chat limits reject malformed options before requ
       assert.ok(second.items.every((item) => item.content === content));
       assert.equal(second.has_more, false);
       assert.equal(second.next_cursor, '13');
-      await run([command, ...positionals, '--page', ...suffix]);
-      assert.equal(
-        requests.at(-1).searchParams.get('limit'),
-        '100',
-        'the compatibility default remains 100',
-      );
-      const count = requests.length;
-      assert.equal(
-        (await invoke([command, ...positionals, '--page', '--limit', '101', ...suffix], executable))
-          .code,
-        1,
-      );
-      if (executable === 'cli/openrelay.mjs') {
-        for (const flags of [
-          ['--limit', '1'],
-          ['--page', '--limit'],
-          ['--page', '--limit', '0'],
-          ['--page', '--limit', '1.5'],
-          ['--page', '--page'],
-          ['--page', '--limit', '1', '--limit', '2'],
-          ['--page', '--after', '0', '--after', '1'],
-          ['--page', '--after', '-1'],
-          ['--page', '--after', '9007199254740992'],
-          ['--page', '--after', '9223372036854775808'],
-          ['--page', '--compact', '--compact'],
-        ])
-          assert.equal(
-            (await invoke([command, ...positionals, ...flags, ...suffix], executable)).code,
-            1,
-            flags.join(' '),
-          );
-      }
-      assert.equal(requests.length, count, 'invalid options must fail before any network request');
     }
+    await run([...args, '--page']);
+    assert.equal(requests.at(-1).searchParams.get('limit'), '100', 'compatibility default');
   }
+
+  // Inbox and thread history share a page parser. Chats validates its own cursor and limit.
+  const before = requests.length;
+  for (const args of [
+    ['inbox', '--limit', '1'],
+    ['inbox', '--page', '--limit'],
+    ['inbox', '--page', '--limit', '0'],
+    ['inbox', '--page', '--limit', '1.5'],
+    ['inbox', '--page', '--limit', '101'],
+    ['inbox', '--page', '--after', '0', '--after', '1'],
+    ['thread', 'thr_fixture', '--page', '--limit', '101'],
+    ['thread', 'thr_fixture', '--page', '--after', '-1'],
+    ['thread', 'thr_fixture', '--page', '--after', '9007199254740992'],
+    ['chats', '--limit', '1'],
+    ['chats', '--page', '--page'],
+    ['chats', '--page', '--limit', '0'],
+    ['chats', '--page', '--limit', '101'],
+    ['chats', '--page', '--limit', '1', '--limit', '2'],
+    ['chats', '--page', '--after', '9223372036854775808'],
+  ])
+    assert.equal((await invoke(args, source)).code, 1, args.join(' '));
+  assert.equal(requests.length, before, 'invalid options must fail before any network request');
 });

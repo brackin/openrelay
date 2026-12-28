@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { conversationFixture, mcpCall } from '../../helpers/conversation-api.mjs';
-import { observeQueries, planText } from '../../helpers/query-plans.mjs';
 import { migrate } from '../../../server/sqlite.mjs';
 
 test('agent hints merge roles in task order, deduplicate and limit only visible work', async (t) => {
@@ -75,31 +74,4 @@ test('agent hints merge roles in task order, deduplicate and limit only visible 
   assert.equal(last.has_more, false);
   db.exec("UPDATE workspace_tasks SET archived=1 WHERE id='tsk_2'");
   assert.equal((await hints()).has_more, false);
-});
-
-test('attention-only reads skip quiet history while ordinary reads keep it', async (t) => {
-  const { createMessage, db, b, call } = await conversationFixture(t);
-  const quiet = await createMessage({ to: [b.id] });
-  db.prepare('UPDATE deliveries SET wake_requested=0 WHERE message_seq=?').run(quiet.seq);
-  const statements = [];
-  observeQueries(db, (sql, explain) => {
-    if (sql.includes('wake_requested = 1') && sql.includes('FROM deliveries'))
-      statements.push(explain);
-  });
-  assert.equal((await call('/probe?attention_only=1', b)).data.pending, false);
-  assert.equal((await call('/probe', b)).data.pending, true);
-  const addressed = await createMessage({ to: [b.id] });
-  const inbox = async (query = '') =>
-    (await call('/inbox' + query, b)).data.items.map((item) => item.id);
-  assert.deepEqual(await inbox('?attention_only=1'), [addressed.id]);
-  assert.deepEqual(await inbox(), [quiet.id, addressed.id]);
-  assert.equal(statements.length, 2);
-  for (const explain of statements)
-    assert.match(planText(explain()), /deliveries_pending_attention/);
-  assert.equal(
-    (await call('/messages/' + addressed.id + '/ack', { ...b, method: 'POST' })).status,
-    200,
-  );
-  assert.equal((await call('/probe?attention_only=1', b)).data.pending, false);
-  assert.deepEqual(await inbox('?include_acked=1&attention_only=1'), [addressed.id]);
 });

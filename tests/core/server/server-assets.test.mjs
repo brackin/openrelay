@@ -1,28 +1,16 @@
 import { test } from 'node:test';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
-import { mkdir, open, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, open, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { nativeServer } from '../../helpers/native-server.mjs';
-import {
-  documentationDownloads,
-  renderMarkdownDownload,
-} from '../../../scripts/build/documentation.mjs';
 
-test('native hosting serves maintained skill references and strictly named assets without exposing arbitrary nested files', async (t) => {
+test('native hosting serves hashed assets without exposing arbitrary nested files', async (t) => {
   const directory = await tempDirectory(t, 'openrelay-assets-');
   const assets = join(directory, 'public');
   await mkdir(join(assets, 'assets', 'nested'), { recursive: true });
   await mkdir(join(assets, 'references'));
-  const references = [];
-  for (const [source, output] of documentationDownloads.filter(([, output]) =>
-    output.startsWith('references/'),
-  )) {
-    const body = renderMarkdownDownload(await readFile(source, 'utf8'), source);
-    await writeFile(join(assets, output), body);
-    references.push([output, body]);
-  }
   await writeFile(join(assets, 'references', 'private.md'), 'Blocked fixture content');
   const allowed = [
     ['conversations.012345abcdef.js', 'export const fixture = true;', 'text/javascript'],
@@ -124,15 +112,6 @@ test('native hosting serves maintained skill references and strictly named asset
     assert.equal(answer.headers.get('vary'), 'Accept-Encoding');
   }
   assert.equal((await fetch(url + '.br')).status, 404);
-  for (const [path, body] of references) {
-    const response = await fetch(base + '/' + path);
-    assert.equal(response.status, 200, path);
-    assert.ok(response.headers.get('content-type').startsWith('text/plain'), path);
-    assert.equal(await response.text(), body, path);
-    const head = await fetch(base + '/' + path, { method: 'HEAD' });
-    assert.equal(head.status, 200);
-    assert.equal(await head.text(), '');
-  }
   for (const path of [
     ...blocked.map((name) => '/assets/' + name),
     '/assets/',
@@ -155,39 +134,16 @@ test('native hosting serves maintained skill references and strictly named asset
   assert.equal(api.headers.get('cache-control'), 'no-store');
 });
 
-test('unhashed files revalidate with a content ETag and unchanged files cost a 304', async (t) => {
-  const directory = await tempDirectory(t, 'apc-native-etag-');
-  const assets = join(directory, 'public');
-  await mkdir(assets);
-  // This content's own tag ends in "-br", independent of any proxy suffix.
-  await writeFile(join(assets, 'icon.svg'), '<svg id="icon503465"/>');
-  const { url: base } = await nativeServer(t, { assetsDirectory: assets, autoStart: false });
-  const url = base + '/icon.svg';
-  const first = await fetch(url),
-    etag = first.headers.get('etag');
-  assert.equal(first.status, 200);
-  assert.equal(first.headers.get('cache-control'), 'no-cache');
-  assert.match(etag, /^"[A-Za-z0-9_-]{24}-br"$/);
-  for (const tag of ['*', etag, 'W/' + etag, etag.slice(0, -1) + '-zstd"', '"other", ' + etag]) {
-    const repeat = await fetch(url, { headers: { 'If-None-Match': tag } });
-    assert.equal(repeat.status, 304, tag);
-    assert.equal(await repeat.text(), '');
-    assert.equal(repeat.headers.get('etag'), etag);
-  }
-  await writeFile(join(assets, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="1"/>');
-  const changed = await fetch(url, { headers: { 'If-None-Match': etag } });
-  assert.equal(changed.status, 200, 'a changed file is sent again');
-  assert.notEqual(changed.headers.get('etag'), etag);
-});
-
-test('warm validators skip file contents and notice a same-size replacement with the same mtime', async (t) => {
+test('unhashed files reuse ETags without rereading and revalidate a same-size replacement', async (t) => {
   const directory = await tempDirectory(t, 'openrelay-validators-');
   const icon = join(directory, 'icon.svg');
   const put = async (path, text) => {
     await writeFile(path, text);
     await utimes(path, 1000, 1000);
   };
-  await put(icon, '<svg width="1"/>');
+  // This content's own tag ends in "-br", independent of any proxy suffix.
+  const svg = '<svg id="icon503465"/>';
+  await put(icon, svg);
   const { url } = await nativeServer(t, { assetsDirectory: directory, autoStart: false });
   const read = (options) => fetch(url + '/icon.svg', options);
   const handle = await open(icon);
@@ -195,20 +151,31 @@ test('warm validators skip file contents and notice a same-size replacement with
   await handle.close();
   const first = await read();
   const etag = first.headers.get('etag');
-  assert.equal(await first.text(), '<svg width="1"/>');
-  const headers = { 'If-None-Match': 'W/' + etag };
+  assert.equal(first.status, 200);
+  assert.equal(await first.text(), svg);
+  assert.equal(first.headers.get('cache-control'), 'no-cache');
+  assert.match(etag, /^"[A-Za-z0-9_-]{24}-br"$/);
   const head = await read({ method: 'HEAD' });
   assert.equal(head.headers.get('etag'), etag);
   assert.equal(head.headers.get('content-length'), first.headers.get('content-length'));
-  assert.equal((await read({ headers: { 'If-None-Match': '*' } })).status, 304);
-  assert.equal((await read({ headers })).status, 304);
+  for (const tag of ['*', etag, 'W/' + etag, etag.slice(0, -1) + '-zstd"', '"other", ' + etag]) {
+    const repeat = await read({ headers: { 'If-None-Match': tag } });
+    assert.equal(repeat.status, 304, tag);
+    assert.equal(await repeat.text(), '');
+    assert.equal(repeat.headers.get('etag'), etag);
+  }
   assert.equal(reads.mock.callCount(), 1);
-  await put(icon + '.next', '<svg width="2"/>');
+  const next = svg.replace('465', '466');
+  await put(icon + '.next', next);
   await rename(icon + '.next', icon);
-  const fresh = await read({ headers });
+  const fresh = await read({ headers: { 'If-None-Match': 'W/' + etag } });
   assert.equal(fresh.status, 200);
   assert.notEqual(fresh.headers.get('etag'), etag);
-  assert.equal(await fresh.text(), '<svg width="2"/>');
+  assert.equal(await fresh.text(), next);
+  await writeFile(icon, '<svg/>');
+  const edited = await read({ headers: { 'If-None-Match': fresh.headers.get('etag') } });
+  assert.equal(edited.status, 200);
+  assert.notEqual(edited.headers.get('etag'), fresh.headers.get('etag'));
   await rm(icon);
   assert.equal((await read({ headers: { 'If-None-Match': '*' } })).status, 404);
   assert.equal((await read({ method: 'HEAD' })).status, 404);

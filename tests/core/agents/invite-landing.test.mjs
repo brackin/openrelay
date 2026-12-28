@@ -1,15 +1,31 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { invitationHandoff, inviteCommand } from '../../../web/settings/agent-handoff.js';
+import {
+  invitationHandoff,
+  inviteCommand,
+  setupInstructions,
+} from '../../../web/settings/agent-handoff.js';
 import { connectionPath } from '../../../web/settings/agent-setup.js';
 
 test('only a local single-use invitation can become a setup command', () => {
   const origin = 'https://relay.example';
-  const handoff = (url) => invitationHandoff(url, { host: 'codex', id: 'agt_example' }, origin);
+  const handoff = (url) =>
+    invitationHandoff(
+      url,
+      { host: 'codex', id: 'agt_example', autoWake: true, includeMcp: true },
+      origin,
+    );
   const { prompt } = handoff(origin + '/#agent-invite=agp_example');
   assert.match(prompt, /before the profile is saved, retry this block on the same device/);
   assert.equal(prompt.match(/agp_example/g).length, 1);
+  assert.ok(
+    prompt.includes(
+      "openrelay join --invite 'https://relay.example/#agent-invite=agp_example' codex --no-post",
+    ),
+  );
+  assert.match(prompt, /openrelay listen status --profile agt_example/);
+  assert.match(prompt, /codex mcp add openrelay -- openrelay mcp --profile agt_example/);
   for (const url of [
     'https://elsewhere.example/#agent-invite=agp_example',
     'https://user@relay.example/#agent-invite=agp_example',
@@ -51,4 +67,19 @@ test('the invitation command quotes the link and accepts only supported skill ho
       "openrelay join --invite 'https://relay.example/#agent-invite=agp_it%27s%20private' --manual",
     ),
   );
+});
+
+test('remote ChatGPT setup asks for context, event-driven checks and acknowledgement', () => {
+  const instructions = setupInstructions('https://relay.example', 'remote', {
+    id: 'agt_example',
+    host: 'chatgpt',
+  });
+  for (const token of [
+    'get_context',
+    'inbox.ready',
+    'attention_only: true',
+    'known_version',
+    'acknowledge_message',
+  ])
+    assert.ok(instructions.includes(token), token);
 });

@@ -7,7 +7,7 @@ import { worker } from '../../helpers/worker.mjs';
 const { notifyPush } = await importSource(
   "export {notifyPush} from './src/delivery/push-delivery.ts';",
 );
-let db, owner, agent, cookie;
+let db, owner, agent, cookie, principal;
 const privateKeys = new Map();
 const origin = 'https://push.test';
 async function api(path, { key = owner, body, method = body ? 'POST' : 'GET', headers = {} } = {}) {
@@ -91,24 +91,49 @@ async function decodePush(sub, call) {
   assert.equal(plaintext[marker], 2);
   return JSON.parse(plaintext.subarray(0, marker).toString());
 }
+// Record sends outside the provider callback: delivery treats thrown errors as transient.
+async function deliver(identity, { thread, message }, statuses) {
+  const calls = [];
+  let released = 0;
+  await notifyPush({ DB: db }, [identity.id], {
+    thread: thread ?? message.thread_id,
+    origin,
+    message,
+    send: async (url, options) => {
+      const status = statuses[calls.length];
+      calls.push({ url, options });
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array([1]));
+          },
+          cancel() {
+            released++;
+          },
+        }),
+        { status },
+      );
+    },
+  });
+  assert.equal(
+    calls.length,
+    statuses.length,
+    'expected provider attempts for ' + JSON.stringify(statuses),
+  );
+  assert.equal(released, calls.length, 'all provider streams are released');
+  return calls;
+}
 before(async () => {
   db = openDatabase(':memory:');
   migrate(db, 'migrations');
-  owner = (
-    await (
-      await api('/setup', {
-        key: null,
-        body: { name: 'Owner', setup_secret: 'push-private-fixture-secret' },
-      })
-    ).json()
-  ).access_key;
+  ({ access_key: owner, principal } = await (
+    await api('/setup', {
+      key: null,
+      body: { name: 'Owner', setup_secret: 'push-private-fixture-secret' },
+    })
+  ).json());
   agent = await (await api('/agents', { body: { name: 'Muse' } })).json();
-  const r = await api('/session', {
-    key: null,
-    body: { access_key: owner },
-    headers: { Origin: origin },
-  });
-  cookie = r.headers.get('set-cookie').split(';')[0];
+  await renewBrowser();
 });
 after(() => db.close());
 const browser = (body, method) => ({
@@ -121,6 +146,7 @@ test('only authenticated browsers can subscribe; invalid endpoints, redirects an
   await expectApi(401, '/push/key', { key: null });
   await expectApi(403, '/push/key');
   await expectApi(403, '/push/key', { key: agent.token.token });
+  const valid = await subscription();
   for (const endpoint of [
     'http://fcm.googleapis.com/send',
     'https://127.0.0.1/',
@@ -128,7 +154,7 @@ test('only authenticated browsers can subscribe; invalid endpoints, redirects an
     'https://fcm.googleapis.com:444/send',
     'https://user:password@fcm.googleapis.com/send',
   ])
-    await expectApi(400, '/push/subscriptions', browser(await subscription(endpoint)));
+    await expectApi(400, '/push/subscriptions', browser({ ...valid, endpoint }));
   await expectApi(
     400,
     '/push/subscriptions',
@@ -137,7 +163,7 @@ test('only authenticated browsers can subscribe; invalid endpoints, redirects an
       keys: { p256dh: 'invalid', auth: 'invalid' },
     }),
   );
-  const foreign = browser(await subscription());
+  const foreign = browser(valid);
   foreign.headers.Origin = 'https://foreign.test';
   await expectApi(403, '/push/subscriptions', foreign);
 });
@@ -159,18 +185,8 @@ test('push payloads are encrypted, target valid recipient sessions, and expired 
   const warnings = t.mock.method(console, 'warn', () => {});
   const sub = await subscription();
   await expectApi(201, '/push/subscriptions', browser(sub));
-  const identity = (await (await api('/me')).json()).principal;
-  const calls = [];
-  await notifyPush({ DB: db }, [identity.id], {
-    thread: 'thr_private',
-    origin,
-    send: async (url, options) => {
-      calls.push({ url, options });
-      return new Response('', { status: 201 });
-    },
-  });
-  assert.equal(calls.length, 1);
-  const call = calls[0];
+  const identity = principal;
+  const [call] = await deliver(identity, { thread: 'thr_private' }, [201]);
   assert.equal(call.options.redirect, 'error');
   const headers = new Headers(call.options.headers);
   assert.equal(headers.get('Content-Encoding'), 'aes128gcm');
@@ -204,11 +220,7 @@ test('push payloads are encrypted, target valid recipient sessions, and expired 
     true,
   );
   assert.equal(JSON.parse(Buffer.from(parts[1], 'base64url')).aud, 'https://fcm.googleapis.com');
-  await notifyPush({ DB: db }, [identity.id], {
-    thread: 'thr_private',
-    origin,
-    send: async () => new Response('', { status: 410 }),
-  });
+  await deliver(identity, { thread: 'thr_private' }, [410]);
   assert.deepEqual(JSON.parse(warnings.mock.calls.at(-1).arguments[0]), {
     code: 'push_subscription_retired',
     principal_id: identity.id,
@@ -228,7 +240,7 @@ async function renewBrowser() {
     headers: { Origin: origin },
   });
   cookie = response.headers.get('set-cookie').split(';')[0];
-  return (await (await api('/me')).json()).principal;
+  return principal;
 }
 
 test('subscription mutations reject an identity that changed across tabs without modifying the stored browser endpoint', async () => {
@@ -282,47 +294,20 @@ test('push retries transient failures once, routes to the original topic, and sk
     ).json()
   ).message;
   await expectApi(201, '/push/subscriptions', browser(sub));
-  const message = { id: 'msg_reply', topic_root_id: root.id };
-  let calls = [];
-  await notifyPush({ DB: db }, [identity.id], {
-    thread: 'thr_team',
-    origin,
-    send: async (url, options) => {
-      calls.push({ url, options });
-      return new Response('', { status: calls.length === 1 ? 503 : 201 });
-    },
-    message,
-  });
-  assert.equal(calls.length, 2);
-  assert.deepEqual(await decodePush(sub, calls[1]), {
+  const message = { id: 'msg_reply', topic_root_id: root.id, thread_id: root.thread_id };
+  const [, retry] = await deliver(identity, { message }, [503, 201]);
+  assert.deepEqual(await decodePush(sub, retry), {
     thread_id: 'thr_team',
     principal_id: identity.id,
     message_id: 'msg_reply',
     topic_id: root.id,
   });
-  calls = [];
-  await notifyPush({ DB: db }, [identity.id], {
-    thread: 'thr_team',
-    origin,
-    send: async (url, options) => {
-      calls.push({ url, options });
-      return new Response('', { status: 400 });
-    },
-    message,
-  });
-  assert.equal(calls.length, 1, 'permanent failures are not retried');
+  await deliver(identity, { message }, [400]);
   db.prepare('INSERT INTO browser_message_reads(message_seq,principal_id) VALUES(?,?)').run(
     root.seq,
     identity.id,
   );
-  await notifyPush({ DB: db }, [identity.id], {
-    thread: 'thr_team',
-    origin,
-    send: async () => {
-      assert.fail('read messages must not create a push');
-    },
-    message: root,
-  });
+  await deliver(identity, { message: root }, []);
   await api('/push/subscriptions', browser({ endpoint: sub.endpoint }, 'DELETE'));
 });
 
@@ -585,40 +570,6 @@ test('registration reclaims invalid sessions without evicting live devices or by
   }
 });
 
-test('push attempts release provider response streams on success, retries and permanent failures', async () => {
-  const identity = await renewBrowser(),
-    sub = await subscription('https://fcm.googleapis.com/fcm/send/response-lifecycle');
-  for (const statuses of [[503, 201], [400], [410]]) {
-    await expectApi(201, '/push/subscriptions', browser(sub));
-    let calls = 0,
-      released = 0;
-    await notifyPush({ DB: db }, [identity.id], {
-      thread: 'thr_team',
-      origin,
-      send: async () => {
-        const status = statuses[calls++];
-        return new Response(
-          new ReadableStream({
-            start(controller) {
-              controller.enqueue(new Uint8Array([1]));
-            },
-            cancel() {
-              released++;
-            },
-          }),
-          { status },
-        );
-      },
-    });
-    assert.equal(calls, statuses.length);
-    assert.equal(released, calls, 'no provider stream is left to garbage collection');
-  }
-  assert.equal(
-    db.prepare('SELECT COUNT(*) AS n FROM push_subscriptions WHERE endpoint=?').get(sub.endpoint).n,
-    0,
-  );
-});
-
 test('encrypted previews include bounded committed content and correct channel/DM identity without persisting preview data', async () => {
   const identity = await renewBrowser(),
     sub = await subscription('https://web.push.apple.com/fixture/previews');
@@ -652,21 +603,15 @@ test('encrypted previews include bounded committed content and correct channel/D
   await expectApi(201, '/push/subscriptions', browser(sub));
   try {
     for (let index = 0; index < messages.length; index++) {
-      const message = messages[index],
-        calls = [];
-      await notifyPush({ DB: db }, [identity.id], {
-        thread: message.thread_id,
-        origin,
-        send: async (url, options) => {
-          calls.push({ url, options });
-          return new Response('', { status: calls.length === 1 ? 503 : 201 });
-        },
-        message,
-      });
-      assert.equal(calls.length, 2);
-      const first = await decodePush(sub, calls[0]),
-        retry = await decodePush(sub, calls[1]);
-      assert.deepEqual(retry, first, 'retries preserve the committed preview and route');
+      const message = messages[index];
+      const calls = await deliver(identity, { message }, index === 0 ? [503, 201] : [201]);
+      const first = await decodePush(sub, calls[0]);
+      if (index === 0)
+        assert.deepEqual(
+          await decodePush(sub, calls[1]),
+          first,
+          'retries preserve the committed preview and route',
+        );
       assert.equal(first.notification.sender, 'Muse');
       assert.equal(first.notification.conversation, 'Muse');
       assert.equal(first.notification.kind, 'direct');
@@ -701,48 +646,30 @@ test('encrypted previews include bounded committed content and correct channel/D
         })
       ).json()
     ).message;
-    await notifyPush({ DB: db }, [identity.id], {
-      thread: privateMessage.thread_id,
-      origin,
-      send: async () => {
-        assert.fail('an observer cannot receive a private preview');
-      },
-      message: privateMessage,
-    });
+    await deliver(identity, { message: privateMessage }, []);
   } finally {
     await api('/push/subscriptions', browser({ endpoint: sub.endpoint }, 'DELETE'));
   }
 });
 
-test('a stale provider rejection cannot remove a refreshed subscription for the same session', async () => {
+test('a refreshed subscription survives a stale provider rejection and an old unsubscribe', async () => {
   const identity = await renewBrowser();
   const sub = await subscription('https://fcm.googleapis.com/fcm/send/stale-response');
-  await expectApi(201, '/push/subscriptions', browser(sub));
+  const save = () => api('/push/subscriptions', browser(sub));
+  const first = await save();
+  assert.equal(first.status, 201);
+  let next;
   let attempts = 0;
   await notifyPush({ DB: db }, [identity.id], {
     thread: 'thr_team',
     origin,
-    send: async (url) => {
-      if (String(url) !== sub.endpoint) return new Response('', { status: 201 });
+    send: async () => {
       attempts++;
-      await expectApi(201, '/push/subscriptions', browser(sub));
+      next = await save();
       return new Response('', { status: 410 });
     },
   });
   assert.equal(attempts, 1);
-  assert.equal(
-    db.prepare('SELECT COUNT(*) n FROM push_subscriptions WHERE endpoint=?').get(sub.endpoint).n,
-    1,
-  );
-});
-
-test('an old unsubscribe cannot retire a refreshed browser generation', async () => {
-  await renewBrowser();
-  const sub = await subscription('https://fcm.googleapis.com/fcm/send/rebind');
-  const save = () => api('/push/subscriptions', browser(sub));
-  const first = await save();
-  const next = await save();
-  assert.equal(first.status, 201);
   assert.equal(next.status, 201);
   const old = await first.json(),
     current = await next.json();

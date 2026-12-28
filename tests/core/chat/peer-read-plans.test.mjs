@@ -22,24 +22,19 @@ test('topic peers use indexed root and reply reads with independent time and seq
   record.run(reply.seq, a.id, latestTime);
   const plans = capturePlans(db, (sql) => sql.includes('topic_peer_reads'));
   const peer = { principal_id: b.id, name: b.id, last_read_at: latestTime };
-  const topic = await call('/topics/' + root.id + '?compact=1&limit=1');
-  assert.deepEqual(topic.data.peer_reads, [{ ...peer, last_read_seq: reply.seq }]);
+  const topicPeers = async (viewer) =>
+    (await call('/topics/' + root.id + '?compact=1&limit=1', viewer)).data.peer_reads;
+  assert.deepEqual(await topicPeers(), [{ ...peer, last_read_seq: reply.seq }]);
   assert.equal(plans.length, 1);
   assert.match(
     plans[0],
     /USING INDEX topic_peer_reads_order \(thread_id=\? AND topic_root_id=\?\)/,
   );
   assert.doesNotMatch(plans[0], /SCAN|TEMP B-TREE|messages_thread|message_reads/);
-  const again = await call('/topics/' + root.id + '?compact=1&limit=1');
-  assert.deepEqual(again.data.peer_reads, topic.data.peer_reads);
   db.prepare('UPDATE principals SET name=? WHERE id=?').run('Renamed', b.id);
-  const changed = await call('/topics/' + root.id + '?compact=1&limit=1');
-  assert.deepEqual(changed.data.peer_reads, [
-    { ...peer, name: 'Renamed', last_read_seq: reply.seq },
-  ]);
-  const other = await call('/topics/' + root.id + '?compact=1&limit=1', { key: b.key });
+  assert.deepEqual(await topicPeers(), [{ ...peer, name: 'Renamed', last_read_seq: reply.seq }]);
   assert.deepEqual(
-    other.data.peer_reads.map((row) => row.principal_id),
+    (await topicPeers(b)).map((row) => row.principal_id),
     [a.id],
   );
   const thread = await call('/threads/thr_team?limit=1');
@@ -47,6 +42,16 @@ test('topic peers use indexed root and reply reads with independent time and seq
     { ...peer, name: 'Renamed', last_read_seq: later.seq },
   ]);
   assert.equal((await call('/topics/' + privateMessage.id)).status, 404);
+
+  const corrected = '2026-09-12T12:00:00.000Z';
+  db.prepare('UPDATE message_reads SET read_at=? WHERE message_seq=? AND principal_id=?').run(
+    corrected,
+    reply.seq,
+    b.id,
+  );
+  assert.equal((await topicPeers())[0].last_read_at, corrected);
+  db.prepare('DELETE FROM message_reads WHERE principal_id=?').run(b.id);
+  assert.deepEqual(await topicPeers(), []);
 });
 
 test('inactive readers are excluded before the twenty-peer limit with deterministic ties', async (t) => {

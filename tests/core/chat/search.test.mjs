@@ -210,23 +210,6 @@ test('search matches every word of a long query', async (t) => {
   assert.equal(await count(words + ' absent'), 0);
 });
 
-test('acknowledge_message handles message_id and message_ids given together', async (t) => {
-  const f = await conversationFixture(t);
-  const ids = [];
-  for (const content of ['One', 'Two'])
-    ids.push((await f.createMessage({ to: [f.b.id], content }, f.a)).id);
-  const { structuredContent } = await mcpCall(f, f.b.key, 'acknowledge_message', {
-    message_ids: [ids[0]],
-    message_id: ids[1],
-  });
-  assert.deepEqual(
-    structuredContent.acked.map((item) => item.message_id),
-    ids,
-  );
-  const tasks = await mcpCall(f, f.b.key, 'list_tasks', { after: 0 });
-  assert.equal(tasks.isError, undefined, 'a numeric cursor is taken as text');
-});
-
 test('long search excerpts show the matching prefix instead of an unrelated substring or the beginning', async (t) => {
   const f = await conversationFixture(t);
   const filler = 'earlier details '.repeat(27);

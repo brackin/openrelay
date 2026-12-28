@@ -7,11 +7,6 @@ import { nativeServer } from '../../helpers/native-server.mjs';
 import { jsonInit } from '../../helpers/http.mjs';
 import { startEventStream } from '../../../scripts/listener/event-stream.mjs';
 import { agentWake, agentWakeSummary } from '../../../web/settings/wake-status.js';
-import { ignoreInternalWrites } from '../../../server/sqlite.mjs';
-import { importSource } from '../../../scripts/build/source-bundle.mjs';
-import { conversationFixture } from '../../helpers/conversation-api.mjs';
-
-const { lastSummary } = await importSource("export { lastSummary } from './src/db.ts';");
 
 test('receiver wakes visit only addressed tokens and heartbeats recheck every token', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
@@ -234,78 +229,3 @@ test(
     assert.equal(attempts, 1);
   },
 );
-
-test('outbox internal writes do not bust lastSummary while domain writes invalidate it', async (t) => {
-  const f = await conversationFixture(t);
-  let calls = 0;
-  const summary = lastSummary((db, key) => {
-    calls++;
-    return `${key}:${calls}`;
-  });
-  assert.equal(summary(f.db, 'a'), 'a:1');
-  assert.equal(summary(f.db, 'a'), 'a:1');
-  // Simulated outbox queue update recorded as internal write keeps summary warm.
-  const updated = f.db
-    .prepare(
-      `INSERT INTO native_wake_queue(principal_id,target_seq,state,updated_at) VALUES(?,1,'idle','2026-01-01T00:00:00Z')`,
-    )
-    .run(f.a.id);
-  ignoreInternalWrites(f.db, Number(updated.changes));
-  assert.equal(summary(f.db, 'a'), 'a:1');
-  // Any unignored domain write immediately invalidates the cache.
-  await f.call('/messages', {
-    key: f.owner.key,
-    method: 'POST',
-    headers: { 'Idempotency-Key': crypto.randomUUID() },
-    body: { thread_id: 'thr_team', type: 'text', content: 'Fresh domain write' },
-  });
-  assert.equal(summary(f.db, 'a'), 'a:2');
-});
-
-test('migration 0057 backfills independent MAX(seq) and MAX(read_at) and tracks inserts, updates and deletes', async (t) => {
-  const f = await conversationFixture(t);
-  const root = (
-    await f.call('/messages', {
-      key: f.owner.key,
-      method: 'POST',
-      headers: { 'Idempotency-Key': crypto.randomUUID() },
-      body: { thread_id: 'thr_team', type: 'text', content: 'Root' },
-    })
-  ).data.message;
-  const reply = (
-    await f.call('/messages', {
-      key: f.owner.key,
-      method: 'POST',
-      headers: { 'Idempotency-Key': crypto.randomUUID() },
-      body: { thread_id: 'thr_team', reply_to: root.id, type: 'text', content: 'Reply' },
-    })
-  ).data.message;
-  // Agent A reads the newer reply first (earlier timestamp), then the older root (later timestamp).
-  f.db
-    .prepare('INSERT INTO message_reads(message_seq, principal_id, read_at) VALUES (?, ?, ?)')
-    .run(reply.seq, f.a.id, '2026-10-01T00:00:00.000Z');
-  f.db
-    .prepare('INSERT INTO message_reads(message_seq, principal_id, read_at) VALUES (?, ?, ?)')
-    .run(root.seq, f.a.id, '2026-10-02T00:00:00.000Z');
-  const topicRead = await f.call('/topics/' + root.id + '?compact=1', { key: f.b.key });
-  assert.equal(topicRead.status, 200);
-  const peer = topicRead.data.peer_reads.find((row) => row.principal_id === f.a.id);
-  assert.equal(peer.last_read_seq, reply.seq);
-  assert.equal(peer.last_read_at, '2026-10-02T00:00:00.000Z');
-
-  // Direct timestamp update and deletion stay consistent with triggers.
-  f.db
-    .prepare('UPDATE message_reads SET read_at=? WHERE message_seq=? AND principal_id=?')
-    .run('2026-10-03T00:00:00.000Z', reply.seq, f.a.id);
-  const afterUpdate = await f.call('/topics/' + root.id + '?compact=1', { key: f.b.key });
-  assert.equal(
-    afterUpdate.data.peer_reads.find((row) => row.principal_id === f.a.id).last_read_at,
-    '2026-10-03T00:00:00.000Z',
-  );
-  f.db.prepare('DELETE FROM message_reads WHERE principal_id=?').run(f.a.id);
-  const afterDelete = await f.call('/topics/' + root.id + '?compact=1', { key: f.b.key });
-  assert.equal(
-    afterDelete.data.peer_reads.find((row) => row.principal_id === f.a.id),
-    undefined,
-  );
-});

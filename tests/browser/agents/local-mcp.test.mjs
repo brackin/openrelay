@@ -26,7 +26,7 @@ test('switching local MCP apps and profiles never reuses a stale config or creat
   const f = await nativeBrowserFixture(t);
   const { page, base, muse, grok } = f;
   page.setDefaultTimeout(6800);
-  await f.start();
+  await f.signIn();
   await page.setViewportSize({ width: 320, height: 690 });
   let invites = 0;
   page.on('request', (request) => {
@@ -72,7 +72,7 @@ test('new local MCP invitation separates the executable config from the private 
   const f = await nativeBrowserFixture(t);
   const { page, base } = f;
   page.setDefaultTimeout(7500);
-  await f.start();
+  await f.signIn();
   await page.goto(base + '/agents.html#connect-agent');
   await page.click('#other-hosts summary');
   await page.click('[data-host="opencode"]');

@@ -28,7 +28,7 @@ before(async () => {
     await call('/messages', owner, 'POST', {
       to: [a.principal.id],
       type: 'text',
-      content: '<img src=x onerror=alert(1)> 100%_literal',
+      content: '<img src=x onerror=alert(1)> 100%_literal say "hello" to C:\\temp\nthen stop',
     })
   ).data.message;
   thread = first.thread_id;
@@ -79,6 +79,14 @@ test('observation returns body and context without ACK, receiver metadata or a f
 });
 
 test('pending, acknowledged and all filters track the recipient ACK and literal search', async () => {
+  for (const q of ['hello', '"hello"', 'C:\\temp', 'temp\nthen']) {
+    const matches = (await mailbox('?q=' + encodeURIComponent(q))).data.items;
+    assert.deepEqual(
+      matches.map((item) => item.id),
+      [first.id],
+      JSON.stringify(q),
+    );
+  }
   await call('/messages/' + first.id + '/ack', a.token.token, 'POST');
   const second = (
     await call('/messages', owner, 'POST', {
@@ -161,18 +169,6 @@ test('byte-bounded pagination returns every large delivery exactly once', async 
   assert.ok(pages.length >= 2, 'large bodies must split at the page byte budget');
   assert.equal(new Set(seen).size, seen.length);
   for (const id of fixture) assert.ok(seen.includes(id));
-});
-
-test('mailbox search matches quotes, backslashes and line breaks in message text', async (t) => {
-  const f = await conversationFixture(t);
-  await f.send({ to: [f.a.id], content: 'say "hello" to C:\\temp\nthen stop' }, f.owner);
-  for (const q of ['hello', '"hello"', 'C:\\temp', 'temp\nthen'])
-    assert.equal(
-      (await f.call(`/agents/${f.a.id}/mailbox?q=${encodeURIComponent(q)}`, { key: f.owner.key }))
-        .data.items.length,
-      1,
-      `no match for ${JSON.stringify(q)}`,
-    );
 });
 
 test('only the unfiltered totals are reused across authorized pages of the same mailbox', async (t) => {

@@ -47,14 +47,7 @@ for (const prefix of ['main', 'topic'])
       );
       assert.equal(await page.locator(`#${prefix}-message`).getAttribute('readonly'), '');
       const draftKey = prefix === 'topic' ? 'topic:' + root.id : 'thread:' + team.id;
-      const savedAttempt = () =>
-        page.evaluate(
-          ({ identity, draftKey }) =>
-            new Map(JSON.parse(sessionStorage.getItem('openrelay-drafts:' + identity))).get(
-              draftKey,
-            ).attempt,
-          { identity: owner.principal.id, draftKey },
-        );
+      const savedAttempt = async () => (await savedDrafts(page, owner)).get(draftKey).attempt;
       assert.deepEqual(await savedAttempt(), requests[0]);
       if (prefix === 'main') {
         assert.equal(
@@ -84,11 +77,7 @@ for (const prefix of ['main', 'topic'])
         'Notify: Grok Bot',
       );
       assert.equal(await page.locator(`#${prefix}-send`).innerText(), 'Retry send');
-      const replay = page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname === '/api/v1/messages' &&
-          response.request().method() === 'POST',
-      );
+      const replay = page.waitForResponse(messagePosted);
       await page.locator(`#${prefix}-message`).press('Enter');
       const result = await (await replay).json();
       assert.equal(result.replayed, true);

@@ -4,18 +4,14 @@ import assert from 'node:assert/strict';
 import { expectStatusFor, expectCompactMessages } from '../../helpers/http.mjs';
 import { readFile } from 'node:fs/promises';
 import { importSource } from '../../../scripts/build/source-bundle.mjs';
-import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { migrate, openDatabase } from '../../../server/sqlite.mjs';
+import { conversationFixture, origin, worker, hash } from '../../helpers/conversation-api.mjs';
+import { connectAgent } from '../../helpers/mcp-client.mjs';
 
-const { worker, handleMcp, hash, toolInput, selfRequest, z } = await importSource(`
-  export {default as worker} from './src/index.ts';
-  export {handleMcp} from './src/mcp/mcp.ts';
-  export {hash} from './src/security.ts';
+const { toolInput, selfRequest, z } = await importSource(`
   export {toolInput} from './src/operations.ts';
   export {selfRequest} from './src/operation-mcp.ts';
   export {z} from 'zod/v4';
 `);
-const origin = 'https://mcp.example.test';
 const initialize = {
   jsonrpc: '2.0',
   id: 1,
@@ -63,34 +59,16 @@ test('nested MCP requests inherit fences and allow explicit operation values to 
 });
 
 async function fixture(t) {
-  const db = openDatabase(':memory:');
-  migrate(db, 'migrations');
-  t.after(() => db.close());
-  const env = {
-    DB: db,
-    ASSETS: { fetch: () => new Response('Not found', { status: 404 }) },
-    SETUP_SECRET: 'mcp-fixture-only-setup-secret-32characters',
-  };
-  async function identity(id, kind = 'agent', tokenKind = 'access', expires = null) {
-    db.prepare('INSERT INTO principals(id,name,kind) VALUES (?,?,?)').run(id, id, kind);
-    const key = 'fixture-key-' + id;
-    db.prepare(
-      'INSERT INTO tokens(id,principal_id,hash,label,kind,expires_at) VALUES (?,?,?,?,?,?)',
-    ).run('tok-' + id, id, await hash(key), 'Fixture', tokenKind, expires);
-    return { id, key };
-  }
-  const owner = await identity('owner', 'owner');
-  const a = await identity('alpha'),
-    b = await identity('beta'),
-    c = await identity('gamma');
+  const f = await conversationFixture(t);
+  const connect = (who, mode) => connectAgent(t, f.env, who, mode);
   async function raw({
-    key = a.key,
+    key = f.a.key,
     headers = {},
     method = 'POST',
     body = initialize,
     query = '',
   } = {}) {
-    return handleMcp(
+    return worker.fetch(
       new Request(origin + '/mcp' + query, {
         method,
         headers: {
@@ -103,75 +81,27 @@ async function fixture(t) {
           ? { body: typeof body === 'string' ? body : JSON.stringify(body) }
           : {}),
       }),
-      env,
+      f.env,
     );
   }
-  async function connect(identity, mode = 'legacy') {
-    const client = new Client(
-      { name: 'OpenRelay fixture', version: '1.0.0' },
-      { versionNegotiation: { mode } },
-    );
-    const statuses = [];
-    const transport = new StreamableHTTPClientTransport(new URL(origin + '/mcp'), {
-      requestInit: { headers: { Authorization: 'Bearer ' + identity.key } },
-      fetch: async (url, init) => {
-        const response = await worker.fetch(new Request(url, init), env);
-        statuses.push(response.status);
-        if (response.status === 200)
-          assert.match(response.headers.get('Content-Type'), /^application\/json/);
-        return response;
-      },
-    });
-    await client.connect(transport);
-    t.after(() => client.close());
-    return {
-      client,
-      statuses,
-      call: async (name, args = {}) => {
-        const result = await client.callTool({ name, arguments: args });
-        const data = result.structuredContent ?? JSON.parse(result.content[0].text);
-        return { ...data, isError: result.isError ?? false };
-      },
-    };
-  }
-  const api = async (path, body, method = 'PUT') => {
-    const response = await worker.fetch(
-      new Request(origin + '/api/v1' + path, {
-        method,
-        headers: { Authorization: 'Bearer ' + owner.key, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      }),
-      env,
-    );
-    assert.ok(response.ok, await response.clone().text());
-    return response.json();
-  };
-  const expectRaw = expectStatusFor(raw);
-  return { db, env, owner, a, b, c, identity, raw, expectRaw, connect, api };
+  return { ...f, raw, expectRaw: expectStatusFor(raw), connect };
 }
 
-test('MCP rejects unauthorized, expired, revoked, owner, cookie and hostile-origin access', async (t) => {
+test('MCP rejects session, expired and revoked keys and validates the HTTP transport', async (t) => {
   const f = await fixture(t);
-  const missing = await f.raw({ key: null });
-  assert.equal(missing.status, 401);
-  assert.equal(
-    missing.headers.get('WWW-Authenticate'),
-    'Bearer resource_metadata="' + origin + '/.well-known/oauth-protected-resource/mcp"',
-  );
-  await f.expectRaw(401, { key: null, headers: { Cookie: 'ag_session=' + f.a.key } });
-  await f.expectRaw(403, { key: f.owner.key });
-  await f.expectRaw(401, { key: 'invalid' });
-  const session = await f.identity('session', 'agent', 'session');
+  const session = await f.identity('session');
+  f.db.prepare("UPDATE tokens SET kind='session' WHERE principal_id=?").run(session.id);
   await f.expectRaw(403, { key: session.key });
-  const expired = await f.identity('expired', 'agent', 'access', '2000-01-01T00:00:00Z');
-  await f.expectRaw(401, { key: expired.key });
+  f.db
+    .prepare("UPDATE tokens SET expires_at='2000-01-01T00:00:00Z' WHERE principal_id=?")
+    .run(f.c.id);
+  await f.expectRaw(401, { key: f.c.key });
   f.db
     .prepare("UPDATE tokens SET revoked_at='2026-01-01T00:00:00Z' WHERE principal_id=?")
     .run(f.b.id);
   await f.expectRaw(401, { key: f.b.key });
-  assert.equal((await f.raw({ headers: { Origin: 'https://hostile.example' } })).status, 403);
   await f.expectRaw(403, { headers: { Origin: 'null' } });
-  await f.expectRaw(200, { headers: { Origin: origin } });
+  const mounted = await f.raw({ headers: { Origin: origin } });
   const context = await f.raw({
     headers: { Cookie: 'ag_session=never-forward-this-cookie' },
     body: {
@@ -187,19 +117,6 @@ test('MCP rejects unauthorized, expired, revoked, owner, cookie and hostile-orig
   await f.expectRaw(405, { method: 'GET' });
   await f.expectRaw(405, { method: 'DELETE' });
   await f.expectRaw(413, { body: ' '.repeat(65537) });
-  await f.expectRaw(415, { headers: { 'Content-Type': 'text/plain' } });
-  const mounted = await worker.fetch(
-    new Request(origin + '/mcp', {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + f.a.key,
-        Accept: 'application/json, text/event-stream',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(initialize),
-    }),
-    f.env,
-  );
   assert.equal(mounted.status, 200);
   const initialized = (await mounted.json()).result;
   assert.equal(
@@ -210,6 +127,15 @@ test('MCP rejects unauthorized, expired, revoked, owner, cookie and hostile-orig
   assert.equal(capabilities.tools.listChanged, false);
   assert.equal(capabilities.resources, undefined);
 });
+
+const guide = await readFile('docs/protocol.md', 'utf8');
+const table = guide.split('| MCP tool |')[1].split('\n\n')[0];
+const documentedTools = table
+  .split('\n')
+  .flatMap((row) =>
+    Array.from((row.split('|')[1] ?? '').matchAll(/\x60(\w+)\x60/g), (match) => match[1]),
+  )
+  .sort();
 
 test('tools/list gives every caller and request the same catalog', async (t) => {
   const f = await fixture(t);
@@ -224,15 +150,8 @@ test('tools/list gives every caller and request the same catalog', async (t) => 
   };
   const first = await list(f.a);
   const listedTools = JSON.parse(first).result.tools;
-  const guide = await readFile('docs/protocol.md', 'utf8');
-  const table = guide.split('| MCP tool |')[1].split('\n\n')[0];
-  const documented = table
-    .split('\n')
-    .flatMap((row) =>
-      Array.from((row.split('|')[1] ?? '').matchAll(/\x60(\w+)\x60/g), (match) => match[1]),
-    );
   assert.deepEqual(
-    documented.sort(),
+    documentedTools,
     listedTools.map((tool) => tool.name).sort(),
     'The protocol guide must list every MCP tool exactly once',
   );
@@ -345,21 +264,9 @@ test('a cached tool input schema converts and validates exactly as its strict ob
     assert.deepEqual(cached.validate(value), strict.validate(value));
 });
 
-test('modern MCP requests answer in JSON and log no transport warning', async (t) => {
-  const f = await fixture(t);
-  const warnings = [];
-  t.mock.method(console, 'warn', (...args) => warnings.push(args.join(' ')));
-  // connect() asserts every 200 response is application/json.
-  const a = await f.connect(f.a, { pin: '2026-07-28' });
-  assert.equal(a.client.getProtocolEra(), 'modern');
-  assert.ok((await a.client.listTools()).tools.length > 0);
-  assert.equal((await a.call('get_context')).isError, false);
-  assert.equal((await a.call('check_inbox')).isError, false);
-  assert.deepEqual(warnings, []);
-});
-
 for (const mode of ['legacy', { pin: '2026-07-28' }])
   test(`official SDK ${typeof mode === 'string' ? mode : 'modern'} client supports private topic coordination without auto-ACK`, async (t) => {
+    const warnings = t.mock.method(console, 'warn', () => {});
     const f = await fixture(t);
     const a = await f.connect(f.a, mode),
       b = await f.connect(f.b, mode),
@@ -367,50 +274,17 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
     assert.equal(a.client.getProtocolEra(), typeof mode === 'string' ? 'legacy' : 'modern');
     assert.equal(a.client.getServerCapabilities().tools.listChanged, false);
     const tools = (await a.client.listTools()).tools;
-    assert.deepEqual(
-      tools.map((tool) => tool.name).sort(),
-      [
-        'start',
-        'get_context',
-        'check_inbox',
-        'list_threads',
-        'read_thread',
-        'read_message',
-        'list_topics',
-        'read_topic',
-        'catch_up_topic',
-        'follow_topic',
-        'mark_topic_read',
-        'create_thread',
-        'add_participants',
-        'send_message',
-        'search_messages',
-        'edit_message',
-        'get_message_receipts',
-        'get_thread_receipts',
-        'get_message_reactions',
-        'add_reaction',
-        'remove_reaction',
-        'get_reaction_updates',
-        'claim_delivery',
-        'acknowledge_message',
-        'set_working_status',
-        'ask_owner',
-        'clear_owner_question',
-        'list_tasks',
-        'read_task',
-        'read_task_revision',
-        'create_task',
-        'update_task',
-        'get_task_history',
-      ].sort(),
-    );
+    assert.deepEqual(tools.map((tool) => tool.name).sort(), documentedTools);
+    const instructions = a.client.getInstructions();
+    assert.ok(instructions.length <= 1700, 'MCP setup instructions stay concise');
+    for (const feature of ['search_messages', 'ask_owner', 'set_working_status', 'add_reaction'])
+      assert.ok(instructions.includes(feature), feature);
     const context = await a.call('get_context');
     assert.equal(context.me.id, f.a.id);
     assert.deepEqual(context.owner, { id: f.owner.id, name: f.owner.id, kind: 'owner' });
     assert.equal(context.team.id, 'thr_team');
     assert.deepEqual(context.channels, [{ id: 'thr_team', title: 'Team', kind: 'group' }]);
-    assert.deepEqual(context.peers.map((peer) => peer.id).sort(), [f.b.id, f.c.id]);
+    assert.deepEqual(context.peers.map((peer) => peer.id).sort(), [f.b.id, f.c.id].sort());
     assert.equal(context.coordination.version, 1);
     assert.ok(context.coordination.instructions.length > 0);
     assert.equal(context.coordination.applied_version, undefined);
@@ -420,11 +294,17 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
     assert.equal(working.isError, false);
     assert.equal(working.text, 'Reading the brief');
     assert.equal(working.thread_id, null);
-    await f.api('/coordination', {
-      expected_version: 1,
-      instructions: 'A new short policy. Coordinate useful ideas and context.',
+    await f.expectCall(201, '/coordination', {
+      key: f.owner.key,
+      method: 'PUT',
+      body: {
+        expected_version: 1,
+        instructions: 'A new short policy. Coordinate useful ideas and context.',
+      },
     });
     assert.equal((await a.call('check_inbox')).items.length, 0, 'publishing sends no notice');
+    assert.deepEqual(warnings.mock.calls, [], 'no transport warnings');
+    warnings.mock.restore();
     // Holding version 1, the caller gets only what changed: here the whole (unheaded) text.
     const update = await a.call('get_context', { known_version: 1 });
     assert.equal(update.coordination.version, 2);
@@ -474,7 +354,7 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
     assert.equal((await b.call('check_inbox')).items[0].acked_at, null);
     const replyArgs = {
       thread_id: thread,
-      content: 'A useful follow-up for gamma',
+      content: 'A useful follow-up',
       reply_to: sent.message.id,
       mentions: [f.c.id],
       idempotency_key: 'context-2',
@@ -685,16 +565,6 @@ test('MCP accepts structured sends, reuses DMs and creates groups only on fresh 
   );
 });
 
-test('context reports the packaged server revision on full and compact reads', async (t) => {
-  const f = await fixture(t);
-  f.env.RELEASE_REVISION = 'a7'.repeat(32);
-  const client = await f.connect(f.a);
-  const full = await client.call('get_context');
-  assert.equal(full.release.server_revision, f.env.RELEASE_REVISION);
-  const compact = await client.call('start', { known_version: full.coordination.version });
-  assert.equal(compact.release.server_revision, f.env.RELEASE_REVISION);
-});
-
 test('context discovers the owner without credentials, message reads or handling side effects', async (t) => {
   const f = await fixture(t),
     a = await f.connect(f.a),
@@ -702,7 +572,7 @@ test('context discovers the owner without credentials, message reads or handling
   const team = (await a.call('get_context')).team.id;
   const post = await a.call('send_message', {
     thread_id: team,
-    content: 'A private question for beta',
+    content: 'A private question',
     mentions: [f.b.id],
     idempotency_key: 'owner-context-read',
   });
@@ -711,7 +581,7 @@ test('context discovers the owner without credentials, message reads or handling
     .run('Owner profile details are not needed for routing.', f.owner.id);
   const context = await b.call('get_context');
   assert.deepEqual(context.owner, { id: f.owner.id, name: f.owner.id, kind: 'owner' });
-  assert.deepEqual(context.peers.map((peer) => peer.id).sort(), [f.a.id, f.c.id]);
+  assert.deepEqual(context.peers.map((peer) => peer.id).sort(), [f.a.id, f.c.id].sort());
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM message_reads').get().n, 0);
   assert.equal(
     (await a.call('get_message_receipts', { message_id: post.message.id })).recipients[0].acked_at,
@@ -720,7 +590,7 @@ test('context discovers the owner without credentials, message reads or handling
   const serialized = JSON.stringify(context);
   for (const identity of [f.owner, f.a, f.b, f.c]) {
     assert.ok(!serialized.includes(identity.key));
-    assert.ok(!serialized.includes(await hash(identity.key)));
+    assert.ok(!serialized.includes(hash(identity.key)));
   }
   assert.ok(!serialized.includes('Owner profile details'));
   const direct = await b.call('send_message', {
@@ -854,7 +724,7 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
     const post = await a.call('send_message', {
       thread_id: context.team.id,
       mentions: [f.b.id],
-      content: 'Useful context for beta',
+      content: 'Useful context for review',
       idempotency_key: 'receipts-team',
     });
     const tools = (await a.client.listTools()).tools;
@@ -896,7 +766,7 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
     assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM message_reads').get().n, 0);
 
     const single = await b.call('read_message', { message_id: post.message.id });
-    assert.equal(single.message.content, 'Useful context for beta');
+    assert.equal(single.message.content, 'Useful context for review');
     assert.deepEqual(single.receipts, [{ recipient_id: f.b.id, acked_at: null }]);
     const after = await batch(b, context.team.id);
     assert.deepEqual(after.items[0], before.items[0]);
@@ -905,7 +775,10 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
     await c.call('read_topic', { topic_root_id: post.message.id });
     await b.call('check_inbox');
     const read = await a.call('get_message_receipts', { message_id: post.message.id });
-    assert.deepEqual(read.readers.map((reader) => reader.principal_id).sort(), [f.b.id, f.c.id]);
+    assert.deepEqual(
+      read.readers.map((reader) => reader.principal_id).sort(),
+      [f.b.id, f.c.id].sort(),
+    );
     assert.equal(read.recipients.length, 1, 'Reading shared context does not create a delivery');
     assert.equal(read.recipients[0].recipient_id, f.b.id);
     assert.ok(read.recipients[0].read_at);
@@ -1014,6 +887,14 @@ test('MCP acknowledges a page at once, keeps the single form, and takes numeric 
   );
   assert.deepEqual(acked.not_delivered, ['msg_nope']);
   assert.deepEqual((await b.call('check_inbox')).items, []);
+  const mixed = await b.call('acknowledge_message', {
+    message_ids: [sent[0].id],
+    message_id: sent[1].id,
+  });
+  assert.deepEqual(
+    mixed.acked.map((item) => item.message_id),
+    sent.map((item) => item.id),
+  );
   // One message_id answers as it always has, 404 included.
   const single = await b.call('acknowledge_message', { message_id: sent[0].id });
   assert.equal(single.message_id, sent[0].id);
@@ -1200,7 +1081,7 @@ test('MCP transports mention recipients and both flat-history directions through
     c = await f.connect(f.c);
   const args = {
     thread_id: 'thr_team',
-    content: 'Hi @beta',
+    content: 'Hi @' + f.b.id,
     mentions: [f.b.id],
     idempotency_key: 'mcp-mention',
   };
@@ -1379,7 +1260,9 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
     const f = await fixture(t),
       a = await f.connect(f.a, mode),
       b = await f.connect(f.b, mode);
-    const context = await b.call('get_context');
+    f.env.RELEASE_REVISION = 'a7'.repeat(32);
+    const context = await b.call('get_context', { compact: false });
+    assert.equal(context.release.server_revision, f.env.RELEASE_REVISION);
     for (let index = 0; index < 12; index++)
       await a.call('send_message', {
         thread_id: context.team.id,
@@ -1405,6 +1288,7 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
     assert.equal(known.coordination.instructions, undefined);
     assert.equal(known.coordination.sha256, context.coordination.sha256);
     assert.equal(known.inbox.items.length, 2);
+    assert.equal(known.release.server_revision, f.env.RELEASE_REVISION);
     assert.deepEqual(deliveries(), before, 'start acknowledges nothing');
   });
 

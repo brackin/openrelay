@@ -151,7 +151,12 @@ for (const modern of [false, true])
       });
       async function agent(name, url) {
         const created = await api('/agents', { key: owner.access_key, body: { name } });
-        return { id: created.principal.id, key: created.token.token, url };
+        return {
+          id: created.principal.id,
+          key: created.token.token,
+          tokenId: created.token.id,
+          url,
+        };
       }
       const a = await agent('Native events Dot', 'https://callbacks.example.com/a');
       const b = await agent('Native events Peer', 'https://callbacks.example.com/b');
@@ -166,6 +171,7 @@ for (const modern of [false, true])
         delivery: { mode: 'webhook', url: agent.url, secret: callbacks.get(agent.url) },
         ttlMs: 3600000,
       });
+      const subscribe = t.mock.method(app.events, 'subscribe');
       for (const identity of [a, b]) {
         const discovered = await eventRpc(
           identity,
@@ -181,11 +187,18 @@ for (const modern of [false, true])
         assert.deepEqual(discovered.capabilities.events, {});
         assert.equal((await eventRpc(identity, 'events/list', {})).events[0].name, 'inbox.ready');
         const subscription = await eventRpc(identity, 'events/subscribe', params(identity));
+        assert.deepEqual(subscribe.mock.calls.at(-1).arguments, [
+          { principalId: identity.id, tokenId: identity.tokenId, origin: base },
+          params(identity),
+        ]);
         assert.match(subscription.id, /^sub_[a-f0-9]{64}$/);
         assert.equal(subscription.cursor, null);
         assert.equal(subscription.truncated, false);
         identity.subscription = subscription.id;
       }
+      const { tools } = await eventRpc(a, 'tools/list', {});
+      assert.ok(tools.some((tool) => tool.name === 'send_message'));
+      assert.ok(tools.some((tool) => tool.name === 'add_reaction'));
       assert.equal(verified.length, 2);
       assert.notEqual(verified[0].body.challenge, verified[1].body.challenge);
       assert.equal((await rpc(owner.access_key, 'events/list')).status, 403);

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { sendWithEnter } from '../../helpers/chat-browser.mjs';
+import { settleLayout } from '../../helpers/browser.mjs';
 import {
   browserTest,
   waitForAppIdle,
@@ -35,8 +37,6 @@ async function trackMotion(page) {
       window.chatEffects.push({
         id,
         target,
-        frames,
-        options,
         before,
         after: row && {
           row: bounds(row),
@@ -62,13 +62,8 @@ async function trackMotion(page) {
   });
 }
 
-const ENTER = [
-  { opacity: 0, transform: 'translateY(3px) scale(0.98)' },
-  { opacity: 1, transform: 'none' },
-];
-// Others' arrivals enter over --motion-enter. This page's own send entered as its pending row;
-// its saved row firms up from 70% over --motion-fast, or finishes an entrance still running.
-async function assertArrival(page, id, { own = false } = {}) {
+// Core tests cover keyframes and timing. Here the real browser verifies geometry and selection.
+async function assertArrival(page, id) {
   await page.waitForFunction(
     (id) => window.chatCompletions.some((item) => item.id === id && item.target === 'message-body'),
     id,
@@ -83,15 +78,6 @@ async function assertArrival(page, id, { own = false } = {}) {
     'animate only the direct avatar and body, once each',
   );
   for (const effect of effects) {
-    if (own && effect.options.duration === 120)
-      assert.deepEqual(effect.frames, [{ opacity: 0.7 }, { opacity: 1 }]);
-    else {
-      assert.deepEqual(effect.frames, ENTER);
-      assert.equal(effect.options.duration, 240);
-      assert.ok(effect.options.delay <= 0, own ? 'continues the entrance' : 'starts at once');
-      if (!own) assert.equal(effect.options.delay, 0);
-    }
-    assert.equal(effect.options.easing, 'cubic-bezier(0.23, 1, 0.32, 1)');
     assert.equal(effect.after.directChild, true);
     assert.deepEqual(
       effect.after.row,
@@ -132,11 +118,23 @@ const arrivalCount = (page, id) =>
 
 browserTest(
   'live arrivals and thread opening animate once; ordinary refreshes and reduced motion stay still',
-  async ({ page, muse, grok, send, start }) => {
+  async ({ page, muse, grok, codex, send, start }) => {
     await trackMotion(page);
     const initial = await send(muse, 'Existing context');
     await start();
     assert.deepEqual(await page.evaluate(() => window.chatEffects), []);
+    const original = page.locator(`#messages .message[data-message="${initial.id}"] .message-text`);
+    const top = await original.evaluate((element) => {
+      getSelection().selectAllChildren(element);
+      return element.getBoundingClientRect().top;
+    });
+    const alongside = await send(codex, 'Do not interrupt a selection');
+    await page.locator(`#messages .message[data-message="${alongside.id}"]`).waitFor();
+    assert.equal(await arrivalCount(page, alongside.id), 0);
+    assert.equal(await page.evaluate(() => getSelection().toString()), initial.content);
+    assert.equal(await original.evaluate((element) => element.getBoundingClientRect().top), top);
+    await page.evaluate(() => getSelection().removeAllRanges());
+
     const fresh = await send(grok, 'A new update arriving live');
     await assertArrival(page, fresh.id);
     await dispatchOnline(page);
@@ -156,21 +154,8 @@ browserTest(
     });
     await assertArrival(page, reply.id);
     await page.locator('#topic-message').fill('A reply sent from this app');
-    const sending = page.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname === '/api/v1/messages' &&
-        response.request().method() === 'POST',
-    );
-    await page.locator('#topic-message').press('Enter');
-    const sent = (await (await sending).json()).message;
-    assert.equal(sent.reply_to, fresh.id, 'browser replies attach directly to the thread root');
-    assert.equal(
-      await page
-        .locator('#topic-messages [data-action="reply"],#topic-messages .reply-quote')
-        .count(),
-      0,
-    );
-    await assertArrival(page, sent.id, { own: true });
+    const sent = await sendWithEnter(page, '#topic-message');
+    await assertArrival(page, sent.id);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const quiet = await send(grok, 'Respect reduced motion', {
       reply_to: fresh.id,
@@ -204,16 +189,29 @@ browserTest(
 );
 
 browserTest(
-  'offscreen arrivals preserve the reading anchor and never replay when scrolled into view',
+  'offscreen arrivals preserve the reading anchor and never replay after jumping to latest',
   async ({ page, owner, muse, send, start }) => {
     await trackMotion(page);
     for (let index = 0; index < 12; index++)
       await send(owner, `Earlier message ${index}. ` + 'Context to keep reading. '.repeat(30));
     await start();
-    const anchor = await page.evaluate(async () => {
-      const scroll = document.getElementById('message-scroll');
-      scroll.scrollTop = 180;
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const jump = page.locator('#jump-latest'),
+      scroll = page.locator('#message-scroll');
+    assert.equal(await jump.isHidden(), true);
+    const paneBefore = await scroll.boundingBox();
+    await scroll.evaluate((element) => {
+      element.scrollTop = element.scrollHeight - element.clientHeight * 2.5;
+    });
+    await jump.waitFor();
+    assert.equal(await jump.getAttribute('aria-label'), 'Jump to latest');
+    assert.equal(await jump.locator('[data-jump-count]').isHidden(), true, 'an arrow alone');
+    assert.deepEqual(await scroll.boundingBox(), paneBefore, 'it never resizes the transcript');
+    const box = await jump.boundingBox();
+    assert.ok(
+      box.y + box.height < paneBefore.y + paneBefore.height,
+      'it floats over the transcript',
+    );
+    const anchor = await scroll.evaluate((scroll) => {
       const top = scroll.getBoundingClientRect().top;
       const row = [...scroll.querySelectorAll('.message[data-message]')].find(
         (element) => element.getBoundingClientRect().bottom > top,
@@ -252,13 +250,35 @@ browserTest(
     );
     assert.equal(await arrivalCount(page, fresh.id), 0);
     assert.equal(await page.locator('#jump-latest').isVisible(), true);
-    await page.locator('#jump-latest').click();
+    await jump.click();
+    await jump.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => {
+      const element = document.querySelector('#message-scroll');
+      return element.scrollHeight - element.scrollTop - element.clientHeight < 5;
+    });
     await dispatchOnline(page);
     await waitForAppIdle(page);
     assert.equal(
       await arrivalCount(page, fresh.id),
       0,
       'the offscreen arrival was already added to the motion baseline',
+    );
+    await scroll.evaluate((element) => {
+      element.scrollTop = element.scrollHeight - element.clientHeight * 1.5;
+    });
+    await settleLayout(page);
+    assert.equal(await jump.isHidden(), true, 'within a screen of the end it stays hidden');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await scroll.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    await jump.waitFor();
+    await jump.click();
+    assert.ok(
+      await scroll.evaluate(
+        (element) => element.scrollHeight - element.scrollTop - element.clientHeight < 5,
+      ),
+      'reduced motion jumps at once',
     );
   },
 );

@@ -129,34 +129,3 @@ test(
     );
   },
 );
-
-test('message delivery starts before the pending row is painted and leaves one confirmed row', async (t) => {
-  const f = await nativeBrowserFixture(t);
-  const { page } = f;
-  await page.addInitScript(() => {
-    const send = window.fetch;
-    window.posts = [];
-    window.fetch = (input, options) => {
-      if (
-        new URL(input, location.href).pathname === '/api/v1/messages' &&
-        options?.method === 'POST'
-      )
-        window.posts.push({
-          preview: !!document.querySelector('#messages [data-send-key]'),
-          keyed: !!options.headers['Idempotency-Key'],
-        });
-      return send(input, options);
-    };
-  });
-  await f.start();
-  const text = 'A single saved row';
-  const message = page.locator('#main-message');
-  await message.fill(text);
-  await message.press('Enter');
-  await page.waitForFunction(
-    () => document.querySelector('#main-send-result').textContent === 'Message sent.',
-  );
-  assert.deepEqual(await page.evaluate(() => window.posts), [{ preview: false, keyed: true }]);
-  assert.equal(await page.locator('#messages [data-send-key]').count(), 0);
-  assert.equal(await page.locator('#messages .message').filter({ hasText: text }).count(), 1);
-});

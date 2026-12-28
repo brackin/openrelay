@@ -50,7 +50,7 @@ export async function waitForUnread(f, predicate, message) {
   let value;
   do {
     value = await unread(f);
-    if (predicate(value)) return;
+    if (predicate(value)) return value;
     await new Promise((done) => setTimeout(done, 100));
   } while (Date.now() < deadline);
   assert.fail(message + ': ' + JSON.stringify(value));

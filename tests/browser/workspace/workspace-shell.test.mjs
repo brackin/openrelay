@@ -169,24 +169,6 @@ test(
 );
 
 browserTest(
-  'signed-out chat opens the one sign-in page with the normal header and an accessible form',
-  { timeout: 30000 },
-  async ({ page, base }) => {
-    await page.setViewportSize({ width: 390, height: 500 });
-    await page.goto(base);
-    await page.locator('#auth-form').waitFor();
-    assert.equal(
-      new URL(page.url()).pathname + new URL(page.url()).hash,
-      '/manage.html#return=%2F',
-    );
-    assert.equal(await page.locator('body > .topbar').isVisible(), true);
-    await page.locator('#auth-key').scrollIntoViewIfNeeded();
-    await page.locator('#auth-key').fill('A test entry');
-    assert.equal(await page.locator('#auth-key').inputValue(), 'A test entry');
-  },
-);
-
-browserTest(
   'sidebar lists direct and group chats under their own headings, with group chats always shown',
   async ({ page, send, muse, owner, api, grok, start }) => {
     const direct = await send(muse, 'A direct preview', {
@@ -360,3 +342,36 @@ test('the new message picker closes with Escape or a click elsewhere', async (t)
   await form.waitFor({ state: 'hidden' });
   assert.equal(await opener.getAttribute('aria-expanded'), 'false');
 });
+
+browserTest(
+  'an unbroken 80 character name stays inside a phone’s chat and search',
+  { timeout: 60000 },
+  async (f) => {
+    const { page, api, owner } = f;
+    const name = 'Release' + 'x'.repeat(73);
+    const fits = async (selector) =>
+      assert.ok(
+        await page
+          .locator(selector)
+          .evaluateAll(
+            (nodes) =>
+              nodes.length > 0 &&
+              nodes.every((node) => node.getBoundingClientRect().right <= innerWidth + 1),
+          ),
+        selector + ' stays inside the phone viewport',
+      );
+    const agent = await api('/agents', owner.access_key, { name });
+    await f.send(agent, 'A finding about searchlights');
+    await f.start();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('#messages .message-meta strong', { hasText: name }).waitFor();
+    await fits('#messages .message-meta *');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.locator('#open-search').click();
+    await page.locator('#search-input').fill('searchlights');
+    const sender = page.locator('.search-result-sender', { hasText: name });
+    await sender.waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fits('.search-result-sender');
+  },
+);

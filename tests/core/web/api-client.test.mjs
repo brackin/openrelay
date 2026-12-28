@@ -75,14 +75,12 @@ test('expired sessions retain the status used by each screen to preserve drafts 
       { status: 401 },
     ),
   );
-  for (const options of [{}, settingsOptions]) {
-    await assert.rejects(createApiClient(options)('/me'), (error) => {
-      assert.equal(error.message, 'Your session has ended. Sign in again.');
-      assert.equal(error.status, 401);
-      assert.equal(error.code, 'unauthorized');
-      return true;
+  for (const options of [{}, settingsOptions])
+    await assert.rejects(createApiClient(options)('/me'), {
+      message: 'Your session has ended. Sign in again.',
+      status: 401,
+      code: 'unauthorized',
     });
-  }
 });
 
 test('HTTP errors carry the server’s message, status and code', async (t) => {
@@ -161,50 +159,38 @@ test('browsers without AbortSignal.any still cancel superseded reads and enforce
   await pending;
 });
 
-test('browser sends and seen updates carry the active page identity', async (t) => {
+test('browser writes send the current identity, retry key and zero revision', async (t) => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
   let id = 'human_a';
   const api = createApiClient({ principal: () => id });
-  await api('/messages', {
-    method: 'POST',
-    data: { thread_id: 'thr_team', type: 'text', content: 'hello' },
-  });
-  id = 'human_b';
-  await api('/browser/read', { method: 'POST', data: { message_ids: ['msg_1'] } });
-  assert.deepEqual(
-    fetch.mock.calls.map((call) => call.arguments[1].headers['X-OpenRelay-Expected-Principal']),
-    ['human_a', 'human_b'],
-  );
-});
-
-test('browser writes keep the supplied retry key and include a zero revision', async (t) => {
-  const calls = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
-  const api = createApiClient({ principal: () => 'human_a' });
   const request = { method: 'POST', data: { idempotency_key: 'from-body' }, expected: 0 };
-  await api('/fixture', request);
-  await api('/fixture', { ...request, key: 'explicit' });
-  const headers = calls.mock.calls.map((call) => call.arguments[1].headers);
-  assert.deepEqual(
-    headers.map((h) => h['Idempotency-Key']),
-    ['from-body', 'explicit'],
-  );
-  for (const header of headers) {
-    assert.equal(header['If-Match'], '0');
-    assert.equal(header['X-OpenRelay-Expected-Principal'], 'human_a');
-  }
+  await api('/messages', request);
+  id = 'human_b';
+  await api('/browser/read', { ...request, key: 'explicit' });
+  const [send, seen] = fetch.mock.calls.map((call) => call.arguments[1].headers);
+  assert.equal(send['X-OpenRelay-Expected-Principal'], 'human_a');
+  assert.equal(seen['X-OpenRelay-Expected-Principal'], 'human_b');
+  assert.equal(send['Idempotency-Key'], 'from-body');
+  assert.equal(seen['Idempotency-Key'], 'explicit');
+  assert.equal(send['If-Match'], '0');
+  assert.equal(seen['If-Match'], '0');
 });
 
 test('non-object JSON cannot confirm a write or run a success callback', async (t) => {
   let response;
   t.mock.method(globalThis, 'fetch', async () => response);
   const api = createApiClient(settingsOptions);
-  for (const status of [200, 201, 401, 503]) {
-    for (const value of [null, [], false, 'ok', 0]) {
-      response = Response.json(value, { status });
-      await assert.rejects(
-        api('/messages', { method: 'POST', onResponse: () => assert.fail('Unexpected success') }),
-        { message: settingsOptions.responseError },
-      );
-    }
+  for (const [status, value] of [
+    [200, null],
+    [201, []],
+    [200, false],
+    [401, 'ok'],
+    [503, 0],
+  ]) {
+    response = Response.json(value, { status });
+    await assert.rejects(
+      api('/messages', { method: 'POST', onResponse: () => assert.fail('Unexpected success') }),
+      { message: settingsOptions.responseError },
+    );
   }
 });

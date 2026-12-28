@@ -1,6 +1,6 @@
 import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
-import { browserTest } from '../../helpers/native-browser.mjs';
+import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 // A link can name a conversation or thread that was deleted, or was never there.
 
@@ -11,6 +11,7 @@ browserTest(
   { timeout: 60000 },
   async (f) => {
     const { page, base } = f;
+    await page.clock.install();
     await f.send(f.muse, 'Hello from Team');
     const greeting = page.locator('#messages .message-text', { hasText: 'Hello from Team' });
     await f.signIn();
@@ -27,6 +28,8 @@ browserTest(
     // The next sync succeeds, so the message goes and arrivals show again.
     await f.send(f.muse, 'Still talking');
     await page.locator('#messages .message-text', { hasText: 'Still talking' }).waitFor();
+    await waitForAppIdle(page);
+    await page.clock.fastForward(4100);
     await page.locator('#workspace-error').waitFor({ state: 'hidden' });
   },
 );
@@ -44,6 +47,7 @@ browserTest(
       thread_id: 'thr_channel_projects',
       reply_to: elsewhere.id,
     });
+    await page.clock.install();
     await f.send(f.muse, 'Hello from Team');
     await f.start();
     for (const topic of ['msg_missing', elsewhere.id]) {
@@ -53,6 +57,8 @@ browserTest(
       assert.doesNotMatch(new URL(page.url()).hash, /topic/);
       await f.send(f.muse, 'After ' + topic);
       await page.locator('#messages .message-text', { hasText: 'After ' + topic }).waitFor();
+      await waitForAppIdle(page);
+      await page.clock.fastForward(4100);
       await page.locator('#workspace-error').waitFor({ state: 'hidden' });
     }
   },
@@ -63,6 +69,7 @@ browserTest(
   { timeout: 60000 },
   async (f) => {
     const { page, base } = f;
+    await page.clock.install();
     await f.send(f.muse, 'Hello from Team');
     await f.signIn();
     let failing = true;
@@ -75,6 +82,7 @@ browserTest(
     await page.locator('#workspace-error-text', { hasText: 'Down for a moment' }).waitFor();
     await page.locator('#history-status', { hasText: 'Messages couldn’t be loaded' }).waitFor();
     failing = false;
+    await page.clock.fastForward(4100);
     await page.locator('#messages .message-text', { hasText: 'Hello from Team' }).waitFor();
   },
 );

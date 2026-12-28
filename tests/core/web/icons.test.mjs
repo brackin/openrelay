@@ -7,21 +7,9 @@ import sharp from 'sharp';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { buildIcons } from '../../../scripts/build/icons.mjs';
 
-async function fixture(t) {
-  const root = await tempDirectory(t, 'openrelay-icons-');
-  await mkdir(join(root, 'web'));
-  await writeFile(
-    join(root, 'web/openrelay-mark.svg'),
-    await readFile(resolve('web/openrelay-mark.svg')),
-  );
-  return root;
-}
-
-test('icon exports retain the canonical mark at app, Apple and notification sizes', async (t) => {
-  const root = await fixture(t);
-  await buildIcons(root);
-  const svg = await readFile(join(root, 'public/icon.svg'), 'utf8'),
-    app = await readFile(join(root, 'public/app-icon.svg'), 'utf8');
+test('icon exports retain the canonical mark at app, Apple and notification sizes', async () => {
+  const svg = await readFile('public/icon.svg', 'utf8'),
+    app = await readFile('public/app-icon.svg', 'utf8');
   assert.match(svg, /viewBox="0 0 64 64"/);
   for (const color of ['#245bd6', '#5b3fd1']) assert.ok(svg.includes(color), color);
   assert.doesNotMatch(svg, /<style|animation/, 'the favicon stays still');
@@ -47,7 +35,7 @@ test('icon exports retain the canonical mark at app, Apple and notification size
     ['icon-maskable-512.png', 512, true],
     ['notification-badge.png', 96, false],
   ]) {
-    const { data, info } = await sharp(join(root, 'public', name))
+    const { data, info } = await sharp(join('public', name))
       .ensureAlpha()
       .raw()
       .toBuffer({ resolveWithObject: true });
@@ -85,14 +73,15 @@ test('icon exports retain the canonical mark at app, Apple and notification size
 });
 
 test('icon builds are deterministic and every exported size follows source changes', async (t) => {
-  const root = await fixture(t),
-    files = await buildIcons(root);
-  const before = await Promise.all(files.map((name) => readFile(join(root, 'public', name))));
-  await buildIcons(root);
+  const root = await tempDirectory(t, 'openrelay-icons-');
+  const source = await readFile('web/openrelay-mark.svg', 'utf8');
+  const path = join(root, 'web/openrelay-mark.svg');
+  await mkdir(join(root, 'web'));
+  await writeFile(path, source);
+  const files = await buildIcons(root);
+  const before = await Promise.all(files.map((name) => readFile(join('public', name))));
   for (const [index, name] of files.entries())
     assert.deepEqual(await readFile(join(root, 'public', name)), before[index], name);
-  const path = join(root, 'web/openrelay-mark.svg'),
-    source = await readFile(path, 'utf8');
   await writeFile(
     path,
     source.replace(/(<svg\b[^>]*>)([\s\S]*)(<\/svg>)/, '$1<g transform="translate(.5 0)">$2</g>$3'),

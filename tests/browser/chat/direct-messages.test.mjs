@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { sendWithEnter } from '../../helpers/chat-browser.mjs';
 import { browserTest, waitForAppIdle, topicButton } from '../../helpers/native-browser.mjs';
 import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
@@ -6,17 +7,6 @@ const displayed = (page) =>
   page
     .locator('#messages .message[data-message]')
     .evaluateAll((items) => items.map((item) => item.dataset.message));
-async function enter(page) {
-  const response = page.waitForResponse(
-    (value) =>
-      new URL(value.url()).pathname === '/api/v1/messages' && value.request().method() === 'POST',
-  );
-  await page.locator('#main-message').press('Enter');
-  const result = await response;
-  assert.ok(result.ok());
-  await page.waitForFunction(() => document.querySelector('#main-message').value === '');
-  return { ...(await result.json()), request: result.request() };
-}
 
 for (const group of [false, true])
   browserTest(
@@ -81,10 +71,10 @@ for (const group of [false, true])
       );
       await page.evaluate(() => getSelection().removeAllRanges());
       await page.locator('#main-message').fill('My new message');
-      const sent = await enter(page);
-      assert.equal(sent.message.reply_to, undefined);
-      assert.equal(sent.message.topic_root_id, undefined);
-      await page.locator(`#messages .message[data-message="${sent.message.id}"]`).waitFor();
+      const sent = await sendWithEnter(page, '#main-message');
+      assert.equal(sent.reply_to, undefined);
+      assert.equal(sent.topic_root_id, undefined);
+      await page.locator(`#messages .message[data-message="${sent.id}"]`).waitFor();
       await page.evaluate(
         ({ thread, message }) => {
           location.hash = new URLSearchParams({ thread, topic: message });

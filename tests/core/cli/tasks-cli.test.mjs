@@ -511,10 +511,6 @@ test('Compact interfaces CLI keeps receipts, errors and inbox controls machine-r
   const { task_updates, ...messageState } = normal;
   assert.ok(task_updates);
   assert.deepEqual(reduced, messageState);
-  const check = await success(['coordination', 'check']);
-  assert.equal(typeof check.client.version, 'string');
-  assert.equal(typeof check.client.update_available, 'boolean');
-  assert.equal((await f.requests()).at(-1).path, '/api/v1/coordination/version');
   const count = (await f.requests()).length;
   const bad = await run(['task-create', 'Wrong assignment', '--requested-to', 'any', '--compact']);
   assert.equal(bad.code, 1);

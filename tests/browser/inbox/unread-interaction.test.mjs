@@ -1,10 +1,10 @@
 import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { unread, waitForUnread } from '../../helpers/chat-browser.mjs';
-import { browserTest } from '../../helpers/native-browser.mjs';
+import { browserTest, holdRequest } from '../../helpers/native-browser.mjs';
 
 browserTest(
-  'Jump to unread opens each unread conversation and marks what it shows seen, even in an embedded host without focus',
+  'Jump to unread marks a thread and slow DM seen only after loading, even without document focus',
   { timeout: 60000 },
   async (f) => {
     const { page, owner, muse, team } = f;
@@ -19,13 +19,13 @@ browserTest(
       to: [owner.principal.id],
     });
     await f.start();
-    await waitForUnread(
+    const pending = await waitForUnread(
       f,
       (items) => items.find((item) => item.thread_id === team.id)?.unread_count === 1,
       'opening Team marks its shown root seen',
     );
     assert.equal(
-      (await unread(f)).find((item) => item.thread_id === direct.thread_id).unread_count,
+      pending.find((item) => item.thread_id === direct.thread_id).unread_count,
       1,
       'other conversations stay unread',
     );
@@ -39,8 +39,25 @@ browserTest(
       'opening the thread marks its reply seen',
     );
     await page.waitForFunction(() => !document.querySelector('#team-link .conversation-unread'));
-    await page.locator('#inbox-link').click();
-    await page.locator('#missed-messages').click();
+    // Hold the DM's flat history after the conversation metadata has arrived.
+    const history = await holdRequest(
+      page,
+      (url) =>
+        url.pathname === '/api/v1/threads/' + direct.thread_id &&
+        url.searchParams.get('order') === 'desc',
+      { afterFetch: true },
+    );
+    const message = page.locator(`#messages .message[data-message="${direct.id}"]`);
+    try {
+      await page.locator('#inbox-link').click();
+      await page.locator('#missed-messages').click();
+      await history.requested;
+      assert.equal(await message.count(), 0);
+      assert.equal((await unread(f))[0].unread_count, 1, 'nothing is seen before it loads');
+    } finally {
+      history.release();
+    }
+    await message.waitFor();
     await waitForUnread(
       f,
       (items) => !items.length,
@@ -60,21 +77,13 @@ browserTest(
   { timeout: 60000 },
   async (f) => {
     const { page, owner, muse, team } = f;
-    const report = (
-      await f.api('/messages', muse.token.token, {
-        thread_id: team.id,
-        type: 'json',
-        content: { kind: 'page', title: 'Build report' },
-      })
-    ).message;
+    const report = await f.send(muse, { kind: 'page', title: 'Build report' }, { type: 'json' });
     // A card from the removed Wiki, still in an old conversation's history.
-    const card = (
-      await f.api('/messages', muse.token.token, {
-        to: [owner.principal.id],
-        type: 'json',
-        content: { kind: 'page', page_id: 'pag_retired_fixture' },
-      })
-    ).message;
+    const card = await f.send(
+      muse,
+      { kind: 'page', page_id: 'pag_retired_fixture' },
+      { to: [owner.principal.id], type: 'json' },
+    );
     await f.start();
     await waitForUnread(
       f,
@@ -153,46 +162,5 @@ browserTest(
       'jump shows the message beginning: ' + JSON.stringify(geometry),
     );
     await waitForUnread(f, (items) => !items.length, 'the revealed body clears its unread dot');
-  },
-);
-
-browserTest(
-  'a slow-loading conversation is marked seen once its messages load',
-  { timeout: 30000 },
-  async (f) => {
-    const { page, owner, muse } = f;
-    const message = await f.send(muse, 'Unread in a slow-loading conversation', {
-      to: [owner.principal.id],
-    });
-    await f.start();
-    // A DM loads flat history. Hold that response, not the conversation metadata
-    // or a channel's topics, until the unread state has actually been checked.
-    const waiting = Promise.withResolvers(),
-      held = Promise.withResolvers();
-    await page.route(
-      (url) =>
-        url.pathname === '/api/v1/threads/' + message.thread_id &&
-        url.searchParams.get('order') === 'desc',
-      async (route) => {
-        const response = await route.fetch();
-        waiting.resolve();
-        await held.promise;
-        await route.fulfill({ response });
-      },
-    );
-    try {
-      await page.locator('#inbox-link').click();
-      await page.locator('#missed-messages').click();
-      await waiting.promise;
-      assert.equal(
-        await page.locator(`#messages .message[data-message="${message.id}"]`).count(),
-        0,
-      );
-      assert.equal((await unread(f))[0].unread_count, 1, 'nothing is seen before it loads');
-    } finally {
-      held.resolve();
-    }
-    await page.locator(`#messages .message[data-message="${message.id}"]`).waitFor();
-    await waitForUnread(f, (items) => !items.length, 'the loaded message is seen');
   },
 );

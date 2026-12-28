@@ -15,7 +15,7 @@ async function contactPage(t) {
   const f = await fixture(t);
   const invitation = await f.api('/invites', f.owner.access_key, {});
   await f.api('/invites/redeem', null, { code: invitation.invite.code, name: 'Contact fixture' });
-  await f.start();
+  await f.signIn();
   await f.page.goto(f.base + '/agents.html#access');
   return f;
 }
@@ -23,7 +23,7 @@ async function contactPage(t) {
 test('a directory refresh started before a profile save cannot restore the old account name', async (t) => {
   const f = await fixture(t);
   const { page } = f;
-  await f.start();
+  await f.signIn();
   await page.goto(f.base + '/agents.html#access');
   await waitForAppIdle(page);
   const snapshot = await holdRequest(page, '**/api/v1/principals', { afterFetch: true });
@@ -40,6 +40,7 @@ test('a directory refresh started before a profile save cannot restore the old a
   await waitForAppIdle(page);
   assert.equal(await page.innerText('#account-name'), 'New name');
   assert.equal(await page.innerText('#settings-name'), 'New name');
+  assert.equal((await f.api('/me', f.owner.access_key)).principal.name, 'New name');
 });
 
 test('a contact restored to the same name still uses its latest profile revision', async (t) => {
@@ -266,7 +267,7 @@ test('invitation navigation and Back ignore old resolutions and clear the active
 test('closing or switching wake dialogs fences old status and authorization responses', async (t) => {
   const f = await fixture(t),
     { page, muse, grok } = f;
-  await f.start();
+  await f.signIn();
   const entered = Promise.withResolvers(),
     released = Promise.withResolvers();
   const heldPath = `/api/v1/agents/${muse.principal.id}/native-wake`;
@@ -308,7 +309,7 @@ test('closing or switching wake dialogs fences old status and authorization resp
 test('session expiry closes a pending wake edit and opens sign-in with a return to Settings', async (t) => {
   const f = await fixture(t),
     { page, muse } = f;
-  await f.start();
+  await f.signIn();
   await page.goto(f.base + '/agents.html#wake-agent=' + muse.principal.id);
   await page.waitForFunction(() => !document.querySelector('#wake-refresh').disabled);
   await page.locator('#wake-method').selectOption('grok');

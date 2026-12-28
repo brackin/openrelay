@@ -1,9 +1,12 @@
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { captureProof } from '../../helpers/browser.mjs';
 import { jsonInit } from '../../helpers/http.mjs';
 import {
   signOut,
   browserTest,
+  nativeBrowserFixture,
+  routeOnce,
   waitForAppIdle,
   dispatchOnline,
 } from '../../helpers/native-browser.mjs';
@@ -112,10 +115,14 @@ browserTest(
   },
 );
 
-browserTest(
+test(
   'context readers and paged reply receipts stay accessible by tap on a phone',
-  async (f) => {
-    const { owner, muse, grok, codex } = f;
+  { timeout: 45000 },
+  async (t) => {
+    const f = await nativeBrowserFixture(t, {
+      pageOptions: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
+    });
+    const { page, owner, muse, grok, codex } = f;
     const root = await f.send(owner, 'A question for Muse and Grok.', {
       mentions: [muse.principal.id, grok.principal.id],
     });
@@ -135,18 +142,7 @@ browserTest(
         (recipient) => recipient.recipient_id === codex.principal.id,
       ),
     );
-    const context = await f.browser.newContext({
-      viewport: { width: 390, height: 844 },
-      hasTouch: true,
-      isMobile: true,
-    });
-    const page = await context.newPage();
-    await page.goto(f.base + '/#access_key=' + owner.access_key);
-    await page.locator('#messages .message').first().waitFor();
-    await page.evaluate((id) => {
-      location.hash = 'topic=' + id;
-    }, root.id);
-    await page.locator('#topic-messages .message').first().waitFor();
+    await f.start('topic=' + root.id);
     await readCount(page, root, 2, '#topic-root');
     await readCount(page, replies[2], 1, '#topic-messages');
     assert.equal(await page.locator('#topic-messages .message').count(), 30);
@@ -203,7 +199,6 @@ browserTest(
     assert.ok(card.y + card.height <= (await page.locator('#topic-composer').boundingBox()).y);
     await page.locator('#topic-message').tap();
     await page.locator(panel).waitFor({ state: 'hidden' });
-    await context.close();
   },
 );
 
@@ -251,79 +246,82 @@ browserTest(
   },
 );
 
-browserTest('view times use the local calendar and keep full dates available', async (f) => {
-  const { owner, muse, grok, codex } = f;
-  const message = await f.send(owner, 'A quick look at view times.');
-  const context = await f.browser.newContext({
-    viewport: { width: 1280, height: 900 },
-    locale: 'en-US',
-    timezoneId: 'America/Los_Angeles',
-  });
-  const page = await context.newPage();
-  // Immediately after midnight, a recent view still belongs to yesterday.
-  await page.clock.setFixedTime(new Date('2026-11-19T08:05:00Z'));
-  const times = ['2026-11-19T08:01:00Z', '2026-11-19T07:59:00Z', '2026-11-17T19:25:00Z'];
-  const agents = [muse, grok, codex];
-  await page.route('**/api/v1/threads/*/receipts?*', (route) =>
-    route.fulfill({
-      json: {
-        items: [
-          {
-            message_id: message.id,
-            recipients: [],
-            readers: agents.map((agent, index) => ({
-              principal_id: agent.principal.id,
-              name: agent.principal.name,
-              read_at: times[index],
-            })),
-          },
-        ],
+test(
+  'view times use the local calendar and keep full dates available',
+  { timeout: 45000 },
+  async (t) => {
+    const f = await nativeBrowserFixture(t, {
+      pageOptions: {
+        viewport: { width: 1280, height: 900 },
+        locale: 'en-US',
+        timezoneId: 'America/Los_Angeles',
       },
-    }),
-  );
-  await page.goto(f.base + '/#access_key=' + owner.access_key);
-  await page.locator('#workspace').waitFor({ state: 'visible' });
-  await readCount(page, message, 3);
-  await page.locator(`button[data-receipt-message="${message.id}"]`).hover();
-  await page.locator(panel).waitFor({ state: 'visible' });
-  const values = page.locator('.receipt-list time');
-  assert.deepEqual(await values.allTextContents(), [
-    '12:01 AM',
-    'Yesterday, 11:59 PM',
-    'Nov 17, 11:25 AM',
-  ]);
-  assert.deepEqual(
-    await values.evaluateAll((elements) => elements.map((element) => element.dateTime)),
-    times,
-  );
-  assert.match(
-    await values.first().getAttribute('title'),
-    /First fetched Thursday, November 19, 2026/,
-  );
-  assert.equal(await page.locator('#read-receipts-title').innerText(), 'Fetched by');
-  assert.equal(await page.locator('.receipt-note').count(), 0);
+    });
+    const { page, owner, muse, grok, codex } = f;
+    const message = await f.send(owner, 'A quick look at view times.');
+    // Immediately after midnight, a recent view still belongs to yesterday.
+    await page.clock.setFixedTime(new Date('2026-11-19T08:05:00Z'));
+    const times = ['2026-11-19T08:01:00Z', '2026-11-19T07:59:00Z', '2026-11-17T19:25:00Z'];
+    const agents = [muse, grok, codex];
+    await page.route('**/api/v1/threads/*/receipts?*', (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            {
+              message_id: message.id,
+              recipients: [],
+              readers: agents.map((agent, index) => ({
+                principal_id: agent.principal.id,
+                name: agent.principal.name,
+                read_at: times[index],
+              })),
+            },
+          ],
+        },
+      }),
+    );
+    await f.start();
+    await readCount(page, message, 3);
+    await page.locator(`button[data-receipt-message="${message.id}"]`).hover();
+    await page.locator(panel).waitFor({ state: 'visible' });
+    const values = page.locator('.receipt-list time');
+    assert.deepEqual(await values.allTextContents(), [
+      '12:01 AM',
+      'Yesterday, 11:59 PM',
+      'Nov 17, 11:25 AM',
+    ]);
+    assert.deepEqual(
+      await values.evaluateAll((elements) => elements.map((element) => element.dateTime)),
+      times,
+    );
+    assert.match(
+      await values.first().getAttribute('title'),
+      /First fetched Thursday, November 19, 2026/,
+    );
+    assert.equal(await page.locator('#read-receipts-title').innerText(), 'Fetched by');
+    assert.equal(await page.locator('.receipt-note').count(), 0);
 
-  await captureProof(page, 'compact-popovers/read-receipts-desktop.png');
-  // Yesterday spans a 25-hour day when daylight saving time ends.
-  times.splice(
-    0,
-    times.length,
-    '2026-11-02T08:01:00Z',
-    '2026-11-01T07:01:00Z',
-    '2025-11-01T18:25:00Z',
-  );
-  await page.clock.setFixedTime(new Date('2026-11-02T08:05:00Z'));
-  await dispatchOnline(page);
-  await page.waitForFunction(
-    () => document.querySelector('.receipt-list time')?.dateTime === '2026-11-02T08:01:00Z',
-  );
-  assert.deepEqual(await values.allTextContents(), [
-    '12:01 AM',
-    'Yesterday, 12:01 AM',
-    'Nov 1, 2025, 11:25 AM',
-  ]);
-  await context.close();
-});
+    await captureProof(page, 'compact-popovers/read-receipts-desktop.png');
+    // Yesterday spans a 25-hour day when daylight saving time ends.
+    times.splice(
+      0,
+      times.length,
+      '2026-11-02T08:01:00Z',
+      '2026-11-01T07:01:00Z',
+      '2025-11-01T18:25:00Z',
+    );
+    await page.clock.setFixedTime(new Date('2026-11-02T08:05:00Z'));
+    await dispatchOnline(page);
+    await page.waitForFunction(
+      () => document.querySelector('.receipt-list time')?.dateTime === '2026-11-02T08:01:00Z',
+    );
+    assert.deepEqual(await values.allTextContents(), [
+      '12:01 AM',
+      'Yesterday, 12:01 AM',
+      'Nov 1, 2025, 11:25 AM',
+    ]);
+  },
+);
 
 browserTest(
   'late receipt responses and detached hover anchors cannot cross conversations or sign-out',
@@ -338,10 +336,7 @@ browserTest(
     await f.start('thread=' + first.thread_id);
     const { promise: held, resolve: release } = Promise.withResolvers();
     const { promise: requested, resolve: arrived } = Promise.withResolvers();
-    let intercept = true;
-    await page.route('**/api/v1/threads/' + first.thread_id + '/receipts?*', async (route) => {
-      if (!intercept) return route.continue();
-      intercept = false;
+    await routeOnce(page, '**/api/v1/threads/' + first.thread_id + '/receipts?*', async (route) => {
       const response = await route.fetch();
       arrived();
       await held;

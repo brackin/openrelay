@@ -41,11 +41,12 @@ test('human observation does not permit adding members or renaming a conversatio
 test('active participants can rename and add members; an owner can deliberately join a group first', async (t) => {
   const f = await conversationFixture(t),
     thread = await group(f);
-  await f.expectCall(200, '/threads/' + thread, {
-    key: f.b.key,
-    method: 'PATCH',
-    body: { title: 'Shared research' },
-  });
+  const rename = (title, actor = f.b) =>
+    f.call('/threads/' + thread, { key: actor.key, method: 'PATCH', body: { title } });
+  await expectStatus(400, rename(''));
+  const renamed = await rename('Shared research');
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.data.thread.title, 'Shared research');
   const added = await f.call('/threads/' + thread + '/members', {
     key: f.b.key,
     body: { members: [f.c.id] },
@@ -56,11 +57,7 @@ test('active participants can rename and add members; an owner can deliberately 
     201,
     f.send({ thread_id: thread, content: 'Joining this conversation.' }, { key: f.owner.key }),
   );
-  await f.expectCall(200, '/threads/' + thread, {
-    key: f.owner.key,
-    method: 'PATCH',
-    body: { title: 'Joined research' },
-  });
+  await expectStatus(200, rename('Joined research', f.owner));
 });
 
 for (const operation of ['rename', 'add'])

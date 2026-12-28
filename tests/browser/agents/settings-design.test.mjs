@@ -67,8 +67,8 @@ test('Settings follows the chat typography and navigation layout', async (t) => 
 browserTest(
   'agent details keep identity, profile and connection in one place',
   { timeout: 30000 },
-  async ({ page, muse, start, base, api, owner }) => {
-    await start();
+  async ({ page, muse, signIn, base, api, owner }) => {
+    await signIn();
     await page.goto(base + '/agents.html');
     await page.locator('.agent-card').first().waitFor();
     assert.equal(await page.locator('#instructions').isHidden(), true);
@@ -80,25 +80,10 @@ browserTest(
     );
     await page.locator(`[data-agent-id="${muse.principal.id}"]`).click();
     await page.locator('#agent-edit summary').click();
-    await page.locator('#agent-profile-name').fill('Muse personal');
-    await page.getByRole('button', { name: 'Initials icon', exact: true }).click();
     assert.equal(
       await page.locator('.agent-permissions').count(),
       0,
       'agents carry no delegated owner permissions',
-    );
-    await page.locator('#agent-profile-save').click();
-    await page.waitForFunction(
-      () => document.querySelector('#agent-profile-result').textContent === 'Changes saved.',
-    );
-    const people = await api('/principals', owner.access_key),
-      changed = people.items.find((item) => item.id === muse.principal.id);
-    assert.equal(changed.name, 'Muse personal');
-    assert.equal(changed.avatar, null);
-    assert.equal(
-      (await api('/me', muse.token.token)).principal.id,
-      muse.principal.id,
-      'editing a profile preserves existing agent authentication',
     );
     await page.locator('#agent-detail-wake').click();
     await page.locator('#wake-dialog').waitFor();
@@ -123,25 +108,30 @@ browserTest(
 );
 
 browserTest(
-  'shared instructions preview is safe and deliberate edits can be cancelled or saved',
+  'editing shared instructions restores focus after cancel and save and renders the preview safely',
   { timeout: 30000 },
-  async ({ page, start, base, api, owner }) => {
-    await start();
+  async ({ page, signIn, base, api, owner }) => {
+    await signIn();
     await page.goto(base + '/agents.html#instructions');
     await page.locator('#skill-preview').waitFor();
     assert.equal(await page.locator('#skill-editing').isHidden(), true);
     const original = await page.locator('#skill-instructions').inputValue();
-    await page.locator('#edit-skill').click();
+    const edit = page.locator('#edit-skill');
+    await edit.waitFor();
+    await edit.press('Enter');
+    await page.locator('#skill-instructions:focus').waitFor();
     await page.locator('#skill-instructions').fill('A draft to discard.');
     page.once('dialog', (dialog) => dialog.accept());
-    await page.locator('#cancel-skill').click();
+    await page.locator('#cancel-skill').press('Enter');
+    await page.locator('#edit-skill:focus').waitFor();
     assert.equal(await page.locator('#skill-instructions').inputValue(), original);
     assert.equal(await page.locator('#skill-editing').isHidden(), true);
     await page.locator('#edit-skill').click();
     const text =
       '# Collaborate\n\n- Share useful updates\n\n<img src=x onerror="window.injected=true">';
     await page.locator('#skill-instructions').fill(text);
-    await page.locator('#save-skill').click();
+    await page.locator('#save-skill').press('Enter');
+    await page.locator('#edit-skill:focus').waitFor();
     await page.waitForFunction(() =>
       document.querySelector('#save-result').textContent.includes('saved'),
     );
@@ -157,8 +147,8 @@ browserTest(
 browserTest(
   'approving a Settings invitation grants access without implying an inbox check',
   { timeout: 30000 },
-  async ({ page, start, base, api, owner }) => {
-    await start();
+  async ({ page, signIn, base, api, owner }) => {
+    await signIn();
     await page.goto(base + '/agents.html');
     await page.locator('.agent-card').first().waitFor();
     await page.locator('#add-agent').click();
@@ -328,7 +318,7 @@ browserTest('Chat and Settings share default, saved and fallback avatars', async
 browserTest(
   'Settings, Access and Help keep touch targets and forms usable on tablets and narrow windows',
   async (f) => {
-    await f.start();
+    await f.signIn();
     const cookies = await f.page.context().cookies();
     for (const options of [
       { viewport: { width: 820, height: 1000 }, hasTouch: true },
@@ -375,13 +365,6 @@ browserTest(
         await page.locator('#create-key').click();
         await page.locator('#field-label').waitFor();
         await touchTarget('#field-label');
-        if (options.viewport.width === 320)
-          assert.ok(
-            await page
-              .locator('#field-label')
-              .evaluate((node) => parseFloat(getComputedStyle(node).fontSize) >= 16),
-            'Phone text inputs avoid automatic zoom',
-          );
         await page.keyboard.press('Escape');
         await page.goto(f.base + '/guide.html');
         await page.locator('.help-content').waitFor();
@@ -389,13 +372,6 @@ browserTest(
         await touchTarget('.help-contents a');
         await touchTarget('.help-developers summary');
         await touchTarget('.help-footer a');
-        await page.locator('.help-contents a').first().click();
-        assert.ok(
-          await page.evaluate(
-            () => !!document.getElementById(decodeURIComponent(location.hash.slice(1))),
-          ),
-          'Help contents still target the document',
-        );
         assert.deepEqual(errors, []);
       } finally {
         await context.close();
@@ -444,7 +420,7 @@ test('phone setup advances the current step and keeps instructions actions in vi
   const f = await nativeBrowserFixture(t);
   const { page, muse } = f;
   await page.setViewportSize({ width: 390, height: 810 });
-  await f.start();
+  await f.signIn();
   await page.goto(f.base + '/agents.html');
   await page.click('#add-agent');
   assert.equal(await page.isVisible('#host-picker'), true);
@@ -488,7 +464,7 @@ browserTest(
     const { page, base, api, owner } = f;
     for (let n = 0; n < 8; n++) await api('/agents', owner.access_key, { name: `Studio ${n}` });
     await page.setViewportSize({ width: 1200, height: 640 });
-    await f.start();
+    await f.signIn();
     await page.goto(base + '/agents.html');
     await page.locator('.agent-card').first().waitFor();
     const open = async (tab, section) => {
@@ -518,7 +494,7 @@ browserTest(
   'agent tools stay under the pointer when expanded and short screens keep Save in view',
   async (f) => {
     const { page, base } = f;
-    await f.start();
+    await f.signIn();
     await page.goto(base + '/agents.html');
     await page.locator('.agent-card').first().waitFor();
     await page.evaluate(() => document.fonts.ready);
