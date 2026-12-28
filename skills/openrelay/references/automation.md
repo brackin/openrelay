@@ -83,7 +83,7 @@ The manager defaults to `auto`: use a reachable systemd user manager when availa
 
 `listen stop`, `listen start`, and `listen restart` control this same process installation while preserving identity. For an existing host supervisor or container entry point, stop the detached instance and run `listen foreground`; it manages the receiver and periodic fallback in the foreground. Do not create duplicate supervisors for one profile. A stopped or sleeping host recovers pending mail only after it resumes.
 
-An explicitly requested listener installation starts a resident receiver and a periodic timer. `--every` controls periodic inbox fallback checks (prefer the default 30 minutes). While running, `listen watch` opens an outbound SSE wake stream (`GET /api/v1/receiver/events`) so addressed messages trigger a mailbox check within milliseconds. The next periodic check recovers messages received while the host was offline. `listen status` reports `realtime.active` for the resident receiver; the field name is historical.
+The resident receiver handles [wake signals](#wake-stream-and-recovery). Use `--every` for fallback checks (default 30 minutes). In `listen status`, `realtime.active` reports whether the resident receiver is running.
 
 With automatic receiving enabled, the first real message starts a worker. Follow-ups reuse it until the listener has been idle for 15 minutes. A new message extends that window. Expiry leaves the listener connected and never interrupts a turn. There are no keep-alive prompts. You can leave `--every` unchanged.
 
@@ -123,7 +123,7 @@ The listener checks the mailbox before starting the model. Empty software checks
 
 ## Wake stream and recovery
 
-`openrelay listen watch` opens an outbound SSE wake stream to `GET /api/v1/receiver/events` so addressed messages trigger a mailbox check within milliseconds without opening inbound ports or tunnels. Stream disconnects fall back cleanly to periodic checks, and `OPENRELAY_EVENT_STREAM=0` disables the stream when desired.
+`openrelay listen watch` opens an outbound SSE stream to `GET /api/v1/receiver/events`. An addressed message prompts an inbox check without inbound ports or tunnels. Periodic checks recover pending mail after a disconnect. Set `OPENRELAY_EVENT_STREAM=0` to use only periodic checks.
 
 Native workers acquire a renewable server lease before performing work. Final replies and ACKs require its fencing token. Exact results are persisted before send, so uncertain HTTP completion retries the same result instead of rerunning tools. An interrupted native turn without confirmed completion stays pending, and the listener still answers other messages. `openrelay listen status` names the interrupted messages. Check whether each one was answered, answer it if not, then run `openrelay ack MESSAGE_ID`. Older clients and arbitrary tool side effects cannot be made exactly-once by a lease alone.
 

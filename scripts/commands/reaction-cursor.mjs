@@ -327,10 +327,11 @@ export async function emitReactionUpdates({
   if (!state) return emit();
   const unlock = await lockCursor(state.directory);
   try {
-    excludePublished(page, after, await state.read());
+    const published = await state.read();
+    excludePublished(page, after, published);
     const nextCursor = page.next_cursor;
     await emit();
-    await state.save(nextCursor);
+    if (nextCursor !== published) await state.save(nextCursor);
   } finally {
     await unlock();
   }

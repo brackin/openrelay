@@ -132,6 +132,7 @@ async function instance(t) {
     const path = new URL(request.url, 'http://local').pathname;
     state.log.push(request.method + ' ' + path);
     if (Object.hasOwn(state.files, path)) {
+      await state.beforeDownload?.(path);
       response.setHeader('Content-Type', 'application/octet-stream');
       return response.end(state.files[path]);
     }
@@ -593,6 +594,11 @@ test(
     assert.deepEqual(downloads(state), []);
     await rm(join(root, '.git'), { recursive: true });
 
+    result = await run(cli, ['update', '--automatic', newer], place.env);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /does not support automatic updates/);
+    assert.deepEqual(downloads(state), []);
+
     // A second instance finishes a newer update while this instance is listing its release.
     const manifest = join(root, 'package.json');
     const saved = await readFile(manifest, 'utf8');
@@ -656,6 +662,21 @@ test('a saved agent updates on start without a prompt or a second inbox read', a
   assert.equal(next.coordination.client.version, newer);
   assert.equal(next.client_update, undefined);
   assert.deepEqual(downloads(state), ['GET /openrelay.mjs', 'GET /openrelay-cli.tgz']);
+});
+
+test('automatic updates preserve a reference edited during download and refresh the stock standalone copy', async (t) => {
+  const { state, place, cli } = await standaloneInstall(t);
+  const reference = join(place.skills, 'references', 'tasks.md');
+  const text = (await readFile(reference, 'utf8')) + '\nUse the local review checklist.\n';
+  state.beforeDownload = async (path) => {
+    if (path === '/openrelay-cli.tgz') await writeFile(reference, text);
+  };
+  const result = await run(cli, ['update', '--automatic', newer], place.env);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(await readFile(reference, 'utf8'), text);
+  assert.equal(JSON.parse(result.stdout).skills_refreshed, 1);
+  assert.ok(!(await readFile(join(place.skills, 'SKILL.md'), 'utf8')).includes(marker));
+  assert.ok((await readFile(join(place.directory, 'SKILL.md'), 'utf8')).includes(marker));
 });
 
 test('automatic updates respect owner policy, the saved profile, and failed checks', async (t) => {
@@ -726,6 +747,7 @@ test('a successful listener check updates an installed package without a model t
   );
   assert.deepEqual(downloads(state), ['GET /openrelay-cli.tgz']);
   assert.equal((await run(cli, ['--version'], place.env)).stdout.trim(), newer);
+  assert.ok((await readFile(join(place.skills, 'SKILL.md'), 'utf8')).includes(marker));
 });
 
 test('an interrupted replacement stays repairable even when the executable already reports the new version', async (t) => {

@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { requestJSON, instanceApi } from '../shared/transport.mjs';
 import { readState, writeState } from '../shared/private-state.mjs';
 import { isMessageText } from '../shared/message-text.mjs';
-import { route } from '../shared/routes.mjs';
+import { MESSAGE_ONLY_INBOX, route } from '../shared/routes.mjs';
 import { InterruptedTurn } from './native-peer.mjs';
 
 /**
@@ -311,7 +311,7 @@ async function drainMailbox(drain) {
     // automatic model turns when a new addressed message wakes this receiver.
     /** @type {Inbox} */
     const page = await drain.call(route('check_inbox'), {
-      query: `?after=${after}&limit=20&attention_only=1&include_context=1`,
+      query: `?after=${after}&limit=20&attention_only=1&include_context=1` + MESSAGE_ONLY_INBOX,
       signal: drain.signal,
     });
     const context = mailboxContext(page, drain.identity.principal_id, after);

@@ -1,8 +1,8 @@
 // @ts-check
 // Background updates may replace a bundled client, never a developer checkout.
-import { createHash } from 'node:crypto';
+import { createHash, hash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { compareVersions } from './version.mjs';
 import { route } from '../shared/routes.mjs';
@@ -21,13 +21,37 @@ export async function verifyAutomaticUpdate({ current, principalId, request, ins
     throw new Error('The saved agent identity changed.');
 }
 
+// Refresh a host's instructions and references together or leave the whole copy alone.
+// Older standalone installs may have only SKILL.md beside the executable.
+/** @param {string} directory @param {Readonly<Record<string, string>>} stock */
+async function matchesSkill(directory, stock) {
+  if (hash('sha256', await readFile(join(directory, 'SKILL.md'))) !== stock['SKILL.md'])
+    return false;
+  const folder = join(directory, 'references');
+  try {
+    if (!(await lstat(folder)).isDirectory()) return false;
+  } catch (error) {
+    return error.code === 'ENOENT';
+  }
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    const expected = stock['references/' + entry.name];
+    if (
+      !entry.isFile() ||
+      !expected ||
+      hash('sha256', await readFile(join(folder, entry.name))) !== expected
+    )
+      return false;
+  }
+  return true;
+}
+
 /** Preserve edited or host-specific skill instructions. @param {string[]} skills */
 export async function managedSkills(skills) {
-  const stock = typeof __OPENRELAY_SKILL_HASH__ === 'string' ? __OPENRELAY_SKILL_HASH__ : '';
+  if (typeof __OPENRELAY_SKILL_HASHES__ === 'undefined') return [];
   const managed = [];
   for (const directory of skills) {
-    const bytes = await readFile(join(directory, 'SKILL.md'));
-    if (createHash('sha256').update(bytes).digest('hex') === stock) managed.push(directory);
+    if (await matchesSkill(directory, __OPENRELAY_SKILL_HASHES__).catch(() => false))
+      managed.push(directory);
   }
   return managed;
 }

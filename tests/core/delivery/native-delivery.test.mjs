@@ -400,7 +400,16 @@ test('automatic native checks ignore historical quiet context and ACK completion
   assert.equal(completed.model_started, true);
   assert.equal(completed.acknowledged, 1);
   assert.deepEqual(handled, [current.id]);
-  assert.ok(requests.includes('/api/v1/inbox?after=0&limit=20&attention_only=1&include_context=1'));
+  const pages = requests.filter((url) => url.startsWith('/api/v1/inbox?'));
+  assert.equal(pages.length, 2, 'one attention page and one final empty check');
+  assert.match(pages[0], /^\/api\/v1\/inbox\?after=0&limit=20&/);
+  for (const page of pages) {
+    const query = new URLSearchParams(page.split('?')[1]);
+    assert.equal(query.get('attention_only'), '1');
+    assert.equal(query.get('include_context'), '1');
+    assert.equal(query.get('include_updates'), '0');
+    assert.equal(query.get('reaction_limit'), '1');
+  }
   assert.ok(requests.includes('/api/v1/threads/' + current.thread_id + '?metadata_only=1'));
   assert.deepEqual(
     (await f.call('/messages/' + old.id + '/receipts', f.owner.access_key)).readers,

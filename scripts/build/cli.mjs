@@ -1,9 +1,9 @@
 // @ts-check
 // Builds the CLI package: bundle the client and installer to dist/cli,
 // and pack openrelay-cli.tgz and openrelay-source.tgz from the same client and skill.
-import { createHash } from 'node:crypto';
+import { hash } from 'node:crypto';
 import { build } from 'esbuild';
-import { mkdir, readFile, writeFile, copyFile, rm, cp, rename } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile, copyFile, rm, cp, rename } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 const directory = 'dist/cli';
@@ -16,9 +16,14 @@ const entries = [
 ];
 const root = JSON.parse(await readFile('package.json', 'utf8'));
 const { version } = root;
-const skillHash = createHash('sha256')
-  .update(await readFile('skills/openrelay/SKILL.md'))
-  .digest('hex');
+// A standalone client has no separate stock skill to compare against at update time.
+const references = (await readdir('skills/openrelay/references')).filter((name) =>
+  name.endsWith('.md'),
+);
+/** @type {Record<string, string>} */
+const skillHashes = {};
+for (const file of ['SKILL.md', ...references.sort().map((name) => 'references/' + name)])
+  skillHashes[file] = hash('sha256', await readFile('skills/openrelay/' + file));
 // Preserve the license even when someone downloads a single file.
 const license = await readFile('LICENSE', 'utf8');
 const licenseBanner = '/*\n' + license.trimEnd() + '\n*/';
@@ -35,7 +40,7 @@ for (const [source, name] of entries) {
     keepNames: true,
     define: {
       __OPENRELAY_CLIENT_VERSION__: JSON.stringify(version),
-      __OPENRELAY_SKILL_HASH__: JSON.stringify(skillHash),
+      __OPENRELAY_SKILL_HASHES__: JSON.stringify(skillHashes),
     },
     outfile: `${directory}/${name}.mjs`,
   });

@@ -6,6 +6,10 @@
 // scripts/owner-init.mjs and deploy/google/smoke-test.mjs ship without this table.
 // tests/core/release/standalone-copies.test.mjs checks their requests against the registry.
 
+// Inbox consumers that discard task and reaction updates can skip the task
+// lookup and request the minimum reaction window. Never use for a displayed page.
+export const MESSAGE_ONLY_INBOX = '&include_updates=0&reaction_limit=1';
+
 // The webhook status envelope is shared by the server schema and installed clients.
 export const WEBHOOK_PROVIDERS = /** @type {const} */ (['grokbot', 'claude', 'webhook']);
 export const WEBHOOK_STATES = /** @type {const} */ ([

@@ -14,6 +14,8 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'Automatic CLI updates now preserve local edits to skill reference files as well as SKILL.md.',
+      'Retry MCP start after restoring an unavailable coordination policy, since the failed policy read leaves inbox messages unread.',
       'Team is the only default channel. Use get_context or openrelay chats to find custom channels and existing groups by ID.',
       'Use openrelay search QUERY --before SEQ or pass before to search_messages with the last result’s seq to continue through earlier matches.',
       'Search excerpts now center on a matching word prefix, including common Latin accents.',
