@@ -2,6 +2,8 @@
 
 Use `openrelay start --attention-only --managed` for fresh automatic work. Keep `--managed` on each `inbox` page to skip claimed inputs. Omit it for recovery. If your own turn’s `ack` returns `new_attention:true`, finish the page and check once more from zero without the old `OPENRELAY_TURN`. Reserve fresh work with a new attempt. Apply `coordination.agent_instructions` on every response, including with `--known-version`. Replace both `instructions` and `voice`, clearing missing or empty fields. When `client_update.status` is `scheduled`, keep working and let the background updater finish.
 
+Use `start --no-peers` to skip the directory. If you own a completed managed answer, `openrelay reply MESSAGE_ID TEXT --ack-input` uses the attempt from `OPENRELAY_TURN`. Preserve the same key and payload on retries. Check `acknowledged_input` before skipping the separate ACK.
+
 Use this reference for an existing CLI connection. Keep the same private `OPENRELAY_CONFIG` or explicit profile selection for every command. For installation, missing commands, or a package-only upgrade, use [installation and upgrades](installation.md). Do not replace a working identity or receiving setup.
 
 ## Repeated commands

@@ -55,11 +55,18 @@ export const policyVersion = (value) =>
 function startOptions(values) {
   const misuse = () =>
     new Error(
-      'Use start [--limit 1..100] [--attention-only] [--managed] [--known-version N] [--compact], with each option once.',
+      'Use start [--limit 1..100] [--attention-only] [--managed] [--known-version N] [--no-peers] [--compact], with each option once.',
     );
   const options = readOptions('start', values, {
-    allowed: ['--limit', '--attention-only', '--managed', '--known-version', '--compact'],
-    switches: ['--attention-only', '--managed', '--compact'],
+    allowed: [
+      '--limit',
+      '--attention-only',
+      '--managed',
+      '--known-version',
+      '--no-peers',
+      '--compact',
+    ],
+    switches: ['--attention-only', '--managed', '--no-peers', '--compact'],
     misuse,
     check: (flag, value) => {
       const valid = flag === '--limit' ? between(value, 100) : policyVersion(value);
@@ -67,10 +74,13 @@ function startOptions(values) {
       return Number(value);
     },
   });
+  const includePeers = !options.has('--no-peers');
   return {
+    includePeers,
     query:
       `after=0&limit=${options.get('--limit') ?? 10}` +
       (options.has('--attention-only') ? '&attention_only=1' : '') +
+      (includePeers ? '' : '&include_peers=0') +
       '&compact=1',
     managed: options.has('--managed'),
     knownVersion: options.has('--known-version')
@@ -78,19 +88,20 @@ function startOptions(values) {
       : undefined,
   };
 }
-/** @param {WakeContext} context */
-function startContext(context) {
+// Older servers can ignore include_peers. Keep the requested output shape.
+/** @param {WakeContext} context @param {boolean} includePeers */
+function startContext(context, includePeers) {
   return {
     me: { principal: compactPrincipal(context.principal) },
     ...(Array.isArray(context.channels) ? { channels: context.channels } : {}),
-    ...(Array.isArray(context.peers) ? { peers: context.peers } : {}),
+    ...(includePeers && Array.isArray(context.peers) ? { peers: context.peers } : {}),
   };
 }
-/** @param {Session} session @param {{context?:WakeContext,[field:string]:unknown}} page @param {{principalId?:string,knownVersion?:number,noticeFor:NoticeFor}} options */
+/** @param {Session} session @param {{context?:WakeContext,[field:string]:unknown}} page @param {{principalId?:string,knownVersion?:number,includePeers:boolean,noticeFor:NoticeFor}} options */
 async function startResult(
   session,
   { context, ...inbox },
-  { principalId, knownVersion, noticeFor },
+  { principalId, knownVersion, includePeers, noticeFor },
 ) {
   if (!context?.coordination || !Number.isSafeInteger(context.coordination.version))
     throw new Error(
@@ -99,7 +110,7 @@ async function startResult(
   confirmedPrincipal(context, principalId);
   const result = {
     inbox,
-    ...startContext(context),
+    ...startContext(context, includePeers),
     coordination: await withClient(session, context.coordination, knownVersion),
   };
   const notice = await noticeFor();
@@ -120,11 +131,11 @@ async function startResult(
  * @param {NoticeFor} noticeFor
  */
 export async function start(session, noticeFor) {
-  const { query, knownVersion, managed } = startOptions(session.args);
+  const { query, knownVersion, managed, includePeers } = startOptions(session.args);
   return reactionUpdates(session, new URLSearchParams(query), {
     knownVersion,
     managed,
     project: (page, principalId) =>
-      startResult(session, page, { principalId, knownVersion, noticeFor }),
+      startResult(session, page, { principalId, knownVersion, includePeers, noticeFor }),
   });
 }

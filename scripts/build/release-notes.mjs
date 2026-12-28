@@ -14,6 +14,8 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'Skip the peer directory with include_peers:false on MCP start, include_peers=0 on an inbox context read or openrelay start --no-peers.',
+      'To acknowledge a completed managed answer in the same send, pass acknowledge_input equal to reply_to or use openrelay reply --ack-input and check acknowledged_input.',
       'Use X-OpenRelay-Omit-Avatar: 1 on GET /principals to resolve names without downloading avatars.',
       'Run openrelay update --check for full details if a routine update notice times out.',
       'Keep listen watch running to continue pending work after a scheduled independent check even when live hints are unavailable.',

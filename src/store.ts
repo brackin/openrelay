@@ -247,20 +247,37 @@ function warnSkippedPending(db: Db, principal: string, options: InboxOptions) {
     console.warn(JSON.stringify({ code: 'inbox_cursor_skipped_pending', principal_id: principal }));
 }
 
-export function listInbox(db: Db, principal: string, options: InboxOptions) {
-  const { after, limit, include_acked, attention_only, turn, managed } = options;
-  const cursor = Number(after);
+function inboxSource({ turn, managed, attention_only, include_acked }: InboxOptions) {
   // Start a scoped read at the attempt even when the recipient has a long backlog.
-  const source =
-    turn !== undefined
-      ? `delivery_turns w INDEXED BY turns_attempt
+  if (turn !== undefined)
+    return {
+      keys: 'd',
+      source: `delivery_turns w INDEXED BY turns_attempt
        CROSS JOIN deliveries d ON d.recipient_id=w.recipient_id AND d.message_seq=w.message_seq
        CROSS JOIN messages m ON m.seq=d.message_seq
        WHERE w.recipient_id=? AND w.message_seq>? AND w.attempt=?
-         AND w.revision=COALESCE((SELECT MAX(id) FROM message_edits WHERE message_id=m.id),0)`
-      : `deliveries d JOIN messages m ON m.seq = d.message_seq
-       WHERE d.recipient_id = ? AND d.message_seq > ?
-       ${managed ? 'AND NOT EXISTS (SELECT 1 FROM delivery_turns w WHERE w.recipient_id=d.recipient_id AND w.message_seq=d.message_seq)' : ''}`;
+         AND w.revision=COALESCE((SELECT MAX(id) FROM message_edits WHERE message_id=m.id),0)`,
+    };
+
+  // Managed attention starts at the remaining keys, skipping even a long run
+  // of reservations. The delivery and turn still decide eligibility.
+  const unclaimed = managed && attention_only && !include_acked;
+  const keys = unclaimed ? 'a' : 'd';
+  const deliveries = unclaimed
+    ? 'unclaimed_attention a CROSS JOIN deliveries d USING (recipient_id,message_seq)'
+    : 'deliveries d';
+  return {
+    keys,
+    source: `${deliveries} JOIN messages m ON m.seq = d.message_seq
+       WHERE ${keys}.recipient_id = ? AND ${keys}.message_seq > ?
+       ${managed ? 'AND NOT EXISTS (SELECT 1 FROM delivery_turns w WHERE w.recipient_id=d.recipient_id AND w.message_seq=d.message_seq)' : ''}`,
+  };
+}
+
+export function listInbox(db: Db, principal: string, options: InboxOptions) {
+  const { after, limit, include_acked, attention_only, turn } = options;
+  const cursor = Number(after);
+  const { source, keys } = inboxSource(options);
   const rows = many(
     db,
     both(isMessageRow, shape({ acked_at: maybe(text) })),
@@ -268,7 +285,7 @@ export function listInbox(db: Db, principal: string, options: InboxOptions) {
     FROM ${source}
     ${include_acked ? '' : 'AND d.acked_at IS NULL'}
     ${attention_only ? 'AND d.wake_requested = 1' : ''}
-    ORDER BY d.message_seq ASC LIMIT ?`,
+    ORDER BY ${keys}.message_seq ASC LIMIT ?`,
     principal,
     cursor,
     ...(turn === undefined ? [] : [turn]),

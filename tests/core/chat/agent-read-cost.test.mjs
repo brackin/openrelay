@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { conversationFixture } from '../../helpers/conversation-api.mjs';
+import { migrate } from '../../../server/sqlite.mjs';
+import { conversationFixture, mcpCall } from '../../helpers/conversation-api.mjs';
 import { capturePlans, observeQueries } from '../../helpers/query-plans.mjs';
 
 test('a scoped inbox seeks only this recipient’s attempt and keeps pagination and revision fences', async (t) => {
@@ -60,6 +61,37 @@ test('a scoped inbox seeks only this recipient’s attempt and keeps pagination 
   }
 });
 
+test('claiming an older root seeks only this sender’s prior replies after an upgrade', async (t) => {
+  const f = await conversationFixture(t, { beforeMigration: '0077' });
+  const root = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+  // A prior unclaimed progress reply should warn only its author. A different
+  // parent with the same author must not cause a warning for this input.
+  const other = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+  await f.createMessage({ reply_to: other.id, notify: 'reply' }, f.a);
+  await f.createMessage({ reply_to: root.id, notify: 'reply' }, f.b);
+  migrate(f.db, 'migrations');
+
+  const plans = capturePlans(f.db, (sql) => sql.includes('WHERE reply_to=? AND sender_id=?'));
+  const warnings = [];
+  t.mock.method(console, 'warn', (value) => warnings.push(JSON.parse(value)));
+  for (const agent of [f.a, f.b]) {
+    const result = await mcpCall(f, agent.key, 'claim_delivery', {
+      attempt: crypto.randomUUID(),
+      messages: [{ message_id: root.id, revision: 0 }],
+    });
+    assert.deepEqual(result.structuredContent.items, [{ message_id: root.id, state: 'claimed' }]);
+  }
+  assert.deepEqual(warnings, [
+    { code: 'unlinked_reply_reclaimed', recipient: f.b.id, message_id: root.id },
+  ]);
+  assert.ok(plans.length);
+  for (const plan of plans)
+    assert.match(
+      plan,
+      /USING (?:COVERING )?INDEX messages_replies \(reply_to=\? AND sender_id=\?\)/,
+    );
+});
+
 test('routing an inherited reply does not load avatars from the conversation roster', async (t) => {
   const f = await conversationFixture(t);
   const queries = [];
@@ -109,4 +141,30 @@ test('contact lookups can skip avatar bytes without changing directory order or 
     full.map(({ avatar: _avatar, ...person }) => person),
   );
   assert.equal((await f.call('/principals', { headers, key: null })).status, 401);
+});
+
+test('include_peers only controls the optional inbox directory and rejects invalid flags before reads', async (t) => {
+  const f = await conversationFixture(t);
+  const input = await f.createMessage({ to: [f.a.id] }, f.owner);
+  const inbox = '/inbox?include_context=1&attention_only=1';
+  for (const value of ['false', '0&include_peers=1']) {
+    const response = await f.call(inbox + '&include_peers=' + value);
+    assert.equal(response.status, 400);
+    assert.equal(response.data.error.code, 'invalid_field');
+  }
+  assert.equal(
+    f.db
+      .prepare('SELECT 1 FROM message_reads WHERE message_seq=? AND principal_id=?')
+      .get(input.seq, f.a.id),
+    undefined,
+  );
+  const lean = (await f.call(inbox + '&include_peers=0')).data;
+  assert.equal('peers' in lean.context, false);
+  assert.equal(lean.items[0].id, input.id);
+  const full = (await f.call(inbox)).data;
+  assert.ok(full.context.peers.length);
+  assert.deepEqual((await f.call(inbox + '&include_peers=1')).data, full);
+  delete full.context.peers;
+  assert.deepEqual(lean, full);
+  assert.equal('context' in (await f.call('/inbox?include_peers=0')).data, false);
 });

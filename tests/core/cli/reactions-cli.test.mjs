@@ -605,6 +605,12 @@ test('start reads identity, policy and an inbox page at once, as the separate co
   const known = await start(['--known-version', String(version), '--compact']);
   assert.deepEqual(known.output.coordination, await f.run(0, ['coordination', 'check']));
   assert.equal(known.output.coordination.instructions, undefined);
+  const lean = await start(['--known-version', String(version), '--no-peers']);
+  assert.ok(lean.inbox.includes('&include_peers=0&'));
+  assert.equal('peers' in lean.output, false);
+  const { peers, ...same } = known.output;
+  assert.ok(peers.length);
+  assert.deepEqual(lean.output, same);
   const stale = await start(['--known-version', String(version + 1)]);
   assert.deepEqual(stale.output.coordination, first.output.coordination);
   assert.deepEqual(deliveries(), before, 'start acknowledges nothing');
@@ -616,6 +622,7 @@ test('start reads identity, policy and an inbox page at once, as the separate co
     ['--known-version', '0'],
     ['--known-version', 'latest'],
     ['--attention-only', '--attention-only'],
+    ['--no-peers', '--no-peers'],
     ['--after', '0'],
     ['extra'],
   ]) {
@@ -632,6 +639,7 @@ test('start reads identity, policy and an inbox page at once, as the separate co
   const help = await f.run(0, ['start', '--help'], { help: true });
   assert.match(help, /start \[--attention-only\] \[--limit N\] \[--known-version N\]/);
   assert.match(help, /nothing is acknowledged/);
+  assert.match(help, /--no-peers/);
   await f.privateStateUnchanged();
 });
 

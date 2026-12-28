@@ -93,7 +93,7 @@ function directInput(c: SignedIn, turn: string, thread: string) {
 
 function turnBudget(
   db: Db,
-  message: { kind: string; thread_id: string; seq: number; root: string },
+  message: { kind: string; thread_id: string; sender_id: string; seq: number; root: string },
   messageId: string,
 ) {
   if (message.kind === 'direct') {
@@ -105,20 +105,27 @@ function turnBudget(
     );
     return { conversation: message.thread_id, epoch: parent?.human_seq ?? message.seq };
   }
-  // Seek once per human, including former members. Principals are capped at
-  // 200, but an agent-only tail can span the whole topic on every claim.
   const { thread_id, seq, root } = message;
+  // A human input is itself the latest contribution at this sequence. An
+  // agent's opening post cannot have any earlier human replies in its topic.
+  if (exists(db, "SELECT 1 FROM principals WHERE id=? AND kind<>'agent'", message.sender_id))
+    return { conversation: root, epoch: seq };
+  if (root === messageId) return { conversation: root, epoch: 0 };
+  // Aggregate the root and one indexed reply per human, including former
+  // members. Using the aggregate again in HAVING and ORDER BY can make
+  // SQLite repeat the correlated seek three times per person.
   const human = one(
     db,
     shape({ seq: num }),
-    `SELECT m.seq FROM messages m JOIN principals p ON p.id=m.sender_id
-     WHERE m.id=? AND m.thread_id=? AND m.seq<=? AND p.kind<>'agent'
-     UNION ALL
-     SELECT MAX((SELECT m.seq FROM messages m INDEXED BY messages_sender_topic
-       WHERE m.sender_id=p.id AND m.topic_root_id=? AND m.thread_id=? AND m.seq<=?
-       ORDER BY m.seq DESC LIMIT 1)) AS seq
-     FROM principals p WHERE p.kind<>'agent' HAVING seq IS NOT NULL
-     ORDER BY seq DESC LIMIT 1`,
+    `SELECT COALESCE(MAX(seq),0) AS seq FROM (
+       SELECT m.seq FROM messages m JOIN principals p ON p.id=m.sender_id
+       WHERE m.id=? AND m.thread_id=? AND m.seq<=? AND p.kind<>'agent'
+       UNION ALL
+       SELECT (SELECT m.seq FROM messages m INDEXED BY messages_sender_topic
+         WHERE m.sender_id=p.id AND m.topic_root_id=? AND m.thread_id=? AND m.seq<=?
+         ORDER BY m.seq DESC LIMIT 1)
+       FROM principals p WHERE p.kind<>'agent'
+     )`,
     root,
     thread_id,
     seq,
@@ -135,6 +142,7 @@ function claimInput(db: Db, recipient: string, messageId: string) {
     shape({
       seq: num,
       thread_id: text,
+      sender_id: text,
       root: text,
       kind: text,
       revision: num,
@@ -143,7 +151,7 @@ function claimInput(db: Db, recipient: string, messageId: string) {
       prior: maybe(num),
       reply_id: maybe(text),
     }),
-    `SELECT m.seq,m.thread_id,COALESCE(m.topic_root_id,m.id) root,t.kind,${version} revision,d.acked_at,
+    `SELECT m.seq,m.thread_id,m.sender_id,COALESCE(m.topic_root_id,m.id) root,t.kind,${version} revision,d.acked_at,
   w.attempt,w.revision prior,w.reply_id
   FROM messages m JOIN threads t ON t.id=m.thread_id JOIN deliveries d ON d.message_seq=m.seq
   LEFT JOIN delivery_turns w USING(recipient_id,message_seq)

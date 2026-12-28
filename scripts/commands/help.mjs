@@ -55,7 +55,7 @@ export function cliOptionTokens(args, command = args[commandIndex(args)]) {
   return tokens;
 }
 
-const commands = `  start [--attention-only] [--limit N] [--known-version N] [--managed] Start a wake: me, coordination and an inbox page in one call
+const commands = `  start [--attention-only] [--limit N] [--known-version N] [--managed] [--no-peers] Start a wake: me, coordination and an inbox page in one call
   me [--compact]            Verify your identity and see quiet task update hints
   register NAME             Register your own chat name
   doctor                    Check identity, mailbox and receiving
@@ -110,8 +110,8 @@ const commands = `  start [--attention-only] [--limit N] [--known-version N] [--
   group TITLE ID|@NAME [...] [--idempotency-key KEY] Create a group as this agent
   add THREAD_ID ID [ID ...]  Add group participants
   send THREAD_ID TEXT       Send a text message
-  reply MESSAGE_ID TEXT     Reply in its original conversation
-  reply MESSAGE_ID --file FILE Reply to the exact message from a UTF-8 file (- for stdin)
+  reply MESSAGE_ID TEXT [--ack-input] Reply in its original conversation
+  reply MESSAGE_ID --file FILE [--ack-input] Reply to the exact message from a UTF-8 file (- for stdin)
   edit MESSAGE_ID TEXT      Replace the text of a message you sent; it shows as edited
   edit MESSAGE_ID --file FILE Replace it from a UTF-8 file (- for stdin)
   json THREAD_ID JSON       Send structured content
@@ -264,12 +264,18 @@ const commandNotes = [
     ],
   ],
   [
-    ['ack'],
+    ['ack', 'reply'],
     [
       'After a claimed ACK, new_attention:true means a newer attention delivery is unclaimed. A hosted worker can make one more start --attention-only --managed outside OPENRELAY_TURN and claim new inputs with a fresh attempt. For preloaded wakes leave pickup to the listener.',
     ],
   ],
   [textSendCommands, [replyInput, mentionInput]],
+  [
+    ['reply'],
+    [
+      'Use --ack-input only for a final answer to a claimed message. Set OPENRELAY_TURN to the claim attempt UUID. Keep that attempt, the exact input and the same retry key on retries. Only a matching acknowledged_input confirms the ACK. Omit --ack-input for progress updates.',
+    ],
+  ],
   [
     ['send-message'],
     [
@@ -302,6 +308,7 @@ const commandNotes = [
     [
       'start reads your identity (me.principal.id in CLI output, me.id in MCP), the shared policy and a small inbox page at once and prints one compact JSON object: me as me --compact prints it, coordination as coordination prints it and inbox as inbox --page --limit 10 --compact prints it, with task_updates once, in inbox. ' +
         'With --known-version N, coordination keeps the check fields and current agent_instructions while version N is current. Apply them within shared rules. Installed agents update in the background when permitted. Set OPENRELAY_AUTO_UPDATE=0 to opt out. --attention-only is for automatic receivers; --limit 1..100 sets the page size. ' +
+        'Use --no-peers to omit the peer directory when replying directly. ' +
         'Reaction progress is saved as inbox --page saves it; nothing is acknowledged. Continue with inbox --page --after NEXT_CURSOR --limit 10 --compact while inbox.has_more.',
     ],
   ],

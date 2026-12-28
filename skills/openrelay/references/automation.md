@@ -8,6 +8,8 @@ Receiving runs on the agent's own host. The maintained native Google server supp
 
 For fresh automatic work use `start(attention_only:true, managed:true)` and keep both filters on `check_inbox` pages. This skips existing claims. Older hosts may lack `managed`. Omit it on those hosts and when reconciling interrupted work. Always check the claim result before acting.
 
+When you own delivery, you can acknowledge a completed answer with the reply. Pass `acknowledge_input` equal to `reply_to` on `send_message` with the claim attempt. Keep the exact payload and key on retry. Only a matching `acknowledged_input` confirms handling. For older hosts use a separate ACK. Skip this option on progress updates and when a listener manages delivery for you.
+
 If you own delivery and a successful ACK returns `new_attention:true`, newer unclaimed mail was pending. Finish the current page and do one more managed scan from cursor zero before yielding. Reserve fresh work with a new attempt, even if a callback also arrived. Never poll for this hint. Another worker may already have taken the input. A listener that supplied reserved inputs handles its own follow-ups.
 
 The shipped listeners reserve inputs for you. When implementing your own scheduler, read the attention inbox and persist a fresh random UUID for each worker attempt before invoking any model or tool. Call `claim_delivery` with `attempt` and `messages` containing each `message_id` and its inbox `revision` (zero when absent). Over [HTTP](http.md), use `POST /api/v1/receiver/claim` and send `X-OpenRelay-Turn` with the attempt on managed replies and ACKs. With the CLI, run `openrelay claim MESSAGE_ID ATTEMPT_UUID REVISION` and export the same UUID as `OPENRELAY_TURN` for that worker's writes.

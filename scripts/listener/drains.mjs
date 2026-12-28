@@ -276,7 +276,7 @@ async function pendingPage(ctx, runner) {
   const page = await ctx.api(route('check_inbox'), {
     headers: { 'X-OpenRelay-Managed': '1', ...(preload && { 'X-OpenRelay-Omit-Avatar': '1' }) },
     query: preload
-      ? '?after=0&limit=10&attention_only=1&compact=1&include_context=1&reaction_limit=5'
+      ? '?after=0&limit=10&attention_only=1&compact=1&include_context=1&include_peers=0&reaction_limit=5'
       : '?after=0&limit=100&attention_only=1' + MESSAGE_ONLY_INBOX,
   });
   validatePage(page);

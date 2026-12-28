@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import { sendWithEnter, controlTime, startChat, hint } from '../../helpers/chat-browser.mjs';
+import {
+  sendWithEnter,
+  controlTime,
+  startChat,
+  hint,
+  holdFirst,
+} from '../../helpers/chat-browser.mjs';
 import {
   browserTest,
   holdRequest,
@@ -399,4 +405,128 @@ browserTest('a failed card lookup retries only the newly visible card', async (f
   await page.clock.fastForward(2100);
   await card(second).getByText(second.title, { exact: true }).waitFor({ timeout: 5000 });
   assert.deepEqual(ids, [second.id, second.id]);
+});
+
+async function startReadyChat(f, hash = '') {
+  await controlTime(f.page);
+  await f.start(hash);
+  await Promise.all([f.page.waitForResponse('**/api/v1/browser/changes'), hint(f.page, 'ready')]);
+  await waitForAppIdle(f.page);
+}
+function pushHint(page, principal) {
+  return page.evaluate(
+    (id) =>
+      navigator.serviceWorker.dispatchEvent(
+        new MessageEvent('message', {
+          origin: location.origin,
+          data: { type: 'mailbox_changed', principal_id: id },
+        }),
+      ),
+    principal.id,
+  );
+}
+
+browserTest(
+  'a push during a DM sync catches up inline and a late duplicate skips transcript work',
+  async (f) => {
+    const { page, owner, muse, send } = f;
+    const seed = await send(owner, 'Opening question', { to: [muse.principal.id] });
+    await startReadyChat(f, 'thread=' + seed.thread_id);
+    const changes = '**/api/v1/browser/changes';
+    const stale = await holdRequest(page, changes, { afterFetch: true });
+    const paths = [];
+    page.on('request', (request) => {
+      const { pathname } = new URL(request.url());
+      if (pathname.startsWith('/api/v1/')) paths.push(pathname.slice(7));
+    });
+    let reply;
+    try {
+      await hint(page);
+      await stale.requested;
+      reply = await send(muse, 'Only push arrived', {
+        thread_id: seed.thread_id,
+        reply_to: seed.id,
+      });
+      await pushHint(page, owner.principal);
+    } finally {
+      stale.release();
+    }
+    await waitForAppIdle(page);
+    await page.clock.fastForward(20);
+    await page
+      .locator('#messages .message[data-message="' + reply.id + '"]')
+      .waitFor({ timeout: 5000 });
+    await waitForAppIdle(page);
+    assert.ok(
+      !paths.includes('/threads/' + seed.thread_id),
+      'the queued check includes the transcript',
+    );
+    paths.length = 0;
+    await Promise.all([page.waitForResponse(changes), pushHint(page, owner.principal)]);
+    await waitForAppIdle(page);
+    assert.deepEqual(
+      paths.filter((path) => path !== '/agents/presence'),
+      ['/browser/changes'],
+    );
+  },
+);
+
+browserTest(
+  'hidden push hints wait for the foreground and ignore a different identity',
+  async (f) => {
+    const { page, owner, muse, send } = f;
+    await startReadyChat(f);
+    let reads = 0;
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/api/v1/browser/changes') reads++;
+    });
+    await pushHint(page, muse.principal);
+    await waitForAppIdle(page);
+    assert.equal(reads, 0);
+    await visibility(page, true);
+    const next = await send(muse, 'While hidden');
+    await pushHint(page, owner.principal);
+    await page.clock.fastForward(2500);
+    await waitForAppIdle(page);
+    assert.equal(reads, 0);
+    await visibility(page, false);
+    await page
+      .locator('#messages .message[data-message="' + next.id + '"]')
+      .waitFor({ timeout: 5000 });
+  },
+);
+
+browserTest('busy pickup reads share one request per cursor and retry after failure', async (f) => {
+  const { page, owner, muse, send } = f;
+  const seed = await send(owner, 'Question', { to: [muse.principal.id] });
+  await startReadyChat(f, 'thread=' + seed.thread_id);
+  const isWorking = (request) => new URL(request.url()).pathname === '/api/v1/browser/working';
+  const refresh = () =>
+    Promise.all([page.waitForResponse('**/api/v1/browser/changes'), hint(page)]);
+  let count = 0;
+  page.on('request', (request) => {
+    if (isWorking(request)) count++;
+  });
+  const first = await holdFirst(page, isWorking);
+  await f.api('/messages/' + seed.id, muse.token.token);
+  await refresh();
+  const original = await first.reached;
+  await waitForAppIdle(page, original);
+  await refresh();
+  await waitForAppIdle(page, original);
+  // A second pickup changes the read cursor even while the first request waits.
+  const second = await holdFirst(page, isWorking);
+  const next = await send(owner, 'Another question', { thread_id: seed.thread_id });
+  await f.api('/messages/' + next.id, muse.token.token);
+  await refresh();
+  const newest = await second.reached;
+  await first.release(true);
+  await refresh();
+  await waitForAppIdle(page, newest);
+  await second.release(true);
+  await waitForAppIdle(page);
+  assert.equal(count, 2, 'a late failure cannot clear the newer request');
+  await refresh();
+  await page.locator('#main-working .working-line').waitFor({ timeout: 5000 });
+  assert.equal(count, 3, 'failure of the newest read leaves its cursor eligible');
 });

@@ -235,7 +235,7 @@ class Receiver {
       setWorking,
     };
     // Keep installation and manual checks available during idle waits.
-    this.unlock ??= await waitForLock(ctx.at('lock.json'), signal, 100);
+    this.unlock ??= await waitForLock(ctx.at('lock.json'), signal, { fallbackMs: 100 });
     // Until both files are durable, next.json can still recover this claim.
     const [run] = await Promise.all([
       preparePickup(drain, pickup, proof.attempt),

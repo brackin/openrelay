@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import { createServer, request } from 'node:http';
+import { BlockList } from 'node:net';
 import { Readable } from 'node:stream';
 import { setImmediate as settle } from 'node:timers/promises';
 import { wakeFixture } from '../../helpers/wake-deadlines.mjs';
@@ -156,10 +158,93 @@ test('checked DNS address is pinned while hostname, certificate verification and
   assert.equal(f.lookups.length, 1, 'connection lookup never consults DNS again');
 });
 
+test('a pinned fallback selects a second public address of the same family before one POST', async (t) => {
+  const posts = [];
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    posts.push({ method: req.method, path: req.url, body });
+    res.writeHead(204).end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const second = { address: '93.184.216.35', family: 4 };
+  const blockList = new BlockList();
+  blockList.addAddress('127.0.0.2');
+  const answers = [
+    { address: '2606:4700:4700::1111', family: 6 },
+    publicAddress,
+    publicAddress,
+    second,
+    { address: '93.184.216.36', family: 4 },
+  ];
+  let dns = 0,
+    requests = 0;
+  const seen = [];
+  const fetcher = createWebhookFetcher({
+    lookup: async () => {
+      dns++;
+      return answers;
+    },
+    request(options, receive) {
+      requests++;
+      assert.equal(options.servername, 'callback.example.com');
+      assert.equal(options.rejectUnauthorized, true);
+      assert.equal(options.agent, false);
+      // Exercise Node's TCP selection with local substitutes only. A blocked
+      // first socket must never receive the body or cause a second HTTP call.
+      return request(
+        {
+          hostname: options.hostname,
+          path: options.path,
+          method: options.method,
+          agent: options.agent,
+          headers: options.headers,
+          autoSelectFamily: options.autoSelectFamily,
+          autoSelectFamilyAttemptTimeout: options.autoSelectFamilyAttemptTimeout,
+          protocol: 'http:',
+          port: server.address().port,
+          blockList,
+          lookup(name, args, done) {
+            options.lookup(name, args, (error, result, family) => {
+              if (error) return done(error);
+              const pinned = args.all ? result : [{ address: result, family }];
+              seen.push(...pinned);
+              const addresses = pinned.map(({ address }) => ({
+                address: address === second.address ? '127.0.0.1' : '127.0.0.2',
+                family: 4,
+              }));
+              if (args.all) done(null, addresses);
+              else done(null, addresses[0].address, 4);
+            });
+          },
+        },
+        receive,
+      );
+    },
+  });
+  const result = await fetcher('https://callback.example.com/events', {
+    method: 'POST',
+    body: 'fixture',
+    headersOnly: true,
+  });
+  assert.equal(result.status, 204);
+  assert.deepEqual(seen, [publicAddress, second]);
+  assert.equal(dns, 1);
+  assert.equal(requests, 1);
+  assert.deepEqual(posts, [{ method: 'POST', path: '/events', body: 'fixture' }]);
+});
+
 test('mixed and rebound DNS answers never open an unsafe connection', async () => {
   for (const address of ['127.0.0.1', '169.254.169.254', '::ffff:7f00:1', 'fd00::1']) {
     const f = transport({
-      answer: [publicAddress, { address, family: address.includes(':') ? 6 : 4 }],
+      answer: [
+        publicAddress,
+        { address: '93.184.216.35', family: 4 },
+        { address, family: address.includes(':') ? 6 : 4 },
+      ],
     });
     await assert.rejects(f.fetcher('https://callback.example.com/events'), {
       code: 'destination_blocked',

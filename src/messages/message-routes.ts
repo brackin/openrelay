@@ -71,7 +71,7 @@ export function wakeChannels({ env, p, teamAvailable }: SignedIn) {
   return { channels, errors };
 }
 
-function wakeContext(caller: SignedIn, since: number | undefined) {
+function wakeContext(caller: SignedIn, since: number | undefined, includePeers: boolean) {
   const { env, p } = caller;
   const { channels } = wakeChannels(caller);
   return {
@@ -81,7 +81,7 @@ function wakeContext(caller: SignedIn, since: number | undefined) {
         : p,
     coordination: wakePolicy(env, p, since),
     channels,
-    peers: wakePeers(caller),
+    ...(includePeers ? { peers: wakePeers(caller) } : {}),
   };
 }
 
@@ -153,6 +153,9 @@ export const readInbox = operation({
     include_context: flag('include_context must be supplied once as 0 or 1.', false, true).describe(
       'Include the authenticated principal and shared coordination policy in context for a single wake read.',
     ),
+    include_peers: flag('include_peers must be supplied once as 0 or 1.', true, true).describe(
+      'With include_context=1, use 0 to omit the peers directory from the wake context.',
+    ),
     since: heldVersion,
     include_updates: flag('include_updates must be supplied once as 0 or 1.', true, true).describe(
       '0 omits quiet task hints, useful after the first page of one scan. Message deliveries, reactions and their independent cursors are unchanged. Supply once.',
@@ -192,7 +195,9 @@ export const readInbox = operation({
       {
         ...inbox,
         ...(managed ? { claims: true } : {}),
-        ...(query.include_context ? { context: wakeContext(caller, query.since) } : {}),
+        ...(query.include_context
+          ? { context: wakeContext(caller, query.since, query.include_peers) }
+          : {}),
         reaction_updates,
         ...(p.kind === 'agent' && query.include_updates
           ? { task_updates: taskUpdates(env, p) }

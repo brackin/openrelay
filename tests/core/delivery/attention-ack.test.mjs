@@ -107,3 +107,73 @@ test('CLI ack preserves the turn hint and a fresh managed start collects the nex
     [second.id],
   );
 });
+
+test('a final hosted answer and ACK commit once and preserve the next attention hint', async (t) => {
+  const f = await fixture(t);
+  const input = await f.send();
+  const attempt = await f.claim(input);
+  const next = await f.send();
+  const args = {
+    attempt,
+    reply_to: input.id,
+    acknowledge_input: input.id,
+    notify: 'reply',
+    content: 'Here is the answer',
+    idempotency_key: 'hosted-final',
+  };
+  const [a, b] = await Promise.all([f.tool('send_message', args), f.tool('send_message', args)]);
+  assert.equal(a.message.id, b.message.id);
+  assert.notEqual(a.replayed, b.replayed);
+  for (const result of [a, b]) {
+    assert.equal(result.acknowledged_input, input.id);
+    assert.equal(result.new_attention, true);
+    assert.equal(result.message.content, undefined);
+  }
+  const { inbox } = await f.tool('start', { attention_only: true });
+  assert.deepEqual(
+    inbox.items.map((m) => m.id),
+    [next.id],
+  );
+  const { data } = await f.call('/messages/' + input.id + '/receipts', f.owner);
+  const again = await f.tool('acknowledge_message', { attempt, message_id: input.id });
+  assert.equal(again.acked_at, data.recipients[0].acked_at);
+  await f.claim(next);
+  assert.equal((await f.tool('send_message', args)).new_attention, undefined);
+});
+
+test('hosted completion cannot settle a different input, alter a progress retry or bypass an existing lease', async (t) => {
+  const f = await fixture(t);
+  const input = await f.send();
+  const other = await f.send();
+  const attempt = await f.claim(input, other);
+  const headers = { 'Idempotency-Key': 'explicit-final', 'X-OpenRelay-Turn': attempt };
+  const body = {
+    type: 'text',
+    content: 'Update',
+    notify: 'reply',
+    reply_to: input.id,
+    acknowledge_input: input.id,
+  };
+  const post = (h, b) => f.call('/messages', { headers: h, body: b });
+  for (const [h, b] of [
+    [{ 'Idempotency-Key': 'manual' }, body],
+    [{ ...headers, 'X-OpenRelay-Turn': crypto.randomUUID() }, body],
+    [{ ...headers, 'X-OpenRelay-Input': other.id }, body],
+    [{ ...headers, 'X-OpenRelay-Receiver': 'stale' }, body],
+    [{ ...headers, 'X-OpenRelay-Ack-Input': input.id }, body],
+    [headers, { ...body, input_id: other.id }],
+    [headers, { ...body, acknowledge_input: other.id }],
+    [headers, { ...body, reply_to: other.id }],
+  ]) {
+    const response = await post(h, b);
+    assert.ok([400, 409].includes(response.status), JSON.stringify(response));
+  }
+  assert.equal(f.db.prepare('SELECT COUNT(*) n FROM messages WHERE sender_id=?').get(f.a.id).n, 0);
+  assert.equal((await post(headers, { ...body, acknowledge_input: undefined })).status, 201);
+  assert.equal((await post(headers, body)).status, 409);
+  const { inbox } = await f.tool('start', { attention_only: true });
+  assert.deepEqual(
+    inbox.items.map((m) => m.id),
+    [input.id, other.id],
+  );
+});

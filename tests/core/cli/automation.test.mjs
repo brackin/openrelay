@@ -352,7 +352,7 @@ test('opt-in runner input preserves complete pending messages without leaking pr
       );
     if (
       req.url ===
-      '/api/v1/inbox?after=0&limit=10&attention_only=1&compact=1&include_context=1&reaction_limit=5'
+      '/api/v1/inbox?after=0&limit=10&attention_only=1&compact=1&include_context=1&include_peers=0&reaction_limit=5'
     )
       return res.end(
         JSON.stringify({

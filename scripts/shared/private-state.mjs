@@ -225,9 +225,11 @@ export async function waitForLockChange(path, signal, fallbackMs) {
   }
 }
 
-/** @param {string} path @param {AbortSignal|undefined} signal @param {number} fallbackMs */
-export async function waitForLock(path, signal, fallbackMs) {
+/** @param {string} path @param {AbortSignal|undefined} signal
+ * @param {{fallbackMs:number, stopped?:string}} options */
+export async function waitForLock(path, signal, { fallbackMs, stopped }) {
   for (;;) {
+    if (signal?.aborted && stopped) throw Error(stopped);
     signal?.throwIfAborted();
     const release = await takeLock(path);
     if (release) return release;
@@ -249,7 +251,10 @@ export async function workspaceTurn(cwd, signal, work) {
       .digest('hex') + '.json',
   );
 
-  const release = await waitForLock(path, signal, 200);
+  const release = await waitForLock(path, signal, {
+    fallbackMs: 200,
+    stopped: 'Receiver stopped before this workspace became available.',
+  });
   try {
     signal?.throwIfAborted();
     return await work();

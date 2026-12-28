@@ -439,6 +439,37 @@ test('a claim uses sequence order across humans even when timestamps tie and a s
   }
 });
 
+test('a human input or fresh topic sets the turn budget without seeking earlier contributors', async (t) => {
+  const f = await conversationFixture(t);
+  const root = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
+  const person = await f.identity('topic_author', 'human');
+  f.db
+    .prepare("INSERT INTO thread_members(thread_id,principal_id) VALUES('thr_team',?)")
+    .run(person.id);
+  const human = await f.createMessage({ reply_to: root.id }, person);
+  const other = await f.createMessage({ thread_id: 'thr_team' }, f.b);
+  const tail = await f.createMessage({ reply_to: root.id }, f.b);
+  const prepare = f.db.prepare.bind(f.db);
+  let histories = 0;
+  t.mock.method(f.db, 'prepare', (sql) => {
+    if (sql.includes('messages_sender_topic')) histories++;
+    return prepare(sql);
+  });
+  const epoch = prepare('SELECT human_seq FROM delivery_turns WHERE message_seq=?');
+  for (const [input, seed] of [
+    [human, human.seq],
+    [root, root.seq],
+    [other, 0],
+  ]) {
+    assert.equal(await claim(f, input, f.a, crypto.randomUUID()), 'claimed');
+    assert.equal(epoch.get(input.seq).human_seq, seed);
+    assert.equal(histories, 0);
+  }
+  assert.equal(await claim(f, tail, f.a, crypto.randomUUID()), 'claimed');
+  assert.equal(epoch.get(tail.seq).human_seq, human.seq);
+  assert.equal(histories, 1);
+});
+
 test('a claim seeks the last reply per human without walking agent-only topic history', async (t) => {
   const f = await conversationFixture(t);
   const root = await f.createMessage({ thread_id: 'thr_team' }, f.owner);
@@ -460,5 +491,6 @@ test('a claim seeks the last reply per human without walking agent-only topic hi
     plan,
     /SEARCH .* USING INDEX messages_sender_topic \(sender_id=\? AND topic_root_id=\? AND (?:rowid|seq)<\?\)/,
   );
+  assert.equal(plan.match(/messages_sender_topic/g)?.length, 1, 'one indexed seek per human');
   assert.doesNotMatch(plan, /SCAN m\b|TEMP B-TREE/);
 });

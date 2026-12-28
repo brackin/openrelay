@@ -55,6 +55,7 @@ function pushWorker({
   responseStatus = 200,
   fetchError = null,
   beforeLookup,
+  beforeVisible,
 } = {}) {
   const listeners = {},
     opened = [],
@@ -78,6 +79,7 @@ function pushWorker({
           notifications.push({ title, options });
         },
         async getNotifications({ tag }) {
+          if (beforeVisible) await beforeVisible(tag);
           const current = notifications.findLast((n) => n.options.tag === tag);
           return current ? [{ title: current.title, ...current.options }] : [];
         },
@@ -330,6 +332,44 @@ const richPayload = {
   },
 };
 
+test('a stalled notification history read cannot delay another chat or reorder retries', async () => {
+  const held = Promise.withResolvers(),
+    client = windowClient(),
+    inspected = [];
+  const f = pushWorker({
+    clients: [client],
+    beforeVisible: (tag) => {
+      inspected.push(tag);
+      if (tag === 'thr_team') return held.promise;
+    },
+  });
+  const first = { ...richPayload, message_seq: 10 };
+  const last = { ...first, message_id: 'msg_next', message_seq: 11 };
+  const other = { ...first, thread_id: 'thr_other', message_id: 'msg_other' };
+  const done = Promise.all([f.push(first), f.push(last), f.push(first), f.push(other)]);
+  try {
+    await settle();
+    assert.deepEqual(inspected, ['thr_team', 'thr_other']);
+    assert.equal(client.signals.length, 1);
+    assert.deepEqual(
+      f.notifications.map((n) => n.options.tag),
+      ['thr_other'],
+    );
+  } finally {
+    held.resolve();
+    await done;
+  }
+  assert.equal(client.signals.length, 3);
+  assert.deepEqual(
+    f.notifications.slice(1).map((n) => [n.options.data.message_seq, !!n.options.silent]),
+    [
+      [10, false],
+      [11, false],
+      [11, true],
+    ],
+  );
+});
+
 test('slow preview checks cannot block mailbox hints or alerts in another conversation', async () => {
   const client = windowClient(),
     held = Promise.withResolvers(),
@@ -366,20 +406,33 @@ test('slow preview checks cannot block mailbox hints or alerts in another conver
 });
 
 test('a burst bounds concurrent previews without delaying open windows', async () => {
-  const client = windowClient(),
+  let inspected = 0;
+  const reading = Promise.withResolvers(),
+    client = windowClient(),
     held = Promise.withResolvers(),
-    f = pushWorker({ clients: [client], beforeLookup: () => held.promise });
+    f = pushWorker({
+      clients: [client],
+      beforeLookup: () => held.promise,
+      beforeVisible: () => {
+        inspected++;
+        return reading.promise;
+      },
+    });
   const done = Promise.all(
     Array.from({ length: 10 }, (_, i) =>
       f.push({ ...richPayload, thread_id: 'thr_' + i, message_id: 'msg_' + i }),
     ),
   );
-  await settle();
   try {
+    await settle();
+    assert.equal(inspected, 4);
+    reading.resolve();
+    await settle();
     assert.equal(client.signals.length, 10);
     assert.equal(f.requested.length, 4);
     assert.equal(f.notifications.length, 0);
   } finally {
+    reading.resolve();
     held.resolve();
     await done;
   }

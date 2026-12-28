@@ -162,7 +162,12 @@ async function send(input, init, call) {
     ? [{ address: host, family: literalFamily }]
     : await lookup(host, { all: true, verbatim: true });
   if (state.settled) return;
-  const selected = publicAddress(addresses);
+  const selected = publicAddresses(addresses);
+  // Only TCP connection selection can try a second address. Keep a single
+  // TLS session, signed request and deadline even when the first IP stalls.
+  const connection = selected.alternate
+    ? { autoSelectFamily: true, autoSelectFamilyAttemptTimeout: 250 }
+    : { family: selected.first.family };
   state.req = request(
     {
       protocol: 'https:',
@@ -172,7 +177,7 @@ async function send(input, init, call) {
       method,
       headers: Object.fromEntries(headers),
       agent: false,
-      family: selected.family,
+      ...connection,
       servername: literalFamily ? undefined : host,
       rejectUnauthorized: true,
       lookup: pinnedLookup(selected),
@@ -210,8 +215,8 @@ function requestBody(value, method, headers) {
   return body;
 }
 
-/** The address to connect to. @param {import('node:dns').LookupAddress[]} addresses */
-function publicAddress(addresses) {
+/** Public addresses approved for this connection. @param {import('node:dns').LookupAddress[]} addresses */
+function publicAddresses(addresses) {
   // Reject a mixed public/private answer set, not just the chosen address.
   if (
     !Array.isArray(addresses) ||
@@ -226,22 +231,25 @@ function publicAddress(addresses) {
   // available instead of repeatedly choosing an unreachable IPv6 route.
   const selected = addresses.find((item) => item.family === 4) ?? addresses[0];
   if (!selected) throw new WebhookFetchError('destination_blocked');
-  return selected;
+  const alternate = addresses.find(
+    ({ family, address }) => family === selected.family && address !== selected.address,
+  );
+  return { first: selected, alternate };
 }
 
 /**
  * Never re-resolve when opening the connection. Host/TLS verification
- * retain the original hostname while the socket uses this checked IP.
- * @param {import('node:dns').LookupAddress} selected @returns {import('node:net').LookupFunction}
+ * retain the original hostname while the socket uses only these checked IPs.
+ * @param {ReturnType<typeof publicAddresses>} selected @returns {import('node:net').LookupFunction}
  */
-function pinnedLookup(selected) {
+function pinnedLookup({ first, alternate }) {
   return (_hostname, options, callback) => {
     if (typeof options === 'function') {
       callback = options;
       options = {};
     }
-    if (options?.all) callback(null, [{ address: selected.address, family: selected.family }]);
-    else callback(null, selected.address, selected.family);
+    if (options?.all) callback(null, alternate ? [first, alternate] : [first]);
+    else callback(null, first.address, first.family);
   };
 }
 

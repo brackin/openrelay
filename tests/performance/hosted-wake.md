@@ -18,6 +18,34 @@ The small case was slightly slower. The large case adds 50,000 messages from the
 
 The claim workload has a human root followed by 30,000 agent replies. Each sample claims the final 100 in one call inside a transaction, validates the first three reservations and 97 over-budget decisions, then rolls back. The candidate looks up each human’s last contribution using the sender and topic index. These are deliberately large backlogs. Ordinary short conversations will see a smaller difference.
 
+## Claiming an older root
+
+The long-topic benchmark claims the newest inputs. Claiming the root after other participants have replied also checks whether this worker previously posted an unlinked reply. On a disposable SQLite 3.55.0 fixture with 30,000 replies by another sender, the old parent-only index examined all 30,000 candidates. Migration 0077 replaces that index with a partial index on `(reply_to, sender_id)`. The same lookup now finds no candidates in one seek. The claim still records a warning for a prior unlinked reply by the same agent. The delivery remains unacknowledged.
+
+Run `node --test tests/core/chat/agent-read-cost.test.mjs` after building to exercise the upgrade and inspect the query plan through MCP. The migration rebuilds the reply index at startup and stores one additional sender ID per reply. Top-level posts have no entry.
+
 ## Waiting outside the worker
 
 Run [wake settlement](../core/delivery/wake-settlement.test.mjs) and [callback delivery](../core/mcp/mcp-events-service.test.mjs) tests with a controlled clock. They isolate deadlines and slot availability independently of the request measurements above. They cover an old unacknowledged message renewing a hold on later batches, a handled retry blocking unrelated new mail, and obsolete callbacks occupying all four slots. Partial handling, provider cooldowns and explicit retry deadlines still prevent early dispatch. Callback acceptance alone does not measure a host starting work.
+
+## Follow-up after a hosted answer
+
+Run `node --test tests/core/delivery/hosted-reply.test.mjs`. With a controlled clock, a worker answers three seconds after callback acceptance and exits without calling another tool. At four seconds a new human message arrives. With an ordinary reply the prior input remains pending, so the callback waits another 41 seconds. With the matching `acknowledge_input` option on a final answer, the second callback starts on the next 1 ms clock tick. The two-second cooldown still applies to faster replies. This measures a stalled handoff, not typical model time.
+
+## Direct wake size
+
+Run `node --test tests/performance/hosted-context.mjs`. The [fixture](hosted-context.mjs) compares the text part of the same MCP `start` result with and without `include_peers:false`. It checks that an addressed DM, current policy, channel errors and every other field are unchanged. Example byte counts from Node 24.23.0 with SQLite 3.55.0 follow. The structured result carries the same fields separately.
+
+| People | Description bytes per peer | Default | Directory omitted |
+| ---: | ---: | ---: | ---: |
+| 4 | 0 | 1,290 | 1,192 |
+| 12 | 120 | 3,112 | 1,192 |
+| 200 | 500 | 115,457 | 1,437 |
+
+This synthetic directory deliberately reaches the principal limit. Smaller workspaces save fewer bytes. The result size does not establish a model latency improvement.
+
+## Local callback through the final answer
+
+Run `python3 scripts/benchmark.py --test tests/performance/hosted-roundtrip.mjs` after building. The [fixture](hosted-roundtrip.mjs) posts a DM through the worker, waits for the real queue to call an in-process webhook, then immediately calls MCP `start`, `claim_delivery` and `send_message` with an explicit ACK. It checks every input for one callback, one linked reply and a matching confirmation. It warms up three times and reports the median of 21 trials. Application time advances three seconds between inputs. The measured clock and dispatch timers run normally.
+
+The total starts before the owner’s POST and ends at the final MCP response. The individual intervals cover the POST through callback acceptance, inbox read through successful claim, then the answer with its ACK. Each median is computed separately. This isolates Relay work on in-memory SQLite. Real networks, host queueing, model execution and browser rendering are outside the measurement.

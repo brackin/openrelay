@@ -372,8 +372,11 @@ function refreshWorkingLane(chat, snapshot, forced) {
   const working = chat.state.working;
   const changed = changesSince(working.changes, snapshot, forced);
   if (!changed('messages', 'memberships', 'reads', 'reactions', 'working_statuses')) return;
+  // Reserve these counters immediately. Repeated hints share the pending
+  // read. Only its own failure can reopen the same counters for another try.
+  working.changes = snapshot;
   void refreshWorking(chat).then((done) => {
-    if (done) working.changes = snapshot;
+    if (!done && working.changes === snapshot) working.changes = null;
   });
 }
 // A deleted channel no longer has a transcript, and an unknown conversation cannot load one.

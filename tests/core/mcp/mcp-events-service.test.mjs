@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { importSource } from '../../../scripts/build/source-bundle.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { migrate, openDatabase, tx } from '../../../server/sqlite.mjs';
 import { McpEventsService, McpEventError } from '../../../server/mcp-events.mjs';
@@ -130,6 +131,38 @@ function retryFixture(t, status) {
     },
   });
 }
+
+test('leasing an MCP wake keeps summaries warm but delivery changes still invalidate them', async (t) => {
+  const { lastSummary } = await importSource("export { lastSummary } from './src/db.ts';");
+  const f = await fixture(t);
+  const sub = await f.events.subscribe(f.context(), input());
+  let scans = 0;
+  const pending = lastSummary((db) => {
+    scans++;
+    return db.prepare('SELECT COUNT(*) AS n FROM deliveries WHERE acked_at IS NULL').get().n;
+  });
+  f.db
+    .prepare('UPDATE mcp_event_subscriptions SET previous_secret=secret,previous_secret_until=?')
+    .run(f.clock());
+  await f.send();
+  await f.due(sub.id);
+  assert.equal(pending(f.db), 1);
+  await f.events.runOnce();
+  assert.equal(f.row(sub.id).state, 'accepted');
+  assert.equal(pending(f.db), 1);
+  assert.equal(scans, 1, 'a lease, quota update and acceptance change no summary data');
+  f.ack();
+  assert.equal(pending(f.db), 0);
+
+  // Excluding the direct queue update must never hide a trigger's write.
+  f.db.exec(`CREATE TRIGGER settle_during_dispatch AFTER UPDATE OF state ON mcp_event_queue
+    WHEN NEW.state='sending' BEGIN UPDATE deliveries SET acked_at='handled' WHERE acked_at IS NULL; END`);
+  await f.send();
+  await f.due(sub.id);
+  assert.equal(pending(f.db), 1);
+  await f.events.runOnce();
+  assert.equal(pending(f.db), 0);
+});
 
 test('shutdown leaves unstarted event callbacks queued without opening another connection', async (t) => {
   const f = await fixture(t);
@@ -313,6 +346,33 @@ test('pending attention is signaled on first activation, while refresh does not 
       .delivery_attempts,
     2,
   );
+});
+
+test('eight subscriptions share one count across dispatch waves until a delivery changes', async (t) => {
+  const f = await fixture(t);
+  for (let i = 0; i < 8; i++) await f.events.subscribe(f.context(), input(callback + '/' + i));
+  const first = await f.send();
+  const latest = await f.send();
+  const counts = trackCounts(t, f.events);
+  await f.events.runOnce();
+  await f.events.runOnce();
+  assert.equal(counts(), 1);
+  const events = f.calls.slice(8).map((call) => JSON.parse(call.options.body));
+  assert.equal(new Set(events.map((event) => event.eventId)).size, 8);
+  assert.ok(events.every((event) => event.data.pending_count === 2));
+  f.db.prepare("UPDATE deliveries SET acked_at='handled' WHERE message_seq=?").run(first.seq);
+  assert.equal(f.events.batchCount('a', latest.seq), 1);
+  assert.equal(f.events.batchCount('b', latest.seq), 0);
+  assert.equal(f.events.batchCount('a', latest.seq), 1);
+  assert.equal(f.events.batchCount('a', first.seq), 0);
+  f.db.exec('BEGIN');
+  try {
+    f.ack();
+    assert.equal(f.events.batchCount('a', latest.seq), 0);
+  } finally {
+    f.db.exec('ROLLBACK');
+  }
+  assert.equal(f.events.batchCount('a', latest.seq), 1);
 });
 
 test('held follow-ups skip counts while status stays current and the next event reflects ACKs', async (t) => {

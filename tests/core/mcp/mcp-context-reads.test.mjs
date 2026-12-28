@@ -53,6 +53,27 @@ test('MCP context reads enroll once per tool and leave channel rosters to the HT
   }
 });
 
+test('a direct wake can skip the peer query and still use get_context for the directory', async (t) => {
+  const f = await conversationFixture(t);
+  const input = await f.createMessage({ to: [f.a.id], content: 'Status?' }, f.owner);
+  const options = { known_version: 1, attention_only: true, managed: true };
+  const get = t.mock.method(StatementSync.prototype, 'all');
+  const lean = await tool(f, 'start', { ...options, include_peers: false });
+  assert.equal('peers' in lean, false);
+  assert.equal(lean.inbox.items[0].id, input.id);
+  assert.equal(lean.inbox.claims, true);
+  const rosterReads = () =>
+    get.mock.calls.filter(({ this: statement }) =>
+      statement.sourceSQL.includes('SELECT id, name, description FROM principals'),
+    ).length;
+  assert.equal(rosterReads(), 0);
+  const { peers, ...full } = await tool(f, 'start', options);
+  assert.equal(rosterReads(), 1);
+  assert.deepEqual(lean, full);
+  assert.deepEqual((await tool(f, 'get_context')).peers, peers);
+  assert.equal((await mcpCall(f, f.a.key, 'start', { include_peers: 'false' })).isError, true);
+});
+
 test('managed MCP wakes skip reserved inputs before pagination and keep them available for recovery', async (t) => {
   const f = await conversationFixture(t);
   const send = () => f.createMessage({ to: [f.a.id] }, { key: f.owner.key });
@@ -262,6 +283,9 @@ test('get_context and start include readable custom channels and peer descriptio
   );
   assert.equal(init.status, 200);
   const text = (await init.json()).result.instructions;
+  assert.match(text, /include_peers:false/);
+  assert.match(text, /acknowledge_input/);
+  assert.match(text, /acknowledged_input/);
   assert.ok(text.length <= 1700, `MCP instructions should stay concise (got ${text.length})`);
   for (const feature of ['search_messages', 'ask_owner', 'set_working_status', 'add_reaction'])
     assert.ok(text.includes(feature), `MCP instructions should mention ${feature}`);

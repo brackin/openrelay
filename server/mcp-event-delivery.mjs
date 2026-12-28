@@ -3,7 +3,7 @@
 // accepted or retired, and check authorization again before recording a response.
 import { randomUUID } from 'node:crypto';
 import { EVENT, signedHeaders } from './mcp-event-protocol.mjs';
-import { tx } from './sqlite.mjs';
+import { ignoredWriteCount, tx } from './sqlite.mjs';
 import { LEASE_MS, MAX_ATTEMPTS, Outbox, WINDOW_MS } from './outbox.mjs';
 /**
  * @typedef {import('./outbox.mjs').QueueRow} QueueRow
@@ -100,6 +100,9 @@ export class McpEventDelivery extends Outbox {
   /** @param {import('node:sqlite').DatabaseSync} database @param {import('./outbox.mjs').Options} [options] */
   constructor(database, options = {}) {
     super(database, transport, options);
+    this.batchVersion = database.prepare(
+      "SELECT (total_changes()-?) || '/' || data_version AS version FROM pragma_data_version",
+    );
   }
   /** @type {import('node:sqlite').StatementSync | undefined} */
   grantCheck;
@@ -214,11 +217,10 @@ export class McpEventDelivery extends Outbox {
       .get();
     const expiry = Number(row?.expiry ?? Infinity);
     if (expiry > stamp) return expiry;
-    this.db
-      .prepare(
-        'UPDATE mcp_event_subscriptions SET previous_secret=NULL,previous_secret_until=NULL WHERE previous_secret_until<=?',
-      )
-      .run(stamp);
+    this.write(
+      'UPDATE mcp_event_subscriptions SET previous_secret=NULL,previous_secret_until=NULL WHERE previous_secret_until<=?',
+      stamp,
+    );
     return expiry;
   }
   /** @type {Set<string>} */
@@ -306,6 +308,22 @@ export class McpEventDelivery extends Outbox {
     }
     return { seq, latest };
   }
+  // Each subscription gets its own event. Reuse only the last count while
+  // the recipient, sequence boundary and committed data are unchanged.
+  /** @type {{principal:string, seq:number, version:string, count:number}|undefined} */
+  lastCount;
+  /** @param {string} principal @param {number} seq */
+  batchCount(principal, seq) {
+    const version = this.db.isTransaction
+      ? null
+      : this.batchVersion.get(ignoredWriteCount(this.db))?.version;
+    const saved = this.lastCount;
+    if (saved && saved.version === version && saved.principal === principal && saved.seq === seq)
+      return saved.count;
+    const count = this.pendingWake(principal, 'count', seq) ?? 0;
+    if (typeof version === 'string') this.lastCount = { principal, seq, version, count };
+    return count;
+  }
   /** @param {QueueRow} row @param {Batch} batch @returns {Event} */
   eventFor(row, { seq, latest }) {
     // Only a first, explicit rate-limit rejection rules out an earlier acceptance.
@@ -314,7 +332,7 @@ export class McpEventDelivery extends Outbox {
     if (saved && !firstRejected) return saved;
 
     // Count only the claimed batch. A changed snapshot gets its own ID.
-    const count = this.pendingWake(row.principal_id, 'count', seq) ?? 0;
+    const count = this.batchCount(row.principal_id, seq);
     if (saved && JSON.parse(saved.eventBody).data.pending_count === count) return saved;
     return newEvent(latest, count);
   }
@@ -363,21 +381,20 @@ export class McpEventDelivery extends Outbox {
       );
     const lease = randomUUID();
     tx(this.db, () => {
-      this.db
-        .prepare(`UPDATE mcp_event_queue SET state='sending',batch_seq=?,event_id=?,event_body=?,attempts=attempts+1,
-        lease_id=?,lease_until=?,next_attempt_at=?,last_attempt_at=?,last_http_status=NULL,cooldown_until=?,updated_at=? WHERE subscription_id=?`)
-        .run(
-          batchSeq,
-          eventId,
-          eventBody,
-          lease,
-          stamp + LEASE_MS,
-          stamp + LEASE_MS,
-          stamp,
-          stamp + COOLDOWN,
-          stamp,
-          row.id,
-        );
+      this.write(
+        `UPDATE mcp_event_queue SET state='sending',batch_seq=?,event_id=?,event_body=?,attempts=attempts+1,
+        lease_id=?,lease_until=?,next_attempt_at=?,last_attempt_at=?,last_http_status=NULL,cooldown_until=?,updated_at=? WHERE subscription_id=?`,
+        batchSeq,
+        eventId,
+        eventBody,
+        lease,
+        stamp + LEASE_MS,
+        stamp + LEASE_MS,
+        stamp,
+        stamp + COOLDOWN,
+        stamp,
+        row.id,
+      );
       this.write(
         `UPDATE mcp_event_limits SET delivery_window_start=CASE WHEN ABS(?1-delivery_window_start)>=?2 THEN ?1 ELSE delivery_window_start END,
         delivery_attempts=CASE WHEN ABS(?1-delivery_window_start)>=?2 THEN 1 ELSE delivery_attempts+1 END WHERE principal_id=?3`,

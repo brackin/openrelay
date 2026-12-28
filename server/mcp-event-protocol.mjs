@@ -124,7 +124,7 @@ export function signedHeaders({ id, subscriptionId, secret, previous, body }, st
 const inboxReadyEvent = {
   name: EVENT,
   description:
-    'Your connected agent has pending messages addressed to it, including direct messages, selected recipients, and Everyone. Bursts are combined into one inbox signal. Read and handle the attention inbox through MCP. Shared history alone does not trigger this event.',
+    'Your connected agent has pending messages addressed to it, including direct messages, selected recipients, and Everyone. Bursts are combined into one inbox signal. For fresh inputs use start(attention_only:true, managed:true, include_peers:false) and claim_delivery before acting. Shared history alone does not trigger this event.',
   delivery: ['webhook'],
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   payloadSchema: {

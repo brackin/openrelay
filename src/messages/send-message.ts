@@ -19,6 +19,7 @@ import {
 import { recipientsIn } from './reply-audience';
 import { requireTeam, TEAM_THREAD_ID } from '../conversations/channels';
 import { broadcastSequences } from './message-metadata';
+import { attention, followUp } from './acknowledgments';
 import { signalMessage } from './message-delivery';
 import {
   receiverWrite,
@@ -112,6 +113,7 @@ function sendHash({
   message: { type, content },
   replyTo,
   inputId,
+  acknowledgeInput,
   mentions,
   notify,
   expected,
@@ -121,6 +123,7 @@ function sendHash({
       destination,
       type,
       content,
+      ...(acknowledgeInput === undefined ? {} : { acknowledge_input: acknowledgeInput }),
       ...(inputId === undefined ? {} : { input_id: inputId }),
       ...(replyTo === undefined ? {} : { reply_to: replyTo }),
       ...(mentions.length ? { mentions } : {}),
@@ -129,9 +132,22 @@ function sendHash({
     }),
   );
 }
-// Only the final answer saved by a native listener opts in. Keep this proof
-// outside sendHash so a restart can confirm the exact answer from an older host.
+// The hosted opt-in is part of the idempotency digest. A progress reply
+// cannot become a final answer on retry. Only the native proof stays outside
+// that digest so a restart can confirm an exact answer from an older listener.
+function hostedAck(headers: Headers, send: Send, input: string) {
+  if (
+    !headers.has('X-OpenRelay-Turn') ||
+    headers.has('X-OpenRelay-Ack-Input') ||
+    (headers.get('X-OpenRelay-Input') ?? input) !== input ||
+    (send.inputId ?? input) !== input ||
+    send.replyTo !== input
+  )
+    fail(409, 'delivery_changed', 'Acknowledge only the reply_to input with its claim attempt.');
+  return input;
+}
 function requestedAck({ request: { headers } }: SignedIn, send: Send, key: string) {
+  if (send.acknowledgeInput !== undefined) return hostedAck(headers, send, send.acknowledgeInput);
   const input = headers.get('X-OpenRelay-Ack-Input');
   if (input === null) return;
   if (!headers.has('X-OpenRelay-Receiver'))
@@ -155,19 +171,23 @@ function bindReply(
 ) {
   const { message, replay, input } = answer;
   bindManagedReply(c, send, { id: message.id, thread_id: message.thread_id, replay });
-  if (input === undefined) return;
+  if (input === undefined) return {};
   if (
     message.reply_to !== input ||
     (message.edited_at !== undefined && message.content !== send.message.content)
   )
     fail(409, 'delivery_changed', 'The saved reply no longer matches this input.');
   if (c.request.headers.has('If-Match')) guardDelivery(c, input);
-  if (ackMessage(c.env.DB, input, c.p.id) === null)
-    fail(409, 'delivery_changed', 'The input is no longer available.');
+  const receipt = ackMessage(c.env.DB, input, c.p.id);
+  if (receipt === null) fail(409, 'delivery_changed', 'The input is no longer available.');
+  return {
+    acknowledged_input: input,
+    ...(send.acknowledgeInput !== undefined ? followUp(c, receipt.message_seq) : {}),
+  };
 }
 
 /** Replays an earlier send: the stored message, signalled again to recipients who have not acknowledged it. */
-async function resend(c: SignedIn, message: Stored, acknowledged_input: string | undefined) {
+async function resend(c: SignedIn, message: Stored, confirmation: ReturnType<typeof bindReply>) {
   await signalMessage(c, { message, replayed: true });
   const saved = broadcastSequences(c.env, [message]).has(message.seq)
     ? { ...message, notify: 'all' as const }
@@ -182,7 +202,7 @@ async function resend(c: SignedIn, message: Stored, acknowledged_input: string |
   return reply({
     message: saved,
     replayed: true,
-    acknowledged_input,
+    ...confirmation,
     delivery: { recipient_count: count },
   });
 }
@@ -250,6 +270,7 @@ export const sendMessage = operation({
         replayed: z.literal(true),
         delivery: deliverySummary,
         acknowledged_input: identifier.optional(),
+        ...attention,
       }),
     },
     201: {
@@ -258,6 +279,7 @@ export const sendMessage = operation({
         replayed: z.boolean(),
         delivery: deliverySummary,
         acknowledged_input: identifier.optional(),
+        ...attention,
       }),
     },
   },
@@ -278,8 +300,8 @@ export const sendMessage = operation({
       if (existing !== null) {
         sameRequest(existing, requestHash, 'This key was already used for a different request.');
         const message = decodeMessage(existing);
-        bindReply(c, send, { message, replay: true, input });
-        return { existing: message };
+        const confirmation = bindReply(c, send, { message, replay: true, input });
+        return { existing: message, confirmation };
       }
       if (send.nullParent)
         fail(
@@ -300,11 +322,12 @@ export const sendMessage = operation({
         idempotency_key: key,
         request_hash: requestHash,
       });
-      bindReply(c, send, { message: sent, replay: false, input });
-      return { sent, plan, delivery: deliverySummaryFor(env, send, plan) };
+      const confirmation = bindReply(c, send, { message: sent, replay: false, input });
+      return { sent, plan, confirmation, delivery: deliverySummaryFor(env, send, plan) };
     });
     if (input !== undefined) env.RECEIVER_WAIT?.notify(p.id);
-    if (committed.existing !== undefined) return resend(c, committed.existing, input);
+    if (committed.existing !== undefined)
+      return resend(c, committed.existing, committed.confirmation);
     const { sent, plan, delivery } = committed;
     if (delivery.warning)
       console.warn(
@@ -319,7 +342,7 @@ export const sendMessage = operation({
       recipients: plan.recipients,
       replayed: false,
     });
-    return reply({ message: sent, replayed: false, delivery, acknowledged_input: input }, 201);
+    return reply({ message: sent, replayed: false, delivery, ...committed.confirmation }, 201);
   },
   mcp: {
     readOnly: false,
@@ -371,6 +394,11 @@ export const sendMessage = operation({
         .optional()
         .describe('Optional reply guard. Reject a changed recipient set.'),
       attempt: z.uuid().optional(),
+      acknowledge_input: identifier
+        .optional()
+        .describe(
+          'Only for a final answer to one claimed input. Set to reply_to and supply attempt. Check acknowledged_input before skipping the separate ACK.',
+        ),
       input_id: identifier
         .optional()
         .describe(
@@ -384,10 +412,9 @@ export const sendMessage = operation({
       key: idempotency_key,
     }),
     // The sender has its content already; echoing it back only spends context.
-    present: ({ message: { content: _content, ...message }, replayed, delivery }) => ({
+    present: ({ message: { content: _content, ...message }, ...result }) => ({
       message,
-      replayed,
-      delivery,
+      ...result,
     }),
   },
 });

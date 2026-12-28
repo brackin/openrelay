@@ -67,7 +67,7 @@ export const TEAM_THREAD_ID = 'thr_team';
  *   threadBusy: boolean, threadRefreshQueued: boolean, threadListDirty: boolean, feed: Feed, transcripts: Map<string, Element[]>, branch: Branch | null, pollPage: number,
  *   drafts: Map<string, Draft>, draftGroups?: { saved: Map<string, string>, retry: boolean } | null,
  *   sending: Set<string | null>, closingTopics: Set<string>,
- *   awaitingReplies: {seq:number,started:number,selection:number,root?:string}[],
+ *   awaitingReplies: {target:string,seq:number,started:number,selection:number,root?:string}[],
  *   editor: import('../messages/message-editing.js').Editor | null, syncing: boolean, forceSync: boolean, changes: Changes | null,
  *   details: Map<string, DetailLane>, detailsRevision: number, metadataAt: number, retryDelay: number, retryAt: number,
  *   working: Working, questions: Questions, edits: EditsLane, ownBrowserReads: bigint }} IdentityState
@@ -290,12 +290,27 @@ function topicInterval(state, id, { seq, delay }) {
   const latest = branch ? branch.latestSeq : root?.last_seq;
   return latest && latest > seq ? FOLLOW_UP_INTERVAL : delay;
 }
-/** @param {ChatState} state @param {number} seq */
-function answeredDM(state, seq) {
-  if (state.feed.latestSeq <= seq) return false;
-  for (const message of state.feed.items.values())
-    if (message.seq > seq && message.sender_id !== state.me?.id) return true;
-  return false;
+// Scan the transcript at most once for all pending DMs. A late answer
+// to one request leaves the others active. Older clients also send plain
+// messages without a link, which still answer earlier sends as a group.
+/** @param {ChatState} state */
+function retireAnsweredDMs(state) {
+  const pending = state.awaitingReplies.filter(
+    (sent) => !sent.root && sent.selection === state.selection,
+  );
+  if (!pending.length) return;
+  const first = Math.min(...pending.map((sent) => sent.seq));
+  if (state.feed.latestSeq <= first) return;
+  const unanswered = new Set(pending.map((sent) => sent.target));
+  let unlinked = 0;
+  for (const message of state.feed.items.values()) {
+    if (message.seq <= first || message.sender_id === state.me?.id) continue;
+    if (message.reply_to) unanswered.delete(message.reply_to);
+    else unlinked = Math.max(unlinked, message.seq);
+  }
+  state.awaitingReplies = state.awaitingReplies.filter(
+    (sent) => sent.root || (sent.seq > unlinked && unanswered.has(sent.target)),
+  );
 }
 /** @param {ChatState} state @param {ChatState['awaitingReplies'][number]} sent @param {number} now */
 function replyInterval(state, sent, now) {
@@ -303,12 +318,13 @@ function replyInterval(state, sent, now) {
   if (!viewingChat(state) || sent.selection !== state.selection || age >= 120000) return;
   const delay = age >= 45000 ? FOLLOW_UP_INTERVAL : age < 1500 ? 600 : CHANGE_INTERVAL;
   if (sent.root) return topicInterval(state, sent.root, { seq: sent.seq, delay });
-  if (!answeredDM(state, sent.seq)) return delay;
+  return delay;
 }
 /** @param {Chat} chat */
 export function liveInterval({ liveUpdates, state }) {
   const now = performance.now();
   let interval = LIVE_RECONCILE_INTERVAL;
+  retireAnsweredDMs(state);
   state.awaitingReplies = state.awaitingReplies.filter((sent) => {
     const delay = replyInterval(state, sent, now);
     if (!delay) return false;

@@ -36,17 +36,19 @@ function addPosted(items, message) {
   else items.set(message.id, message);
   return !existing;
 }
-// One timer covers the current DM or the last eight topics in this channel.
+// One timer covers up to eight recent DM messages or topics in this channel.
 // Closing a reply pane leaves its count visible in the channel.
 /** @param {ChatState} state @param {Message} message */
 function watchForReply(state, message) {
   if (message.thread_id !== state.feed.threadId) return;
   const direct = state.threads.get(message.thread_id)?.kind === 'direct';
   const root = direct ? undefined : (message.topic_root_id ?? message.id);
+  const target = root ?? message.id;
   const watching = state.awaitingReplies.filter((sent) => sent.selection === state.selection);
-  if (watching.some((sent) => sent.root === root && sent.seq >= message.seq)) return;
-  state.awaitingReplies = watching.filter((sent) => sent.root !== root).slice(-7);
+  if (watching.some((sent) => sent.target === target && sent.seq >= message.seq)) return;
+  state.awaitingReplies = watching.filter((sent) => sent.target !== target).slice(-7);
   state.awaitingReplies.push({
+    target,
     seq: message.seq,
     started: performance.now(),
     selection: state.selection,

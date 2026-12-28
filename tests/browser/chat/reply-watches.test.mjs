@@ -54,6 +54,54 @@ browserTest('several Team discussions and responders share one bounded reply che
   assert.equal(polls, 0, 'even a multi-recipient send eventually returns to idle checks');
 });
 
+async function expectIdle(page) {
+  let polls = 0;
+  page.on('request', (request) => {
+    if (changes(request)) polls++;
+  });
+  await page.clock.fastForward(5100);
+  await waitForAppIdle(page);
+  assert.equal(polls, 0, 'active checks stop once all answers are present');
+}
+
+for (const order of ['in order', 'out of order']) {
+  browserTest('overlapping DM answers ' + order + ' keep separate reply checks', async (f) => {
+    const { page, owner, muse, send } = f;
+    const seed = await send(owner, 'Start', { to: [muse.principal.id] });
+    await startChat(f, 'thread=' + seed.thread_id);
+    const questions = [await post(page, 'Check this?'), await post(page, 'And this?')];
+    if (order === 'out of order') questions.reverse();
+    const answer = (question) =>
+      send(muse, 'Checked ' + question.content, {
+        thread_id: seed.thread_id,
+        reply_to: question.id,
+      });
+    const row = (message) => page.locator('#messages .message[data-message="' + message.id + '"]');
+    const first = await answer(questions[0]);
+    await hint(page);
+    await row(first).waitFor();
+    await waitForAppIdle(page);
+    // The change for the other answer never arrives.
+    const second = await answer(questions[1]);
+    await checkAfter(page, 2200);
+    await row(second).waitFor();
+    await expectIdle(page);
+  });
+}
+
+browserTest('an unlinked DM answer still ends earlier checks', async (f) => {
+  const { page, owner, muse, send } = f;
+  const seed = await send(owner, 'Start', { to: [muse.principal.id] });
+  await startChat(f, 'thread=' + seed.thread_id);
+  await post(page, 'Check this?');
+  await post(page, 'And this?');
+  const reply = await send(muse, 'Checked both.', { thread_id: seed.thread_id });
+  await hint(page);
+  await page.locator('#messages .message[data-message="' + reply.id + '"]').waitFor();
+  await waitForAppIdle(page);
+  await expectIdle(page);
+});
+
 browserTest('a late DM still appears after an intervening post from my other tab', async (f) => {
   const { page, owner, muse, send } = f;
   const seed = await send(owner, 'Start', { to: [muse.principal.id] });

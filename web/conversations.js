@@ -26,6 +26,7 @@ import {
   agentRoute,
   createChatState,
   messageRoute,
+  paused,
   stillOpen,
   TEAM_THREAD_ID,
   liveInterval,
@@ -107,7 +108,17 @@ const reactions = new MessageReactions({
   avatar: (name, id) => avatar(state, name, id),
   onLayout: () => unread.refresh(),
 });
-const badge = createInboxBadge({ api, onPush: () => refresh(chat, true) });
+// A visible push and the event stream can describe the same commit.
+// Compare the cursors for either hint, including one received mid-sync.
+// Hidden and offline pages still force reconciliation when they resume.
+const PRESENCE_CHANGE_MS = 5000;
+function mailboxChanged() {
+  if (paused()) return refresh(chat, true);
+  state.changeQueued = true;
+  if (Date.now() - state.presenceRequestedAt >= PRESENCE_CHANGE_MS) state.presenceRequestedAt = 0;
+  return refresh(chat);
+}
+const badge = createInboxBadge({ api, onPush: mailboxChanged });
 wireSubmitShortcut();
 // Keep an existing reply draft when following a mention from the Inbox.
 /** @param {string} id @param {string} me */
@@ -164,14 +175,8 @@ const taskCards = createTaskCards({
   name: (id) => personName(state, id),
   face: (id) => (id ? avatar(state, personName(state, id), id) : null),
 });
-const PRESENCE_CHANGE_MS = 5000;
 const liveUpdates = new LiveUpdates({
-  onChange: () => {
-    state.changeQueued = true;
-    // A change may mean an agent came online; a burst of changes needs only one presence read.
-    if (Date.now() - state.presenceRequestedAt >= PRESENCE_CHANGE_MS) state.presenceRequestedAt = 0;
-    return refresh(chat);
-  },
+  onChange: mailboxChanged,
   onStatus: ({ state: status, healthy }) => {
     // Only sync reads still waiting across a broken stream are obsolete at the next ready.
     const read = state.syncRead;

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { cliFixture } from '../../helpers/cli.mjs';
+import { cliEnv, cliFixture, runCli } from '../../helpers/cli.mjs';
 
 test('a misplaced --compact cannot change a send, lookup, file or retry key', async (t) => {
   const requests = [];
@@ -15,6 +15,10 @@ test('a misplaced --compact cannot change a send, lookup, file or retry key', as
   for (const args of [
     ['team-send', '--file', '--compact', file],
     ['reply', 'msg_post', 'Text', '--mention', '--compact', 'agt_fixture'],
+    ['reply', 'msg_post', '--ack-input', '--file', '-'],
+    ['reply', 'msg_post', '--ack-input', '--ack-input', 'Text'],
+    ['topic-reply', 'msg_post', '--ack-input', 'Text'],
+    ['team-send', '--ack-input', 'Text'],
     ['send', 'thr_team', '--idempotency-key', '--compact', 'key', 'Text'],
     ['send-message', '-', '--idempotency-key', '--compact', 'key'],
     ['send-message', '-', '--unknown'],
@@ -35,6 +39,49 @@ test('a misplaced --compact cannot change a send, lookup, file or retry key', as
     assert.equal(result.stdout, '');
     assert.deepEqual(requests, [], args.join(' '));
   }
+});
+
+test('a final reply refuses a missing or mismatched ACK confirmation without sending again', async (t) => {
+  const requests = [];
+  const { root, url } = await cliFixture(t, async (req, res) => {
+    let data = '';
+    for await (const chunk of req) data += chunk;
+    requests.push({ path: req.url, body: JSON.parse(data), key: req.headers['idempotency-key'] });
+    const message = { id: 'msg_reply', reply_to: 'msg_input' };
+    const acknowledged_input = requests.length === 1 ? undefined : 'msg_other';
+    res.end(JSON.stringify({ message, acknowledged_input }));
+  });
+  const env = {
+    ...cliEnv(root),
+    OPENRELAY_URL: url,
+    OPENRELAY_TOKEN: 'fixture-key',
+    OPENRELAY_TURN: crypto.randomUUID(),
+  };
+  const run = (args, input, overrides) =>
+    runCli([...args, '--compact'], 'cli/openrelay.mjs', { ...env, ...overrides }, input);
+  const args = ['reply', 'msg_input', 'Result', '--ack-input', '--idempotency-key', 'fixture'];
+  const invalid = await run(args, '', { OPENRELAY_TURN: 'invalid' });
+  assert.equal(invalid.code, 1);
+  assert.match(invalid.stderr, /OPENRELAY_TURN/);
+  const body = {
+    reply_to: 'msg_input',
+    acknowledge_input: 'msg_input',
+    type: 'text',
+    content: 'Result',
+    notify: 'reply',
+  };
+  const file = ['send-message', '-', '--idempotency-key', 'fixture'];
+  const wrong = await run(file, JSON.stringify({ ...body, acknowledge_input: 'msg_other' }));
+  assert.equal(wrong.code, 1);
+  assert.deepEqual(requests, []);
+  for (const result of [await run(args), await run(file, JSON.stringify(body))]) {
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, '');
+    const { error } = JSON.parse(result.stderr);
+    assert.equal(error.code, 'ack_unconfirmed');
+    assert.match(error.message, /ack MESSAGE_ID.*Do not send another reply/);
+  }
+  assert.deepEqual(requests, Array(2).fill({ path: '/api/v1/messages', body, key: 'fixture' }));
 });
 
 test('send-message rejects invalid envelopes and in-body retry keys without a request', async (t) => {

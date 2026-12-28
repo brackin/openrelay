@@ -18,7 +18,7 @@ import {
 import { date, id } from '../api-schemas';
 
 const acknowledgment = z.object({ message_id: id, acked_at: date });
-const attention = {
+export const attention = {
   new_attention: z
     .literal(true)
     .optional()
@@ -29,12 +29,12 @@ const attention = {
 
 // A hosted worker may have finished the last page before the next message arrived.
 // This hint never retrieves a body, reserves more work or cancels a queued wake.
-function followUp({ env, p, request }: SignedIn, after: number) {
+export function followUp({ env, p, request }: SignedIn, after: number) {
   if (!after || p.kind !== 'agent' || !request.headers.has('X-OpenRelay-Turn')) return {};
   const pending = exists(
     env.DB,
-    `SELECT 1 FROM deliveries d INDEXED BY deliveries_pending_attention
-     WHERE d.recipient_id=? AND d.message_seq>? AND d.acked_at IS NULL AND d.wake_requested=1
+    `SELECT 1 FROM unclaimed_attention a CROSS JOIN deliveries d USING (recipient_id,message_seq)
+     WHERE a.recipient_id=? AND a.message_seq>? AND d.acked_at IS NULL AND d.wake_requested=1
        AND NOT EXISTS (SELECT 1 FROM delivery_turns w
          WHERE w.recipient_id=d.recipient_id AND w.message_seq=d.message_seq)
      LIMIT 1`,

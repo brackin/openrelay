@@ -195,42 +195,46 @@ function rememberNotification(id) {
   if (!oldest.done) announced.delete(oldest.value);
 }
 
-// Keep body-free hints independent of slow session checks and visible alerts.
-// Check at most four previews at once. Queue replacements by tag before
-// acquiring a slot so a burst in one conversation cannot use them all.
-let hintQueue = Promise.resolve();
-/** @type {Map<string, Promise<void>>} */
-const displaying = new Map();
-/** @type {Array<()=>void>} */
-const waiting = [];
-let active = 0;
-
-/** @param {() => Promise<void>} display */
-async function withAlertSlot(display) {
-  if (active < 4) active++;
-  else await new Promise((resolve) => waiting.push(() => resolve(undefined)));
-  try {
-    await display();
-  } finally {
-    const next = waiting.shift();
-    if (next) next();
-    else active--;
-  }
+// Keep window hints independent of slow session checks and visible alerts.
+// For each stage wait on the previous update for this tag before taking a
+// slot, so a burst in one conversation cannot block all other conversations.
+function slotPool() {
+  /** @type {Array<()=>void>} */
+  const waiting = [];
+  let active = 0;
+  /** @template T @param {() => Promise<T>} work */
+  return async function run(work) {
+    if (active < 4) active++;
+    else await new Promise((resolve) => waiting.push(() => resolve(undefined)));
+    try {
+      return await work();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  };
 }
+const withHintSlot = slotPool();
+const withAlertSlot = slotPool();
+/** @type {Map<string, {hints: Promise<void>, pending: Promise<void>}>} */
+const displaying = new Map();
 
 sw.addEventListener('push', (event) => {
   const data = pushData(event);
   const target = notificationTarget(data);
   const tag = target.thread_id || 'openrelay';
-  const hinted = hintQueue.then(() => hintWindows(target, tag));
-  hintQueue = hinted.then(
+  const previous = displaying.get(tag);
+  const hinted = (previous?.hints ?? Promise.resolve()).then(() =>
+    withHintSlot(() => hintWindows(target, tag)),
+  );
+  const hints = hinted.then(
     () => {},
     () => {},
   );
-  const previous = displaying.get(tag);
   const pending = hinted
     .then(async (history) => {
-      if (previous) await previous.catch(() => {});
+      if (previous) await previous.pending.catch(() => {});
       await withAlertSlot(async () => {
         // Another alert for this tag may have landed after the hint.
         if (previous) history.current = await visibleNotification(target, tag);
@@ -238,9 +242,9 @@ sw.addEventListener('push', (event) => {
       });
     })
     .finally(() => {
-      if (displaying.get(tag) === pending) displaying.delete(tag);
+      if (displaying.get(tag)?.pending === pending) displaying.delete(tag);
     });
-  displaying.set(tag, pending);
+  displaying.set(tag, { hints, pending });
   event.waitUntil(pending);
 });
 

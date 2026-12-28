@@ -10,7 +10,8 @@ import { tx } from './sqlite.mjs';
  */
 export function wakeSettlementSql({ key, table }, recover = false) {
   // A recipient can have several MCP subscriptions. The ordinary notification
-  // looks up only its own rows. Recovery starts from active queue states.
+  // looks up only its own rows. Expose a state index condition only during
+  // recovery. A state OR here can scan every queued subscription per ACK.
   const native = key === 'principal_id';
   const filter = native
     ? 'principal_id=:principal'
@@ -21,9 +22,12 @@ export function wakeSettlementSql({ key, table }, recover = false) {
   const earliest =
     "MAX(:now,cooldown_until,CASE WHEN state='retrying' THEN retry_after ELSE 0 END)";
   return `UPDATE ${table} SET next_attempt_at=${earliest},updated_at=:updated
-    WHERE ${recover ? '' : filter + ' AND '}lease_id IS NULL AND next_attempt_at>${earliest}
-    AND ((state='queued' AND batch_seq IS NULL AND accepted_seq>0)
-      OR (state='retrying' AND batch_seq IS NOT NULL))
+    WHERE ${recover ? "state IN ('queued','retrying')" : filter}
+    AND lease_id IS NULL AND next_attempt_at>${earliest}
+    AND CASE state
+      WHEN 'queued' THEN batch_seq IS NULL AND accepted_seq>0
+      WHEN 'retrying' THEN batch_seq IS NOT NULL
+      ELSE 0 END
     AND NOT EXISTS (SELECT 1 FROM deliveries WHERE recipient_id=${recover ? owner : ':principal'}
       AND acked_at IS NULL AND wake_requested=1
       AND message_seq>CASE WHEN batch_seq IS NULL THEN previous_accepted_seq ELSE accepted_seq END

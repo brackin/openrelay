@@ -288,6 +288,20 @@ export async function notifyPush(env: Env, recipients: string[], options: PushOp
   await Promise.all(jobs);
 }
 
+// The query returns newest devices first. When slots are scarce, try
+// one device per recipient before any second device, in that same order.
+function sharePushSlots(subscriptions: Device[]) {
+  if (subscriptions.length <= PUSH_CONCURRENCY) return subscriptions;
+  const counts = new Map<string, number>();
+  const rounds: Device[][] = [];
+  for (const row of subscriptions) {
+    const rank = counts.get(row.principal_id) ?? 0;
+    (rounds[rank] ??= []).push(row);
+    counts.set(row.principal_id, rank + 1);
+  }
+  return rounds.flat();
+}
+
 async function sendBatch(
   env: Env,
   subscriptions: Device[],
@@ -295,7 +309,7 @@ async function sendBatch(
 ) {
   const shared = sharedFields(snapshot, message);
   const config = await configuration(env);
-  await eachConcurrently(subscriptions, async (row) => {
+  await eachConcurrently(sharePushSlots(subscriptions), async (row) => {
     try {
       const endpoint = pushEndpoint(row.endpoint);
       if (snapshot && unaddressed(env, snapshot, row)) return;

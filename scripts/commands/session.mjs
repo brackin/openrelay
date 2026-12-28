@@ -17,7 +17,7 @@ import { MESSAGE_ONLY_INBOX, route } from '../shared/routes.mjs';
 function operationKey({ method, path }, { key, body }, env) {
   const explicit = key ?? env.OPENRELAY_IDEMPOTENCY_KEY;
   if (explicit !== undefined) return explicit;
-  const operation = env.OPENRELAY_OPERATION_ID;
+  const operation = env.OPENRELAY_OPERATION_ID || undefined;
   const intent = operation ?? env.OPENRELAY_TURN;
   if (!intent) return undefined;
   return createHash('sha256')

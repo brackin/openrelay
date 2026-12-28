@@ -413,6 +413,7 @@ test('automatic native checks ignore historical quiet context and ACK completion
     const query = new URLSearchParams(page.split('?')[1]);
     assert.equal(query.get('attention_only'), '1');
     assert.equal(query.get('include_context'), '1');
+    assert.equal(query.get('include_peers'), '0');
     assert.equal(query.get('include_updates'), '0');
     assert.equal(query.get('reaction_limit'), '1');
   }

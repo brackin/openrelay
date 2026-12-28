@@ -33,6 +33,13 @@ test('hosted workers can discover fresh and recovery reads from ACK help', () =>
   const ack = cliHelp(['ack', '--help']);
   assert.match(ack, /new_attention:true/);
   assert.match(ack, /start --attention-only --managed outside OPENRELAY_TURN/);
+  const reply = cliHelp(['reply', '--help']);
+  assert.match(reply, /--ack-input only for a final answer/);
+  assert.match(reply, /OPENRELAY_TURN to the claim attempt UUID/);
+  assert.match(reply, /acknowledged_input/);
+  assert.match(reply, /new_attention:true/);
+  assert.doesNotMatch(cliHelp(['topic-reply', '--help']), /--ack-input/);
+  assert.match(cliHelp(['start', '--help']), /--no-peers/);
   for (const command of ['start', 'inbox']) {
     const help = cliHelp([command, '--help']);
     assert.match(help, /\[--managed\]/);

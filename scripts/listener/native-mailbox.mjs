@@ -450,7 +450,9 @@ async function drainMailbox(drain) {
     /** @type {Inbox} */
     const page = await drain.call(route('check_inbox'), {
       headers: { 'X-OpenRelay-Omit-Avatar': '1' },
-      query: `?after=${after}&limit=20&attention_only=1&include_context=1` + MESSAGE_ONLY_INBOX,
+      query:
+        `?after=${after}&limit=20&attention_only=1&include_context=1&include_peers=0` +
+        MESSAGE_ONLY_INBOX,
       signal: drain.signal,
     });
     const context = mailboxContext(page, drain.identity.principal_id, after);

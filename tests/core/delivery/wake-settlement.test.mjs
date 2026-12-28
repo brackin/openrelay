@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { setImmediate as settle } from 'node:timers/promises';
 import { NativeWakeDispatcher } from '../../../server/wake-dispatcher.mjs';
 import { McpEventsService } from '../../../server/mcp-events.mjs';
+import { wakeSettlementSql } from '../../../server/wake-settlement.mjs';
 import { migrate } from '../../../server/sqlite.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
 import { wakeFixture } from '../../helpers/wake-deadlines.mjs';
@@ -41,6 +42,20 @@ async function exercise(t, run) {
     await Promise.all([wake.close(), events.close()]);
   }
 }
+
+test('one MCP settlement looks up only its own subscriptions and startup visits active states', (t) =>
+  exercise(t, async ({ f, events }) => {
+    const plan = (sql, params) =>
+      f.db
+        .prepare('EXPLAIN QUERY PLAN ' + sql)
+        .all({ now: Date.now(), updated: Date.now(), ...params })
+        .map((row) => row.detail)
+        .join('\n');
+    const single = plan(events.releaseHandled.sourceSQL, { principal: f.a.id });
+    assert.match(single, /SEARCH mcp_event_queue .*\(subscription_id=\?\)/);
+    const recovery = plan(wakeSettlementSql(events.transport, true), {});
+    assert.match(recovery, /SEARCH mcp_event_queue .*\(state=\?\)/);
+  }));
 
 test('an expired hold cannot renew on later batches, and only the last settlement releases work', (t) =>
   exercise(t, async ({ wake, events, post, ack, close, tick, check }) => {
