@@ -6,7 +6,7 @@ import { mkdir, chmod } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { migrate, openDatabase } from './sqlite.mjs';
-import { serveAsset } from './assets.mjs';
+import { publicAssets } from './assets.mjs';
 import { NativeWakeDispatcher } from './wake-dispatcher.mjs';
 import { McpEventsService } from './mcp-events.mjs';
 import { AgentEventsService, BrowserEventsService } from './sse-hub.mjs';
@@ -370,7 +370,7 @@ export async function createApplication({
     MCP_EVENTS: events,
     BROWSER_EVENTS: browsers,
     AGENT_EVENTS: agentEvents,
-    ASSETS: { fetch: (/** @type {Request} */ request) => serveAsset(request, assetsDirectory) },
+    ASSETS: publicAssets(assetsDirectory),
   };
   /** @type {Set<Promise<void>>} */
   const handlers = new Set();
