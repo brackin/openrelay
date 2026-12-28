@@ -6,6 +6,8 @@ import { keepMessagePosition } from '../chat/chat-scroll.js';
 import { $$, el } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
 
+const READ_LIMIT = 100;
+
 /**
  * @typedef {{ message_ids: string[] } | { topic_id: string, through_seq: number }} ReadMark
  * @typedef {import('../types.js').UnreadConversation} UnreadConversation
@@ -20,11 +22,11 @@ import { unauthorized } from '../shared/api-client.js';
  * @param {HTMLElement} element @param {boolean} isNew @param {boolean} boundary
  */
 function markRow(element, isNew, boundary) {
-  const host = element.closest('.topic-entry') || element;
+  const host = element.closest('.topic-entry');
   element.classList.toggle('is-new', isNew);
-  host.classList.toggle('is-new', isNew);
+  host?.classList.toggle('is-new', isNew);
   element.classList.toggle('is-unread-boundary', boundary);
-  host.classList.toggle('is-unread-boundary', boundary);
+  host?.classList.toggle('is-unread-boundary', boundary);
   let label = element.querySelector('.new-message-label');
   if (isNew && !label) {
     label = el('span', 'sr-only new-message-label', 'New message. ');
@@ -97,17 +99,16 @@ export class HumanUnread {
     });
   }
 
+  /** @param {HTMLElement} row */
+  needsRead(row) {
+    const id = messageId(row);
+    return (!this.known.has(id) || this.unread.has(id)) && visible(row);
+  }
+
   rendered() {
     this.decorate();
     if (!this.enabled || document.hidden) return;
-    if (
-      this.topic ||
-      messageRows().some(
-        (row) =>
-          visible(row) && (this.unread.has(messageId(row)) || !this.known.has(messageId(row))),
-      )
-    )
-      void this.refresh();
+    if (this.topic || messageRows().some((row) => this.needsRead(row))) void this.refresh();
   }
   // Keep the arrival dot for the life of the conversation even after
   // the visible rows are marked seen.
@@ -125,18 +126,15 @@ export class HumanUnread {
         : null;
   }
 
-  // Prioritize visible messages, then unfamiliar rows, then rotate through the
-  // rest. Query the document once per snapshot.
-  snapshotIds() {
+  // Rows above the scroll viewport still have layout boxes. Giving all of them
+  // priority would permanently exclude new arrivals after the first 100 rows.
+  snapshot() {
     const rows = messageRows();
     const all = [...new Set(rows.map(messageId))];
-    const priority = [
-      ...rows.filter(visible).map(messageId),
-      ...all.filter((id) => !this.known.has(id)).slice(-40),
-    ];
-    const ids = rotatingIds(all, priority, { rotation: this.rotation, limit: 100 });
+    const priority = rows.filter((row) => this.needsRead(row)).map(messageId);
+    const ids = rotatingIds(all, priority, { rotation: this.rotation, limit: READ_LIMIT });
     this.rotation += 40;
-    return ids;
+    return { ids, more: priority.length > READ_LIMIT };
   }
 
   /** @param {any} error @param {number} token */
@@ -179,7 +177,7 @@ export class HumanUnread {
   async read(token) {
     // A channel-only snapshot cannot mark a thread opened while this read was in flight.
     const { revision, topic } = this;
-    const ids = this.snapshotIds();
+    const { ids, more } = this.snapshot();
     try {
       /** @type {UnreadPage} */
       const result = await this.options.api(
@@ -196,6 +194,7 @@ export class HumanUnread {
       // Publishing pre-mark counts would briefly flash a dot for messages
       // already on screen. A write always queues a fresh summary instead.
       if (!(await this.markShown(token, topic)) && token === this.generation) {
+        if (more && !document.hidden) this.queued = true;
         this.conversations = new Map(result.conversations.map((item) => [item.thread_id, item]));
         this.options.onChange();
       }
@@ -226,7 +225,7 @@ export class HumanUnread {
       for (const row of messageRows()) {
         const id = messageId(row);
         if (this.unread.has(id) && visible(row)) ids.add(id);
-        if (ids.size === 100) break;
+        if (ids.size === READ_LIMIT) break;
       }
     }
     return ids;

@@ -1,10 +1,8 @@
 // @ts-check
-// App experience: install prompt, standalone state, offline banner and viewport height.
-// Each page bundle registers the push service worker.
+// Browser installation, viewport sizing and page refresh.
 import { viewportBox } from './dom.js';
 
 /**
- * @typedef {{settingsButton: HTMLElement, banner: HTMLElement, showHelp:(title:string,body:string)=>void}} AppExperience
  * @typedef {Event & {prompt:()=>Promise<unknown>}} InstallPrompt
  */
 /** @param {{matchMedia?:typeof matchMedia,navigator?:Navigator & {standalone?:boolean}}} environment */
@@ -38,56 +36,47 @@ export function wireAppViewport() {
   viewport();
 }
 
-/** @param {AppExperience} options */
-function wireInstall({ settingsButton, showHelp }) {
+/** @param {HTMLButtonElement} button @param {(title:string, body:string)=>void} showHelp */
+export function wireInstall(button, showHelp) {
   /** @type {InstallPrompt | null} */
   let deferred = null;
-  const labels = () => {
-    settingsButton.textContent = standaloneApp(window) ? 'App installed' : 'Install app';
+  const installed = () => {
+    deferred = null;
+    button.textContent = 'App installed';
+    button.disabled = true;
   };
+  if (standaloneApp(window)) return installed();
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferred = /** @type {InstallPrompt} */ (e);
+    button.textContent = 'Install app';
+    button.disabled = false;
   });
-  window.addEventListener('appinstalled', () => {
-    deferred = null;
-    labels();
-  });
-  const install = async () => {
-    if (standaloneApp(window)) {
-      showHelp('App installed', 'You’re already using the app.');
-      return;
-    }
+  window.addEventListener('appinstalled', installed);
+  button.addEventListener('click', async () => {
     if (deferred) {
       const event = deferred;
       deferred = null;
-      await event.prompt();
-    } else
-      showHelp(
-        'Install app',
-        appleTouchDevice(navigator)
-          ? 'Open this site in Safari, tap Share, then Add to Home Screen.'
-          : 'In Chrome, open the ⋮ menu and choose Install app or Add to Home screen.',
-      );
-  };
-  settingsButton.addEventListener('click', () => void install());
-
-  labels();
-}
-
-/** @param {AppExperience} options */
-export function createAppExperience(options) {
-  const { banner } = options;
-  wireAppViewport();
-  wireInstall(options);
-  banner.textContent = 'You’re offline. Your draft is saved; reconnect to send.';
-  const connectivity = () => {
-    banner.hidden = navigator.onLine !== false;
-  };
-  window.addEventListener('online', connectivity);
-  window.addEventListener('offline', connectivity);
-  window.addEventListener('pageshow', connectivity);
-  connectivity();
+      try {
+        await event.prompt();
+        return;
+      } catch {
+        // The prompt expired. Never replace a dialog opened while it was pending.
+        if (
+          button.disabled ||
+          !button.getClientRects().length ||
+          document.querySelector('dialog[open]')
+        )
+          return;
+      }
+    }
+    showHelp(
+      'Install app',
+      appleTouchDevice(navigator)
+        ? 'Open this site in Safari, tap Share, then Add to Home Screen.'
+        : 'Open the browser menu and choose Install app or Add to Home screen.',
+    );
+  });
 }
 
 // Help and Settings have no chat stream. Refresh visible data on return and

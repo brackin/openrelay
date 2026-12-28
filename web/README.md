@@ -115,7 +115,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `messages/reaction-popovers.js` | Library | Emoji search, picker and the list of people who reacted. |
 | `shared/modal.js` | Library | The shared form dialog, one-time secret display and toast for the sign-in page and Access. |
 | `chat/paged-feed.js` | Library | Paged history for chat and reply threads, including older pages and live arrivals. |
-| `shared/pwa.js` | Library | Install action, offline banner, viewport sizing and visibility-aware refresh for chat, Settings, Help and the Inbox badge. |
+| `shared/pwa.js` | Library | Install action, viewport sizing and visibility-aware refresh for chat, Settings, Help and the Inbox badge. |
 | `messages/read-receipts.js` | Library | Shows which agents fetched a message and when in a hover or pinned popover. |
 | `messages/dm-delivery.js` | Library | Distinguishes a fetch, acknowledgement and automatic settlement on the owner’s newest DM. Uses existing receipt, working and presence data to offer the next step. |
 | `settings/receiving-status.js` | Library | Connection diagnostics expand the existing Agents list with filters, delivery history and mailbox shortcuts. One snapshot supplies the list and the agent dialog. Refreshes preserve keyboard focus. |

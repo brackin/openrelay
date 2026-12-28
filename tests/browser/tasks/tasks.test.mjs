@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
-import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
+import { assertNoHorizontalOverflow, componentPage } from '../../helpers/browser.mjs';
 
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
 const dialogButton = (page, name) => button(page.locator('.task-dialog'), name);
@@ -530,6 +530,37 @@ test(
   },
 );
 
+test('a burst of task changes during a slow card read shares one fresh lookup', async (t) => {
+  const page = await componentPage(t, '<a class="task-card" data-task-id="tsk_one"></a>');
+  const calls = await page.evaluate(async () => {
+    const { createTaskRefresh } = await import('/tasks/task-refresh.js');
+    let reads = 0;
+    const held = Promise.withResolvers();
+    const tasks = createTaskRefresh(
+      async () => {
+        const revision = ++reads;
+        if (revision === 1) await held.promise;
+        return { task: { id: 'tsk_one', title: 'Review', status: 'open', revision } };
+      },
+      (card, { task }) => {
+        if (task) card.dataset.loaded = String(task.revision);
+      },
+    );
+    tasks.setIdentity({ id: 'person' });
+    const pending = [
+      tasks.refresh(),
+      tasks.refresh({ force: true }),
+      tasks.refresh({ force: true }),
+      tasks.refresh(),
+    ];
+    held.resolve();
+    await Promise.all(pending);
+    return reads;
+  });
+  assert.equal(calls, 2);
+  assert.equal(await page.locator('.task-card').getAttribute('data-loaded'), '2');
+});
+
 test(
   'agent-created channel and topic cards arrive and update in place without a reload',
   { timeout: 70000 },
@@ -539,6 +570,7 @@ test(
     await page.locator('#main-message').fill('Keep my chat draft');
     const published = await f.api('/tasks', f.muse.token.token, {
       title: 'Compare the train options',
+      description: 'A long note that is only needed in the detail view.',
       thread_id: f.team.id,
       post_to_chat: {},
       requested_to: f.grok.principal.id,
@@ -546,6 +578,9 @@ test(
     });
     const card = page.locator(`#messages [data-message="${published.message.id}"] .task-card`);
     await card.getByText('Compare the train options', { exact: true }).waitFor();
+    assert.ok(
+      !(await card.evaluate((node) => node.outerHTML)).includes(published.task.description),
+    );
     assert.match(await card.locator('.task-card-meta').innerText(), /Requested from Grok Bot.*Due/);
     assert.equal(await card.getAttribute('aria-label'), 'Open task: Compare the train options');
     await page.setViewportSize({ width: 320, height: 568 });
@@ -698,6 +733,7 @@ test(
     await button(page, 'Edit task').click();
     await page.locator('#task-description-input').fill('My important unsaved edit.');
     await mutation(f, id, '', {
+      title: 'The current title',
       description: 'A newer saved fact.',
       requested_to: f.grok.principal.id,
       available_to_agents: false,
@@ -712,6 +748,7 @@ test(
       'My important unsaved edit.',
     );
     await button(page, 'Keep my edits on this version').click();
+    assert.equal(await page.locator('#task-title-input').inputValue(), 'The current title');
     assert.equal(
       await page.locator('#task-owner-input').inputValue(),
       f.grok.principal.id,
@@ -722,20 +759,35 @@ test(
       .locator('.task-description')
       .getByText('My important unsaved edit.', { exact: true })
       .waitFor();
-    assert.equal((await f.api('/tasks/' + id, f.owner.access_key)).task.revision, 3);
+    const saved = (await f.api('/tasks/' + id, f.owner.access_key)).task;
+    assert.equal(saved.revision, 3);
+    assert.equal(saved.title, 'The current title');
     assert.equal(
-      (await f.api('/tasks/' + id, f.owner.access_key)).task.requested_to,
+      saved.requested_to,
       f.grok.principal.id,
       'saving unrelated fields does not restore the old assignment',
     );
     await button(page, 'Edit task').click();
     await page.locator('#task-title-input').fill('Recover this edit after closing');
     await page.keyboard.press('Escape');
+    await mutation(f, id, '', { description: 'New details while the editor was closed.' });
+    await page.locator('.task-description').filter({ hasText: 'New details' }).waitFor();
     await button(page, 'Edit task').click();
     assert.equal(
       await page.locator('#task-title-input').inputValue(),
       'Recover this edit after closing',
     );
+    assert.equal(
+      await page.locator('#task-description-input').inputValue(),
+      'New details while the editor was closed.',
+    );
+    await dialogButton(page, 'Save changes').click();
+    await button(page, 'Keep my edits on this version').click();
+    await dialogButton(page, 'Save').click();
+    await page.locator('.task-dialog').waitFor({ state: 'hidden' });
+    const updated = (await f.api('/tasks/' + id, f.owner.access_key)).task;
+    assert.equal(updated.title, 'Recover this edit after closing');
+    assert.equal(updated.description, 'New details while the editor was closed.');
   },
 );
 
@@ -845,6 +897,33 @@ test(
     assert.equal(await page.locator('#task-title-input').inputValue(), 'Keep this separate draft');
   },
 );
+
+test('a failed task save can be resumed immediately and a rejected retry returns to the draft', async (t) => {
+  const { page } = await fixture(t);
+  await tasks(page);
+  let attempts = 0;
+  await page.route('**/api/v1/tasks', (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    if (++attempts === 1) return route.abort('failed');
+    return route.fulfill({ status: 400, json: { error: { message: 'Check the title.' } } });
+  });
+  await button(page, 'New task').click();
+  await page.locator('#task-title-input').fill('Review scope');
+  await dialogButton(page, 'Create task').click();
+  await dialogButton(page, 'Retry save').waitFor();
+  await page.keyboard.press('Escape');
+  const notice = page.locator('.tasks-list .task-draft-notice');
+  assert.ok(await notice.isVisible());
+  await notice.click();
+  await dialogButton(page, 'Retry save').click();
+  await page.locator('.task-form-error').filter({ hasText: 'Check the title.' }).waitFor();
+  assert.ok(await page.locator('[data-task-submit]').isDisabled());
+  await page.keyboard.press('Escape');
+  assert.equal(await notice.count(), 0);
+  await button(page, 'New task').click();
+  assert.equal(await page.locator('#task-title-input').inputValue(), 'Review scope');
+  assert.equal(attempts, 2);
+});
 
 test(
   'task shortcut validates required fields and creates only once',

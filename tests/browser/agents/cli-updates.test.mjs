@@ -1,7 +1,27 @@
 import assert from 'node:assert/strict';
 import pkg from '../../../package.json' with { type: 'json' };
-import { browserTest } from '../../helpers/native-browser.mjs';
+import { browserTest, routeOnce, waitForAppIdle } from '../../helpers/native-browser.mjs';
 import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
+
+browserTest('CLI update settings recover the saved choice after a lost response', async (f) => {
+  const { page, base } = f;
+  await f.signIn();
+  await page.goto(base + '/agents.html');
+  await page.click('#cli-updates summary');
+  const toggle = page.locator('#cli-self-update');
+  await routeOnce(page, '**/api/v1/client/self-update', async (route) => {
+    const saved = await route.fetch();
+    assert.ok(saved.ok());
+    await route.abort('connectionreset');
+  });
+  await toggle.click();
+  await waitForAppIdle(page);
+  assert.equal(await toggle.isChecked(), false);
+  assert.equal(await toggle.isEnabled(), true);
+  await toggle.click();
+  await waitForAppIdle(page);
+  assert.equal((await f.api('/client/release', f.owner.access_key)).self_update.allowed, true);
+});
 
 browserTest(
   'the owner turns agent CLI self-updates off and on in Settings, and a failed save is undone',

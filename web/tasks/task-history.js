@@ -4,7 +4,7 @@ import { el } from '../shared/dom.js';
 import { ago } from '../shared/time.js';
 import { button, prose } from './task-controls.js';
 import { taskStatus, dueLabel } from './task-cards.js';
-import { validTask } from './task-list.js';
+import { validTask } from './task-refresh.js';
 /** @import {Tasks} from './tasks.js' */
 /** @import {Task, TaskHistoryEntry} from '../types.js' */
 

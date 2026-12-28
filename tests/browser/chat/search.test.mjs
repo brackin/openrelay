@@ -95,6 +95,39 @@ browserTest(
 );
 
 browserTest(
+  'an older search jump cannot steal focus from a later result in the same thread',
+  async ({ page, owner, muse, send, start }) => {
+    const root = await send(owner, 'Planning');
+    const reply = (content) => send(muse, content, { reply_to: root.id });
+    const earlier = await reply('Milestone proposal');
+    for (let i = 0; i < 31; i++) await reply('Review ' + i);
+    const latest = await reply('Milestone agreed');
+    await start('thread=thr_team&topic=' + root.id);
+    const choose = async (target) => {
+      await page.keyboard.press('Control+k');
+      await page.locator('#search-input').fill('milestone');
+      await page.locator(`.search-result[data-message="${target.id}"]`).click();
+    };
+    const held = await holdRequest(
+      page,
+      (url) =>
+        url.pathname === '/api/v1/topics/' + root.id &&
+        url.searchParams.get('after') === String(earlier.seq - 1),
+    );
+    try {
+      await choose(earlier);
+      await held.requested;
+      await choose(latest);
+      await page.locator(`#topic-messages [data-message="${latest.id}"]:focus`).waitFor();
+    } finally {
+      held.release();
+    }
+    await waitForAppIdle(page);
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.message), latest.id);
+  },
+);
+
+browserTest(
   'typing a new query retires clickable results, selection and superseded requests',
   async (f) => {
     const { page } = f;

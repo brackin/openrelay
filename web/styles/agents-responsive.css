@@ -1,18 +1,15 @@
-@media (max-width: 720px), (pointer: coarse) {
+@media (max-width: 720px), (any-pointer: coarse) {
   dialog summary,
-  dialog .text-button,
+  .text-button,
+  .show-archived,
+  .show-disabled,
+  .cli-self-update,
+  .role-actions button,
   .agent-name-button {
     min-height: var(--touch-target);
   }
 }
 
-.connection-banner {
-  margin: var(--space-3) var(--space-6);
-  padding: var(--space-3);
-  border-radius: var(--radius-control);
-  background: var(--wash);
-  font-size: var(--text-sm);
-}
 @media (max-width: 720px) {
   .section-heading h2 {
     font-size: var(--text-dialog);
@@ -120,9 +117,6 @@
   #role-text,
   #voice-text {
     min-height: 6.5em;
-  }
-  .role-actions button {
-    min-height: 44px;
   }
 }
 

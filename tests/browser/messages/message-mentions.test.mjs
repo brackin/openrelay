@@ -79,6 +79,25 @@ test('an arrow key pressed before the caret settles keeps its highlighted mentio
   assert.equal(await main.inputValue(), '@Muse ');
 });
 
+test('ordinary typing skips the mention roster until autocomplete opens', async (t) => {
+  const { page, main } = await fixture(t);
+  await main.evaluate((input) => {
+    const composer = fixture.controllers.main;
+    const candidates = composer.getCandidates;
+    fixture.lookups = 0;
+    composer.getCandidates = () => {
+      fixture.lookups++;
+      return candidates();
+    };
+    input.addEventListener('input', () => composer.sync());
+  });
+  await main.pressSequentially('Hello team ');
+  assert.equal(await page.evaluate(() => fixture.lookups), 0);
+  await main.pressSequentially('@Mu');
+  await main.press('Tab');
+  assert.equal(await main.inputValue(), 'Hello team @Muse ');
+});
+
 test('the same people listed in another order keep suggestions open; a changed roster closes them', async (t) => {
   const { page, main } = await fixture(t);
   await main.pressSequentially('@');

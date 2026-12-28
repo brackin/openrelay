@@ -2,7 +2,8 @@
 // Tasks coordinates navigation, the list, and reads for the signed-in identity.
 import { $, $$, el, returnFocus, setText } from '../shared/dom.js';
 import { receivingLabel } from '../settings/agent-activity.js';
-import { addTasks, FILTERS, pickedUp, renderTaskList, validTask } from './task-list.js';
+import { addTasks, FILTERS, pickedUp, renderTaskList } from './task-list.js';
+import { readTask } from './task-refresh.js';
 import { rowOwner } from './task-row.js';
 import { taskDirectory } from './task-roster.js';
 import { createTasksStore } from './tasks-store.js';
@@ -43,7 +44,7 @@ export class Tasks {
       directory: this.directory,
       tell: (message, error) => this.tell(message, error),
       onConflict: () => void this.loadDetail(),
-      onReviewed: () => void this.refresh(),
+      onPendingChange: () => this.updateRetryNotices(),
       onSaved: (response) => {
         this.tell('Saved');
         onPosted?.(response.message);
@@ -171,6 +172,12 @@ export class Tasks {
     );
     this.view.status.append(' ', retry);
   }
+  // A local retry can appear or be dismissed while offline, without a new list or revision.
+  updateRetryNotices() {
+    for (const notice of $$('.task-draft-notice', this.options.panel)) notice.remove();
+    this.view.list.prepend(...this.pendingNotice());
+    this.view.detail.querySelector('.task-history')?.before(...this.pendingNotice());
+  }
   pendingNotice() {
     const pending = this.store?.pending();
     return pending
@@ -245,10 +252,8 @@ export class Tasks {
       );
     } else this.fail(error, 'detail');
   }
-  /** @param {Task} task @param {string} id */
-  showDetail(task, id) {
-    if (!validTask(task) || task.id !== id)
-      throw new Error('Couldn’t confirm this task. Try again.');
+  /** @param {Task} task */
+  showDetail(task) {
     this.clearFailure('detail');
     if (JSON.stringify(task) === JSON.stringify(this.current)) return;
     const claimed = this.current?.id === task.id && pickedUp(this.current, task);
@@ -261,12 +266,13 @@ export class Tasks {
       ticket = ++this.detailRequest;
     const isCurrent = () => this.selectedId === id && ticket === this.detailRequest;
     try {
-      const { task } = await this.options.api('/tasks/' + id);
+      const task = await readTask(this.options.api, id);
       if (!isCurrent()) return true;
-      this.showDetail(task, id);
+      this.showDetail(task);
       return true;
     } catch (error) {
-      if (isCurrent()) this.detailFailure(error);
+      if (!isCurrent()) return true;
+      this.detailFailure(error);
       return [403, 404].includes(error.status);
     }
   }

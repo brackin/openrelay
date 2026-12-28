@@ -11,7 +11,6 @@ import { avatar } from '../chat/chat-people.js';
 import { unauthorized } from '../shared/api-client.js';
 
 const LIMIT = 100;
-// A clock: something is waiting.
 const WAITING_ICON = 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17ZM12 7.5V12l3 2';
 
 /** @param {ChatState} state */
@@ -61,9 +60,7 @@ function rowFor(chat, item, preview = false) {
   open.innerHTML =
     '<span class="waiting-avatar" aria-hidden="true"></span><span class="waiting-copy"><span class="waiting-item-heading"><strong></strong>' +
     '<span class="waiting-context"></span><time></time></span><span class="waiting-question"></span></span>';
-  const resolve = button('Resolve', 'waiting-resolve', () => {
-    void resolveQuestion(chat, item.topic_root_id);
-  });
+  const resolve = button('Resolve', 'waiting-resolve', () => void resolveQuestion(chat, row));
   if (preview) {
     row.setAttribute('aria-label', 'Open question');
     $('.waiting-question', open).id = 'waiting-preview-question';
@@ -89,6 +86,14 @@ function paintRow({ state }, row, item) {
   resolve.setAttribute('aria-label', `Resolve ${item.asked_by_name}’s question`);
   return row;
 }
+// A replacement on the same thread must not inherit a focused Resolve action.
+/** @param {HTMLElement} row @param {OwnerQuestion} item */
+function sameQuestion(row, item) {
+  return (
+    row.dataset.ownerQuestion === item.topic_root_id && $('time', row).dateTime === item.asked_at
+  );
+}
+
 /** Show the newest open question above both message filters, independent of unread state.
  * @param {Chat} chat @param {OwnerQuestion | undefined} item */
 function paintPreview(chat, item) {
@@ -96,12 +101,7 @@ function paintPreview(chat, item) {
     hidden = !item;
   if (hidden && preview.hidden) return;
   const row = preview.querySelector('div');
-  // Never reuse a focused Resolve button for a different question or a newer version.
-  if (
-    item &&
-    row?.dataset.ownerQuestion === item.topic_root_id &&
-    $('time', row).dateTime === item.asked_at
-  ) {
+  if (item && row && sameQuestion(row, item)) {
     paintRow(chat, row, item);
     return;
   }
@@ -125,9 +125,12 @@ function renderPanel(chat) {
     );
   reconcileChildren(
     list,
-    questions.items.map((item) =>
-      paintRow(chat, previous.get(item.topic_root_id) || rowFor(chat, item), item),
-    ),
+    questions.items.map((item) => {
+      const row = previous.get(item.topic_root_id);
+      if (row && sameQuestion(row, item)) return paintRow(chat, row, item);
+      if (row?.contains(document.activeElement)) $('#waiting-link').focus({ preventScroll: true });
+      return paintRow(chat, rowFor(chat, item), item);
+    }),
   );
   const status = questions.error || (questions.loaded ? '' : 'Loading…');
   $('#waiting-status').textContent = status;
@@ -142,6 +145,10 @@ function paintBanner(chat, selector, item) {
     banner = $(selector);
   banner.hidden = !item;
   if (!item) return;
+  if (banner.contains(document.activeElement) && !sameQuestion(banner, item))
+    $(selector === '#topic-question' ? '#topic-context' : '#thread-title').focus({
+      preventScroll: true,
+    });
   banner.dataset.ownerQuestion = item.topic_root_id;
   $('.owner-question-label', banner).textContent =
     `${item.asked_by_name} asked ${isOwner(state) ? 'you' : ownerName(state)}`;
@@ -222,12 +229,13 @@ function removeResolved(questions, rootId, askedAt) {
   questions.total = Math.max(0, questions.total - 1);
 }
 
-/** Resolves a question as the viewer, then shows it gone everywhere. @param {Chat} chat @param {string} rootId */
-async function resolveQuestion(chat, rootId) {
+/** @param {Chat} chat @param {HTMLElement} row */
+async function resolveQuestion(chat, row) {
   const { state, api } = chat,
     questions = state.questions;
-  const askedAt = questions.items.find((item) => item.topic_root_id === rootId)?.asked_at;
-  if (!askedAt || questions.resolving.has(rootId)) return;
+  const item = questions.items.find((question) => sameQuestion(row, question));
+  if (!item || questions.resolving.has(item.topic_root_id)) return;
+  const { topic_root_id: rootId, asked_at: askedAt } = item;
   const focus = nextFocus(rootId);
   questions.resolving.add(rootId);
   renderQuestions(chat);
@@ -267,9 +275,6 @@ export function wireOwnerQuestions(chat) {
   for (const selector of ['#topic-question', '#conversation-question']) {
     const banner = $(selector);
     banner.prepend(icon(WAITING_ICON));
-    $('button', banner).addEventListener('click', () => {
-      const id = banner.dataset.ownerQuestion;
-      if (id) void resolveQuestion(chat, id);
-    });
+    $('button', banner).addEventListener('click', () => void resolveQuestion(chat, banner));
   }
 }

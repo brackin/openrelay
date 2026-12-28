@@ -20,13 +20,22 @@
 @media (width < 840px),
   (max-width: 960px) and (height < 500px),
   (max-width: 960px) and (not (any-pointer: coarse)) {
+  .workspace-loader.is-chat {
+    background: var(--surface);
+  }
+  .workspace-loader.is-chat .workspace-loader-content {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .skeleton-sidebar {
+    display: none;
+  }
+  .workspace-skeleton,
   .workspace,
   .workspace:is(.tasks-open, .inbox-open, .waiting-open) {
-    --thread-width: 340px;
     grid-template-columns: minmax(0, 1fr);
   }
   .workspace.topic-open {
-    grid-template-columns: minmax(0, 1fr) var(--thread-width);
+    grid-template-columns: minmax(0, 1fr) 340px;
   }
   .sidebar {
     display: none;
@@ -72,25 +81,6 @@
   }
 }
 @media (min-width: 840px) and (max-width: 960px) and (min-height: 500px) and (any-pointer: coarse) {
-  .workspace-loader.is-chat,
-  .workspace {
-    --sidebar-width: var(--rail-width);
-  }
-  .workspace-loader.is-chat {
-    background-image: linear-gradient(
-      to right,
-      var(--canvas) var(--sidebar-width),
-      var(--surface) var(--sidebar-width)
-    );
-  }
-  .workspace-loader.is-chat .workspace-loader-content,
-  .workspace-skeleton {
-    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-  }
-  .skeleton-sidebar {
-    display: flex;
-    border-right: 1px solid var(--line);
-  }
   .workspace {
     --thread-width: clamp(338px, 38%, 360px);
     --pane-gutter: 14px;

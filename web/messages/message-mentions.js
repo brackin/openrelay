@@ -11,6 +11,15 @@ let serial = 0;
 const id = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value);
 /** @param {Person} person */
 const active = (person) => person && person.active !== 0 && person.active !== false;
+/** @param {Person} person @param {Person | undefined} other */
+function samePerson(person, other) {
+  return (
+    person.id === other?.id &&
+    person.name === other.name &&
+    person.avatar === other.avatar &&
+    person.kind === other.kind
+  );
+}
 
 // The person's avatar as Chat shows it everywhere, at the picker's size.
 /** @param {Person} person */
@@ -75,7 +84,7 @@ export class MentionComposer {
   suppressed = false;
   applying = false;
   selected = 0;
-  signature = '';
+  /** @type {Map<string, Person>} */ roster = new Map();
   /** @type {{ start: number, end: number } | null} The @query being typed. */ range = null;
   /** @type {Person[]} */ options = [];
   /**
@@ -124,28 +133,31 @@ export class MentionComposer {
     this.input.removeAttribute('aria-activedescendant');
     this.range = null;
     this.options = [];
+    this.roster.clear();
+  }
+
+  sameRoster() {
+    const people = this.candidates();
+    return (
+      people.length === this.roster.size &&
+      people.every((person) => samePerson(person, this.roster.get(person.id)))
+    );
   }
 
   sync() {
     const { input } = this,
       context = this.currentContext();
-    const signature = JSON.stringify(
-      this.candidates()
-        .sort((a, b) => a.id.localeCompare(b.id))
-        .map(({ id, name, kind, avatar }) => [id, name, kind, avatar]),
-    );
     if (
       context !== this.context ||
       input.value !== this.previous ||
-      signature !== this.signature ||
       input.disabled ||
-      input.readOnly
+      input.readOnly ||
+      (!this.picker.hidden && !this.sameRoster())
     ) {
       this.close();
       this.suppressed = true;
       this.previous = input.value;
       this.context = context;
-      this.signature = signature;
     }
   }
 
@@ -183,22 +195,18 @@ export class MentionComposer {
     const match = /(?:^|[\s([{])@([^\n@]{0,80})$/u.exec(input.value.slice(0, caret));
     if (!match) return this.close();
     const search = match[1].normalize('NFC').toLocaleLowerCase();
-    const found = this.candidates()
+    const people = this.candidates();
+    const found = people
       .filter((person) => person.name.normalize('NFC').toLocaleLowerCase().includes(search))
       .slice(0, 8);
     if (!found.length) return this.close();
+    if (picker.hidden) for (const person of people) this.roster.set(person.id, { ...person });
     // The caret settling after a keystroke runs this again (selectionchange comes later). With
     // the same people listed, the row the arrow keys highlighted meanwhile stays highlighted.
     const same =
       !picker.hidden &&
       found.length === options.length &&
-      found.every(
-        (person, index) =>
-          person.id === options[index].id &&
-          person.name === options[index].name &&
-          person.avatar === options[index].avatar &&
-          person.kind === options[index].kind,
-      );
+      found.every((person, index) => samePerson(person, options[index]));
 
     this.range = { start: caret - match[1].length - 1, end: caret };
     this.options = found;

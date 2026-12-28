@@ -10,6 +10,40 @@ import {
 // Late responses and overlapping work in the chat: a response that arrives after the user moved
 // on must not touch the new view, and a send must not wait for, or be lost by, a running sync.
 
+for (const stage of ['message', 'conversation'])
+  browserTest(
+    `a delayed task discussion ${stage} cannot change the Inbox after navigation`,
+    async ({ page, base, send, owner, muse, api, signIn }) => {
+      const source = await send(owner, 'Plan the launch');
+      const { task } = await api('/tasks', owner.access_key, {
+        title: 'Review the launch',
+        thread_id: source.thread_id,
+        source_message_id: source.id,
+        requested_to: muse.principal.id,
+      });
+      await signIn();
+      await page.goto(base + '/#task=' + task.id);
+      const discussion = page.getByRole('button', { name: 'Original discussion' });
+      await discussion.waitFor();
+      await waitForAppIdle(page);
+      const held = await holdFirst(page, (request) => {
+        const url = new URL(request.url());
+        return stage === 'message'
+          ? url.pathname === '/api/v1/messages/' + source.id
+          : url.pathname === '/api/v1/team' && url.searchParams.get('order') === 'desc';
+      });
+      await discussion.click();
+      await held.reached;
+      await page.locator('#inbox-link').click();
+      await page.locator('#inbox-panel').waitFor();
+      await held.release(stage === 'message');
+      await waitForAppIdle(page);
+      assert.equal(new URL(page.url()).hash, '#view=inbox');
+      assert.ok(await page.locator('#workspace-error').isHidden());
+      assert.ok(await page.locator('#topic-panel').evaluate((node) => node.hidden));
+    },
+  );
+
 browserTest(
   'a late conversation response after switching conversations is dropped',
   { timeout: 60000 },

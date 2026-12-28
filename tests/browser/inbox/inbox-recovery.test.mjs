@@ -34,6 +34,10 @@ browserTest('retrying a lost Mark all read response never includes newer mail', 
   assert.equal((await feed(f)).unread_count, 0);
   const later = await note(f, 'After the click');
   await row(page, later).waitFor();
+  await page.locator('[data-inbox-filter=all]').click();
+  await row(page, later).waitFor();
+  await waitForAppIdle(page);
+  assert.ok(await retry.isVisible(), 'the failed read belongs to the identity, not the filter');
   await retry.click();
   await waitForAppIdle(page);
   const saved = await feed(f);

@@ -6,7 +6,7 @@ import { $ } from '../shared/dom.js';
 /**
  * @typedef {{accepted_by?:string|null,requested_to?:string|null,available_to_agents?:boolean}} Assignment
  * @typedef {{thread_id?:string|null,source_message_id?:string|null,post_to_chat?:{reply_to?:string}}} Context
- * @typedef {{task:Task|null,draft:Assignment & Context & {title:string,description?:string,expected_revision?:number},context:Context}} Editor
+ * @typedef {{task:Task|null,draft:Assignment & Context & {title?:string,description?:string,expected_revision?:number},context:Context}} Editor
  */
 const ANY_AGENT = 'any_agent';
 /** @param {Assignment|Task} task */
@@ -170,8 +170,8 @@ export function taskFields(form, { task, draft, context }, directory) {
   form.prepend(document.importNode($('template#task-editor-fields').content, true));
   const title = $('input#task-title-input', form);
   const description = $('textarea#task-description-input', form);
-  title.value = draft.title;
-  description.value = draft.description || '';
+  title.value = draft.title ?? task?.title ?? '';
+  description.value = draft.description ?? task?.description ?? '';
   const fit = () => {
     description.style.height = 'auto';
     description.style.height = description.scrollHeight + 'px';
@@ -182,17 +182,23 @@ export function taskFields(form, { task, draft, context }, directory) {
 
   const assignment = assignmentField(form, { task, draft, context }, directory);
   let baseRevision = draft.expected_revision || task?.revision;
+  // Keep only local edits in the draft and PATCH. Otherwise a title-only edit
+  // can overwrite a newer description after review or a reload.
+  function textChanges() {
+    const name = title.value.trim();
+    const details = description.value.trim();
+    return {
+      ...(name === task?.title ? {} : { title: name }),
+      ...(details === task?.description?.trim() ? {} : { description: details }),
+    };
+  }
   return {
     title,
     assignee: assignment.owner,
     refreshPeople: assignment.refreshPeople,
     unavailable: assignment.unavailable,
     data() {
-      const fields = {
-        title: title.value.trim(),
-        description: description.value.trim(),
-        ...assignment.changes(),
-      };
+      const fields = { ...textChanges(), ...assignment.changes() };
       if (task) return { ...fields, expected_revision: baseRevision };
       return {
         ...fields,
@@ -203,6 +209,11 @@ export function taskFields(form, { task, draft, context }, directory) {
     },
     /** @param {Task} latest */
     rebase(latest) {
+      const edits = textChanges();
+      title.value = edits.title ?? latest.title;
+      description.value = edits.description ?? latest.description;
+      fit();
+      task = latest;
       baseRevision = latest.revision;
       assignment.rebase(latest);
     },

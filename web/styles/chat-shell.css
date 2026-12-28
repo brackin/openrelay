@@ -41,7 +41,6 @@ body:has(#workspace:not([hidden])) > #main {
 }
 .workspace {
   container: workspace / size;
-  --sidebar-width: var(--rail-width);
   --thread-width: clamp(408px, 27.5vw, 440px);
   --workspace-heading-height: 48px;
   --pane-gutter: 20px;
@@ -53,17 +52,17 @@ body:has(#workspace:not([hidden])) > #main {
   --message-gap: var(--space-3);
   position: relative;
   display: grid;
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   height: 100%;
   min-height: 0;
   overflow: hidden;
 }
 .workspace.topic-open {
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--thread-width);
+  grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--thread-width);
 }
 .workspace:is(.inbox-open, .tasks-open, .waiting-open) {
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
 }
 .workspace:is(.inbox-open, .tasks-open, .waiting-open) :is(.conversation, .topic-panel) {
   display: none;

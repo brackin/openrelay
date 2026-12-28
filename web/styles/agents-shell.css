@@ -385,23 +385,26 @@ html {
   text-wrap: pretty;
   margin-left: calc(var(--setting-track) + var(--setting-gap));
 }
+.show-archived,
+.show-disabled,
 .cli-self-update {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  min-height: 32px;
-  font-size: var(--text-base);
-  line-height: var(--leading-normal);
+  gap: var(--space-1-5);
+  min-height: var(--control-height);
   cursor: pointer;
 }
+.cli-self-update {
+  display: flex;
+  gap: var(--space-2);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+}
+.show-archived input,
+.show-disabled input,
 .cli-self-update input {
   margin: 0;
   accent-color: var(--accent);
-}
-@media (max-width: 720px), (pointer: coarse) {
-  .cli-self-update {
-    min-height: var(--touch-target);
-  }
 }
 .skill-meta,
 .icon-upload {

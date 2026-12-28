@@ -3,7 +3,7 @@
 // conversation, opening and closing a reply thread, and the phone navigation drawer. Leaving a
 // transcript bumps state.selection and opening or closing a thread bumps state.branchSelection,
 // so async work that started before can tell it no longer applies.
-/** @import { Branch, Chat, ChatState, FeedPosition, Pending, ViewName } from './chat-state.js' */
+/** @import { Chat, ChatState, FeedPosition, Pending, ViewName } from './chat-state.js' */
 import { emptyHistory } from './paged-feed.js';
 import { $, el, setPageTitle } from '../shared/dom.js';
 import {
@@ -376,17 +376,13 @@ function focusTopicHeading() {
   heading.tabIndex = -1;
   heading.focus({ preventScroll: true });
 }
-// The thread that is already open: focused when asked, and loaded if its first load failed.
-/** @param {Chat} chat @param {boolean} focus */
-async function reopenTopic(chat, focus) {
-  if (focus) focusTopicHeading();
-  if (!(/** @type {Branch} The open thread. */ (chat.state.branch).loaded))
-    await loadOpenedTopic(chat, focus);
-}
 // The first page of the thread just opened. A link can name a thread that isn't in this
 // conversation; its panel closes again, since every later sync would fail on it.
 /** @param {Chat} chat @param {boolean} focus */
 async function loadOpenedTopic(chat, focus) {
+  const { branch } = chat.state;
+  if (!branch || branch.loaded) return;
+  if (branch.busy) return branch.settled;
   try {
     await loadBranch(chat, 'initial');
   } catch (error) {
@@ -404,7 +400,6 @@ async function loadOpenedTopic(chat, focus) {
 function startBranch({ state, receipts, reactions }, id, position) {
   receipts.invalidate();
   reactions.invalidate();
-  state.branchSelection++;
   state.rootStatusDirty = true;
   state.branch = {
     ...emptyHistory(),
@@ -445,7 +440,12 @@ export async function openTopic(chat, id, { hash = true, focus = false } = {}) {
       thread: state.selected,
       known: state.feed.items.get(id),
     });
-  if (state.branch?.root.id === id) return reopenTopic(chat, focus);
+  // A second jump can pick a different search result in this same thread.
+  state.branchSelection++;
+  if (state.branch?.root.id === id) {
+    if (focus) focusTopicHeading();
+    return loadOpenedTopic(chat, focus);
+  }
   const position = captureFeedPosition(state, id);
   startBranch(chat, id, position);
   showTopicLoading(chat, focus);

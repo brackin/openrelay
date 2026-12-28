@@ -7,6 +7,7 @@ import { button } from './task-controls.js';
 import { ACTIONS, permits } from './task-actions.js';
 import { taskFields } from './task-editor.js';
 import { editorRoster } from './task-roster.js';
+import { readTask } from './task-refresh.js';
 import { getChatMotion } from '../chat/chat-motion.js';
 import { unauthorized } from '../shared/api-client.js';
 import { submitKeys, submitKeyNames } from '../shared/submit-shortcut.js';
@@ -35,12 +36,14 @@ function controls(node) {
   );
 }
 
-/** @param {HTMLDialogElement} node @param {boolean} uncertain */
-function restoreControls(node, uncertain) {
+/** @param {Dialog} parts @param {boolean} uncertain @param {boolean} conflict */
+function restoreControls({ node, submit, retryOnly }, uncertain, conflict) {
   for (const control of controls(node)) {
     control.disabled =
       control.tagName !== 'BUTTON' && (uncertain || control.dataset.locked === 'true');
   }
+  submit.textContent = uncertain ? 'Retry save' : 'Save';
+  submit.disabled = conflict || (retryOnly && !uncertain);
 }
 /** @typedef {ReturnType<TaskDialogs['dialogShell']>} Dialog */
 /** @param {Dialog} parts @param {string} label @param {{input:HTMLElement,id:string}} field */
@@ -63,7 +66,7 @@ export class TaskDialogs {
   /** @type {HTMLElement|null} */ opener = null;
   /**
    * @param {{api:Api,getStore:()=>Store|null,directory:TaskDirectory,
-   * tell:(message:string,error?:boolean)=>void,onReviewed:()=>void,onSaved:(response:SavedTask)=>void,onConflict:()=>void}} options
+   * tell:(message:string,error?:boolean)=>void,onPendingChange:()=>void,onSaved:(response:SavedTask)=>void,onConflict:()=>void}} options
    */
   constructor(options) {
     this.options = options;
@@ -115,17 +118,15 @@ export class TaskDialogs {
       this.dismiss();
     });
     document.body.append(node);
-    return { node, form, error, submit };
+    return { node, form, error, submit, retryOnly: false };
   }
   /** @param {Dialog} parts @param {ApiError} reason @param {{uncertain:boolean, review?:()=>Promise<void>}} options */
   async recover(parts, reason, { uncertain, review }) {
-    const { node, error, submit } = parts;
+    const { node, error } = parts;
     if (!node.isConnected) return this.options.tell(reason.message, true);
     const conflict = reason.status === 409 && !uncertain;
-    restoreControls(node, uncertain);
+    restoreControls(parts, uncertain, conflict);
     explain(parts, failureMessage(reason, uncertain, Boolean(review)));
-    submit.textContent = uncertain ? 'Retry save' : 'Save';
-    submit.disabled = conflict;
     if (!uncertain && reason.code === 'invalid_task_context') this.refreshEditor?.(true);
     if (!conflict || !review) return;
     try {
@@ -149,7 +150,7 @@ export class TaskDialogs {
     parts.form.addEventListener('submit', (event) => {
       event.preventDefault();
       if (this.busy || store !== this.options.getStore() || parts.node !== this.dialog) return;
-      const run = store.pending() || !build ? () => store.retry() : build();
+      const run = store.pending() ? () => store.retry() : build?.();
       if (run) void this.finishWrite(parts, run, review);
     });
     this.present(parts, focus);
@@ -177,18 +178,19 @@ export class TaskDialogs {
       this.dismiss({ force: true });
       this.options.onSaved(response);
     } catch (reason) {
-      if (this.options.getStore() !== store || unauthorized(reason)) return;
+      if (this.options.getStore() !== store) return;
+      this.busy = false;
+      if (unauthorized(reason)) return;
+      this.options.onPendingChange();
       await this.recover(parts, reason, { uncertain: Boolean(store.pending()), review });
-      if (reason.status === 409 && this.options.getStore() === store) this.options.onConflict();
-    } finally {
-      if (this.options.getStore() === store) this.busy = false;
+      if (reason.status === 409 && this.dialog === parts.node) this.options.onConflict();
     }
   }
   /** @param {Dialog} parts @param {string} taskId @param {(latest: Task, close: () => void) => Node[]} choices
    */
   async review({ node, error }, taskId, choices) {
     const store = this.options.getStore(),
-      latest = (await this.options.api('/tasks/' + taskId)).task;
+      latest = await readTask(this.options.api, taskId);
     if (store !== this.options.getStore() || !node.isConnected) return;
     node.querySelector('.task-conflict-review')?.remove();
     const section = el('section', 'task-conflict-review');
@@ -275,8 +277,8 @@ export class TaskDialogs {
       store,
       review: reviewLatest,
       build: () => {
+        if (!fields.title.value.trim()) return fields.title.focus();
         const payload = fields.data();
-        if (!payload.title) return fields.title.focus();
         saveDraft();
         return () =>
           store.mutate(task ? '/tasks/' + task.id : '/tasks', payload, {
@@ -341,7 +343,7 @@ export class TaskDialogs {
         return;
       }
       this.dismiss();
-      this.options.onReviewed();
+      this.options.onPendingChange();
     });
     this.present(parts, parts.submit);
   }
@@ -356,6 +358,7 @@ export class TaskDialogs {
       attempt.path,
     );
     const parts = this.dialogShell('Finish your last change', source, 'Retry save');
+    parts.retryOnly = true;
     parts.error.before(
       el(
         'p',

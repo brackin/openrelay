@@ -1,6 +1,6 @@
 // @ts-check
 // Settings → Workspace. The Settings session owns identity.
-import { createAppExperience } from '../shared/pwa.js';
+import { wireInstall } from '../shared/pwa.js';
 import { disableControls, renderRows, tree } from './settings-content.js';
 import { issueCredential, restoreRequests } from './credential-requests.js';
 import { exportHistory } from './history-export.js';
@@ -340,13 +340,9 @@ function singleClick(selector, work) {
 }
 /** @param {() => void} onSignOut */
 export function init(onSignOut) {
-  createAppExperience({
-    settingsButton: $('#install-app-settings'),
-    banner: $('#connection-banner'),
-    showHelp: (title, description) => {
-      openModal(title, description);
-      $('#modal-submit').textContent = 'Close';
-    },
+  wireInstall($('button#install-app-settings'), (title, description) => {
+    openModal(title, description);
+    $('#modal-submit').textContent = 'Close';
   });
   wireSignOut(() =>
     attempt(async () => {
