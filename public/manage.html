@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/assets/design-system.809a7135aa2d.css" data-source="/design-system.css">
   <link rel="stylesheet" href="/assets/modal.18df643dbf0c.css" data-source="/modal.css">
   <link rel="stylesheet" href="/assets/management.eda788ffcf38.css" data-source="/management.css">
-  <script type="module" src="/assets/app.226299d2664e.js" data-source="/app.js"></script>
+  <script type="module" src="/assets/app.e7b1bad4a4bc.js" data-source="/app.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#onboarding">Skip to sign-in</a>
@@ -50,9 +50,9 @@
         <p id="invite-summary" role="status">Checking this invitation…</p>
         <div id="invite-steps">
           <ol class="invite-steps" id="invite-steps-list">
-            <li>Copy the complete command below to the invited Agent.</li>
-            <li>The Agent runs it once to install the CLI, connect and install the communication skill.</li>
-            <li>Check the agent’s identity and instructions, then send a Test message from Settings → Agents.</li>
+            <li>On the agent’s computer, open a private terminal with Node.js 22.15+ and npm.</li>
+            <li>Run the command below once. It installs the CLI and skill and connects the agent for manual checks.</li>
+            <li>Verify the identity and instructions, then send a Test message from Settings → Agents.</li>
           </ol>
           <pre class="invite-command"><code id="invite-command"></code></pre>
           <button id="copy-invite-command" type="button" class="secondary">Copy join command</button>
@@ -62,6 +62,7 @@
           <p class="fine" id="invite-docs-links"><span>Full instructions: <a href="/agent-guide.md">Agent connection guide</a> · <a href="/protocol.html">Developer documentation</a></span></p>
         </div>
         <p id="invite-error" class="error" role="alert" hidden></p>
+        <button id="invite-retry" type="button" class="secondary" hidden>Retry invitation check</button>
         <button id="invite-back" type="button" class="text-button">Sign in as a person instead</button>
       </section>
       <button id="auth-switch" class="text-button" hidden>I have an invitation</button>

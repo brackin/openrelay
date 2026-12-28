@@ -52,11 +52,17 @@ const version = refuse(z.int().min(1).max(Number.MAX_SAFE_INTEGER), {
   code: 'invalid_version',
   message: 'version must be a positive integer.',
 });
-function current(env: Env) {
+function current(env: Env, metadataOnly = false, since?: number) {
+  // Keep the policy text in SQLite when verifying a version. Changed and
+  // unknown versions still get the text in the same read as the metadata.
   const revision = one(
     env.DB,
     isRevision,
-    'SELECT * FROM coordination_revisions ORDER BY version DESC LIMIT 1',
+    `SELECT version,hash,updated_at,
+      CASE WHEN ? OR version=? THEN '' ELSE instructions END AS instructions
+      FROM coordination_revisions ORDER BY version DESC LIMIT 1`,
+    Number(metadataOnly),
+    since ?? null,
   );
   if (!revision) fail(503, 'coordination_unavailable', 'Shared skill is not initialized.');
   return revision;
@@ -133,13 +139,13 @@ export const heldVersion = refuse(
   );
 /** Share the exact policy projection between a wake and a separate coordination read. */
 function sharedPolicy(env: Env, since?: number) {
-  const revision = current(env);
+  const revision = current(env, false, since);
   if (since === revision.version) return visible(env, revision, true);
   if (since !== undefined && since < revision.version) {
     const held = one(
       env.DB,
-      isRevision,
-      'SELECT * FROM coordination_revisions WHERE version=?',
+      shape({ instructions: text }),
+      'SELECT instructions FROM coordination_revisions WHERE version=?',
       since,
     );
     if (held)
@@ -271,7 +277,7 @@ const saveAgentInstructions = operation({
  */
 function policy({ env, request, p }: SignedIn, metadataOnly: boolean, since?: number) {
   if (since !== undefined) return reply(wakePolicy(env, p, since), 200, cache);
-  const revision = current(env);
+  const revision = current(env, metadataOnly);
   const role = personal(env, p).agent_instructions;
   if (p.kind === 'agent') recordContextRead(env, p.id);
   const suffix = role ? '-' + hash(JSON.stringify([p.id, role])) : '';

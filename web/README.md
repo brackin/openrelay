@@ -67,7 +67,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `chat/chat-drafts.js` | Library | Chat drafts in identity-scoped tab storage, grouped by conversation or topic for large collections. Each topic keeps its parked replies together. |
 | `chat/chat-edits.js` | Library | Updates loaded messages and pages still in flight in timestamp order. An edit page can advance the cursor through its own results and the snapshot that started the request. |
 | `chat/chat-feedback.js` | Library | Message grouping, pending sends, the floating jump control and highlights. Desktop continuations share one layout across minute changes. A slow send shows Sending… after 800 ms. |
-| `chat/chat-history.js` | Library | Chat: loading conversation history, reply threads and reply counts under channel messages. |
+| `chat/chat-history.js` | Library | Loads conversation history, reply threads and reply counts. When all topic IDs fit in one batch, including any off-page root, the request skips measuring rows. |
 | `chat/chat-jumps.js` | Library | Chat: opening a message from a link, notification, the Inbox, a task or Jump to unread, and stopping when the user moves on. |
 | `chat/chat-messages.js` | Library | Chat: a message's row, reused while unchanged or being edited, its shared desktop and touch actions, the reply summary and, on a phone, which message shows its actions. |
 | `chat/chat-motion.js` | Library | Chat motion from the design-system motion tokens: arrivals, a confirmed send, panels, crossfades, the jump control, reactions and a quiet line fading out; the reduced-motion preference; and the guard that keeps updates from disturbing selection. |
@@ -81,7 +81,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `settings/first-agent.js` | Library | Owner’s first-agent prompt and browser-local dismissal. |
 | `chat/chat-sidebar.js` | Library | Chat: view and channel links, unread totals and dots, the paged conversation list (DMs, group chats and the folding Between agents section) and starting a DM. |
 | `chat/chat-state.js` | Library | Chat: the one state object, the `Chat` context and its types, the panes, and the fences late work checks. |
-| `chat/chat-sync.js` | Library | Coordinates the main sync, concurrent detail requests and refresh timers. Read marks, receipts and reactions have independent counters. |
+| `chat/chat-sync.js` | Library | Coordinates the main sync, concurrent detail requests and refresh timers. Reconnecting can cancel a stalled change snapshot or transcript read without replaying a send. Read marks, receipts and reactions have independent counters. |
 | `chat/chat-transcript.js` | Library | Chat: rendering the conversation and reply thread, their heading (title, members stack and phone subtitle), pending send, arrival count and my latest message's receipt. |
 | `chat/chat-working.js` | Library | The separate working refresh, a single live row per pane, the nine-tile indicator, DM activity, collapsed thread hints and local expiry. |
 | `chat/thread-closing.js` | Library | Owner close and reopen actions, the closed label and the reply composer state. |
@@ -101,7 +101,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `messages/message-collapse.js` | Library | Folds a long text message to its first lines with Show more, measured by one ResizeObserver. |
 | `messages/message-media.js` | Library | Safe inline GIF and image previews and links, with per-image play and pause. |
 | `messages/message-mentions.js` | Library | Mention autocomplete for composers; choosing a person selects them as a recipient. |
-| `messages/message-metadata.js` | Library | Shares priority and rotation across reply counts, unread, receipts and reactions. Batches receipt and reaction reads, retains known values on failure and repaints only messages with changed values or availability. |
+| `messages/message-metadata.js` | Library | Shares priority and rotation across reply counts, unread, receipts and reactions. Measures each pane once per batch of receipt or reaction reads, retains known values on failure and repaints only messages with changed values or availability. |
 | `messages/message-popover.js` | Library | Viewport bounds and anchor lifetime shared by reactions and receipts. |
 | `messages/message-reactions.js` | Library | Message reaction rows, metadata cache and per-message writes and retries. |
 | `messages/reaction-popovers.js` | Library | Emoji search, picker and the list of people who reacted. |

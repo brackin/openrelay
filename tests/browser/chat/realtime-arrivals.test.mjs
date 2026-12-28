@@ -125,20 +125,29 @@ browserTest(
   },
 );
 
-for (const drop of ['offline', 'stream'])
+for (const [drop, stalledRead] of [
+  ['offline', 'snapshot'],
+  ['stream', 'snapshot'],
+  ['stream', 'history'],
+])
   browserTest(
-    `chat recovers from a stalled snapshot without repeating a send (${drop})`,
+    `chat recovers from a stalled ${stalledRead} without repeating a send (${drop})`,
     { timeout: 30000 },
     async ({ page, app, start, send, muse }) => {
       let stream,
+        blocked = false,
         snapshots = 0,
         posts = 0;
       const stalled = Promise.withResolvers();
       app.server.prependListener('request', (request, response) => {
         if (request.url.startsWith('/api/v1/browser/events?')) stream = response;
-        if (!posts || request.url !== '/api/v1/browser/changes') return;
-        snapshots++;
-        if (snapshots > 1) return;
+        if (!posts) return;
+        const snapshot = request.url === '/api/v1/browser/changes';
+        if (snapshot) snapshots++;
+        const target =
+          stalledRead === 'snapshot' ? snapshot : request.url.startsWith('/api/v1/team?order=asc');
+        if (blocked || !target) return;
+        blocked = true;
         // Leave the original HTTP connection open even after the stream goes away.
         response.end = () => response;
         stalled.resolve();

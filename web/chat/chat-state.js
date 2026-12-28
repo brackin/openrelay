@@ -69,7 +69,7 @@ export const TEAM_THREAD_ID = 'thr_team';
  *   working: Working, questions: Questions, edits: EditsLane, ownBrowserReads: bigint }} IdentityState
  * The page's own state, which outlives identities.
  * @typedef {{ epoch: number, selection: number, branchSelection: number, pending: Pending | null, signIn: AbortController | null, changeQueued: boolean,
- *   snapshotRead: { controller: AbortController, interrupted: boolean } | null,
+ *   syncRead: { controller: AbortController, interrupted: boolean } | null,
  *   liveTimer: number | null, rootStatusDirty: boolean, visibleDirty: boolean, presence: Map<string, import('../settings/agent-activity.js').Presence>, presenceAvailable: boolean,
  *   presenceObservedAt: string | null, presenceReceivedAt: number, activityRenderedAt: number,
  *   presencePending: { stale: boolean } | null, presenceRequestedAt: number }} PageState
@@ -216,7 +216,7 @@ export function createChatState() {
     pending: null,
     signIn: null,
     changeQueued: false,
-    snapshotRead: null,
+    syncRead: null,
     liveTimer: null,
     rootStatusDirty: false,
     visibleDirty: false,

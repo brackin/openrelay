@@ -6,7 +6,7 @@ import { mkdir, chmod } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { migrate, openDatabase } from './sqlite.mjs';
-import { serveAsset } from './assets.mjs';
+import { publicAssets } from './assets.mjs';
 import { NativeWakeDispatcher } from './wake-dispatcher.mjs';
 import { McpEventsService } from './mcp-events.mjs';
 import { AgentEventsService, BrowserEventsService } from './sse-hub.mjs';
@@ -134,7 +134,9 @@ async function streamEvents(response, outgoing, streams) {
   try {
     // isEventStream() checked that the response has a body.
     const body = /** @type {import('node:stream/web').ReadableStream} */ (response.body);
-    await pipeline(Readable.fromWeb(body), outgoing);
+    // Let the hub's bounded event queue absorb backpressure. Node's default
+    // read-ahead would pull thousands of frames while the response waits for drain.
+    await pipeline(Readable.fromWeb(body, { highWaterMark: 0 }), outgoing);
   } finally {
     streams.delete(outgoing);
   }
@@ -370,7 +372,7 @@ export async function createApplication({
     MCP_EVENTS: events,
     BROWSER_EVENTS: browsers,
     AGENT_EVENTS: agentEvents,
-    ASSETS: { fetch: (/** @type {Request} */ request) => serveAsset(request, assetsDirectory) },
+    ASSETS: publicAssets(assetsDirectory),
   };
   /** @type {Set<Promise<void>>} */
   const handlers = new Set();

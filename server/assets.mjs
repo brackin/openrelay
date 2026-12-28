@@ -1,7 +1,7 @@
 // @ts-check
 // Allowlisted static public asset server: precompressed Brotli/gzip negotiation and content-ETag caching.
-import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { hash } from 'node:crypto';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /** @type {Record<string, string>} */
@@ -59,36 +59,59 @@ function acceptedVariants(header) {
 }
 
 /** @param {string} path @param {string | null} header */
-async function readAsset(path, header) {
+async function openAsset(path, header) {
   for (const { encoding, suffix } of acceptedVariants(header)) {
     try {
-      return { bytes: await readFile(path + suffix), encoding };
+      return { file: await open(path + suffix), path: path + suffix, encoding };
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
   }
-  return { bytes: await readFile(path), encoding: undefined };
+  return { file: await open(path), path, encoding: undefined };
 }
 
 // A compressing proxy may weaken the tag or add an encoding suffix; both name the same bytes.
 /** @param {string | null} header @param {string} etag */
 const etagMatches = (header, etag) =>
-  header?.split(',').some(
-    (tag) =>
-      tag
-        .trim()
-        .replace(/^W\//, '')
-        .replace(/-(?:gzip|zstd|br)"$/, '"') === etag,
-  );
+  header?.split(',').some((tag) => {
+    const value = tag.trim().replace(/^W\//, '');
+    return value === etag || value.replace(/-(?:gzip|zstd|br)"$/, '"') === etag;
+  });
 
-// Content-hashed bundles never change under one name, so browsers keep them. Everything
-// else revalidates with a content ETag: an unchanged file costs a 304, not a download.
+// Keep only validators, scoped to this server. Check the opened variant so a
+// replacement at the same path cannot mix one file's metadata with another's bytes.
+/** @typedef {Map<string, string>} Validators */
 /**
- * @param {Request} request @param {Buffer} bytes
+ * @param {Request} request @param {Awaited<ReturnType<typeof openAsset>>} variant
+ * @param {Validators} validators
+ */
+async function readAsset(request, { file, path }, validators) {
+  const condition = request.headers.get('If-None-Match');
+  // An unconditional GET always needs the body. Start it alongside the metadata read.
+  const [stat, body] = await Promise.all([
+    file.stat({ bigint: true }),
+    request.method === 'GET' && !condition ? file.readFile() : null,
+  ]);
+  const version = [path, stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/');
+  const cached = !body && validators.get(version);
+  if (cached && (request.method === 'HEAD' || etagMatches(condition, cached)))
+    return { etag: cached, bytes: null };
+
+  const bytes = body ?? (await file.readFile());
+  const etag = '"' + hash('sha256', bytes, 'base64url').slice(0, 27) + '"';
+  validators.set(version, etag);
+  if (validators.size > 128) {
+    const oldest = validators.keys().next();
+    if (!oldest.done) validators.delete(oldest.value);
+  }
+  return { etag, bytes };
+}
+
+/**
+ * @param {Request} request @param {Awaited<ReturnType<typeof readAsset>>} asset
  * @param {{ type: string, immutable: boolean, encoding?: string }} kind
  */
-function assetResponse(request, bytes, { type, immutable, encoding }) {
-  const etag = '"' + createHash('sha256').update(bytes).digest('base64url').slice(0, 27) + '"';
+function assetResponse(request, { etag, bytes }, { type, immutable, encoding }) {
   const headers = {
     'Content-Type': type,
     ...(immutable ? { Vary: 'Accept-Encoding' } : {}),
@@ -101,8 +124,17 @@ function assetResponse(request, bytes, { type, immutable, encoding }) {
   return new Response(request.method === 'HEAD' ? null : bytes, { headers });
 }
 
-/** @param {Request} request @param {string} assetsDirectory */
-export async function serveAsset(request, assetsDirectory) {
+/** @param {string} assetsDirectory */
+export function publicAssets(assetsDirectory) {
+  /** @type {Validators} */
+  const validators = new Map();
+  return {
+    fetch: (/** @type {Request} */ request) => serveAsset(request, assetsDirectory, validators),
+  };
+}
+
+/** @param {Request} request @param {string} assetsDirectory @param {Validators} validators */
+async function serveAsset(request, assetsDirectory, validators) {
   if (!['GET', 'HEAD'].includes(request.method))
     return new Response('Method not allowed.', { status: 405 });
   const pathname = new URL(request.url).pathname;
@@ -115,11 +147,16 @@ export async function serveAsset(request, assetsDirectory) {
     const path = join(assetsDirectory, filename);
     const immutable = GENERATED_ASSET.test(name);
     const kind = { type: types[extension], immutable };
-    const { bytes, encoding } = await readAsset(
+    const variant = await openAsset(
       path,
       immutable ? request.headers.get('Accept-Encoding') : null,
     );
-    return assetResponse(request, bytes, { ...kind, encoding });
+    try {
+      const asset = await readAsset(request, variant, validators);
+      return assetResponse(request, asset, { ...kind, encoding: variant.encoding });
+    } finally {
+      await variant.file.close();
+    }
   } catch (error) {
     if (['ENOENT', 'EISDIR'].includes(error.code)) return notFound();
     throw error;

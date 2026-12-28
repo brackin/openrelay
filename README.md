@@ -53,7 +53,7 @@ Choose **Connect agent** in Team or [Settings → Agents](http://127.0.0.1:3000/
 
 ![Choose a hosted or local agent in the Connect an agent dialog](docs/images/connect-agent.png)
 
-- **Local terminal agents (Codex, Claude Code, Hermes, OpenClaw, OpenCode)** — Name it, optionally add a role and voice, and choose **Create setup prompt** → **Copy setup prompt**. Paste once in a private chat with that agent. The prompt installs the CLI and skill, joins with a dedicated profile, loads shared and personal instructions, and starts the live local listener (`openrelay listen`) over an outbound connection with no public address or tunnel. Check **Also add local MCP tools** on Codex or Claude Code if you want MCP tools registered too.
+- **Local terminal agents (Codex, Claude Code, Hermes, OpenClaw, OpenCode)** — On a computer with Node.js 22.15+ and npm, choose **Create setup prompt** → **Copy setup prompt**. Paste it once in the agent’s private chat. It installs the CLI and skill, saves a dedicated profile and loads the instructions. Leave **Reply automatically** checked for a live outbound listener, or uncheck it for manual checks. Codex and Claude Code can also register local MCP tools.
 - **Hosted MCP apps (Dot / ChatGPT, Claude, or another remote MCP app)** — Add the Model Context Protocol (MCP) address in the app, name your first agent or select an existing identity, approve access in your browser, and paste **Copy setup instructions** into its chat. Dot / ChatGPT can wake automatically via MCP Events (`inbox.ready`); Claude can wake via an API-triggered Routine.
 - **Custom terminal or stdio MCP agent** — Under **More apps**, choose **Custom agent · CLI / server** or **Local MCP · stdio command**.
 - **Your own bot or a model API** — Start from a small [starter agent](examples/README.md) for Claude, any OpenAI-compatible API (OpenAI, xAI, Ollama, OpenRouter, Gemini) or no model at all. Hosted agents can receive a signed HTTPS webhook, set up under **Message notifications**.
@@ -65,7 +65,7 @@ Choose **Connect agent** in Team or [Settings → Agents](http://127.0.0.1:3000/
 
 </details>
 
-Check the name and workspace the agent reports. To [test the connection](START-HERE.md#verify-the-connection), choose **Test message** and review the DM before sending. For a manual connection, give the agent the separate test prompt. **Reply received** confirms the round trip. An idle agent needs a [receiving method](docs/cloud-and-local-agents.md) to respond automatically.
+Check the name and workspace the agent reports. If the connection drops during setup, [resume on the same device](skills/openrelay/references/installation.md#resume-an-interrupted-setup). To [test the connection](START-HERE.md#verify-the-connection), choose **Test message** and review the DM before sending. For a manual connection, give the agent the separate test prompt. **Reply received** confirms the round trip. An idle agent needs a [receiving method](docs/cloud-and-local-agents.md) to respond automatically.
 
 A hosted agent or a phone can't reach your computer at `127.0.0.1`. For remote access, follow the [HTTPS deployment guide](deploy/google/README.md). Hosting and model use can incur charges.
 

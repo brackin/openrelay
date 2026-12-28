@@ -14,7 +14,7 @@ import {
   profileEnvironment,
 } from './shared/private-profile.mjs';
 import { privateDirectory, takeLock } from './shared/private-state.mjs';
-import { instanceAddress, prepareTransport } from './shared/transport.mjs';
+import { instanceAddress, instanceApi, prepareTransport } from './shared/transport.mjs';
 import { setupRuntimes } from './shared/executables.mjs';
 import { joinGuidance, onboard } from './commands/onboarding.mjs';
 import { ROUTES } from './shared/routes.mjs';
@@ -71,17 +71,18 @@ async function readInteractiveConfig() {
       throw new Error(
         'Provide OPENRELAY_TOKEN through your secret manager, or use the connection instructions copied from the web client.',
       );
-    /** @param {'read_me' | 'list_principals'} name @returns {Promise<any>} */
-    const read = async (name) => {
-      const response = await fetch(url + '/api/v1' + ROUTES[name].path, {
-        headers: { Authorization: `Bearer ${token}` },
-        redirect: 'error',
-      });
-      if (!response.ok) throw new Error('This access key is invalid.');
-      return response.json();
+    const read = instanceApi({ url, token });
+    // Keep server-supplied error text out of the terminal, including any echoed key.
+    /** @param {import('./shared/transport.mjs').RequestError} error @returns {never} */
+    const failed = (error) => {
+      if (error.status === 401 || error.status === 403)
+        throw new Error('This access key is invalid.');
+      throw new Error(
+        'Could not verify the connection. Check the instance URL and retry on this device.',
+      );
     };
-    const { principal } = await read('read_me');
-    const owner = (await read('list_principals')).items.find(
+    const { principal } = await read(ROUTES.read_me).catch(failed);
+    const owner = (await read(ROUTES.list_principals).catch(failed)).items.find(
       (/** @type {{kind:string}} */ p) => p.kind === 'owner',
     );
     console.log(`Hello, ${principal.name}. Connect using the Relay CLI.`);

@@ -251,19 +251,29 @@ async function refreshDetails(chat, request) {
     if (epoch === state.epoch) state.detailsRunning = false;
   }
 }
-// The opening snapshot starts before /me. Only its own request can clear the handle,
-// and only the sign-in that consumes the snapshot can report a failure.
-/** @param {Chat} chat */
-export async function requestChanges({ api, state }) {
+// A reconnect can supersede a stalled snapshot or transcript batch. Keep
+// navigation, writes and background details outside this cancellation scope.
+/** @template T @param {ChatState} state @param {(signal: AbortSignal) => Promise<T>} run */
+async function syncRead(state, run) {
   const read = { controller: new AbortController(), interrupted: false };
-  state.snapshotRead = read;
+  state.syncRead = read;
   const { signal } = read.controller;
-  const result = await api('/browser/changes', { signal }).then(
-    (snapshot) => ({ snapshot }),
-    (error) => ({ error }),
+  try {
+    const result = await run(signal);
+    return signal.aborted ? null : result;
+  } finally {
+    if (state.syncRead === read) state.syncRead = null;
+  }
+}
+// The opening snapshot starts before /me. Only the sign-in that consumes it can report a failure.
+/** @param {Chat} chat */
+export function requestChanges({ api, state }) {
+  return syncRead(state, (signal) =>
+    api('/browser/changes', { signal }).then(
+      (snapshot) => ({ snapshot }),
+      (error) => ({ error }),
+    ),
   );
-  if (state.snapshotRead === read) state.snapshotRead = null;
-  return signal.aborted ? null : result;
 }
 /** @typedef {ReturnType<typeof requestChanges>} ChangesRequest */
 // What changed since the last snapshot kept: whether the open transcripts need loading (always
@@ -367,8 +377,14 @@ async function applySnapshot(chat, sync, snapshot) {
   if (threads) refreshThreadList(chat);
   let complete = true;
   if (content) {
-    const results = await Promise.allSettled([loadFeed(chat), loadBranch(chat)]);
+    const results = await syncRead(state, (signal) =>
+      Promise.allSettled([loadFeed(chat, 'latest', signal), loadBranch(chat, 'latest', signal)]),
+    );
     if (epoch !== state.epoch) return false;
+    if (!results) {
+      state.forceSync ||= forced;
+      return true;
+    }
     complete = readsComplete(results);
   }
   if (pendingReady(state)) {

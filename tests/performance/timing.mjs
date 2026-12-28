@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+
 // Wall time includes descheduling. Track the event-loop thread's CPU separately.
 export function timer() {
   const cpu = process.threadCpuUsage();
@@ -34,4 +36,21 @@ export async function measure(operation, check, { warmup = 3, samples = 11, prep
     }
   }
   return { first, median: { wall_ms: medianMs(wall), cpu_ms: medianMs(cpu) } };
+}
+
+// Record the actual fixture runtime and validate every authenticated read outside its timer.
+export function apiReporter({ db, call }, rounds = { warmup: 5, samples: 31 }) {
+  const { sqlite } = db.prepare('SELECT sqlite_version() AS sqlite').get();
+  console.log(JSON.stringify({ node: process.version, sqlite, ...rounds }));
+  return async (label, path, check, options) => {
+    const { median } = await measure(
+      () => call(path, options),
+      ({ status, data }) => {
+        assert.equal(status, 200);
+        check(data);
+      },
+      rounds,
+    );
+    console.log(JSON.stringify({ label, ...median }));
+  };
 }

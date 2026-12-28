@@ -4,22 +4,21 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { nativeBrowserFixture, waitForAppIdle } from '../helpers/native-browser.mjs';
 
-// Let the native server handle each request. Withhold one snapshot on its original
-// socket, or slow down delivery of the two reads on the path to a new Team row.
-function network(server, slow) {
+// Withhold one snapshot or transcript on its original socket, or slow down both reads.
+function network(server, mode) {
   let stream, stall;
   const snapshots = [];
+  const slow = mode.includes('slow');
+  const heldPath = mode.includes('transcript') ? '/api/v1/team' : '/api/v1/browser/changes';
   server.prependListener('request', (request, response) => {
     const path = request.url.split('?')[0];
     if (path === '/api/v1/browser/events') stream = response;
-    if (path === '/api/v1/browser/changes') {
-      snapshots.push(performance.now());
-      if (stall) {
-        response.end = () => response;
-        stall.resolve();
-        stall = null;
-        return;
-      }
+    if (path === '/api/v1/browser/changes') snapshots.push(performance.now());
+    if (stall && path === heldPath) {
+      response.end = () => response;
+      stall.resolve();
+      stall = null;
+      return;
     }
     if (slow && ['/api/v1/browser/changes', '/api/v1/team'].includes(path)) {
       const end = response.end.bind(response);
@@ -55,7 +54,7 @@ function watchMarker() {
 async function measure(t, mode) {
   const f = await nativeBrowserFixture(t);
   assert.match(f.base, /^http:\/\/127\.0\.0\.1:/);
-  const link = network(f.app.server, mode.includes('slow'));
+  const link = network(f.app.server, mode);
   const { page } = f;
   for (let i = 0; i < 20; i++) await f.send(f.owner, 'Preparation item ' + i);
   await f.start();
@@ -97,5 +96,6 @@ for (const mode of [
   'offline stalled slow',
   'stream',
   'stream stalled',
+  'stream stalled transcript',
 ])
   test(mode, { timeout: 65000 }, (t) => measure(t, mode));

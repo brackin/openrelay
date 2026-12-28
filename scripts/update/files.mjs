@@ -3,7 +3,7 @@
 // staged beside the files they replace and checked with node --check, then moved into place one
 // atomic rename each, restoring the previous files if any rename fails.
 import { writeState } from '../shared/private-state.mjs';
-import { createHash, randomBytes } from 'node:crypto';
+import { hash, randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
 import { basename, dirname, join } from 'node:path';
@@ -11,11 +11,22 @@ import { chmod, copyFile, link, mkdir, rename, rm, stat, writeFile } from 'node:
 
 /** The largest download update accepts. */
 export const maximumDownload = 25 * 1024 * 1024;
+/** @import {Artifact} from './manifest.mjs' */
+
+/** Verify the standalone bytes even when they came from the package archive.
+ * @param {Artifact} artifact @param {Buffer | undefined} bytes */
+export function checkedBytes(artifact, bytes) {
+  if (bytes?.length !== artifact.bytes || hash('sha256', bytes) !== artifact.sha256)
+    throw new Error(
+      `The download of ${artifact.path} did not match the instance’s sha256 checksum. Nothing was changed.`,
+    );
+  return bytes;
+}
 
 /**
  * One download from the saved instance, accepted only with the release's size and sha256.
  * @param {string} instance
- * @param {{path:string,bytes:number,sha256:string}} artifact
+ * @param {Artifact} artifact
  */
 export async function download(instance, artifact) {
   const failed = (/** @type {string} */ reason) =>
@@ -40,12 +51,7 @@ export async function download(instance, artifact) {
     bytes.set(chunk, size);
     size += chunk.length;
   }
-  if (
-    size !== artifact.bytes ||
-    createHash('sha256').update(bytes).digest('hex') !== artifact.sha256
-  )
-    throw failed('did not match the instance’s sha256 checksum');
-  return bytes;
+  return checkedBytes(artifact, bytes.subarray(0, size));
 }
 
 const unsafe = () =>

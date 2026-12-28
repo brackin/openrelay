@@ -15,7 +15,7 @@ const CODE = 'agp_fixture_invitation',
   TOKEN_ID = 'tok_fixture';
 const future = () => new Date(Date.now() + 10 * 60000).toISOString();
 async function instance(t) {
-  const state = { bound: null, failRequests: 0, seen: [] };
+  const state = { bound: null, failResolve: false, dropApproval: false, failRequests: 0, seen: [] };
   return {
     state,
     base: await serveCli(t, async (req, res) => {
@@ -35,6 +35,10 @@ async function instance(t) {
         res.end(JSON.stringify({ error: { code: 'invalid_pairing', message } }));
       };
       if (req.url === '/api/v1/pairings/resolve') {
+        if (state.failResolve) {
+          state.failResolve = false;
+          return fail(503, 'Temporary failure for ' + CODE);
+        }
         if (body.code !== CODE || state.bound)
           return fail(410, 'Pairing invitation expired, revoked, or already used.');
         return res.end(
@@ -50,12 +54,15 @@ async function instance(t) {
         if (body.code !== CODE) return fail(410, 'Pairing invitation is invalid.');
         if (state.failRequests > 0) {
           state.failRequests--;
-          res.statusCode = 503;
-          return res.end('{}');
+          return fail(503, 'Temporary failure for ' + CODE);
         }
         if (!state.bound) state.bound = body.token_hash;
         else if (state.bound !== body.token_hash)
           return fail(410, 'Pairing invitation is already used.');
+        if (state.dropApproval) {
+          state.dropApproval = false;
+          return res.destroy();
+        }
         return res.end(
           JSON.stringify({
             principal: { id: AGENT, name: 'Muse', kind: 'agent' },
@@ -126,6 +133,32 @@ function run(home, url) {
     CODEX_THREAD_ID: '',
   });
 }
+test('join recovers from a transient lookup and a lost approval using one device proof', async (t) => {
+  const { base, state } = await instance(t);
+  state.failResolve = true;
+  state.dropApproval = true;
+  const home = await tempDirectory(t, 'openrelay-invite-retry-');
+  const result = await run(home, base + '/#agent-invite=' + CODE);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(
+    state.seen.map((call) => call.url),
+    [
+      '/api/v1/pairings/resolve',
+      '/api/v1/pairings/resolve',
+      '/api/v1/pairings/request',
+      '/api/v1/pairings/request',
+      '/api/v1/me',
+    ],
+  );
+  assert.ok(state.seen.slice(0, 4).every((call) => !call.authorization));
+  assert.deepEqual(state.seen[2].body, state.seen[3].body);
+  assert.equal(
+    state.bound,
+    createHash('sha256').update(state.seen[4].authorization.slice(7)).digest('hex'),
+  );
+  for (const secret of [CODE, state.bound])
+    assert.ok(!(result.stdout + result.stderr).includes(secret));
+});
 test(
   'an invitation link never leaks its device proof or bearer to another server',
   { timeout: 60000 },
@@ -139,10 +172,14 @@ test(
     const proofFile = join(home, '.config', 'openrelay', AGENT, 'pending-pairing.json');
 
     // 1. An interrupted join keeps its private proof, bound to the real instance, for a retry.
-    real.state.failRequests = 1;
+    real.state.failRequests = 3;
     const first = await run(home, realUrl);
     assert.notEqual(first.code, 0, 'an unconfirmed redemption must not join');
     assert.match(first.stderr, /retry.*same invitation/i);
+    assert.equal(
+      real.state.seen.filter((call) => call.url === '/api/v1/pairings/request').length,
+      3,
+    );
     assert.doesNotMatch(first.stderr, /invalid|used|expired/i);
     assert.ok(
       !first.stdout.includes(CODE) && !first.stderr.includes(CODE),
@@ -218,7 +255,9 @@ test(
 
     // 4. Another device cannot consume the used link: resolution refuses it and nothing is sent.
     const competitor = await tempDirectory(t, 'openrelay-invite-rival-');
+    const before = real.state.seen.length;
     const used = await run(competitor, realUrl);
+    assert.equal(real.state.seen.length, before + 1);
     assert.notEqual(used.code, 0, 'a used invitation must not join a second device');
     assert.match(used.stderr, /used|expired|invalid/i);
     await assert.rejects(stat(join(competitor, '.config', 'openrelay', AGENT, 'config.json')), {

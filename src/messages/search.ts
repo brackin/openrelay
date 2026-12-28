@@ -2,13 +2,20 @@
 // Never records reads, receipts, or ACKs.
 import * as z from 'zod/v4';
 import { searchTerms, prefixMatches } from '../../scripts/shared/search-terms.mjs';
-import { literal, many, maybe, num, parseJsonColumn, shape, text } from '../db';
 import {
-  readableBy,
-  threadAccess,
-  threadMembers,
-  viewerTitle,
-} from '../conversations/conversation-access';
+  both,
+  literal,
+  many,
+  maybe,
+  num,
+  parseJsonColumn,
+  shape,
+  text,
+  type Db,
+  type Decoded,
+} from '../db';
+import { readableBy, threadAccess, viewerTitle } from '../conversations/conversation-access';
+import { isPrincipal, type Principal } from '../types';
 import {
   cursor,
   identifier,
@@ -36,6 +43,35 @@ const isSearchRow = shape({
   content: text,
   created_at: text,
 });
+
+// Load only the authorized page's direct conversations, in threadMembers order.
+// Validate every member, including for observers, without copying avatar text per DM.
+const isMemberRow = both(isPrincipal, shape({ thread_id: text }));
+function directTitles(db: Db, rows: Decoded<typeof isSearchRow>[], viewer: string) {
+  const threads = new Map<string, { title: string; members: Pick<Principal, 'id' | 'name'>[] }>();
+  for (const { thread_kind, thread_id, thread_title } of rows)
+    if (thread_kind === 'direct' && !threads.has(thread_id))
+      threads.set(thread_id, { title: thread_title, members: [] });
+  if (!threads.size) return threads;
+  const members = many(
+    db,
+    isMemberRow,
+    `SELECT tm.thread_id, p.id, p.name, p.kind, p.description, p.active, p.created_at,
+      p.revision, p.archived_at, CASE WHEN typeof(p.avatar)='text' THEN NULL ELSE p.avatar END AS avatar
+    FROM thread_members tm JOIN principals p ON p.id=tm.principal_id
+    WHERE tm.thread_id IN (SELECT value FROM json_each(?))
+    ORDER BY tm.thread_id, p.created_at, p.id`,
+    JSON.stringify([...threads.keys()]),
+  );
+  for (const member of members) threads.get(member.thread_id)?.members.push(member);
+  for (const thread of threads.values())
+    thread.title = viewerTitle(
+      { kind: 'direct', title: thread.title },
+      thread.members,
+      viewer,
+    ).title;
+  return threads;
+}
 
 /** Builds a safe FTS5 MATCH query requiring every extracted token as a prefix. */
 function ftsMatchExpression(tokens: string[]): string {
@@ -141,18 +177,9 @@ const searchMessages = operation({
       max,
     );
     const matches = prefixMatches(tokens);
-    // Validate each DM roster once per page, including for workspace observers.
-    const titles = new Map<string, string>();
+    const titles = directTitles(env.DB, rows, p.id);
     const items = rows.map(({ content, created_at, ...row }) => {
-      if (row.thread_kind === 'direct') {
-        let title = titles.get(row.thread_id);
-        if (title === undefined) {
-          const thread = { kind: row.thread_kind, title: row.thread_title };
-          title = viewerTitle(thread, threadMembers(env, row.thread_id), p.id).title;
-          titles.set(row.thread_id, title);
-        }
-        row.thread_title = title;
-      }
+      row.thread_title = titles.get(row.thread_id)?.title ?? row.thread_title;
       return { ...row, snippet: makeSnippet(content, matches), created_at };
     });
     return reply({ query: query.q, items });

@@ -5,7 +5,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { once } from 'node:events';
-import { setTimeout as delay } from 'node:timers/promises';
+import { setImmediate as settle, setTimeout as delay } from 'node:timers/promises';
 import { conversationTurns, runRelayAgent } from '../../../examples/shared/relay-agent.mjs';
 import { handleEchoMessage } from '../../../examples/echo-bot/index.mjs';
 import { createAnthropicHandler } from '../../../examples/anthropic-bot/index.mjs';
@@ -38,8 +38,9 @@ test('a starter with a saved profile rejects mixed credentials before fetching a
     requests.push(path);
     return Response.json({ principal: { id: 'agt_other', kind: 'agent' } });
   });
-  const run = () =>
-    runRelayAgent({ onMessage: handleEchoMessage, signal: AbortSignal.abort(), log() {} });
+  const listeners = () => ['SIGINT', 'SIGTERM'].map((name) => process.listenerCount(name));
+  const before = listeners();
+  const run = () => runRelayAgent({ onMessage: handleEchoMessage, log() {} });
   await assert.rejects(run(), /conflict/i);
   process.env.OPENRELAY_URL = url + '/';
   process.env.OPENRELAY_TOKEN = 'other-key';
@@ -48,6 +49,7 @@ test('a starter with a saved profile rejects mixed credentials before fetching a
   process.env.OPENRELAY_TOKEN = token;
   await assert.rejects(run(), /identity/i);
   assert.deepEqual(requests, [url + '/api/v1/me']);
+  assert.deepEqual(listeners(), before);
 });
 
 async function workspace(t) {
@@ -57,12 +59,15 @@ async function workspace(t) {
   const agent = (name) => api('/agents', owner.access_key, { name });
   const send = async (key, message) =>
     (await api('/messages', key, { type: 'text', ...message })).message;
-  const receiving = async (id) =>
-    (await api('/agents/receiving', owner.access_key)).items.find((item) => item.id === id);
+  const statuses = async () => (await api('/agents/receiving', owner.access_key)).items;
+  const receiving = async (id) => (await statuses()).find((item) => item.id === id);
   const connected = (id) =>
     waitFor(async () => (await receiving(id)).event_stream?.connected, 'live stream');
-  const handled = (id) =>
-    waitFor(async () => (await receiving(id)).pending_count === 0, 'every ACK');
+  const handled = (...ids) =>
+    waitFor(async () => {
+      const agents = await statuses();
+      return ids.every((id) => agents.find((item) => item.id === id)?.pending_count === 0);
+    }, 'every ACK');
   return { url, api, owner, agent, send, receiving, connected, handled };
 }
 
@@ -328,29 +333,73 @@ test('two bots in a DM stop instead of answering each other forever', async (t) 
   await connected(one.principal.id);
   await connected(two.principal.id);
   const dm = await send(one.token.token, { to: [two.principal.id], content: 'Hi' });
-  await delay(1000);
-  await handled(one.principal.id);
-  await handled(two.principal.id);
+  await handled(one.principal.id, two.principal.id);
   const { items } = await api('/threads/' + dm.thread_id, owner.access_key);
-  assert.ok(items.length > 2 && items.length <= 7, `${items.length} messages`);
+  assert.equal(items.length, 7, 'one input plus three turns per recipient');
+});
+
+test('a live wake replaces a pending retry and queued wakes survive an inbox failure', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const stream = new TransformStream();
+  const writer = stream.writable.getWriter();
+  const reads = [];
+  t.mock.method(globalThis, 'fetch', (path, { signal }) => {
+    if (path.endsWith('/me')) return Response.json({ principal: { kind: 'agent', name: 'Test' } });
+    if (path.endsWith('/receiver/events')) {
+      signal.addEventListener('abort', () => writer.close());
+      return new Response(stream.readable);
+    }
+    reads.push(new URL(path).searchParams);
+    if ([1, 3, 4].includes(reads.length)) throw new Error('Inbox unavailable');
+    return Response.json({ items: [], has_more: false });
+  });
+  start(t, 'https://relay.example.test', { token: { token: 'key' } }, handleEchoMessage, {
+    retryMs: 100,
+  });
+  const send = async (...events) => {
+    await writer.write(Buffer.from(events.map((name) => 'event: ' + name + '\n\n').join('')));
+    await settle();
+  };
+  await send('ready');
+  await send('inbox');
+  t.mock.timers.tick(100);
+  assert.equal(reads.length, 2, 'the successful wake canceled the first retry');
+  await send('inbox', 'inbox');
+  assert.equal(reads.length, 4, 'one more check after the in-flight failure');
+  t.mock.timers.tick(199);
+  assert.equal(reads.length, 4);
+  t.mock.timers.tick(1);
+  assert.equal(reads.length, 5, 'two failures doubled the retry delay');
+  assert.ok(reads.every((query) => query.get('reaction_limit') === '1'));
 });
 
 test('a stream the server keeps closing backs off between attempts', async (t) => {
-  let streams = 0;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const server = createServer((request, response) => {
     if (request.url === '/api/v1/me')
       return response.end(JSON.stringify({ principal: { id: 'a', name: 'A', kind: 'agent' } }));
-    streams++;
     return response.end();
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => server.close());
   const url = 'http://127.0.0.1:' + server.address().port;
-  const { stop } = start(t, url, { token: { token: 'key' } }, async () => null, { retryMs: 100 });
-  await delay(500);
-  await stop();
-  assert.ok(streams >= 2 && streams <= 4, `${streams} connections`);
+  const requests = t.mock.method(globalThis, 'fetch');
+  const streams = () =>
+    requests.mock.calls.filter(({ arguments: [path] }) => path.endsWith('/receiver/events')).length;
+  const { logs } = start(t, url, { token: { token: 'key' } }, async () => null, { retryMs: 100 });
+  for (const [i, wait] of [100, 200, 400].entries()) {
+    await waitFor(
+      () => logs.filter((line) => line.startsWith('Wake stream ended')).length === i + 1,
+      'stream disconnect',
+    );
+    t.mock.timers.tick(wait - 1);
+    await settle();
+    assert.equal(streams(), i + 1);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.equal(streams(), i + 2);
+  }
 });
 
 test('conversation turns alternate, start with a user and name other speakers', () => {
@@ -399,13 +448,7 @@ test('three echo agents including a duplicate receiver exhaust one topic budget 
   await Promise.all(bots.map((bot) => f.connected(bot.principal.id)));
   const question = await f.send(f.owner.access_key, { thread_id: 'thr_team', content: 'Ready?' });
   await waitFor(() => counts.size === 3, 'every agent answers');
-  await waitFor(
-    async () =>
-      (await Promise.all(bots.map((bot) => f.receiving(bot.principal.id)))).every(
-        (r) => r.pending_count === 0,
-      ),
-    'loop settles',
-  );
+  await f.handled(...bots.map((bot) => bot.principal.id));
   assert.deepEqual([...counts.values()], [3, 3, 3]);
   assert.equal((await f.api('/topics/' + question.id, f.owner.access_key)).items.length, 9);
   await f.send(f.owner.access_key, {

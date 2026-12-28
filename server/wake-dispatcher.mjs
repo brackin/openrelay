@@ -9,10 +9,10 @@ import { COALESCE_MS, LEASE_MS, MAX_ATTEMPTS, Outbox, WINDOW_MS, activeStates } 
 
 /**
  * @typedef {import('./outbox.mjs').QueueRow} QueueRow
+ * @typedef {import('./outbox.mjs').WakeAgent} WakeAgent
  * @typedef {import('./wake-target.mjs').WakeTarget} WakeTarget
  * @typedef {import('./outbox.mjs').Claim & { eventId: string, body:string }} WakeClaim
  * @typedef {{ start: number, attempts: number }} Window
- * @typedef {{ agent: { active: number }, target: { provider: string, revision: string } | undefined, queued: QueueRow | undefined, pending: number }} WakeFacts
  */
 
 // The gap after each attempt and the hourly cap, per provider. Every Claude routine fire starts a
@@ -49,24 +49,21 @@ function sameTarget(target, prior) {
     prior?.provider === target.provider && prior.url === target.url && prior.token === target.token
   );
 }
-/** @param {WakeFacts} facts */
-function wakeState({ agent, target, pending, queued }) {
-  if (!agent.active) return 'disabled';
-  if (!target) return 'waiting_for_connection';
+/** @param {WakeAgent} agent @param {QueueRow} row */
+function wakeState({ active, pending }, row) {
+  if (!active) return 'disabled';
+  if (!row.provider) return 'waiting_for_connection';
   if (!pending) return 'idle';
-  return queued?.state ?? 'ready';
+  return row.state ?? 'ready';
 }
-// The queue row's attempt history, or empty values before the first wake.
-/** @param {QueueRow | undefined} queued */
-const attemptHistory = (queued) => ({
-  attempts: queued?.attempts ?? 0,
-  last_attempt_at: queued?.last_attempt_at ?? null,
-  last_accepted_at: queued?.last_accepted_at ?? null,
-  last_http_status: queued?.last_http_status ?? null,
-});
-/** @param {WakeFacts} facts */
-const nextAttempt = ({ target, pending, queued }) =>
-  target && pending && queued?.next_attempt_at != null ? iso(queued.next_attempt_at) : null;
+// Manual retries require pending work with neither an active batch nor an outstanding lease.
+/** @param {QueueRow} row @param {string} state @param {number} stamp */
+const canRetry = (row, state, stamp) =>
+  !activeStates.includes(state) && !(row.lease_id && row.lease_until > stamp);
+/** @param {QueueRow} row @param {number} pending */
+const nextAttempt = (row, pending) =>
+  row.provider && pending && row.next_attempt_at != null ? iso(row.next_attempt_at) : null;
+
 // Only a mailbox-change signal is sent; message bodies and private context stay here. A Claude
 // routine receives fixed text, which it sees as untrusted context beside its saved prompt.
 export const CLAUDE_FIRE_TEXT =
@@ -78,46 +75,51 @@ export class NativeWakeDispatcher extends Outbox {
   }
   /** @param {string} principal */
   async status(principal) {
-    const facts = this.wakeFacts(principal);
-    const { agent, target, pending } = facts;
-    const state = wakeState(facts);
-    const { cooldownMs, perHour } = limits(target?.provider);
-    const connected = !!target && !!agent.active;
+    return this.statusPage([this.statusAgent(principal)]).get(principal);
+  }
+  /** Read just the display fields, even when a target or queue row is absent.
+   * @param {WakeAgent[]} agents */
+  statusPage(agents) {
+    const rows = /** @type {QueueRow[]} */ (
+      this.db
+        .prepare(`SELECT a.value AS id,t.provider,t.revision,q.state,q.lease_id,q.lease_until,
+        q.attempts,q.last_attempt_at,q.last_accepted_at,q.last_http_status,q.next_attempt_at
+        FROM json_each(?) a LEFT JOIN native_wake_targets t ON t.principal_id=a.value
+        LEFT JOIN native_wake_queue q ON q.principal_id=a.value`)
+        .all(JSON.stringify(agents.map((a) => a.id)))
+    );
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    return new Map(agents.map((agent) => [agent.id, this.describe(agent, byId.get(agent.id))]));
+  }
+  /** @param {WakeAgent} agent @param {QueueRow | undefined} row */
+  describe(agent, row) {
+    if (!row) throw new Error('Missing wake observation.');
+    const { active, pending } = agent;
+    const state = wakeState(agent, row);
+    const { cooldownMs, perHour } = limits(row.provider ?? undefined);
+    const connected = !!row.provider && !!active;
+    const stamp = this.clock();
     return {
       supported: true,
       available_providers: WAKE_PROVIDERS,
-      provider: target?.provider ?? null,
-      configured: !!target,
-      revision: target?.revision ?? '0',
+      provider: row.provider,
+      configured: !!row.provider,
+      revision: row.revision ?? '0',
       automatic_wake: connected && !['failed', 'invalid'].includes(state),
       state,
-      stalled: connected && pending > 0 && this.stalled(principal, this.clock()),
-      manual_retry_available: this.manualRetry(facts, state),
+      stalled: connected && this.stalled(agent, stamp),
+      manual_retry_available: connected && pending > 0 && canRetry(row, state, stamp),
       pending_wake_count: pending,
-      ...attemptHistory(facts.queued),
-      next_attempt_at: nextAttempt(facts),
+      attempts: row.attempts ?? 0,
+      last_attempt_at: row.last_attempt_at,
+      last_accepted_at: row.last_accepted_at,
+      last_http_status: row.last_http_status,
+      next_attempt_at: nextAttempt(row, pending),
       cooldown_seconds: cooldownMs / 1000,
       max_attempts_per_hour: perHour,
       accepted_means:
         'The app accepted a wake request; messages remain pending until the agent acknowledges them.',
     };
-  }
-  /**
-   * The agent, its wake target and queue row, and its pending wake count.
-   * @param {string} principal @returns {WakeFacts}
-   */
-  wakeFacts(principal) {
-    const agent = this.requireAgent(principal);
-    const target = /** @type {WakeFacts['target']} */ (
-      this.db
-        .prepare('SELECT provider,revision FROM native_wake_targets WHERE principal_id=?')
-        .get(principal)
-    );
-    const queued = /** @type {QueueRow | undefined} */ (
-      this.db.prepare('SELECT * FROM native_wake_queue WHERE principal_id=?').get(principal)
-    );
-    const pending = this.pendingWake(principal, 'count') ?? 0;
-    return { agent, target, queued, pending };
   }
   // This dispatcher runs even on polling-only servers. Check once per minute
   // without depending on anyone opening Settings. One warning per incident.
@@ -149,19 +151,6 @@ export class NativeWakeDispatcher extends Outbox {
       }
     }
     this.overdue = current;
-  }
-  /**
-   * A connected, enabled agent with pending mail and no active or leased batch.
-   * @param {WakeFacts} facts @param {string} state
-   */
-  manualRetry({ agent, target, queued, pending }, state) {
-    return (
-      !!target &&
-      !!agent.active &&
-      pending > 0 &&
-      !activeStates.includes(state) &&
-      !(queued?.lease_id && queued.lease_until > this.clock())
-    );
   }
   /** @param {string} principal @param {unknown} value A target, or null to disconnect. @param {(revision:string)=>void} [approve] */
   async configure(principal, value, approve) {

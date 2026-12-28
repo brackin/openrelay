@@ -214,13 +214,6 @@ export async function openSession(command, args, entry) {
     },
   };
 }
-/** @param {Session} session @param {string} invalid
- * @returns {Promise<{id:string,name:string,active?:number|boolean}[]>} */
-export async function directory({ request }, invalid) {
-  const data = await request(route('list_principals'));
-  if (!Array.isArray(data.items)) throw new Error(invalid);
-  return data.items;
-}
 // Bare inbox and summary only consume messages. Keep quiet metadata to the minimum on every
 // page, without moving the independent reaction checkpoint or changing the message cursor.
 /** @param {Session} session */

@@ -51,7 +51,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `messages/message-input.ts` | Validation | Content, destination and notification rules for sends. Edits reuse the text rule. |
 | `messages/send-message.ts` | HTTP routes | Resolves conversation access, recipients and topic for `POST /messages`. Handles idempotent replays. |
 | `messages/message-routes.ts` | HTTP routes | Inbox, receipts, single-message reads, export and shared wake context for MCP and HTTP. |
-| `messages/search.ts` | HTTP routes | Scoped SQLite FTS5 text search (`GET /search`, MCP `search_messages`). The last returned `seq` is the exclusive upper bound for earlier matches. |
+| `messages/search.ts` | HTTP routes | Scoped SQLite FTS5 text search (`GET /search`, MCP `search_messages`). One roster query resolves DM titles for the authorized page. The last returned `seq` is the exclusive upper bound for earlier matches. |
 | `messages/acknowledgments.ts` | HTTP routes | One delivery ACK or a batch of up to 50, including the MCP single-ID and array forms. |
 | `conversations/closed-topics.ts` | HTTP routes | Owner close and reopen, settling outstanding agent deliveries and clearing the current owner question on close. |
 | `messages/message-edits.ts` | HTTP routes | The sender editing their own text message (`PATCH /messages/{id}`, MCP `edit_message`) with the earlier text kept, and the browser's `/browser/edits` feed. |
@@ -69,7 +69,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `tasks/task-writes.ts` | Library | Task write records, the people a write names, receipts and replays, and chat events. |
 | `tasks/task-records.ts` | Library | Task rows and snapshots, field values, access, permissions and how a task is shown. |
 | `tasks/task-requests.ts` | Library | Task write bodies, shared query and path parameters, MCP arguments and request digests. |
-| `agents/coordination.ts` | HTTP routes | The shared coordination policy: ETag reads, version checks, owner edits and a no-op acknowledgment for installed clients. |
+| `agents/coordination.ts` | HTTP routes | Shared coordination policy, personal instructions, ETag reads and owner edits. Current version checks leave the full policy text in SQLite. |
 | `manifest.d.ts` | Types | Derives the public CLI manifest type from the API response schema so type checking works before the first build. |
 | `client-release.ts` | HTTP routes | The CLI release this instance serves (bundled from the generated `public/openrelay-release.json`), the owner's choice whether agents may update their own CLI, and the `X-OpenRelay-CLI-Version` header every API response carries. |
 | `messages/unread-range.ts` | Library | Lower bound shared by human unread, topic and notification counts. |
@@ -98,7 +98,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `delivery/push-delivery.ts` | Library | The instance's VAPID keys, provider endpoint checks and `notifyPush()`: bounded, rechecked encrypted sends with one retry. |
 | `delivery/notification-preview.ts` | Library | Sanitized plain-text labels and previews shared by the feed and push. |
 | `messages/read-receipts.ts` | Library | Records which agents retrieved messages and reports readers and delivery recipients. |
-| `delivery/receiving.ts` | Library | Tracks inbox checks, presence, webhook status and pending counts. Fetches metadata only for the oldest pending message per agent. |
+| `delivery/receiving.ts` | Library | Tracks inbox checks, presence, webhook status and pending counts. Fetches metadata only for the oldest pending message per agent and shares attention counts across both wake services within the page. |
 | `security.ts` | Library | `ApiError`, secrets and hashing, identity authentication, `usableToken()` for both sign-in and last-key protection, origin and role guards, the size-limited body reader, and idempotency and revision checks. |
 | `db.ts` | Library | Row guards, `parseJsonColumn`, synchronous query helpers and `tx()` over the native SQLite connection. |
 | `store.ts` | Library | Message writes, membership, delivery ACKs and bounded history. `messageHistory()` pages a whole thread or the replies to one topic. Routes check access and record retrieval separately. |

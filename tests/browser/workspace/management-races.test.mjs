@@ -160,6 +160,33 @@ test('switching to diagnostics and back invalidates a pending contact redirect',
   assert.equal(await page.locator('[data-start-thread]').isDisabled(), false);
 });
 
+test('a dropped invitation check can resume in the same tab without keeping a link in the address bar', async (t) => {
+  const { page, base } = await fixture(t);
+  const attempts = [];
+  await page.route('**/api/v1/pairings/resolve', (route) => {
+    attempts.push(route.request().postDataJSON().code);
+    if (attempts.length === 1) return route.abort('connectionreset');
+    if (attempts.length === 2) return reply(route, 503, {});
+    return reply(route, 200, { invitation: { expires_at: '2030-01-01T00:00:00Z' } });
+  });
+  await page.goto(base + '/manage.html#agent-invite=agp_repeat&skill-host=hermes');
+  const retry = page.getByRole('button', { name: 'Retry invitation check' });
+  for (let i = 0; i < 2; i++) {
+    await page.locator('#invite-error').waitFor();
+    assert.equal(new URL(page.url()).hash, '');
+    assert.equal(await page.locator('#invite-command').textContent(), '');
+    assert.equal(await retry.isVisible(), true);
+    await retry.click();
+  }
+  await page.locator('#copy-invite-command').waitFor();
+  assert.equal(await retry.isVisible(), false);
+  assert.match(
+    await page.locator('#invite-command').textContent(),
+    /SKILL_HOST=hermes .*agp_repeat.*--manual/,
+  );
+  assert.deepEqual(attempts, Array(3).fill('agp_repeat'));
+});
+
 test('invitation navigation and Back ignore old resolutions and clear the active invitation', async (t) => {
   const f = await fixture(t),
     { page } = f;

@@ -131,6 +131,45 @@ const eventStreamStatus = (env: Env, id: string, active: number) => {
   return { supported: true, connected: connections > 0, connections };
 };
 
+type WakeStatus = Record<string, unknown>;
+export interface WakeStatusService {
+  status(principal: string): Promise<WakeStatus>;
+  // Native services can read a whole page from this request's agent and delivery snapshot.
+  statusPage?(
+    agents: { id: string; active: number; pending: number; oldest: string | null }[],
+  ): ReadonlyMap<string, WakeStatus>;
+}
+
+// Count outstanding attention once per recipient, excluding quiet mail. MCP's sequence
+// ceiling costs one seek into the usually empty tail of the same partial index.
+function attentionByAgent(env: Env, ids: string[]) {
+  const counts = new Map<string, { native: number; events: number; oldest: string | null }>();
+  if (!ids.length || !(env.NATIVE_WAKE?.statusPage || env.MCP_EVENTS?.statusPage)) return counts;
+  try {
+    const rows = many(
+      env.DB,
+      shape({ recipient_id: text, native: num, overflow: num, oldest: maybe(text) }),
+      `SELECT a.value AS recipient_id,
+      (SELECT COUNT(*) FROM deliveries INDEXED BY deliveries_pending_attention
+        WHERE recipient_id=a.value AND acked_at IS NULL AND wake_requested=1) AS native,
+      (SELECT COUNT(*) FROM deliveries INDEXED BY deliveries_pending_attention
+        WHERE recipient_id=a.value AND acked_at IS NULL AND wake_requested=1 AND message_seq>?) AS overflow,
+      (SELECT created_at FROM messages WHERE seq=(
+        SELECT message_seq FROM deliveries INDEXED BY deliveries_pending_attention
+        WHERE recipient_id=a.value AND acked_at IS NULL AND wake_requested=1 ORDER BY message_seq LIMIT 1)) AS oldest
+      FROM json_each(?) a`,
+      Number.MAX_SAFE_INTEGER,
+      JSON.stringify(ids),
+    );
+    for (const { recipient_id, native, overflow, oldest } of rows)
+      counts.set(recipient_id, { native, events: native - overflow, oldest });
+    return counts;
+  } catch {
+    // Let each service read independently. A failed count is not evidence of an empty inbox.
+    return null;
+  }
+}
+
 function receivingAgents(env: Env) {
   // Without the partial index SQLite 3.54 can count by scanning the recipient's entire ACK history.
   return many(
@@ -161,8 +200,7 @@ function receivingAgents(env: Env) {
   );
 }
 
-export async function receivingStatus(env: Env) {
-  const results = receivingAgents(env);
+function oldestPendingMessages(env: Env, results: ReturnType<typeof receivingAgents>) {
   // Use the sequence already selected per agent. Several agents can share the same oldest message.
   const oldest = results.flatMap(({ oldest_pending_seq }) =>
     oldest_pending_seq === null ? [] : [oldest_pending_seq],
@@ -176,27 +214,61 @@ export async function receivingStatus(env: Env) {
         JSON.stringify(oldest),
       )
     : [];
-  const pending = new Map(messages.map((message) => [message.seq, message]));
+  return new Map(messages.map((message) => [message.seq, message]));
+}
+
+export async function receivingStatus(env: Env) {
+  const results = receivingAgents(env);
+  const pending = oldestPendingMessages(env, results);
   const oauthClients = activeOAuthClients(env);
-  const unavailable = () => ({ supported: true, load_error: true, state: 'unavailable' });
-  const items = await Promise.all(
-    results.map(async ({ oldest_pending_seq, ...p }) => {
-      // A failed observation cannot prove that a saved connection is absent.
-      const native = env.NATIVE_WAKE ? await env.NATIVE_WAKE.status(p.id).catch(unavailable) : null;
-      const events = env.MCP_EVENTS ? await env.MCP_EVENTS.status(p.id).catch(unavailable) : null;
-      return {
-        ...p,
-        oldest_pending:
-          oldest_pending_seq === null ? null : (pending.get(oldest_pending_seq) ?? null),
-        notification: notificationStatus(p.active),
-        wake_webhook: native ? nativeWebhookStatus(native) : null,
-        native_wake: native,
-        event_wake: events,
-        event_stream: eventStreamStatus(env, p.id, p.active),
-        oauth_client: p.active === 1 ? (oauthClients.get(p.id) ?? null) : null,
-      };
-    }),
+  const counts = attentionByAgent(
+    env,
+    results.flatMap((p) => (p.pending_count ? [p.id] : [])),
   );
+  const unavailable = { supported: true, load_error: true, state: 'unavailable' };
+  async function observe(service: WakeStatusService | undefined, kind: 'native' | 'events') {
+    if (!service || !results.length) return null;
+    if (counts && service.statusPage) {
+      try {
+        return service.statusPage(
+          results.map(({ id, active }) => {
+            const info = counts.get(id);
+            return { id, active, pending: info?.[kind] ?? 0, oldest: info?.oldest ?? null };
+          }),
+        );
+      } catch {
+        // Isolate a bad row with the same per-agent reads used by single-status hosts.
+      }
+    }
+    const observations = await Promise.all(
+      results.map(async ({ id }) => {
+        try {
+          return [id, await service.status(id)] as const;
+        } catch {
+          return [id, unavailable] as const;
+        }
+      }),
+    );
+    return new Map(observations);
+  }
+  const [nativeWakes, eventWakes] = await Promise.all([
+    observe(env.NATIVE_WAKE, 'native'),
+    observe(env.MCP_EVENTS, 'events'),
+  ]);
+  const items = results.map(({ oldest_pending_seq, ...p }) => {
+    const native = nativeWakes ? (nativeWakes.get(p.id) ?? unavailable) : null;
+    return {
+      ...p,
+      oldest_pending:
+        oldest_pending_seq === null ? null : (pending.get(oldest_pending_seq) ?? null),
+      notification: notificationStatus(p.active),
+      wake_webhook: native ? nativeWebhookStatus(native) : null,
+      native_wake: native,
+      event_wake: eventWakes ? (eventWakes.get(p.id) ?? unavailable) : null,
+      event_stream: eventStreamStatus(env, p.id, p.active),
+      oauth_client: p.active === 1 ? (oauthClients.get(p.id) ?? null) : null,
+    };
+  });
   return { items, observed_at: new Date().toISOString(), check_resolution_seconds: 30 };
 }
 

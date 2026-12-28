@@ -63,6 +63,8 @@ export async function componentPage(t, html, options) {
       return route.fulfill({ contentType: 'text/html; charset=utf-8', body: html });
     if (pathname === '/InterVariable.woff2')
       return route.fulfill({ path: resolve('public' + pathname) });
+    if (/^\/scripts\/shared\/[a-z0-9-]+\.mjs$/.test(pathname))
+      return route.fulfill({ path: resolve('.' + pathname), contentType: 'text/javascript' });
     if (!/^\/(?:[a-z-]+\/)?[a-z0-9-]+\.(?:js|css)$/.test(pathname))
       return route.fulfill({ status: 404 });
     return route.fulfill({ path: resolve('web' + pathname) });

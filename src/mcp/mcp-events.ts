@@ -13,6 +13,7 @@ import {
   type SignedIn,
 } from '../operations';
 import { agentPath, wakeAgent } from '../delivery/native-wake';
+import type { WakeStatusService } from '../delivery/receiving';
 import { EventWakeStatus } from '../status-schemas';
 
 interface McpEventContext {
@@ -22,12 +23,11 @@ interface McpEventContext {
   expected?: string | null;
   origin: string;
 }
-export interface McpEventsService {
+export interface McpEventsService extends WakeStatusService {
   onMessage?(): void;
   list(context: McpEventContext, params: unknown): Promise<Record<string, unknown>>;
   subscribe(context: McpEventContext, params: unknown): Promise<Record<string, unknown>>;
   unsubscribe(context: McpEventContext, params: unknown): Promise<Record<string, unknown>>;
-  status(principal: string): Promise<Record<string, unknown>>;
   disconnect(
     principal: string,
     subscriptionId?: string,

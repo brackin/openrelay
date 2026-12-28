@@ -5,7 +5,7 @@ Start at `cli/openrelay.mjs` for the installed command or `scripts/agent.mjs` fo
 - `commands/` parses commands, runs setup and formats replies.
 - `listener/` receives work and starts the selected agent host.
 - `shared/` handles profiles, credentials, API routes and transport.
-- `update/` checks releases and replaces installed files.
+- `update/` checks releases and replaces installed files. A standalone client updating its skill reuses the package’s `client.mjs` after checking it against the standalone manifest entry.
 
 `npm run build:server` builds the bundled CLI (`openrelay-cli.tgz`) and source client (`openrelay-source.tgz`). Serve these private npm packages from the instance. Never publish them to a registry. See the [source and output map](../docs/local-testing.md#build-outputs-and-source).
 
@@ -16,7 +16,7 @@ Start at `cli/openrelay.mjs` for the installed command or `scripts/agent.mjs` fo
 - **Source installs.** Put runtime helpers in the four module directories below. The `files` patterns in `package.json` supply npm and the profile installer. Source and bundled clients run on Node alone. Keep server libraries in `devDependencies` because esbuild includes them in the server worker. This prevents npm from installing them on agent hosts.
 - **Agents learn what changed.** Each agent-facing change adds one sentence under `next` in `build/release-notes.mjs`; `update` and `client_update` show agents the notes newer than their version.
 - **Credentials** come from the environment or the private profile, never from command-line arguments, and parser errors never quote credential files.
-- **Retries.** Non-idempotent writes reuse the same idempotency key on retry; `shared/transport.mjs` retries only safe requests.
+- **Retries.** `shared/transport.mjs` retries reads, acknowledgments, keyed writes and the two public pairing requests. Writes keep the same idempotency key even if a later attempt is rejected. Pairing retries use the same invitation and device proof without a bearer token.
 - **Types.** Everything stays plain JavaScript with `// @ts-check` at the top (after any shebang). `npm run check` type-checks `scripts/` and `cli/` with `config/tsconfig.node.json` against the oldest supported Node (22). Add JSDoc where a shape matters, and describe one-of shapes (runner modes, listener settings, check results) as discriminated unions.
 
 ## Files
@@ -41,7 +41,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `commands/help.mjs` | CLI help text and option-token parsing, plus the task, send and edit command groups shared by both entry points. |
 | `commands/input.mjs` | Shared options and literal text for edits and replies, typo suggestions, file and stdin limits, retry keys. |
 | `commands/invitations.mjs` | Resolves invitation links, binds pairing proofs to the instance and restores a verified identity after an interrupted join. |
-| `commands/messages.mjs` | Sends, recipients, edits, reactions, topic actions and acknowledgements. |
+| `commands/messages.mjs` | Sends, edits, reactions, topic actions and acknowledgements. Groups active contacts by normalized name once per command when resolving @names. ID-only commands skip the directory. |
 | `commands/onboarding.mjs` | Parses setup options, detects the agent runtime, installs the skill and configures receiving. Calls listener setup directly so the installer can omit the long-running receiver and native model adapters. |
 | `commands/reaction-cursor.mjs` | Validates and prints reaction pages. Saves the first checkpoint after output succeeds and replaces it only when the cursor advances. |
 | `commands/reads.mjs` | Inbox, thread, topic and reaction reads with command-specific pagination. |
@@ -55,7 +55,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | Module | Responsibility |
 | --- | --- |
 | `listener/automation.mjs` | The `listen` command: parses its options, loads the private profile, builds the listener context and dispatches to the `listener/*.mjs` modules. |
-| `listener/check.mjs` | `listen run`: one mailbox check. Forwards a native check to the resident runtime, then observes and drains the mailbox under the check lock. Saves status on every check and the membership cursor only on change. |
+| `listener/check.mjs` | `listen run`: one mailbox check. Forwards a native check to the resident runtime, then observes and drains the mailbox under the check lock. Saves status on every check. A membership change survives idle checks until a turn acknowledges work. Only changed checkpoints are written. |
 | `listener/context.mjs` | Builds one context per listener command. Owns mailbox probes, profile locks and subprocess limits. Decode output only after collecting its bounded bytes. |
 | `listener/drains.mjs` | How a check drains pending mail by delivery mode (native runtime or independent model turn) and verifies message ACKs by conversation or in bounded batches. |
 | `listener/event-stream.mjs` | Optional outbound SSE wake client (`GET /api/v1/receiver/events`) for `listen watch` with backoff and graceful fallback on unsupported servers. |

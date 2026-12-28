@@ -60,7 +60,7 @@ export function invitationHandoff(
   const config = mcpSnippet(host, id, includeMcp);
   const closing = automatic ? finishAuto(id) : finishManual;
   const prompt = `Connect this agent to Relay at ${origin} in a private, persistent profile. Reuse a matching profile. Keep the invitation private and out of files, logs and replies. Never request my owner key.
-For a new connection only, run this in a private POSIX shell without history (Node.js 22.15+ and npm).
+For a new connection, use one private POSIX shell without history (Node.js 22.15+ and npm). Run the checks below in that same shell. If interrupted before the profile is saved, retry this block on the same device.
 \`\`\`sh
 ${command}
 \`\`\`
@@ -108,11 +108,11 @@ const finishAuto = (id) =>
   `${applyRules}
 Confirm the live local listener is running with:
 openrelay listen status ${profile(id)}
-Report your verified name, workspace, loaded role/voice and live listener status here. Flag if the listener did not start. ${requestTest}`;
+Report your verified name, workspace, whether the role and voice loaded, and live listener status here. Flag if the listener did not start. ${requestTest}`;
 
 const finishMcpEvents = `${applyRules}
 Subscribe to Relay MCP Event "inbox.ready" with empty arguments ({}) and keep it active so new addressed messages wake you automatically. Whenever inbox.ready fires, call start (with attention_only: true and your saved known_version), reply directly without extra reads when start already includes the message, handle any messages addressed to you following the workspace instructions, and acknowledge them with acknowledge_message. Do not add a polling loop or schedule.
-Report your verified name, workspace, loaded role/voice and whether inbox.ready event monitoring is active (flag clearly if this app does not expose MCP Events). ${requestTest}`;
+Report your verified name, workspace, whether the role and voice loaded and whether inbox.ready event monitoring is active (flag clearly if this app does not expose MCP Events). ${requestTest}`;
 
 /** @param {string | { id?: string, host?: string } | undefined} target */
 function resolveSetupTarget(target) {

@@ -7,8 +7,7 @@ import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { readProfile } from '../shared/private-profile.mjs';
 import { readState, writeState } from '../shared/private-state.mjs';
-import { instanceProtocol } from '../shared/transport.mjs';
-import { ROUTES } from '../shared/routes.mjs';
+import { instanceProtocol, requestInvitation } from '../shared/transport.mjs';
 import { jsonObject } from './input.mjs';
 
 /** @import {ReceivingChoice} from './onboarding.mjs' */
@@ -101,34 +100,27 @@ async function pairingProof(config, directory) {
   }
   return { base, saved };
 }
-/** @param {Pairing} config @param {string} directory @returns {Promise<JoinProfile>} */
-async function redeemInvitation(config, directory) {
-  const { base, saved } = await pairingProof(config, directory);
-  const { method, path } = ROUTES.request_pairing;
-  const response = await fetch(base + '/api/v1' + path, {
-    method,
-    redirect: 'error',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      code: config.pairing.code,
-      token_hash: createHash('sha256').update(saved.token).digest('hex'),
-    }),
-    signal: AbortSignal.timeout(30000),
-  });
-  if (response.status === 410)
+// An untrusted server could echo the invitation code or proof in its error message.
+/** @param {import('../shared/transport.mjs').RequestError} error @returns {never} */
+function invitationFailure(error) {
+  if (error.status === 410)
     throw new Error(
       'Pairing invitation is invalid, used, or expired. Ask the owner to create a new connection.',
     );
-  if (!response.ok)
-    throw new Error(
-      'Could not confirm pairing. Retry the same invitation on this device to reuse its saved proof.',
-    );
-  const result =
-    /** @type {{ pairing?: { id: string, status: string }, principal?: { id: string }, token_id: string, owner_id: string }} */ (
-      await response.json()
-    );
+  throw new Error(
+    'Could not confirm pairing. Check your connection and retry the same invitation on this device.',
+  );
+}
+/** @param {Pairing} config @param {string} directory @returns {Promise<JoinProfile>} */
+async function redeemInvitation(config, directory) {
+  const { base, saved } = await pairingProof(config, directory);
+  const tokenHash = createHash('sha256').update(saved.token).digest('hex');
+  /** @type {{ pairing?: { id: string, status: string }, principal?: { id: string }, token_id: string, owner_id: string }} */
+  const result = await requestInvitation(base, config.pairing.code, tokenHash).catch(
+    invitationFailure,
+  );
   if (
-    result.pairing?.id !== config.pairing.id ||
+    result?.pairing?.id !== config.pairing.id ||
     result.principal?.id !== config.principal_id ||
     result.pairing?.status !== 'approved'
   )
@@ -165,23 +157,7 @@ function checkedInvitation(data) {
  * @returns {Promise<ResolvedInvitation>}
  */
 async function resolveInvitation(link) {
-  const { method, path } = ROUTES.resolve_invitation;
-  const response = await fetch(link.base + '/api/v1' + path, {
-    method,
-    redirect: 'error',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code: link.code }),
-    signal: AbortSignal.timeout(30000),
-  });
-  const data = await response.json().catch(() => null);
-  if (!response.ok)
-    throw new Error(
-      (jsonObject(data) &&
-        jsonObject(data.error) &&
-        typeof data.error.message === 'string' &&
-        data.error.message) ||
-        'This invitation link is invalid, already used, or expired.',
-    );
+  const data = await requestInvitation(link.base, link.code).catch(invitationFailure);
   return checkedInvitation(data);
 }
 /** @param {Link} link @param {Pointer | null} saved @param {string} invitationRoot */

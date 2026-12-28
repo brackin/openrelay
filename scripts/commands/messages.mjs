@@ -1,7 +1,6 @@
 // @ts-check
 // Validate writes before doing any lookup that can mark a message read.
 import { route } from '../shared/routes.mjs';
-import { directory } from './session.mjs';
 import {
   safeCount,
   requireArgs,
@@ -18,20 +17,21 @@ import {
 function sendMessage(session, body, key) {
   return session.request(route('send_message'), { body, send: true, key: key ?? session.sendKey });
 }
+/** @param {string} name */
+const nameKey = (name) => name.normalize('NFC').toLowerCase();
 /** @param {Session} session @param {string[]} values IDs, or @NAME for an exact current display name. */
 async function recipients(session, values) {
   if (!values.some((value) => value.startsWith('@'))) return [...new Set(values)];
-  const people = await directory(session, 'Invalid contact directory.');
+  /** @type {{items: {id:string, name:string, active?:number|boolean}[]}} */
+  const { items } = await session.request(route('list_principals'));
+  if (!Array.isArray(items)) throw new Error('Invalid contact directory.');
+  const active = items.filter(
+    (p) => p.active !== 0 && p.active !== false && typeof p.name === 'string',
+  );
+  const byName = Map.groupBy(active, (p) => nameKey(p.name));
   const resolved = values.map((value) => {
     if (!value.startsWith('@')) return value;
-    const name = value.slice(1).normalize('NFC').toLowerCase();
-    const matches = people.filter(
-      (p) =>
-        p.active !== 0 &&
-        p.active !== false &&
-        typeof p.name === 'string' &&
-        p.name.normalize('NFC').toLowerCase() === name,
-    );
+    const matches = byName.get(nameKey(value.slice(1))) ?? [];
     if (matches.length !== 1)
       throw new Error(
         matches.length

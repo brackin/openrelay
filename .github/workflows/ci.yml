@@ -5,6 +5,10 @@ on:
   pull_request:
 permissions:
   contents: read
+# A newer pull request revision supersedes its earlier run. Main keeps every push.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   core-shard:
     runs-on: ubuntu-latest

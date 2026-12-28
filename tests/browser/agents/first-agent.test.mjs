@@ -248,6 +248,9 @@ test('owner resumes the same invitation and sees a verified first reply only aft
   await landing.goto(invitationUrl);
   await landing.locator('#invite-error').waitFor();
   assert.match(await landing.innerText('#invite-error'), /already used/);
+  assert.match(await landing.innerText('#invite-error'), /same device/);
+  assert.equal(await landing.isVisible('#invite-retry'), false);
+  assert.equal(await landing.textContent('#invite-command'), '');
   assert.equal(await landing.isVisible('#invite-steps'), false);
   await landing.close();
   const { items } = await api('/agents/receiving', key);

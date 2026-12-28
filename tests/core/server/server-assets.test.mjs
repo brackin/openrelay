@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { nativeServer } from '../../helpers/native-server.mjs';
@@ -144,14 +144,15 @@ test('unhashed files revalidate with a content ETag and unchanged files cost a 3
   const directory = await tempDirectory(t, 'apc-native-etag-');
   const assets = join(directory, 'public');
   await mkdir(assets);
-  await writeFile(join(assets, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  // This content's own tag ends in "-br", independent of any proxy suffix.
+  await writeFile(join(assets, 'icon.svg'), '<svg id="icon503465"/>');
   const { url: base } = await nativeServer(t, { assetsDirectory: assets, autoStart: false });
   const url = base + '/icon.svg';
   const first = await fetch(url),
     etag = first.headers.get('etag');
   assert.equal(first.status, 200);
   assert.equal(first.headers.get('cache-control'), 'no-cache');
-  assert.match(etag, /^"[A-Za-z0-9_-]{27}"$/);
+  assert.match(etag, /^"[A-Za-z0-9_-]{24}-br"$/);
   for (const tag of [etag, 'W/' + etag, etag.slice(0, -1) + '-zstd"', '"other", ' + etag]) {
     const repeat = await fetch(url, { headers: { 'If-None-Match': tag } });
     assert.equal(repeat.status, 304, tag);
@@ -162,4 +163,34 @@ test('unhashed files revalidate with a content ETag and unchanged files cost a 3
   const changed = await fetch(url, { headers: { 'If-None-Match': etag } });
   assert.equal(changed.status, 200, 'a changed file is sent again');
   assert.notEqual(changed.headers.get('etag'), etag);
+});
+
+test('warm validators skip file contents and notice a same-size replacement with the same mtime', async (t) => {
+  const directory = await tempDirectory(t, 'openrelay-validators-');
+  const icon = join(directory, 'icon.svg');
+  const put = async (path, text) => {
+    await writeFile(path, text);
+    await utimes(path, 1000, 1000);
+  };
+  await put(icon, '<svg width="1"/>');
+  const { url } = await nativeServer(t, { assetsDirectory: directory, autoStart: false });
+  const read = (options) => fetch(url + '/icon.svg', options);
+  const handle = await open(icon);
+  const reads = t.mock.method(Object.getPrototypeOf(handle), 'readFile');
+  await handle.close();
+  const first = await read();
+  const etag = first.headers.get('etag');
+  assert.equal(await first.text(), '<svg width="1"/>');
+  const headers = { 'If-None-Match': 'W/' + etag };
+  assert.equal((await read({ method: 'HEAD' })).headers.get('etag'), etag);
+  assert.equal((await read({ headers })).status, 304);
+  assert.equal(reads.mock.callCount(), 1);
+  await put(icon + '.next', '<svg width="2"/>');
+  await rename(icon + '.next', icon);
+  const fresh = await read({ headers });
+  assert.equal(fresh.status, 200);
+  assert.notEqual(fresh.headers.get('etag'), etag);
+  assert.equal(await fresh.text(), '<svg width="2"/>');
+  await rm(icon);
+  assert.equal((await read({ method: 'HEAD' })).status, 404);
 });

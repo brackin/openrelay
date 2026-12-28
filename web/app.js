@@ -289,7 +289,7 @@ async function boot() {
       return;
     }
     if (agentInvite) {
-      await showAgentInvitation(agentInvite, params.get('skill-host'), current);
+      await showAgentInvitation(agentInvite, params.get('skill-host'), signal);
       return;
     }
     if (invite) {
@@ -308,29 +308,43 @@ window.addEventListener('hashchange', () => {
   state.destination = null;
   void boot();
 });
-/** @param {string} code @param {string | null} host @param {() => boolean} current */
-async function showAgentInvitation(code, host, current) {
+/** @param {string} code @param {string | null} host @param {AbortSignal} signal */
+async function showAgentInvitation(code, host, signal) {
   showOnboarding('agent-invite');
+  const retry = $('button#invite-retry');
+  retry.hidden = true;
   $('#invite-error').hidden = true;
-  $('#invite-steps').hidden = false;
+  $('#invite-steps').hidden = true;
   $('#invite-copy-status').textContent = '';
-  $('#invite-command').textContent = inviteCommand(location.origin, code, host || '');
+  $('#invite-command').textContent = '';
   $('#invite-summary').textContent = 'Checking this invitation…';
   try {
     const resolved = await api('/pairings/resolve', { method: 'POST', data: { code } });
-    if (!current()) return;
+    if (signal.aborted) return;
     $('#invite-summary').textContent =
       `This invitation is open until ${new Date(resolved.invitation.expires_at).toLocaleString()}. Follow the steps below to join.`;
+    $('#invite-command').textContent = inviteCommand(location.origin, code, host || '');
+    $('#invite-steps').hidden = false;
   } catch (error) {
-    if (!current()) return;
-    $('#invite-steps').hidden = true;
-    $('#invite-summary').textContent = 'This invitation link cannot be used.';
+    if (signal.aborted) return;
+    const transient = !error.status || [408, 429].includes(error.status) || error.status >= 500;
+    $('#invite-summary').textContent = transient
+      ? 'Couldn’t check this invitation. Keep this tab open and retry when connected.'
+      : 'This invitation link cannot be used.';
     const detail = $('#invite-error');
     detail.hidden = false;
     detail.textContent =
       error.status === 410
-        ? 'It is invalid, already used by another device, or expired. Ask for a new invitation link.'
+        ? 'It is invalid, already used or expired. If setup was interrupted, check the saved profile or retry the original command on the same device. Otherwise ask the owner for a new link.'
         : error.message;
+    if (transient) {
+      // The address bar is already clear. Keep the code only for this sign-in flow.
+      retry.hidden = false;
+      retry.addEventListener('click', () => void showAgentInvitation(code, host, signal), {
+        once: true,
+        signal,
+      });
+    }
   }
 }
 $('#invite-back').addEventListener('click', () => {

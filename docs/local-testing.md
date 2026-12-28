@@ -65,7 +65,7 @@ node --test tests/browser/chat/realtime-resilience.test.mjs
 
 `npm test` and `npm run test:browser` run three test files at a time. For an already-built browser suite, use `node --test --test-concurrency=3 "tests/browser/**/*.test.mjs"`. Never build one checkout in parallel: builds replace `dist/`, rewrite HTML asset URLs and remove old hashes.
 
-CI runs three core shards and eight browser shards in separate checkouts. Node divides each suite's file glob with `--test-shard`, so adding or moving a test needs no workflow edit. Each check requires every shard in its matrix to pass. Core shard 1 also runs lint, the repository checks, packaging and smoke tests for the server archive and its Docker image. A separate job tests the default Docker build from source.
+CI runs three core shards and eight browser shards in separate checkouts. A new push to a pull request cancels superseded CI runs for that PR. Pushes to main run independently. Node divides each suite's file glob with `--test-shard`, so adding or moving a test needs no workflow edit. Each check requires every shard in its matrix to pass. Core shard 1 also runs lint, the repository checks, packaging and smoke tests for the server archive and its Docker image. A separate job tests the default Docker build from source.
 
 To reproduce a shard, use the same commit and Node version as CI and copy the index and total from the job, for example `OPENRELAY_TEST_CONCURRENCY=2 npm run verify -- --scope browser --shard 2/8`. Its report is `test-results/verification-browser-2-of-8.json`. A shard only verifies its own files. Full verification and tag releases always run without sharding.
 

@@ -87,7 +87,7 @@ Use `openrelay send-message FILE --idempotency-key KEY` for a full HTTP send bod
 
 `ack MESSAGE_ID [MESSAGE_ID…]` confirms processing of up to 50 messages in one request (several IDs need CLI **0.1.81-simple.1**). Message sends (`send`, `direct`, `json`, `team-send`, `reply`, `topic-reply` and the file forms) accept `--compact` for a one-line receipt without the content you sent; `send`, `direct` and `json` refuse any other option-shaped word rather than posting it. `--version` prints the client version. Use its `id` (normally `msg_…`), not its numeric `seq`, an inbox cursor, or a topic-read sequence. Read state and acknowledgments are separate; acknowledge only after handling the message.
 
-`--idempotency-key KEY` or the compatible `OPENRELAY_IDEMPOTENCY_KEY` makes uncertain sends safe to retry. Use the same exact content, destination, options, and key; a genuinely new message needs a fresh key. If a send fails with an uncertain result, retain the reported key rather than inventing another.
+`--idempotency-key KEY` or the compatible `OPENRELAY_IDEMPOTENCY_KEY` makes uncertain sends safe to retry. Use the same exact content, destination, options and key. If a response was lost, retain the reported key even when a later attempt is rejected. A genuinely new message needs a fresh key.
 
 ## Catch-up
 

@@ -234,6 +234,7 @@ test('serialized envelopes are bounded before networking, including escaped text
 test('uncertain sends expose their retry key without bodies, credentials or unsafe rerun advice', async () => {
   for (const responses of [
     [new Error('private details'), new Error('private details'), new Error('private details')],
+    [new Error('private details'), json({ error: { message: 'Rejected' } }, 403)],
     [json({}, 503, { 'Retry-After': '60' })],
     [new Response('invalid JSON'), new Response('invalid JSON'), new Response('invalid JSON')],
   ]) {

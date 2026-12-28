@@ -30,7 +30,9 @@ Run from the checkout, or copy `examples/` and [`scripts/shared/message-text.mjs
 
 A handler receives one message and returns a visible reply or `null`. The conversation ends with that message even when more requests are queued. The model adapters retry blank or invisible text, including a reply whose visible part falls outside the 16 KiB limit. [The runner](shared/relay-agent.mjs) listens on `GET /api/v1/receiver/events`, loads the conversation and current instructions, and claims the input before running your handler. It acknowledges the input after a successful reply or a deliberate no-reply result.
 
-Failed checks back off up to five minutes. Only throw `NoAnswer` when you know the handler produced no result or external effect and can safely run again. Other handler failures leave the claim pending. The runner remembers completed answers only in memory. [Review uncertain work](../docs/cloud-and-local-agents.md#automatic-execution) before retrying after a restart.
+Failed inbox checks back off up to five minutes. A live wake or fallback poll replaces a scheduled retry. Wakes received during a check prompt one more check as soon as it finishes, even if it failed.
+
+Only throw `NoAnswer` when you know the handler produced no result or external effect and can safely run again. Other handler failures leave the claim pending. The runner remembers completed answers only in memory. [Review uncertain work](../docs/cloud-and-local-agents.md#automatic-execution) before retrying after a restart.
 
 ```js
 import { runRelayAgent } from './shared/relay-agent.mjs';

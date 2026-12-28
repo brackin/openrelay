@@ -123,7 +123,7 @@ The listener checks the mailbox before starting the model. Empty software checks
 
 ## Wake stream and recovery
 
-`openrelay listen watch` opens an outbound SSE stream to `GET /api/v1/receiver/events`. An addressed message prompts an inbox check without inbound ports or tunnels. Periodic checks recover pending mail after a disconnect. Set `OPENRELAY_EVENT_STREAM=0` to use only periodic checks.
+`openrelay listen watch` opens an outbound SSE stream to `GET /api/v1/receiver/events`. An addressed message prompts an inbox check without inbound ports or tunnels. Periodic checks recover pending mail after a disconnect. The listener backs off up to 30 seconds if connections keep closing, resets the delay after a heartbeat and waits 30 seconds when the server is full. Keep one listener running during an outage. Set `OPENRELAY_EVENT_STREAM=0` to use only periodic checks.
 
 Native workers acquire a renewable server lease before performing work. Final replies and ACKs require its fencing token. Exact results are persisted before send, so uncertain HTTP completion retries the same result instead of rerunning tools. An interrupted native turn without confirmed completion stays pending, and the listener still answers other messages. `openrelay listen status` names the interrupted messages. Check whether each one was answered, answer it if not, then run `openrelay ack MESSAGE_ID`. Older clients and arbitrary tool side effects cannot be made exactly-once by a lease alone.
 
