@@ -18,8 +18,8 @@ import { updateTopicActions } from './chat-messages.js';
 import { isClosed, applyClosure } from './thread-closing.js';
 import { renderBranch, renderFeed, renderHeading, renderReplyCount } from './chat-transcript.js';
 
-/** @param {Chat} chat @param {PageMode} [mode] */
-export async function loadFeed(chat, mode = 'latest') {
+/** @param {Chat} chat @param {PageMode} [mode] @param {AbortSignal} [signal] */
+export async function loadFeed(chat, mode = 'latest', signal) {
   const { state } = chat;
   if (!viewingChat(state)) return true;
   const feed = state.feed,
@@ -45,6 +45,7 @@ export async function loadFeed(chat, mode = 'latest') {
           : team
             ? '/team?' + query
             : `/threads/${encodeURIComponent(threadId)}/topics?${query}`,
+        signal,
       ),
     accept: (result) => {
       // Only Team and DM history include a current roster. The independent sidebar
@@ -60,8 +61,8 @@ export async function loadFeed(chat, mode = 'latest') {
     },
   });
 }
-/** @param {Chat} chat @param {PageMode} [mode] */
-export async function loadBranch(chat, mode = 'latest') {
+/** @param {Chat} chat @param {PageMode} [mode] @param {AbortSignal} [signal] */
+export async function loadBranch(chat, mode = 'latest', signal) {
   const { state } = chat;
   const branch = state.branch;
   if (!state.me || !branch) return true;
@@ -73,7 +74,7 @@ export async function loadBranch(chat, mode = 'latest') {
     pageSize: PAGE_SIZE,
     valid,
     request: (query) =>
-      readTranscript(chat, `/topics/${encodeURIComponent(branch.root.id)}?${query}`),
+      readTranscript(chat, `/topics/${encodeURIComponent(branch.root.id)}?${query}`, signal),
     accept: (result) => {
       if (result.thread_id !== state.selected || result.root?.id !== branch.root.id)
         throw Object.assign(new Error('This thread is in another conversation.'), { status: 404 });

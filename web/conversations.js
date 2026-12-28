@@ -144,8 +144,8 @@ const liveUpdates = new LiveUpdates({
     return refresh(chat);
   },
   onStatus: ({ state: status, healthy }) => {
-    // Only a snapshot still waiting across a broken stream is obsolete at the next ready.
-    const read = state.snapshotRead;
+    // Only sync reads still waiting across a broken stream are obsolete at the next ready.
+    const read = state.syncRead;
     if (status === 'unavailable' && read) read.interrupted = true;
     if (healthy && read?.interrupted) read.controller.abort();
     if (state.me && !state.syncing) scheduleLive(chat, liveInterval(chat));
@@ -239,7 +239,7 @@ window.addEventListener('online', () => {
 });
 window.addEventListener('offline', () => {
   stopLive(state);
-  state.snapshotRead?.controller.abort();
+  state.syncRead?.controller.abort();
   resetPresence(state);
   refreshActivity(state, { force: true });
   if (state.me) setError('You’re offline. Your loaded messages and drafts are still here.');

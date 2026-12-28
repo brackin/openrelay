@@ -9,14 +9,14 @@ import { renderBranch, renderFeed } from './chat-transcript.js';
 
 // A read can already have captured the old text of a message we haven't loaded yet.
 // Keep edits for that request only. Navigation and errors release its buffer too.
-/** @param {Chat} chat @param {string} path */
-export async function readTranscript({ state, api }, path) {
+/** @param {Chat} chat @param {string} path @param {AbortSignal} [signal] */
+export async function readTranscript({ state, api }, path, signal) {
   const { reads } = state.edits;
   /** @type {Map<string,Edit>} */
   const pending = new Map();
   reads.add(pending);
   try {
-    const result = await api(path);
+    const result = await api(path, { signal });
     if (pending.size) {
       for (const message of (result.topics ?? result).items)
         applyNewerEdit(message, pending.get(message.id));

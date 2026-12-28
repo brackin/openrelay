@@ -81,7 +81,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `settings/first-agent.js` | Library | Owner’s first-agent prompt and browser-local dismissal. |
 | `chat/chat-sidebar.js` | Library | Chat: view and channel links, unread totals and dots, the paged conversation list (DMs, group chats and the folding Between agents section) and starting a DM. |
 | `chat/chat-state.js` | Library | Chat: the one state object, the `Chat` context and its types, the panes, and the fences late work checks. |
-| `chat/chat-sync.js` | Library | Coordinates the main sync, concurrent detail requests and refresh timers. Read marks, receipts and reactions have independent counters. |
+| `chat/chat-sync.js` | Library | Coordinates the main sync, concurrent detail requests and refresh timers. Reconnecting can cancel a stalled change snapshot or transcript read without replaying a send. Read marks, receipts and reactions have independent counters. |
 | `chat/chat-transcript.js` | Library | Chat: rendering the conversation and reply thread, their heading (title, members stack and phone subtitle), pending send, arrival count and my latest message's receipt. |
 | `chat/chat-working.js` | Library | The separate working refresh, a single live row per pane, the nine-tile indicator, DM activity, collapsed thread hints and local expiry. |
 | `chat/thread-closing.js` | Library | Owner close and reopen actions, the closed label and the reply composer state. |
