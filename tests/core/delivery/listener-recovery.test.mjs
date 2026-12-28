@@ -5,11 +5,12 @@ import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
+import { setImmediate as settle, setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { cliEnv, serveCli } from '../../helpers/cli.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { automation } from '../../../scripts/listener/automation.mjs';
+import { startEventStream } from '../../../scripts/listener/event-stream.mjs';
 import { NativeRuntime } from '../../../scripts/listener/native-runtime.mjs';
 import { NativePeer } from '../../../scripts/listener/native-peer.mjs';
 import { takeLock } from '../../../scripts/shared/private-state.mjs';
@@ -121,6 +122,78 @@ test('the watch survives failed checks and retries them with backoff', async (t)
   assert.equal(f.streams(), 1, 'The watch keeps its first stream');
   watch.kill('SIGTERM');
   assert.deepEqual(await once(watch, 'close'), [0, null]);
+});
+
+test('stopping a listener discards buffered hints in the same network chunk', async () => {
+  const stop = new AbortController();
+  let wakes = 0;
+  const stream = startEventStream({
+    identity: { url: 'https://relay.example.test', token: 'fixture' },
+    signal: stop.signal,
+    env: {},
+    onWork: () => {
+      wakes++;
+      stop.abort();
+    },
+    fetchImpl: async () =>
+      new Response('event: ready\n\nevent: inbox\n\n', {
+        headers: { 'Content-Type': 'text/event-stream' },
+      }),
+  });
+  await settle();
+  await stream.close();
+  assert.equal(wakes, 1);
+});
+
+test('a flapping wake stream backs off, respects capacity and recovers after a heartbeat', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(console, 'warn', () => {});
+  const issues = [],
+    wakes = t.mock.fn(),
+    headers = { 'Content-Type': 'text/event-stream' };
+  let attempts = 0;
+  const stream = startEventStream({
+    identity: { url: 'https://relay.example.test', token: 'fixture' },
+    signal: t.signal,
+    env: {},
+    onWork: wakes,
+    onIssue: async (issue) => {
+      issues.push(issue?.code ?? null);
+    },
+    fetchImpl: async () => {
+      attempts++;
+      if (attempts <= 3) return new Response('event: ready\n\n', { headers });
+      if (attempts === 4)
+        return new Response(null, { status: 429, headers: { 'Retry-After': '30' } });
+      if (attempts === 5) {
+        const body = new ReadableStream({
+          start(controller) {
+            controller.enqueue(Buffer.from('event: ready\n\nevent: heartbeat\n\nevent: inbox\n\n'));
+          },
+          pull(controller) {
+            controller.error(new Error('Connection interrupted'));
+          },
+        });
+        return new Response(body, { headers });
+      }
+      return new Response('event: unauthorized\n\n', { headers });
+    },
+  });
+  t.after(() => stream.close());
+  await settle();
+  for (const [index, wait] of [1000, 2000, 4000, 30000, 1000].entries()) {
+    t.mock.timers.tick(wait - 1);
+    await settle();
+    assert.equal(attempts, index + 1);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.equal(attempts, index + 2);
+  }
+  assert.equal(wakes.mock.callCount(), 5);
+  assert.deepEqual(issues, [null, 'receiver_stream_degraded', null, 'receiver_stream_disabled']);
+  t.mock.timers.tick(60000);
+  await settle();
+  assert.equal(attempts, 6);
 });
 
 test(

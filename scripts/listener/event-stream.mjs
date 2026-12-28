@@ -6,10 +6,12 @@ import { backoff, pause } from '../shared/private-state.mjs';
 import { route } from '../shared/routes.mjs';
 
 const PERMANENT = new Set([401, 403, 404, 405, 501]);
+const MAX_BACKOFF = 30000;
+const DEGRADED_AFTER = 3;
 
 /**
  * Parses an SSE stream into event names, invoking `onEvent` on each blank-line frame boundary.
- * Returns 'unauthorized' if the server ended the session, otherwise 'eof'.
+ * Treat an unauthorized frame like the same HTTP status. Ordinary EOF has no status.
  * @param {ReadableStream<Uint8Array>} body
  * @param {(event: string) => void} onEvent
  */
@@ -27,53 +29,34 @@ async function readEvents(body, onEvent) {
         continue;
       }
       if (line !== '') continue;
-      if (eventName === 'unauthorized') return 'unauthorized';
+      if (eventName === 'unauthorized') return 401;
       onEvent(eventName);
       eventName = 'message';
     }
   }
-  return 'eof';
+  return 0;
 }
 
 /**
- * One SSE connection attempt. Returns 'stop' when the server does not support the stream or
- * rejected credentials, 'reconnect' after a live stream closed, or 'retry' on a failed connect.
- * @param {{ url: string, token: string, signal: AbortSignal, onWork: () => unknown, fetchImpl: typeof fetch, report: (status:number|null)=>void, heartbeat:()=>void }} params
+ * One SSE connection attempt. Return the status that ended it.
+ * @param {{ url: string, token: string, signal: AbortSignal, fetchImpl: typeof fetch, onEvent: (name:string)=>void }} params
  */
-async function connectOnce({ url, token, signal, onWork, fetchImpl, report, heartbeat }) {
+async function connectOnce({ url, token, signal, fetchImpl, onEvent }) {
   const response = await fetchImpl(url, {
     method: 'GET',
     redirect: 'error',
     signal,
     headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' },
   });
-  if (PERMANENT.has(response.status)) {
-    await response.body?.cancel();
-    report(response.status);
-    return 'stop';
-  }
   if (
     !response.ok ||
     !response.body ||
     !response.headers.get('content-type')?.startsWith('text/event-stream')
   ) {
     await response.body?.cancel();
-    return 'retry';
+    return response.status;
   }
-  let sawReady = false;
-  const end = await readEvents(response.body, (name) => {
-    heartbeat();
-    if (name === 'ready' || name === 'inbox' || name === 'heartbeat') report(null);
-    if (name === 'ready' || name === 'inbox') {
-      sawReady = true;
-      onWork();
-    }
-  });
-  if (end === 'unauthorized') {
-    report(401);
-    return 'stop';
-  }
-  return sawReady ? 'reconnect' : 'retry';
+  return readEvents(response.body, onEvent);
 }
 
 /** @typedef {(issue:{code:string,status:number}|null)=>Promise<void>} SaveIssue */
@@ -119,19 +102,27 @@ export function startEventStream({
   const { report, flush } = streamStatus(onIssue);
   const task = (async () => {
     for (let failures = 0; !combined.aborted;) {
-      let outcome = 'retry';
+      let status = 0;
       const connection = new AbortController();
+      const attemptSignal = AbortSignal.any([combined, connection.signal]);
       // A live server emits heartbeats every 20 seconds.
       const idle = setTimeout(() => connection.abort(), 60000);
       try {
-        outcome = await connectOnce({
+        status = await connectOnce({
           url,
           token: identity.token,
-          signal: AbortSignal.any([combined, connection.signal]),
-          report,
-          heartbeat: () => idle.refresh(),
-          onWork,
+          signal: attemptSignal,
           fetchImpl,
+          onEvent(name) {
+            attemptSignal.throwIfAborted();
+            if (name !== 'ready' && name !== 'inbox' && name !== 'heartbeat') return;
+            idle.refresh();
+            // A proxy can close every stream just after ready. Only a heartbeat
+            // resets backoff, even if the next read throws instead of reaching EOF.
+            if (name === 'heartbeat') failures = 0;
+            if (failures < DEGRADED_AFTER) report(null);
+            if (name !== 'heartbeat') onWork();
+          },
         });
       } catch {
         if (combined.aborted) break;
@@ -139,10 +130,15 @@ export function startEventStream({
       } finally {
         clearTimeout(idle);
       }
-      if (outcome === 'stop' || combined.aborted) break;
-      if (outcome === 'reconnect') failures = 0;
-      else if (failures === 2) report(0);
-      await pause(backoff(failures++, 1000, 30000), combined);
+      if (combined.aborted) break;
+      if (PERMANENT.has(status)) {
+        report(status);
+        break;
+      }
+      const delay = backoff(failures++, 1000, MAX_BACKOFF);
+      if (failures === DEGRADED_AFTER) report(0);
+      // The hub requests a 30-second cooldown at its connection limit.
+      await pause(status === 429 ? MAX_BACKOFF : delay, combined);
     }
   })();
   return {

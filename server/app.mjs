@@ -134,7 +134,9 @@ async function streamEvents(response, outgoing, streams) {
   try {
     // isEventStream() checked that the response has a body.
     const body = /** @type {import('node:stream/web').ReadableStream} */ (response.body);
-    await pipeline(Readable.fromWeb(body), outgoing);
+    // Let the hub's bounded event queue absorb backpressure. Node's default
+    // read-ahead would pull thousands of frames while the response waits for drain.
+    await pipeline(Readable.fromWeb(body, { highWaterMark: 0 }), outgoing);
   } finally {
     streams.delete(outgoing);
   }

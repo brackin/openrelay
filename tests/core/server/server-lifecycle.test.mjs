@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { request } from 'node:http';
 import { connect } from 'node:net';
 import { buffer, text as textOf } from 'node:stream/consumers';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { nativeApplication, nativeServer } from '../../helpers/native-server.mjs';
 
 async function fixture(t, handler) {
@@ -46,7 +47,7 @@ test('server stops listening before draining callbacks and closes storage only a
   assert.equal(app.server.listening, false, 'Shutdown must stop accepting work immediately');
   assert.equal(closed, false);
   releaseEvents();
-  await new Promise((resolveTurn) => setImmediate(resolveTurn));
+  await nextTurn();
   assert.equal(closed, false, 'The active HTTP request still needs its database');
   releaseRequest();
   assert.deepEqual(await pendingResponse, { available: 1 });
@@ -64,6 +65,42 @@ async function pendingGet(t, server, path) {
   const [, response] = await accepted;
   return { socket, response };
 }
+
+test('a stalled SSE response respects the hub queue and frees a slot for reconnect', async (t) => {
+  const stream = Promise.withResolvers();
+  const { app } = await nativeServer(t, {
+    autoStart: false,
+    handler: { fetch: () => stream.promise },
+    agentEventsOptions: { queueSize: 2, maxPerPrincipal: 1 },
+  });
+  const { response } = await pendingGet(t, app.server, 'events');
+  // Hold back drain after the ready frame, independent of OS socket buffer sizes.
+  const ready = Promise.withResolvers();
+  const write = response.write.bind(response);
+  const blocked = t.mock.method(response, 'write', (...args) => {
+    write(...args);
+    ready.resolve();
+    return false;
+  });
+  const hub = app.agentEvents;
+  const open = () => hub.connect('recipient', 'fixture', () => true);
+  stream.resolve(await open());
+  await ready.promise;
+  for (let i = 0; i < 3; i++) {
+    assert.equal(hub.connectionCount('recipient'), 1);
+    hub.notify(['recipient']);
+    await hub.flush();
+    await nextTurn();
+  }
+  assert.equal(hub.connectionCount('recipient'), 0);
+  const replacement = await open();
+  assert.equal(replacement.status, 200);
+  await replacement.body.cancel();
+  blocked.mock.restore();
+  const finished = once(response, 'finish');
+  response.emit('drain');
+  await finished;
+});
 
 test('shutdown flushes a pipelined reply after the rest of its request body arrives', async (t) => {
   const first = Promise.withResolvers();
@@ -174,7 +211,7 @@ test('shutdown waits for a disconnected client handler before closing its databa
   const closing = app.close().then(() => {
     closed = true;
   });
-  await new Promise((resolveTurn) => setImmediate(resolveTurn));
+  await nextTurn();
   assert.equal(
     closed,
     false,

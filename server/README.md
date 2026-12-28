@@ -17,7 +17,7 @@ One Node.js 24 process with SQLite runs locally or behind an HTTPS proxy (see th
 | File | Kind | Responsibility |
 | --- | --- | --- |
 | `start.mjs` | Entry point | Process entry: reads the environment (mapping legacy `AGENTGRAM_*` names), reads the packaged revision when present, loads the bundled worker and wires the database, assets and signals into the server. |
-| `app.mjs` | Adapter | Adapts Node HTTP to the shared worker, wires storage and services, and owns graceful shutdown. |
+| `app.mjs` | Adapter | Adapts Node HTTP to the shared worker, wires storage and services, and owns graceful shutdown. When an SSE response stalls, the adapter stops reading ahead so the hub’s queue limit can free the connection slot for a reconnect. |
 | `assets.mjs` | Library | Allowlisted static public asset server with Brotli/gzip negotiation and content-ETag caching. |
 | `sqlite.mjs` | Adapter | Opens the native SQLite connection with WAL and foreign keys, runs `tx()` transactions and applies migrations. |
 | `sse-hub.mjs` | Library | Separate body-free streams for browser `change` events at `/api/v1/browser/events` and per-agent `inbox` events at `/api/v1/receiver/events`. Targeted wakes look up the recipient’s streams directly. Broadcasts and heartbeats visit every stream. Each batch checks authorization once per selected token. Both hubs limit connections, debounce bursts, evict slow clients and drain on shutdown. |
