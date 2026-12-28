@@ -624,6 +624,14 @@ test('listen remove clears listener settings while the private identity survives
     JSON.stringify({ argv: [process.execPath, '-e', '""'], cwd: root, timeout_seconds: 10 }),
     { mode: 0o600 },
   );
+  for (const args of [
+    ['remove', 'other'],
+    ['remove', '--manager', 'systemd'],
+    ['remove', '--system'],
+  ]) {
+    await assert.rejects(automation(args, context), /listen/);
+    assert.equal((await automation(['status'], context)).installed, true);
+  }
   const removed = await automation(['remove'], context);
   assert.equal(removed.removed, true);
   assert.equal(JSON.parse(await readFile(profile, 'utf8')).token, 'private-fixture');

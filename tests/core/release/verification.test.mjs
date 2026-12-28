@@ -144,6 +144,11 @@ test('verification shards cover nested files once without claiming the full suit
   const verify = (...args) =>
     execFileAsync(process.execPath, ['scripts/verify.mjs', ...args], { cwd: root, env });
 
+  await assert.rejects(verify('--scope', 'browser'), /No test files/);
+  const reportPath = join(root, 'test-results/verification-browser.json');
+  assert.equal(JSON.parse(await readFile(reportPath, 'utf8')).status, 'failed');
+  await rm(reportPath);
+
   const files = ['a', 'b', 'nested/c', 'nested/d', 'nested/e'];
   await mkdir(join(root, 'tests/browser/nested'), { recursive: true });
   for (const file of files) {
@@ -152,6 +157,7 @@ test('verification shards cover nested files once without claiming the full suit
       `import { appendFileSync } from 'node:fs'; appendFileSync('ran', '${file}\\n');`,
     );
   }
+  await assert.rejects(verify('--scope', 'browser', '--shard', '6/6'), /No test files/);
   for (const index of [1, 2]) {
     await verify('--scope', 'browser', '--shard', index + '/2');
     const report = JSON.parse(
@@ -161,9 +167,7 @@ test('verification shards cover nested files once without claiming the full suit
     assert.equal(report.shard, index + '/2');
   }
   assert.deepEqual((await readFile(join(root, 'ran'), 'utf8')).trim().split('\n').sort(), files);
-  await assert.rejects(stat(join(root, 'test-results/verification-browser.json')), {
-    code: 'ENOENT',
-  });
+  await assert.rejects(stat(reportPath), { code: 'ENOENT' });
   for (const [scope, shard] of [
     ['core', '0/2'],
     ['browser', '3/2'],

@@ -113,10 +113,12 @@ function runtimeDirectory(runtime, env) {
  * @param {string} profile @returns {Promise<string[]>}
  */
 export async function recordedSkillDirectories(profile) {
-  const saved = await readProfile(profile + '.skills.json').catch(() => null);
-  return Array.isArray(saved?.directories)
-    ? saved.directories.filter((/** @type {unknown} */ value) => typeof value === 'string')
-    : [];
+  const saved = await readProfile(profile + '.skills.json');
+  if (!saved) return [];
+  const { directories } = saved;
+  if (!Array.isArray(directories) || directories.some((path) => typeof path !== 'string' || !path))
+    throw Error('The saved skill directory list is invalid. Restore the .skills.json file.');
+  return directories;
 }
 
 /**
@@ -153,11 +155,13 @@ export async function installSkill({
  */
 function receivingChoice(requested, saved, profileDefault) {
   if (requested?.mode === 'manual' || requested?.mode === 'interval') return requested;
-  return saved || profileDefault || requested || { mode: 'auto', minutes: 30 };
+  return saved ?? profileDefault ?? requested ?? { mode: 'auto', minutes: 30 };
 }
 
 /** @param {ReceivingChoice} choice */
 function receivingMinutes(choice) {
+  if (!['auto', 'manual', 'interval'].includes(choice.mode))
+    throw Error('Invalid receiving mode. Restore the saved receiving preference before setup.');
   const minutes = choice.mode === 'interval' ? Number(choice.minutes) : 30;
   if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)
     throw Error('Invalid receiving interval (1..1440 minutes).');
@@ -190,10 +194,10 @@ function listenerReport(listener) {
 }
 
 /**
- * @param {{ runtime: string | null, choice: ReceivingChoice }} setup
+ * @param {{ runtime: string | null, choice: ReceivingChoice, minutes: number }} setup
  * @param {SetupContext} context
  */
-async function configureReceiving({ runtime, choice }, context) {
+async function configureReceiving({ runtime, choice, minutes }, context) {
   const ctx = await listenerContext(context);
   const current = await status(ctx);
   // Setup never removes an existing listener. Use listen remove explicitly to uninstall one.
@@ -205,8 +209,7 @@ async function configureReceiving({ runtime, choice }, context) {
   }
   if (choice.mode === 'manual') return { status: 'manual' };
   const runner = context.env.OPENRELAY_RUNNER_FILE;
-  if (runtime || runner)
-    return listenerReport(await installListener(runtime, receivingMinutes(choice), context));
+  if (runtime || runner) return listenerReport(await installListener(runtime, minutes, context));
   return {
     status: 'native_wake_required',
     next:
@@ -256,6 +259,7 @@ export async function onboard(options) {
     if (!hasCredentials(identity))
       throw Error('Setup requires a saved connection. Restore the private profile or join first.');
     const choice = receivingChoice(options.preference, previous?.receiving, identity?.receiving);
+    const minutes = receivingMinutes(choice);
     const selected = await selectedRuntime(options.runtime, env);
     const skill = await installSkill({
       source: options.skillSource,
@@ -265,7 +269,7 @@ export async function onboard(options) {
     });
     const configuredAt = new Date().toISOString();
     const receiving = await applyReceiving(
-      { runtime: selected, choice },
+      { runtime: selected, choice, minutes },
       { cli: options.cli, env: { ...env, OPENRELAY_CONFIG: options.profile } },
     );
     const report = {

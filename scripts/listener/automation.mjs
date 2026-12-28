@@ -1,7 +1,4 @@
 // @ts-check
-// Local automation belongs to the agent host; no central scheduler or model account is needed.
-// The listen command: parses options, loads the private profile, builds the listener context
-// once and dispatches the action.
 import { loadProfile, createContext, listenerContext } from './context.mjs';
 import { install } from './install.mjs';
 import { status, control, remove, restartRunning } from './status.mjs';
@@ -23,6 +20,8 @@ export function parseAutomationFlags(args) {
   const valued = /** @type {const} */ (['every', 'runner-file', 'runtime', 'workspace', 'manager']);
   for (let i = 0; i < args.length; i++) {
     const key = args[i];
+    if (key.startsWith('--') && Object.hasOwn(result, key.slice(2)))
+      throw Error('Duplicate listen option ' + key);
     const option = valued.find((name) => key === '--' + name);
     if (key === '--system') result.system = true;
     else if (option) {
@@ -43,11 +42,11 @@ const listenUsage = `Use listen install --runtime ${nativeHosts.join('|')} [--wo
  * @returns {Promise<any>} The command's JSON result.
  */
 export async function automation(args, { cli, env = process.env, nativeEngine }) {
-  // The profile is checked before the options, and the state directory is created (except for
-  // listen status) before the installed settings are read.
-  const { profile, identity } = await loadProfile(env);
   const f = parseAutomationFlags(args),
     action = f.positionals.shift();
+  if (f.positionals.length || (action !== 'install' && args.length !== 1))
+    throw new Error(listenUsage);
+  const { profile, identity } = await loadProfile(env);
   const ctx = await createContext(
     { cli, env, nativeEngine, profile, identity },
     action !== 'status',

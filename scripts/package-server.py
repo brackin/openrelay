@@ -42,6 +42,8 @@ def add_file(tar, name, data):
     tar.addfile(info, io.BytesIO(data))
 
 
+# An existing directory alone does not guarantee a usable runtime.
+required_entries = {'server': 'start.mjs', 'public': 'index.html', 'migrations': '*.sql'}
 files = []
 for name in (
     'server', 'dist/server/worker.mjs', 'public', 'migrations', 'LICENSE',
@@ -50,9 +52,9 @@ for name in (
 ):
     item = repo / name
     check_path(item)
-    if not item.exists():
-        raise SystemExit(f'Missing {name}; run npm run build:server first.')
-    if item.is_file():
+    if name not in required_entries:
+        if not item.is_file():
+            raise SystemExit(f'Missing {name}; run npm run build:server first.')
         files.append(item)
         continue
     for path in sorted(item.rglob('*')):
@@ -67,6 +69,9 @@ for name in (
         if path.parent == repo / 'public' and path.suffix in ('.js', '.css', '.ts') and path.name != 'sw.js':
             continue
         files.append(path)
+    required = required_entries[name]
+    if not any(path.parent == item and path.match(required) for path in files):
+        raise SystemExit(f'Missing {name}/{required}; cannot package an incomplete runtime.')
 
 version = json.loads((repo / 'package.json').read_text())['version']
 metadata = {'format': 1, 'version': version}

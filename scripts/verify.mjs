@@ -2,7 +2,7 @@
 // Release verification (npm run verify -- --scope all|core|browser): lint, build, tests, package,
 // smoke.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, globSync } from 'node:fs';
 import { fingerprint } from './build/fingerprint.mjs';
 import { mkdir, writeFile, rename, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -72,6 +72,14 @@ const concurrency =
     : 3;
 const testArgs = ['--test', `--test-concurrency=${concurrency}`];
 if (shard) testArgs.push(`--test-shard=${shard}`);
+/** @param {string} name @param {string} pattern */
+function runTests(name, pattern) {
+  // Node exits successfully when a glob or its selected shard matches no files.
+  const files = globSync(pattern, { withFileTypes: true }).filter((file) => file.isFile());
+  if (files.length < (shard ? index : 1))
+    throw new Error(`No test files for ${pattern}${shard ? ' in shard ' + shard : ''}.`);
+  return node(name, [...testArgs, pattern]);
+}
 // Run repository-wide checks once, even when CI splits the core files across workers.
 const checkRelease = scope !== 'browser' && (!shard || index === 1);
 try {
@@ -90,10 +98,8 @@ try {
   if (checkRelease) await node('lint', [npm, 'run', 'lint']);
   await node('native build', [npm, 'run', 'build:server']);
   report.source_sha256 = fingerprint(true);
-  if (scope !== 'browser')
-    await node('unit and API contracts', [...testArgs, 'tests/core/**/*.test.mjs']);
-  if (scope !== 'core')
-    await node('browser journeys', [...testArgs, 'tests/browser/**/*.test.mjs']);
+  if (scope !== 'browser') await runTests('unit and API contracts', 'tests/core/**/*.test.mjs');
+  if (scope !== 'core') await runTests('browser journeys', 'tests/browser/**/*.test.mjs');
   if (checkRelease) {
     await run('release package', 'python3', ['scripts/package-server.py']);
     report.package = JSON.parse(await readFile('dist/runtime/manifest.json', 'utf8'));

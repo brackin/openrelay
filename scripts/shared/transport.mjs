@@ -245,19 +245,15 @@ async function attemptRequest(request, deadline, { fetchImpl, now, lastError }) 
   }
   return { error, retryAfter: response.headers.get('Retry-After') };
 }
-/**
- * How long to wait before the next attempt: backoff with jitter, or longer if the instance's
- * Retry-After (seconds or an HTTP date) asks for it.
- * @param {number} attempt
- * @param {string | null | undefined} retryAfter
- * @param {{ random: () => number, now: () => number }} dependencies
- */
-function retryDelay(attempt, retryAfter, { random, now }) {
-  const delay = backoff(attempt, 250, 30000) + Math.floor(random() * 250);
-  if (retryAfter === null || retryAfter === undefined) return delay;
-  const seconds = /^\d+(?:\.\d+)?$/.test(retryAfter.trim()) ? Number(retryAfter) : NaN;
-  const requested = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retryAfter) - now();
-  return Number.isFinite(requested) ? Math.max(delay, requested) : delay;
+/** Delay in milliseconds from Retry-After, in seconds or HTTP date format.
+ * @param {string | null | undefined} value */
+export function retryAfterDelay(value, now = Date.now) {
+  if (!value) return 0;
+  const delay = /^\d+(?:\.\d+)?$/.test(value.trim())
+    ? Number(value) * 1000
+    : Date.parse(value) - now();
+  // Node turns delays beyond the timer range into a one-millisecond retry.
+  return delay > 0 ? Math.min(Math.ceil(delay), 2147483647) : 0;
 }
 /**
  * A later process must reuse a send's key if the final response is uncertain. Carries only
@@ -308,7 +304,8 @@ async function attempts(request, dependencies) {
     }
     lastError = outcome.error;
     if (!request.retryable || attempt === 2) break;
-    const delay = retryDelay(attempt, outcome.retryAfter, { random, now });
+    const jittered = backoff(attempt, 250, 30000) + Math.floor(random() * 250);
+    const delay = Math.max(jittered, retryAfterDelay(outcome.retryAfter, now));
     // A longer server cooldown is left to the caller/host scheduler, never shortened.
     if (delay >= deadline - now()) break;
     await wait(delay, request.signal);

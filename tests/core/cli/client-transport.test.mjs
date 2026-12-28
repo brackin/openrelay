@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { setImmediate as settle } from 'node:timers/promises';
 import { instanceApi, requestJSON } from '../../../scripts/shared/transport.mjs';
+import { startEventStream } from '../../../scripts/listener/event-stream.mjs';
 import { route } from '../../../scripts/shared/routes.mjs';
 import { openSession } from '../../../scripts/commands/session.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
@@ -70,6 +72,46 @@ test('supplied occurrence key is retained and Retry-After is honored', async () 
   assert.deepEqual(h.delays, [2000]);
   assert.ok(h.requests.every((r) => r.headers['Idempotency-Key'] === 'scheduled-fixture'));
 });
+
+test('a listener observes both server cooldowns and local backoff on reconnect', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+  t.mock.method(console, 'warn', () => {});
+  const replies = [
+    json({}, 429, { 'Retry-After': '45' }),
+    json({}, 503, { 'Retry-After': new Date(55000).toUTCString() }),
+    json({}, 503, { 'Retry-After': '1' }),
+    json({}, 429, { 'Retry-After': '99999999999' }),
+  ];
+  const onWork = t.mock.fn(),
+    fetchImpl = t.mock.fn(async () => replies.shift());
+  const stream = startEventStream({
+    identity: { url: 'https://relay.example.test', token: 'fixture' },
+    signal: t.signal,
+    env: {},
+    onWork,
+    fetchImpl,
+  });
+  t.after(() => stream.close());
+  await settle();
+  for (const delay of [45000, 10000, 4000]) {
+    const remaining = replies.length;
+    t.mock.timers.tick(delay - 1);
+    await settle();
+    assert.equal(replies.length, remaining);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.equal(replies.length, remaining - 1);
+  }
+  t.mock.timers.tick(60000);
+  await settle();
+  assert.equal(
+    fetchImpl.mock.callCount(),
+    4,
+    'an oversized cooldown cannot wrap to an immediate retry',
+  );
+  assert.equal(onWork.mock.callCount(), 0);
+});
+
 test('invalid header keys fail before fetch or retry and valid Latin-1 keys are preserved', async () => {
   const h = harness([json({ ok: true })]);
   for (const idempotencyKey of ['key🙂', 'key\nvalue', 'key\u007f', ' ']) {
