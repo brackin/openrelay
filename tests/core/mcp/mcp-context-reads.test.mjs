@@ -22,13 +22,20 @@ test('MCP context reads enroll once per tool and leave channel rosters to the HT
   await f.identity('inactive');
   f.db.prepare("UPDATE principals SET active = 0 WHERE id = 'inactive'").run();
   await f.identity('another-human', 'human');
-  const wake = (await f.call('/inbox?include_context=1')).data.context;
+  const { context: wake, task_updates } = (await f.call('/inbox?include_context=1')).data;
+  const { release, hash: _alias, ...policy } = wake.coordination;
   for (const name of ['start', 'get_context']) {
     get.mock.resetCalls();
     all.mock.resetCalls();
     const context = await tool(f, name);
     assert.deepEqual(context.channels, expected);
     assert.deepEqual(context.peers, wake.peers);
+    assert.deepEqual(context.coordination, policy);
+    assert.deepEqual(context.release, release);
+    assert.deepEqual(
+      name === 'start' ? context.inbox.task_updates : context.task_updates,
+      task_updates,
+    );
     assert.equal(context.peers.length, 2);
     assert.ok(context.release.mcp_version);
     assert.equal(context.release.mcp_version, context.release.latest_cli_version);
@@ -44,6 +51,28 @@ test('MCP context reads enroll once per tool and leave channel rosters to the HT
       'Do not load every avatar to return a compact peer list',
     );
   }
+});
+
+test('a missing policy records neither setup progress nor message retrieval before retry', async (t) => {
+  const f = await conversationFixture(t);
+  const message = await f.createMessage({ to: [f.a.id] }, { key: f.owner.key });
+  const read = f.db.prepare('SELECT 1 FROM message_reads WHERE message_seq=? AND principal_id=?');
+  const setup = f.db.prepare('SELECT 1 FROM agent_context_activity WHERE principal_id=?');
+  // Simulate missing initialization without modifying the immutable policy history.
+  f.db.exec(
+    'CREATE TEMP TABLE coordination_revisions AS SELECT * FROM main.coordination_revisions LIMIT 0',
+  );
+  await f.expectCall(503, '/coordination');
+  const failed = await mcpCall(f, f.a.key, 'start');
+  assert.equal(failed.isError, true);
+  assert.equal(failed.structuredContent.error.code, 'coordination_unavailable');
+  assert.equal(read.get(message.seq, f.a.id), undefined);
+  assert.equal(setup.get(f.a.id), undefined);
+  f.db.exec('DROP TABLE temp.coordination_revisions');
+  const retry = await tool(f, 'start');
+  assert.equal(retry.inbox.items[0].id, message.id);
+  assert.ok(read.get(message.seq, f.a.id));
+  assert.ok(setup.get(f.a.id));
 });
 
 test('standalone MCP reads and writes enroll agents added after a context call', async (t) => {

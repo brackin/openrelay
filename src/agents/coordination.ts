@@ -170,8 +170,9 @@ function personal(env: Env, p: Principal) {
   return role ? { agent_instructions: role } : {};
 }
 export function wakePolicy(env: Env, p: Principal, since?: number) {
+  const policy = { ...sharedPolicy(env, since), ...personal(env, p) };
   if (p.kind === 'agent') recordContextRead(env, p.id);
-  return { ...sharedPolicy(env, since), ...personal(env, p) };
+  return policy;
 }
 
 /** Saves optional initial Role & Voice instructions when a new agent is created. Call inside tx. */
@@ -270,16 +271,16 @@ const saveAgentInstructions = operation({
  */
 function policy({ env, request, p }: SignedIn, metadataOnly: boolean, since?: number) {
   if (since !== undefined) return reply(wakePolicy(env, p, since), 200, cache);
-  if (p.kind === 'agent') recordContextRead(env, p.id);
+  const revision = current(env);
   const role = personal(env, p).agent_instructions;
+  if (p.kind === 'agent') recordContextRead(env, p.id);
   const suffix = role ? '-' + hash(JSON.stringify([p.id, role])) : '';
   const extra = role
     ? metadataOnly
       ? { agent_version: role.version }
       : { agent_instructions: role }
     : {};
-  const revision = current(env),
-    build =
+  const build =
       env.RELEASE_REVISION === undefined ? pkg.version : `${pkg.version}-${env.RELEASE_REVISION}`,
     etag = `"coordination-${revision.version}-${revision.hash}-${build}${suffix}"`;
   const tags = (request.headers.get('If-None-Match') ?? '').split(',');
@@ -291,10 +292,9 @@ function policy({ env, request, p }: SignedIn, metadataOnly: boolean, since?: nu
 }
 const revalidation = { 'If-None-Match': { schema: z.string().min(1) } };
 
-export const readPolicy = operation({
+const readPolicy = operation({
   client: 'read_coordination',
   auth: 'signed-in',
-  mcpTeam: 'context',
   headers: revalidation,
   query: z.object({
     since: heldVersion,

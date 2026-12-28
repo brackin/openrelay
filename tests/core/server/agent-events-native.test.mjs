@@ -1,10 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
-import { join, resolve } from 'node:path';
-import { createApplication } from '../../../server/app.mjs';
-import { worker } from '../../helpers/worker.mjs';
-import { tempDirectory } from '../../helpers/temp-directory.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { AgentEventsService } from '../../../server/sse-hub.mjs';
+import { nativeServer } from '../../helpers/native-server.mjs';
 import { jsonInit } from '../../helpers/http.mjs';
 import { startEventStream } from '../../../scripts/listener/event-stream.mjs';
 import { agentWake, agentWakeSummary } from '../../../web/settings/wake-status.js';
@@ -14,45 +13,54 @@ import { conversationFixture } from '../../helpers/conversation-api.mjs';
 
 const { lastSummary } = await importSource("export { lastSummary } from './src/db.ts';");
 
-async function readEvent(reader, decoder, state, timeoutMs = 3000) {
-  const deadline = Date.now() + timeoutMs;
-  while (true) {
-    const end = state.buffer.indexOf('\n\n');
-    if (end !== -1) {
-      const block = state.buffer.slice(0, end);
-      state.buffer = state.buffer.slice(end + 2);
-      const line = block.split('\n').find((item) => item.startsWith('event:'));
-      return line ? line.slice(6).trim() : 'message';
-    }
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) return null;
-    const next = await Promise.race([
-      reader.read(),
-      new Promise((resolveTimeout) =>
-        setTimeout(() => resolveTimeout({ timeout: true }), remaining),
-      ),
+test('receiver wakes visit only addressed tokens and heartbeats recheck every token', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const service = new AgentEventsService({ heartbeatMs: 1000 });
+  t.after(() => service.close());
+  const authorize = t.mock.fn(() => true);
+  const connect = (principal, token) => service.connect(principal, token, authorize);
+  const a = await connect('recipient', 'shared');
+  const b = await connect('recipient', 'shared');
+  const c = await connect('recipient', 'other');
+  const idle = await connect('idle', 'unrelated');
+  const deliveries = t.mock.method(service, 'deliverGroup');
+  authorize.mock.resetCalls();
+  service.notify(['recipient', 'recipient', 'offline']);
+  await service.flush();
+  assert.equal(deliveries.mock.callCount(), 2);
+  assert.equal(authorize.mock.callCount(), 2);
+  t.mock.timers.tick(1000);
+  await service.pending;
+  assert.equal(authorize.mock.callCount(), 5);
+  await service.close();
+  for (const stream of [a, b, c, idle]) {
+    const events = (await stream.text()).match(/^event: .+$/gm);
+    assert.deepEqual(events, [
+      'event: ready',
+      ...(stream === idle ? [] : ['event: inbox']),
+      'event: heartbeat',
     ]);
-    if (next.timeout) return null;
-    if (next.done) return 'eof';
-    state.buffer += decoder.decode(next.value, { stream: true });
   }
+});
+
+function eventReader(response) {
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  return async () => {
+    while (!buffer.includes('\n\n')) {
+      const { done, value } = await reader.read();
+      if (done) return 'eof';
+      buffer += value;
+    }
+    const end = buffer.indexOf('\n\n');
+    const event = /^event: (.*)$/m.exec(buffer.slice(0, end))?.[1];
+    buffer = buffer.slice(end + 2);
+    return event;
+  };
 }
 
-async function bootApp(t, agentEventsOptions = {}) {
-  const root = await tempDirectory(t, 'openrelay-agent-events-');
-  const secret = 'agent-events-test-setup-secret-value';
-  const app = await createApplication({
-    worker,
-    databasePath: join(root, 'server.sqlite'),
-    setupSecret: secret,
-    publicUrl: 'http://127.0.0.1',
-    assetsDirectory: resolve('public'),
-    migrationsDirectory: resolve('migrations'),
-    agentEventsOptions,
-  });
-  await new Promise((done) => app.server.listen(0, '127.0.0.1', done));
-  t.after(() => app.close());
-  const base = 'http://127.0.0.1:' + app.server.address().port;
+async function bootApp(t, agentEventsOptions) {
+  const { app, url: base, secret } = await nativeServer(t, { agentEventsOptions });
   async function api(path, key, method = 'GET', body) {
     const headers = path === '/messages' ? { 'Idempotency-Key': crypto.randomUUID() } : {};
     const response = await fetch(base + '/api/v1' + path, jsonInit({ key, method, body, headers }));
@@ -103,29 +111,20 @@ test('GET /receiver/events enforces auth, isolates per-agent wakes, and revokes 
   assert.equal(wsStatus, 501);
 
   // Connect both Agent A and Agent B.
-  const ctrlA = new AbortController(),
-    ctrlB = new AbortController();
-  t.after(() => {
-    ctrlA.abort();
-    ctrlB.abort();
-  });
-  const resA = await fetch(streamUrl, {
-    headers: { Authorization: 'Bearer ' + agentA.token.token },
-    signal: ctrlA.signal,
-  });
-  const resB = await fetch(streamUrl, {
-    headers: { Authorization: 'Bearer ' + agentB.token.token },
-    signal: ctrlB.signal,
-  });
+  const signal = AbortSignal.any([t.signal, AbortSignal.timeout(5000)]);
+  const connect = (agent) =>
+    fetch(streamUrl, {
+      headers: { Authorization: 'Bearer ' + agent.token.token },
+      signal,
+    });
+  const resA = await connect(agentA),
+    resB = await connect(agentB);
   assert.equal(resA.status, 200);
   assert.equal(resB.status, 200);
-  const readerA = resA.body.getReader(),
-    readerB = resB.body.getReader();
-  const stateA = { buffer: '' },
-    stateB = { buffer: '' };
-  const decoder = new TextDecoder();
-  assert.equal(await readEvent(readerA, decoder, stateA), 'ready');
-  assert.equal(await readEvent(readerB, decoder, stateB), 'ready');
+  const readA = eventReader(resA),
+    readB = eventReader(resB);
+  assert.equal(await readA(), 'ready');
+  assert.equal(await readB(), 'ready');
 
   // Sending a DM to Agent A wakes Agent A quickly and never sends inbox to Agent B.
   const sentAt = performance.now();
@@ -135,111 +134,106 @@ test('GET /receiver/events enforces auth, isolates per-agent wakes, and revokes 
     content: 'Wake Alpha now',
   });
   assert.equal(dm.status, 201);
-  let eventA = await readEvent(readerA, decoder, stateA);
-  while (eventA === 'heartbeat') eventA = await readEvent(readerA, decoder, stateA);
+  let eventA = await readA();
+  while (eventA === 'heartbeat') eventA = await readA();
   const wakeMs = performance.now() - sentAt;
   assert.equal(eventA, 'inbox');
   assert.ok(wakeMs < 1500, `Expected fast wake, got ${wakeMs}ms`);
 
   // Agent B only sees heartbeats, never Agent A's inbox event.
-  const eventB = await readEvent(readerB, decoder, stateB, 400);
-  assert.notEqual(eventB, 'inbox');
+  assert.equal(await readB(), 'heartbeat');
 
   // Enforces per-principal connection cap (maxPerPrincipal = 2).
-  const ctrlA2 = new AbortController();
-  t.after(() => ctrlA2.abort());
-  const resA2 = await fetch(streamUrl, {
-    headers: { Authorization: 'Bearer ' + agentA.token.token },
-    signal: ctrlA2.signal,
-  });
-  assert.equal(resA2.status, 200);
-  const resA3 = await fetch(streamUrl, {
-    headers: { Authorization: 'Bearer ' + agentA.token.token },
-  });
-  assert.equal(resA3.status, 429);
+  assert.equal((await connect(agentA)).status, 200);
+  assert.equal((await connect(agentA)).status, 429);
 
   // Disabling Agent A emits unauthorized and closes the stream on the next heartbeat.
   const disabled = await api('/principals/' + agentA.principal.id, owner.access_key, 'PATCH', {
     active: false,
   });
   assert.equal(disabled.status, 200);
-  let nextA = await readEvent(readerA, decoder, stateA);
-  while (nextA === 'heartbeat') nextA = await readEvent(readerA, decoder, stateA);
+  let nextA = await readA();
+  while (nextA === 'heartbeat') nextA = await readA();
   assert.equal(nextA, 'unauthorized');
 });
 
-test('startEventStream wakes on ready/inbox and falls back cleanly on 404/501', async (t) => {
-  const { base, api, owner, agentA } = await bootApp(t, { firstChangeMs: 5, debounceMs: 20 });
-  const controller = new AbortController();
-  let wakes = 0;
-  let resolveSecond;
-  const secondWake = new Promise((resolveDone) => {
-    resolveSecond = resolveDone;
-  });
-  const stream = startEventStream({
-    identity: { url: base, token: agentA.token.token },
-    signal: controller.signal,
-    onWork: () => {
-      wakes++;
-      if (wakes >= 2) resolveSecond();
-    },
-  });
-  t.after(() => stream.close());
-  // Wait briefly for initial 'ready' wake, then confirm /agents/receiving reports live SSE status.
-  await new Promise((r) => setTimeout(r, 80));
-  assert.equal(wakes, 1);
-  const liveReceiving = (await api('/agents/receiving', owner.access_key, 'GET')).data.items.find(
-    (item) => item.id === agentA.principal.id,
-  );
-  assert.deepEqual(liveReceiving.event_stream, {
-    supported: true,
-    connected: true,
-    connections: 1,
-  });
-  const liveWake = agentWake(liveReceiving);
-  assert.equal(liveWake.state, 'connected');
-  assert.equal(agentWakeSummary(liveWake), 'Receives message notifications');
-  assert.ok(liveWake.connections.some((c) => c.label === 'Live stream' && c.text === 'Connected'));
-  await api('/messages', owner.access_key, 'POST', {
-    to: [agentA.principal.id],
-    type: 'text',
-    content: 'Instant wake check',
-  });
-  await Promise.race([
-    secondWake,
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('Timed out waiting for wake')), 2000),
-    ),
-  ]);
-  assert.ok(wakes >= 2);
-  controller.abort();
-  await stream.close();
-  await new Promise((r) => setTimeout(r, 40));
-  const afterClose = (await api('/agents/receiving', owner.access_key, 'GET')).data.items.find(
-    (item) => item.id === agentA.principal.id,
-  );
-  assert.deepEqual(afterClose.event_stream, { supported: true, connected: false, connections: 0 });
-  assert.equal(agentWake(afterClose).state, 'waiting');
+test(
+  'startEventStream wakes on ready/inbox and falls back cleanly on 501',
+  { timeout: 10000 },
+  async (t) => {
+    const { app, base, api, owner, agentA } = await bootApp(t, {
+      firstChangeMs: 5,
+      debounceMs: 20,
+    });
+    const controller = new AbortController();
+    let wakes = 0;
+    const ready = Promise.withResolvers(),
+      inbox = Promise.withResolvers();
+    const stream = startEventStream({
+      identity: { url: base, token: agentA.token.token },
+      signal: controller.signal,
+      onWork: () => {
+        wakes++;
+        if (wakes === 1) ready.resolve();
+        else inbox.resolve();
+      },
+    });
+    t.after(() => stream.close());
+    await ready.promise;
+    assert.equal(wakes, 1);
+    const liveReceiving = (await api('/agents/receiving', owner.access_key, 'GET')).data.items.find(
+      (item) => item.id === agentA.principal.id,
+    );
+    assert.deepEqual(liveReceiving.event_stream, {
+      supported: true,
+      connected: true,
+      connections: 1,
+    });
+    const liveWake = agentWake(liveReceiving);
+    assert.equal(liveWake.state, 'connected');
+    assert.equal(agentWakeSummary(liveWake), 'Receives message notifications');
+    assert.ok(
+      liveWake.connections.some((c) => c.label === 'Live stream' && c.text === 'Connected'),
+    );
+    await api('/messages', owner.access_key, 'POST', {
+      to: [agentA.principal.id],
+      type: 'text',
+      content: 'Instant wake check',
+    });
+    await inbox.promise;
+    assert.ok(wakes >= 2);
+    controller.abort();
+    await stream.close();
+    while (app.agentEvents.connectionCount(agentA.principal.id))
+      await delay(5, undefined, { signal: t.signal });
+    const afterClose = (await api('/agents/receiving', owner.access_key, 'GET')).data.items.find(
+      (item) => item.id === agentA.principal.id,
+    );
+    assert.deepEqual(afterClose.event_stream, {
+      supported: true,
+      connected: false,
+      connections: 0,
+    });
+    assert.equal(agentWake(afterClose).state, 'waiting');
 
-  // Older server returning 501 stops cleanly without looping.
-  let attempts = 0;
-  const fallbackCtrl = new AbortController();
-  const issues = [];
-  const fallback = startEventStream({
-    onIssue: async (issue) => issues.push(issue),
-    identity: { url: 'https://older.example', token: 'agt_old' },
-    signal: fallbackCtrl.signal,
-    onWork: () => assert.fail('Should not wake on 501'),
-    fetchImpl: async () => {
-      attempts++;
-      return new Response('{}', { status: 501 });
-    },
-  });
-  await new Promise((r) => setTimeout(r, 50));
-  await fallback.close();
-  assert.equal(attempts, 1);
-  assert.deepEqual(issues, [{ code: 'receiver_stream_disabled', status: 501 }]);
-});
+    // Older server returning 501 stops cleanly without looping.
+    let attempts = 0;
+    const issue = Promise.withResolvers();
+    const fallback = startEventStream({
+      onIssue: async (value) => issue.resolve(value),
+      identity: { url: 'https://older.example', token: 'agt_old' },
+      signal: t.signal,
+      onWork: () => assert.fail('Should not wake on 501'),
+      fetchImpl: async () => {
+        attempts++;
+        return new Response('{}', { status: 501 });
+      },
+    });
+    assert.deepEqual(await issue.promise, { code: 'receiver_stream_disabled', status: 501 });
+    await fallback.close();
+    assert.equal(attempts, 1);
+  },
+);
 
 test('outbox internal writes do not bust lastSummary while domain writes invalidate it', async (t) => {
   const f = await conversationFixture(t);

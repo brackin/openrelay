@@ -15,6 +15,7 @@ export async function nativeApplication(
     assetsDirectory = resolve('public'),
     autoStart = true,
     browserEventsOptions,
+    agentEventsOptions,
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'openrelay-client-'));
@@ -37,6 +38,7 @@ export async function nativeApplication(
     wakeOptions: { autoStart },
     eventsOptions: { autoStart },
     browserEventsOptions,
+    agentEventsOptions,
     migrationsDirectory: resolve('migrations'),
   });
   return { root, app, secret };

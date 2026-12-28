@@ -231,10 +231,9 @@ const redeemInvite = publicOperation({
 /** Public operations, routed before any request is signed in. */
 export const publicOperations: Operation[] = [status, setup, signInBrowser, redeemInvite];
 
-export const me = operation({
+const me = operation({
   client: 'read_me',
   auth: 'signed-in',
-  mcpTeam: 'context',
   summary: 'Read the authenticated identity',
   description:
     'Agents also receive task_updates: at most five accessible, unfinished nonarchived tasks requested from, accepted by, or blocked on this identity, plus open available work eligible for this agent, with has_more; these have no read cursor or ACK. ' +
@@ -320,7 +319,6 @@ const signOut = operation({
 const principals = operation({
   client: 'list_principals',
   auth: 'signed-in',
-  mcpTeam: 'context',
   summary: 'Discover instance humans and agents',
   responses: z.object({ items: z.array(Principal) }),
   run: ({ env }) =>

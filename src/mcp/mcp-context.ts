@@ -8,25 +8,12 @@ import {
   toolWideCursor,
   type SignedIn,
 } from '../operations';
-import { me } from '../agents/identity-routes';
 import { one, shape, text } from '../db';
-import { readPolicy } from '../agents/coordination';
+import { wakePolicy } from '../agents/coordination';
+import { taskUpdates } from '../tasks/task-records';
 import { principalSummary } from '../conversations/thread-list';
 import { inboxRequest, readInbox, wakeChannels, wakePeers } from '../messages/message-routes';
 
-/**
- * The policy get_context returns: in full, or for a caller holding known_version, the version
- * check while that is current and only the sections changed since it after an update.
- */
-async function contextPolicy(caller: SignedIn, knownVersion: number | undefined, compact: boolean) {
-  const coordination = await readPolicy.invoke(
-    caller,
-    knownVersion === undefined ? {} : { query: { since: String(knownVersion) } },
-  );
-  if (!coordination) return { release: undefined, coordination };
-  const { release, hash: _duplicate, ...policy } = coordination;
-  return { release, coordination: compact ? policy : coordination };
-}
 /** Return visible channels and preserve both error fields when Team is full. */
 function channelContext(caller: SignedIn) {
   const { channels, errors } = wakeChannels(caller);
@@ -48,29 +35,29 @@ function channelContext(caller: SignedIn) {
 }
 /** Identity, owner, peers, channels, policy and release. Discovery returns only metadata, so
  * getting context records no reads. Task hints come with identity unless `hints` is false. */
-async function loadContext(
+function loadContext(
   caller: SignedIn,
   knownVersion: number | undefined,
   { compact = true, hints = true } = {},
 ) {
-  // Shared-channel capacity must not block identity, policy or existing DMs.
-  const [self, { release, coordination }] = await Promise.all([
-    hints ? me.invoke(caller, {}) : { principal: caller.p },
-    contextPolicy(caller, knownVersion, compact),
-  ]);
+  // Use the same wake projection as the HTTP inbox. MCP already checked the
+  // agent identity and known_version, and needs no browser cookie or ETag.
+  const { env, p } = caller;
+  const coordination = wakePolicy(env, p, knownVersion);
+  const { release, hash: _duplicate, ...policy } = coordination;
   const owner = one(
-    caller.env.DB,
+    env.DB,
     shape({ id: text, name: text }),
     "SELECT id, name FROM principals WHERE kind='owner' AND active=1 ORDER BY created_at, id LIMIT 1",
   );
   return {
-    me: principalSummary(self.principal),
-    ...('task_updates' in self ? { task_updates: self.task_updates } : {}),
+    me: principalSummary(p),
+    ...(hints ? { task_updates: taskUpdates(env, p) } : {}),
     owner: owner ? { ...owner, kind: 'owner' } : null,
     peers: wakePeers(caller),
     ...channelContext(caller),
     release,
-    coordination,
+    coordination: compact ? policy : coordination,
   };
 }
 /** start: the first reads of a wake in one call, as the CLI's start makes them. Compact context
@@ -90,12 +77,11 @@ const start = mcpTool({
     reaction_after: toolWideCursor.optional(),
   },
   run: async (caller, { known_version, ...args }) => {
-    // The inbox page carries the task hints, so context skips computing them again.
+    // Finish context first. If it fails, no inbox bodies will be returned and
+    // the inbox operation must not record a retrieval. It also supplies the hints.
     const reader = contextReader(caller);
-    const [context, inbox] = await Promise.all([
-      loadContext(reader, known_version, { hints: false }),
-      readInbox.invoke(reader, inboxRequest({ ...args, compact: true })),
-    ]);
+    const context = loadContext(reader, known_version, { hints: false });
+    const inbox = await readInbox.invoke(reader, inboxRequest({ ...args, compact: true }));
     return { inbox, ...context };
   },
 });
@@ -115,7 +101,7 @@ const getContext = mcpTool({
         'Default true: omit duplicate coordination release and hash aliases, keeping the complete policy, identities and update hints. false adds them.',
       ),
   },
-  run: (caller, { known_version, compact }) =>
+  run: async (caller, { known_version, compact }) =>
     loadContext(contextReader(caller), known_version, { compact }),
 });
 /** The context tools, in the order tools/list shows them. */
