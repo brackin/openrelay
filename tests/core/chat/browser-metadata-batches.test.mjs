@@ -8,13 +8,13 @@ import {
 
 function row(
   prefix,
-  { id, seq, thread = 'alpha', visible = false, hidden = false, attached = true },
+  { id, seq, thread = 'alpha', visible = false, hidden = false, attached = true, pane },
 ) {
-  const pane = { getBoundingClientRect: () => ({ top: 0, bottom: 100 }) };
+  pane ??= { getBoundingClientRect: () => ({ top: 0, bottom: 100 }) };
+  const bounds = visible ? { top: 10, bottom: 30 } : { top: 200, bottom: 220 };
   const message = {
     closest: () => (attached ? pane : null),
-    getClientRects: () => (hidden ? [] : [{}]),
-    getBoundingClientRect: () => (visible ? { top: 10, bottom: 30 } : { top: 200, bottom: 220 }),
+    getClientRects: () => (hidden ? [] : [bounds]),
   };
   return {
     dataset: {
@@ -25,6 +25,24 @@ function row(
     closest: () => message,
   };
 }
+
+test('a metadata refresh measures each pane once and picks up its next position', () => {
+  let reads = 0,
+    height = 100;
+  const pane = {
+    getBoundingClientRect: () => {
+      reads++;
+      return { top: 0, bottom: height };
+    },
+  };
+  const elements = Array.from({ length: 70 }, (_, seq) =>
+    row('receipt', { id: 'm' + seq, seq, pane, visible: seq === 0 }),
+  );
+  assert.equal(messageMetadataBatches(elements, 'receipt', 0)[0].ids[0], 'm0');
+  height = 300;
+  assert.equal(messageMetadataBatches(elements, 'receipt', 0)[0].ids[0], 'm69');
+  assert.equal(reads, 2);
+});
 
 for (const prefix of ['receipt', 'reactions'])
   test(`${prefix} batches retain visible duplicates and rotate older loaded messages within the cap`, () => {

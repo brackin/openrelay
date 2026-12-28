@@ -11,6 +11,20 @@ import { highlightMessage, setArrivalPill } from './chat-feedback.js';
 import { $$, $ } from '../shared/dom.js';
 import { messageRow } from './chat-dom.js';
 
+// Transcript rows stack in document order. Seek to the first one whose bottom
+// crosses the pane's top without measuring every older message.
+/** @param {NodeListOf<HTMLElement>} rows @param {number} top */
+export function firstRowBelow(rows, top) {
+  let low = 0,
+    high = rows.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (rows[mid].getBoundingClientRect().bottom > top) high = mid;
+    else low = mid + 1;
+  }
+  return low;
+}
+
 /** @param {Element} pane @param {string} selector @param {string|null} [preferredId] */
 function firstVisible(pane, selector, preferredId) {
   const { top, bottom } = pane.getBoundingClientRect();
@@ -20,11 +34,9 @@ function firstVisible(pane, selector, preferredId) {
     const y = preferred.getBoundingClientRect().top;
     if (y >= top && y < bottom) return { row: preferred, offset: y - top };
   }
-  for (const row of $$(selector, pane)) {
-    const rect = row.getBoundingClientRect();
-    if (rect.bottom > top) return { row, offset: rect.top - top };
-  }
-  return { row: null, offset: 0 };
+  const rows = $$(selector, pane);
+  const row = rows[firstRowBelow(rows, top)];
+  return row ? { row, offset: row.getBoundingClientRect().top - top } : { row: null, offset: 0 };
 }
 // A pinned transcript never restores a row, so skip the walk through its history.
 /** @param {Element} container @param {string} selector

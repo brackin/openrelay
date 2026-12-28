@@ -6,7 +6,7 @@
 /** @import { Message } from '../types.js' */
 /** @import { Branch, Chat, ChatState, Feed, FeedPosition, PaneName } from './chat-state.js' */
 import { messageGrouping, pendingMessage, setArrivalPill } from './chat-feedback.js';
-import { $$, $, el, reconcileChildren, setPageTitle } from '../shared/dom.js';
+import { $$, $, el, reconcileChildren, setPageTitle, setText } from '../shared/dom.js';
 import {
   CHANGE_INTERVAL,
   PANES,
@@ -449,10 +449,9 @@ export function renderPane(chat, prefix, options) {
 export function renderReplyCount(state) {
   const branch = state.branch;
   if (!branch) return;
-  const total = state.feed.items.get(branch.root.id)?.reply_count ?? branch.replyCount,
-    count = branch.items.size;
-  $('#topic-reply-count').textContent =
-    `${total ?? count + (branch.hasOlder ? '+' : '')} ${total === 1 || (total === undefined && count === 1 && !branch.hasOlder) ? 'reply' : 'replies'}`;
+  const total = state.feed.items.get(branch.root.id)?.reply_count ?? branch.replyCount;
+  const count = total ?? (branch.hasOlder ? branch.items.size + '+' : branch.items.size);
+  setText($('#topic-reply-count'), `${count} ${count === 1 ? 'reply' : 'replies'}`);
 }
 /** @param {Chat} chat */
 async function refreshVisibleMetadata(chat) {

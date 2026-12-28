@@ -6,13 +6,14 @@
 /** @import { Message } from '../types.js' */
 /** @import { PageMode } from './paged-feed.js' */
 /** @import { Chat, ChatState, Feed } from './chat-state.js' */
-import { metadataIds } from '../messages/message-metadata.js';
+import { METADATA_BATCH_SIZE, metadataIds } from '../messages/message-metadata.js';
 import { readTranscript } from './chat-edits.js';
 import { applyNewerEdit, loadPages } from './paged-feed.js';
 import { $$, $ } from '../shared/dom.js';
 import { PAGE_SIZE, stillOpen, viewingChat } from './chat-state.js';
 import { absorbThread } from './chat-people.js';
 import { setHistoryStatus } from './chat-dom.js';
+import { firstRowBelow } from './chat-scroll.js';
 import { updateTopicActions } from './chat-messages.js';
 import { isClosed, applyClosure } from './thread-closing.js';
 import { renderBranch, renderFeed, renderHeading, renderReplyCount } from './chat-transcript.js';
@@ -100,18 +101,32 @@ export async function loadBranch(chat, mode = 'latest') {
     },
   });
 }
-// The channel rows whose reply counts to look up, at most 50: the open thread's root, the rows in
-// view, the newest ten, then the rest in turn, a page further each time.
+/** @param {string[]} priority */
+function addVisibleTopics(priority) {
+  const { top, bottom } = $('#message-scroll').getBoundingClientRect();
+  if (bottom <= top) return;
+  const rows = $$('.topic-entry', $('#messages'));
+  for (let i = firstRowBelow(rows, top); i < rows.length; i++) {
+    const row = rows[i];
+    if (row.getBoundingClientRect().top >= bottom) break;
+    if (row.dataset.message) priority.push(row.dataset.message);
+  }
+}
+// When the channel won't fit, prioritize the open root, visible rows, the
+// newest ten and a rotating window through the remaining history.
 /** @param {ChatState} state @param {Feed} feed */
 function statusIds(state, feed) {
-  const newest = [...feed.items.values()].sort((a, b) => b.seq - a.seq).map((row) => row.id);
-  const priority = state.branch ? [state.branch.root.id] : [];
-  const bounds = $('#message-scroll').getBoundingClientRect();
-  for (const row of $$('.topic-entry', $('#messages'))) {
-    const rect = row.getBoundingClientRect();
-    if (rect.bottom > bounds.top && rect.top < bounds.bottom && row.dataset.message)
-      priority.push(row.dataset.message);
+  const root = state.branch?.root.id;
+  const priority = root ? [root] : [];
+  // A deep link can open a root outside the loaded feed. If everything fits,
+  // selection needs neither sequence sorting nor a viewport measurement.
+  const extra = root && !feed.items.has(root) ? 1 : 0;
+  if (feed.items.size + extra <= METADATA_BATCH_SIZE) {
+    for (const id of feed.items.keys()) if (id !== root) priority.push(id);
+    return priority;
   }
+  addVisibleTopics(priority);
+  const newest = [...feed.items.values()].sort((a, b) => b.seq - a.seq).map((row) => row.id);
   return metadataIds(newest, priority, state.pollPage);
 }
 // Updates the counts and closed marks on the loaded messages, their rows and the open thread.
@@ -119,9 +134,10 @@ function statusIds(state, feed) {
 function applyRootStatus(chat, feed, items) {
   const { state } = chat,
     closed = isClosed(chat);
-  const entries = new Map(
-    [...$$('.topic-entry', $('#messages'))].map((element) => [element.dataset.message, element]),
-  );
+  /** @type {Map<string, HTMLElement>} */
+  const entries = new Map();
+  for (const row of $$('.topic-entry', $('#messages')))
+    if (row.dataset.message) entries.set(row.dataset.message, row);
   for (const status of items) {
     const message = feed.items.get(status.id);
     if (message) {

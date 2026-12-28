@@ -5,26 +5,22 @@ import { isRecord, unauthorized } from '../shared/api-client.js';
 
 export const METADATA_BATCH_SIZE = 50;
 
-/**
- * A loaded row's conversation, message and sequence, and whether its message is in view; null
- * for a row that is hidden or outside a transcript.
- * @param {HTMLElement} element @param {string} prefix
- */
-function metadataRow(element, prefix) {
+// A hidden or detached message has no box and doesn't join the batch.
+// Each rendered message is a single flex box. Read its rect just once.
+/** @param {HTMLElement} element @param {Map<Element, DOMRect>} viewports */
+function messageVisible(element, viewports) {
   const message = element.closest('.message'),
     pane = message?.closest('.message-scroll,.topic-scroll');
-  const threadId = element.dataset[prefix + 'Thread'],
-    id = element.dataset[prefix + 'Message'];
-  if (!id || !message?.getClientRects().length || !pane || !threadId) return null;
-  const bounds = message.getBoundingClientRect(),
+  const bounds = message?.getClientRects()[0];
+  if (!pane || !bounds) return null;
+  let viewport = viewports.get(pane);
+  if (!viewport) {
     viewport = pane.getBoundingClientRect();
-  return {
-    threadId,
-    id,
-    seq: Number(element.dataset[prefix + 'Seq']),
-    visible: bounds.bottom > viewport.top && bounds.top < viewport.bottom,
-  };
+    viewports.set(pane, viewport);
+  }
+  return bounds.bottom > viewport.top && bounds.top < viewport.bottom;
 }
+
 /**
  * Keep priority IDs first, then fill the remaining slots from a rotating window.
  * @param {string[]} ids @param {string[]} priority @param {{rotation: number, limit: number}} page
@@ -50,18 +46,25 @@ export function metadataIds(newest, visible, rotation) {
  * @param {number} rotation
  */
 export function messageMetadataBatches(elements, prefix, rotation) {
-  /** @type {Map<string, Map<string, NonNullable<ReturnType<typeof metadataRow>>>>} */
+  /** @type {Map<string, Map<string, { id:string, seq:number, visible:boolean }>>} */
   const grouped = new Map();
+  /** @type {Map<Element, DOMRect>} */
+  const viewports = new Map();
   for (const element of elements) {
-    const row = metadataRow(element, prefix);
-    if (!row) continue;
-    let messages = grouped.get(row.threadId);
+    const threadId = element.dataset[prefix + 'Thread'],
+      id = element.dataset[prefix + 'Message'];
+    const visible = messageVisible(element, viewports);
+    if (!id || !threadId || visible === null) continue;
+    let messages = grouped.get(threadId);
     if (!messages) {
       messages = new Map();
-      grouped.set(row.threadId, messages);
+      grouped.set(threadId, messages);
     }
-    if (messages.get(row.id)?.visible) row.visible = true;
-    messages.set(row.id, row);
+    messages.set(id, {
+      id,
+      seq: Number(element.dataset[prefix + 'Seq']),
+      visible: visible || !!messages.get(id)?.visible,
+    });
   }
   return [...grouped].map(([threadId, messages]) => {
     const all = [...messages.values()].sort((a, b) => b.seq - a.seq);

@@ -4,34 +4,49 @@ import { test } from 'node:test';
 import { browserTest, waitForAppIdle, topicButton } from '../../helpers/native-browser.mjs';
 import { componentPage, settleLayout } from '../../helpers/browser.mjs';
 
-test('a pinned channel follows new content without measuring its history for a scroll anchor', async (t) => {
+async function measuredChannel(t) {
   const page = await componentPage(
     t,
-    '<div id="message-scroll" style="height:100px;overflow:auto"></div>',
+    '<div id="message-scroll" style="height:100px;overflow:auto"><div id="messages"></div></div><span id="topic-reply-count"></span>',
   );
+  await page.evaluate(() => {
+    const list = document.querySelector('#messages');
+    window.reads = 0;
+    window.loadRows = (size, items = new Map()) => {
+      for (let seq = items.size; seq < size; seq++) {
+        const id = String(seq);
+        items.set(id, { id, seq });
+        const row = document.createElement('article');
+        row.className = 'topic-entry';
+        row.dataset.message = id;
+        row.style.height = '20px';
+        row.getBoundingClientRect = () => {
+          window.reads++;
+          return Element.prototype.getBoundingClientRect.call(row);
+        };
+        list.append(row);
+      }
+    };
+  });
+  return page;
+}
+
+test('a pinned channel follows new content without measuring its history for a scroll anchor', async (t) => {
+  const page = await measuredChannel(t);
   const result = await page.evaluate(async () => {
     const { captureFeedPosition, keepPlace } = await import('/chat/chat-scroll.js');
     const pane = document.querySelector('#message-scroll');
-    let measured = 0;
-    for (let i = 0; i < 120; i++) {
-      const row = document.createElement('div');
-      row.className = 'topic-entry';
-      row.dataset.message = String(i);
-      row.style.height = '20px';
-      row.getBoundingClientRect = () => {
-        measured++;
-        return Element.prototype.getBoundingClientRect.call(row);
-      };
-      pane.append(row);
-    }
+    window.loadRows(120);
     pane.scrollTop = pane.scrollHeight;
     const pinned = captureFeedPosition({}, '119').pinned;
     keepPlace(pane, '.topic-entry', () => pane.append('Working'));
     const gap = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
-    const pinnedReads = measured;
+    const pinnedReads = window.reads;
     pane.scrollTop = 2010;
     const selected = captureFeedPosition({}, '102').anchor;
-    return { pinned, gap, pinnedReads, selected, selectedReads: measured - pinnedReads };
+    const selectedReads = window.reads - pinnedReads;
+    const anchor = captureFeedPosition({}).anchor;
+    return { pinned, gap, pinnedReads, selected, selectedReads, anchor };
   });
   assert.deepEqual(result, {
     pinned: true,
@@ -39,7 +54,80 @@ test('a pinned channel follows new content without measuring its history for a s
     pinnedReads: 0,
     selected: { id: '102', offset: 30, scroll: 2010 },
     selectedReads: 1,
+    anchor: { id: '100', offset: -10, scroll: 2010 },
   });
+});
+
+test('reply counts prioritize the open thread and measure only when rows compete for a page', async (t) => {
+  const page = await measuredChannel(t);
+  const { initial, full, extra, deep, hidden, retained } = await page.evaluate(async () => {
+    const { refreshRootStatus } = await import('/chat/chat-history.js');
+    const { identityState } = await import('/chat/chat-state.js');
+    const state = identityState(null, 'thr_team');
+    state.feed.loaded = true;
+    state.branch = { root: { id: '37' }, items: new Map() };
+    const pane = document.querySelector('#message-scroll');
+    const count = document.querySelector('#topic-reply-count');
+    const poll = async () => {
+      let ids;
+      window.reads = 0;
+      await refreshRootStatus({
+        state,
+        api: async (url) => {
+          ids = new URL(url, location.href).searchParams.get('message_ids').split(',');
+          return { items: ids.includes('earlier') ? [{ id: 'earlier', reply_count: 7 }] : [] };
+        },
+      });
+      return { ids, reads: window.reads };
+    };
+    window.loadRows(30, state.feed.items);
+    const initial = await poll();
+    window.loadRows(50, state.feed.items);
+    const full = await poll();
+    state.branch.root.id = 'earlier';
+    const extra = await poll();
+    // The popover watchers observe child-list changes across the workspace.
+    new MutationObserver(() => {}).observe(count, { childList: true });
+    const label = count.firstChild;
+    window.loadRows(120, state.feed.items);
+    pane.scrollTop = 2010;
+    const deep = await poll();
+    pane.hidden = true;
+    const hidden = await poll();
+    return {
+      initial,
+      full,
+      extra,
+      deep,
+      hidden,
+      retained: label === count.firstChild && label.textContent,
+    };
+  });
+  assert.equal(initial.ids.length, 31, 'include the off-page root');
+  assert.equal(initial.ids[0], '37');
+  assert.equal(initial.reads, 0);
+  for (const { ids } of [full, extra, deep, hidden]) {
+    assert.equal(ids.length, 50);
+    assert.equal(new Set(ids).size, 50);
+  }
+  assert.equal(full.ids[0], '37');
+  assert.deepEqual(extra.ids.slice(0, 7), ['earlier', '0', '1', '2', '3', '4', '49']);
+  assert.deepEqual(deep.ids.slice(0, 8), [
+    'earlier',
+    '100',
+    '101',
+    '102',
+    '103',
+    '104',
+    '105',
+    '119',
+  ]);
+  assert.deepEqual(hidden.ids.slice(0, 3), ['earlier', '119', '118']);
+  assert.equal(hidden.ids[11], '39', 'rotation continues when the channel pane is hidden');
+  assert.equal(retained, '7 replies');
+  assert.equal(full.reads, 0);
+  assert.equal(hidden.reads, 0);
+  assert.ok(deep.reads < 20);
 });
 
 async function assertAccessibleComposer(page, prefix, viewport) {
