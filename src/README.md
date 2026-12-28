@@ -86,6 +86,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `mcp/mcp-oauth-params.ts` | Library | The OAuth scope, lifetimes, public-endpoint headers and per-parameter checks. |
 | `mcp/mcp-events.ts` | HTTP routes | MCP Events subscription methods and the owner's event-wake settings. |
 | `delivery/native-wake.ts` | HTTP routes | Owner wake settings and retries, plus each agent’s own read-only `/receiver/wake` status. |
+| `delivery/receiver-next.ts` | HTTP route | Native listener pickup, waiting, lease handoff and recovery by saved attempt. |
 | `delivery/receiver.ts` | HTTP routes | Compatibility receiver leases and the live agent wake SSE stream (`GET /receiver/events`). |
 | `agents/avatar.ts` | Library | Validates presets and uploaded images. New agents default to a preset from `web/shared/agent-icons.js` only when the caller omits the avatar. |
 | `conversations/channels.ts` | Library | Creates Team, checks capacity and enrolls eligible members. |

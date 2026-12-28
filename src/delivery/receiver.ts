@@ -76,11 +76,15 @@ const acquireLease = operation({
   auth: 'signed-in',
   roles: ['agent'],
   fence: true,
-  body: z.object({ holder, working_message_id: identifier.optional() }),
+  body: z.object({
+    holder,
+    working_message_id: identifier.optional(),
+    retire_if_busy: z.boolean().optional(),
+  }),
   summary: 'Acquire or renew a compatibility receiver lease',
   description:
     'Agent only. A lease lasts 90 seconds. The same holder renews an unexpired lease with the same fence; another holder receives acquired=false until expiry or release. ' +
-    'Pass the returned fence on renewals, sends and ACKs to reject stale receivers. On renewal, working_message_id keeps the active pickup visible until lease expiry without changing its status or acknowledging it. This coordinates receiver instances, not individual message claims or completed handling.',
+    'Pass the returned fence on renewals, sends and ACKs to reject stale receivers. On renewal, working_message_id keeps the active pickup visible until lease expiry without changing its status or acknowledging it. Only when abandoning a pickup, set retire_if_busy to permanently retire this holder if acquisition fails.',
   responses: z.union([
     z.object({
       acquired: z.literal(true),
@@ -93,6 +97,13 @@ const acquireLease = operation({
   run(c, { body }) {
     return receiverWrite(c, () => {
       const row = acquireReceiver(c, body.holder, body.working_message_id);
+      if (!row && body.retire_if_busy === true)
+        run(
+          c.env.DB,
+          'INSERT OR IGNORE INTO retired_receivers(principal_id,holder) VALUES(?,?)',
+          c.p.id,
+          body.holder,
+        );
       return reply(row ? { acquired: true as const, ...row } : { acquired: false as const });
     });
   },

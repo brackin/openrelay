@@ -16,6 +16,7 @@ import { validateInputProtocol } from './recipes.mjs';
 /** @typedef {import('./context.mjs').ListenerContext} Context */
 /** @typedef {import('./native-runtime.mjs').NativeRuntime} Engine */
 /** @typedef {Awaited<ReturnType<typeof holdLease>>} Lease */
+/** @typedef {{stopped:AbortSignal, recheck?:AbortSignal, retrying?:boolean}} Watch */
 /** @typedef {{holder:string,attempt:string,release?:{holder:string,fence:string}}} Ticket */
 /** @typedef {Parameters<typeof preparePickup>[1] & {agent:{id:string},fence:string,pending_ms:number,membership_cursor:string}} Pickup */
 
@@ -32,6 +33,8 @@ async function validate(ctx, engine) {
   validateInputProtocol(recipe);
 }
 
+/** @param {Ticket} proof @param {boolean} resume */
+const needsRecovery = (proof, resume) => resume || Boolean(proof.release);
 /** @param {number} status */
 const permanent = (status) => status >= 400 && status < 500 && status !== 429;
 /** @param {Context} ctx
@@ -41,27 +44,38 @@ async function request(ctx, { proof, lease, active, signal, resume, serial }) {
     'X-OpenRelay-Expected-Principal': ctx.identity.principal_id,
     ...(lease && { 'X-OpenRelay-Receiver': lease.fence }),
   };
-  const pickup = (/** @type {boolean} */ retry) =>
+  const pickup = (/** @type {boolean} */ retry, wait = 20000) =>
     ctx.api(route('next_delivery'), {
-      body: { ...proof, wait_ms: retry ? 0 : 20000, active, serial, resume: resume || retry },
+      body: { ...proof, wait_ms: wait, active, serial, resume: resume || retry },
       headers,
       signal,
     });
   try {
-    return await pickup(false);
+    const result = await pickup(false);
+    // A previous process may still have the same request buffered at a
+    // proxy. Only a committed claim irrevocably binds this attempt.
+    if (resume && result.state !== 'claimed') return { state: 'recheck' };
+    return result;
   } catch (error) {
     if (signal.aborted) return;
     if ([404, 405, 429, 501].includes(error.status))
-      return { state: resume ? 'uncertain' : 'unsupported' };
+      return { state: needsRecovery(proof, resume) ? 'uncertain' : 'unsupported' };
     if (permanent(error.status)) throw error;
   }
+  return retryPickup(pickup, signal);
+}
+
+/** @param {(retry:boolean, wait:number) => Promise<any>} pickup @param {AbortSignal} signal */
+async function retryPickup(pickup, signal) {
   // Resolve the original proof with one non-waiting call. A proxy that
   // rejects long polls must not trap the normal mailbox in a retry loop.
   await pause(500, signal);
   if (signal.aborted) return;
   try {
-    const reply = await pickup(true);
-    return reply.state === 'idle' ? { state: 'uncertain' } : reply;
+    const reply = await pickup(true, 0);
+    // Retire the uncertain holder before issuing a new wait. A delayed
+    // copy of the first request must never acquire a later delivery.
+    return reply.state === 'claimed' ? reply : { state: 'retry' };
   } catch {
     return { state: 'uncertain' };
   }
@@ -78,13 +92,23 @@ async function reconcile(ctx, proof, signal) {
   if (proof.release)
     await ctx.api(route('release_receiver_lease'), { headers, signal, body: proof.release });
   const holder = proof.holder;
-  const lease = await ctx.api(route('take_receiver_lease'), { headers, signal, body: { holder } });
+  const lease = await ctx.api(route('take_receiver_lease'), {
+    headers,
+    signal,
+    body: { holder, retire_if_busy: true },
+  });
   if (lease.acquired)
     await ctx.api(route('release_receiver_lease'), {
       headers,
       signal,
       body: { holder, fence: lease.fence },
     });
+  await recoverClaim(ctx, proof, signal);
+}
+
+/** @param {Context} ctx @param {Ticket} proof @param {AbortSignal} signal */
+async function recoverClaim(ctx, proof, signal) {
+  const headers = { 'X-OpenRelay-Expected-Principal': ctx.identity.principal_id };
   const page = await ctx.api(route('check_inbox'), {
     query: '?after=0&limit=2&attention_only=1' + MESSAGE_ONLY_INBOX,
     headers: { ...headers, 'X-OpenRelay-Turn': proof.attempt, 'X-OpenRelay-Managed': '1' },
@@ -96,12 +120,15 @@ async function reconcile(ctx, proof, signal) {
 }
 
 class Receiver {
-  /** @param {Context} ctx @param {Engine} engine @param {AbortSignal} stopped */
-  constructor(ctx, engine, stopped) {
+  /** @param {Context} ctx @param {Engine} engine @param {Watch} watch */
+  constructor(ctx, engine, watch) {
     this.ctx = ctx;
     this.engine = engine;
-    this.stopped = stopped;
+    this.watch = watch;
+    this.stopped = watch.stopped;
+    this.recheck = watch.recheck ?? watch.stopped;
     this.file = ctx.at('next.json');
+    this.leaseFile = ctx.at('lease.json');
     this.identity = { principal_id: ctx.identity.principal_id, url: ctx.identity.url };
     this.capacity = engine.runner.isolated_workspace === true ? 2 : 1;
     /** @type {Map<string,Promise<void>>} */
@@ -110,12 +137,37 @@ class Receiver {
     this.lease = undefined;
     /** @type {Awaited<ReturnType<typeof takeLock>>} */
     this.unlock = null;
-    this.failed = false;
+    this.failure = new AbortController();
     this.reporting = Promise.resolve();
     this.connected = false;
     /** @type {Ticket|undefined} */
     this.uncertain = undefined;
     this.supported = true;
+  }
+  // The watch lock guarantees the old local owner has stopped. Surrender
+  // only its exact fence before recovering any queued or running receipts.
+  async retirePrevious() {
+    const saved = await readJSON(this.leaseFile);
+    if (!saved) return;
+    const { ctx, identity, stopped: signal } = this;
+    if (saved.principal_id !== identity.principal_id || saved.url !== identity.url)
+      throw Error('Saved lease belongs to a different connection.');
+    const { holder, fence } = saved;
+    await ctx.api(route('release_receiver_lease'), {
+      headers: { 'X-OpenRelay-Expected-Principal': identity.principal_id },
+      body: { holder, fence },
+      signal,
+    });
+    const ticket = await readJSON(this.file);
+    if (
+      ticket?.proof?.holder === holder &&
+      ticket.principal_id === identity.principal_id &&
+      ticket.url === identity.url
+    ) {
+      await recoverClaim(ctx, ticket.proof, signal);
+      await rm(this.file);
+    }
+    await rm(this.leaseFile);
   }
   async releaseCheck() {
     await this.reporting;
@@ -131,11 +183,28 @@ class Receiver {
         throw Error('Pending pickup belongs to a different connection.');
       return { proof: saved.proof, resume: true };
     }
-    const release = this.lease && idle ? await this.lease.release(true) : undefined;
-    if (release) this.lease = undefined;
-    const proof = { holder: this.lease?.holder ?? randomUUID(), attempt: randomUUID(), release };
+    return this.issue(idle);
+  }
+  /** @param {boolean} idle */
+  async issue(idle) {
+    const release = idle ? await this.lease?.release(true) : undefined;
+    const holder = release ? randomUUID() : (this.lease?.holder ?? randomUUID());
+    const proof = { holder, attempt: randomUUID(), release };
     await writeState(this.file, { ...this.identity, proof });
+    if (release) {
+      this.lease = undefined;
+      await rm(this.leaseFile, { force: true });
+    }
     return { proof, resume: false };
+  }
+  /** @param {AbortSignal} signal */
+  async lockCheck(signal) {
+    // Keep installation and manual checks available during idle waits.
+    while (!this.unlock) {
+      signal.throwIfAborted();
+      this.unlock = await takeLock(this.ctx.at('lock.json'));
+      if (!this.unlock) await pause(100, signal);
+    }
   }
   /** @param {Pickup} pickup @param {Ticket} proof */
   async start(pickup, proof) {
@@ -146,6 +215,7 @@ class Receiver {
       (this.lease && this.lease.fence !== pickup.fence)
     )
       throw Error('Receiver identity or fence changed.');
+    const fresh = !this.lease;
     this.lease ??= await holdLease(ctx.api, engine, { holder: proof.holder, fence: pickup.fence });
     const { fence, signal, setWorking } = this.lease;
     const drain = {
@@ -157,19 +227,19 @@ class Receiver {
       signal,
       setWorking,
     };
-    // Keep installation and manual checks available during idle waits.
-    while (!this.unlock) {
-      signal.throwIfAborted();
-      this.unlock = await takeLock(ctx.at('lock.json'));
-      if (!this.unlock) await pause(100, signal);
-    }
-    const run = await preparePickup(drain, pickup, proof.attempt);
+    await this.lockCheck(signal);
+    // Until both files are durable, next.json can still recover this claim.
+    const [run] = await Promise.all([
+      preparePickup(drain, pickup, proof.attempt),
+      fresh && writeState(this.leaseFile, { ...identity, holder: proof.holder, fence }),
+    ]);
     await rm(this.file);
     if (!run) {
-      this.failed = true;
+      this.failure.abort();
       return;
     }
-    if (this.active.size >= this.capacity) await Promise.race(this.active.values());
+    // A serial claim can only follow the prior ACK. Its HTTP response may
+    // still be in flight. NativeRuntime serializes host access independently.
     await validate(ctx, engine);
     signal.throwIfAborted();
     this.launch(pickup, run);
@@ -191,11 +261,11 @@ class Receiver {
             }),
           )
           .catch(() => {
-            this.failed = true;
+            this.failure.abort();
           });
       })
       .catch(() => {
-        this.failed = true;
+        this.failure.abort();
       })
       .finally(() => this.active.delete(id));
     this.active.set(id, work);
@@ -232,6 +302,25 @@ class Receiver {
     });
     scheduleUpdate(ctx.cli, advertisedCliVersion(), ctx.identity);
   }
+  /** @param {string|undefined} state @param {Ticket} proof */
+  interrupted(state, proof) {
+    // One restart after a short outage. Repeated long-poll failures with
+    // healthy ordinary HTTP should use the existing SSE fallback.
+    const retry = state === 'retry';
+    this.supported = state !== 'uncertain' && !(retry && this.watch.retrying);
+    this.watch.retrying = retry;
+    if (
+      retry ||
+      !this.supported ||
+      state === 'recheck' ||
+      this.failure.signal.aborted ||
+      this.recheck.aborted
+    ) {
+      this.uncertain = proof;
+      return true;
+    }
+    return false;
+  }
   async step() {
     const { ctx, engine, stopped } = this;
     await validate(ctx, engine);
@@ -243,16 +332,12 @@ class Receiver {
       proof,
       lease: this.lease,
       active,
-      signal: this.lease?.signal ?? stopped,
+      signal: AbortSignal.any([this.lease?.signal ?? stopped, this.failure.signal, this.recheck]),
       resume,
       serial: this.capacity === 1,
     });
+    if (this.interrupted(result?.state, proof)) return false;
     if (!result) return false;
-    if (result.state === 'uncertain') {
-      this.uncertain = proof;
-      this.supported = false;
-      return false;
-    }
     if (result.state === 'unsupported') {
       this.supported = false;
       await rm(this.file);
@@ -272,15 +357,26 @@ class Receiver {
   /** @param {string} state */
   async continueAfter(state) {
     if (state === 'drained') {
-      await Promise.all(this.active.values());
+      // The server has settled the input. Normally its confirmation is
+      // close behind, but a stalled response must not block later work.
+      const done = new AbortController();
+      try {
+        await Promise.race([
+          Promise.all(this.active.values()),
+          pause(750, AbortSignal.any([done.signal, this.stopped])),
+        ]);
+      } finally {
+        done.abort();
+      }
       return true;
     }
     if (state === 'busy') await pause(1000, this.stopped);
     return ['idle', 'busy', 'limited'].includes(state);
   }
   async run() {
+    await this.retirePrevious();
     try {
-      while (!this.stopped.aborted && !this.failed) {
+      while (!this.stopped.aborted && !this.failure.signal.aborted) {
         if (this.active.size >= 2) await Promise.race(this.active.values());
         else if (!(await this.step())) break;
       }
@@ -288,18 +384,23 @@ class Receiver {
       await Promise.all(this.active.values());
       await this.releaseCheck();
       // An unfinished second pickup may need the same holder on restart.
-      await this.lease?.release(Boolean(await readJSON(this.file)));
+      if (this.lease) {
+        const defer = Boolean(await readJSON(this.file));
+        await this.lease.release(defer);
+        if (!defer) await rm(this.leaseFile, { force: true });
+      }
     }
     if (this.uncertain && !this.stopped.aborted) {
       await reconcile(this.ctx, this.uncertain, this.stopped);
       await rm(this.file);
+      await rm(this.leaseFile, { force: true });
     }
   }
 }
 
-/** @param {Context} ctx @param {Engine} engine @param {AbortSignal} stopped */
-export async function watchNative(ctx, engine, stopped) {
-  const receiver = new Receiver(ctx, engine, stopped);
+/** @param {Context} ctx @param {Engine} engine @param {Watch} watch */
+export async function watchNative(ctx, engine, watch) {
+  const receiver = new Receiver(ctx, engine, watch);
   await receiver.run();
   return receiver.supported;
 }

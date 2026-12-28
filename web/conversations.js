@@ -28,6 +28,7 @@ import {
   messageRoute,
   stillOpen,
   TEAM_THREAD_ID,
+  liveInterval,
 } from './chat/chat-state.js';
 import { resolveAgentLink } from './chat/chat-agent-links.js';
 import { avatar, personName, title } from './chat/chat-people.js';
@@ -64,7 +65,7 @@ import {
   wireMissedMessages,
 } from './chat/chat-jumps.js';
 import { receivePostedMessage, send } from './chat/chat-send.js';
-import { liveInterval, refresh, scheduleLive, stopLive } from './chat/chat-sync.js';
+import { refresh, scheduleLive, stopLive } from './chat/chat-sync.js';
 import { wireTranscriptScrolling } from './chat/chat-scroll.js';
 import { boot, handleError, wireLogout, wireRetryBoot } from './chat/chat-session.js';
 
@@ -304,7 +305,11 @@ window.addEventListener('pageshow', (event) => {
   if (event.persisted) void refresh(chat, true);
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) stopLive(state);
-  else void refresh(chat, true);
+  if (document.hidden) {
+    // The stream closes on hide. Don't let an old snapshot hold up the
+    // foreground refresh, even if its retry timer expired in the background.
+    stopLive(state);
+    state.syncRead?.controller.abort();
+  } else void refresh(chat, true);
 });
 void boot(chat);

@@ -8,7 +8,8 @@
 /** @import { Changes, Chat, ChatState } from './chat-state.js' */
 import {
   CHANGE_INTERVAL,
-  LIVE_RECONCILE_INTERVAL,
+  failedSyncDelay,
+  liveInterval,
   METADATA_INTERVAL,
   TEAM_THREAD_ID,
   emptyFeed,
@@ -21,7 +22,7 @@ import { absorbPeople, absorbThread, threadMetadataPath } from './chat-people.js
 import { refreshActivity, refreshPresence } from './chat-presence.js';
 import { clearError, showLoadFailure } from './chat-dom.js';
 import { loadThreadPage, refreshThreadList, renderSidebar } from './chat-sidebar.js';
-import { loadBranch, loadFeed, refreshRootStatus, transcriptHint } from './chat-history.js';
+import { loadBranch, loadFeed, refreshCounts, transcriptHint } from './chat-history.js';
 import {
   forgetConversation,
   leaveTranscript,
@@ -35,26 +36,6 @@ import { refreshWorking } from './chat-working.js';
 import { refreshQuestions } from '../inbox/owner-questions.js';
 import { readTranscript, refreshEdits } from './chat-edits.js';
 
-// A proxy can keep sending heartbeats after losing a change event. Limit
-// the extra checks to a short period in the view where the user just posted.
-/** @param {ChatState} state @param {NonNullable<ChatState['awaitingReply']>} sent */
-function stillWaiting(state, sent) {
-  if (!viewingChat(state) || sent.selection !== state.selection) return false;
-  if (sent.topic) return sent.topic === state.branch?.root.id && state.branch.latestSeq <= sent.seq;
-  return state.feed.latestSeq <= sent.seq;
-}
-/** @param {Chat} chat */
-export function liveInterval({ liveUpdates, state }) {
-  if (!liveUpdates.status().healthy) return CHANGE_INTERVAL;
-  const sent = state.awaitingReply;
-  if (!sent) return LIVE_RECONCILE_INTERVAL;
-  const age = performance.now() - sent.started;
-  if (!stillWaiting(state, sent) || age >= 45000) {
-    state.awaitingReply = null;
-    return LIVE_RECONCILE_INTERVAL;
-  }
-  return age < 1500 ? 600 : CHANGE_INTERVAL;
-}
 /** @param {ChatState} state */
 export function stopLive(state) {
   clearTimeout(state.liveTimer);
@@ -65,7 +46,10 @@ export function scheduleLive(chat, delay) {
   const { state } = chat;
   stopLive(state);
   if (!state.me || paused()) return;
-  state.liveTimer = setTimeout(() => void refresh(chat), delay);
+  state.liveTimer = setTimeout(
+    () => void refresh(chat),
+    Math.min(2147483647, Math.max(delay, state.retryAt - Date.now())),
+  );
 }
 // Load Team with the roster. A capacity error leaves other conversations usable.
 /**
@@ -176,19 +160,8 @@ function detailChanges(state, { snapshot, force, metadataFresh }) {
   const shown = content || reconcile;
   const reuse = content && !force && !metadataFresh && !reconcile;
   state.visibleDirty = false;
-  const { reads, counts } = readChanges(state, snapshot, { shown, changed });
-  return { changed, metadata, content, taskChanges, shown, reads, counts, reuse };
-}
-
-// Opening a thread refreshes both panes together. Its new read mark only needs
-// a reply count update, not another batch of reactions and agent receipts.
-/** @param {ChatState} state @param {Changes} snapshot
- * @param {{shown:boolean,changed:ReturnType<typeof changesSince>}} visible */
-function readChanges(state, snapshot, { shown, changed }) {
   const reads = shown || (changed('browser_reads') && hasExternalBrowserRead(state, snapshot));
-  const counts = reads || state.rootStatusDirty || changed('closed_topics');
-  state.rootStatusDirty = false;
-  return { reads, counts };
+  return { changed, metadata, content, taskChanges, shown, reads, reuse };
 }
 
 // Ignore the SSE echo of this tab's own POST /browser/read; another tab's mark has a higher cursor.
@@ -201,14 +174,13 @@ function hasExternalBrowserRead(state, snapshot) {
 /** @param {Chat} chat @param {NonNullable<ChatState['detailsPending']>} request */
 function startDetails(chat, request) {
   const { state, receipts, reactions, unread, tasks, taskCards } = chat;
-  const { changed, metadata, content, taskChanges, shown, reads, counts, reuse } = detailChanges(
+  const { changed, metadata, content, taskChanges, shown, reads, reuse } = detailChanges(
     state,
     request,
   );
   const receiptPage = shown || changed('reads') || receipts.needsRefresh();
   const jobs = /** @satisfies {[unknown, () => unknown][]} */ ([
     [metadata, () => refreshMetadata(chat, { includeThreads: false })],
-    [counts, () => refreshRootStatus(chat)],
     [
       receiptPage,
       () =>
@@ -286,17 +258,34 @@ async function refreshDetails(chat, request) {
     if (epoch === state.epoch) state.detailsRunning = false;
   }
 }
+// A live change can overtake a stuck GET even when the stream stays open.
+// Only cancel that read. Give its replacement the full network deadline
+// so a burst of signals cannot starve a legitimately slow connection.
+/** @param {ChatState} state */
+function supersedeStalled(state) {
+  const read = state.syncRead;
+  if (!read || read.retry !== undefined || performance.now() - state.lastReadRetry < 15000) return;
+  read.retry = setTimeout(() => {
+    if (state.syncRead !== read || paused()) return;
+    state.lastReadRetry = performance.now();
+    state.changeQueued = true;
+    read.controller.abort();
+  }, 1200);
+}
 // A reconnect can supersede a stalled snapshot or transcript batch. Keep
 // navigation, writes and background details outside this cancellation scope.
 /** @template T @param {ChatState} state @param {(signal: AbortSignal) => Promise<T>} run */
 async function syncRead(state, run) {
+  /** @type {NonNullable<ChatState['syncRead']>} */
   const read = { controller: new AbortController(), interrupted: false };
   state.syncRead = read;
+  if (state.awaitingReply) supersedeStalled(state);
   const { signal } = read.controller;
   try {
     const result = await run(signal);
     return signal.aborted ? null : result;
   } finally {
+    clearTimeout(read.retry);
     if (state.syncRead === read) state.syncRead = null;
   }
 }
@@ -371,6 +360,8 @@ function commitSync(chat, snapshot, { same, forced, complete, metadataFresh }) {
   const { state } = chat;
   clearError();
   refreshWorkingLane(chat, snapshot, forced);
+  const changed = changesSince(state.changes, snapshot, forced);
+  refreshCounts(chat, changed, changed('browser_reads') && hasExternalBrowserRead(state, snapshot));
   // Edits have their own lane too: an edit changes no other counter.
   refreshEdits(chat, snapshot);
   // Keeping the snapshot would make the next sync skip a transcript that did not fully load, or one
@@ -486,29 +477,38 @@ function syncFailed(chat, error) {
   const { state } = chat;
   if (viewingChat(state) && !state.feed.loaded && !state.feed.busy) showLoadFailure();
   chat.actions.handleError(error);
-  state.retryDelay = Math.min(Math.max(state.retryDelay * 2, 4000), 30000);
+  return failedSyncDelay(state, error);
+}
+/** @param {Chat} chat */
+function canRefresh(chat) {
+  const { state } = chat;
+  if (!state.me || paused()) return false;
+  if (state.retryAt <= Date.now()) return true;
+  scheduleLive(chat, 0);
+  return false;
 }
 /** @param {Chat} chat @param {boolean} [force] @param {ChangesRequest} [opening] */
 export async function refresh(chat, force = false, opening) {
   const { state } = chat;
   // Recorded before the pause check: a force asked for while hidden or offline would be lost.
   state.forceSync ||= force;
-  if (!state.me || paused()) return;
+  if (!canRefresh(chat)) return;
   refreshActivity(chat);
   // Before the syncing check: agent presence would otherwise wait until no sync is running.
   void refreshPresence(chat, { force });
-  if (state.syncing) return;
+  if (state.syncing) return supersedeStalled(state);
   const sync = beginSync(state);
-  let success = false;
+  let retry,
+    success = false;
   try {
     success = await syncSteps(chat, sync, opening ?? requestChanges(chat, sync));
   } catch (error) {
     if (sync.epoch !== state.epoch) return;
-    syncFailed(chat, error);
+    retry = syncFailed(chat, error);
   } finally {
     if (sync.epoch === state.epoch) {
       state.syncing = false;
-      scheduleLive(chat, nextSyncDelay(chat, success));
+      scheduleLive(chat, retry ?? nextSyncDelay(chat, success));
     }
   }
 }

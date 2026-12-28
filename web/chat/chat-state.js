@@ -19,7 +19,7 @@ export const TEAM_THREAD_ID = 'thr_team';
  */
 /**
  * The open conversation's transcript, and an open reply thread with its root message.
- * @typedef {PagedHistory & { threadId: string | null, members?: Person[], newCount?: number }} Feed
+ * @typedef {PagedHistory & { threadId: string | null, members?: Person[], newCount?: number, statusRequest?: number }} Feed
  * @typedef {Partial<Message> & { id: string, seq: number }} TopicRoot A reply thread's first message, or a placeholder with its ID until it loads.
  * @typedef {PagedHistory & { root: TopicRoot, thread_id: string | null, channelPosition: FeedPosition | undefined,
  *   lastSeq?: number, replyCount?: number, newCount?: number }} Branch A reply thread; its root's `closed_at` says whether the owner closed it.
@@ -65,14 +65,14 @@ export const TEAM_THREAD_ID = 'thr_team';
  *   threadBusy: boolean, threadRefreshQueued: boolean, threadListDirty: boolean, feed: Feed, transcripts: Map<string, Element[]>, branch: Branch | null, pollPage: number,
  *   drafts: Map<string, Draft>, draftGroups?: { saved: Map<string, string>, retry: boolean } | null,
  *   sending: Set<string | null>, closingTopics: Set<string>,
- *   awaitingReply: {seq:number,started:number,selection:number,topic?:string}|null,
+ *   awaitingReply: {seq:number,started:number,selection:number,topic?:string,root?:string}|null,
  *   editor: import('../messages/message-editing.js').Editor | null, syncing: boolean, forceSync: boolean, changes: Changes | null,
  *   detailsRunning: boolean, detailsChanges: Changes | null,
- *   detailsPending: { snapshot: Changes, force: boolean, metadataFresh: boolean } | null, metadataAt: number, retryDelay: number,
+ *   detailsPending: { snapshot: Changes, force: boolean, metadataFresh: boolean } | null, metadataAt: number, retryDelay: number, retryAt: number,
  *   working: Working, questions: Questions, edits: EditsLane, ownBrowserReads: bigint }} IdentityState
  * The page's own state, which outlives identities.
  * @typedef {{ epoch: number, selection: number, branchSelection: number, pending: Pending | null, signIn: AbortController | null, changeQueued: boolean,
- *   syncRead: { controller: AbortController, interrupted: boolean } | null,
+ *   syncRead: { controller: AbortController, interrupted: boolean, retry?: number } | null, lastReadRetry:number,
  *   liveTimer: number | null, rootStatusDirty: boolean, visibleDirty: boolean, presence: Map<string, import('../settings/agent-activity.js').Presence>, presenceAvailable: boolean,
  *   presenceObservedAt: string | null, presenceReceivedAt: number, activityRenderedAt: number,
  *   presencePending: { stale: boolean, retry: boolean } | null, presenceRequestedAt: number }} PageState
@@ -200,6 +200,7 @@ export function identityState(me, selected) {
     detailsChanges: null,
     metadataAt: 0,
     retryDelay: CHANGE_INTERVAL,
+    retryAt: 0,
     working: { threads: new Map(), loaded: false, timer: null },
     questions: {
       items: [],
@@ -225,6 +226,7 @@ export function createChatState() {
     signIn: null,
     changeQueued: false,
     syncRead: null,
+    lastReadRetry: -Infinity,
     liveTimer: null,
     rootStatusDirty: false,
     visibleDirty: false,
@@ -274,4 +276,43 @@ export function stillOpen(state, { thread = false } = {}) {
     epoch === state.epoch &&
     selection === state.selection &&
     (!thread || branchSelection === state.branchSelection);
+}
+
+// A proxy can keep sending heartbeats after losing a change event. Limit
+// the extra checks to a short period in the view where the user just posted.
+/** @param {ChatState} state @param {NonNullable<ChatState['awaitingReply']>} sent */
+function stillWaiting(state, sent) {
+  if (!viewingChat(state) || sent.selection !== state.selection) return false;
+  if (sent.topic) return sent.topic === state.branch?.root.id && state.branch.latestSeq <= sent.seq;
+  // Group feeds only advance on new roots. An unrelated post can arrive
+  // before the reply, which only advances the original root’s last_seq.
+  if (sent.root) return (state.feed.items.get(sent.root)?.last_seq ?? sent.seq) <= sent.seq;
+  return state.feed.latestSeq <= sent.seq;
+}
+/** @param {Chat} chat */
+export function liveInterval({ liveUpdates, state }) {
+  if (!liveUpdates.status().healthy) return CHANGE_INTERVAL;
+  const sent = state.awaitingReply;
+  if (!sent) return LIVE_RECONCILE_INTERVAL;
+  const age = performance.now() - sent.started;
+  if (!stillWaiting(state, sent) || age >= 45000) {
+    state.awaitingReply = null;
+    return LIVE_RECONCILE_INTERVAL;
+  }
+  return age < 1500 ? 600 : CHANGE_INTERVAL;
+}
+
+// One queued change may take over a transiently failed snapshot. Keep the
+// normal exponential backoff if that attempt fails too. Rate limits and the
+// server's Retry-After also apply to new hints and focus events.
+/** @param {ChatState} state @param {import('../shared/api-client.js').ApiError} error */
+export function failedSyncDelay(state, error) {
+  const first = state.retryDelay === CHANGE_INTERVAL;
+  state.retryDelay = Math.min(Math.max(state.retryDelay * 2, 4000), 30000);
+  if (error.retryAfter !== undefined || error.status === 429) {
+    state.retryAt = Math.max(Date.now() + state.retryDelay, error.retryAfter ?? 0);
+  } else if (first && state.changeQueued && state.feed.loaded && error.status === 503) {
+    return 0;
+  }
+  return state.retryDelay;
 }

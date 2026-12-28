@@ -93,6 +93,10 @@ async function fixture(t) {
     OPENRELAY_CONFIG: profile,
     OPENRELAY_EVENT_STREAM: '0',
     CODEX_HOME: '/codex%home',
+    CLAUDE_CONFIG_DIR: '/claude-home',
+    HERMES_HOME: '/hermes home',
+    XDG_CONFIG_HOME: '/xdg%home',
+    OPENCLAW_STATE_DIR: '/openclaw state',
     FIXTURE_SYSTEMCTL_LOG: log,
     FIXTURE_SYSTEMCTL: rules,
     FIXTURE_SYSTEM_UNITS: systemUnits,
@@ -135,6 +139,10 @@ function expectedUnits(f, { system, seconds }) {
     'Environment=' + q('HOME=' + f.root),
     'Environment=' + q('PATH=' + path),
     'Environment=' + q('CODEX_HOME=/codex%home'),
+    'Environment=' + q('CLAUDE_CONFIG_DIR=/claude-home'),
+    'Environment=' + q('HERMES_HOME=/hermes home'),
+    'Environment=' + q('XDG_CONFIG_HOME=/xdg%home'),
+    'Environment=' + q('OPENCLAW_STATE_DIR=/openclaw state'),
     'Environment=' + q('OPENRELAY_EVENT_STREAM=0'),
   ];
   const exec = (verb) => 'ExecStart=' + [process.execPath, cli, 'listen', verb].map(q).join(' ');
@@ -152,12 +160,14 @@ function expectedUnits(f, { system, seconds }) {
     [f.unit + '-realtime.service']: [
       '[Unit]',
       'Description=OpenRelay mailbox listener',
+      'StartLimitIntervalSec=10s',
+      'StartLimitBurst=12',
       '[Service]',
       'Type=simple',
       exec('watch'),
       ...environment,
       'Restart=always',
-      'RestartSec=10s',
+      'RestartSec=1s',
       '[Install]',
       'WantedBy=' + (system ? 'multi-user.target' : 'default.target'),
       '',
@@ -433,11 +443,10 @@ test('systemd failures stop install and remove at the failing step with the docu
   ]);
   assert.equal(existsSync(join(f.state, 'listener.json')), false);
 
-  // --manager auto asks systemd twice (choice, then the systemd check) and picks it.
+  // Auto-detection reuses the successful manager probe.
   const auto = await f.run(['listen', 'install', '--runner-file', f.recipe, '--manager', 'auto']);
   assert.equal(auto.json.task_id, timer);
-  assert.deepEqual((await f.calls()).slice(0, 3), [
-    '--user show-environment',
+  assert.deepEqual((await f.calls()).slice(0, 2), [
     '--user show-environment',
     '--user daemon-reload',
   ]);

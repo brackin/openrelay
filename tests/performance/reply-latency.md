@@ -18,13 +18,13 @@ The 80 ms case adds 40 ms on each HTTP leg for the listener, including the retur
 
 ## Results
 
-These are the medians of three consecutive runs on macOS arm64 with Node 24.23.0 and SQLite 3.55.0, rounded to milliseconds. Each cell gives **time to prompt / time to saved reply**. All 144 inputs passed the reply and acknowledgment checks.
+These are the medians of three consecutive runs on macOS arm64 with Node 24.23.0 and SQLite 3.55.0, rounded to 0.1 ms. Each cell gives **time to prompt / time to saved reply**. All 144 inputs passed the reply and acknowledgment checks.
 
 | Added RTT | Transport | First turn (ms) | Warm (ms) | Burst gap (ms) |
 | --- | --- | ---: | ---: | ---: |
-| 0 ms | SSE | 164 / 175 | 63 / 73 | 40 / 50 |
-| 0 ms | Waiting | 147 / 158 | 37 / 52 | 49 / 64 |
-| 80 ms | SSE | 740 / 791 | 609 / 662 | 430 / 486 |
-| 80 ms | Waiting | 202 / 257 | 76 / 130 | 86 / 145 |
+| 0 ms | SSE | 158.2 / 168.2 | 60.3 / 73.7 | 42.5 / 55.6 |
+| 0 ms | Waiting | 126.3 / 137.2 | 41.1 / 57.8 | 47.2 / 58.2 |
+| 80 ms | SSE | 721.3 / 773.3 | 617.4 / 675.6 | 429.0 / 479.8 |
+| 80 ms | Waiting | 219.8 / 273.2 | 86.6 / 147.7 | 88.3 / 144.4 |
 
-With 80 ms added RTT, the warm listener saved a reply in 130 ms instead of 662 ms. At both RTTs, SSE started and completed six HTTP requests before the warm prompt. The waiting listener started one request for the next turn and completed zero additional round trips before prompting. On loopback, the waiting listener saved isolated replies sooner but took 14 ms longer between replies to queued messages.
+With 80 ms added RTT, the warm listener saved a reply in 148 ms instead of 676 ms. At both RTTs, SSE started and completed six HTTP requests before the warm prompt. The waiting listener started one request for the next turn and completed zero additional round trips before prompting. On loopback, the waiting listener saved isolated replies sooner but took 2.6 ms longer between replies to queued messages.

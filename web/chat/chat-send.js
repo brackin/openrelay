@@ -37,17 +37,23 @@ function addPosted(items, message) {
   return !existing;
 }
 /** @param {ChatState} state @param {Message} message */
-function watchForReply(state, message) {
+function replyTarget(state, message) {
   if (message.thread_id !== state.feed.threadId) return;
   const topic = state.branch?.root.id;
-  const inTopic = topic && topic === message.topic_root_id;
-  if (!inTopic && !inFeed(state, message)) return;
+  if (topic && topic === message.topic_root_id) return { topic };
+  if (!inFeed(state, message)) return;
+  return state.threads.get(message.thread_id)?.kind === 'direct' ? {} : { root: message.id };
+}
+/** @param {ChatState} state @param {Message} message */
+function watchForReply(state, message) {
+  const target = replyTarget(state, message);
+  if (!target) return;
   if (state.awaitingReply && state.awaitingReply.seq > message.seq) return;
   state.awaitingReply = {
     seq: message.seq,
     started: performance.now(),
     selection: state.selection,
-    topic: inTopic ? topic : undefined,
+    ...target,
   };
   // A send confirmation can race an older snapshot, even with no live hint.
   if (state.syncing) state.changeQueued = true;

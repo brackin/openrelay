@@ -10,7 +10,7 @@ import { METADATA_BATCH_SIZE, metadataIds } from '../messages/message-metadata.j
 import { readTranscript } from './chat-edits.js';
 import { applyNewerEdit, loadPages } from './paged-feed.js';
 import { $$, $ } from '../shared/dom.js';
-import { PAGE_SIZE, paused, stillOpen, viewingChat } from './chat-state.js';
+import { CHANGE_INTERVAL, PAGE_SIZE, paused, stillOpen, viewingChat } from './chat-state.js';
 import { absorbThread } from './chat-people.js';
 import { setHistoryStatus } from './chat-dom.js';
 import { firstRowBelow } from './chat-scroll.js';
@@ -143,8 +143,13 @@ function addVisibleTopics(priority) {
     if (row.dataset.message) priority.push(row.dataset.message);
   }
 }
-// When the channel won't fit, prioritize the open root, visible rows, the
-// newest ten and a rotating window through the remaining history.
+/** @param {ChatState} state */
+function awaitedRoot(state) {
+  const sent = state.awaitingReply;
+  return sent?.selection === state.selection ? sent?.root : undefined;
+}
+// When the channel won't fit, prioritize the open root, the last sent root
+// still waiting for a reply, visible rows, then recent and rotating history.
 /** @param {ChatState} state @param {Feed} feed */
 function statusIds(state, feed) {
   const root = state.branch?.root.id;
@@ -156,6 +161,8 @@ function statusIds(state, feed) {
     for (const id of feed.items.keys()) if (id !== root) priority.push(id);
     return priority;
   }
+  const sent = awaitedRoot(state);
+  if (sent && feed.items.has(sent)) priority.push(sent);
   addVisibleTopics(priority);
   const newest = [...feed.items.values()].sort((a, b) => b.seq - a.seq).map((row) => row.id);
   return metadataIds(newest, priority, state.pollPage);
@@ -183,21 +190,71 @@ function applyRootStatus(chat, feed, items) {
   }
   if (closed !== isClosed(chat)) renderBranch(chat);
 }
+// A reply outside the open thread appears only on its root. Start the count
+// request with the transcript update even if a previous receipt read is slow.
+/** @param {Chat} chat @param {(...keys:string[]) => boolean} changed @param {boolean} externalRead */
+export function refreshCounts(chat, changed, externalRead) {
+  const { state } = chat;
+  if (
+    !state.rootStatusDirty &&
+    !state.visibleDirty &&
+    !externalRead &&
+    !changed('messages', 'memberships', 'threads', 'closed_topics')
+  )
+    return;
+  state.rootStatusDirty = false;
+  const current = stillOpen(state, { thread: true });
+  void refreshRootStatus(chat).catch((error) => {
+    if (!current()) return;
+    chat.actions.handleError(error);
+    state.rootStatusDirty = true;
+    if (!state.syncing) chat.actions.scheduleLive(CHANGE_INTERVAL);
+  });
+}
+// A stalled count can hide the only indication of a reply. The message
+// cursor already advanced, so an ordinary poll won't request the count again.
+// Only give the pending root one replacement, with the full network timeout.
+/** @param {Chat} chat @param {string} path @param {() => boolean} current */
+async function readCounts({ state, api }, path, current) {
+  const root = awaitedRoot(state);
+  if (!root) return api(path);
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    if (current() && !paused() && awaitedRoot(state) === root) controller.abort();
+  }, 1200);
+  try {
+    return await api(path, { signal: controller.signal });
+  } catch (error) {
+    if (!controller.signal.aborted || !current() || paused()) throw error;
+    return api(path);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 // Refreshes the reply counts under channel messages. Resolves to false when the conversation or
 // thread changed before the counts arrived.
 /** @param {Chat} chat */
 export async function refreshRootStatus(chat) {
-  const { state, api } = chat;
+  const { state } = chat;
   if (!viewingChat(state)) return true;
   const feed = state.feed;
   if (!feed.loaded || !feed.items.size || state.threads.get(feed.threadId)?.kind === 'direct')
     return true;
-  const current = stillOpen(state, { thread: true });
+  const same = stillOpen(state, { thread: true });
   const ids = statusIds(state, feed);
+  // A later status request can finish while this one is still in transit.
+  const request = (feed.statusRequest ?? 0) + 1;
+  feed.statusRequest = request;
+  const current = () => same() && request === feed.statusRequest;
+  const path = `/threads/${encodeURIComponent(/** @type {string} A loaded feed has a conversation. */ (feed.threadId))}/topics/status?message_ids=${ids.map(encodeURIComponent).join(',')}`;
   /** @type {{ items: (Partial<Message> & { id: string })[] }} */
-  const result = await api(
-    `/threads/${encodeURIComponent(/** @type {string} A loaded feed has a conversation. */ (feed.threadId))}/topics/status?message_ids=${ids.map(encodeURIComponent).join(',')}`,
-  );
+  let result;
+  try {
+    result = await readCounts(chat, path, current);
+  } catch (error) {
+    if (!current()) return false;
+    throw error;
+  }
   if (!current()) return false;
   applyRootStatus(chat, feed, result.items);
   // Updating counts must not remount message bodies, interrupt arrival animations,

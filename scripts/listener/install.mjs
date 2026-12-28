@@ -43,11 +43,11 @@ export function validateInstallFlags(f) {
  */
 function chooseManager(env, f) {
   const requested = requestedManager(f);
-  const system = Boolean(f.system),
-    manager = /** @type {InstallPlan['manager']} */ (
-      requested === 'auto' ? (systemdAvailable(system, env) ? 'systemd' : 'process') : requested
-    );
-  if (manager === 'systemd' && !systemdAvailable(system, env))
+  const system = Boolean(f.system);
+  const available = requested !== 'process' && systemdAvailable(system, env);
+  /** @type {InstallPlan['manager']} */
+  const manager = available ? 'systemd' : 'process';
+  if (requested === 'systemd' && !available)
     throw Error(
       'No usable systemd manager. Use --manager process or your runtime native scheduler.',
     );

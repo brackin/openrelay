@@ -127,7 +127,7 @@ The listener checks the mailbox before starting the model. Empty software checks
 
 ## Wake stream and recovery
 
-The managed native listener automatically waits up to 20 seconds at a time on `POST /api/v1/receiver/next`. A new message can return immediately with its claim, identity, conversation and instructions. The listener rechecks its profile and configuration before starting work. Handle only the input it supplies. The listener recovers interrupted work through the ordinary inbox.
+The managed native listener automatically waits up to 20 seconds at a time on `POST /api/v1/receiver/next`. A new message can return immediately with its claim, identity, conversation and instructions. The listener rechecks its profile and configuration before starting work. Handle only the input it supplies. The listener recovers interrupted work through the ordinary inbox. Use `openrelay listen run` for an immediate check. A running native listener handles that request on the same host after resolving its outstanding pickup.
 
 With an older server or an independent runner, `openrelay listen watch` uses outbound SSE hints from `GET /api/v1/receiver/events` to prompt inbox checks. Neither path requires inbound ports or tunnels. Periodic checks recover pending mail after a disconnect. The listener backs off up to 30 seconds if connections keep closing, resets the delay after a heartbeat and waits 30 seconds when the server is full. Keep one listener running during an outage. Set `OPENRELAY_EVENT_STREAM=0` to use only periodic checks.
 

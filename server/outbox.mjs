@@ -138,11 +138,13 @@ export class Outbox {
   start() {
     if (this.timer || this.stopped) return;
     const now = this.clock();
+    // Persisted work may already be due when the server starts.
+    const first = this.safetyPoll === 0;
     // A hint can fire while the queue is busy. It must not push back the
     // scheduled poll, even when no slot is free for the newly due message.
     if (this.safetyPoll <= now || this.safetyPoll > now + this.pollIntervalMs)
       this.safetyPoll = now + this.pollIntervalMs;
-    this.schedule(this.safetyPoll);
+    this.schedule(first ? now : this.safetyPoll);
   }
   /** A committed message may be due before the next safety poll. Never postpone an earlier check. */
   onMessage() {
@@ -210,7 +212,10 @@ export class Outbox {
     // while a request is still in flight. The new target waits for its own slot.
     for (const row of due) {
       const id = String(row[key]);
-      if (this.inFlight.has(id)) continue;
+      if (this.inFlight.has(id)) {
+        this.backlog = true;
+        continue;
+      }
       if (this.inFlight.size >= MAX_IN_FLIGHT) {
         this.backlog = true;
         break;
@@ -387,10 +392,10 @@ export class Outbox {
   /**
    * POSTs one claimed signal with the transport's timeout. Never throws and never
    * logs: a provider may echo credentials in errors or responses.
-   * @param {string} url @param {RequestInit} init @returns {Promise<Attempt>}
+   * @param {string} url @param {RequestInit} init @param {AbortController} [controller]
+   * @returns {Promise<Attempt>}
    */
-  async send(url, init) {
-    const controller = new AbortController();
+  async send(url, init, controller = new AbortController()) {
     this.controllers.add(controller);
     const timer = setTimeout(() => controller.abort(), this.transport.timeoutMs);
     timer.unref();

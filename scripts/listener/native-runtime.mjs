@@ -125,8 +125,9 @@ export class NativeRuntime {
       timeout: this.runner.timeout_seconds * 1000,
     });
   }
-  async codexPeer() {
-    if (this.codex && !this.codex.closed) return this.codex;
+  /** @param {AbortSignal} signal */
+  async codexPeer(signal) {
+    if (this.codex && !this.codex.closed && !this.codex.closing) return this.codex;
     const p = await this.peer('codex', ['app-server', '--listen', 'stdio://']);
     this.codex = p;
     // Retain the host's configured approval/sandbox policies. Do not silently grant more.
@@ -143,6 +144,7 @@ export class NativeRuntime {
       },
     );
     try {
+      signal.throwIfAborted();
       await p.request('initialize', {
         clientInfo: {
           name: 'openrelay',
@@ -260,27 +262,31 @@ export class NativeRuntime {
     return binding;
   }
   /** @param {Session & {marker:string,fresh?:boolean}} session */
-  async codexTurn({ path, binding, prompt, checkpoint, marker, signal, fresh }) {
-    const p = await this.codexPeer();
-    // Skill discovery only needs the workspace. Start it while the host opens or resumes
-    // the session. Always check for a completed turn before acting on a discovery failure.
-    const [history, discovery] = await Promise.allSettled([
-      this.codexSession(p, { binding, path, checkpoint }).then(async (session) => ({
-        session,
-        existing: await this.codexHistory(p, session.native_id, { marker, checkpoint, fresh }),
-      })),
-      this.codexSkill(p),
-    ]);
-    if (history.status === 'rejected') throw history.reason;
-    const { session, existing } = history.value;
-    if (existing) {
-      if (existing.status === 'completed' && finalText(existing)) return finalText(existing);
-      throw new InterruptedTurn();
+  async codexTurn({ signal = this.stop.signal, ...session }) {
+    // Cancellation must also interrupt the RPCs before a turn has an ID.
+    const abort = () => {
+      void this.codex?.close();
+    };
+    signal.throwIfAborted();
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      const p = await this.codexPeer(signal);
+      const opening = this.codexSession(p, session);
+      // Start both requests together. A historical result needs no skill, so
+      // observe a late rejection even when we return before discovery settles.
+      const discovery = this.codexSkill(p);
+      discovery.catch(() => {});
+      const binding = await opening;
+      const existing = await this.codexHistory(p, binding.native_id, session);
+      const recovered = existing?.status === 'completed' && finalText(existing);
+      if (recovered) return recovered;
+      if (existing || session.checkpoint?.phase === 'running') throw new InterruptedTurn();
+      const skill = await discovery;
+      signal.throwIfAborted();
+      return await this.runCodex(p, { ...session, binding, skill, signal });
+    } finally {
+      signal.removeEventListener('abort', abort);
     }
-    if (checkpoint?.phase === 'running') throw new InterruptedTurn();
-    if (discovery.status === 'rejected') throw discovery.reason;
-    const skill = discovery.value;
-    return this.runCodex(p, { binding: session, prompt, checkpoint, skill, signal });
   }
 
   /** @param {NativePeer} p @param {{binding:Binding,prompt:string,checkpoint?:Checkpoint,skill:{name:string,path:string},signal?:AbortSignal}} options */

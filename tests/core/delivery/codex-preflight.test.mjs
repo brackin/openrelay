@@ -1,0 +1,137 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
+import { NativeRuntime } from '../../../scripts/listener/native-runtime.mjs';
+
+const skill = { name: 'openrelay', path: '/fixture/SKILL.md' };
+const installed = { data: [{ skills: [skill] }] };
+
+// Hold one RPC until the test releases it or the host is closed. No process
+// timers or model credentials are needed to exercise cancellation.
+async function fixture(t, blocked, turns = []) {
+  const root = await tempDirectory(t, 'relay-codex-preflight-');
+  const waiting = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const calls = [];
+  const peer = {
+    child: { pid: 7 },
+    listeners: new Set(),
+    closed: false,
+    send() {},
+    async close() {
+      this.closed = true;
+      response.reject(Error('Native runtime disconnected.'));
+    },
+    async request(method, params) {
+      calls.push(method);
+      if (method === blocked) {
+        waiting.resolve();
+        return response.promise;
+      }
+      if (method === 'initialize') return {};
+      if (method === 'thread/start') return { thread: { id: 'one' } };
+      if (method === 'thread/read') return { thread: { id: 'one', turns } };
+      if (method === 'skills/list') return installed;
+      assert.equal(method, 'turn/start');
+      assert.deepEqual(params.input[0], { type: 'skill', ...skill });
+      const turn = {
+        id: 'new',
+        status: 'completed',
+        items: [{ type: 'agentMessage', text: 'New answer' }],
+      };
+      for (const receive of this.listeners)
+        receive({ method: 'turn/completed', params: { threadId: 'one', turn } });
+      return { turn };
+    },
+  };
+  const engine = new NativeRuntime({
+    root,
+    identity: { url: 'https://relay.example.test', principal_id: 'agt_one' },
+    runner: { cwd: root, argv: ['fixture'], result_protocol: 'codex', timeout_seconds: 300 },
+    spawnPeer: () => peer,
+  });
+  t.after(() => engine.close());
+  const controller = new AbortController();
+  const checkpoint = { phase: 'queued', save: async () => {} };
+  const run = () =>
+    engine.run({
+      message: { id: 'msg_a', thread_id: 'thr_one' },
+      thread: { id: 'thr_one' },
+      signal: controller.signal,
+      checkpoint,
+    });
+  return { run, peer, calls, checkpoint, controller, waiting: waiting.promise, response };
+}
+
+test(
+  'Codex recovers the exact completed turn without waiting for stalled discovery',
+  { timeout: 5000 },
+  async (t) => {
+    const answer = (id, text) => ({
+      id,
+      status: 'completed',
+      items: [
+        { type: 'userMessage', content: '[OpenRelay message msg_a]' },
+        { type: 'agentMessage', text },
+      ],
+    });
+    const f = await fixture(t, 'skills/list', [
+      answer('other', 'Wrong'),
+      answer('saved', 'Saved answer'),
+    ]);
+    Object.assign(f.checkpoint, { phase: 'running', native_turn_id: 'saved' });
+    assert.equal(await f.run(), 'Saved answer');
+    assert.deepEqual(f.calls, ['initialize', 'thread/start', 'skills/list', 'thread/read']);
+    f.response.reject(Error('Late discovery failure'));
+  },
+);
+
+test(
+  'an uncertain Codex turn stays interrupted even when discovery stalls',
+  { timeout: 5000 },
+  async (t) => {
+    const f = await fixture(t, 'skills/list');
+    f.checkpoint.phase = 'running';
+    await assert.rejects(f.run(), /interrupted before its result/);
+    assert.equal(f.calls.includes('turn/start'), false);
+    assert.equal(f.checkpoint.phase, 'running');
+  },
+);
+
+test('a finished Codex turn releases its abort handler without closing the warm peer', async (t) => {
+  const f = await fixture(t, 'skills/list');
+  const result = f.run();
+  await f.waiting;
+  f.response.resolve(installed);
+  assert.equal(await result, 'New answer');
+  f.controller.abort();
+  assert.equal(f.peer.closed, false);
+});
+
+test('a new Codex turn still requires successful discovery', async (t) => {
+  const f = await fixture(t, 'skills/list');
+  const result = assert.rejects(f.run(), /Install the Relay skill/);
+  await f.waiting;
+  f.response.resolve({ data: [] });
+  await result;
+  assert.equal(f.calls.includes('turn/start'), false);
+  assert.equal(f.checkpoint.phase, 'queued');
+});
+
+for (const stage of ['initialize', 'thread/start', 'thread/read', 'skills/list', 'turn/start']) {
+  test(
+    'aborting a blocked Codex ' + stage + ' closes only the active peer',
+    { timeout: 5000 },
+    async (t) => {
+      const f = await fixture(t, stage);
+      const failure = assert.rejects(f.run(), /disconnected|interrupt|abort/i);
+      await f.waiting;
+      f.controller.abort();
+      await failure;
+      assert.equal(f.peer.closed, true);
+      const uncertain = stage === 'turn/start';
+      assert.equal(f.checkpoint.phase, uncertain ? 'running' : 'queued');
+      assert.equal(f.calls.includes('turn/start'), uncertain);
+    },
+  );
+}

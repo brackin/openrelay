@@ -2,7 +2,7 @@
 // Shared transport plus the session-ended signal; each screen owns its drafts and stale-request guards.
 
 /**
- * @typedef {Error & { status?: number, code?: string }} ApiError
+ * @typedef {Error & { status?: number, code?: string, retryAfter?: number }} ApiError
  * @typedef {{ method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', data?: unknown, key?: string, expected?: string | number, expectedPrincipal?: string, transcript?: string, signal?: AbortSignal, onResponse?: (response: Response) => void }} RequestOptions
  * @typedef {(path: string, options?: RequestOptions) => Promise<any>} Api
  */
@@ -97,6 +97,14 @@ function requestInit(options, principal) {
     ...(data === undefined ? {} : { body: JSON.stringify(data) }),
   };
 }
+/** @param {Response} response */
+function retryAfter(response) {
+  const value = response.headers.get('Retry-After');
+  if (value === null) return;
+  const time = /^\d+$/.test(value) ? Date.now() + Number(value) * 1000 : Date.parse(value);
+  return Number.isFinite(time) ? time : undefined;
+}
+
 /** @param {{ principal?: () => string | undefined, networkError?: string, responseError?: string }} [settings]
  * @returns {Api} */
 export function createApiClient({
@@ -114,6 +122,16 @@ export function createApiClient({
     return Object.assign(new Error(message), {
       status: response.status,
       code: result.error?.code,
+      retryAfter: retryAfter(response),
+    });
+  }
+  // A rate-limiting proxy may return HTML. Preserve its retry constraints
+  // without treating other malformed responses as authenticated API errors.
+  /** @param {Response} response */
+  function malformed(response) {
+    return Object.assign(new Error(responseError), {
+      status: [429, 503].includes(response.status) ? response.status : undefined,
+      retryAfter: retryAfter(response),
     });
   }
   return async function api(path, options = {}) {
@@ -130,9 +148,9 @@ export function createApiClient({
     try {
       result = await response.json();
     } catch {
-      throw new Error(responseError);
+      throw malformed(response);
     }
-    if (!isRecord(result)) throw new Error(responseError);
+    if (!isRecord(result)) throw malformed(response);
     if (!response.ok) throw failure(response, result);
     options.onResponse?.(response);
     return result;

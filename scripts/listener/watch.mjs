@@ -42,9 +42,15 @@ function deliveries(stopped, check) {
   return {
     /** Asks for a check; its failure is recorded by the check and retried by the loop. */
     request: () => wake.abort(),
-    async run() {
-      /** @type {number | null} */
-      let retry = null;
+    get signal() {
+      return wake.signal;
+    },
+    check() {
+      wake = new AbortController();
+      return check();
+    },
+    /** @param {number|null} retry Delay until the first check if no wake arrives. */
+    async run(retry) {
       for (let failures = 0; ;) {
         await pause(retry, AbortSignal.any([stopped, wake.signal]));
         if (stopped.aborted) return;
@@ -82,15 +88,27 @@ async function residentRuntime(ctx, runnerFile, signal) {
 }
 // Once receipt recovery clears the mailbox, resume waiting on the same
 // warm engine. An older server or unresolved interruption uses SSE.
-/** @param {ListenerContext} ctx @param {NativeRuntime} engine @param {()=>Promise<any>} check */
-async function receive(ctx, engine, check) {
+/** @param {ListenerContext} ctx @param {NativeRuntime} engine @param {ReturnType<typeof deliveries>} delivery */
+async function receive(ctx, engine, delivery) {
   const stop = engine.signal;
   if (!stop) return;
-  while (!stop.aborted && (await watchNative(ctx, engine, stop))) {
+  const watch = { stopped: stop, recheck: delivery.signal };
+  while (!stop.aborted) {
+    watch.recheck = delivery.signal;
+    if (!watch.recheck.aborted && !(await watchNative(ctx, engine, watch))) return;
     if (stop.aborted) return;
-    const result = await check().catch(() => null);
+    const result = await delivery.check().catch(() => null);
     if (!result?.success) return;
   }
+}
+/**
+ * A process supervisor waits a full interval before its first periodic check.
+ * Give an independent stream one second to send ready. An earlier wake replaces
+ * that timeout, so a healthy connection still prompts exactly one startup check.
+ * @param {ListenerContext} ctx @param {NativeRuntime|null} engine
+ */
+function startupDelay(ctx, engine) {
+  return ctx.processManaged && !engine && ctx.env.OPENRELAY_EVENT_STREAM !== '0' ? 1000 : null;
 }
 /**
  * listen watch. `runCheck` runs one listen run check in this process; it reads the profile and
@@ -115,7 +133,7 @@ export async function watch(ctx, runCheck) {
     const keepAlive = setInterval(() => {}, 60000);
     try {
       if (engine && ctx.env.OPENRELAY_EVENT_STREAM !== '0') {
-        await receive(ctx, engine, () => runCheck(engine));
+        await receive(ctx, engine, delivery);
         if (controller.signal.aborted) return { stopped: true };
         delivery.request();
       }
@@ -131,7 +149,7 @@ export async function watch(ctx, runCheck) {
             issue,
           }),
       });
-      await delivery.run();
+      await delivery.run(startupDelay(ctx, engine));
       return { stopped: true };
     } finally {
       clearInterval(keepAlive);

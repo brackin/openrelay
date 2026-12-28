@@ -5,8 +5,16 @@ import * as z from 'zod/v4';
 import type { Env } from '../types';
 import { checkVersion } from '../write-receipts';
 import { fail } from '../security';
-import { exists, num, one, run, shape, text, tx } from '../db';
-import { ifMatch, operation, refuse, reply, pathId, type Operation } from '../operations';
+import { exists, many, num, one, run, shape, text, tx } from '../db';
+import {
+  receiverChanged,
+  ifMatch,
+  operation,
+  refuse,
+  reply,
+  pathId,
+  type Operation,
+} from '../operations';
 import { id, nullableDate } from '../api-schemas';
 import { rootAccess } from './topics';
 import { resolveOwnerQuestion } from './owner-questions';
@@ -53,14 +61,17 @@ function close(env: Env, rootId: string, ownerId: string) {
   );
   // Check each pending recipient by ID. An IN list of agents makes SQLite probe every
   // message for every agent, including archived agents who never received it.
-  run(
+  const settled = many(
     env.DB,
+    shape({ recipient_id: text }),
     `UPDATE deliveries SET settled=1,acked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
     WHERE acked_at IS NULL AND message_seq IN (SELECT seq FROM messages WHERE id=? OR topic_root_id=?)
-    AND EXISTS (SELECT 1 FROM principals WHERE id=deliveries.recipient_id AND kind='agent')`,
+    AND EXISTS (SELECT 1 FROM principals WHERE id=deliveries.recipient_id AND kind='agent')
+    RETURNING recipient_id`,
     rootId,
     rootId,
   );
+  for (const row of settled) receiverChanged(env, row.recipient_id);
 }
 
 const closeTopic = operation({

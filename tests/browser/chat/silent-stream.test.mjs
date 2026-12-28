@@ -54,3 +54,32 @@ browserTest(
     assert.equal(polls, 0, 'The active check stopped after the reply appeared.');
   },
 );
+
+browserTest(
+  'A healthy stream can recover a stalled snapshot when a new message arrives',
+  async ({ page, app, start, send, muse }, t) => {
+    await start();
+    await waitForAppIdle(page);
+    const started = Promise.withResolvers();
+    let requests = 0;
+    app.server.prependListener('request', (request, response) => {
+      if (request.url !== '/api/v1/browser/changes' || ++requests !== 1) return;
+      response.end = () => response;
+      started.resolve();
+    });
+    const first = await send(muse, 'One update before the stall');
+    await started.promise;
+    const before = performance.now();
+    const second = await send(muse, 'Another while the request is stuck');
+    await page
+      .locator('#messages .message[data-message="' + second.id + '"]')
+      .waitFor({ timeout: 27000 });
+    const elapsed = Math.round(performance.now() - before);
+    t.diagnostic('Second arrival visible after ' + elapsed + ' ms, reads ' + requests);
+    assert.equal(
+      await page.locator('#messages .message[data-message="' + first.id + '"]').count(),
+      1,
+    );
+    assert.ok(elapsed < 5000);
+  },
+);

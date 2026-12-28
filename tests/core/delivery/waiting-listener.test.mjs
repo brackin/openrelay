@@ -67,6 +67,7 @@ async function fixture(t, isolated, handler = worker) {
     readyWhileBusy: () =>
       app.agentEvents.waiting === 1 && existsSync(lock) && lease.get(principal.id),
     idle: () => app.agentEvents.waiting === 1 && released(),
+    streaming: () => app.agentEvents.connectionCount(principal.id) === 1,
     disconnected: () => app.agentEvents.connectionCount(principal.id) === 0 && released(),
     answered: () => replies.all(principal.id).map((r) => r.message_seq),
   };
@@ -261,3 +262,159 @@ for (const outage of ['before pickup', 'after commit']) {
     }
   });
 }
+
+test('a transient idle failure re-arms waiting without switching to SSE', async (t) => {
+  const waits = [];
+  const f = await fixture(t, false, {
+    async fetch(request, env, ctx) {
+      if (new URL(request.url).pathname === '/api/v1/receiver/next') {
+        waits.push((await request.clone().json()).wait_ms);
+        if (waits.length === 1)
+          return Response.json(
+            { error: { code: 'unavailable', message: 'Restarting' } },
+            { status: 503 },
+          );
+      }
+      return worker.fetch(request, env, ctx);
+    },
+  });
+  await withWatch(t, f, async (until) => {
+    assert.deepEqual(waits, [20000, 0, 20000]);
+    const input = await f.send('After a short outage');
+    await until(() => f.answered().length === 1 && f.idle(), 'warm receiver rearmed after outage');
+    assert.deepEqual(f.answered(), [input.seq]);
+  });
+});
+
+test('a failed turn wakes the parked pickup for safe receipt recovery', async (t) => {
+  const f = await fixture(t, false);
+  const started = Promise.withResolvers();
+  let first = true;
+  const request = NativePeer.prototype.request;
+  t.mock.method(NativePeer.prototype, 'request', async function (method, ...args) {
+    if (method === 'session/prompt' && first) {
+      first = false;
+      await started.promise;
+      throw Error('Host lost the response after acceptance');
+    }
+    return request.call(this, method, ...args);
+  });
+  try {
+    await withWatch(t, f, async (until) => {
+      const lost = await f.send('Interrupted');
+      await until(() => !first && f.readyWhileBusy(), 'original turn running');
+      const other = await f.send('Other question', f.other);
+      await until(f.readyWhileBusy, 'standby pickup parked');
+      started.resolve();
+      await until(
+        () => f.answered().includes(other.seq),
+        'other conversation answered before the 20s idle timeout',
+      );
+      assert.deepEqual(f.answered(), [other.seq]);
+      assert.equal(
+        f.db
+          .prepare('SELECT acked_at FROM deliveries WHERE recipient_id=? AND message_seq=?')
+          .get(f.id, lost.seq).acked_at,
+        null,
+      );
+    });
+  } finally {
+    started.resolve();
+  }
+});
+
+for (const delayed of [false, true]) {
+  test(
+    'a late send response allows a follow-up ' + (delayed ? 'after draining' : 'already queued'),
+    async (t) => {
+      let drained = false;
+      const unblock = Promise.withResolvers();
+      let held = false;
+      const f = await fixture(t, false, {
+        async fetch(request, env, ctx) {
+          const response = await worker.fetch(request, env, ctx);
+          if (delayed && new URL(request.url).pathname === '/api/v1/receiver/next' && response.ok) {
+            const result = await response.clone().json();
+            if (result.state === 'drained') drained = true;
+          }
+          if (!held && request.headers.has('X-OpenRelay-Ack-Input')) {
+            held = true;
+            await unblock.promise;
+          }
+          return response;
+        },
+      });
+      await withWatch(t, f, async (until) => {
+        try {
+          const first = await f.send('Answer this first');
+          if (delayed)
+            await until(
+              () => drained,
+              'listener saw the server commit despite missing HTTP confirmation',
+            );
+          const second = await f.send('Then answer this');
+          await until(
+            () => f.answered().length === 2,
+            'second reply committed while earlier response was in flight',
+          );
+          assert.ok(held);
+          assert.deepEqual(f.answered(), [first.seq, second.seq]);
+        } finally {
+          unblock.resolve();
+        }
+        await until(f.idle, 'idle after delayed response');
+      });
+    },
+  );
+}
+
+test('a forwarded manual check interrupts an idle pickup and rearms the same listener', async (t) => {
+  const f = await fixture(t, false);
+  await withWatch(t, f, async (until) => {
+    const result = await automation(['run'], { env: f.env, cli: resolve('cli/openrelay.mjs') });
+    assert.equal(result.forwarded, true);
+    await until(
+      () => existsSync(join(f.state, 'status.json')) && f.idle(),
+      'manual check ran before idle timeout',
+    );
+    const status = await readState(join(f.state, 'status.json'));
+    assert.equal(status.success, true);
+    assert.equal(status.model_started, false);
+    const input = await f.send('Still receiving');
+    await until(() => f.answered().length === 1 && f.idle(), 'rearmed');
+    assert.deepEqual(f.answered(), [input.seq]);
+  });
+});
+
+test('a proxy that rejects only long waits falls back after one restart', async (t) => {
+  const calls = [];
+  const f = await fixture(t, false, {
+    async fetch(request, env, ctx) {
+      if (new URL(request.url).pathname === '/api/v1/receiver/next') {
+        const { wait_ms } = await request.clone().json();
+        calls.push(wait_ms);
+        if (wait_ms)
+          return Response.json(
+            { error: { code: 'timeout', message: 'Proxy timeout' } },
+            { status: 503 },
+          );
+      }
+      return worker.fetch(request, env, ctx);
+    },
+  });
+  const previous = new Set(process.listeners('SIGTERM'));
+  const watch = automation(['watch'], { env: f.env, cli: resolve('cli/openrelay.mjs') });
+  watch.catch(() => {});
+  try {
+    await t.waitFor(() => assert.ok(f.streaming()), { timeout: 8000, interval: 20 });
+    assert.deepEqual(calls, [20000, 0, 20000, 0]);
+    const input = await f.send('Use the stream');
+    await t.waitFor(() => assert.deepEqual(f.answered(), [input.seq]), {
+      timeout: 8000,
+      interval: 20,
+    });
+  } finally {
+    process.listeners('SIGTERM').find((handler) => !previous.has(handler))?.();
+    await watch;
+  }
+});

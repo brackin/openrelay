@@ -69,6 +69,8 @@ const nextAttempt = (row, pending) =>
 export const CLAUDE_FIRE_TEXT =
   'Relay: new messages are waiting for this agent. Check the Relay inbox now.';
 export class NativeWakeDispatcher extends Outbox {
+  /** @type {Map<string, AbortController>} */
+  sending = new Map();
   /** @param {import('node:sqlite').DatabaseSync} database @param {import('./outbox.mjs').Options} [options] */
   constructor(database, { pollIntervalMs = 2000, ...options } = {}) {
     super(database, transport, { pollIntervalMs, ...options });
@@ -158,12 +160,12 @@ export class NativeWakeDispatcher extends Outbox {
     if (value !== null && !agent.active) throw new Error('Choose an enabled agent.');
     const target = value === null ? null : validateNativeWakeTarget(value),
       stamp = this.clock();
-    tx(this.db, () => {
+    const changed = tx(this.db, () => {
       const prior = this.db
         .prepare('SELECT provider,url,token,revision FROM native_wake_targets WHERE principal_id=?')
         .get(principal);
       approve?.(String(prior?.revision ?? '0'));
-      if (target && sameTarget(target, prior)) return;
+      if (target && sameTarget(target, prior)) return false;
       if (target)
         this.db
           .prepare(`INSERT INTO native_wake_targets(principal_id,provider,url,token,revision,updated_at) VALUES (?,?,?,?,?,?)
@@ -184,7 +186,14 @@ export class NativeWakeDispatcher extends Outbox {
           iso(stamp),
           principal,
         );
+      return true;
     });
+    if (changed) {
+      // The old lease is invalid. Free its slot without waiting out the
+      // callback timeout. The replacement still has to pass sendWindow.
+      this.sending.get(principal)?.abort();
+      if (target) this.onMessage();
+    }
     return this.status(principal);
   }
   /** @param {string} principal @param {(revision:string)=>void} [approve] */
@@ -263,7 +272,11 @@ export class NativeWakeDispatcher extends Outbox {
           attempt: record.attempts + 1,
         }),
       );
-    const attempt = await this.send(target.url, this.wakeRequest(target, claim));
+    const request = this.wakeRequest(target, claim);
+    const controller = new AbortController();
+    this.sending.set(principal, controller);
+    const attempt = await this.send(target.url, request, controller);
+    if (this.sending.get(principal) === controller) this.sending.delete(principal);
     const current = /** @type {QueueRow | undefined} */ (
       this.db
         .prepare(`SELECT q.* FROM native_wake_queue q JOIN principals p ON p.id=q.principal_id

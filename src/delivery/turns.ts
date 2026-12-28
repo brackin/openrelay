@@ -4,7 +4,14 @@ import * as z from 'zod/v4';
 import { exists, many, maybe, num, one, run, shape, text, type Db } from '../db';
 import { fail, hash } from '../security';
 import { checkVersion } from '../write-receipts';
-import { receiverWrite, identifier, operation, reply, type SignedIn } from '../operations';
+import {
+  receiverChanged,
+  receiverWrite,
+  identifier,
+  operation,
+  reply,
+  type SignedIn,
+} from '../operations';
 
 const input = z.object({ message_id: identifier, revision: z.int().nonnegative() });
 const fields = {
@@ -195,6 +202,7 @@ export function claim(c: SignedIn, request: Claim): ClaimState {
       message.seq,
       attempt,
     );
+    receiverChanged(c.env, recipient);
     return 'released';
   }
   if (
@@ -202,7 +210,9 @@ export function claim(c: SignedIn, request: Claim): ClaimState {
     (message.prior !== null && message.prior !== item.revision)
   )
     return 'changed';
-  return claimCurrent(c, request, message);
+  const state = claimCurrent(c, request, message);
+  if (state === 'handled' || state === 'limited') receiverChanged(c.env, recipient);
+  return state;
 }
 
 // All decisions run inside the same receiverWrite transaction as the lookup.

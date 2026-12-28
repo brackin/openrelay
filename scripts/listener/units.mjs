@@ -24,6 +24,9 @@ const PASSED_ENVIRONMENT = [
   'NODE_USE_ENV_PROXY',
   'CODEX_HOME',
   'CLAUDE_CONFIG_DIR',
+  'HERMES_HOME',
+  'XDG_CONFIG_HOME',
+  'OPENCLAW_STATE_DIR',
   'OPENRELAY_EVENT_STREAM',
 ];
 
@@ -110,13 +113,14 @@ function serviceEnvironment({ env, profile, hostPath }) {
  */
 export async function writeUnits(ctx, { directory, system, timeout, seconds }) {
   const { units, cli } = ctx;
-  const header = ['[Unit]', 'Description=OpenRelay mailbox listener', '[Service]'];
+  const header = ['[Unit]', 'Description=OpenRelay mailbox listener'];
   const environment = serviceEnvironment(ctx);
   /** @param {string} name @param {string[]} lines */
   const write = (name, lines) =>
     writeFile(join(directory, name), lines.join('\n') + '\n', { mode: 0o644 });
   await write(units.service, [
     ...header,
+    '[Service]',
     'Type=oneshot',
     execStart(process.execPath, cli, 'listen', 'run'),
     'TimeoutStartSec=' + (timeout + 180) + 's',
@@ -124,11 +128,16 @@ export async function writeUnits(ctx, { directory, system, timeout, seconds }) {
   ]);
   await write(units.watch, [
     ...header,
+    // Keep one-second recovery from exhausting the usual five-start burst
+    // during an outage. Allow for an explicit restart in the same window.
+    'StartLimitIntervalSec=10s',
+    'StartLimitBurst=12',
+    '[Service]',
     'Type=simple',
     execStart(process.execPath, cli, 'listen', 'watch'),
     ...environment,
     'Restart=always',
-    'RestartSec=10s',
+    'RestartSec=1s',
     '[Install]',
     'WantedBy=' + (system ? 'multi-user.target' : 'default.target'),
   ]);

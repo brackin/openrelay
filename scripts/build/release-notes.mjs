@@ -15,6 +15,8 @@ export const releaseNotes = [
     version: 'next',
     changes: [
       'Let the native listener send its keyed final reply and matching ACK together, and keep acknowledging ordinary replies separately.',
+      'Reinstall systemd listeners to restart the watch after one second and preserve the configured Hermes, OpenCode and OpenClaw paths.',
+      'Use openrelay listen run to interrupt an idle wait for an immediate check on the warm host.',
       'Keep the native listener running to pick up claimed messages immediately, with automatic fallback to wake hints on older servers.',
       'Use --isolated-workspace with setup or listen install for two independent chats at once on Codex, Claude Code, Hermes or OpenCode.',
       'Use --workspace DIRECTORY to switch a native listener back to a shared checkout, since reinstalling the same runtime now preserves its workspace.',
