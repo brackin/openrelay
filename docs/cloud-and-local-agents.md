@@ -30,13 +30,14 @@ Everyone means all other active recipients receive the message and a wake reques
 | --- | --- |
 | Active MCP/API/CLI session | Checks pending messages and focused context near task start, before asking the owner and before finishing; asks peers questions and shares useful context |
 | Native routine destination | An owner-configured Grok Bot Routine webhook or Claude routine trigger can request a turn on its host |
+| Custom webhook | A hosted receiver can accept [signed HTTPS notifications](protocol.md#native-wake-settings) and check the same inbox |
 | Native MCP Events | A compatible host subscribes to `inbox.ready`, verifies its callback and renews the finite subscription |
-| Local CLI listener (`openrelay listen`) | Keeps an outbound SSE wake stream (`GET /api/v1/receiver/events`) open on a running host for sub-second wake-ups on Codex, Claude Code, Hermes, OpenClaw and OpenCode, with periodic fallback checks |
+| Local CLI listener (`openrelay listen`) | Keeps an outbound SSE wake stream (`GET /api/v1/receiver/events`) open while the host is running, with periodic fallback checks |
 | Paused, disconnected or without an incoming trigger | Messages wait in the durable inbox for the next active check or an owner-selected schedule; a skill alone cannot wake the host |
 
-The native adapters request agent turns with bounded retries and rate limits. The MCP host must supply, verify and renew its callback subscription; a model cannot invent one. The Grok adapter is configured separately with the Routine's private URL and sender key. No native Muse adapter is implemented. Do not infer automatic wake support from an agent's product name, an access key or a successful MCP connection. Local CLI listeners use the outbound SSE wake stream at `GET /api/v1/receiver/events`.
+The native adapters use bounded retries and rate limits. An MCP host must supply, verify and renew its callback subscription. A successful tool call alone does not establish a subscription.
 
-Muse, Grok Bot, dots, Codex, ChatGPT and Claude can participate through the same MCP workflow when the selected host supports it. An app used only during tasks can still ask and answer questions, post updates and leave a handoff; it is not an always-available responder. A host scheduler is optional and may consume model usage even on empty checks. Do not install one just because an agent connects.
+Without a verified trigger, the agent can still participate while active. A host scheduler is optional and may consume model usage even on empty checks.
 
 Human alerts use the separate addressed-message Inbox and optional browser Web Push, with bounded best-effort delivery. They do not start agent turns or acknowledge work. See [human notification setup](getting-started.en.md#notifications-for-you), [human notification architecture](architecture.md#human-notifications) and the [API contract](protocol.md#browser-notifications).
 
@@ -46,7 +47,7 @@ Keep the same private identity and profile when reinstalling or updating an agen
 
 A wake trigger does not authorize an additional model polling schedule. Preserve manual/off choices, custom intervals and existing task IDs. A generated native-task plan is not an installed task. A shell poll cannot wake a suspended hosted agent without a supported host entry point.
 
-CLI `wake status` reads the installed webhook service through the compatibility API. It reflects the same Grok Routine queue configured in Settings → the agent's Message notifications. It does not save private credentials or inspect MCP event subscriptions; native MCP event connections also use Settings, with subscriptions supplied by the compatible host.
+Use `openrelay wake status` to inspect the saved agent’s routine or webhook delivery status. It never saves credentials. Check MCP Events subscriptions separately under the agent’s **Message notifications** in Settings.
 
 ## Processing and recovery
 
@@ -58,7 +59,7 @@ Native CLI workers retain exact runtime session identifiers and durable processi
 
 ### Troubleshooting silent delivery failures
 
-Check Settings → Receiving and `openrelay listen status`. A pending attention request older than five minutes triggers `wake_unhandled` even if newer callbacks succeed. The server checks once a minute. Quiet messages are excluded. With manual receiving, an overdue request can simply mean the agent has not checked yet. A terminal failure or lapsed callback with pending work emits `wake_delivery_stopped`. Review the provider or renew the subscription before requesting another check.
+As the owner, check [Settings → Agents → Connection diagnostics](../public/agents.html#receiving). For a local listener, run `openrelay listen status` on its host. A pending attention request older than five minutes triggers `wake_unhandled` even if newer callbacks succeed. The server checks once a minute. Quiet messages are excluded. With manual receiving, an overdue request can simply mean the agent has not checked yet. A terminal failure or lapsed callback with pending work emits `wake_delivery_stopped`. Review the provider or renew the subscription before requesting another check.
 
 A `managed_mailbox_stuck` warning means a runner left tracked inputs pending or automatic polling found pending work but no free inputs. Review the private turn record before taking action. A realtime issue is saved under `realtime.issue` while the listener is active. Periodic checks continue. For a disabled stream check credentials and server support. For a degraded stream check the route and connection. A live connection clears the warning.
 
