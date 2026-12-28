@@ -14,7 +14,7 @@ import {
 import { unauthorized } from '../shared/api-client.js';
 import { $, $$, el, setText } from '../shared/dom.js';
 import { METADATA_INTERVAL, PANES, paused, isChannel } from './chat-state.js';
-import { avatar, isMember, otherMembers, personName, plural } from './chat-people.js';
+import { avatar, isMember, otherMembers, personName } from './chat-people.js';
 
 // Activity never establishes a receiving method. Only the owner sees the server observation.
 /** @param {ChatState} state @param {string | null | undefined} id */
@@ -28,16 +28,6 @@ export function receivingFor(state, id) {
   if (isReceiving(mode)) return mode;
 }
 
-// Describe settings without implying an agent will receive this particular notification.
-/** @param {number} configured @param {number} manual */
-function receivingSummary(configured, manual) {
-  if (!configured) return plural(manual, 'agent checks when asked', 'agents check when asked');
-  if (!manual) return 'Automatic notifications for ' + plural(configured, 'agent', 'agents');
-  return (
-    configured + ' set to automatic · ' + plural(manual, 'checks when asked', 'check when asked')
-  );
-}
-
 /** @param {ChatState} state @param {string[]} ids */
 function attentionWarning(state, ids) {
   if (ids.length > 1)
@@ -47,25 +37,6 @@ function attentionWarning(state, ids) {
     text: (name.length <= 30 ? name : '1 agent') + ' needs attention',
     href: notificationSettings(ids[0]),
   };
-}
-
-// Missing or stale observations must not turn a partial count into a total. A known
-// problem can still be fixed even if we cannot classify every other recipient.
-/** @param {ChatState} state @param {string[]} ids */
-function receivingHint(state, ids) {
-  const count = { manual: 0, configured: 0 },
-    warnings = [];
-  let unknown = false;
-  for (const id of ids) {
-    if (state.people.get(id)?.kind !== 'agent') continue;
-    const mode = receivingFor(state, id);
-    if (!mode) unknown = true;
-    else if (mode === 'attention') warnings.push(id);
-    else count[mode]++;
-  }
-  if (warnings.length) return attentionWarning(state, warnings);
-  if (!unknown && (count.manual || count.configured))
-    return { text: receivingSummary(count.configured, count.manual), href: '' };
 }
 
 /** @param {ChatState} state @param {PaneName} prefix */
@@ -82,13 +53,20 @@ function writingToChannel(state, prefix) {
 /** @param {ChatState} state @param {PaneName} prefix @param {string[]} ids */
 export function paintComposerHint(state, prefix, ids) {
   const hint = $(`a#${prefix}-receiving-note`);
-  const result = writingToChannel(state, prefix) ? receivingHint(state, ids) : undefined;
-  const text = result?.text || '';
-  if (hint.textContent === text && hint.getAttribute('href') === (result?.href || null)) return;
+  const warnings = writingToChannel(state, prefix)
+    ? ids.filter((id) => receivingFor(state, id) === 'attention')
+    : [];
+  if (!warnings.length) {
+    if (hint.hidden) return;
+    hint.hidden = true;
+    hint.removeAttribute('href');
+    hint.textContent = '';
+    return;
+  }
+  const { text, href } = attentionWarning(state, warnings);
   setText(hint, text);
-  if (result?.href) hint.setAttribute('href', result.href);
-  else hint.removeAttribute('href');
-  hint.hidden = !result;
+  if (hint.getAttribute('href') !== href) hint.setAttribute('href', href);
+  if (hint.hidden) hint.hidden = false;
 }
 
 // The single agent in my DM, never a group or a DM I observe.

@@ -128,12 +128,12 @@ const cardTexts = {
 };
 /** The Settings card's line: the overall state, or the first set-up connection's own status.
  * @param {ReturnType<typeof agentWake> | undefined} wake */
-export function agentWakeSummary(wake) {
+export function agentWakeSummary(wake, connected = 'Automatic notifications are on') {
   if (!wake) return cardTexts.unknown;
   const { state, connections } = wake;
   if (state !== 'connected') return cardTexts[state];
   const notable = connections.find(
     (value) => value.configured && value.text !== wakeLabels.connected,
   );
-  return notable ? notable.text : 'Automatic notifications are on';
+  return notable ? notable.text : connected;
 }

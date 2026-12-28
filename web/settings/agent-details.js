@@ -393,8 +393,8 @@ export class AgentDetails {
         `Do not create a second connection to work around it.\n\n${shared}\n\nCall get_context through the existing connection, confirm me.id is ${agent.id}, and inspect the actual tool catalog. ` +
         `Apply the current shared instructions and coordination.agent_instructions on every check. Server feature support alone does not prove this host has loaded the tools or can wake on new messages.`;
     $('#agent-update-detail').textContent = cli
-      ? 'Installed CLI version is unknown until the agent checks its actual executable. Send these instructions to the existing agent.'
-      : 'Refresh the tools on the existing connection in your app. Your agent identity and automatic notifications stay separate.';
+      ? 'Installed CLI version is unknown until the agent checks its executable.'
+      : 'Refresh the tools on the existing connection in your app.';
     const output = $('textarea#agent-update-instructions');
     if (output.value !== instructions) output.value = instructions;
   }

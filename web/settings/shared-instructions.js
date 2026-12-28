@@ -162,7 +162,7 @@ export class SharedInstructions {
     $('#skill-version').textContent = `Version ${skill.version}`;
     $('#skill-updated').textContent = skill.updated_at
       ? `Updated ${dateText(skill.updated_at)}`
-      : 'Current version';
+      : '';
 
     if (!this.original || replace) {
       this.original = skill;
@@ -198,10 +198,7 @@ export class SharedInstructions {
     } catch (latestError) {
       if (current()) this.actions.handleError(latestError);
     }
-    if (current())
-      showResult(
-        'Another version was saved first. Your draft is unchanged. Load the latest version before saving again.',
-      );
+    if (current()) showResult('Another version was saved first. Your draft is unchanged.');
   }
 
   canSave(problem = draftProblem(this.editor.value, this.dirty)) {
@@ -229,7 +226,7 @@ export class SharedInstructions {
       this.display(result, true);
       showResult(
         result.created
-          ? `Version ${result.version} saved. Agents load it when they next refresh their instructions.`
+          ? `Version ${result.version} saved.`
           : `Version ${result.version} is already current.`,
       );
     } catch (error) {

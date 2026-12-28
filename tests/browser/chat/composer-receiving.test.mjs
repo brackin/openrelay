@@ -3,7 +3,7 @@ import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 import { browserTest, dispatchOnline, topicButton } from '../../helpers/native-browser.mjs';
 
 browserTest(
-  'a draft previews only the receiving settings of the agents selected by Notify',
+  'only notification problems for selected agents add a warning while typing',
   async (f) => {
     const { page, owner, muse, grok } = f;
     const root = await f.send(muse, 'Can you review?', { mentions: [owner.principal.id] });
@@ -22,26 +22,37 @@ browserTest(
     const input = page.locator('#main-message');
     assert.equal(await hint.isHidden(), true);
     await input.fill('My channel draft');
-    await hint.filter({ hasText: '1 set to automatic · 2 check when asked' }).waitFor();
+    await page
+      .locator('#main-target-' + muse.principal.id + '-meta')
+      .filter({ hasText: 'Notified automatically' })
+      .waitFor({ state: 'attached' });
+    assert.equal(await hint.textContent(), '');
+    assert.ok(await hint.isHidden());
     assert.equal(await hint.getAttribute('href'), null);
     await topicButton(page, root).click();
     await page.locator('#topic-root .message').waitFor();
     await page.locator('#topic-message').fill('My reply draft');
     const reply = page.locator('#topic-receiving-note');
-    await reply.filter({ hasText: 'Automatic notifications for 1 agent' }).waitFor();
+    assert.ok(await reply.isHidden());
+    assert.equal(await reply.textContent(), '');
 
     issue = true;
     await dispatchOnline(page);
     await hint.filter({ hasText: 'Grok Bot needs attention' }).waitFor();
     assert.equal(await hint.getAttribute('href'), '/agents.html#wake-agent=' + grok.principal.id);
-    assert.equal(await reply.innerText(), 'Automatic notifications for 1 agent');
+    assert.ok(await reply.isHidden());
     await page.locator('#close-topic').click();
     await page.setViewportSize({ width: 320, height: 680 });
     await page.locator('#main-attention-label').click();
     await page.locator('#main-targets').getByLabel('Codex', { exact: true }).check();
     await page.keyboard.press('Escape');
-    assert.equal(await hint.innerText(), '1 agent checks when asked');
+    assert.ok(await hint.isHidden());
+    assert.equal(await hint.textContent(), '');
     assert.equal(await hint.getAttribute('href'), null);
+    await page.locator('#main-attention-label').click();
+    await page.locator('#main-targets').getByLabel('Grok Bot', { exact: true }).check();
+    await page.keyboard.press('Escape');
+    await hint.filter({ hasText: 'Grok Bot needs attention' }).waitFor();
     assert.equal(await page.locator('#main-send-note').innerText(), 'Visible to Team');
     await assertNoHorizontalOverflow(page);
     await page.setViewportSize({ width: 640, height: 210 });

@@ -78,9 +78,10 @@ export class AgentDirectory {
     if (wake?.state === 'attention') status.classList.add('attention');
     const subtitle = tree(el('span', 'agent-activity'), status);
     if (!state.statusLoaded) return subtitle;
-    if (agent.pending_count || showDiagnostics) appendWaiting(subtitle, agent, wake);
+    if (agent.pending_count || showDiagnostics)
+      subtitle.append(' · ', waitingLabel(agent, wake, showDiagnostics));
     if (wake && (!agent.pending_count || showDiagnostics))
-      subtitle.append(' · ', lastActivity(agent));
+      appendActivity(subtitle, agent, showDiagnostics);
     return subtitle;
   }
   /** @param {Agent} agent @param {boolean} showDiagnostics @param {HTMLElement} [previous] */
@@ -201,21 +202,25 @@ function manualRow(agent, row, previous) {
   );
 }
 
-/** @param {Agent} agent */
-function lastActivity(agent) {
+/** @param {HTMLElement} subtitle @param {Agent} agent @param {boolean} showDiagnostics */
+function appendActivity(subtitle, agent, showDiagnostics) {
   const stamp = agent.last_checked_at ?? agent.last_sent_at;
+  if (!stamp && !showDiagnostics) return;
   const last = el('span', '', activity(agent));
   if (stamp) last.title = dateText(stamp);
-  return last;
+  subtitle.append(' · ', last);
 }
 
-/** @param {HTMLElement} subtitle @param {Agent} agent @param {ReturnType<typeof agentStatus>['wake']} wake */
-function appendWaiting(subtitle, agent, wake) {
+/** @param {Agent} agent @param {ReturnType<typeof agentStatus>['wake']} wake @param {boolean} showDiagnostics */
+function waitingLabel(agent, wake, showDiagnostics) {
   const pending = agent.pending_count;
-  const since = messageTime(agent.oldest_pending?.created_at);
   const emphasis = pending && wake?.state !== 'connected';
-  subtitle.append(' · ', el('span', emphasis ? 'agent-waiting' : '', pending + ' waiting'));
-  if (since) subtitle.append(' since ' + since);
+  const since = showDiagnostics && messageTime(agent.oldest_pending?.created_at);
+  return el(
+    'span',
+    emphasis ? 'agent-waiting' : '',
+    pending + ' waiting' + (since ? ' since ' + since : ''),
+  );
 }
 
 /** Additional delivery evidence is only shown with diagnostics expanded.

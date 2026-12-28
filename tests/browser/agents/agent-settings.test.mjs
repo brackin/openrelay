@@ -85,7 +85,7 @@ test('waiting messages take priority over a test and the prompt contains no mail
   const copy = page.locator('#agent-dialog').getByRole('button', { name: 'Copy prompt for Muse' });
   await copy.waitFor();
   const subtitle = row(f, muse).locator('.agent-activity');
-  assert.match(await subtitle.innerText(), /^Checks when asked · 1 waiting since /);
+  assert.equal(await subtitle.innerText(), 'Checks when asked · 1 waiting');
   assert.equal(await subtitle.locator('.agent-waiting').innerText(), '1 waiting');
   const main = page.locator('.agent-overview > .connection-actions .primary:visible');
   assert.equal(await main.innerText(), 'Copy prompt for Muse');
@@ -154,10 +154,11 @@ test('a test DM needs confirmation, targets one agent and tracks pickup, ACK and
   page.on('request', (r) => {
     if (r.method() !== 'GET' && r.url().includes('/api/')) writes.push(new URL(r.url()).pathname);
   });
-  assert.match(await row(f, muse).innerText(), /Waiting for first inbox check/);
+  assert.equal(await row(f, muse).locator('.agent-activity').innerText(), 'Checks when asked');
   await row(f, muse).click();
   assert.equal(await page.locator('#agent-last-check').innerText(), 'Never');
   assert.equal(await page.locator('#agent-detail-status').innerText(), 'Checks when asked');
+  assert.ok(await page.locator('#agent-detail-activity').isHidden());
   await page.click('#agent-test');
   assert.match(await page.innerText('#test-status'), /may charge/);
   await page.click('#test-cancel');

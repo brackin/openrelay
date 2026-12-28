@@ -279,7 +279,6 @@
   font-size: var(--text-lg);
   font-weight: 500;
 }
-.mailbox-reader-placeholder p,
 .mailbox-empty p {
   margin: 0;
   font-size: var(--text-sm);

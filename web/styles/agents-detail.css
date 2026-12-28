@@ -94,6 +94,7 @@
 #agent-check-status {
   flex-basis: 100%;
 }
+#agent-detail-activity:empty,
 #agent-check-status:empty,
 .agent-overview .primary .setting-icon {
   display: none;

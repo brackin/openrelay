@@ -97,7 +97,6 @@
 .composer-note {
   grid-column: 2;
   grid-row: 1;
-  /* Size the label to its text so adding a receiving hint doesn't move its left edge. */
   justify-self: end;
   color: var(--muted);
   font-size: var(--text-sm);
@@ -112,18 +111,14 @@
   padding-inline-start: var(--space-2);
   text-align: left;
 }
-/* The hint describes Notify. Keep the audience disclosure beside Send, even
-   when a narrow thread puts the hint on a separate line. */
-.composer-receiving {
+/* Keep the audience beside Send when a warning needs its own line. */
+.composer-receiving[href] {
   grid-column: 1/-1;
   grid-row: 2;
   margin-inline: var(--space-2);
-  color: var(--muted);
   font-size: var(--text-xs);
   line-height: var(--leading-snug);
   overflow-wrap: anywhere;
-}
-.composer-receiving[href] {
   display: flex;
   align-items: center;
   justify-self: start;
@@ -133,27 +128,11 @@
   text-underline-offset: 3px;
 }
 @container workspace (height > 360px) {
-  /* Stack the two short notes within the height of Send in the side pane.
-     The selector and Send keep their positions as the first character is typed. */
-  @container composer (368px <= width < 590px) {
-    .composer-bottom:has(.composer-receiving:not([hidden], [href])) {
-      row-gap: 0;
-      & :is(.attention-menu, .send-button) {
-        grid-row: 1/3;
-      }
-      & :is(.composer-note, .composer-receiving) {
-        grid-column: 2;
-        margin: 0;
-        text-align: right;
-        line-height: 16px;
-      }
-    }
-  }
   @container composer (min-width: 590px) {
     .composer-bottom:has(.composer-receiving:not([hidden])) {
       grid-template-columns: minmax(0, max-content) minmax(12rem, 1fr) max-content auto;
     }
-    .composer-receiving {
+    .composer-receiving[href] {
       grid-column: 2;
       grid-row: 1;
       margin-inline: 0;
