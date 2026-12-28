@@ -44,6 +44,10 @@
     display: flex;
     border-right: 0;
   }
+  /* The drawer keeps Settings → Workspace as the single route to sign out. */
+  .sidebar-account > #logout {
+    display: none;
+  }
   /* There is no hover title on a phone. Keep similar channel and chat names distinguishable. */
   .thread-copy strong,
   #custom-channels strong {
@@ -220,6 +224,11 @@
   /* The owner sees the agent's receiving method in place of the member count. */
   .conversation-receiving {
     flex-basis: 100%;
+    justify-content: center;
+    align-items: flex-end;
+    /* The whole name and subtitle form one touch target inside the heading. */
+    margin-block: calc(-1 * var(--space-5)) 0;
+    padding-bottom: var(--space-1);
     text-align: center;
     line-height: var(--leading-snug);
   }

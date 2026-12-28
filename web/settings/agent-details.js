@@ -3,9 +3,15 @@
 import { unauthorized } from '../shared/api-client.js';
 import { disableControls, createIconPicker, copyField, say } from './settings-content.js';
 import { firstAgentChoice } from './first-agent.js';
+import { forgetSetupPreferences } from './agent-hosts.js';
 import { AgentInstructions } from './agent-instructions.js';
 import { AgentTest } from './agent-test.js';
-import { conversationLink, renderAgentFacts } from './receiving-status.js';
+import {
+  conversationLink,
+  renderAgentFacts,
+  copyInboxPrompt,
+  clearInboxPrompt,
+} from './receiving-status.js';
 import { $, returnFocus } from '../shared/dom.js';
 import { state, api, isOwner, setError } from './settings-session.js';
 /** @typedef {import('./settings-session.js').Agent} Agent */
@@ -28,7 +34,6 @@ function renderAgentActions(agent) {
   $('#agent-detail-remove').hidden = !invited;
   $('#agent-detail-disable').hidden = archived || (!agent.active && !disabled);
   $('#agent-detail-archive').hidden = invited;
-  $('#agent-reconnect').textContent = connected ? 'Connection options' : 'Reconnect';
   $('#agent-detail-id').textContent = `Agent ID: ${agent.id}`;
   $('#agent-detail-disable').textContent = agent.active ? 'Disable agent' : 'Enable agent';
   $('#agent-detail-archive').textContent = archived ? 'Restore agent' : 'Archive agent';
@@ -74,7 +79,7 @@ export class AgentDetails {
   detailBusy(value) {
     this.busy = value;
     disableControls(
-      '#agent-profile-form input, #agent-profile-form button, #agent-detail-wake, #agent-detail-update, #agent-local-mcp, #agent-detail-invite, #agent-detail-disable, #agent-detail-archive, #agent-detail-remove, #agent-reconnect, #agent-keys, #agent-mailbox, #agent-open-waiting',
+      '#agent-profile-form input, #agent-profile-form button, #agent-detail-wake, #agent-detail-update, #agent-local-mcp, #agent-detail-invite, #agent-detail-disable, #agent-detail-archive, #agent-detail-remove, #agent-reconnect, #agent-keys, #agent-mailbox, #agent-open-waiting, #agent-check',
       value,
     );
   }
@@ -126,6 +131,7 @@ export class AgentDetails {
     this.detailEpoch++;
     this.detailAgent = agent;
     this.agentInstructions.select(agent.id);
+    clearInboxPrompt();
     this.resetConnectionUpdate();
     this.detailBusy(false);
     this.detailError();
@@ -149,6 +155,7 @@ export class AgentDetails {
     this.detailAgent = null;
     this.agentInstructions.select(null);
     this.agentTest.reset();
+    clearInboxPrompt();
     this.resetConnectionUpdate();
     this.dialog.close();
     $('#agent-detail-icon').replaceChildren();
@@ -231,9 +238,7 @@ export class AgentDetails {
     if (!confirm(`Cancel the unused invitation and remove ${principal.name}?`)) return;
     void this.detailTask(async (current) => {
       await api(`/agents/${encodeURIComponent(principal.id)}`, { method: 'DELETE' });
-      try {
-        localStorage.removeItem('openrelay-agent-host:' + principal.id);
-      } catch {}
+      forgetSetupPreferences(principal.id);
       state.agents = state.agents.filter((agent) => agent.id !== principal.id);
       this.actions.renderAgents();
       if (current()) this.dialog.close();
@@ -294,6 +299,7 @@ export class AgentDetails {
     on('#agent-detail-archive', () => this.toggleArchive());
     on('#agent-detail-remove', () => this.removeUnused());
     on('#agent-detail-close', () => this.close());
+    on('#agent-check', () => this.editableAgent && copyInboxPrompt(this.editableAgent));
     on('#agent-reconnect', () => this.reconnect());
     on('#agent-local-mcp', () => this.reconnect('stdio'));
     on('#agent-detail-invite', () => this.reconnect('invite'));
@@ -408,7 +414,7 @@ export class AgentDetails {
         `Apply the current shared instructions and coordination.agent_instructions on every check. Server feature support alone does not prove this host has loaded the tools or can wake on new messages.`;
     $('#agent-update-detail').textContent = cli
       ? 'Installed CLI version is unknown until the agent checks its actual executable. Send these instructions to the existing agent.'
-      : 'Refresh the tools on the existing connection in your app. Your agent identity and message notifications stay separate.';
+      : 'Refresh the tools on the existing connection in your app. Your agent identity and automatic notifications stay separate.';
     const output = $('textarea#agent-update-instructions');
     if (output.value !== instructions) output.value = instructions;
   }

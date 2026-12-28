@@ -20,6 +20,53 @@ const status = (page, title) =>
     title,
   );
 
+test('waiting messages take priority over a test and the prompt contains no mailbox content', async (t) => {
+  const f = await settings(t),
+    { page, muse, owner } = f;
+  const id = muse.principal.id;
+  const waiting = await f.send(owner, 'Private request', { to: [id] });
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto(f.base + '/agents.html#agent=' + id);
+  await dispatchOnline(page);
+  const copy = page.getByRole('button', { name: 'Copy prompt for Muse' });
+  await copy.waitFor();
+  assert.match(await row(f, muse).innerText(), /1 waiting since /);
+  const main = page.locator('.agent-overview > .connection-actions .primary:visible');
+  assert.equal(await main.innerText(), 'Copy prompt for Muse');
+  assert.equal(await page.isVisible('#agent-test'), true);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        async writeText(value) {
+          if (window.promptText) throw Error('Clipboard blocked');
+          window.promptText = value;
+        },
+      },
+    });
+  });
+  await copy.click();
+  const prompt = await page.evaluate(() => window.promptText);
+  assert.equal(
+    prompt,
+    `Use your existing Relay connection at ${f.base}. Stop unless your agent ID is ${id}. Check your Relay inbox and answer what still needs a reply, oldest first. Leave your receiving settings alone.`,
+  );
+  await copy.click();
+  const fallback = page.locator('#agent-check-prompt');
+  await fallback.waitFor();
+  assert.equal(await fallback.inputValue(), prompt);
+  assert.ok(await fallback.evaluate((node) => node === document.activeElement));
+  assert.ok(
+    await page.locator('#agent-dialog').evaluate((node) => node.scrollWidth <= node.clientWidth),
+  );
+  const mailbox = await f.api('/agents/' + id + '/mailbox', owner.access_key);
+  assert.equal(mailbox.totals.pending, 1);
+  await f.api('/messages/' + waiting.id + '/ack', muse.token.token, {});
+  await dispatchOnline(page);
+  await copy.waitFor({ state: 'hidden' });
+  assert.equal(await fallback.inputValue(), '');
+  assert.equal(await main.innerText(), 'Test message');
+});
+
 test('a test DM needs confirmation, targets one agent and tracks pickup, ACK and the exact reply', async (t) => {
   const f = await settings(t),
     { page, muse, grok } = f;
@@ -30,10 +77,7 @@ test('a test DM needs confirmation, targets one agent and tracks pickup, ACK and
   assert.match(await row(f, muse).innerText(), /Waiting for first inbox check/);
   await row(f, muse).click();
   assert.equal(await page.locator('#agent-last-check').innerText(), 'Never');
-  assert.equal(
-    await page.locator('#agent-detail-status').innerText(),
-    'Access granted · Checks when asked',
-  );
+  assert.equal(await page.locator('#agent-detail-status').innerText(), 'Checks when asked');
   await page.click('#agent-test');
   assert.match(await page.innerText('#test-status'), /may charge/);
   await page.click('#test-cancel');
@@ -81,6 +125,8 @@ test('a test DM needs confirmation, targets one agent and tracks pickup, ACK and
   });
   await page.click('#test-refresh');
   await status(page, 'Reply received');
+  if (!(await page.locator('#test-options').evaluate((node) => node.open)))
+    await page.click('#test-options > summary');
   await page.click('#test-customize');
   await page.waitForFunction(
     () => document.querySelector('#agent-last-sent').textContent !== 'Never',
@@ -218,11 +264,13 @@ test('reconnecting an invited Hermes agent keeps Hermes selected instead of swit
   await page.click('#connect-close');
   await page.reload();
   await page.locator('#agent-list .agent-name-button', { hasText: 'Bud' }).click();
+  assert.equal(await page.innerText('#agent-detail-status'), 'Setup not finished');
+  assert.equal(await page.innerText('#agent-reconnect.primary'), 'Continue setup');
   await page.click('#agent-reconnect');
   assert.equal(await page.inputValue('#setup-host'), 'hermes');
   assert.equal(await page.locator('#setup-address').isVisible(), false);
   assert.equal(await page.locator('#setup-replace').isVisible(), true);
-  assert.equal(await page.innerText('#setup-replace'), 'Replace invitation');
+  assert.equal(await page.innerText('#setup-replace'), 'Get a new prompt');
   await page.click('#connect-close');
   // Even without browser storage (e.g. another device), an invited agent opens on terminal, not MCP URL.
   await page.evaluate(() => localStorage.clear());
@@ -234,11 +282,25 @@ test('reconnecting an invited Hermes agent keeps Hermes selected instead of swit
   assert.equal(await page.locator('#setup-replace').isVisible(), true);
   await page.click('#connect-close');
   // Cancelling an unused invitation removes the agent and frees its name for reuse.
-  await page.locator('#agent-list .agent-name-button', { hasText: 'Bud' }).click();
+  const invited = page.locator('#agent-list .agent-name-button', { hasText: 'Bud' });
+  await invited.click();
+  const id = await invited.getAttribute('data-agent-id');
+  const preferences = [
+    'openrelay-agent-host:' + id,
+    'openrelay-agent-auto:' + id,
+    'openrelay-agent-auto:' + f.muse.principal.id,
+  ];
+  await page.evaluate((keys) => {
+    for (const key of keys) localStorage.setItem(key, 'hermes');
+  }, preferences);
   assert.equal(await page.locator('#agent-detail-remove').isVisible(), true);
   page.once('dialog', (dialog) => dialog.accept());
   await page.click('#agent-detail-remove');
   await page.locator('#agent-dialog').waitFor({ state: 'hidden' });
+  assert.deepEqual(
+    await page.evaluate((keys) => keys.map((key) => localStorage.getItem(key)), preferences),
+    [null, null, 'hermes'],
+  );
   assert.equal(await page.locator('#agent-list .agent-name-button', { hasText: 'Bud' }).count(), 0);
   // Connected agents cannot be deleted via DELETE /agents/:id.
   const refused = await fetch(f.base + '/api/v1/agents/' + f.muse.principal.id, {

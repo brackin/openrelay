@@ -57,6 +57,9 @@
   .agent-facts dd {
     font-size: var(--text-sm);
   }
+  .agent-overview > .connection-actions:has(.text-button:not([hidden])) > .primary {
+    flex-basis: 100%;
+  }
   .skill-editor {
     padding: var(--space-3-5);
   }

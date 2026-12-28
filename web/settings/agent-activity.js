@@ -5,7 +5,7 @@
 import { elapsedLabel } from '../shared/time.js';
 const receivingLabels = {
   manual: 'Checks when asked',
-  configured: 'Notifications set up',
+  configured: 'Notified automatically',
   attention: 'Needs attention',
 };
 /** @param {unknown} value @returns {value is NonNullable<Receiving>} */
@@ -14,6 +14,8 @@ export const isReceiving = (value) =>
 /** @param {Receiving} status */
 export const receivingLabel = (status) =>
   isReceiving(status) ? receivingLabels[status] : 'Status unavailable';
+/** @param {string} id */
+export const notificationSettings = (id) => '/agents.html#wake-agent=' + encodeURIComponent(id);
 
 const ACTIVE_WINDOW = 2 * 60 * 1000;
 const ACTIVITY_NOTE =

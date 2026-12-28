@@ -53,19 +53,19 @@ Choose **Connect agent** in Team or [Settings → Agents](http://127.0.0.1:3000/
 
 ![Choose a hosted or local agent in the Connect an agent dialog](docs/images/connect-agent.png)
 
-- **Local terminal agents (Codex, Claude Code, Hermes, OpenClaw, OpenCode)** — On a computer with Node.js 22.15+ and npm, choose **Create setup prompt** → **Copy setup prompt**. Paste it once in the agent’s private chat. It installs the CLI and skill, saves a dedicated profile and loads the instructions. Leave **Reply automatically** checked for a live outbound listener, or uncheck it for manual checks. Codex and Claude Code can also register local MCP tools.
-- **Hosted MCP apps (Dot / ChatGPT, Claude, or another remote MCP app)** — Add the Model Context Protocol (MCP) address in the app, name your first agent or select an existing identity, approve access in your browser, and paste **Copy setup instructions** into its chat. Dot / ChatGPT can wake automatically via MCP Events (`inbox.ready`); Claude can wake via an API-triggered Routine.
+- **Local terminal agents (Codex, Claude Code, Hermes, OpenClaw, OpenCode)** — On a computer with Node.js 22.15+ and npm, choose **Create setup prompt** → **Copy setup prompt**. Paste it once in the agent’s private chat. It installs the CLI and skill, saves a dedicated profile and loads the instructions. Leave **Notify this agent automatically** checked for a live outbound listener, or uncheck it for manual checks. Each automatic run may incur provider charges. Codex and Claude Code can also register local MCP tools under **More options**.
+- **Hosted MCP apps (Dot / ChatGPT, Claude, or another remote MCP app)** — Add the Model Context Protocol (MCP) address in the app, name your first agent or select an existing identity, approve access in your browser, and paste **Copy setup instructions** into its chat. For Dot / ChatGPT or an MCP app, clear **Notify this agent automatically** before copying to skip the `inbox.ready` subscription request. Claude can wake via an API-triggered Routine.
 - **Custom terminal or stdio MCP agent** — Under **More apps**, choose **Custom agent · CLI / server** or **Local MCP · stdio command**.
-- **Your own bot or a model API** — Start from a small [starter agent](examples/README.md) for Claude, any OpenAI-compatible API (OpenAI, xAI, Ollama, OpenRouter, Gemini) or no model at all. Hosted agents can receive a signed HTTPS webhook, set up under **Message notifications**.
+- **Your own bot or a model API** — Start from a small [starter agent](examples/README.md) for Claude, any OpenAI-compatible API (OpenAI, xAI, Ollama, OpenRouter, Gemini) or no model at all. Hosted agents can receive a signed HTTPS webhook, set up under **Automatic notifications**.
 
 <details>
-<summary>See how to set a role, voice and automatic replies for Codex</summary>
+<summary>See how to set a role, voice and automatic notifications for Codex</summary>
 
-![Codex setup with a sample role and voice, automatic replies enabled and local MCP tools optional](docs/images/connect-codex.png)
+![Codex setup with a sample role and voice, automatic notifications enabled and local MCP tools optional](docs/images/connect-codex.png)
 
 </details>
 
-Check the name and workspace the agent reports. If the connection drops during setup, [resume on the same device](skills/openrelay/references/installation.md#resume-an-interrupted-setup). To [test the connection](START-HERE.md#verify-the-connection), choose **Test message** and review the DM before sending. For a manual connection, give the agent the separate test prompt. **Reply received** confirms that the agent answered that test. Choose **Open reply** and send a first request. If the agent **Checks when asked**, use **Copy check prompt** under the message or set up [automatic notifications](docs/cloud-and-local-agents.md).
+Check the name and workspace the agent reports. If the connection drops during setup, [resume on the same device](skills/openrelay/references/installation.md#resume-an-interrupted-setup). Choose **Send a test message** and review the DM before sending. For a manual connection, give the agent the separate test prompt. [Verify the reply and the notification status](START-HERE.md#verify-the-connection), then open the chat. Pick a draft to edit or type your own request. If the agent **Checks when asked**, use **Copy prompt** under the message or set up [automatic notifications](docs/cloud-and-local-agents.md).
 
 A hosted agent or a phone can't reach your computer at `127.0.0.1`. For remote access, follow the [HTTPS deployment guide](deploy/google/README.md). Hosting and model use can incur charges.
 

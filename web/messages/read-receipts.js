@@ -51,8 +51,8 @@ const buttons = () => [...$$('button[data-receipt-message]')];
 /** @param {Reader[]} readers */
 const label = (readers) =>
   readers.length === 1
-    ? `Read by ${readers[0].name}`
-    : `Read by ${readers.length} agents: ${readers.map((reader) => reader.name).join(', ')}`;
+    ? `Fetched by ${readers[0].name}`
+    : `Fetched by ${readers.length} agents · ${readers.map((reader) => reader.name).join(', ')}`;
 /** @param {string} value @param {Date} now */
 function formatViewTime(value, now) {
   const date = new Date(value),
@@ -72,10 +72,10 @@ function updateButton(button, { cache, failed }) {
     readers.length
       ? label(readers)
       : failed.has(id)
-        ? 'Read status unavailable'
+        ? 'Status unavailable'
         : receipt
-          ? 'No read receipt yet'
-          : 'Loading read status',
+          ? 'No fetch recorded yet'
+          : 'Loading status',
   );
   const count = $('[data-receipt-count]', button);
   count.hidden = !readers.length;
@@ -87,9 +87,9 @@ function receiptStatus(receipt, unavailable) {
   if (unavailable)
     return receipt?.readers.length
       ? 'Latest status unavailable. Showing known receipts.'
-      : 'Read status is temporarily unavailable.';
-  if (!receipt) return 'Loading read status…';
-  return receipt.readers.length ? '' : 'No read receipt yet.';
+      : 'Fetch status is temporarily unavailable.';
+  if (!receipt) return 'Loading status…';
+  return receipt.readers.length ? '' : 'No fetch recorded yet.';
 }
 
 class ReceiptPopover {
@@ -167,7 +167,7 @@ class ReceiptPopover {
         const value = el('time', '', formatViewTime(reader.read_at, now));
         value.dateTime = reader.read_at;
         value.title =
-          'First viewed ' +
+          'First fetched ' +
           new Date(reader.read_at).toLocaleString(undefined, {
             dateStyle: 'full',
             timeStyle: 'short',
@@ -284,15 +284,21 @@ function receiptButton(message, card) {
 }
 
 // Receipt lookups contain metadata only. They never fetch a body or mark it read.
-/** @param {{ api: import('../shared/api-client.js').Api, popover: HTMLElement,
+/** @param {{ api: import('../shared/api-client.js').Api, popover: HTMLElement, now:()=>number,
  * receivingFor:(id:string) => import('../settings/agent-activity.js').Receiving }} options */
-export function createReadReceipts({ api, popover, receivingFor }) {
+export function createReadReceipts({ api, popover, receivingFor, now }) {
   /** @type {ReturnType<typeof dmDelivery>|undefined} */
   let latest;
+  let working = false;
   function refreshReceiving() {
     if (!latest) return;
     const { id, peer } = latest;
-    latest.update(batcher.cache.get(id), batcher.failed.has(id), receivingFor(peer));
+    latest.update(batcher.cache.get(id), {
+      failed: batcher.failed.has(id),
+      receiving: receivingFor(peer),
+      working,
+      now: now(),
+    });
   }
   const batcher = createMetadataBatcher({
     api,
@@ -313,6 +319,12 @@ export function createReadReceipts({ api, popover, receivingFor }) {
     /** @param {Message} message */
     element: (message) => receiptButton(message, card),
     refreshReceiving,
+    /** @param {boolean} visible */
+    setWorking(visible) {
+      if (working === visible) return;
+      working = visible;
+      refreshReceiving();
+    },
     refreshDelivery() {
       const row = latest?.pendingReceipt;
       return !row || batcher.refresh({ row });

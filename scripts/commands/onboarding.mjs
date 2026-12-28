@@ -212,7 +212,7 @@ async function configureReceiving({ runtime, choice }, context) {
     next:
       'The identity is connected, but no compatible receiver was configured. Continue active-task inbox checks. ' +
       'Only for an owner-requested background setup, reuse a supported host trigger or native agent-turn task and preserve the selected interval and existing manual/off preference. ' +
-      'For Grok Bot, wake status reads the same connection configured in Settings → the agent’s Message notifications. ' +
+      'For Grok Bot, wake status reads the same connection configured in Settings → the agent’s Automatic notifications. ' +
       'This command does not save credentials or inspect MCP event subscriptions. ' +
       'Verify handled mail and ACK before claiming receiving works.',
   };

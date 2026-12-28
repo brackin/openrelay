@@ -21,8 +21,8 @@ test('diagnostics and the Settings card read one wake status and agree', () => {
   const cases = [
     [
       { native_wake: routine({ state: 'idle' }), event_wake: off },
-      'Notifications set up',
-      'Receives message notifications',
+      'Notified automatically',
+      'Automatic notifications are on',
     ],
     [
       {
@@ -30,8 +30,8 @@ test('diagnostics and the Settings card read one wake status and agree', () => {
         native_wake: routine({ state: 'accepted', pending_wake_count: 2 }),
         event_wake: off,
       },
-      'Notifications set up',
-      'Notifications: Request accepted — waiting for agent',
+      'Notified automatically',
+      'Request accepted — waiting for agent',
     ],
     [
       {
@@ -40,7 +40,7 @@ test('diagnostics and the Settings card read one wake status and agree', () => {
         event_wake: off,
       },
       'Needs attention',
-      'Message notifications need attention',
+      'Automatic notifications need attention',
     ],
     [
       { native_wake: off, event_wake: off },
@@ -50,7 +50,7 @@ test('diagnostics and the Settings card read one wake status and agree', () => {
     [
       { native_wake: { supported: true, load_error: true }, event_wake: off },
       'Status unavailable',
-      'Message notification status unavailable',
+      'Automatic notification status unavailable',
     ],
     [
       {
@@ -260,7 +260,7 @@ test('native and MCP Events diagnostics agree with saved configuration and never
     },
   };
   const view = receivingStatusForTest(agent);
-  assert.equal(view.label, 'Notifications set up');
+  assert.equal(view.label, 'Notified automatically');
   assert.equal(
     view.wake.connections.find((item) => item.label === 'MCP Events').text,
     'Request accepted — waiting for agent',

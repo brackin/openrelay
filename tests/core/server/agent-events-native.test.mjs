@@ -191,7 +191,7 @@ test(
     });
     const liveWake = agentWake(liveReceiving);
     assert.equal(liveWake.state, 'connected');
-    assert.equal(agentWakeSummary(liveWake), 'Receives message notifications');
+    assert.equal(agentWakeSummary(liveWake), 'Automatic notifications are on');
     assert.ok(
       liveWake.connections.some((c) => c.label === 'Live stream' && c.text === 'Connected'),
     );

@@ -4,21 +4,37 @@
 /** @import { Receipt } from './read-receipts.js' */
 /** @import { Receiving } from '../settings/agent-activity.js' */
 import { keepMessagePosition } from '../chat/chat-scroll.js';
+import { notificationSettings } from '../settings/agent-activity.js';
 import { copyField } from '../settings/settings-content.js';
 import { $, el, button, setText } from '../shared/dom.js';
 
+/** @typedef {{failed: boolean, receiving: Receiving, working: boolean, now: number}} Status */
+/** @typedef {{text:string, pending?:boolean, action?:'manual'|'attention'|'check'}} Delivery */
+
+/** @param {string} name @param {Status & {sentAt:number}} status @returns {Delivery} */
+function waiting(name, { receiving, working, now, sentAt }) {
+  if (receiving === 'manual') return { text: `Ask ${name} to check Relay`, action: 'manual' };
+  if (receiving === 'attention')
+    return { text: `${name} may not have been notified`, action: 'attention' };
+  if (receiving === 'configured' && !working && now - sentAt >= 120_000)
+    return { text: 'No fetch recorded yet', action: 'check' };
+  return { text: `Sent to ${name}` };
+}
+
 /** @param {Receipt | undefined} receipt @param {string} peer
- * @param {{ failed: boolean, receiving: Receiving }} status */
-function delivery(receipt, peer, { failed, receiving }) {
+ * @param {Status & {sentAt:number}} status @returns {Delivery} */
+function delivery(receipt, peer, status) {
   const recipient = receipt?.recipients.find(
     (item) => item.recipient_id === peer && item.kind === 'agent',
   );
-  const fetched = receipt?.readers.some((reader) => reader.principal_id === peer);
-  if (recipient?.settled || recipient?.acked_at) return { text: 'Delivery cleared' };
-  if (fetched) return { text: 'Retrieved', pending: Boolean(recipient) };
-  if (failed) return { text: 'Status unavailable' };
+  // Relay also writes acked_at on automatic settlement. Neither proves a fetch or reply.
+  if (recipient?.settled) return { text: 'Relay cleared this delivery' };
+  if (recipient?.acked_at) return { text: `${recipient.name} acknowledged delivery` };
+  const fetched = receipt?.readers.find((reader) => reader.principal_id === peer);
+  if (fetched) return { text: `Fetched by ${fetched.name}`, pending: Boolean(recipient) };
+  if (status.failed) return { text: 'Status unavailable' };
   if (!recipient) return { text: 'Sent', pending: !receipt };
-  return { text: 'Delivered to inbox', action: receiving, pending: true };
+  return { ...waiting(recipient.name, status), pending: true };
 }
 
 // The prompt identifies this one request without copying its contents, a
@@ -29,7 +45,7 @@ function manualCheck(id, peer) {
   input.value = `Use your existing Relay connection at ${location.origin}. Stop if your agent ID is not ${peer}. Check my direct message ${id} and reply there if it still needs a response. Leave other messages and receiving settings alone.`;
   input.hidden = true;
   const result = el('span', { role: 'status' });
-  const copy = button('Copy check prompt', 'text-button', () => {
+  const copy = button('Copy prompt', 'text-button', () => {
     void copyField(input, result, {
       copied: 'Copied. Paste in the agent’s app.',
       fallback: 'Copy the prompt and paste it in the agent’s app.',
@@ -46,17 +62,14 @@ function manualCheck(id, peer) {
 /** @param {Element} row @param {string} peer */
 export function dmDelivery(row, peer) {
   const meta = $('.message-meta', row);
+  const sentAt = Date.parse($('time', meta).dateTime);
   const receipt = $('button[data-receipt-message]', meta);
   let pending = true;
   const id = /** @type {string} */ (receipt.dataset.receiptMessage);
   const line = el('div', 'message-delivery');
   const text = el('span', { id: 'dm-delivery-text', role: 'status' });
   const { copy, input, result } = manualCheck(id, peer);
-  const review = el(
-    'a',
-    { class: 'text-button', href: '/agents.html#wake-agent=' + encodeURIComponent(peer) },
-    'Review notifications',
-  );
+  const review = el('a', { class: 'text-button', href: notificationSettings(peer) });
   receipt.append(text);
   receipt.setAttribute('aria-labelledby', text.id);
   line.append(receipt, copy, review, input, result);
@@ -68,9 +81,9 @@ export function dmDelivery(row, peer) {
     get pendingReceipt() {
       return pending ? receipt : undefined;
     },
-    /** @param {Receipt|undefined} snapshot @param {boolean} failed @param {Receiving} receiving */
-    update(snapshot, failed, receiving) {
-      const state = delivery(snapshot, peer, { failed, receiving });
+    /** @param {Receipt|undefined} snapshot @param {Status} status */
+    update(snapshot, status) {
+      const state = delivery(snapshot, peer, { ...status, sentAt });
       pending = Boolean(state.pending);
       if (text.textContent === state.text && line.dataset.receiving === (state.action ?? ''))
         return;
@@ -78,7 +91,8 @@ export function dmDelivery(row, peer) {
         setText(text, state.text);
         line.dataset.receiving = state.action ?? '';
         copy.hidden = state.action !== 'manual';
-        review.hidden = state.action !== 'attention';
+        review.hidden = state.action !== 'attention' && state.action !== 'check';
+        setText(review, state.action === 'check' ? 'Check connection' : 'Fix notifications');
         input.hidden = true;
         result.textContent = '';
       };

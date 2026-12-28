@@ -432,6 +432,9 @@
   line-height: var(--leading-normal);
 }
 .message-delivery .message-receipt {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
   margin: 0 0 0 calc(-1 * var(--space-1));
   align-self: center;
   cursor: pointer;

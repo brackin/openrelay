@@ -2,7 +2,7 @@ import { row, open, feed, refresh, untilFeed, holdMarkRead } from '../../helpers
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { projectChannelFixture as fixture } from '../../helpers/chat-browser.mjs';
-import { waitForAppIdle, dispatchOnline } from '../../helpers/native-browser.mjs';
+import { signOut, waitForAppIdle, dispatchOnline } from '../../helpers/native-browser.mjs';
 import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 test(
@@ -242,7 +242,7 @@ test(
     try {
       await dispatchOnline(page);
       await waiting;
-      await page.locator('#logout').click();
+      await signOut(page);
       await page.locator('#auth-form').waitFor({ state: 'visible' });
       release();
       await page.waitForTimeout(200);

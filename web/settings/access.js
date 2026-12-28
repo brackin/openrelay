@@ -7,6 +7,7 @@ import { exportHistory } from './history-export.js';
 import { toast, openModal, field, closeModal, showSecret } from '../shared/modal.js';
 import { $, el, button, returnFocus } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
+import { wireSignOut } from '../shared/sign-out.js';
 import { api, state, isOwner } from './settings-session.js';
 import { renderAccount, renderPeople, editPrincipal } from './access-people.js';
 /** @import {Principal} from './settings-session.js' */
@@ -89,6 +90,7 @@ function leaveWorkspace() {
   resetKeys();
   keys.open = false;
   closeModal();
+  $('dialog#sign-out-dialog').close();
   for (const id of ['invite-list', 'principal-grid']) $('#' + id).replaceChildren();
 }
 export function reset() {
@@ -350,10 +352,11 @@ export function init(onSignOut) {
       $('#modal-submit').textContent = 'Close';
     },
   });
-  $('#logout').addEventListener('click', () =>
+  wireSignOut(() =>
     attempt(async () => {
+      const epoch = state.epoch;
       await api('/session', { method: 'DELETE' });
-      onSignOut();
+      if (epoch === state.epoch) onSignOut();
     }),
   );
   $('#edit-account').addEventListener('click', () => {

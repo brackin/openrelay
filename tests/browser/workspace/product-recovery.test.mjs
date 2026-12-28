@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture } from '../../helpers/native-browser.mjs';
+import { signOut, nativeBrowserFixture } from '../../helpers/native-browser.mjs';
 
 async function fixture(t, signedIn = true) {
   const f = await nativeBrowserFixture(t);
@@ -79,7 +79,7 @@ test(
         ),
       false,
     );
-    await page.locator('#logout').click();
+    await signOut(page);
     await page.locator('#onboarding').waitFor();
     assert.equal(await page.locator('#token-list tr').count(), 0);
     assert.equal(await page.locator('#principal-grid .principal-card').count(), 0);
@@ -184,7 +184,7 @@ test(
     await page.locator('#modal-submit').click();
     await requested;
     await page.locator('#modal-close').click();
-    await page.locator('#logout').click();
+    await signOut(page);
     await page.locator('#onboarding').waitFor();
     release();
     await page.locator('#auth-form').waitFor();

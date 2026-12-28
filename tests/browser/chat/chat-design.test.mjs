@@ -145,7 +145,7 @@ browserTest(
     await page.locator('#main-composer').waitFor();
     assert.equal(
       await page.locator('#main-send-note').innerText(),
-      'Participants and workspace viewers can read this',
+      'Visible to people in this workspace',
     );
     assert.equal(await page.locator('#main-send-note').isVisible(), true);
     assert.equal(await page.locator('#main-attention').isHidden(), true);

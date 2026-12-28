@@ -3,6 +3,7 @@
 // the DM. Only the selected test can update the dialog. No background sends.
 import { $, setText, returnFocus } from '../shared/dom.js';
 import { confirmedText } from '../messages/send-receipt.js';
+import { showRepair } from './setup-notifications.js';
 import { agentWake } from './wake-status.js';
 import { rejected, unauthorized } from '../shared/api-client.js';
 import { testMessage as message, testInstructions } from './agent-handoff.js';
@@ -211,24 +212,38 @@ export class AgentTest {
   }
   /** @param {import('./wake-status.js').WakeState} wake */
   replyStatus(wake) {
-    const help =
-      wake === 'waiting'
-        ? 'Manual connection confirmed. Ask the agent in its app to check Relay for new messages.'
-        : wake === 'connected'
-          ? 'Notifications are set up. To check automatic replies, send a new request without prompting the agent elsewhere.'
-          : 'Check Message notifications before relying on automatic replies.';
-    status('Reply received', help);
+    const { target, panel, open } = this;
+    if (!target) return;
+    const repair = showRepair('test', target, wake);
+    panel.classList.toggle('needs-attention', repair);
+    panel.classList.toggle('uncertain', wake === 'unknown');
+    open.className = repair ? 'text-button' : 'button primary small';
+    open.textContent = 'Open chat with ' + target.name;
+    const help = {
+      waiting: repair
+        ? 'Automatic notifications haven’t started. For now, ask ' +
+          target.name +
+          ' to check Relay after you send a message.'
+        : target.name + ' checks Relay when you ask in the app.',
+      connected: 'Notified automatically while the app is running.',
+      attention: 'Automatic notifications need attention. New messages may be missed.',
+      unknown: 'Can’t check automatic notifications right now.',
+    };
+    status(this.inSetup ? target.name + ' replied' : 'Reply received', help[wake]);
   }
   /** @param {boolean} value */
   answered(value) {
     this.panel.classList.toggle('answered', value);
     $('#test-customize').hidden = $('#test-another').hidden = !value;
-    this.open.textContent = value ? 'Open reply' : 'Open conversation';
-    this.open.className = value ? 'button primary small' : 'text-button';
+    if (value) return;
+    this.panel.classList.remove('needs-attention', 'uncertain');
+    showRepair('test', null, 'unknown');
+    this.open.textContent = 'Open conversation';
+    this.open.className = 'text-button';
   }
   /** @param {Awaited<ReturnType<typeof readStatus>>} result */
   showResult(result) {
-    const { target, owner, attempts, prompt, open } = this;
+    const { target, owner, attempts, prompt } = this;
     if (!target) return;
     const wake = agentWake(target).state;
     if (result === 'answered') {
@@ -244,15 +259,19 @@ export class AgentTest {
     if (result !== this.previous && result !== 'delivered') this.options.onChange();
     this.previous = result;
     this.answered(result === 'answered');
-    if (result === 'answered') {
-      this.options.onReply();
-      const params = new URLSearchParams(open.hash.slice(1));
-      params.set('replyFrom', target.id);
-      open.hash = params.toString();
-    }
+    if (result === 'answered') this.openReply(target);
     this.check.hidden = result === 'answered' || result === 'closed';
-    this.optionsPanel.hidden = this.inSetup && result === 'answered';
     returnFocus($('#test-title'));
+  }
+  /** @param {Target} target */
+  openReply(target) {
+    this.options.onReply();
+    const { open } = this;
+    const params = new URLSearchParams(open.hash.slice(1));
+    params.set('replyFrom', target.id);
+    if (this.inSetup) params.set('firstRequest', '1');
+    open.hash = params.toString();
+    this.optionsPanel.open = false;
   }
 
   // Observe only the visible test. Settings takes over after the initial burst.

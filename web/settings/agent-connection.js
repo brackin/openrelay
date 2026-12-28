@@ -4,16 +4,21 @@ import { rejected } from '../shared/api-client.js';
 import { createIconPicker, copyField } from './settings-content.js';
 import {
   clearInvitationPrompt,
-  initialSetupHost,
-  rememberHost,
   renderInvitationPrompt,
   renderHostPicker,
+  renderAgentOptions,
   showConnectionPath,
   wireConnectionCopies,
 } from './agent-setup.js';
-import { connectionPath } from './agent-hosts.js';
+import {
+  connectionPath,
+  initialSetupHost,
+  notificationChoice,
+  rememberHost,
+  rememberNotifications,
+} from './agent-hosts.js';
 import { invitationWatch } from './invitation-watch.js';
-import { setupInstructions } from './agent-handoff.js';
+import { setupNotifications } from './setup-notifications.js';
 import {
   readNewAgentGuidance,
   renderOnboardingChecklist,
@@ -21,7 +26,7 @@ import {
   syncNewAgentOptions,
 } from './onboarding-checklist.js';
 import { $ } from '../shared/dom.js';
-import { agentsByName, setError, state, api, isOwner } from './settings-session.js';
+import { setError, state, api, isOwner } from './settings-session.js';
 /** @typedef {import('./settings-session.js').Agent} Agent */
 /** @typedef {{ principal: { id: string, name: string, active: number }, pairing: { url: string, expires_at: string } }} Invitation */
 export class AgentConnection {
@@ -43,6 +48,11 @@ export class AgentConnection {
     this.wireHost();
     this.wireSelection();
     this.wireInvitation();
+    this.notifications = setupNotifications(
+      () => this.updateSetupProgress(),
+      actions.notify,
+      () => actions.test().target,
+    );
     wireConnectionCopies();
   }
   invitations = invitationWatch({
@@ -81,7 +91,7 @@ export class AgentConnection {
     newAgent: true,
   });
   reset() {
-    this.invitations.automatic.set('');
+    this.notifications.reset();
     this.invitations.remember('');
     this.dialog.close();
     this.clearSelection();
@@ -95,11 +105,12 @@ export class AgentConnection {
   /** @param {Invitation} invitation */
   showPrompt(invitation) {
     const automatic = renderInvitationPrompt(invitation);
-    this.invitations.automatic.set(automatic ? invitation.principal.id : '');
+    rememberNotifications(invitation.principal.id, this.host.value, automatic);
+    this.notifications.expect(automatic ? invitation.principal.id : '');
   }
   wireInvitation() {
     $('#open-invitation').addEventListener('click', () => {
-      if (this.invitation) this.invitations.automatic.set('');
+      if (this.invitation) rememberNotifications(this.invitation.principal.id, '', false);
     });
     $('#add-agent').addEventListener('click', () => this.openConnection());
     $('#new-invitation').addEventListener('click', () => {
@@ -133,6 +144,8 @@ export class AgentConnection {
           'This invitation has expired. Create a fresh one from the agent card.';
         return;
       }
+      // Copying the original prompt after previewing manual setup restores its choice.
+      this.showPrompt(invitation);
       void copyField($('textarea#invitation-packet'), $('#invitation-feedback'), {
         copied: `Copied for ${invitation.principal.name}.`,
         fallback: 'Select and copy the private prompt below.',
@@ -269,7 +282,11 @@ export class AgentConnection {
   /** @param {Agent | null | undefined} agent */
   inviteExisting(agent) {
     if (!agent) return;
-    if (this.path !== 'cli') this.host.value = 'terminal';
+    if (this.path !== 'cli') {
+      const previous = initialSetupHost(agent, false);
+      this.host.value = connectionPath(previous, location).path === 'cli' ? previous : 'terminal';
+    }
+    $('input#agent-auto-wake').checked = notificationChoice(agent.id) !== 'manual';
     void this.invite(agent);
   }
   /** @param {Agent | null} agent */
@@ -312,12 +329,7 @@ export class AgentConnection {
     }
   }
   setupSelection() {
-    this.select.replaceChildren(
-      new Option('Choose an agent', ''),
-      ...agentsByName()
-        .filter((agent) => !agent.archived_at)
-        .map((agent) => new Option(agent.name, agent.id)),
-    );
+    renderAgentOptions(this.select);
     // An explicit selection or invitation always wins over agents joining in another tab.
     const baseline = this.connectionBaseline;
     const added =
@@ -367,16 +379,11 @@ export class AgentConnection {
     renderOnboardingChecklist(agent, {
       host,
       connected: setup.connected,
-      automatic: this.invitations.automatic.agent === setup.profileId,
+      mode,
+      starting: setup.connected && this.notifications.starting(setup.profileId),
       newDevice: !!this.invitation?.principal.active,
       invited: !!this.invitation,
     });
-    const field = $('textarea#setup-instructions');
-    const text = setupInstructions(location.origin, mode, { id: setup.profileId, host });
-    if (field.value !== text) {
-      field.value = text;
-      $('#setup-copy-result').textContent = '';
-    }
   }
   /** @param {Agent | null} [agent] @param {'stdio'|'invite'} [mode] */
   openConnection(agent = null, mode) {
@@ -384,12 +391,13 @@ export class AgentConnection {
     this.clearInvitation();
     $('#new-agent-form').hidden = true;
     resetNewAgentFields();
-    $('input#agent-auto-wake').checked = true;
     $('input#agent-with-mcp').checked = false;
     this.connectionBaseline = state.statusLoaded
       ? new Set(state.agents.map((item) => item.id))
       : null;
     this.setupId = agent?.id || '';
+    $('input#agent-auto-wake').checked = notificationChoice(this.setupId) !== 'manual';
+    this.notifications.reset();
     this.retryId = '';
     $('#setup-notice').textContent = '';
     this.newAgentIcon.set();

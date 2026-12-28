@@ -104,10 +104,8 @@ function nativeStatus(native) {
   const pending = pendingWake(native);
   return (
     wakeSummary(native) +
-    (pending ? ` · ${pending} pending` : '') +
-    (native?.stalled
-      ? '. Messages are still waiting; check the Routine or request another inbox check.'
-      : '')
+    (pending ? ` · ${pending} waiting` : '') +
+    (native?.stalled ? '. Check the Routine or request another inbox check.' : '')
   );
 }
 /** @param {Agent} agent */
@@ -241,8 +239,7 @@ export class WakeDialog {
     this.clearMessages();
     const known = getReceiving(agent.id);
     $('#wake-agent-name').textContent = agent.name;
-    $('#wake-behavior').textContent =
-      `${agent.name}: ${agentWakeSummary(known && agentWake(known))}.`;
+    $('#wake-behavior').textContent = agentWakeSummary(known && agentWake(known)) + '.';
     $('details#wake-setup-details').open = true;
     this.method.value = openingMethod(known?.native_wake, known?.event_wake);
 
@@ -378,7 +375,7 @@ export class WakeDialog {
       if (state !== this.session) return;
       state[kind === 'events' ? 'events' : 'native'] = response;
       return retry
-        ? 'Inbox check requested. The app may start an agent run. Messages stay pending until handled.'
+        ? 'Inbox check requested. The app may start a run. Messages stay in the inbox until handled.'
         : 'Wake-up connection disconnected. The agent’s inbox and access are unchanged.';
     });
   }
@@ -400,7 +397,7 @@ export class WakeDialog {
       });
       if (state !== this.session) return;
       state.native = response;
-      return `Connection saved for ${agent.name}. Pending addressed messages are eligible for a wake-up.`;
+      return `Connection saved for ${agent.name}. Waiting messages addressed to this agent can trigger a notification.`;
     });
   }
   async update() {

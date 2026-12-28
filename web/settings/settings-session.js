@@ -68,7 +68,10 @@ export function agentStatus(agent, loaded = state.statusLoaded) {
     if (agent.connection_state === 'disabled')
       return { label: 'Disabled', help: 'Enable this agent under Advanced, then reconnect it.' };
     if (agent.connection_state === 'invited')
-      return { label: 'Invited', help: 'Waiting for the agent to accept its invitation.' };
+      return {
+        label: 'Setup not finished',
+        help: 'Waiting for the agent to accept its invitation.',
+      };
     return { label: 'Not connected', help: 'Reconnect this agent using its existing identity.' };
   }
   const wake = agentWake(agent);
@@ -76,12 +79,12 @@ export function agentStatus(agent, loaded = state.statusLoaded) {
   if (wake.state === 'unknown')
     return {
       ...status,
-      help: 'Receiving status is unavailable. Open Message notifications to check again.',
+      help: 'Open Automatic notifications to check the connection again.',
     };
   if (wake.state === 'attention')
     return {
       ...status,
-      help: 'A notification failed or stalled. Open Message notifications to check delivery.',
+      help: 'A notification failed or stalled. The agent may be missing messages.',
     };
   if (wake.state === 'waiting')
     return {

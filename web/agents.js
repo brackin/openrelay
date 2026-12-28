@@ -317,7 +317,7 @@ async function consumeWakeLink() {
   params.delete('wake-agent');
   history.replaceState(null, '', location.pathname + (params.size ? '#' + params : ''));
   if (agent.connection_state !== 'connected') {
-    setError(`${agent.name} isn’t connected yet. Connect it, then set up message notifications.`);
+    setError(`${agent.name} isn’t connected yet. Connect it, then set up automatic notifications.`);
     return;
   }
   await wakeDialog.open(agent);

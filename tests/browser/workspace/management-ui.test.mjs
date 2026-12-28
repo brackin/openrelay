@@ -144,7 +144,7 @@ browserTest(
     await page.locator('#agents-section a[href="#receiving"]').click();
     const museRow = page.locator(`[data-agent-id="${muse.principal.id}"]`);
     await museRow.locator('.agent-diagnostics').waitFor();
-    assert.match(await museRow.innerText(), /Notifications set up/);
+    assert.match(await museRow.innerText(), /Notified automatically/);
     assert.match(await museRow.innerText(), /Routine · Connected/);
     assert.doesNotMatch(await museRow.innerText(), /Not supported/);
     await museRow.click();
@@ -178,6 +178,7 @@ browserTest(
     const acknowledged = page.locator('[data-mailbox-status="acked"]');
     await acknowledged.click();
     await page.locator('[data-mailbox-message="' + root.id + '"]').waitFor();
+    assert.match(await acknowledged.innerText(), /Cleared/);
     assert.equal(await acknowledged.getAttribute('aria-pressed'), 'true');
     assert.ok(await acknowledged.evaluate((node) => node === document.activeElement));
     await page.locator('[data-mailbox-status="all"]').click();
@@ -216,7 +217,7 @@ browserTest(
     const row = page.locator(`[data-agent-id="${id}"]`);
     await row.waitFor();
     assert.match(await row.innerText(), /Checks when asked/);
-    assert.match(await row.innerText(), /2 waiting/);
+    assert.match(await row.innerText(), /2 waiting since /);
     await row.press('Enter');
     const mailbox = page.locator('#agent-mailbox');
     assert.equal(await mailbox.innerText(), '2 waiting');
@@ -229,12 +230,14 @@ browserTest(
     await mailbox.press('Enter');
     const rows = page.locator('.mailbox-message');
     await rows.nth(1).waitFor();
+    assert.match(await page.innerText('[data-mailbox-status="pending"]'), /Waiting/);
     assert.deepEqual(await rows.locator('.mailbox-preview').allTextContents(), [
       data.title,
       'Requested a task',
     ]);
     assert.equal(await rows.locator('b').count(), 0);
     await rows.nth(1).click();
+    assert.equal(await page.innerText('.mailbox-reader .mailbox-badge'), 'Waiting');
     assert.equal(await page.locator('.mailbox-body').innerText(), 'Requested a task');
     assert.equal(await page.locator('.mailbox-original pre').isHidden(), true);
     await page.locator('.mailbox-original summary').click();
@@ -418,8 +421,8 @@ browserTest(
       'the details’ View mailbox',
     );
     await keepsFocus(
-      detail.getByRole('button', { name: 'Message notifications', exact: true }),
-      'the details’ Message notifications',
+      detail.getByRole('button', { name: 'Automatic notifications', exact: true }),
+      'the details’ Automatic notifications',
     );
     await detail.locator('#agent-detail-wake').click();
     await page.locator('#wake-dialog').waitFor();

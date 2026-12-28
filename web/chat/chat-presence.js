@@ -8,6 +8,7 @@ import {
   agentActivity,
   activityClock,
   isReceiving,
+  notificationSettings,
   receivingLabel,
 } from '../settings/agent-activity.js';
 import { unauthorized } from '../shared/api-client.js';
@@ -38,8 +39,11 @@ export function directAgent(state) {
 
 /** @param {ChatState} state */
 export function paintReceivingHeading(state) {
-  const mode = receivingFor(state, directAgent(state));
-  const status = $('#thread-receiving');
+  const peer = directAgent(state);
+  const mode = receivingFor(state, peer);
+  const status = $('a#thread-receiving');
+  if (mode && peer) status.href = notificationSettings(peer);
+  else status.removeAttribute('href');
   setText(status, mode ? receivingLabel(mode) : '');
   status.hidden = !mode;
   $('#thread-summary').hidden = Boolean(mode);

@@ -2,6 +2,7 @@ import { messagePosted, savedDrafts } from '../../helpers/chat-browser.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  signOut,
   browserTest,
   nativeBrowserFixture as fixture,
   waitForAppIdle,
@@ -390,7 +391,7 @@ browserTest(
     assert.equal(remaining.has(topic), false);
     assert.equal(remaining.get('thread:' + team.id).text, 'abc');
     assert.equal(remaining.size, 9);
-    await page.locator('#logout').click();
+    await signOut(page);
     await page.locator('#auth-form').waitFor();
     assert.equal(
       await page.evaluate(() =>

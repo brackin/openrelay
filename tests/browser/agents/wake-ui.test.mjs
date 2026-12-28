@@ -81,6 +81,11 @@ async function fixture(t) {
         items: people.map((p) => ({
           ...p,
           pending_count: 2,
+          oldest_pending: {
+            id: 'm_fixture',
+            thread_id: 'thr_team',
+            created_at: '2026-06-15T12:00:00Z',
+          },
           native_wake: native.get(p.id),
           event_wake: events.get(p.id),
         })),
@@ -176,6 +181,28 @@ async function fixture(t) {
     },
   };
 }
+
+test('waiting agents offer a repair or their conversation before another test message', async (t) => {
+  const { page, native, start, mutations } = await fixture(t);
+  native.set('muse', { ...native.get('muse'), configured: true, state: 'failed' });
+  native.set('work', { ...native.get('work'), configured: true, state: 'accepted' });
+  await start();
+  await page.locator('[data-agent-id="muse"]').click();
+  const action = page.locator('.agent-overview > .connection-actions .primary:visible');
+  assert.equal(await action.innerText(), 'Fix notifications');
+  assert.equal(await page.innerText('#agent-check'), 'Copy prompt for Muse');
+  await action.click();
+  await page.locator('#wake-dialog').waitFor();
+  assert.equal(await page.innerText('#wake-title'), 'Automatic notifications for Muse');
+  await page.click('#wake-close');
+  await page.click('#agent-detail-close');
+  await page.locator('[data-agent-id="work"]').click();
+  assert.equal(await action.innerText(), 'Open waiting conversation');
+  assert.equal(await page.innerText('#agent-detail-wake'), 'Automatic notifications');
+  assert.equal(await page.isVisible('#agent-check'), false);
+  assert.equal(await page.isVisible('#agent-test'), true);
+  assert.equal(mutations.length, 0);
+});
 
 test('diagnostic actions and mailbox filters fit their pane on touch screens', async (t) => {
   const { page, base, signIn, muse, owner, send } = await nativeBrowserFixture(t, {

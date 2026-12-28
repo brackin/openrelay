@@ -245,7 +245,12 @@ export async function copyField(
   } catch {
     if (!relevant()) return;
     onFallback();
-    input.closest('details')?.setAttribute('open', '');
+    for (
+      let panel = input.closest('details');
+      panel;
+      panel = panel.parentElement?.closest('details') ?? null
+    )
+      panel.open = true;
     input.focus();
     input.select();
     output.textContent = fallback;

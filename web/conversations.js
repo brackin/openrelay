@@ -10,6 +10,7 @@
 /** @import { Chat, ChatActions } from './chat/chat-state.js' */
 import { createApiClient, onSignedOut } from './shared/api-client.js';
 import { createReadReceipts } from './messages/read-receipts.js';
+import { activityClock } from './settings/agent-activity.js';
 import { HumanUnread } from './inbox/human-unread.js';
 import { getChatMotion } from './chat/chat-motion.js';
 import { MessageReactions } from './messages/message-reactions.js';
@@ -21,7 +22,7 @@ import { createTaskCards } from './tasks/task-cards.js';
 import { LiveUpdates } from './chat/live-updates.js';
 import { $, wireSkipLink } from './shared/dom.js';
 import { wireAppViewport } from './shared/pwa.js';
-import { createChatState, stillOpen } from './chat/chat-state.js';
+import { createChatState, messageRoute, stillOpen } from './chat/chat-state.js';
 import { avatar, personName, title } from './chat/chat-people.js';
 import { receivingFor, refreshActivity, resetPresence } from './chat/chat-presence.js';
 import { draft, hasDraft } from './chat/chat-drafts.js';
@@ -62,6 +63,7 @@ onSignedOut((error) => handleError(chat, error));
 const receipts = createReadReceipts({
   api,
   popover: $('#read-receipts-popover'),
+  now: () => activityClock(state.presenceObservedAt, state.presenceReceivedAt),
   receivingFor: (id) => receivingFor(state, id),
 });
 const unread = new HumanUnread({
@@ -230,7 +232,7 @@ function followRoute(route) {
   if (selectView(chat, taskId === null ? route.get('view') : 'tasks', { taskId, hash: false }))
     return;
   const threadId = route.get('thread') || 'thr_team',
-    target = { thread: threadId, topic: route.get('topic'), message: route.get('message') };
+    target = { thread: threadId, ...messageRoute(route) };
   // The fence is made after selecting, which moves the selection on.
   const loading = selectConversation(chat, threadId, { hash: false, pending: target }),
     current = stillOpen(state);

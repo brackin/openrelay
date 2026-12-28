@@ -182,7 +182,7 @@ browserTest(
       hermes.id,
     );
     assert.equal(await page.inputValue('#setup-agent'), hermes.id);
-    assert.equal(await page.locator('#setup-status').innerText(), 'Waiting for connection');
+    assert.equal(await page.locator('#setup-status').innerText(), 'Waiting for Hermes to join');
     assert.equal(await page.locator('#setup-notifications').isVisible(), false);
     const token = 'agt_' + crypto.randomUUID().replaceAll('-', '');
     const tokenHash = Buffer.from(

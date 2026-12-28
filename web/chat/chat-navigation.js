@@ -180,6 +180,7 @@ function leaveTranscript(chat, view, { selected = chat.state.selected, pending =
   keepTranscript(state);
   // Other views hide chat without rendering a new feed. Release the old rows there too.
   $('#messages').replaceChildren();
+  document.getElementById('first-request')?.remove();
   setView(chat, view);
   state.selection++;
   state.pending = pending;

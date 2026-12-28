@@ -1,4 +1,5 @@
 // @ts-check
+import { setupActions } from './setup-notifications.js';
 // Server-observed connection progress, loopback OAuth mismatch detection,
 // and host-specific connection steps for the unified Connect Agent dialog.
 /** @import { Agent } from './settings-session.js' */
@@ -44,7 +45,7 @@ export function hostedMcpSteps(host) {
     return [
       'In Claude, open Settings → Connectors → Add custom connector.',
       'Paste the address below and approve access in this browser.',
-      'After approval, paste the setup prompt and configure a Claude Routine under Message notifications.',
+      'After approval, paste the setup prompt and configure a Claude Routine under Automatic notifications.',
     ];
   return [];
 }
@@ -70,7 +71,7 @@ export function oauthMismatchMessage(agent, host) {
 }
 
 /**
- * @typedef {{host:string, connected:boolean, automatic:boolean, newDevice:boolean, invited:boolean}} Progress
+ * @typedef {{host:string, connected:boolean, mode:Parameters<typeof setupActions>[2]["mode"], starting:boolean, newDevice:boolean, invited:boolean}} Progress
  * @param {Agent | undefined} agent @param {Progress} setup
  */
 function setupStatus(agent, setup) {
@@ -81,24 +82,26 @@ function setupStatus(agent, setup) {
     return state.agents.length ? '' : 'Waiting for approval';
   }
   if (agent.connection_state === 'disabled') return 'Agent disabled';
-  if (!setup.connected) return 'Waiting for connection';
+  if (!setup.connected) return 'Waiting for ' + agent.name + ' to join';
   return agent.name + ' connected';
 }
 
-/** @param {Agent | undefined} agent @param {Progress} setup */
-function setupHelp(agent, setup) {
-  if (!agent || !state.statusLoaded) return '';
-  if (agent.connection_state === 'invited' && !setup.invited)
-    return 'Relay is checking automatically. If you lost the prompt, replacing the invitation invalidates the previous link.';
-  const status = agentStatus(agent);
-  if (status.wake?.state === 'waiting') {
-    return setup.automatic
-      ? 'Automatic replies were requested, but the app hasn’t connected for notifications. You can test manually.'
-      : status.label + ' · ' + status.help;
+/** @param {ReturnType<typeof agentStatus>} status @param {boolean} starting @param {boolean} repair */
+function notificationStatus(status, starting, repair) {
+  switch (status.wake?.state) {
+    case 'waiting':
+      if (repair)
+        return 'Automatic notifications haven’t started. For now, ask the agent to check Relay.';
+      return starting ? 'Waiting for automatic notifications to start…' : status.label;
+    case 'connected':
+      return status.label + ' while the app is running.';
+    case 'attention':
+      return 'Automatic notifications need attention.';
+    case 'unknown':
+      return 'Can’t check automatic notifications right now.';
+    default:
+      return status.help;
   }
-  if (status.wake?.state === 'connected')
-    return 'Notifications set up. The agent host must be running to reply.';
-  return status.help;
 }
 
 /**
@@ -109,7 +112,7 @@ function setupHelp(agent, setup) {
 export function renderOnboardingChecklist(agent, setup) {
   const { host, connected } = setup;
   setText($('#setup-status'), setupStatus(agent, setup));
-  setText($('#setup-mode'), setupHelp(agent, setup));
+  showNotifications(agent, setup);
   setText($('#setup-activity'), agent && connected ? activity(agent) : '');
   if (!state.statusLoaded) $('details#setup-details').open = true;
   const mismatch = $('#setup-mismatch');
@@ -118,10 +121,35 @@ export function renderOnboardingChecklist(agent, setup) {
   mismatch.hidden = !warning;
   const instructions = $('#setup-instructions-status');
   instructions.hidden = !connected;
+  instructions.classList.toggle('pending', !agent?.last_context_at);
   setText(
     instructions,
-    agent?.last_context_at
-      ? 'Instructions loaded.'
-      : 'No instruction check yet. Paste the setup instructions in the agent’s app.',
+    agent?.last_context_at ? 'Instructions loaded.' : 'Instructions haven’t been loaded yet.',
+  );
+}
+
+/** @param {Agent|undefined} agent @param {Progress} setup @returns {ReturnType<typeof agentStatus>} */
+function observedStatus(agent, setup) {
+  if (!agent || !state.statusLoaded || setup.newDevice) return { label: '', help: '' };
+  if (agent.connection_state === 'invited' && !setup.invited)
+    return {
+      label: '',
+      help: 'Already pasted the prompt? Relay is checking. Getting a new prompt invalidates the previous link.',
+    };
+  return agentStatus(agent);
+}
+
+/** @param {Agent|undefined} agent @param {Progress} setup */
+function showNotifications(agent, setup) {
+  const current = setup.connected ? agent : undefined;
+  const status = observedStatus(agent, setup);
+  const wake = status.wake?.state ?? 'unknown';
+  const repair = setupActions(current, wake, setup);
+  setText($('#setup-mode'), notificationStatus(status, setup.starting, repair));
+  $('#setup-mode').classList.toggle('needs-attention', repair);
+  $('#setup-mode').classList.toggle('automatic', wake === 'connected');
+  $('#setup-mode').classList.toggle(
+    'pending',
+    (setup.starting && wake === 'waiting') || wake === 'unknown',
   );
 }

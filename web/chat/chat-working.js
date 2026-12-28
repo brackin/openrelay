@@ -228,6 +228,7 @@ export function renderWorking(chat, { quiet = false, render } = {}) {
   const pickups = state.working.threads.get(keys.main);
   const agents = pickups ? stillWorking(pickups, now, loadedMessages(state, keys.main)) : [];
   const shown = places(state, agents, keys.topic);
+  chat.receipts.setWorking(shown.main.length > 0);
   for (const prefix of PANE_NAMES) {
     paintLine(chat, prefix, { agents: shown[prefix], key: keys[prefix], render, quiet, now });
   }

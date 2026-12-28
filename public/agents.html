@@ -8,9 +8,9 @@
   <title>Settings · Relay</title>
   <link rel="preload" href="/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd"><link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/assets/design-system.a5bdd5e50132.css" data-source="/design-system.css">
-  <link rel="stylesheet" href="/assets/settings.5ce45086d49e.css" data-source="/settings.css">
-  <script type="module" src="/assets/agents.3014126d05fc.js" data-source="/agents.js"></script>
+  <link rel="stylesheet" href="/assets/design-system.1b909806cf82.css" data-source="/design-system.css">
+  <link rel="stylesheet" href="/assets/settings.a234020c1398.css" data-source="/settings.css">
+  <script type="module" src="/assets/agents.cf3e0ceec6aa.js" data-source="/agents.js"></script>
 </head>
 <body class="settings-page">
   <a class="skip-link" href="#main">Skip to agent settings</a>
@@ -110,11 +110,11 @@
             <div class="mailbox-identity"><div><span class="mailbox-eyebrow">Agent mailbox</span><h2></h2></div></div>
             <button id="mailbox-refresh" type="button" class="secondary">Refresh</button>
           </header>
-          <p class="mailbox-caption">Read only. Opening a message won’t acknowledge it.</p>
+          <p class="mailbox-caption">Read only. Opening a message won’t clear it.</p>
           <div class="mailbox-toolbar">
             <div class="mailbox-tabs" role="group" aria-label="Delivery status">
-              <button type="button" class="mailbox-tab" data-mailbox-status="pending"><span>Pending</span><span class="mailbox-tab-count"></span></button>
-              <button type="button" class="mailbox-tab" data-mailbox-status="acked"><span>Acknowledged</span><span class="mailbox-tab-count"></span></button>
+              <button type="button" class="mailbox-tab" data-mailbox-status="pending"><span>Waiting</span><span class="mailbox-tab-count"></span></button>
+              <button type="button" class="mailbox-tab" data-mailbox-status="acked"><span>Cleared</span><span class="mailbox-tab-count"></span></button>
               <button type="button" class="mailbox-tab" data-mailbox-status="all"><span>All</span><span class="mailbox-tab-count"></span></button>
             </div>
             <input id="mailbox-search" type="search" maxlength="200" placeholder="Search mailbox" aria-label="Search messages, people or conversations">
@@ -143,7 +143,7 @@
               <dl class="mailbox-metadata">
                 <div><dt>Delivered to</dt><dd data-recipient></dd></div>
                 <div><dt>Received</dt><dd data-received></dd></div>
-                <div><dt>Acknowledgment</dt><dd data-acknowledged></dd></div>
+                <div><dt>Cleared</dt><dd data-acknowledged></dd></div>
               </dl>
               <footer class="mailbox-reader-footer"><a class="button primary">Open conversation</a></footer>
             </template>
@@ -267,19 +267,22 @@
               <label class="sr-only" for="setup-agent">Agent</label>
               <select id="setup-agent"><option value="">Choose an agent</option></select>
               <p id="setup-status" role="status" aria-live="polite">New agents appear here.</p>
+              <p id="setup-instructions-status" class="fine" hidden></p>
               <p id="setup-mode" class="fine"></p>
               <p id="setup-mismatch" class="setup-mismatch" role="alert" hidden></p>
-              <p id="setup-instructions-status" class="fine" hidden></p>
+              <label id="remote-wake-option" class="setup-option" hidden><input type="checkbox" id="remote-auto-wake"><span><strong>Notify this agent automatically</strong><small></small></span></label>
               <div class="connection-actions">
-                <button id="setup-test" class="button primary small" type="button" aria-controls="agent-test-panel" hidden>Test message</button>
-                <button id="copy-setup" class="button secondary small" type="button">Copy setup instructions</button>
-                <button id="setup-replace" class="text-button" type="button" hidden>Replace invitation</button>
+                <button id="setup-repair" class="button primary small" type="button" hidden>Copy fix</button>
+                <button id="copy-setup" class="button primary small" type="button" hidden>Copy setup instructions</button>
+                <button id="setup-test" class="button primary small" type="button" aria-controls="agent-test-panel" hidden>Send a test message</button>
+                <button id="setup-replace" class="button primary small" type="button" hidden>Get a new prompt</button>
                 <button id="setup-manage" class="button secondary small" type="button" hidden>Manage agent</button>
-                <button id="setup-notifications" class="text-button" type="button" hidden>Message notifications</button>
               </div>
               <details id="setup-details" class="disclosure">
                 <summary>Connection details</summary>
                 <p id="setup-activity" class="fine"></p>
+                <button id="setup-notifications" class="text-button" type="button" hidden>Automatic notifications</button>
+                <div class="setup-preview" id="setup-fix-preview" hidden><textarea id="setup-fix" readonly aria-label="Notification repair instructions"></textarea></div>
                 <details id="setup-preview" class="setup-preview disclosure"><summary>Read instructions</summary><textarea id="setup-instructions" readonly aria-label="Agent setup instructions"></textarea></details>
                 <button id="setup-refresh" class="text-button" type="button">Check progress</button>
               </details>
@@ -294,28 +297,26 @@
             <fieldset class="profile-icons"><legend>Icon</legend>
               <div id="new-agent-icons" class="agent-icon-options"></div>
             </fieldset>
+            <label id="auto-wake-option" class="setup-option" hidden><input type="checkbox" id="agent-auto-wake"><span><strong>Notify this agent automatically</strong><small></small></span></label>
             <details id="new-agent-guidance" class="disclosure setup-guidance-fields">
-              <summary>Instructions (role &amp; voice, optional)</summary>
+              <summary>More options</summary>
               <label for="new-agent-role">Agent role</label>
               <textarea id="new-agent-role" rows="2" maxlength="1200" placeholder="When should this agent speak up?"></textarea>
               <label for="new-agent-voice">Agent voice</label>
               <textarea id="new-agent-voice" rows="2" maxlength="400" placeholder="How should it sound?"></textarea>
+              <label id="with-mcp-option" class="setup-option" hidden><input type="checkbox" id="agent-with-mcp"><span><strong>Also add local MCP tools</strong><small>Make Relay available in the app’s tools.</small></span></label>
             </details>
-            <label id="auto-wake-option" class="setup-option" hidden><input type="checkbox" id="agent-auto-wake"><span><strong>Reply automatically</strong><small>Let the agent check for new messages in the background.</small></span></label>
-            <label id="with-mcp-option" class="setup-option" hidden><input type="checkbox" id="agent-with-mcp"><span><strong>Also add local MCP tools</strong><small>Make Relay available in the app’s tools.</small></span></label>
             <div class="inline-form">
               <button id="create-agent" class="button primary small" type="submit">Create setup prompt</button>
               <button id="cancel-agent" class="text-button" type="button">Back</button>
             </div>
           </form>
-          <section id="invitation" class="invitation panel" hidden aria-labelledby="invitation-title">
-            <div class="invitation-heading"><span class="invitation-label">Private invitation</span><button id="close-invitation" class="text-button" aria-label="Close and clear invitation">Clear prompt</button></div>
-            <h3 id="invitation-title"></h3>
+          <section id="invitation" class="invitation panel" hidden aria-label="Private invitation">
             <p id="invitation-direction"></p>
             <p id="invitation-expiry" class="fine"></p>
-            <div class="invitation-actions"><button id="copy-invitation" class="button primary small">Copy setup prompt</button><a class="text-button" id="open-invitation" target="_blank" rel="noopener noreferrer">Manual terminal setup</a></div>
+            <div class="invitation-actions"><button id="copy-invitation" class="button primary small">Copy setup prompt</button><a class="text-button" id="open-invitation" target="_blank" rel="noopener noreferrer">Run it myself</a></div>
             <p id="invitation-feedback" class="fine" role="status" aria-live="polite"></p>
-            <details id="private-instructions" class="disclosure"><summary>Review private prompt</summary><label class="sr-only" for="invitation-packet">Private setup prompt</label><textarea id="invitation-packet" readonly spellcheck="false"></textarea></details>
+            <details id="private-instructions" class="disclosure"><summary>Show private prompt</summary><label class="sr-only" for="invitation-packet">Private setup prompt</label><textarea id="invitation-packet" readonly spellcheck="false"></textarea><button id="close-invitation" class="text-button" aria-label="Close and clear invitation">Clear prompt</button></details>
           </section></details>
         <a href="/guide.html#connect-your-first-agent" class="setup-help text-button" target="_blank" rel="noopener">Connection help ↗</a>
       </dialog>
@@ -331,9 +332,12 @@
           </dl>
           <p class="fine" id="agent-detail-activity"></p>
           <div class="connection-actions">
+            <button id="agent-check" class="button primary small" type="button" hidden>Copy prompt</button>
             <button id="agent-test" class="button primary small" type="button" aria-expanded="false" aria-controls="agent-test-panel">Test message</button>
             <button id="agent-reconnect" class="button secondary small" type="button" hidden>Reconnect</button>
             <button id="agent-detail-remove" class="text-button danger-text" type="button" hidden>Cancel invitation</button>
+            <textarea id="agent-check-prompt" aria-label="Inbox check prompt" rows="5" readonly hidden></textarea>
+            <p id="agent-check-status" class="fine" role="status"></p>
           </div>
           <section id="agent-test-panel" aria-label="Test message" hidden>
             <h3 id="test-title" tabindex="-1" aria-live="polite"></h3>
@@ -342,9 +346,8 @@
             <div class="connection-actions">
               <button type="button" id="test-copy" class="button primary small" hidden>Copy test prompt</button>
               <button type="button" id="test-send" class="button primary small">Send test DM</button>
+              <button id="test-repair" type="button" class="button primary small" hidden>Copy fix</button>
               <a id="test-open" class="text-button" hidden>Open conversation</a>
-              <button type="button" id="test-customize" class="text-button" hidden>Set instructions</button>
-              <button type="button" id="test-another" class="text-button" hidden>Connect another</button>
               <button type="button" id="test-cancel" class="text-button">Cancel</button>
             </div>
             <details id="test-options" class="disclosure" hidden>
@@ -352,7 +355,10 @@
               <div class="connection-actions">
                 <button type="button" id="test-refresh" class="text-button" hidden>Check status</button>
                 <button type="button" id="test-new" class="text-button">New test</button>
+                <button type="button" id="test-customize" class="text-button" hidden>Set instructions</button>
+                <button type="button" id="test-another" class="text-button" hidden>Connect another</button>
               </div>
+              <div class="setup-preview" id="test-fix-preview" hidden><textarea id="test-fix" readonly aria-label="Notification repair instructions"></textarea></div>
             </details>
             <p class="fine" id="test-copy-result" role="status"></p>
             <div class="setup-preview" id="test-prompt" hidden><textarea id="test-instructions" aria-label="Test prompt" readonly></textarea></div>
@@ -380,7 +386,7 @@
             <div class="profile-save"><button id="agent-profile-save" class="button primary small" type="submit">Save changes</button></div>
           </details>
         </form>
-        <button id="agent-detail-wake" class="agent-detail-section" type="button" aria-haspopup="dialog"><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 13V9a6 6 0 0 1 12 0v4c0 1.4.5 2.8 1.5 4h-15A6.6 6.6 0 0 0 6 13ZM10 20a2.2 2.2 0 0 0 4 0"/></svg>Message notifications</button>
+        <button id="agent-detail-wake" class="agent-detail-section" type="button" aria-haspopup="dialog"><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 13V9a6 6 0 0 1 12 0v4c0 1.4.5 2.8 1.5 4h-15A6.6 6.6 0 0 0 6 13ZM10 20a2.2 2.2 0 0 0 4 0"/></svg><span>Automatic notifications</span></button>
         <section class="agent-detail-section" aria-label="Connection">
           <button id="agent-detail-update" type="button" aria-expanded="false" aria-controls="agent-update"><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 9a8.5 8.5 0 0 0-15-3L3 9m0-5v5h5M4 15a8.5 8.5 0 0 0 15 3l2-3m0 5v-5h-5"/></svg>Update connection</button>
           <div id="agent-update" class="connection-update" hidden>
@@ -396,7 +402,7 @@
           <summary><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3M6 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0m7 10a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg>Advanced</summary>
           <p id="agent-detail-id" class="fine"></p>
           <dl class="receiving-timeline">
-            <div><dt>Last acknowledgment</dt><dd id="agent-last-ack"></dd></div>
+            <div><dt>Last marked handled</dt><dd id="agent-last-ack"></dd></div>
             <div id="agent-oldest"><dt>Oldest waiting message</dt><dd id="agent-waiting-since"></dd></div>
           </dl>
           <button type="button" id="agent-open-waiting" class="text-button" hidden>Open waiting conversation</button>
@@ -413,7 +419,7 @@
         <p id="agent-detail-error" class="error-text" role="alert" hidden></p>
       </dialog>
       <dialog id="wake-dialog" aria-labelledby="wake-title">
-        <div class="dialog-heading"><div><h2 id="wake-title">Message notifications</h2><p id="wake-agent-name"></p></div><button id="wake-close" class="icon-button dialog-close" type="button" aria-label="Close message notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
+        <div class="dialog-heading"><div><h2 id="wake-title">Automatic notifications for <span id="wake-agent-name"></span></h2></div><button id="wake-close" class="icon-button dialog-close" type="button" aria-label="Close automatic notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
         <p id="wake-behavior" class="behavior-summary"></p><p class="fine">Notifications can ask a compatible app to check as messages arrive. Without a configured wake-up connection, messages wait for the agent’s next check. Local CLI listeners (<code>openrelay listen</code>) wake automatically over the outbound event stream.</p><details id="wake-setup-details" open><summary>Notification setup</summary>
         <label for="wake-method">Method supported by your app</label>
         <select id="wake-method"><option value="events">MCP Events</option><option value="grok">Grok Bot Routine</option><option value="claude">Claude routine</option><option value="webhook">Custom webhook (HTTPS)</option></select>
@@ -438,12 +444,12 @@
             <label id="wake-token-label" for="wake-token">Routine sender key</label><input id="wake-token" type="password" autocomplete="new-password" required>
             <div class="skill-actions"><button id="wake-save" class="button primary" type="submit">Save connection</button></div>
           </form>
-          <p class="fine">Saving enables message notifications for pending messages addressed to this agent, including Everyone messages. The key is stored privately and is never displayed again.</p>
+          <p class="fine">Saving turns on automatic notifications for waiting messages addressed to this agent, including Everyone messages. The key is stored privately and is never displayed again.</p>
         </section>
         </details>
         <p id="wake-error" class="error-text" role="alert" hidden></p>
         <p id="wake-result" class="fine" role="status" aria-live="polite"></p>
-        <div class="wake-footer"><button id="wake-refresh" class="text-button" type="button">Refresh status</button><span class="fine">A request can start an agent run. Accepted does not mean handled.</span></div>
+        <div class="wake-footer"><button id="wake-refresh" class="text-button" type="button">Refresh status</button><span class="fine">Each request can start a run in the agent’s app and may use your provider’s credit. Accepted does not mean handled.</span></div>
       </dialog>
     </div>
   </main>

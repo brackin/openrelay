@@ -10,9 +10,9 @@ import {
   isOwner,
 } from './settings-session.js';
 /** @import {Agent} from './settings-session.js' */
-import { keepFocus, profileIcon, tree } from './settings-content.js';
+import { copyField, keepFocus, profileIcon, tree } from './settings-content.js';
 import { $, $$, setText, el, button, icon } from '../shared/dom.js';
-import { ago } from '../shared/time.js';
+import { ago, messageTime } from '../shared/time.js';
 
 // A local edit, stale wake state or sign-out replaces the array. Only the
 // unmodified server snapshot can be confirmed by a response without items.
@@ -71,8 +71,8 @@ export class AgentDirectory {
     return true;
   }
 
-  /** @param {Agent} agent @param {string} help @param {boolean} showDiagnostics */
-  subtitle(agent, help, showDiagnostics) {
+  /** @param {Agent} agent @param {ReturnType<typeof agentStatus>} status @param {boolean} showDiagnostics */
+  subtitle(agent, { help, wake }, showDiagnostics) {
     const subtitle = el(
       'span',
       'agent-activity',
@@ -80,14 +80,13 @@ export class AgentDirectory {
     );
     const stamp = agent.last_checked_at ?? agent.last_sent_at;
     if (stamp && state.statusLoaded) subtitle.title = dateText(stamp);
-    const pending = agent.pending_count;
-    if (state.statusLoaded && (pending || showDiagnostics))
-      subtitle.append(' · ' + pending + ' waiting');
+    if (state.statusLoaded && (agent.pending_count || showDiagnostics))
+      appendWaiting(subtitle, agent, wake);
     return subtitle;
   }
   /** @param {Agent} agent @param {boolean} showDiagnostics */
   agentRow(agent, showDiagnostics) {
-    const { label, help, wake } = agentStatus(agent);
+    const delivery = agentStatus(agent);
     const row = button(
       '',
       {
@@ -98,9 +97,9 @@ export class AgentDirectory {
       },
       () => this.actions.openAgent(agent),
     );
-    const subtitle = this.subtitle(agent, help, showDiagnostics);
-    const status = el('span', 'agent-delivery', label);
-    if (wake?.state === 'attention') status.classList.add('attention');
+    const subtitle = this.subtitle(agent, delivery, showDiagnostics);
+    const status = el('span', 'agent-delivery', delivery.label);
+    if (delivery.wake?.state === 'attention') status.classList.add('attention');
     const info = tree(el('span', 'agent-info'), el('strong', '', agent.name), subtitle);
     const card = tree(
       el('article', 'agent-card'),
@@ -108,7 +107,9 @@ export class AgentDirectory {
     );
     if (showDiagnostics) {
       if (state.statusLoaded)
-        info.append(el('span', 'agent-diagnostics', diagnosticSummary(agent, wake?.connections)));
+        info.append(
+          el('span', 'agent-diagnostics', diagnosticSummary(agent, delivery.wake?.connections)),
+        );
       card.append(
         button(
           'Mailbox',
@@ -174,6 +175,22 @@ export class AgentDirectory {
   }
 }
 
+/** @param {HTMLElement} subtitle @param {Agent} agent @param {ReturnType<typeof agentStatus>['wake']} wake */
+function appendWaiting(subtitle, agent, wake) {
+  const pending = agent.pending_count;
+  if (pending && wake && !agent.last_checked_at && !agent.last_sent_at) subtitle.textContent = '';
+  else subtitle.append(' · ');
+  const since = messageTime(agent.oldest_pending?.created_at);
+  const emphasis = pending && wake && wake.state !== 'connected';
+  subtitle.append(
+    el(
+      'span',
+      emphasis ? 'agent-waiting' : '',
+      pending + ' waiting' + (since ? ' since ' + since : ''),
+    ),
+  );
+}
+
 /** Additional delivery evidence is only shown with diagnostics expanded.
  * @param {Agent} agent @param {import('./wake-status.js').WakeConnection[]} [connections] */
 function diagnosticSummary(agent, connections = []) {
@@ -181,10 +198,8 @@ function diagnosticSummary(agent, connections = []) {
   const methods = connections
     .filter((method) => method.configured || method.uncertain)
     .map((method) => method.label + ' · ' + method.text);
-  const oldest = ago(agent.oldest_pending?.created_at, observedAt);
-  if (oldest) methods.push('Oldest arrived ' + oldest);
   const acknowledged = ago(agent.last_ack_at, observedAt);
-  methods.push(acknowledged ? 'Last acknowledged ' + acknowledged : 'No acknowledgments yet');
+  methods.push(acknowledged ? 'Last marked handled ' + acknowledged : 'Nothing marked handled yet');
   return methods.join(' · ');
 }
 
@@ -202,14 +217,90 @@ function setObservation(id, date) {
   cell.title = state.statusLoaded && date ? dateText(date) : '';
 }
 
+export function clearInboxPrompt() {
+  const field = $('textarea#agent-check-prompt');
+  field.hidden = true;
+  field.value = '';
+  $('#agent-check-status').textContent = '';
+}
+
+// Scope the request to this agent and instance. Nothing from the mailbox, URL
+// fragment, profile name or private setup prompt belongs on the clipboard.
+/** @param {Agent} agent */
+export function copyInboxPrompt(agent) {
+  const check = $('#agent-check');
+  if (check.hidden || !state.statusLoaded) return;
+  const field = $('textarea#agent-check-prompt');
+  field.value = `Use your existing Relay connection at ${location.origin}. Stop unless your agent ID is ${agent.id}. Check your Relay inbox and answer what still needs a reply, oldest first. Leave your receiving settings alone.`;
+  void copyField(field, $('#agent-check-status'), {
+    copied: 'Copied. Paste in the agent’s app.',
+    fallback: 'Copy the prompt above and paste it in the agent’s app.',
+    current: () =>
+      $('dialog#agent-dialog').open && !check.hidden && !!$('#agent-test-panel').hidden,
+    onFallback: () => {
+      field.hidden = false;
+    },
+  });
+}
+
+// Promote existing controls in place of a test. Keep their original listeners
+// and only move them when the action changes, so a refresh keeps keyboard focus.
+/** @param {HTMLElement} control @param {string} home @param {boolean} promoted */
+function promote(control, home, promoted) {
+  const anchor = promoted ? $('#agent-check') : $(home);
+  if (control.parentElement === anchor.parentElement) return;
+  if (promoted) anchor.before(control);
+  else anchor.after(control);
+}
+
+/** @param {Agent} agent @param {ReturnType<typeof agentStatus>['wake']} wake */
+function nextAction(agent, wake) {
+  if (!wake) return 'default';
+  if (wake.state === 'attention') return 'fix';
+  if (!agent.pending_count) return 'default';
+  if (wake.state === 'waiting') return 'check';
+  return agent.oldest_pending ? 'open' : 'default';
+}
+
+/** @param {Agent} agent @param {ReturnType<typeof nextAction>} action */
+function renderPriority(agent, action) {
+  const fix = action === 'fix',
+    open = action === 'open',
+    manual = action === 'check';
+  const notifications = $('#agent-detail-wake'),
+    conversation = $('#agent-open-waiting');
+  promote(notifications, '#agent-profile-form', fix);
+  notifications.className = fix ? 'button primary small' : 'agent-detail-section';
+  setText($('span', notifications), fix ? 'Fix notifications' : 'Automatic notifications');
+  promote(conversation, '#agent-advanced .receiving-timeline', open);
+  conversation.className = open ? 'button primary small' : 'text-button';
+  const check = $('#agent-check');
+  check.hidden = !manual && !fix;
+  check.className = manual ? 'button primary small' : 'text-button';
+  if (check.hidden) clearInboxPrompt();
+  else setText(check, 'Copy prompt for ' + agent.name);
+  $('#agent-test').className = action === 'default' ? 'button primary small' : 'text-button';
+  renderReconnect(agent, action !== 'default');
+}
+
+/** @param {Agent} agent @param {boolean} priority */
+function renderReconnect(agent, priority) {
+  const reconnect = $('#agent-reconnect');
+  if (agent.connection_state === 'connected') {
+    setText(reconnect, 'Connection options');
+    reconnect.className = priority ? 'text-button' : 'button secondary small';
+  } else {
+    setText(reconnect, agent.connection_state === 'invited' ? 'Continue setup' : 'Reconnect');
+    reconnect.className = 'button primary small';
+  }
+}
+
 /** @param {Agent} agent */
 export function renderAgentFacts(agent) {
-  const connected = agent.connection_state === 'connected',
-    status = agentStatus(agent);
+  const status = agentStatus(agent);
   $('#agent-detail-icon').replaceChildren(profileIcon(agent));
   $('#agent-detail-title').textContent = agent.name;
-  $('#agent-detail-status').textContent =
-    connected && state.statusLoaded ? 'Access granted · ' + status.label : status.label;
+  $('#agent-detail-status').textContent = status.label;
   $('#agent-detail-activity').textContent = status.help;
   setObservation('agent-last-check', agent.last_checked_at);
   setObservation('agent-last-sent', agent.last_sent_at);
@@ -220,4 +311,5 @@ export function renderAgentFacts(agent) {
   $('#agent-mailbox').setAttribute('aria-label', 'View mailbox, ' + count + ' waiting');
   $('#agent-open-waiting').hidden = $('#agent-oldest').hidden =
     !state.statusLoaded || !agent.oldest_pending;
+  renderPriority(agent, nextAction(agent, status.wake));
 }

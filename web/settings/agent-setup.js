@@ -12,7 +12,7 @@ import {
   supportsMcpAddon,
 } from './agent-hosts.js';
 import { invitationHandoff } from './agent-handoff.js';
-import { dateText } from './settings-session.js';
+import { agentsByName, dateText } from './settings-session.js';
 export { connectionPath, localConfig };
 
 /** @param {string} host @param {string} id @param {boolean} hasPacket */
@@ -33,6 +33,24 @@ function renderLocal(host, id, hasPacket) {
   $('#local-guide').textContent = info.guide + ' Restart the app and ask it to call get_context.';
   $('#copy-local').textContent = info.action;
   output.rows = Math.max(3, next.split('\n').length + 1);
+}
+
+/** @param {HTMLSelectElement} select */
+export function renderAgentOptions(select) {
+  const agents = agentsByName().filter((agent) => !agent.archived_at);
+  // A refresh while the native picker is open must leave an unchanged list alone.
+  if (
+    select.options.length === agents.length + 1 &&
+    agents.every(({ id, name }, index) => {
+      const option = select.options[index + 1];
+      return option.value === id && option.textContent === name;
+    })
+  )
+    return;
+  select.replaceChildren(
+    new Option('Choose an agent', ''),
+    ...agents.map((agent) => new Option(agent.name, agent.id)),
+  );
 }
 
 // The app switcher is also the source of the first screen's choices. Put
@@ -90,41 +108,6 @@ export function wireConnectionCopies() {
   });
 }
 
-const savedHosts = new Map();
-
-/** @param {string} value */
-const knownHost = (value) =>
-  value && document.querySelector(`select#setup-host option[value="${CSS.escape(value)}"]`)
-    ? value
-    : '';
-
-/** Saves the last connection host chosen for an agent in this browser.
- * @param {string} id @param {string} host */
-export function rememberHost(id, host) {
-  if (!id || !host) return;
-  const key = 'openrelay-agent-host:' + id;
-  savedHosts.set(key, host);
-  try {
-    localStorage.setItem(key, host);
-  } catch {
-    // Keep the choice in memory where storage is unavailable.
-  }
-}
-
-/** Picks the host to preselect when opening Connect for an agent.
- * @param {{ id: string, connection_state?: string } | null} agent @param {boolean} returning */
-export function initialSetupHost(agent, returning) {
-  if (!agent || returning) return '';
-  const key = 'openrelay-agent-host:' + agent.id;
-  let stored = savedHosts.get(key) || '';
-  try {
-    stored = localStorage.getItem(key) || stored;
-  } catch {
-    // Storage unavailable; use the in-memory fallback.
-  }
-  return knownHost(stored) || (agent.connection_state === 'invited' ? 'terminal' : 'mcp');
-}
-
 /** Hides and clears the private invitation prompt card. */
 export function clearInvitationPrompt() {
   $('#invitation').hidden = true;
@@ -150,11 +133,11 @@ export function renderInvitationPrompt(invitation) {
   $('a#open-invitation').href = href;
   $('#invitation-feedback').textContent = '';
   const app = host === 'terminal' || host === 'stdio' ? 'your agent' : appName(host);
-  $('#invitation-title').textContent = `Connect ${name}`;
+  $('#connect-title').textContent = `Connect ${name}`;
   $('#invitation-direction').textContent =
-    `Paste the prompt in a private chat with ${app}, then return here. Keep it out of shared chats and logs.`;
+    `Paste this prompt in a private chat with ${app}. Keep it out of shared chats and logs.`;
   $('#invitation-expiry').textContent =
-    `Single use · Expires ${dateText(invitation.pairing.expires_at)}`;
+    `This prompt contains a one-time secret. It expires ${dateText(invitation.pairing.expires_at)}.`;
   $('textarea#invitation-packet').value = prompt;
   return autoWake;
 }
@@ -204,7 +187,8 @@ function showChoice(host, { resume, path, connected }) {
   $('#setup-choice').hidden = resume;
   $('#host-picker').hidden = !!host || resume;
   $('#setup-host').hidden = !host;
-  if ($('#agent-test-panel').parentElement === $('#setup-finish')) return;
+  if ($('#agent-test-panel').parentElement === $('#setup-finish') || !$('#invitation').hidden)
+    return;
   $('#connect-title').textContent = connected
     ? 'Check the connection'
     : resume
@@ -224,10 +208,12 @@ function showProgress(state, mcp, resume) {
   select.hidden =
     hasPacket || select.options.length === 1 || (!!select.value && select.options.length === 2);
   if (!connected) $('details#setup-preview').open = false;
-  $('#setup-heading').textContent = connected ? 'Check the connection' : 'Check for your agent';
+  $('#setup-heading').textContent = connected
+    ? 'Check the connection'
+    : 'Your agent will appear here';
   $('#setup-finish').classList.toggle('ready', connected);
   $('#setup-finish').classList.toggle('has-prompt', hasPacket);
-  $('#copy-setup').hidden = $('#setup-preview').hidden = !connected;
+  $('#setup-preview').hidden = !connected;
   $('#setup-notifications').hidden = !connected;
   $('#setup-test').hidden = !connected;
   showInvitationActions(state, mcp);
@@ -236,7 +222,7 @@ function showProgress(state, mcp, resume) {
 /** @param {Setup} state @param {boolean} mcp */
 function showInvitationActions({ selected, connected, invited, canReplace, hasPacket }, mcp) {
   $('#setup-replace').hidden = !canReplace || hasPacket || mcp;
-  $('#setup-replace').textContent = invited ? 'Replace invitation' : 'Create invitation';
+  $('#setup-replace').textContent = invited ? 'Get a new prompt' : 'Create invitation';
   $('#setup-manage').hidden = hasPacket || !selected || connected || canReplace;
 }
 

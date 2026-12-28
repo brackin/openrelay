@@ -6,10 +6,10 @@
   <title>Sign in · Relay</title>
   <link rel="preload" href="/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd"><link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/assets/design-system.a5bdd5e50132.css" data-source="/design-system.css">
+  <link rel="stylesheet" href="/assets/design-system.1b909806cf82.css" data-source="/design-system.css">
   <link rel="stylesheet" href="/assets/modal.e4d9936231d9.css" data-source="/modal.css">
   <link rel="stylesheet" href="/assets/management.e7d4aff9ecd4.css" data-source="/management.css">
-  <script type="module" src="/assets/app.b02344d4d395.js" data-source="/app.js"></script>
+  <script type="module" src="/assets/app.a61ede61a724.js" data-source="/app.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#onboarding">Skip to sign-in</a>
@@ -45,11 +45,12 @@
         <p id="invite-summary" role="status">Checking this invitation…</p>
         <div id="invite-steps">
           <ol class="invite-steps" id="invite-steps-list">
-            <li>Open a private terminal on the agent’s computer with Node.js 22.15+ and npm. Turn off shell history.</li>
-            <li>Run the join command once to install the CLI and skill. The agent checks messages when asked.</li>
-            <li>Verify the agent’s identity and instructions, then send a test from Settings → Agents.</li>
+            <li>Use a private terminal on the agent’s computer with history off, Node.js 22.15+ and npm.</li>
+            <li>Run the command once to install the CLI and skill. The agent checks when asked.</li>
+            <li>Verify the identity and instructions, then send a test from Settings → Agents.</li>
           </ol>
-          <button id="copy-invite-command" type="button" class="primary" aria-describedby="invite-limits">Copy join command</button>
+          <p id="manual-notice" class="field-hint">This command doesn’t turn on automatic notifications. You can add them later.</p>
+          <button id="copy-invite-command" type="button" class="primary" aria-describedby="manual-notice invite-limits">Copy join command</button>
           <p id="invite-copy-status" class="fine" role="status"></p>
           <details id="invite-preview" class="disclosure">
             <summary>Show private command</summary>

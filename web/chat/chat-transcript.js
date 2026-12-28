@@ -73,6 +73,7 @@ export function blankHeading() {
     $(id).textContent = '';
   $('#thread-title').classList.remove('is-channel');
   $('#thread-receiving').hidden = true;
+  $('#thread-receiving').removeAttribute('href');
   $('#channel-options').hidden = true;
   $('#thread-avatars').replaceChildren();
   $('#thread-member-count').textContent = '';

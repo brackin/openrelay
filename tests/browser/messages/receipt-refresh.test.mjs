@@ -15,7 +15,7 @@ function requested(f) {
 
 // The row can be visible while its receipt is still loading. Network idle
 // alone can also fall between rendering Team and starting the first batch.
-async function waitForReceipt(f, message, label = 'No read receipt yet') {
+async function waitForReceipt(f, message, label = 'No fetch recorded yet') {
   await f.page
     .locator(`#messages button[data-receipt-message="${message.id}"][aria-label="${label}"]`)
     .waitFor({ state: 'attached' });
@@ -34,13 +34,13 @@ browserTest('Team reuses the current receipt page only across plain arrivals', a
   const old = await f.send(owner, 'Earlier message');
   await f.api('/messages/' + old.id, muse.token.token);
   await f.start();
-  await waitForReceipt(f, old, 'Read by Muse');
+  await waitForReceipt(f, old, 'Fetched by Muse');
   assert.deepEqual(requested(f), [[old.id]]);
   const first = await arrive(f, 'First arrival');
   assert.deepEqual(requested(f), [[first.id]]);
   const second = await arrive(f, 'Second arrival');
   assert.deepEqual(requested(f), [[second.id]]);
-  assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Read by Muse');
+  assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Fetched by Muse');
 
   // A reader rename moves no receipt cursor. The next Team page carries the new roster.
   const renamed = await fetch(
@@ -50,7 +50,7 @@ browserTest('Team reuses the current receipt page only across plain arrivals', a
   assert.equal(renamed.status, 200);
   await arrive(f, 'After a rename');
   assert.ok(requested(f).flat().includes(old.id));
-  assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Read by New name');
+  assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Fetched by New name');
 
   // Hold the snapshot so each mutation and the arrival are observed together.
   for (const change of ['ack', 'read', 'membership']) {
@@ -70,7 +70,7 @@ browserTest('Team reuses the current receipt page only across plain arrivals', a
     // Wait for the actual batch to paint. Working, presence and the human
     // seen mark can keep issuing independent requests after this point.
     await page
-      .locator(`[data-receipt-message="${message.id}"][aria-label="No read receipt yet"]`)
+      .locator(`[data-receipt-message="${message.id}"][aria-label="No fetch recorded yet"]`)
       .waitFor();
     assert.ok(
       requested(f).some((ids) => ids.includes(old.id) && ids.includes(message.id)),
@@ -106,19 +106,19 @@ browserTest(
       held.release();
     }
     await waitForAppIdle(page);
-    assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Read by Grok Bot');
+    assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Fetched by Grok Bot');
     assert.ok(requested(f).flat().includes(old.id));
 
     await routeOnce(page, receipts, (route) => route.fulfill({ json: { items: [] } }));
     const lost = await f.send(muse, 'Missing from the response');
     await page
-      .locator('[data-receipt-message="' + lost.id + '"][aria-label="No read receipt yet"]')
+      .locator('[data-receipt-message="' + lost.id + '"][aria-label="No fetch recorded yet"]')
       .waitFor();
     await waitForAppIdle(page);
     const [failed, ...retry] = requested(f);
     assert.deepEqual(failed, [lost.id]);
     assert.ok(retry.flat().includes(lost.id));
-    assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Read by Grok Bot');
+    assert.equal(await f.receipt(old).getAttribute('aria-label'), 'Fetched by Grok Bot');
   },
 );
 
@@ -144,7 +144,7 @@ browserTest('a standalone ACK prevents reuse on the next DM arrival', async (f) 
   const second = await send('Already handled');
   await waitForReceipt(f, second);
   assert.ok(requested(f).some((ids) => ids.includes(second.id) && ids.includes(old.id)));
-  assert.equal(await f.receipt(old).getAttribute('aria-label'), 'No read receipt yet');
+  assert.equal(await f.receipt(old).getAttribute('aria-label'), 'No fetch recorded yet');
 });
 
 browserTest(
@@ -156,12 +156,14 @@ browserTest(
     const last = await f.send(owner, 'Current request', direct);
     await f.start('thread=' + last.thread_id);
     const line = page.locator('#messages .message-delivery');
-    const copy = line.getByRole('button', { name: 'Copy check prompt' });
+    const copy = line.getByRole('button', { name: 'Copy prompt' });
     await copy.waitFor();
     await waitForAppIdle(page);
     requested(f);
     await f.api('/messages/' + last.id + '/ack', muse.token.token, {});
-    await line.getByRole('button', { name: 'Delivery cleared' }).waitFor({ timeout: 8000 });
+    await line
+      .getByRole('button', { name: 'Muse acknowledged delivery' })
+      .waitFor({ timeout: 8000 });
     assert.equal(await copy.isVisible(), false);
     assert.equal((await f.status(last)).recipients[0].read_at, null);
     assert.deepEqual(requested(f), [[last.id]]);
@@ -182,13 +184,17 @@ browserTest(
     const { page, owner, muse, send, api } = f;
     const direct = { to: [muse.principal.id] };
     const old = await send(owner, 'Earlier request', direct);
-    const last = await send(owner, 'Check this private draft', direct);
+    const last = await send(owner, 'Check this private draft', {
+      thread_id: old.thread_id,
+      mentions: direct.to,
+    });
     await f.start('thread=' + last.thread_id);
     const line = page.locator('#messages .message-delivery');
-    const copy = line.getByRole('button', { name: 'Copy check prompt' });
+    const copy = line.getByRole('button', { name: 'Copy prompt' });
     await copy.waitFor();
     assert.equal(await line.count(), 1);
-    assert.equal(await f.receipt(last).innerText(), 'Delivered to inbox');
+    assert.equal(await page.locator('#messages .message-notified').count(), 0);
+    assert.equal(await f.receipt(last).innerText(), 'Ask Muse to check Relay');
     assert.equal(await f.receipt(old).locator('svg').isVisible(), true);
     await page.evaluate(() =>
       Object.defineProperty(navigator, 'clipboard', {
@@ -210,7 +216,7 @@ browserTest(
     );
     assert.equal((await f.status(last)).recipients[0].read_at, null);
     await api('/messages/' + last.id, muse.token.token);
-    await line.getByRole('button', { name: 'Retrieved' }).waitFor();
+    await line.getByRole('button', { name: 'Fetched by Muse' }).waitFor();
     assert.equal(await copy.isVisible(), false);
     await f.receipt(last).focus();
     await page
@@ -219,15 +225,17 @@ browserTest(
       .waitFor();
     await page.keyboard.press('Escape');
     await api('/messages/' + last.id + '/ack', muse.token.token, {});
-    await line.getByRole('button', { name: 'Delivery cleared' }).waitFor({ timeout: 8000 });
+    await line
+      .getByRole('button', { name: 'Muse acknowledged delivery' })
+      .waitFor({ timeout: 8000 });
     await send(muse, 'A separate update', { thread_id: last.thread_id });
     await line.waitFor({ state: 'detached' });
-    assert.equal(await f.receipt(last).getAttribute('aria-label'), 'Read by Muse');
+    assert.equal(await f.receipt(last).getAttribute('aria-label'), 'Fetched by Muse');
     assert.equal(await f.receipt(last).locator('svg').isVisible(), true);
   },
 );
 
-test('phone delivery guidance follows the current receipt and receiving mode even without clipboard access', async (t) => {
+async function phoneDelivery(t) {
   const page = await componentPage(
     t,
     `
@@ -236,7 +244,8 @@ test('phone delivery guidance follows the current receipt and receiving mode eve
     <link rel="stylesheet" href="/styles/chat.css">
     <article class="message is-continuation is-own-latest" style="width: 235px">
       <div class="message-body">
-        <div class="message-meta"><button class="message-receipt" data-receipt-message="msg_one"></button></div>
+        <div class="message-meta"><time datetime="2026-01-01T00:00:00Z"></time>
+          <button class="message-receipt" data-receipt-message="msg_one"></button></div>
         <p class="message-text">Review the launch plan.</p>
         <div class="message-reactions"></div>
       </div>
@@ -246,22 +255,32 @@ test('phone delivery guidance follows the current receipt and receiving mode eve
   await page.evaluate(async () => {
     const { dmDelivery } = await import('/messages/dm-delivery.js');
     const hint = dmDelivery(document.querySelector('.message'), 'agt_one');
-    window.showDelivery = ({ receiving, failed, other, cleared }) =>
+    window.showDelivery = ({ other, cleared, name = 'Echo', age = 0, ...status }) =>
       hint.update(
         {
           readers: [],
           recipients: [
-            { recipient_id: other ? 'agt_other' : 'agt_one', kind: 'agent', settled: cleared },
+            {
+              recipient_id: other ? 'agt_other' : 'agt_one',
+              kind: 'agent',
+              name,
+              settled: cleared,
+              acked_at: cleared ? '2026-01-01T00:01:00Z' : null,
+            },
           ],
         },
-        failed,
-        receiving,
+        { now: Date.parse('2026-01-01T00:00:00Z') + age, ...status },
       );
   });
   const show = (state) => page.evaluate((args) => window.showDelivery(args), state);
   const line = page.locator('.message-delivery');
-  const copy = line.locator('.text-button').first();
-  await show({ receiving: 'manual' });
+  return { show, line };
+}
+
+test('phone delivery guidance follows the current receipt and receiving mode even without clipboard access', async (t) => {
+  const { show, line } = await phoneDelivery(t);
+  const copy = line.getByRole('button', { name: 'Copy prompt' });
+  await show({ receiving: 'manual', name: 'a'.repeat(80) });
   for (const control of [copy, line.locator('.message-receipt')]) {
     const bounds = await control.boundingBox();
     assert.ok(bounds.height >= 44 && bounds.x + bounds.width <= 235);
@@ -271,18 +290,24 @@ test('phone delivery guidance follows the current receipt and receiving mode eve
   assert.ok(await line.locator('textarea').evaluate((el) => el.selectionEnd === el.value.length));
   await show({ receiving: 'attention' });
   assert.equal(await line.locator('textarea').isVisible(), false);
+  await line.getByRole('button', { name: 'Echo may not have been notified' }).waitFor();
   assert.equal(
-    await line.getByRole('link').getAttribute('href'),
+    await line.getByRole('link', { name: 'Fix notifications' }).getAttribute('href'),
     '/agents.html#wake-agent=agt_one',
   );
-  for (const state of [
-    { receiving: 'configured' },
-    { receiving: undefined },
-    { other: true },
-    { failed: true },
-    { cleared: true },
+  for (const [state, label] of [
+    [{ receiving: 'configured', age: 119_999 }, 'Sent to Echo'],
+    [{ receiving: 'configured', age: 120_000, working: true }, 'Sent to Echo'],
+    [{ receiving: undefined }, 'Sent to Echo'],
+    [{ other: true }, 'Sent'],
+    [{ failed: true }, 'Status unavailable'],
+    [{ cleared: true }, 'Relay cleared this delivery'],
   ]) {
     await show({ receiving: 'manual', ...state });
+    await line.getByRole('button', { name: label, exact: true }).waitFor();
     assert.equal(await line.locator('.text-button:visible').count(), 0);
   }
+  await show({ receiving: 'configured', age: 120_000 });
+  await line.getByRole('button', { name: 'No fetch recorded yet' }).waitFor();
+  await line.getByRole('link', { name: 'Check connection' }).waitFor();
 });

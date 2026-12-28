@@ -55,6 +55,7 @@ browserTest(
 
     // A previous send from another context cannot count as a reply to this test.
     await f.send(f.muse, 'Earlier work', { to: [owner.principal.id] });
+    await page.click('#private-instructions > summary');
     await page.click('#close-invitation');
     await page.selectOption('#setup-host', 'mcp');
     await page.selectOption('#setup-agent', f.muse.principal.id);

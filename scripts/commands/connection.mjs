@@ -106,7 +106,7 @@ async function wakeStatus(session) {
     verification: null,
     next: data.supported
       ? 'This configuration address requires the owner’s existing sign-in; it grants no access by itself. Never send credentials in chat. Trigger acceptance does not verify message processing.'
-      : 'Webhook setup is unavailable through this connection. Open Settings → this agent’s Message notifications to check Grok Routine, Claude Routine, custom webhook, or MCP Events options. Keep the existing receiving preference; a connection alone does not authorize a schedule.',
+      : 'Webhook setup is unavailable through this connection. Open Settings → this agent’s Automatic notifications to check Grok Routine, Claude Routine, custom webhook, or MCP Events options. Keep the existing receiving preference; a connection alone does not authorize a schedule.',
   };
 }
 /** @param {Session} session */

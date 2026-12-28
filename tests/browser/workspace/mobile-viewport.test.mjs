@@ -16,6 +16,7 @@ const folded = [382, 580],
   home = [867, 669],
   wide = [951, 585],
   short = [594, 368];
+const settingsLink = '#sidebar .workspace-links a[href="/agents.html"]';
 const folds = [
   folded,
   [382, 618],
@@ -399,16 +400,17 @@ test('a keyboard over the drawer or rail leaves the full menu scrollable', async
       await page.locator('#sidebar').evaluate((node) => getComputedStyle(node).overflowY),
       /^(auto|scroll)$/,
     );
-    for (const selector of ['#team-link', '#logout', '#tasks-link']) {
+    const footer = size[0] >= 840 && size[1] >= 500 ? '#logout' : settingsLink;
+    for (const selector of ['#team-link', footer, '#tasks-link']) {
       await page.locator(selector).scrollIntoViewIfNeeded();
       await assertVisible(page, selector);
     }
     await keyboard(page);
-    await assertVisible(page, '#logout');
+    await assertVisible(page, footer);
   }
 });
 
-test('the short landscape menu fits workspace actions, channels and sign out', async (t) => {
+test('the short landscape menu fits workspace actions, channels and the route to Settings', async (t) => {
   const { page } = await phone(t);
   await page.locator('#open-nav').tap();
   await page.locator('#inbox-link').tap();
@@ -424,7 +426,8 @@ test('the short landscape menu fits workspace actions, channels and sign out', a
     await page.locator('#inbox-open-nav').tap();
     const list = await page.locator('.sidebar-lists').boundingBox();
     assert.ok(list.height >= 100, 'channel list height at ' + size + ' was ' + list.height);
-    for (const selector of ['#tasks-link', '#inbox-link', '#team-link', '#logout']) {
+    assert.equal(await page.isVisible('#logout'), false);
+    for (const selector of ['#tasks-link', '#inbox-link', '#team-link', settingsLink]) {
       await assertVisible(page, selector);
       assert.ok((await page.locator(selector).boundingBox()).height >= 44);
     }
@@ -432,6 +435,27 @@ test('the short landscape menu fits workspace actions, channels and sign out', a
   await resize(page, short);
   await page.locator('#dm-list .thread-item').first().tap();
   await assertVisible(page, '#main-message');
+});
+
+test('a phone signs out through Settings and can cancel safely', async (t) => {
+  const { page } = await phone(t);
+  await resize(page, [320, 568]);
+  await page.locator('#open-nav').tap();
+  assert.equal(await page.isVisible('#logout'), false);
+  await page.locator(settingsLink).tap();
+  await page.locator('#access-tab').tap();
+  await page.locator('#logout').tap();
+  const dialog = page.getByRole('dialog', { name: 'Sign out?' });
+  await dialog.waitFor();
+  await assertNoHorizontalOverflow(page);
+  for (const name of ['Cancel', 'Sign out']) {
+    const button = dialog.getByRole('button', { name, exact: true });
+    const bounds = await button.boundingBox();
+    assert.ok(bounds.height >= 44 && bounds.y + bounds.height <= 568);
+  }
+  await dialog.getByRole('button', { name: 'Cancel' }).tap();
+  await dialog.waitFor({ state: 'hidden' });
+  await assertVisible(page, '#logout');
 });
 
 test('channel and Settings forms keep fields and actions reachable above the keyboard', async (t) => {

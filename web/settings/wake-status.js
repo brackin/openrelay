@@ -122,8 +122,8 @@ export function agentWake(receiving) {
 }
 
 const cardTexts = {
-  unknown: 'Message notification status unavailable',
-  attention: 'Message notifications need attention',
+  unknown: 'Automatic notification status unavailable',
+  attention: 'Automatic notifications need attention',
   waiting: 'Messages wait for the next check',
 };
 /** The Settings card's line: the overall state, or the first set-up connection's own status.
@@ -135,5 +135,5 @@ export function agentWakeSummary(wake) {
   const notable = connections.find(
     (value) => value.configured && value.text !== wakeLabels.connected,
   );
-  return notable ? 'Notifications: ' + notable.text : 'Receives message notifications';
+  return notable ? notable.text : 'Automatic notifications are on';
 }

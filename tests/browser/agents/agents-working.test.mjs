@@ -271,10 +271,15 @@ browserTest(
     assert.equal(await names(page), 'Muse');
     assert.equal(await spoken(page), 'Muse is working');
     assert.equal(await heading.innerText(), 'Checks when asked');
+    assert.equal(
+      await heading.getAttribute('href'),
+      '/agents.html#wake-agent=' + muse.principal.id,
+    );
     assert.doesNotMatch(await page.locator('.conversation-heading').innerText(), /Working/);
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       assert.equal(await heading.isVisible(), true);
+      assert.ok((await heading.boundingBox()).height >= 44);
       assert.equal(await page.locator('#thread-summary').isVisible(), false);
       const centered = await heading.evaluate((element) => {
         const range = document.createRange();
@@ -332,8 +337,12 @@ browserTest(
       await f.start('thread=' + mine.thread_id);
       const heading = page.locator('#thread-receiving');
       const dot = page.locator(`#dm-list [data-id="${mine.thread_id}"] .presence-dot`);
-      assert.equal(await heading.innerText(), 'Notifications set up');
-      assert.equal(await dot.getAttribute('aria-label'), 'Notifications set up');
+      assert.equal(await heading.innerText(), 'Notified automatically');
+      assert.equal(
+        await heading.getAttribute('href'),
+        '/agents.html#wake-agent=' + muse.principal.id,
+      );
+      assert.equal(await dot.getAttribute('aria-label'), 'Notified automatically');
       assert.equal(
         await dot.evaluate((element) => getComputedStyle(element).backgroundColor),
         'rgb(22, 163, 74)',
@@ -342,6 +351,7 @@ browserTest(
       await page.locator('#main-message').fill('Still writing');
       await page.context().setOffline(true);
       await heading.waitFor({ state: 'hidden' });
+      assert.equal(await heading.getAttribute('href'), null);
       assert.equal(await dot.getAttribute('data-receiving'), null);
       assert.equal(await page.locator('#main-message').inputValue(), 'Still writing');
       await page.context().setOffline(false);
@@ -349,6 +359,7 @@ browserTest(
       await f.start('thread=' + theirs.thread_id);
       await page.locator('#observer-note').waitFor();
       assert.equal(await heading.isVisible(), false);
+      assert.equal(await heading.getAttribute('href'), null);
     } finally {
       await stream.body.cancel();
     }

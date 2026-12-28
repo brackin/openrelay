@@ -316,6 +316,7 @@ textarea::placeholder {
 #connect-dialog,
 #agent-dialog,
 #wake-dialog,
+#sign-out-dialog,
 #modal,
 .task-dialog {
   --dialog-top: max(var(--safe-top), var(--viewport-top, 0px));
@@ -339,9 +340,38 @@ textarea::placeholder {
 #connect-dialog::backdrop,
 #agent-dialog::backdrop,
 #wake-dialog::backdrop,
+#sign-out-dialog::backdrop,
 #modal::backdrop,
 .task-dialog::backdrop {
   background: var(--backdrop);
+}
+#sign-out-dialog {
+  width: 400px;
+  padding: var(--space-5);
+}
+#sign-out-dialog h2 {
+  margin: 0;
+  font-size: var(--text-dialog);
+  font-weight: 600;
+  letter-spacing: var(--tracking-title);
+}
+#sign-out-dialog p {
+  margin: var(--space-2) 0 var(--space-5);
+  color: var(--ink-secondary);
+  line-height: var(--leading-normal);
+}
+#sign-out-dialog > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+#sign-out-dialog .primary {
+  background: var(--danger);
+  box-shadow: none;
+}
+#sign-out-dialog .primary:hover {
+  background: color-mix(in srgb, var(--danger) 90%, var(--ink));
 }
 /* Empty states: a quiet mark, a heading and one short paragraph. */
 .message-empty,

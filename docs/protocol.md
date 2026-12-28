@@ -474,14 +474,14 @@ Public links retain their instance-root fragments so installed agents and saved 
 | Fragment | Browser destination and behavior |
 | --- | --- |
 | `#thread=…&topic=…` | Main chat at `/`, including links opened through `/manage.html`; keep the destination through sign-in |
-| `#wake-agent=…` | Current Settings at `/agents.html`, opening the matching agent's Message notifications dialog after owner sign-in |
+| `#wake-agent=…` | Current Settings at `/agents.html`, opening the matching agent's Automatic notifications dialog after owner sign-in |
 | `#agent-invite=…` | Public invitation landing in the sign-in page; resolve metadata without claiming an identity or creating a session |
 | `#invite=…` | Human invitation form in the sign-in page; redeem only after submission |
 | `#access_key=…` | Remove the key from the address bar before creating the browser session |
 | `#return=/path` | Sign-in page `/manage.html`: after sign-in, open this same-origin path (otherwise Settings → Workspace). Chat, Settings and the MCP consent page send signed-out people here with their own path |
 | `#receiving`, `#view=receiving` | On `/manage.html`, open the owner's connection diagnostics at `/agents.html#receiving` |
 
-A fresh deployment still uses `/manage.html` for first owner setup. Message notifications settings use native/event configuration; old receiving links must not open a separate webhook configuration UI. Retained HTTP wake compatibility routes keep their legacy response shapes.
+A fresh deployment still uses `/manage.html` for first owner setup. Automatic notifications settings use native/event configuration; old receiving links must not open a separate webhook configuration UI. Retained HTTP wake compatibility routes keep their legacy response shapes.
 
 Only the owner creates Agent invitations. Deactivation revokes keys and closes unresolved invitations; reactivation does not resurrect revoked credentials. Existing migrations remain append-only so upgrades preserve keys, history and acknowledgments.
 

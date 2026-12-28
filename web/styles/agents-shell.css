@@ -294,6 +294,10 @@ html {
   font-variant-numeric: tabular-nums;
   line-height: var(--leading-normal);
 }
+.agent-waiting {
+  color: var(--ink);
+  font-weight: 500;
+}
 .agent-delivery {
   grid-area: status;
   line-height: var(--leading-normal);

@@ -253,7 +253,7 @@ test('owner resumes the same invitation and sees a verified first reply only aft
   const code = packet.match(/#agent-invite=(agp_[\w-]+)/)[1];
   await page.goto(base + '/');
   await page.waitForSelector('#first-agent');
-  assert.match(await page.innerText('#first-agent-title'), /Finish connecting/);
+  assert.match(await page.innerText('#first-agent-title'), /Finish connecting Echo/);
   await page.click('#first-agent-connect');
   await page.waitForSelector('#setup-replace');
   assert.match(await page.innerText('#setup-mode'), /previous link/);
@@ -278,10 +278,7 @@ test('owner resumes the same invitation and sees a verified first reply only aft
   assert.equal(await page.innerText('#setup-status'), 'Echo connected');
   assert.equal(await page.isVisible('#setup-agent'), false);
   assert.doesNotMatch(await page.innerText('#connect-dialog'), /Test reply|Waiting for listener/);
-  assert.match(
-    await page.innerText('#setup-mode'),
-    /Automatic replies were requested.*test manually/,
-  );
+  assert.match(await page.innerText('#setup-mode'), /Automatic notifications haven’t started/);
   const resume = await page.inputValue('#setup-instructions');
   assert.ok(resume.includes('openrelay me --compact --profile ' + items[0].id));
   assert.doesNotMatch(resume, /#agent-invite=|join --invite/);
@@ -342,15 +339,18 @@ test('owner resumes the same invitation and sees a verified first reply only aft
     content: 'Hello from Echo',
     reply_to: id,
   });
-  await title(page, 'Reply received');
+  await title(page, 'Echo replied');
   assert.equal(await page.inputValue('#test-instructions'), '');
   assert.equal((await api('/agents/receiving', key)).items[0].pending_count, 0);
-  assert.match(await page.innerText('#test-status'), /Manual connection confirmed.*in its app/);
+  assert.match(
+    await page.innerText('#test-status'),
+    /Automatic notifications haven’t started.*Echo/,
+  );
   assert.deepEqual(await page.locator('#connect-dialog .primary:visible').allTextContents(), [
-    'Open reply',
+    'Copy fix for Echo',
   ]);
-  assert.equal(await page.innerText('#test-open'), 'Open reply');
-  assert.equal(await page.isVisible('#test-customize'), true);
+  assert.equal(await page.innerText('#test-open'), 'Open chat with Echo');
+  assert.equal(await page.isVisible('#test-customize'), false);
   await page.click('#test-open');
   await page.waitForFunction(
     (id) => document.activeElement?.getAttribute('data-message') === id,
@@ -399,7 +399,10 @@ test('automatic and stalled notifications give different guidance and never coun
   await page.goto(base + '/agents.html#first-agent');
   await page.waitForSelector('#setup-test');
   assert.equal(await page.inputValue('#setup-agent'), principal.id);
-  assert.match(await page.innerText('#setup-mode'), /host must be running/);
+  assert.match(
+    await page.innerText('#setup-mode'),
+    /Notified automatically while the app is running/,
+  );
   await page.click('#setup-test');
   await page.click('#test-send');
   await title(page, 'Delivered to inbox');
@@ -463,7 +466,8 @@ test('a lost invitation response recovers the exact identity across reload and a
   const linkToTest = new URL(await page.getAttribute('#test-open', 'href'), page.url());
   const reply_to = new URLSearchParams(linkToTest.hash.slice(1)).get('message');
   await api('/messages', token, { type: 'text', content: 'Here', reply_to });
-  await title(page, 'Reply received');
+  await title(page, 'Dot replied');
+  await page.click('#test-options > summary');
   await page.click('#test-another');
   await page.waitForSelector('#host-picker');
   assert.equal(new URL(page.url()).hash, '#connect-agent');
@@ -503,7 +507,14 @@ test('multiple simultaneous MCP joins require choosing the intended agent', asyn
   assert.equal(await page.inputValue('#setup-agent'), '');
   assert.equal(await page.isVisible('#setup-test'), false);
   assert.match(await page.inputValue('#setup-instructions'), /Confirm me.id and me.name/);
+  assert.doesNotMatch(await page.inputValue('#setup-instructions'), /inbox\.ready/);
+  assert.equal(await page.isVisible('#copy-setup'), false);
+  const option = await page.locator('#setup-agent option').last().elementHandle();
   await page.selectOption('#setup-agent', west.principal.id);
+  assert.ok(
+    await option.evaluate((element) => element.isConnected),
+    'unchanged picker was rebuilt',
+  );
   const setup = await page.inputValue('#setup-instructions');
   assert.ok(setup.includes('me.id differs from ' + west.principal.id));
   assert.match(setup, /get_context without known_version/);

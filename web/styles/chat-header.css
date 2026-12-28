@@ -111,7 +111,18 @@
   border-left: 1px solid var(--line-control);
 }
 .conversation-receiving {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-target);
+  margin-block: calc(-1 * var(--space-2));
   color: var(--ink-secondary);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+.conversation-receiving:is(:hover, :focus-visible) {
+  color: var(--accent);
+  text-decoration-color: currentColor;
 }
 @media (width > 720px) {
   .conversation-receiving::before {

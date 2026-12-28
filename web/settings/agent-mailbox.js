@@ -42,7 +42,7 @@ const badge = (m) =>
   el(
     'span',
     `mailbox-badge ${m.acked_at ? 'is-acked' : 'is-pending'}`,
-    m.acked_at ? 'Acknowledged' : 'Pending',
+    m.acked_at ? 'Cleared' : 'Waiting',
   );
 /** @param {MailboxMessage} m */
 const conversation = (m) => (m.thread_kind === 'direct' ? 'Direct conversation' : m.thread_title);
