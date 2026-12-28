@@ -54,8 +54,8 @@ const buttons = () => [...$$('button[data-receipt-message]')];
 /** @param {Reader[]} readers */
 const label = (readers) =>
   readers.length === 1
-    ? `Fetched by ${readers[0].name}`
-    : `Fetched by ${readers.length} agents · ${readers.map((reader) => reader.name).join(', ')}`;
+    ? `Opened by ${readers[0].name}`
+    : `Opened by ${readers.length} agents · ${readers.map((reader) => reader.name).join(', ')}`;
 /** @param {string} value @param {Date} now */
 function formatViewTime(value, now) {
   const date = new Date(value),
@@ -77,7 +77,7 @@ function updateButton(button, { cache, failed }) {
       : failed.has(id)
         ? 'Status unavailable'
         : receipt
-          ? 'No fetch recorded yet'
+          ? 'No agent has opened this yet'
           : 'Loading status',
   );
   const count = $('[data-receipt-count]', button);
@@ -90,9 +90,9 @@ function receiptStatus(receipt, unavailable) {
   if (unavailable)
     return receipt?.readers.length
       ? 'Latest status unavailable. Showing known receipts.'
-      : 'Fetch status is temporarily unavailable.';
+      : 'Status is temporarily unavailable.';
   if (!receipt) return 'Loading status…';
-  return receipt.readers.length ? '' : 'No fetch recorded yet.';
+  return receipt.readers.length ? '' : 'No agent has opened this yet.';
 }
 
 // Relay records an acknowledgment on automatic settlement, too. A receiving mode
@@ -207,7 +207,7 @@ class ReceiptPopover {
     const readers = receipt?.readers || [];
     this.heading.hidden = !readers.length;
     this.recipients.replaceChildren(...rows);
-    status.textContent = rows.length ? 'No fetch recorded' : receiptStatus(receipt, unavailable);
+    status.textContent = rows.length ? 'Not opened yet' : receiptStatus(receipt, unavailable);
     status.hidden = !status.textContent;
     list.replaceChildren(
       ...readers.map((reader) => {
@@ -216,7 +216,7 @@ class ReceiptPopover {
         const value = el('time', '', formatViewTime(reader.read_at, now));
         value.dateTime = reader.read_at;
         value.title =
-          'First fetched ' +
+          'First opened ' +
           new Date(reader.read_at).toLocaleString(undefined, {
             dateStyle: 'full',
             timeStyle: 'short',
