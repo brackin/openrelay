@@ -64,8 +64,8 @@
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
-/* A row: status, the title with a done task's result or a blocker under it in one quiet line,
-   then any deadline or when it finished, and the owner. */
+/* Keep the title and its brief, blocker or result together. Align names down
+   the right edge so a deadline doesn't shift the owner column. */
 .task-row {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
@@ -132,7 +132,7 @@
   gap: var(--space-3);
   justify-self: end;
   min-width: 0;
-  max-width: 280px;
+  max-width: 300px;
   color: var(--muted);
   font-size: var(--text-sm);
 }
@@ -142,6 +142,10 @@
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+}
+.task-row-owner {
+  width: 128px;
+  color: var(--ink-secondary);
 }
 /* An open handoff has a group icon. An unassigned task has a person outline. */
 .task-row-owner > .avatar,

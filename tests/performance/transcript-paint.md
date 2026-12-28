@@ -1,6 +1,6 @@
 # Transcript style and layout
 
-A long conversation made unrelated DOM updates expensive in Chromium. Removing groups of relational CSS rules in a temporary page identified the unread divider and reply action styles. The renderer now marks the line sharing the unread divider, the presence of replies and the action toolbar, and the row that owns an open reaction picker. The phone's Reply button also uses a sibling selector. The full “New messages” divider and per-message accessible labels stay in the document.
+A long conversation made unrelated DOM updates expensive in Chromium. Removing groups of relational CSS rules in a temporary page identified the unread divider and reply action styles. The renderer marks the first new message, the presence of replies and the action toolbar, and the row that owns an open reaction picker. The phone's Reply button also uses a sibling selector. A dot beside the first new sender has since replaced the divider. Per-message accessible labels remain.
 
 ## Reproduce
 

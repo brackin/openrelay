@@ -80,6 +80,9 @@ export interface SendAttempt {
 export interface Draft {
   text: string;
   targets: string[];
+  /** Reply drafts are keyed by the root message, so keep its conversation for navigation. */
+  topicThreadId?: string;
+  failed?: boolean;
   manual?: boolean;
   expected?: string[];
   anchor?: Pick<Message, 'id' | 'sender_id' | 'mentions' | 'notify' | 'requires_recipients'>;

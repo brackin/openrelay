@@ -20,20 +20,7 @@ const status = (page, title) =>
     title,
   );
 
-test('waiting messages take priority over a test and the prompt contains no mailbox content', async (t) => {
-  const f = await settings(t),
-    { page, muse, owner } = f;
-  const id = muse.principal.id;
-  const waiting = await f.send(owner, 'Private request', { to: [id] });
-  await page.setViewportSize({ width: 320, height: 680 });
-  await page.goto(f.base + '/agents.html#agent=' + id);
-  await dispatchOnline(page);
-  const copy = page.getByRole('button', { name: 'Copy prompt for Muse' });
-  await copy.waitFor();
-  assert.match(await row(f, muse).innerText(), /1 waiting since /);
-  const main = page.locator('.agent-overview > .connection-actions .primary:visible');
-  assert.equal(await main.innerText(), 'Copy prompt for Muse');
-  assert.equal(await page.isVisible('#agent-test'), true);
+async function allowOneCopy(page) {
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', {
       value: {
@@ -44,6 +31,66 @@ test('waiting messages take priority over a test and the prompt contains no mail
       },
     });
   });
+}
+
+test('a manual agent’s list shortcut keeps its selected prompt through a refresh', async (t) => {
+  const f = await settings(t),
+    { page, owner, muse } = f;
+  const id = muse.principal.id;
+  const list = page.locator('#agent-list');
+  const shortcut = list.getByRole('button', { name: 'Copy prompt for Muse' });
+  assert.equal(await shortcut.count(), 0);
+  const message = await f.send(owner, 'Private request', { to: [id] });
+  await page.setViewportSize({ width: 320, height: 680 });
+  await dispatchOnline(page);
+  await shortcut.waitFor();
+  await allowOneCopy(page);
+  await shortcut.click();
+  assert.equal(await page.isVisible('#agent-dialog'), false);
+  assert.match(await list.getByRole('status').innerText(), /Copied/);
+  await shortcut.click();
+  const fallback = list.locator('textarea:visible');
+  await fallback.waitFor();
+  const refreshed = page.waitForResponse('**/api/v1/agents/receiving*');
+  await dispatchOnline(page);
+  await refreshed;
+  await waitForAppIdle(page);
+  assert.ok(
+    await fallback.evaluate(
+      (node) =>
+        node === document.activeElement &&
+        !node.selectionStart &&
+        node.selectionEnd === node.value.length,
+    ),
+  );
+  assert.equal(await fallback.inputValue(), await page.evaluate(() => window.promptText));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await row(f, muse).click();
+  await page.click('#agent-check');
+  assert.equal(await page.inputValue('#agent-check-prompt'), await fallback.inputValue());
+  await page.click('#agent-detail-close');
+  await f.api('/messages/' + message.id + '/ack', muse.token.token, {});
+  await dispatchOnline(page);
+  await shortcut.waitFor({ state: 'detached' });
+});
+
+test('waiting messages take priority over a test and the prompt contains no mailbox content', async (t) => {
+  const f = await settings(t),
+    { page, muse, owner } = f;
+  const id = muse.principal.id;
+  const waiting = await f.send(owner, 'Private request', { to: [id] });
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto(f.base + '/agents.html#agent=' + id);
+  await dispatchOnline(page);
+  const copy = page.locator('#agent-dialog').getByRole('button', { name: 'Copy prompt for Muse' });
+  await copy.waitFor();
+  const subtitle = row(f, muse).locator('.agent-activity');
+  assert.match(await subtitle.innerText(), /^Checks when asked · 1 waiting since /);
+  assert.equal(await subtitle.locator('.agent-waiting').innerText(), '1 waiting');
+  const main = page.locator('.agent-overview > .connection-actions .primary:visible');
+  assert.equal(await main.innerText(), 'Copy prompt for Muse');
+  assert.equal(await page.isVisible('#agent-test'), true);
+  await allowOneCopy(page);
   await copy.click();
   const prompt = await page.evaluate(() => window.promptText);
   assert.equal(
@@ -64,7 +111,40 @@ test('waiting messages take priority over a test and the prompt contains no mail
   await dispatchOnline(page);
   await copy.waitFor({ state: 'hidden' });
   assert.equal(await fallback.inputValue(), '');
-  assert.equal(await main.innerText(), 'Test message');
+  assert.equal(await main.innerText(), 'Open chat');
+  assert.equal(await main.getAttribute('href'), '/#dm=' + encodeURIComponent(id));
+  assert.equal(await page.isVisible('#agent-test'), true);
+});
+
+test('Open chat follows the selected agent and respects unsaved instructions', async (t) => {
+  const f = await settings(t),
+    { page, muse, grok } = f;
+  const chat = page.getByRole('link', { name: 'Open chat', exact: true });
+  await row(f, muse).click();
+  assert.equal(
+    await page
+      .getByRole('region', { name: 'Connection', exact: true })
+      .locator('#agent-detail-wake')
+      .isVisible(),
+    true,
+  );
+  assert.equal(
+    await page
+      .getByRole('region', { name: 'Profile', exact: true })
+      .locator('#agent-edit summary')
+      .isVisible(),
+    true,
+  );
+  assert.equal(await chat.getAttribute('href'), '/#dm=' + encodeURIComponent(muse.principal.id));
+  await page.click('#agent-detail-close');
+  await row(f, grok).click();
+  assert.equal(await chat.getAttribute('href'), '/#dm=' + encodeURIComponent(grok.principal.id));
+  await page.click('#agent-instructions summary');
+  await page.fill('#role-text', 'Keep this draft');
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await chat.click();
+  assert.equal(await page.isVisible('#agent-dialog'), true);
+  assert.equal(await page.inputValue('#role-text'), 'Keep this draft');
 });
 
 test('a test DM needs confirmation, targets one agent and tracks pickup, ACK and the exact reply', async (t) => {
@@ -245,12 +325,15 @@ test('agent access opens scoped keys, owner profile editing and a reusable recon
     () => document.querySelector('#agent-detail-status').textContent === 'Disabled',
   );
   assert.equal(await page.isVisible('#agent-test'), false);
+  assert.equal(await page.locator('#agent-connection-title').isVisible(), false);
+  assert.equal(await page.getAttribute('#agent-chat', 'href'), null);
+  assert.equal(await page.innerText('.agent-overview .primary:visible'), 'Enable agent');
   await page.click('#agent-detail-disable');
   await page.waitForFunction(
     () => document.querySelector('#agent-detail-status').textContent === 'Not connected',
   );
   assert.equal(await page.isVisible('#agent-test'), false);
-  assert.equal(await page.innerText('#agent-reconnect'), 'Reconnect');
+  assert.equal(await page.innerText('#agent-reconnect.primary'), 'Reconnect');
 });
 
 test('reconnecting an invited Hermes agent keeps Hermes selected instead of switching to MCP URL', async (t) => {

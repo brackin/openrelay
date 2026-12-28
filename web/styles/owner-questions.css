@@ -17,16 +17,29 @@
   border: 1px solid var(--surface);
   box-sizing: content-box;
 }
-#waiting-title {
-  color: var(--ink);
-  font-size: var(--text-base);
-  font-weight: 600;
-  margin: 0 0 var(--space-3);
-}
 #waiting-count {
   color: var(--warning);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
+}
+/* The latest question gets one shortcut above the message list. Only Needs you has a count. */
+.waiting-preview {
+  margin-bottom: var(--space-3);
+}
+.waiting-preview .waiting-avatar {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+.waiting-preview svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.8;
+}
+.waiting-preview strong {
+  max-width: 70%;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--warning);
 }
 .waiting-list {
   display: grid;
@@ -35,12 +48,6 @@
 }
 /* A row: the asker's message avatar, name, where and when it was asked, the question and the
    start of the thread, with Resolve on the right. */
-.waiting-item {
-  gap: var(--message-gap);
-}
-.waiting-item[aria-busy='true'] {
-  opacity: 0.7;
-}
 .waiting-item-open {
   flex: 1;
   padding: var(--space-2-5) 0 var(--space-2-5) var(--space-3);
@@ -52,6 +59,12 @@
   font-size: var(--text-chat);
   font-weight: 500;
   line-height: var(--leading-normal);
+}
+.waiting-preview .waiting-question {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .waiting-excerpt {
   display: block;
@@ -111,22 +124,20 @@
   flex-shrink: 0;
   align-items: center;
   gap: var(--space-2-5);
-  margin: var(--space-3) var(--space-4) 0;
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
-  border: 1px solid var(--accent-tint-line);
-  border-radius: var(--radius-card);
-  background: var(--accent-tint);
+  margin: 0 var(--space-5);
+  padding-block: var(--space-3);
+  border-bottom: 1px solid var(--line-soft);
 }
 .conversation > .owner-question-banner {
   width: calc(100% - 2 * var(--pane-gutter));
   max-width: var(--chat-column);
-  margin: var(--space-3) auto 0;
+  margin-inline: auto;
 }
 .owner-question-banner > svg {
   width: 18px;
   height: 18px;
   flex-shrink: 0;
-  stroke: var(--accent);
+  stroke: var(--muted);
   stroke-width: 1.8;
 }
 .owner-question-copy {
@@ -148,7 +159,7 @@
   line-height: var(--leading-snug);
 }
 .owner-question-label {
-  color: var(--accent);
+  color: var(--ink-secondary);
   font-weight: 600;
 }
 .owner-question-meta time {
@@ -157,14 +168,12 @@
 .owner-question-text {
   overflow-wrap: anywhere;
   color: var(--ink);
-  font-size: var(--text-sm);
-  font-weight: 500;
+  font-size: var(--text-base);
   line-height: var(--leading-snug);
 }
 @container workspace (max-height: 320px) {
   .conversation > .owner-question-banner,
   .topic-panel > .owner-question-banner {
-    margin-top: 0;
     padding-block: 0;
   }
 }
@@ -177,15 +186,22 @@
   }
 }
 @media (max-width: 720px) {
-  .waiting-item-open .waiting-item-heading {
+  .waiting-preview time {
+    display: none;
+  }
+  .waiting-preview .waiting-item-heading {
+    flex-wrap: wrap;
+    row-gap: var(--space-0-5);
+  }
+  .waiting-list .waiting-item-heading {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--space-0-5) var(--space-2);
   }
   .waiting-item-open .waiting-item-heading strong {
-    max-width: none;
+    max-width: 100%;
   }
-  .waiting-item-open .waiting-context {
+  .waiting-list .waiting-context {
     justify-self: start;
     grid-column: 1/-1;
     grid-row: 2;

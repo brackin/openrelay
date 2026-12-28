@@ -6,12 +6,20 @@
 /** @import { Chat, ChatState, PaneName } from './chat-state.js' */
 import { hasVisibleText } from '../../scripts/shared/message-text.mjs';
 import { MentionComposer } from '../messages/message-mentions.js';
-import { $, el, icon } from '../shared/dom.js';
-import { paintActivity, personAvatar } from './chat-presence.js';
+import { $, el, icon, setText } from '../shared/dom.js';
+import { paintActivity, paintComposerHint, personAvatar } from './chat-presence.js';
 import { PANES, PANE_NAMES, customChannel, TEAM_THREAD_ID } from './chat-state.js';
-import { canCompose, personName, recipients, selectedThread, title } from './chat-people.js';
+import {
+  canCompose,
+  contentPreview,
+  personName,
+  recipients,
+  selectedThread,
+  title,
+} from './chat-people.js';
 import { draft, saveDrafts, switchReplyDraft } from './chat-drafts.js';
-import { actionButton } from './chat-dom.js';
+import { actionButton, messageRow } from './chat-dom.js';
+import { revealUnread } from './chat-scroll.js';
 
 /**
  * A composer's parts and their tags.
@@ -121,6 +129,7 @@ function setTargets(chat, prefix, change) {
   if (value.attempt || state.sending.has(PANES[prefix].key(state))) return;
   clearFeedback(prefix);
   const before = attentionChoice(state, prefix, value);
+  delete value.failed;
   value.targets = change ? change(before.everyone ? ['all'] : before.selected) : [];
   value.manual = Boolean(change);
   delete value.expected;
@@ -154,6 +163,11 @@ function showDraft({ prefix, key, value }, restore) {
     input.value = value.text;
     input.dataset.context = key;
     clearFeedback(prefix);
+    if (value.failed && !value.attempt) {
+      const error = part(prefix, 'send-error');
+      error.textContent = 'Message not sent. Review your draft and try again.';
+      error.hidden = false;
+    }
   }
 }
 // Everyone's mark: a small people glyph on a blue tint, in the avatars' square.
@@ -319,10 +333,26 @@ function renderUnconfirmed({ prefix, value }, busy) {
 /** @param {ChatState} state @param {ComposerView} view */
 function showReplyTarget(state, view) {
   const { anchor } = view.value;
+  // Only quote a parent that is already here. A restored side draft can predate
+  // the loaded page. It still names its recipient and keeps the original target.
+  const parent = anchor && state.branch?.items.get(anchor.id);
   $('#reply-target').hidden = !anchor;
-  $('#reply-target-name').textContent = anchor
-    ? 'Replying to ' + personName(state, anchor.sender_id)
-    : '';
+  $('button#reply-reference').disabled = !parent;
+  setText(
+    $('#reply-target-name'),
+    anchor ? 'Replying to ' + personName(state, anchor.sender_id) : '',
+  );
+  setText($('#reply-excerpt'), parent ? contentPreview(parent).slice(0, 180) : '');
+}
+// A presence update need not touch the text, open menu or mention selection.
+/** @param {ChatState} state */
+export function refreshComposerHints(state) {
+  for (const prefix of PANE_NAMES) {
+    const key = PANES[prefix].key(state);
+    const value = key ? state.drafts.get(key) : undefined;
+    const ids = value?.text ? attentionChoice(state, prefix, value).expected : [];
+    paintComposerHint(state, prefix, ids);
+  }
 }
 // Shows a pane's draft, recipients and send state. restore puts the draft's text back in the
 // input even when the input already shows this draft.
@@ -338,6 +368,7 @@ export function renderComposer(chat, prefix, { restore = false } = {}) {
   const attention = renderAttention(chat, view);
   const busy = lockComposer(chat, view);
   renderSendControls(state, view, { attention, busy });
+  paintComposerHint(state, prefix, attention.expected);
   chat.mentionComposers.get(prefix)?.sync();
   renderUnconfirmed(view, busy);
 }
@@ -358,7 +389,9 @@ function wireComposer(chat, prefix) {
     const value = draft(state, prefix);
     if (value.attempt || state.sending.has(PANES[prefix].key(state))) return;
     value.text = input.value;
+    if (prefix === 'topic') value.topicThreadId = PANES.topic.thread(state)?.id;
     delete value.needsReview;
+    delete value.failed;
     if (!value.text) delete value.expected;
     else if (prefix === 'topic' && !value.expected)
       value.expected = attentionChoice(state, prefix, value).expected;
@@ -396,6 +429,10 @@ function wireComposer(chat, prefix) {
 }
 /** @param {Chat} chat */
 export function wireComposerInputs(chat) {
+  $('#reply-reference').addEventListener('click', () => {
+    const anchor = draft(chat.state, 'topic').anchor;
+    if (anchor) revealUnread(messageRow($('#topic-messages'), anchor.id, '.message'));
+  });
   $('#return-to-thread').addEventListener('click', () => chooseReply(chat));
   for (const prefix of PANE_NAMES) wireComposer(chat, prefix);
 }

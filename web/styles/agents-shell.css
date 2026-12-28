@@ -20,15 +20,11 @@
   gap: var(--space-0-5);
 }
 .settings-chat,
-.settings-help,
-.agent-delivery {
+.settings-help {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
   font-weight: 500;
-}
-.settings-chat,
-.settings-help {
   justify-content: center;
   min-width: 36px;
   height: 36px;
@@ -236,10 +232,31 @@ html {
 .agent-list:empty {
   display: none;
 }
-/* One button per row keeps the whole surface usable on a phone. */
+/* Keep the shortcut separate from the button that opens agent details. */
 .agent-card {
   display: flex;
   align-items: center;
+}
+.agent-card[data-inbox-check] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-3);
+}
+.agent-card[data-inbox-check] .agent-name-button {
+  grid-template-columns: var(--setting-track) minmax(0, 1fr);
+}
+.agent-card[data-inbox-check] .text-button {
+  min-height: var(--touch-target);
+  font-size: var(--text-sm);
+}
+.agent-card :is(textarea, [role='status']) {
+  grid-column: 1 / -1;
+}
+.agent-card [role='status']:not(:empty) {
+  padding-bottom: var(--space-3);
+}
+.agent-card textarea:not([hidden]) + [role='status'] {
+  margin-top: var(--space-2);
 }
 .agent-card + .agent-card {
   border-top: 1px solid var(--line-soft);
@@ -255,7 +272,7 @@ html {
   min-width: 0;
   margin-inline: calc(-1 * var(--space-3));
   display: grid;
-  grid-template: 'icon info status arrow' auto / var(--setting-track) minmax(0, 1fr) auto 16px;
+  grid-template-columns: var(--setting-track) minmax(0, 1fr) 16px;
   align-items: center;
   gap: var(--setting-gap);
   padding: var(--space-4) var(--space-3);
@@ -271,12 +288,10 @@ html {
   outline-offset: -3px;
 }
 .agent-name-button > .avatar {
-  grid-area: icon;
   width: var(--setting-track);
   height: var(--setting-track);
 }
 .agent-info {
-  grid-area: info;
   display: grid;
   gap: var(--space-1);
   overflow-wrap: anywhere;
@@ -288,6 +303,7 @@ html {
 }
 .agent-activity,
 .agent-diagnostics {
+  text-wrap: pretty;
   color: var(--muted);
   font-size: var(--text-sm);
   font-weight: 400;
@@ -296,19 +312,18 @@ html {
 }
 .agent-waiting {
   color: var(--ink);
-  font-weight: 500;
+  font-weight: 600;
+  white-space: nowrap;
 }
 .agent-delivery {
-  grid-area: status;
-  line-height: var(--leading-normal);
   color: var(--ink-secondary);
-  font-size: var(--text-sm);
+  font-weight: 500;
 }
-.agent-delivery.attention {
+.agent-delivery.attention,
+#agent-detail-status.attention {
   color: var(--warning);
 }
 .agent-name-button > svg {
-  grid-area: arrow;
   color: var(--muted);
 }
 #add-agent {

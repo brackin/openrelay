@@ -430,12 +430,11 @@
   font-weight: 500;
   color: var(--muted);
 }
-/* The moment someone picks up a task you are looking at: the status settles in with a ring
-   from its dot, the new owner lights up and fades back, and cards and rows glow once. */
+/* On pickup the status settles into place and the new owner, cards and rows glow once. */
 .task-state-label.is-claimed-now {
   animation: task-claim-pop 520ms var(--ease-out-quint);
 }
-.task-state-label.is-claimed-now:before {
+.task-state-label.is-claimed-now .task-status-mark {
   animation: task-claim-ring 900ms var(--ease-out-quint) 120ms both;
 }
 .task-facts dd.is-claimed-now {

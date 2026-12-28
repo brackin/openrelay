@@ -6,7 +6,7 @@
 /** @import { Message } from '../types.js' */
 /** @import { Branch, Chat, ChatState, Feed, FeedPosition, PaneName } from './chat-state.js' */
 import { messageGrouping, pendingMessage, setArrivalPill } from './chat-feedback.js';
-import { $$, $, el, reconcileChildren, setPageTitle, setText } from '../shared/dom.js';
+import { $$, $, el, reconcileChildren, setText } from '../shared/dom.js';
 import {
   CHANGE_INTERVAL,
   PANES,
@@ -16,11 +16,7 @@ import {
 } from './chat-state.js';
 import {
   canCompose,
-  contentPreview,
   contentText,
-  currentMembers,
-  personName,
-  plural,
   recipients,
   selectedThread,
   timeElement,
@@ -28,7 +24,8 @@ import {
 } from './chat-people.js';
 import { refitMessages } from '../messages/message-collapse.js';
 import { renderMessageMedia } from '../messages/message-media.js';
-import { directAgent, paintReceivingHeading, personAvatar } from './chat-presence.js';
+import { ownerPeer, personAvatar } from './chat-presence.js';
+import { renderTopicHeading } from './chat-heading.js';
 import { draft } from './chat-drafts.js';
 import { renderThreadClosing } from './thread-closing.js';
 import { renderQuestionBanners } from '../inbox/owner-questions.js';
@@ -56,74 +53,6 @@ import { groupedView, messageView, updateTopicActions } from './chat-messages.js
  * @typedef {{ pin?: boolean, added?: boolean, position?: FeedPosition | null, pendingOnly?: boolean, deferMetadata?: boolean }} RenderOptions
  */
 
-// The conversation's kind as its heading names it.
-/** @param {import('../types.js').Thread} thread */
-function kindLabel(thread) {
-  if (customChannel(thread.id)) return 'Channel';
-  return thread.id === TEAM_THREAD_ID
-    ? 'Shared channel'
-    : thread.kind === 'direct'
-      ? 'Direct message'
-      : 'Group chat';
-}
-// A conversation the page does not know yet has a blank heading while it loads, never another
-// conversation's, and no composer until its kind says whether one may send.
-export function blankHeading() {
-  for (const id of ['#thread-title', '#thread-members', '#thread-kind', '#thread-summary'])
-    $(id).textContent = '';
-  $('#thread-title').classList.remove('is-channel');
-  $('#thread-receiving').hidden = true;
-  $('#thread-receiving').removeAttribute('href');
-  $('#channel-options').hidden = true;
-  $('#thread-avatars').replaceChildren();
-  $('#thread-member-count').textContent = '';
-  $('#thread-member-count').removeAttribute('aria-label');
-  $('#thread-people').removeAttribute('title');
-  $('#main-composer').hidden = true;
-  $('#observer-note').hidden = true;
-}
-/** @param {ChatState} state */
-const unknownSelection = (state) => Boolean(state.selected) && !state.threads.has(state.selected);
-// The open conversation's heading and main composer. While it loads, the composer stays in place
-// and ready, so nothing jumps when its messages arrive; the observer note waits.
-/** @param {Chat} chat */
-export function renderHeading(chat, { loading = false } = {}) {
-  const { state } = chat;
-  if (unknownSelection(state)) {
-    blankHeading();
-    return;
-  }
-  const thread = selectedThread(state);
-  if (!thread) return;
-  const channel = thread.id === TEAM_THREAD_ID || customChannel(thread.id),
-    label = title(state, thread),
-    kind = kindLabel(thread),
-    writable = canCompose(state, thread);
-  const participants = currentMembers(state, thread),
-    names = participants.map((p) => p.name),
-    count = plural(participants.length, 'member', 'members');
-  $('#channel-options').hidden = !customChannel(thread.id);
-  $('#thread-title').textContent = label;
-  $('#thread-title').classList.toggle('is-channel', Boolean(channel));
-  $('#thread-members').textContent = names.join(' · ');
-  $('#thread-kind').textContent = kind;
-  // A phone shows "4 members · Shared channel" under the title in place of the member stack.
-  $('#thread-summary').textContent = count + ' · ' + kind;
-  $('#thread-avatars').replaceChildren(
-    ...participants.slice(0, 4).map((person) => personAvatar(state, person.id)),
-  );
-  $('#thread-people').title = names.join(', ');
-  $('#thread-member-count').textContent = String(participants.length);
-  $('#thread-member-count').setAttribute('aria-label', count);
-  $('#main-composer').hidden = !writable;
-  $('#observer-note').hidden = loading || writable;
-  $('#main-message-label').textContent = channel ? 'Message ' + label : 'Send a message';
-  $('textarea#main-message').placeholder = channel ? 'Message #' + label : 'Write a message…';
-  paintReceivingHeading(state);
-  renderQuestionBanners(chat);
-  if (viewingChat(state)) setPageTitle(label + ' · Relay');
-  renderComposer(chat, 'main');
-}
 // The pane's unconfirmed send, as the message it will become: sent by me now, in this
 // conversation, after the last message. Null once the transcript holds the message it saved.
 /**
@@ -250,8 +179,7 @@ function countArrivals(view, { pinned, added, fresh }) {
 // A later message retires the guidance without implying it was a reply.
 /** @param {ChatState} state @param {Message|null} mine @param {Message|undefined} last */
 function deliveryPeer(state, mine, last) {
-  if (state.me?.kind === 'owner' && mine === last && mine?.type === 'text')
-    return directAgent(state);
+  if (mine === last && mine?.type === 'text') return ownerPeer(state);
 }
 // My latest message keeps its receipt in view; the others show theirs on hover or focus.
 /** @param {Chat} chat @param {PaneName} prefix
@@ -291,8 +219,7 @@ function needsMetadata(state, scroll, { pendingOnly, deferMetadata }) {
 }
 
 // Renders a transcript in seq order (day dividers, a row per message, then the pending send)
-// and keeps the reader's place. Arrivals from others are marked new as they appear, so the
-// unread divider never moves rows after they show.
+// and keeps the reader's place. Mark arrivals before measuring the grouped rows.
 /** @param {Chat} chat @param {TranscriptPane} pane @param {RenderOptions} options */
 function renderTranscript(chat, pane, options) {
   const { pin, position } = options;
@@ -405,15 +332,8 @@ export function renderFeed(chat, options = {}) {
 /** @param {Chat} chat @param {Branch} branch */
 function renderBranchChrome(chat, branch) {
   const { state } = chat;
-  const thread = selectedThread(state, 'topic'),
-    conversationTitle = title(state, thread),
-    writable = canCompose(state, thread);
-  $('#topic-channel').textContent = 'In ' + conversationTitle;
-  $('#topic-back-label').textContent = 'Back to ' + conversationTitle;
-  $('#close-topic').title = 'Back to ' + conversationTitle;
-  $('#topic-context-name').textContent = personName(state, branch.root.sender_id);
-  $('#topic-context-text').textContent = contentPreview(branch.root).slice(0, 180);
-  $('button#topic-context').disabled = !branch.loaded;
+  const writable = canCompose(state, selectedThread(state, 'topic'));
+  renderTopicHeading(state, branch);
   const root = $('#topic-root');
   const divider = dayDividers(root)(branch.root);
   const message = messageView(

@@ -1,5 +1,5 @@
 // @ts-check
-// Task list rows show the current owner or blocker, a deadline and a short result.
+// Task list rows show the current owner, a deadline and one line of context.
 import { el, button as domButton, setText } from '../shared/dom.js';
 import { celebrate, dueLabel, isOverdue, statusMark, taskOutcome } from './task-cards.js';
 import { ago } from '../shared/time.js';
@@ -50,7 +50,7 @@ export function taskRow(task, view) {
   row.dataset.taskRow = task.id;
   if (claimed) celebrate(row);
   const text = el('span', 'task-row-text'),
-    excerpt = taskOutcome(task);
+    excerpt = taskOutcome(task) ?? task.description_excerpt;
   text.append(el('strong', 'task-row-title', task.title));
   // The detail reads it out in full; here it is a glance, so the row's name stays its title.
   if (excerpt)

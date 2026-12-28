@@ -174,6 +174,7 @@ async function verifyUnreadRun(page, records, scope) {
         avatar: getComputedStyle(element.querySelector('.person-avatar')).visibility,
         time: getComputedStyle(element.querySelector('time')).opacity,
         rail: getComputedStyle(host, '::before').content,
+        dot: getComputedStyle(element.querySelector('.message-meta strong'), '::after').width,
       };
     }),
   );
@@ -193,9 +194,12 @@ async function verifyUnreadRun(page, records, scope) {
   assert.equal(rows[0].time, '1', 'unread boundary restores its time');
   assert.ok(
     rows.every((row) => row.rail === 'none'),
-    'no rail: the divider alone marks where new messages start',
+    'new rows have no coloured rail',
   );
-  assert.equal(await page.locator(`${scope} .new-messages-divider`).count(), 1);
+  assert.deepEqual(
+    rows.map((row) => row.dot),
+    ['7px', 'auto', 'auto'],
+  );
   return rows.map(({ id, boundary }) => ({ id, boundary }));
 }
 
@@ -261,7 +265,7 @@ browserTest(
 );
 
 browserTest(
-  'a live first reply keeps focus, joins the count line, and clears when switching threads',
+  'a live first reply keeps focus and marks one new sender until leaving the thread',
   { timeout: 60000 },
   async (f) => {
     const { page, owner, muse } = f;
@@ -274,10 +278,9 @@ browserTest(
       page.locator(`#messages [data-action="open-topic"][data-id="${message.id}"]`);
     const position = () =>
       button(root).evaluate((node) => getComputedStyle(node.parentElement).position);
-    const pill = () =>
-      page
-        .locator('#topic-reply-count')
-        .evaluate((node) => getComputedStyle(node, '::after').content);
+    const boundary = page.locator(
+      '#topic-messages > .message.is-unread-boundary:first-child .message-meta > strong',
+    );
     await button(root).focus();
     assert.equal(await position(), 'absolute');
     const reply = await f.send(muse, 'Feedback for the owner', {
@@ -292,13 +295,12 @@ browserTest(
     await button(root).click();
     await rowFor(page, reply, '#topic-messages').waitFor();
     await waitForAppIdle(page);
-    assert.equal(
-      await page.locator('#topic-messages > .new-messages-divider:first-child').innerText(),
-      'New messages',
-    );
-    assert.match(await pill(), /New/);
+    const dot = () => boundary.evaluate((sender) => getComputedStyle(sender, '::after').width);
+    assert.equal(await dot(), '7px');
+    assert.equal(await page.locator('.topic-heading #topic-reply-count').innerText(), '1 reply');
+    assert.equal(await page.locator('.topic-divider').isVisible(), true);
     await page.setViewportSize({ width: 390, height: 844 });
-    assert.match(await pill(), /New/);
+    assert.equal(await dot(), '7px');
     await page.locator('#close-topic').click();
     assert.notEqual(await position(), 'absolute');
     await button(empty).focus();
@@ -308,7 +310,8 @@ browserTest(
     );
     await button(empty).click();
     await page.getByText('No replies yet.', { exact: true }).waitFor();
-    assert.doesNotMatch(await pill(), /New/);
+    assert.equal(await boundary.count(), 0);
+    assert.equal(await page.locator('.topic-divider').isVisible(), true);
   },
 );
 

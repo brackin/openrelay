@@ -16,7 +16,8 @@ import { setHistoryStatus } from './chat-dom.js';
 import { firstRowBelow } from './chat-scroll.js';
 import { updateTopicActions } from './chat-messages.js';
 import { isClosed, applyClosure } from './thread-closing.js';
-import { renderBranch, renderFeed, renderHeading, renderReplyCount } from './chat-transcript.js';
+import { renderHeading } from './chat-heading.js';
+import { renderBranch, renderFeed, renderReplyCount } from './chat-transcript.js';
 
 /** @param {Chat} chat @param {PageMode} [mode] @param {AbortSignal} [signal] */
 export async function loadFeed(chat, mode = 'latest', signal) {

@@ -1,8 +1,11 @@
 /* Questions and messages share one heading. Only messages get the read actions. */
 .inbox-heading h1:focus,
-#waiting-title:focus,
 .tasks-heading h1:focus {
   outline: none;
+}
+.inbox-unread-total {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 .inbox-actions {
   display: flex;
@@ -50,7 +53,18 @@
   container: inbox-list / inline-size;
   width: 100%;
 }
+/* If there is a question to answer, don't celebrate an empty message list. */
+.inbox-empty.has-question {
+  min-height: 0;
+  padding-block: var(--space-4);
+}
+.inbox-empty.has-question :is(.inbox-empty-mark, h2) {
+  display: none;
+}
 .inbox-updates summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
   width: fit-content;
   margin-left: calc(var(--avatar-message) + var(--message-gap) + var(--space-3));
   padding-block: var(--space-2);
@@ -58,6 +72,13 @@
   color: var(--ink-secondary);
   font-size: var(--text-sm);
   cursor: pointer;
+  list-style: none;
+}
+.inbox-updates summary::-webkit-details-marker {
+  display: none;
+}
+.inbox-updates[open] .disclosure-chevron {
+  transform: rotate(90deg);
 }
 .inbox-updates summary:hover {
   color: var(--accent);
@@ -69,39 +90,38 @@
   margin-top: 0;
 }
 /* A row: the sender's message avatar, their name and where it was sent, then two lines of it. */
-.inbox-item,
-.waiting-item,
+.inbox-row,
 .waiting-item-open {
   display: flex;
   align-items: flex-start;
+  gap: var(--message-gap);
   min-width: 0;
   border-radius: var(--radius-dialog);
 }
-.inbox-item,
-.waiting-item {
+.inbox-row {
   width: 100%;
   transition: background-color var(--motion-fast) var(--ease-out-quint);
 }
-.inbox-item,
+button.inbox-row,
 .waiting-item-open {
-  gap: var(--message-gap);
   border: 0;
   background: transparent;
   color: var(--ink);
   text-align: left;
 }
-.inbox-item {
-  padding: var(--space-3);
+button.inbox-row {
+  padding: var(--space-2-5) var(--space-3);
 }
-.inbox-item:is(:hover, :focus-visible),
-.waiting-item:is(:hover, :focus-within) {
+.inbox-row:is(:hover, :focus-visible),
+.waiting-item:focus-within {
   background: var(--wash-soft);
 }
-.inbox-item:focus-visible,
+.inbox-row[aria-busy='true'] {
+  opacity: 0.7;
+}
+.inbox-row:focus-visible,
 .waiting-item-open:focus-visible {
   outline-offset: -2px;
-}
-.inbox-item:focus-visible {
   position: relative;
 }
 .inbox-avatar,
@@ -247,13 +267,12 @@
   .inbox-scroll {
     padding: var(--space-3) var(--space-3-5) var(--space-6);
   }
-  .inbox-item,
-  .waiting-item {
+  .inbox-row {
     width: calc(100% + 2 * var(--space-3));
     margin-inline: calc(-1 * var(--space-3));
   }
-  .inbox-item {
-    padding-block: var(--space-4);
+  button.inbox-row {
+    padding-block: var(--space-3);
   }
   .inbox-item-heading {
     gap: var(--space-1-5);

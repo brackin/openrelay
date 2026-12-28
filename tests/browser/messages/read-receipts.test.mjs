@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { captureProof } from '../../helpers/browser.mjs';
+import { jsonInit } from '../../helpers/http.mjs';
 import {
   signOut,
   browserTest,
@@ -8,6 +9,7 @@ import {
 } from '../../helpers/native-browser.mjs';
 
 const panel = '#read-receipts-popover';
+const recipients = '[data-receipt-recipients]';
 async function readCount(page, message, count, scope = '#messages') {
   await page.waitForFunction(
     ({ id, count, scope }) => {
@@ -46,18 +48,23 @@ browserTest(
     const count = await page.locator('#messages .message').count();
     await f.receipt(root).hover();
     await page.locator(panel).waitFor({ state: 'visible' });
-    assert.match(await page.locator('[data-receipt-status]').innerText(), /No fetch recorded yet/);
-    assert.equal(
-      await page.locator('.receipt-list li').count(),
-      0,
-      'unread recipients do not appear in the card',
-    );
+    assert.equal(await page.locator('[data-receipt-status]').innerText(), 'No fetch recorded');
+    assert.equal(await page.locator('[data-receipt-list] li').count(), 0);
+    assert.deepEqual((await page.locator(recipients + ' strong').allTextContents()).sort(), [
+      'Codex',
+      'Grok Bot',
+      'Muse',
+    ]);
     await f.api('/messages/' + root.id, muse.token.token);
     await readCount(page, root, 1);
     assert.equal(await f.receipt(root).getAttribute('aria-label'), 'Fetched by Muse');
     assert.equal(await page.locator(panel).isVisible(), true);
     assert.equal(await page.locator('.receipt-list time').count(), 1);
-    assert.deepEqual(await page.locator('.receipt-list strong').allTextContents(), ['Muse']);
+    assert.deepEqual(await page.locator('[data-receipt-list] strong').allTextContents(), ['Muse']);
+    assert.deepEqual((await page.locator(recipients + ' strong').allTextContents()).sort(), [
+      'Codex',
+      'Grok Bot',
+    ]);
     assert.equal(
       await page.locator('.receipt-list time').getAttribute('datetime'),
       (await f.status(root)).readers[0].read_at,
@@ -73,6 +80,8 @@ browserTest(
       null,
     );
     const card = await page.locator(panel).boundingBox();
+    const composer = await page.locator('#main-composer').boundingBox();
+    assert.ok(card.y + card.height <= composer.y, 'live receipt details leave the draft reachable');
     await page.mouse.move(card.x + card.width / 2, card.y + card.height / 2);
     await page.waitForTimeout(220);
     assert.equal(await page.locator(panel).isVisible(), true, 'pointer can move onto the details');
@@ -146,14 +155,12 @@ browserTest(
     await button.tap();
     await page.locator(panel).waitFor({ state: 'visible' });
     assert.deepEqual(
-      new Set(await page.locator('.receipt-list strong').allTextContents()),
+      new Set(await page.locator('[data-receipt-list] strong').allTextContents()),
       new Set(['Muse', 'Codex']),
     );
     assert.equal(await page.locator('.receipt-list time').count(), 2);
-    assert.doesNotMatch(
-      await page.locator('.receipt-list').innerText(),
-      /Grok Bot|No fetch recorded yet/,
-    );
+    await page.locator(recipients).getByText('Checks when asked').waitFor();
+    assert.deepEqual(await page.locator(recipients + ' strong').allTextContents(), ['Grok Bot']);
     const dimensions = await page.evaluate(() => ({
       width: innerWidth,
       height: innerHeight,
@@ -164,14 +171,83 @@ browserTest(
     assert.ok(dimensions.panel.left >= 0 && dimensions.panel.right <= dimensions.width);
     assert.ok(dimensions.panel.top >= 0 && dimensions.panel.bottom <= dimensions.height);
     assert.ok(
-      dimensions.panel.width <= 260 && dimensions.panel.height < 120,
-      'two readers fit in a compact card',
+      dimensions.panel.width <= 260 && dimensions.panel.height < 160,
+      'two readers and one outstanding recipient fit in a compact card',
     );
 
     await captureProof(page, 'read-receipts/read-receipts-mobile.png');
     await button.tap();
     await page.locator(panel).waitFor({ state: 'hidden' });
+
+    // A pinned receipt follows its reply while visible and closes when it leaves the pane.
+    const reply = page.locator(`#topic-messages .message[data-message="${replies[18].id}"]`);
+    await reply.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+    await reply.locator('.message-text').tap();
+    await reply.locator('.message-receipt').tap();
+    await page.locator(panel).waitFor();
+    const before = await page.locator(panel).boundingBox();
+    const scroll = page.locator('#topic-scroll');
+    await scroll.evaluate((pane) => pane.scrollBy(0, 20));
+    await page.waitForFunction(
+      (y) =>
+        Math.abs(document.querySelector('#read-receipts-popover').getBoundingClientRect().top - y) <
+        1,
+      before.y - 20,
+    );
+    await scroll.evaluate((pane) => pane.scrollTo(0, 0));
+    await page.locator(panel).waitFor({ state: 'hidden' });
+    const latest = page.locator(`#topic-messages [data-receipt-message="${replies.at(-1).id}"]`);
+    await latest.tap();
+    await page.locator(panel).waitFor();
+    const card = await page.locator(panel).boundingBox();
+    assert.ok(card.y + card.height <= (await page.locator('#topic-composer').boundingBox()).y);
+    await page.locator('#topic-message').tap();
+    await page.locator(panel).waitFor({ state: 'hidden' });
     await context.close();
+  },
+);
+
+browserTest(
+  'only the owner sees Team delivery details and stale metadata keeps just confirmed fetches',
+  async (f) => {
+    const { api, page, owner, muse, codex, base } = f;
+    const { invite } = await api('/invites', owner.access_key, {});
+    const viewer = await api('/invites/redeem', null, { code: invite.code, name: 'Rae' });
+    const root = await f.send(owner, 'Please check the release.', { notify: 'all' });
+    await api('/messages/' + root.id, codex.token.token);
+    await api('/messages/' + root.id + '/ack', muse.token.token, {});
+    const closed = await fetch(
+      base + '/api/v1/topics/' + root.id + '/closed',
+      jsonInit({ key: owner.access_key, method: 'PUT', body: { closed: true } }),
+    );
+    assert.equal(closed.status, 200);
+    await f.start();
+    await readCount(page, root, 1);
+    await f.receipt(root).focus();
+    const details = page.locator(recipients + ' li');
+    await details.first().waitFor();
+    assert.equal(await details.count(), 2, 'only agents without a fetch are listed here');
+    assert.match(await details.filter({ hasText: 'Muse' }).innerText(), /Acknowledged/);
+    assert.match(await details.filter({ hasText: 'Grok Bot' }).innerText(), /Cleared by Relay/);
+
+    let failed = true;
+    await page.route('**/api/v1/threads/*/receipts?*', (route) =>
+      failed ? route.fulfill({ status: 503, json: {} }) : route.continue(),
+    );
+    await dispatchOnline(page);
+    await page.getByText('Latest status unavailable. Showing known receipts.').waitFor();
+    assert.equal(await details.count(), 0);
+    assert.equal(await page.locator('[data-receipt-list] strong').innerText(), 'Codex');
+
+    failed = false;
+    await signOut(page);
+    await page.locator('#auth-form').waitFor();
+    await page.goto(base + '/#access_key=' + viewer.access_key);
+    await readCount(page, root, 1);
+    await f.receipt(root).focus();
+    await page.locator(panel).waitFor();
+    assert.equal(await page.locator('[data-receipt-list] strong').innerText(), 'Codex');
+    assert.equal(await details.count(), 0);
   },
 );
 
@@ -332,7 +408,7 @@ browserTest(
       first.id,
     );
     if (await page.locator(panel).isVisible())
-      assert.match(await page.locator('.receipt-list').innerText(), /Muse/);
+      assert.match(await page.locator('[data-receipt-list]').innerText(), /Muse/);
     await f.receipt(first).focus();
     await page.locator(panel).waitFor({ state: 'visible' });
     await signOut(page);
@@ -391,7 +467,7 @@ browserTest(
       await f.receipt(message).evaluate((button) => button.classList.contains('is-read')),
       false,
     );
-    assert.equal(await page.locator('.receipt-list').innerText(), '');
+    assert.equal(await page.locator('.receipt-list li').count(), 0);
     const attempts = f.batches.length;
     unavailable = false;
     await readCount(page, message, 1);

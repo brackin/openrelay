@@ -289,14 +289,42 @@ test('named replies, separate side drafts and clearing the last person survive a
   await row.locator('.message-reply-desktop').click();
   assert.equal(await input.inputValue(), '');
   assert.equal(await label.innerText(), 'Notify: Muse');
+  const reference = page.locator('#reply-reference');
+  assert.deepEqual(await reference.locator('span').allTextContents(), [
+    'Replying to Muse',
+    'One detail?',
+  ]);
+  const target = page.locator('#reply-target');
+  assert.equal(
+    await target.evaluate((el) => getComputedStyle(el).backgroundColor),
+    'rgba(0, 0, 0, 0)',
+  );
+  const header = await reference
+    .locator('span')
+    .evaluateAll((spans) => spans.map((span) => span.getBoundingClientRect().top));
+  assert.equal(header[0], header[1], 'the reference uses one line');
+  const composer = page.locator('#topic-composer .composer-surface');
+  const border = () => composer.evaluate((el) => getComputedStyle(el).borderColor);
+  const focused = await border();
+  assert.equal(await composer.evaluate((el) => getComputedStyle(el).outlineStyle), 'none');
+  await reference.focus();
+  assert.notEqual(await border(), focused, 'focus is visible on the existing edge');
+  await input.focus();
   await input.fill('Specific answer');
+  await reference.click();
+  assert.ok(await row.evaluate((element) => element === document.activeElement));
+  assert.equal(await input.inputValue(), 'Specific answer');
   await page.reload();
+  await page.locator('#reply-excerpt').filter({ hasText: 'One detail?' }).waitFor();
   await page.locator('#return-to-thread').click();
+  assert.equal(await reference.isHidden(), true);
   assert.equal(await input.inputValue(), 'Group draft');
   await page.setViewportSize({ width: 390, height: 844 });
   await row.locator('.message-text').click();
   await row.locator('.message-reply-touch').click({ timeout: 3500 });
   assert.equal(await input.inputValue(), 'Specific answer');
+  assert.equal(await reference.isVisible(), true);
+  assert.equal(await row.evaluate((el) => el.classList.contains('is-revealed')), false);
   await label.click();
   await page.locator('#topic-targets input[value="' + muse.principal.id + '"]').uncheck();
   assert.equal(await page.locator('#topic-send').isDisabled(), true);

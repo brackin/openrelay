@@ -24,10 +24,12 @@ import { loadThreadPage, refreshThreadList, renderSidebar } from './chat-sidebar
 import { loadBranch, loadFeed, refreshRootStatus } from './chat-history.js';
 import {
   forgetConversation,
+  leaveTranscript,
   reconcileChannels,
   updateHash,
   renderCurrentChannel,
 } from './chat-navigation.js';
+import { resolveAgentLink } from './chat-agent-links.js';
 import { openPending } from './chat-jumps.js';
 import { refreshWorking } from './chat-working.js';
 import { refreshQuestions } from '../inbox/owner-questions.js';
@@ -77,6 +79,20 @@ function openingDirect(state, id, listed) {
     state.threads.get(id)?.kind === 'direct'
   );
 }
+// Resolve an agent link before loading a transcript so opening a DM never
+// fetches or marks Team messages on the way there.
+/** @param {Chat} chat */
+function resolveEntryLink(chat) {
+  const { state } = chat;
+  const pending = state.pending;
+  if (state.metadataAt || !pending?.direct) return;
+  const selected = resolveAgentLink(chat, pending.direct);
+  if (!selected) return;
+  if (!viewingChat(state) || state.branch)
+    return leaveTranscript(chat, 'chat', { selected, pending });
+  state.selected = selected;
+  state.feed = emptyFeed(selected);
+}
 // Load the channels, roster and optional first activity page. Fetch separate
 // metadata for other conversations and for DMs outside that first load.
 // Resolves to false when something did not load or a sign-in replaced it.
@@ -94,6 +110,7 @@ async function refreshMetadata(chat, { includeThreads = true } = {}) {
   if (stale()) return false;
   const listedTeam = absorbDirectory(state, { discovery, people });
   reconcileChannels(chat, discovery.custom);
+  resolveEntryLink(chat);
   const selected = /** @type {string} Chosen above. */ (state.selected);
   const includesMembership = openingDirect(state, selected, includeThreads && Boolean(listed));
   if (!listedTeam && !includesMembership) {

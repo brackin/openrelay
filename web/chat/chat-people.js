@@ -31,11 +31,20 @@ export function jsonKind(message) {
 export function plural(count, one, many) {
   return `${count} ${count === 1 ? one : many}`;
 }
+// Previewing formatted text builds a fragment. Reuse it as plain text while a
+// row is loaded, including across keystrokes and updates to unrelated messages.
+/** @type {WeakMap<Partial<Message>, {source: string, text: string}>} */
+const previews = new WeakMap();
 /** @param {Partial<Message> | null | undefined} message */
 export function contentPreview(message) {
   if (jsonKind(message) === 'task') return 'Shared a task';
-  const text = contentText(message);
-  return message?.type === 'text' ? messageTextPreview(text) : text;
+  const source = contentText(message);
+  if (message?.type !== 'text') return source;
+  const saved = previews.get(message);
+  if (saved?.source === source) return saved.text;
+  const text = messageTextPreview(source);
+  previews.set(message, { source, text });
+  return text;
 }
 /** @param {Thread | null | undefined} thread @returns {Person[]} */
 export function members(thread) {
@@ -71,6 +80,18 @@ export function absorbPeople(state, people = []) {
 // Store thread metadata and its partial roster together. Navigation keys a response by the requested ID.
 /** @param {ChatState} state @param {Thread} thread @param {string} [id] */
 export function absorbThread(state, thread, id = thread.id) {
+  // History and roster reads omit the list preview. Keep it only for the same
+  // latest message while this identity still belongs to this conversation.
+  const previous = state.threads.get(id);
+  if (
+    thread.last_message === undefined &&
+    thread.last_message_seq &&
+    thread.last_message_seq === previous?.last_message_seq &&
+    previous.last_message &&
+    isMember(state, previous) &&
+    isMember(state, thread)
+  )
+    thread = { ...thread, last_message: previous.last_message };
   state.threads.set(id, thread);
   absorbPeople(state, members(thread));
 }

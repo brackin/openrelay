@@ -37,16 +37,18 @@
   width: 100%;
   min-height: var(--touch-target);
   padding: var(--space-2) var(--space-3);
-  background: var(--wash-soft);
+  background: transparent;
   border: 0;
   border-radius: var(--radius-md);
   color: var(--ink-soft);
   text-align: left;
+  overflow-wrap: anywhere;
   font-size: var(--text-base);
   line-height: var(--leading-snug);
 }
 .starter + .starter {
-  margin-top: var(--space-1);
+  border-top: 1px solid var(--line-soft);
+  border-radius: 0;
 }
 .starter:hover {
   background: var(--selected);
@@ -63,14 +65,46 @@
 #reply-target:not([hidden]) {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin: var(--space-1) var(--space-3) 0;
+  margin: 0 var(--space-2) 0 var(--space-4);
+  border-bottom: 1px solid var(--line-soft);
+}
+#reply-reference {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1;
+  min-width: 0;
+  min-height: var(--touch-target);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-size: var(--text-sm);
   color: var(--muted);
-  font-size: var(--text-xs);
-  border-bottom: 1px solid var(--line-hairline);
+  opacity: 1;
+}
+#reply-reference:hover:enabled #reply-target-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#reply-reference span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#reply-target-name {
+  flex: none;
+  max-width: 62%;
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+#reply-excerpt:not(:empty)::before {
+  content: '·' / '';
+  margin-right: var(--space-2);
 }
 #return-to-thread {
   flex: none;
+  justify-content: center;
   width: var(--touch-target);
   min-height: var(--touch-target);
   font-size: var(--text-lg);
@@ -84,9 +118,13 @@
   background: var(--surface);
   box-shadow: var(--shadow-composer);
 }
+/* Focus follows the existing edge of the editor. */
+:is(.composer-surface, .message-editor):has(> textarea:focus-visible) {
+  border-color: var(--muted);
+}
 @media (forced-colors: active) {
   :is(.composer-surface, .message-editor):has(> textarea:focus-visible) {
-    outline-color: Highlight;
+    outline: 2px solid Highlight;
   }
 }
 /* The input grows with its text, line by line, up to about 40% of the window. */
@@ -122,6 +160,65 @@
   grid-column: 1/3;
   padding-inline-start: var(--space-2);
   text-align: left;
+}
+/* The hint describes Notify. Keep the audience disclosure beside Send, even
+   when a narrow thread puts the hint on a separate line. */
+.composer-receiving {
+  grid-column: 1/-1;
+  grid-row: 2;
+  margin-inline: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  overflow-wrap: anywhere;
+}
+.composer-receiving[href] {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  min-height: var(--control-height);
+  color: var(--warning);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@container workspace (height > 360px) {
+  /* Stack the two short notes within the height of Send in the side pane.
+     The selector and Send keep their positions as the first character is typed. */
+  @container composer (368px <= width < 590px) {
+    .composer-bottom:has(.composer-receiving:not([hidden], [href])) {
+      row-gap: 0;
+      & :is(.attention-menu, .send-button) {
+        grid-row: 1/3;
+      }
+      & :is(.composer-note, .composer-receiving) {
+        grid-column: 2;
+        margin: 0;
+        text-align: right;
+        line-height: 16px;
+      }
+    }
+  }
+  @container composer (min-width: 590px) {
+    .composer-bottom:has(.composer-receiving:not([hidden])) {
+      grid-template-columns: minmax(0, max-content) minmax(12rem, 1fr) max-content auto;
+    }
+    .composer-receiving {
+      grid-column: 2;
+      grid-row: 1;
+      margin-inline: 0;
+    }
+    .composer-receiving:not([hidden]) + .composer-note {
+      grid-column: 3;
+    }
+    .composer-receiving:not([hidden]) ~ .send-button {
+      grid-column: 4;
+    }
+  }
+}
+@container workspace (max-height: 360px) {
+  .composer-bottom .composer-receiving {
+    display: none;
+  }
 }
 /* Send is a round arrow: muted while there is nothing to send, filled blue once there is. Its
    label stays its accessible name (Send, Reply, Sending…, Retry send); only Retry send shows it. */
@@ -404,7 +501,6 @@
 }
 .topic-panel .composer {
   padding-inline: var(--space-3);
-  background: var(--surface-subtle);
 }
 .error {
   margin-top: var(--space-2);

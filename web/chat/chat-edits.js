@@ -3,9 +3,10 @@
 // requested later will read the saved version directly from the server.
 /** @import { Changes, Chat } from './chat-state.js' */
 import { applyNewerEdit } from './paged-feed.js';
+import { editThreadPreview } from './chat-sidebar-preview.js';
 import { renderBranch, renderFeed } from './chat-transcript.js';
 
-/** @typedef {{ id: string, content: unknown, edited_at: string }} Edit */
+/** @typedef {{ id: string, thread_id?: string, content: unknown, edited_at: string }} Edit */
 
 // A read can already have captured the old text of a message we haven't loaded yet.
 // Keep edits for that request only. Navigation and errors release its buffer too.
@@ -50,6 +51,7 @@ export function applyEdits(chat, edits, live = false) {
     if (applyNewerEdit(feed.items.get(edit.id), edit)) main = true;
     const message = branch?.root.id === edit.id ? branch.root : branch?.items.get(edit.id);
     if (applyNewerEdit(message, edit)) topic = true;
+    editThreadPreview(chat.state, edit);
   }
   if (main) renderFeed(chat);
   if (topic) renderBranch(chat);

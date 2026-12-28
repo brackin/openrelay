@@ -1,12 +1,20 @@
 // @ts-check
 // The task pane renders one revision. Load activity and its snapshots only on demand.
-import { $, el, openrelayMark } from '../shared/dom.js';
-import { taskIcon as icon, taskStatus, dueLabel, isOverdue, celebrate } from './task-cards.js';
+import { $, el, openrelayMark, setText } from '../shared/dom.js';
+import { checkLabel, manualCheck } from '../shared/manual-check.js';
+import {
+  taskIcon as icon,
+  taskStatus,
+  statusMark,
+  dueLabel,
+  isOverdue,
+  celebrate,
+} from './task-cards.js';
 import { taskHistory } from './task-history.js';
 import { ACTIONS, permits } from './task-actions.js';
 import { button, iconButton, prose } from './task-controls.js';
 /** @import {Tasks} from './tasks.js' */
-/** @import {Task} from '../types.js' */
+/** @import {Person, Task} from '../types.js' */
 /** @import {ActionName} from './task-actions.js' */
 /** A highlighted outcome in the detail. @param {string} kind @param {string} heading @param {string} text */
 function outcome(kind, heading, text) {
@@ -28,6 +36,33 @@ function addReceiving(row, task) {
       hidden: '',
     }),
   );
+}
+/** Keep focus and any copy feedback as the directory refreshes. Only IDs
+ * travel to the composer or into the check prompt.
+ * @param {HTMLElement} detail @param {Task} task @param {Person|undefined} agent */
+export function refreshTaskFollowUp(detail, task, agent) {
+  const link = $('a.task-message', detail);
+  const prompt = $('.task-check', detail);
+  if (!agent?.active || agent.kind !== 'agent' || !permits(task, 'edit')) {
+    link?.remove();
+    prompt?.remove();
+    return;
+  }
+  const label = 'Message ' + agent.name;
+  if (link) {
+    setText($('span', link), label);
+    setText($('.task-check-label', prompt), checkLabel(agent.name));
+    return;
+  }
+  const check = el('div', 'task-check');
+  const { copy, input, result } = manualCheck(agent.id, { task: task.id });
+  check.append(el('span', 'task-check-label', checkLabel(agent.name)), copy, input, result);
+  const message = el('a', {
+    class: 'task-button task-message',
+    href: '/#' + new URLSearchParams({ dm: agent.id, aboutTask: task.id }),
+  });
+  message.append(icon('message'), el('span', '', label));
+  $('.task-actions', detail).prepend(check, message);
 }
 /** @param {Tasks} tasks @param {Task} task @param {boolean} claimed */
 function taskFacts(tasks, task, claimed) {
@@ -89,16 +124,8 @@ function detailHeading(tasks, task, claimed) {
     symbol: 'back',
   });
   back.setAttribute('aria-label', 'Back to Tasks');
-  const state = task
-    ? el(
-        'span',
-        'task-state-label is-' +
-          task.status +
-          (task.archived ? ' is-archived' : '') +
-          (task.status === 'open' && task.available_to_agents ? ' is-available' : ''),
-        taskStatus(task),
-      )
-    : el('span', 'task-state-label', 'Task');
+  const state = el('span', 'task-state-label', task ? taskStatus(task) : 'Task');
+  if (task) state.prepend(task.archived ? icon('archive') : statusMark(task, { decorative: true }));
   if (claimed) celebrate(state);
   head.append(back, state, tools);
   if (task) {

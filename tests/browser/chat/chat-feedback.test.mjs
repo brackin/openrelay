@@ -403,7 +403,7 @@ browserTest(
       focused: document.activeElement === element,
       transition: getComputedStyle(element).transitionDuration,
       animations: element.getAnimations().length,
-      background: getComputedStyle(element).backgroundColor,
+      background: getComputedStyle(element, '::after').backgroundColor,
     }));
     assert.equal(feedback.focused, true);
     assert.equal(feedback.transition, '0s');

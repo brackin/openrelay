@@ -12,6 +12,21 @@ const dot = (page) =>
   page.locator('#custom-channels [data-id="thr_channel_projects"] .conversation-unread');
 const projectChannel = (items) => items.find((item) => item.thread_id === 'thr_channel_projects');
 
+async function assertReplyDot(page, root, label) {
+  const badge = topicButton(page, root).getByRole('img', { name: label, exact: true });
+  await badge.waitFor();
+  assert.equal(await badge.getAttribute('title'), label);
+  assert.equal(await badge.textContent(), '');
+  assert.deepEqual(
+    await badge.evaluate((element) => [
+      element.offsetWidth,
+      element.offsetHeight,
+      getComputedStyle(element).borderRadius,
+    ]),
+    [7, 7, '50%'],
+  );
+}
+
 browserTest(
   'opening a channel marks its shown messages seen; a hidden reply keeps it unread until its thread opens',
   async (f) => {
@@ -36,11 +51,26 @@ browserTest(
       },
       'the shown root is seen',
     );
-    await page.locator(`[data-action="open-topic"][data-id="${root.id}"] .unread-badge`).waitFor();
+    assert.equal(
+      await page.locator('#messages .message.is-unread-boundary').getAttribute('data-message'),
+      root.id,
+    );
     assert.equal(await dot(page).count(), 1, 'the hidden reply keeps the channel unread');
+    // The opening page counted both root and reply. The seen mark updates
+    // the dot’s description without waiting for a reload.
+    await assertReplyDot(page, root, '1 unread message in this thread');
+    await page.reload();
+    await assertReplyDot(page, root, '1 unread message in this thread');
+    assert.equal(await page.locator('#messages .message.is-unread-boundary').count(), 0);
+    await f.send(f.muse, 'A second hidden reply', {
+      thread_id: root.thread_id,
+      reply_to: root.id,
+    });
+    await assertReplyDot(page, root, '2 unread messages in this thread');
     await topicButton(page, root).click();
     await page.locator(`#topic-messages .message[data-message="${reply.id}"]`).waitFor();
     await dot(page).waitFor({ state: 'hidden' });
+    await topicButton(page, root).locator('.unread-badge').waitFor({ state: 'detached' });
     assert.equal(projectChannel(await unread(f)), undefined);
     await page.locator('#team-link').click();
     await waitForAppIdle(page);

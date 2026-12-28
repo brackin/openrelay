@@ -6,7 +6,7 @@ import { ago } from '../shared/time.js';
 import { $$, el, icon } from '../shared/dom.js';
 import { isRecord } from '../shared/api-client.js';
 import { createTaskRefresh } from './task-refresh.js';
-const TASK_ID = /^tsk_[A-Za-z0-9_-]{1,76}$/;
+export const TASK_ID = /^tsk_[A-Za-z0-9_-]{1,76}$/;
 const TASK_ICONS = {
   task: 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11',
   person: 'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4.5 20a7.5 5.5 0 0 1 15 0',

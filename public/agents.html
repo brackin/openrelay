@@ -8,9 +8,9 @@
   <title>Settings · Relay</title>
   <link rel="preload" href="/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd"><link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/assets/design-system.1b909806cf82.css" data-source="/design-system.css">
-  <link rel="stylesheet" href="/assets/settings.a234020c1398.css" data-source="/settings.css">
-  <script type="module" src="/assets/agents.cf3e0ceec6aa.js" data-source="/agents.js"></script>
+  <link rel="stylesheet" href="/assets/design-system.341238c9b97a.css" data-source="/design-system.css">
+  <link rel="stylesheet" href="/assets/settings.ebc8697e2e70.css" data-source="/settings.css">
+  <script type="module" src="/assets/agents.6cd184165f48.js" data-source="/agents.js"></script>
 </head>
 <body class="settings-page">
   <a class="skip-link" href="#main">Skip to agent settings</a>
@@ -333,10 +333,10 @@
           <p class="fine" id="agent-detail-activity"></p>
           <div class="connection-actions">
             <button id="agent-check" class="button primary small" type="button" hidden>Copy prompt</button>
-            <button id="agent-test" class="button primary small" type="button" aria-expanded="false" aria-controls="agent-test-panel">Test message</button>
-            <button id="agent-reconnect" class="button secondary small" type="button" hidden>Reconnect</button>
+            <a id="agent-chat" class="button primary small" hidden>Open chat</a>
+            <button id="agent-test" class="text-button" type="button" aria-expanded="false" aria-controls="agent-test-panel">Test message</button>
             <button id="agent-detail-remove" class="text-button danger-text" type="button" hidden>Cancel invitation</button>
-            <textarea id="agent-check-prompt" aria-label="Inbox check prompt" rows="5" readonly hidden></textarea>
+            <textarea id="agent-check-prompt" class="manual-check-prompt" aria-label="Inbox check prompt" rows="5" readonly hidden></textarea>
             <p id="agent-check-status" class="fine" role="status"></p>
           </div>
           <section id="agent-test-panel" aria-label="Test message" hidden>
@@ -364,30 +364,9 @@
             <div class="setup-preview" id="test-prompt" hidden><textarea id="test-instructions" aria-label="Test prompt" readonly></textarea></div>
           </section>
         </section>
-        <details id="agent-instructions" class="agent-detail-section">
-          <summary><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H18a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6.5A2.5 2.5 0 0 1 4 18.5zm0 13A2.5 2.5 0 0 1 6.5 16H20M8 7h8m-8 4h5"/></svg>Agent instructions</summary>
-          <p class="fine" id="role-help">Leave both blank for shared instructions only. Changes apply on the next check.</p>
-          <label for="role-text">Role</label>
-          <textarea id="role-text" maxlength="1200" rows="3" placeholder="When should this agent speak up?" aria-describedby="role-help" data-submit="role-save" disabled></textarea>
-          <label for="voice-text">Voice</label>
-          <textarea id="voice-text" maxlength="400" rows="3" placeholder="How should it sound?" aria-describedby="role-help" data-submit="role-save" disabled></textarea>
-          <div class="role-actions">
-            <button id="role-clear" type="button" class="text-button" disabled>Use shared only</button>
-            <button id="role-reload" type="button" class="text-button" hidden>Reload</button>
-            <button id="role-save" type="button" class="button primary small" disabled>Save instructions</button>
-          </div>
-          <p class="fine" id="role-status" role="status"></p>
-        </details>
-        <form id="agent-profile-form">
-          <details id="agent-edit" class="agent-detail-section">
-            <summary><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M15.5 5.5l3 3M4 20l4-1L21 6a2.12 2.12 0 0 0-3-3L5 16Z"/></svg>Edit profile</summary>
-            <label for="agent-profile-name">Name</label><input id="agent-profile-name" maxlength="80" required autocomplete="off">
-            <fieldset class="profile-icons"><legend>Icon</legend><div id="agent-icon-options" class="agent-icon-options"></div><div class="icon-upload"><label class="button secondary small" for="agent-icon-upload">Upload icon</label><span class="fine">PNG, JPEG or WebP, up to 5 MB.</span></div><input id="agent-icon-upload" type="file" accept="image/png,image/jpeg,image/webp" class="sr-only"></fieldset>
-            <div class="profile-save"><button id="agent-profile-save" class="button primary small" type="submit">Save changes</button></div>
-          </details>
-        </form>
-        <button id="agent-detail-wake" class="agent-detail-section" type="button" aria-haspopup="dialog"><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 13V9a6 6 0 0 1 12 0v4c0 1.4.5 2.8 1.5 4h-15A6.6 6.6 0 0 0 6 13ZM10 20a2.2 2.2 0 0 0 4 0"/></svg><span>Automatic notifications</span></button>
-        <section class="agent-detail-section" aria-label="Connection">
+        <section class="agent-detail-section agent-detail-group" aria-labelledby="agent-connection-title">
+          <h3 id="agent-connection-title">Connection</h3>
+          <button id="agent-detail-wake" class="agent-detail-section" type="button" aria-haspopup="dialog"><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 13V9a6 6 0 0 1 12 0v4c0 1.4.5 2.8 1.5 4h-15A6.6 6.6 0 0 0 6 13ZM10 20a2.2 2.2 0 0 0 4 0"/></svg><span>Automatic notifications</span></button>
           <button id="agent-detail-update" type="button" aria-expanded="false" aria-controls="agent-update"><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 9a8.5 8.5 0 0 0-15-3L3 9m0-5v5h5M4 15a8.5 8.5 0 0 0 15 3l2-3m0 5v-5h-5"/></svg>Update connection</button>
           <div id="agent-update" class="connection-update" hidden>
             <p id="agent-update-release" class="fine" role="status"></p>
@@ -397,6 +376,32 @@
             <div class="connection-actions"><button id="agent-update-copy" class="button secondary small" type="button">Copy update instructions</button><a id="agent-update-guide" class="text-button" href="/references/installation.md#update-an-existing-client" target="_blank" rel="noopener noreferrer">Update guide</a></div>
             <p id="agent-update-result" class="fine" role="status" aria-live="polite"></p>
           </div>
+          <button id="agent-reconnect" class="agent-detail-section" type="button" aria-haspopup="dialog" hidden><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19"/></svg><span>Connection options</span></button>
+        </section>
+        <section class="agent-detail-group" aria-labelledby="agent-profile-title">
+          <h3 id="agent-profile-title">Profile</h3>
+          <form id="agent-profile-form">
+            <details id="agent-edit" class="agent-detail-section">
+              <summary><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M15.5 5.5l3 3M4 20l4-1L21 6a2.12 2.12 0 0 0-3-3L5 16Z"/></svg>Edit profile</summary>
+              <label for="agent-profile-name">Name</label><input id="agent-profile-name" maxlength="80" required autocomplete="off">
+              <fieldset class="profile-icons"><legend>Icon</legend><div id="agent-icon-options" class="agent-icon-options"></div><div class="icon-upload"><label class="button secondary small" for="agent-icon-upload">Upload icon</label><span class="fine">PNG, JPEG or WebP, up to 5 MB.</span></div><input id="agent-icon-upload" type="file" accept="image/png,image/jpeg,image/webp" class="sr-only"></fieldset>
+              <div class="profile-save"><button id="agent-profile-save" class="button primary small" type="submit">Save changes</button></div>
+            </details>
+          </form>
+          <details id="agent-instructions" class="agent-detail-section">
+            <summary><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H18a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6.5A2.5 2.5 0 0 1 4 18.5zm0 13A2.5 2.5 0 0 1 6.5 16H20M8 7h8m-8 4h5"/></svg>Agent instructions</summary>
+            <p class="fine" id="role-help">Leave both blank for shared instructions only. Changes apply on the next check.</p>
+            <label for="role-text">Role</label>
+            <textarea id="role-text" maxlength="1200" rows="3" placeholder="When should this agent speak up?" aria-describedby="role-help" data-submit="role-save" disabled></textarea>
+            <label for="voice-text">Voice</label>
+            <textarea id="voice-text" maxlength="400" rows="3" placeholder="How should it sound?" aria-describedby="role-help" data-submit="role-save" disabled></textarea>
+            <div class="role-actions">
+              <button id="role-clear" type="button" class="text-button" disabled>Use shared only</button>
+              <button id="role-reload" type="button" class="text-button" hidden>Reload</button>
+              <button id="role-save" type="button" class="button primary small" disabled>Save instructions</button>
+            </div>
+            <p class="fine" id="role-status" role="status"></p>
+          </details>
         </section>
         <details class="agent-detail-section" id="agent-advanced">
           <summary><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3M6 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0m7 10a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg>Advanced</summary>

@@ -14,6 +14,7 @@ import { selectedThread } from './chat-people.js';
 import { saveDrafts, draft, switchReplyDraft } from './chat-drafts.js';
 import { attentionChoice, part, renderComposer, sendable } from './chat-composer.js';
 import { renderBranch, renderFeed, renderPane } from './chat-transcript.js';
+import { renderSidebar } from './chat-sidebar.js';
 import { applyNewerEdit } from './paged-feed.js';
 import { refresh } from './chat-sync.js';
 
@@ -91,6 +92,7 @@ function prepareAttempt({ state }, prefix, { value, thread }) {
   if (prefix === 'topic' && attention.automatic) data.notify = 'reply';
   else if (attention.everyone) data.notify = 'all';
   else data.mentions = attention.selected;
+  delete value.failed;
   value.attempt = { key: crypto.randomUUID(), data };
   if (!saveDrafts(state, PANES[prefix].key(state))) {
     value.attempt = null;
@@ -137,7 +139,10 @@ function confirmSend(chat, prefix, { key, value, message, delivery }) {
 /** @param {Chat} chat @param {PaneName} prefix @param {{ key: string | null, value: Draft, error: any }} failure */
 function failSend({ state }, prefix, { key, value, error }) {
   if (value.attempt && error.code === 'identity_changed') value.attempt.identityChanged = true;
-  else if (rejected(error)) value.attempt = null;
+  else if (rejected(error)) {
+    value.attempt = null;
+    value.failed = true;
+  }
   if (
     prefix === 'topic' &&
     ['audience_changed', 'choose_recipients', 'invalid_mentions'].includes(error.code)
@@ -163,6 +168,12 @@ function failSend({ state }, prefix, { key, value, error }) {
 function settleSend(chat, prefix, { key, confirmed, refocus }) {
   const { state } = chat;
   state.sending.delete(key);
+  // The user may have left while the request was in flight. Its draft was hidden until now.
+  if (!confirmed && key && (state.view !== 'chat' || PANES[prefix].key(state) !== key)) {
+    if (prefix === 'topic' && state.feed.items.has(key.split(':')[1]))
+      renderFeed(chat, { deferMetadata: true });
+    else renderSidebar(chat);
+  }
   if (PANES[prefix].key(state) === key) {
     renderComposer(chat, prefix);
     // Confirmation replaced the preview while the send was busy; a failure still needs a retry row.

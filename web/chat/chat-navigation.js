@@ -14,7 +14,7 @@ import {
   stillOpen,
   viewingChat,
 } from './chat-state.js';
-import { absorbThread, selectedThread, threadMetadataPath, title } from './chat-people.js';
+import { absorbThread, threadMetadataPath } from './chat-people.js';
 import { saveDrafts } from './chat-drafts.js';
 import { captureFeedPosition } from './chat-scroll.js';
 import {
@@ -25,8 +25,9 @@ import {
   showLoadFailure,
 } from './chat-dom.js';
 import { renderComposer } from './chat-composer.js';
-import { renderFeed, renderHeading } from './chat-transcript.js';
-import { renderSidebar } from './chat-sidebar.js';
+import { renderFeed } from './chat-transcript.js';
+import { renderHeading, renderTopicHeading } from './chat-heading.js';
+import { renderSidebar, setDirectPicker } from './chat-sidebar.js';
 import { loadBranch, loadFeed } from './chat-history.js';
 import { renderWorking } from './chat-working.js';
 import { renderQuestionBanners, showWaiting } from '../inbox/owner-questions.js';
@@ -150,13 +151,7 @@ function keepTranscript(state) {
   if (!rows.length) return;
   for (const row of rows) {
     for (const element of [row, ...row.querySelectorAll('.message')])
-      element.classList.remove(
-        'is-new',
-        'is-unread-boundary',
-        'starts-unread',
-        'is-revealed',
-        'is-open',
-      );
+      element.classList.remove('is-new', 'is-unread-boundary', 'is-revealed', 'is-open');
     for (const label of row.querySelectorAll('.new-message-label')) label.remove();
   }
   state.transcripts.delete(id);
@@ -173,8 +168,9 @@ function keepTranscript(state) {
  * @param {Chat} chat @param {ViewName} view
  * @param {{ selected?: string | null, pending?: Pending | null }} [next]
  */
-function leaveTranscript(chat, view, { selected = chat.state.selected, pending = null } = {}) {
+export function leaveTranscript(chat, view, next = {}) {
   const { state, unread } = chat;
+  const { selected = state.selected, pending = null } = next;
   const changed = state.view !== view;
   saveDrafts(state);
   keepTranscript(state);
@@ -183,6 +179,7 @@ function leaveTranscript(chat, view, { selected = chat.state.selected, pending =
   document.getElementById('first-request')?.remove();
   setView(chat, view);
   state.selection++;
+  setDirectPicker(state, false);
   state.pending = pending;
   state.selected = selected;
   state.feed = emptyFeed(selected);
@@ -424,17 +421,12 @@ function showTopicLoading(chat, focus) {
   $('#topic-panel').hidden = false;
   $('#workspace').classList.add('topic-open');
   setNavigationOpen(false);
+  renderTopicHeading(chat.state);
   if (focus) focusTopicHeading();
   if (opening) chat.motion.slideIn($('#topic-panel'));
   else chat.motion.open($('#topic-panel'));
-  $('#topic-context-name').textContent = '';
-  $('#topic-context-text').textContent = 'Loading original message…';
-  $('button#topic-context').disabled = true;
-  $('#topic-back-label').textContent =
-    'Back to ' + title(chat.state, selectedThread(chat.state, 'topic'));
   $('#topic-root').replaceChildren(el('p', 'history-status', 'Loading replies…'));
   $('#topic-messages').replaceChildren();
-  $('#topic-scroll').classList.remove('starts-unread');
   $('#topic-history-status').textContent = '';
   $('#jump-replies').hidden = true;
   renderComposer(chat, 'topic');

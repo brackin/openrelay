@@ -21,25 +21,6 @@ const isRelease = (version) =>
   version.length <= 100 &&
   /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version);
 
-/** @param {Agent} agent */
-function renderAgentActions(agent) {
-  const archived = Boolean(agent.archived_at),
-    connected = !archived && agent.connection_state === 'connected',
-    disabled = archived || agent.connection_state === 'disabled',
-    invited = !archived && agent.connection_state === 'invited';
-  $('#agent-detail-wake').hidden = $('#agent-detail-update').hidden = !connected;
-  $('#agent-reconnect').hidden = disabled;
-  $('#agent-local-mcp').hidden = disabled;
-  $('#agent-detail-invite').hidden = disabled;
-  $('#agent-detail-remove').hidden = !invited;
-  $('#agent-detail-disable').hidden = archived || (!agent.active && !disabled);
-  $('#agent-detail-archive').hidden = invited;
-  $('#agent-detail-id').textContent = `Agent ID: ${agent.id}`;
-  $('#agent-detail-disable').textContent = agent.active ? 'Disable agent' : 'Enable agent';
-  $('#agent-detail-archive').textContent = archived ? 'Restore agent' : 'Archive agent';
-  return connected;
-}
-
 export class AgentDetails {
   dialog = $('dialog#agent-dialog');
   /** @type {Agent|null} */ detailAgent = null;
@@ -112,12 +93,7 @@ export class AgentDetails {
       return;
     }
     this.detailAgent = agent;
-    renderAgentFacts(agent);
-    this.renderAgentControls(agent);
-  }
-  /** @param {Agent} agent */
-  renderAgentControls(agent) {
-    const connected = renderAgentActions(agent);
+    const connected = renderAgentFacts(agent);
     if (!$('#agent-update').hidden) {
       if (connected) this.renderConnectionUpdate();
       else this.resetConnectionUpdate();
@@ -300,6 +276,10 @@ export class AgentDetails {
     on('#agent-detail-remove', () => this.removeUnused());
     on('#agent-detail-close', () => this.close());
     on('#agent-check', () => this.editableAgent && copyInboxPrompt(this.editableAgent));
+    on('#agent-chat', (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (!this.editableAgent || !this.agentInstructions.mayClose()) event.preventDefault();
+    });
     on('#agent-reconnect', () => this.reconnect());
     on('#agent-local-mcp', () => this.reconnect('stdio'));
     on('#agent-detail-invite', () => this.reconnect('invite'));

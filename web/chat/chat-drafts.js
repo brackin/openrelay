@@ -5,6 +5,7 @@
 /** @import { Draft } from '../types.js' */
 /** @import { ChatState, PaneName } from './chat-state.js' */
 import { retryKey } from '../shared/api-client.js';
+import { hasVisibleText } from '../../scripts/shared/message-text.mjs';
 import { PANES } from './chat-state.js';
 import { clearDraftGroups, draftGroupPrefix } from './draft-store.js';
 
@@ -22,6 +23,38 @@ function hasContent(value) {
 /** An empty, explicitly targeted reply must still survive a reload. @param {Draft} value */
 export function hasDraft(value) {
   return Boolean(value.anchor) || hasContent(value);
+}
+// Only report text a person could send. Choosing recipients or a reply target alone also
+// creates a saved draft, but there is no unfinished message to return to in those cases.
+/** @param {ChatState} state @param {string} key */
+export function draftLabel(state, key) {
+  const value = state.drafts.get(key);
+  if (!value || state.sending.has(key) || !hasVisibleText(value.text)) return '';
+  if (value.attempt || value.needsReview) return 'Unconfirmed';
+  return value.failed ? 'Not sent' : 'Draft';
+}
+// Only show replies the matching topic will actually restore. Parked drafts need a
+// specific reply target, and older drafts may lack a channel.
+/** @param {string} key @param {Draft} value */
+function draftConversation(key, value) {
+  const [kind, id, parked] = key.split(':');
+  if (parked) return;
+  if (kind === 'thread') return id;
+  if (kind === 'topic') return value.attempt?.data.thread_id || value.topicThreadId;
+}
+// One pass for the entire sidebar. A problem sending takes priority over an ordinary draft.
+/** @param {ChatState} state */
+export function conversationDraftLabels(state) {
+  /** @type {Map<string, string>} */
+  const labels = new Map();
+  for (const [key, value] of state.drafts) {
+    if (!value.text) continue;
+    const thread = draftConversation(key, value);
+    if (!thread) continue;
+    const label = draftLabel(state, key);
+    if (label && (label !== 'Draft' || !labels.has(thread))) labels.set(thread, label);
+  }
+  return labels;
 }
 // A topic and its parked replies change together. Keep that move in one storage write.
 /** @param {ChatState} state @param {string | null} edited */

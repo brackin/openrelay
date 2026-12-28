@@ -13,7 +13,6 @@ import {
   stillWorking,
   workingEntries,
   workingFor,
-  workingNames,
   workingLabel,
   workingSentence,
 } from './working-agents.js';
@@ -67,65 +66,64 @@ function paintFace(state, face, agent) {
   face.dataset.face = key;
   face.replaceChildren(profileIcon(person));
 }
-/**
- * The agents at work, as one row laid out like the message to come: the first agent's avatar where
- * a message's avatar sits, with a second face, or a count of the others, at its corner; then their
- * names above the activity ring, status and elapsed time. The status region reads one sentence.
- */
+// Keep one live announcement per pane. The visible clocks tick separately and only
+// the first agent gets an animated mark, even as the group grows or shrinks.
+const MAX_ROWS = 3;
 function workingLine() {
-  const line = el('div', 'working-line'),
-    row = el('div', { class: 'working-row', 'aria-hidden': 'true' }),
-    faces = el('span', 'working-faces'),
-    status = el('span', 'working-status'),
-    copy = el('span', 'working-copy');
-  faces.append(el('span', 'working-avatar'), el('span', 'working-companion'));
-  status.append(openrelayMark(), el('span', 'working-label'), el('span', 'working-elapsed'));
-  copy.append(el('strong', 'working-name'), status);
-  row.append(faces, copy);
-  line.append(row, el('span', 'sr-only working-announcement'));
+  const line = el('div', 'working-line');
+  line.append(
+    el('div', { class: 'working-rows', 'aria-hidden': 'true' }),
+    el('span', { class: 'working-more', 'aria-hidden': 'true' }),
+    el('span', 'sr-only working-announcement'),
+  );
   return line;
 }
 
-/** @param {ChatState} state @param {HTMLElement} row @param {WorkingAgent[]} agents */
-function fillFaces(state, row, agents) {
-  paintFace(state, $('.working-avatar', row), agents[0]);
-  const corner = $('.working-companion', row);
-  corner.hidden = agents.length === 1;
-  if (agents.length === 2) return paintFace(state, corner, agents[1]);
-  const count = String(agents.length - 1);
-  if (corner.dataset.face === count) return;
-  corner.dataset.face = count;
-  if (corner.hidden) corner.replaceChildren();
-  else corner.replaceChildren(el('span', 'working-count', '+' + count));
-}
-/**
- * Brings the line up to date for these agents, earliest pickup first: faces, names, the longest
- * time at work, and, under the transcript when every one works in a thread, where they are.
- * @param {Chat} chat @param {HTMLElement} line
- * @param {{ agents: WorkingAgent[], now: number, prefix: PaneName }} filling
- */
-function fillLine({ state }, line, { agents, now, prefix }) {
-  const row = $('.working-row', line),
-    names = agents.map((agent) => agentName(state, agent));
-  row.dataset.agents = agents.map((agent) => agent.id).join(' ');
-  fillFaces(state, row, agents);
-  setText($('.working-name', row), workingNames(names));
-  setText(
-    $('.working-elapsed', row),
-    workingFor(now - Math.min(...agents.map((agent) => agent.pickedAt))),
-  );
-  setText(
-    $('.working-label', row),
-    prefix === 'main' && agents.every((agent) => agent.topic)
-      ? 'Replying in a thread…'
-      : workingLabel(agents),
-  );
-  const status = agents.length === 1 ? agents[0].status : null;
-  setText($('.working-announcement', line), workingSentence(names) + (status ? ': ' + status : ''));
+/** @param {boolean} first */
+function workingRow(first) {
+  const row = el('div', 'working-row'),
+    status = el('span', 'working-status'),
+    copy = el('span', 'working-copy');
+  if (first) status.append(openrelayMark());
+  status.append(el('span', 'working-label'), el('span', 'working-elapsed'));
+  copy.append(el('strong', 'working-name'), status);
+  row.append(el('span', 'working-avatar'), copy);
+  return row;
 }
 
-/** @param {Chat} chat @param {HTMLElement} line @param {(change: () => void) => void} hold */
-function fadeLine(chat, line, hold) {
+/** @param {ChatState} state @param {HTMLElement} line
+ * @param {{ agents: WorkingAgent[], now: number, prefix: PaneName }} filling */
+function fillLine(state, line, { agents, now, prefix }) {
+  const rows = $('.working-rows', line),
+    visible = agents.slice(0, MAX_ROWS),
+    extra = agents.length - visible.length;
+  while (rows.childElementCount > visible.length) rows.lastElementChild?.remove();
+  while (rows.childElementCount < visible.length) rows.append(workingRow(!rows.childElementCount));
+  const names = visible.map((agent) => agentName(state, agent));
+  for (const [index, agent] of visible.entries()) {
+    const row = rows.children[index];
+    paintFace(state, $('.working-avatar', row), agent);
+    setText($('.working-name', row), names[index]);
+    setText($('.working-elapsed', row), workingFor(now - agent.pickedAt));
+    setText($('.working-label', row), workingLabel(agent, prefix));
+  }
+  setText($('.working-more', line), extra ? '+' + extra + ' more working' : '');
+  const speech = visible.some((agent) => agent.status)
+    ? visible
+        .map(({ status }, i) => workingSentence([names[i]]) + (status ? ': ' + status : ''))
+        .join('. ')
+    : workingSentence(names);
+  setText($('.working-announcement', line), speech + (extra ? '. ' + extra + ' more working' : ''));
+}
+
+/** @param {Chat} chat @param {HTMLElement} line
+ * @param {{hold: (change: () => void) => void, immediate: boolean}} options */
+function removeLine(chat, line, { hold, immediate }) {
+  if (immediate) {
+    chat.motion.stop(line);
+    hold(() => line.remove());
+    return;
+  }
   if (line.dataset.leaving) return;
   // A cancelled fade can finish after the same line starts leaving again.
   const token = String(Date.now() + Math.random());
@@ -149,11 +147,7 @@ function paintLine(chat, prefix, { agents, key, render, quiet, now }) {
   const hold = (change) =>
     render === prefix ? change() : keepPlace($(pane.scroll), pane.row, change);
   if (!agents.length) {
-    if (!line) return;
-    if (render === prefix || !same) {
-      chat.motion.stop(line);
-      hold(() => line.remove());
-    } else fadeLine(chat, line, hold);
+    if (line) removeLine(chat, line, { hold, immediate: render === prefix || !same });
     return;
   }
   const next = line || workingLine();
@@ -161,11 +155,18 @@ function paintLine(chat, prefix, { agents, key, render, quiet, now }) {
     delete next.dataset.leaving;
     chat.motion.stop(next);
   }
-  fillLine(chat, next, { agents, now, prefix });
-  if (!line) {
-    hold(() => slot.append(next));
-    if (same && !quiet) chat.motion.surface(next);
-  }
+  const fill = () => fillLine(chat.state, next, { agents, now, prefix });
+  // Only a change to the row count can affect height. A clock tick must never
+  // measure the transcript or move a reader.
+  const size = String(Math.min(MAX_ROWS + 1, agents.length));
+  if (next.dataset.size === size) return fill();
+  hold(() => {
+    next.dataset.size = size;
+    next.classList.toggle('working-group', agents.length > 1);
+    fill();
+    if (!line) slot.append(next);
+  });
+  if (!line && same && !quiet) chat.motion.surface(next);
 }
 // "Muse is replying…" beside a closed thread's reply link while its agents work there. It takes
 // the place of the last reply's time.
@@ -234,7 +235,7 @@ export function renderWorking(chat, { quiet = false, render } = {}) {
   }
   paintReplyLinks(chat, shown.links);
   scheduleTick(chat, now, {
-    lines: [...shown.main, ...shown.topic],
+    lines: [...shown.main.slice(0, MAX_ROWS), ...shown.topic.slice(0, MAX_ROWS)],
     all: agents,
   });
 }

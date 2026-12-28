@@ -51,10 +51,11 @@ browserTest(
       assert.equal(
         await page
           .locator(
-            '#messages :is([data-send-key], .is-new, .new-message-label, .new-messages-divider, .starts-unread, .is-unread-boundary)',
+            '#messages :is([data-send-key], .is-new, .new-message-label, .is-unread-boundary)',
           )
           .count(),
         0,
+        'the cached transcript has no send attempt, unread dots or arrival announcements',
       );
       const gap = await page
         .locator('#message-scroll')

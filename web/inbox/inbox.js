@@ -2,7 +2,7 @@
 // Human Inbox: messages addressed to the signed-in human, with Unread/All filters, bounded
 // paging, Mark all read and opening the exact message in chat.
 import { getChatMotion } from '../chat/chat-motion.js';
-import { $, $$, button, el, reconcileChildren, setText } from '../shared/dom.js';
+import { $, $$, button, el, icon, reconcileChildren, setText } from '../shared/dom.js';
 import { messageTime } from '../shared/time.js';
 import { dayDividers } from '../chat/chat-dom.js';
 import { addEarlier, markNotifications, readNotifications } from './notification-page.js';
@@ -21,11 +21,13 @@ const LIMIT = 100;
 const FILTERS = {
   unread: {
     title: 'You’re all caught up',
+    noMessages: 'No unread messages',
     empty: 'New messages sent to you will appear here.',
     limit: 'Showing the latest 100 unread messages. Read these to reveal earlier messages.',
   },
   all: {
     title: 'Your inbox is ready',
+    noMessages: 'No messages yet',
     empty: 'Direct messages and channel updates addressed to you will appear here.',
     limit: 'Showing the latest 100 messages.',
   },
@@ -63,7 +65,12 @@ function earlierUpdates(rows, title) {
   const group =
     rows[0].closest('details') || rows.at(-1)?.closest('details') || el('details', 'inbox-updates');
   const summary = group.querySelector('summary') || el('summary');
-  setText(summary, `${rows.length} earlier updates in ${title}`);
+  if (!summary.firstElementChild) {
+    const chevron = icon('m4.5 3 3 3-3 3', '0 0 12 12');
+    chevron.classList.add('disclosure-chevron');
+    summary.append(chevron, el('span'));
+  }
+  setText($('span', summary), `${rows.length} earlier updates in ${title}`);
   if (rows.some((row) => row === document.activeElement)) group.open = true;
   reconcileChildren(group, [summary, ...rows]);
   return group;
@@ -243,7 +250,7 @@ export class Inbox {
 
   /** @param {string} id */
   rowFor(id) {
-    const row = button('', 'inbox-item', async () => {
+    const row = button('', 'inbox-row inbox-item', async () => {
       const current = this.page?.items.find((item) => item.id === id);
       if (!current) return;
       const owner = this.identity;
@@ -286,14 +293,22 @@ export class Inbox {
     find('.inbox-retry').hidden = !error || Boolean(loading) || marking;
   }
 
+  // Finishing the unread list doesn't mean every question has been answered.
+  renderEmptyCopy() {
+    const empty = this.find('.inbox-empty'),
+      copy = FILTERS[this.filter],
+      hasQuestion = !this.find('#waiting-preview').hidden;
+    empty.classList.toggle('has-question', hasQuestion);
+    setText($('h2', empty), copy.title);
+    setText($('p', empty), hasQuestion ? copy.noMessages : copy.empty);
+  }
+
   /** @param {string} error @param {number} shown */
   renderFooter(error, shown) {
     const { page, filter, loading, find } = this;
     const capped = Boolean(page?.has_more) && shown >= LIMIT;
-    const empty = find('.inbox-empty');
-    empty.hidden = !page || Boolean(loading) || Boolean(error) || shown > 0;
-    setText($('h2', empty), FILTERS[filter].title);
-    setText($('p', empty), FILTERS[filter].empty);
+    find('.inbox-empty').hidden = !page || Boolean(loading) || Boolean(error) || shown > 0;
+    this.renderEmptyCopy();
     const more = find('button.inbox-more');
     more.hidden = !page?.has_more || capped;
     more.disabled = Boolean(loading);

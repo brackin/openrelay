@@ -31,12 +31,14 @@
   margin: 0;
   padding: var(--space-3);
 }
-/* Reserve color for unread messages. The selected row stays a shade deeper than hover. */
+/* Hover and a temporary jump highlight share one surface. */
 .topic-entry,
+#topic-root > .message,
 #topic-messages > .message {
   isolation: isolate;
 }
 .topic-entry:after,
+#topic-root > .message:after,
 #topic-messages > .message:after {
   content: '';
   position: absolute;
@@ -59,9 +61,8 @@
 #topic-messages > .message:focus-within:after {
   background: var(--wash-soft);
 }
-.topic-entry.is-open:after,
-.topic-entry.is-open:hover:after {
-  background: var(--selected);
+#topic-root > .message:after {
+  inset: calc(-1 * var(--space-1));
 }
 .message {
   position: relative;
@@ -192,11 +193,28 @@
   padding: 0;
   border: 0;
 }
-.message.is-targeted,
-#topic-messages > .message.is-targeted {
-  border-radius: var(--radius-sm);
+/* A message link focuses the row. The automatic outline would follow its
+   floating buttons, obscuring the line just above the destination. */
+.message:focus-visible {
+  outline: none;
+}
+:is(#topic-messages, #topic-root) > .message.is-targeted:after,
+#messages .topic-entry:has(> .message.is-targeted):after {
   background: var(--highlight);
-  box-shadow: 0 0 0 4px var(--highlight);
+}
+:is(#topic-messages, #topic-root) > .message:focus-visible:after,
+#messages .topic-entry:has(> .message:focus-visible):after {
+  /* Point to the row without framing it or its floating actions. */
+  background-image: linear-gradient(var(--muted), var(--muted));
+  background-repeat: no-repeat;
+  background-size: 3px 55%;
+  background-position: left center;
+}
+@media (forced-colors: active) {
+  .message:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 .message-text {
   max-width: 76ch;
@@ -439,8 +457,7 @@ ol.message-list > li::marker {
 .source-label,
 .reply-count-label,
 .reply-last,
-.topic-context span,
-#reply-target-name {
+.topic-context span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

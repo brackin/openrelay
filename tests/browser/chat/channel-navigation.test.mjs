@@ -27,6 +27,7 @@ browserTest(
       'page',
     );
     assert.equal(await page.locator('#team-link').getAttribute('aria-current'), 'false');
+    assert.equal(await page.locator('#team-link .draft-label').innerText(), 'Draft');
     assert.equal(await page.locator('#thread-kind').innerText(), 'Channel');
     for (const name of ['Owner', 'Muse', 'Grok Bot', 'Codex'])
       assert.match(await page.locator('#thread-members').innerText(), new RegExp(name));
@@ -82,11 +83,14 @@ browserTest(
     await page.waitForFunction(
       () => document.querySelector('#main-message').value === 'Team draft stays here',
     );
+    assert.equal(await page.locator('#team-link .draft-label').count(), 0);
+    assert.equal(await page.locator('#custom-channels .draft-label').innerText(), 'Draft');
     assert.equal(new URL(page.url()).hash, '');
     await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
     await page.waitForFunction(
       () => document.querySelector('#main-message').value === 'Projects draft stays here',
     );
+    assert.equal(await page.locator('#custom-channels .draft-label').count(), 0);
     assert.equal(new URL(page.url()).hash, '#thread=thr_channel_projects');
     const direct = await f.send(muse, 'Private follow-up', {
       to: [owner.principal.id],

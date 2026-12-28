@@ -319,8 +319,6 @@ body:has(#workspace:not([hidden])) > #main {
 .history-status.is-loading,
 .message.is-continuation:not(.is-unread-boundary) .message-meta > strong,
 .reply-count:not(.has-replies) .reply-count-label,
-.message-day-divider + .new-messages-divider,
-#topic-messages > .new-messages-divider:first-child,
 .send-button .send-label {
   position: absolute;
   width: 1px;
@@ -334,7 +332,17 @@ body:has(#workspace:not([hidden])) > #main {
 .history-status.is-loading {
   margin: -1px;
 }
-.thread-when {
+.thread-time {
+  display: none;
+}
+@media (width >= 800px) {
+  /* The compact agent row announces activity. Its preview stays in the tooltip. */
+  .thread-activity ~ .thread-preview {
+    display: none;
+  }
+}
+.thread-when,
+.thread-time {
   flex-shrink: 0;
   color: var(--muted);
   font-size: var(--text-xs);
@@ -343,6 +351,19 @@ body:has(#workspace:not([hidden])) > #main {
 }
 .thread-when:empty {
   display: none;
+}
+.draft-label {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.draft-label.is-warning {
+  color: var(--warning);
+}
+.team-link > .conversation-unread {
+  order: 1;
 }
 .avatar {
   width: 32px;

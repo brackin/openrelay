@@ -111,7 +111,7 @@ test('time at work reads in whole seconds, then minutes and seconds', () => {
   assert.equal(workingSentence(['Muse', 'Grok Bot'], 'replying'), 'Muse and Grok Bot are replying');
 });
 
-test('an agent’s own status replaces “Working” when it alone works', () => {
+test('each agent’s own status replaces only its “Working” label', () => {
   const threads = workingEntries(
     {
       ...response,
@@ -129,14 +129,17 @@ test('an agent’s own status replaces “Working” when it alone works', () =>
     [grok] = threads.get('thr_dm');
   assert.equal(muse.status, 'Comparing flight options');
   assert.equal(grok.status, null, 'an empty status is none');
-  assert.equal(workingLabel([muse]), 'Comparing flight options…');
+  assert.equal(workingLabel(muse), 'Comparing flight options…');
   assert.equal(
-    workingLabel([{ ...muse, status: 'Checking the calendar...' }]),
+    workingLabel({ ...muse, status: 'Checking the calendar...' }),
     'Checking the calendar…',
   );
-  assert.equal(workingLabel([{ ...muse, status: 'Almost there!' }]), 'Almost there!');
-  assert.equal(workingLabel([grok]), 'Working');
-  assert.equal(workingLabel([muse, grok]), 'Working', 'several agents keep the plain label');
+  assert.equal(workingLabel({ ...muse, status: 'Almost there!' }), 'Almost there!');
+  assert.equal(workingLabel(grok), 'Working');
+  const reply = { ...grok, topic: 'root' };
+  assert.equal(workingLabel(reply, 'main'), 'Replying in a thread…');
+  assert.equal(workingLabel(reply, 'topic'), 'Working');
+  assert.equal(workingLabel({ ...reply, status: 'Checking' }, 'main'), 'Checking…');
   // A server without the field means no status.
   assert.equal(workingEntries(response, 0).get('thr_team')[0].status, null);
 });

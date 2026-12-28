@@ -9,7 +9,7 @@ import { unauthorized } from '../shared/api-client.js';
 import { exchangeKey, restoreAccount } from '../shared/browser-session.js';
 import { wireSignOut } from '../shared/sign-out.js';
 import { $, setPageTitle } from '../shared/dom.js';
-import { PANE_NAMES, identityState, messageRoute, paused } from './chat-state.js';
+import { PANE_NAMES, agentRoute, identityState, messageRoute, paused } from './chat-state.js';
 import { absorbPeople, avatar } from './chat-people.js';
 import { resetPresence } from './chat-presence.js';
 import { stopWorking } from './chat-working.js';
@@ -17,8 +17,9 @@ import { loadDrafts, saveDrafts } from './chat-drafts.js';
 import { setError, setHistoryStatus } from './chat-dom.js';
 import { part } from './chat-composer.js';
 import { setNavigationOpen, showEntryView } from './chat-navigation.js';
+import { setDirectPicker } from './chat-sidebar.js';
 import { refresh, requestChanges, stopLive } from './chat-sync.js';
-import { blankHeading } from './chat-transcript.js';
+import { blankHeading } from './chat-heading.js';
 import { renderQuestions } from '../inbox/owner-questions.js';
 
 /** @param {Chat} chat @param {any} error */
@@ -44,6 +45,10 @@ function startIdentity(chat, me, selected = null) {
     selection: state.selection + 1,
     branchSelection: state.branchSelection + 1,
   });
+  chat.actions.refreshComposerHints();
+  $('#reply-target').hidden = true;
+  $('#reply-target-name').textContent = '';
+  $('#reply-excerpt').textContent = '';
   for (const component of [chat.badge, chat.inbox, chat.tasks, chat.taskCards])
     component.setIdentity(me);
   renderQuestions(chat);
@@ -56,6 +61,8 @@ function leave(chat, { discardDrafts = false } = {}) {
   $('dialog#channel-dialog').close();
   $('dialog#search-dialog').close();
   $('dialog#sign-out-dialog').close();
+  setDirectPicker(state, false);
+  $('select#dm-person').value = '';
   $('input#search-input').value = '';
   chat.motion.reset();
   chat.liveUpdates.stop();
@@ -166,7 +173,7 @@ export async function boot(chat, hash = location.hash) {
     location.replace('/manage.html' + hash);
     return;
   }
-  state.pending = {
+  state.pending = agentRoute(params) ?? {
     taskId: params.get('task'),
     view: params.get('view'),
     thread: params.get('thread'),

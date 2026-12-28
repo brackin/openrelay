@@ -66,7 +66,7 @@ export function agentStatus(agent, loaded = state.statusLoaded) {
     return { label: 'Archived', help: 'Hidden from active lists. Past messages are kept.' };
   if (!connected) {
     if (agent.connection_state === 'disabled')
-      return { label: 'Disabled', help: 'Enable this agent under Advanced, then reconnect it.' };
+      return { label: 'Disabled', help: 'Enable, then reconnect to restore access.' };
     if (agent.connection_state === 'invited')
       return {
         label: 'Setup not finished',
