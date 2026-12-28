@@ -53,6 +53,46 @@ test('MCP context reads enroll once per tool and leave channel rosters to the HT
   }
 });
 
+test('managed MCP wakes skip reserved inputs before pagination and keep them available for recovery', async (t) => {
+  const f = await conversationFixture(t);
+  const send = () => f.createMessage({ to: [f.a.id] }, { key: f.owner.key });
+  const first = await send(),
+    second = await send(),
+    third = await send(),
+    fourth = await send();
+  const attempt = crypto.randomUUID();
+  const messages = [first, third].map(({ id }) => ({ message_id: id, revision: 0 }));
+  const claim = await tool(f, 'claim_delivery', { attempt, messages });
+  assert.deepEqual(
+    claim.items.map((row) => row.state),
+    ['claimed', 'claimed'],
+  );
+  const options = { attention_only: true, managed: true, limit: 1 };
+  const { inbox } = await tool(f, 'start', options);
+  assert.equal(inbox.claims, true);
+  assert.equal(inbox.items[0].id, second.id);
+  assert.equal(inbox.has_more, true);
+  const next = await tool(f, 'check_inbox', { ...options, after: inbox.next_cursor });
+  assert.equal(next.claims, true);
+  assert.equal(next.items[0].id, fourth.id);
+  assert.equal(next.has_more, false);
+  const reads = f.db
+    .prepare('SELECT message_seq FROM message_reads WHERE principal_id=? ORDER BY message_seq')
+    .all(f.a.id);
+  assert.deepEqual(
+    reads.map((row) => row.message_seq),
+    [second.seq, fourth.seq],
+  );
+  const recovery = (await tool(f, 'start', { attention_only: true })).inbox;
+  assert.equal(recovery.claims, undefined);
+  assert.deepEqual(
+    recovery.items.map((m) => m.id),
+    [first.id, second.id, third.id, fourth.id],
+  );
+  const resumed = await tool(f, 'claim_delivery', { action: 'resume', attempt, messages });
+  assert.deepEqual(resumed, claim);
+});
+
 test('a missing policy records neither setup progress nor message retrieval before retry', async (t) => {
   const f = await conversationFixture(t);
   const message = await f.createMessage({ to: [f.a.id] }, { key: f.owner.key });

@@ -85,6 +85,12 @@ function wakeContext(caller: SignedIn, since: number | undefined) {
   };
 }
 
+export const managedInbox = z
+  .boolean()
+  .optional()
+  .describe(
+    'Skip reserved inputs on a fresh wake. Keep true while paging. Omit for recovery. Reading never claims work.',
+  );
 const inboxArgs = {
   ...toolPage,
   ...toolCompact,
@@ -95,6 +101,7 @@ const inboxArgs = {
       'Include quiet task hints (default true). Use false on subsequent pages of one inbox scan; reactions are unchanged.',
     ),
   attention_only: z.boolean().optional(),
+  managed: managedInbox,
   reaction_after: toolWideCursor.optional(),
   reaction_limit: z.int().min(1).max(50).optional(),
 };
@@ -102,6 +109,7 @@ const inboxArgs = {
 // cursor so agents that keep none don't see the API's full twenty on every read.
 export function inboxRequest(args: z.output<z.ZodObject<typeof inboxArgs>>) {
   return {
+    managed: args.managed === true,
     query: {
       ...pageQuery(args, 10),
       include_acked: '0',

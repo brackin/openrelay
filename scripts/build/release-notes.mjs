@@ -14,6 +14,9 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'Use managed:true on MCP start and check_inbox or --managed on CLI start and inbox to skip reserved deliveries, and omit it to recover interrupted work.',
+      'If a turn ACK returns new_attention:true, finish the page and check once more for fresh work before leaving the wake.',
+      'Continue with a fresh pickup after receiver/next returns limited, since one request can now settle up to 64 over-budget inputs.',
       'Let the native listener send its keyed final reply and matching ACK together, and keep acknowledging ordinary replies separately.',
       'Reinstall systemd listeners to restart the watch after one second and preserve the configured Hermes, OpenCode and OpenClaw paths.',
       'Send independent task and reaction lookups together over local MCP to run up to four at once and receive replies in request order.',

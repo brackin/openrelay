@@ -29,6 +29,17 @@ test('both help pages describe delivery and their own setup options', () => {
   assert.match(client, /OPENRELAY_IDEMPOTENCY_KEY/);
 });
 
+test('hosted workers can discover fresh and recovery reads from ACK help', () => {
+  const ack = cliHelp(['ack', '--help']);
+  assert.match(ack, /new_attention:true/);
+  assert.match(ack, /start --attention-only --managed outside OPENRELAY_TURN/);
+  for (const command of ['start', 'inbox']) {
+    const help = cliHelp([command, '--help']);
+    assert.match(help, /\[--managed\]/);
+    assert.match(help, /Omit it for reconciliation/);
+  }
+});
+
 test('help flags take precedence over positional arguments and scope the response', () => {
   for (const args of [
     ['invite', 'create', '--help'],

@@ -89,6 +89,7 @@ async function fixture(t) {
           'Content-Type': 'application/json',
           Accept: 'application/json, text/event-stream',
           ...(modern ? { 'MCP-Method': method, 'MCP-Protocol-Version': '2026-07-28' } : {}),
+          ...(modern && method === 'tools/call' ? { 'MCP-Name': params.name } : {}),
         },
         body: JSON.stringify({
           jsonrpc: '2.0',
@@ -158,6 +159,18 @@ for (const modern of [false, true])
     const tools = await f.rpc('tools/list', {}, { modern });
     assert.ok(tools.data.result.tools.some((tool) => tool.name === 'send_message'));
     assert.ok(tools.data.result.tools.some((tool) => tool.name === 'add_reaction'));
+    assert.equal(tools.data.result.ttlMs, modern ? 60_000 : undefined);
+    assert.equal(tools.data.result.cacheScope, modern ? 'private' : undefined);
+    assert.equal(discovery.data.result.ttlMs, modern ? 0 : undefined);
+    const context = { name: 'get_context', arguments: {} };
+    for (const id of ['a', 'b']) {
+      const { data } = await f.rpc('tools/call', context, { modern, key: 'key-' + id });
+      assert.equal(data.result.structuredContent.me.id, id);
+      assert.equal(data.result.ttlMs, undefined);
+      assert.equal(data.result.cacheScope, undefined);
+    }
+    await expectStatus(401, f.rpc('tools/list', {}, { modern, key: 'invalid' }));
+    await expectStatus(403, f.rpc('tools/call', context, { modern, key: 'key-owner' }));
     await expectStatus(403, f.rpc('events/list', {}, { modern, key: 'key-owner' }));
     await expectStatus(401, f.rpc('events/list', {}, { modern, key: 'invalid' }));
   });

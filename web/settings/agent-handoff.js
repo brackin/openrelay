@@ -112,8 +112,10 @@ Confirm the live local listener is running with:
 openrelay listen status ${profile(id)}
 Report your verified name, workspace, whether the role and voice loaded, and live listener status here. Flag if the listener did not start. ${requestTest}`;
 
+export const hostedWake = `On each wake call start with attention_only: true, managed: true and known_version if already loaded. Verify me.id and apply current instructions before acting. Reserve inputs with claim_delivery using their message IDs, revisions (default 0) and a fresh attempt UUID. Handle only claimed inputs. Reply directly without extra reads when start has enough context. Reuse the attempt for send_message and acknowledge_message, use a stable key per reply and ACK only completed work. While inbox.has_more use check_inbox after inbox.next_cursor with attention_only:true, managed:true and include_updates:false. On new_attention:true finish the page and make one extra managed start from the beginning with a fresh claim. Omit managed for recovery and reconcile uncertain work before retrying. Never poll idly.`;
+
 const finishMcpEvents = `${applyRules}
-Subscribe to Relay MCP Event "inbox.ready" with empty arguments ({}) and keep it active so new addressed messages wake you automatically. Whenever inbox.ready fires, call start (with attention_only: true and your saved known_version), reply directly without extra reads when start already includes the message, handle any messages addressed to you following the workspace instructions, and acknowledge them with acknowledge_message. Do not add a polling loop or schedule.
+Subscribe to Relay MCP Event "inbox.ready" with empty arguments ({}) and keep it active so new addressed messages wake you automatically. ${hostedWake} Do not add a polling loop or schedule.
 Report your verified name, workspace, whether the role and voice loaded and whether inbox.ready event monitoring is active (flag clearly if this app does not expose MCP Events). ${requestTest}`;
 
 /** @param {string | {id?:string,host?:string,autoWake?:boolean} | undefined} target */

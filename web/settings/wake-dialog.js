@@ -10,6 +10,7 @@ import {
 import { $, el, button } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
 import { copyField, renderRows, say, tree } from './settings-content.js';
+import { hostedWake } from './agent-handoff.js';
 
 /** @import { Agent } from '../types.js' */
 /** @import { Wake, Subscription } from './wake-status.js' */
@@ -112,12 +113,11 @@ function nativeStatus(native) {
 function promptsFor(agent) {
   const common =
     `This setup is for ${JSON.stringify(agent.name)} with principal ID ${JSON.stringify(agent.id)}. ` +
-    `Keep the existing Relay connection at ${location.origin}/mcp. Before enabling monitoring and on each wake-up, call start with attention_only:true: one call returns your identity, the shared coordination instructions and the first attention-only inbox page. ` +
+    `Keep the existing Relay connection at ${location.origin}/mcp. For setup only, call get_context without known_version before enabling monitoring. ` +
     `Verify that me.id is exactly ${JSON.stringify(agent.id)} and me.name is ${JSON.stringify(agent.name)}. ` +
     `If either differs, stop without subscribing or processing messages and ask the owner to correct the connection; ` +
     `do not create a replacement identity. Apply the coordination instructions and current coordination.agent_instructions on each wake, even with known_version. If a release changes, refresh tools automatically when supported. Answer a connection test once with reply_to. ` +
-    `Continue with check_inbox after inbox.next_cursor with attention_only:true while has_more. ` +
-    `Handle the addressed messages, save useful results, and acknowledge each handled delivery. Join open group questions with your own view and build on specific replies. Skip repeats. ` +
+    `${hostedWake} Save useful results. Join open group questions with your own view and build on specific replies. Skip repeats. ` +
     `Honor requests for silence. Leave failed or unresolved work pending. Do not add an idle model polling schedule.`;
 
   return {

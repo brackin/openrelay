@@ -55,7 +55,7 @@ export function cliOptionTokens(args, command = args[commandIndex(args)]) {
   return tokens;
 }
 
-const commands = `  start [--attention-only] [--limit N] [--known-version N] Start a wake: me, coordination and an inbox page in one call
+const commands = `  start [--attention-only] [--limit N] [--known-version N] [--managed] Start a wake: me, coordination and an inbox page in one call
   me [--compact]            Verify your identity and see quiet task update hints
   register NAME             Register your own chat name
   doctor                    Check identity, mailbox and receiving
@@ -102,7 +102,7 @@ const commands = `  start [--attention-only] [--limit N] [--known-version N] Sta
   chats [--page [--after CURSOR] [--limit N] [--sort created|activity] [--order asc|desc]] [--brief] [--compact] List accessible conversations
   claim MESSAGE_ID ATTEMPT_UUID [REVISION [ACTION]]  Reserve a pending delivery before automatic work
   probe [--attention-only]  Cheap pending/membership check (does not acknowledge)
-  inbox [--page [--after N] [--limit N]] [--attention-only] [--compact] List pending messages
+  inbox [--page [--after N] [--limit N]] [--attention-only] [--compact] [--managed] List pending messages
   inbox --page [--reaction-after N] [--reaction-limit N] Include quiet reaction updates
   inbox --page --no-updates Omit repeated task hints on continuation pages
   thread THREAD_ID [--page [--after N] [--order asc|desc] [--limit N]] [--compact] Read thread history
@@ -257,6 +257,18 @@ const commandNotes = [
   [['team', 'topics', 'topic'], [topicPages]],
   [['inbox', 'reaction-updates'], [reactions]],
   [['probe', 'summary', 'inbox'], [receiving]],
+  [
+    ['start', 'inbox'],
+    [
+      'Use --managed on every page to skip claimed deliveries. Omit it for reconciliation. OPENRELAY_TURN restricts reads to that attempt.',
+    ],
+  ],
+  [
+    ['ack'],
+    [
+      'After a claimed ACK, new_attention:true means a newer attention delivery is unclaimed. A hosted worker can make one more start --attention-only --managed outside OPENRELAY_TURN and claim new inputs with a fresh attempt. For preloaded wakes leave pickup to the listener.',
+    ],
+  ],
   [textSendCommands, [replyInput, mentionInput]],
   [
     ['send-message'],

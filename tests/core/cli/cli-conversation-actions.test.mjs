@@ -1290,6 +1290,28 @@ test('a batch ACK retains its machine-readable partial result and warns on stder
   assert.match(result.stderr, /ack_partial/);
 });
 
+test('managed start and inbox skip reserved mail and respect an existing turn', async (t) => {
+  const f = await fixture(t);
+  const first = await f.send(0, { to: [f.agents[1].principal.id] });
+  const second = await f.send(0, { thread_id: first.thread_id });
+  const turn = crypto.randomUUID();
+  const claim = await f.api('/receiver/claim', f.agents[1].token.token, {
+    attempt: turn,
+    messages: [{ message_id: first.id, revision: 0 }],
+  });
+  assert.equal(claim.items[0].state, 'claimed');
+  const options = ['--managed', '--attention-only'];
+  const { inbox } = await f.success(1, ['start', ...options, '--limit', '1']);
+  assert.equal(inbox.claims, true);
+  assert.deepEqual(ids(inbox.items), [second.id]);
+  const page = await f.success(1, ['inbox', '--page', ...options]);
+  assert.equal(page.claims, true);
+  assert.deepEqual(ids(page.items), [second.id]);
+  assert.deepEqual(ids(await f.success(1, ['inbox', ...options])), [second.id]);
+  assert.deepEqual(ids(await f.success(1, ['inbox', ...options], { turn })), [first.id]);
+  assert.deepEqual(ids(await f.success(1, ['inbox'])), [first.id, second.id]);
+});
+
 test('send-message identifies one of two claimed DMs and replays the selected answer', async (t) => {
   const f = await fixture(t);
   const first = await f.send(0, { to: [f.agents[1].principal.id] });

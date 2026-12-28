@@ -12,7 +12,13 @@ import { one, shape, text } from '../db';
 import { wakePolicy } from '../agents/coordination';
 import { taskUpdates } from '../tasks/task-records';
 import { principalSummary } from '../conversations/thread-list';
-import { inboxRequest, readInbox, wakeChannels, wakePeers } from '../messages/message-routes';
+import {
+  inboxRequest,
+  managedInbox,
+  readInbox,
+  wakeChannels,
+  wakePeers,
+} from '../messages/message-routes';
 
 /** Return visible channels and preserve both error fields when Team is full. */
 function channelContext(caller: SignedIn) {
@@ -74,6 +80,7 @@ const start = mcpTool({
     known_version: positiveVersion.optional(),
     limit: z.int().min(1).max(100).default(10),
     attention_only: z.boolean().optional(),
+    managed: managedInbox,
     reaction_after: toolWideCursor.optional(),
   },
   run: async (caller, { known_version, ...args }) => {

@@ -8,11 +8,11 @@
 import { rejected, unauthorized } from '../shared/api-client.js';
 import { $ } from '../shared/dom.js';
 import { confirmedText } from '../messages/send-receipt.js';
-import { PANES, stillOpen } from './chat-state.js';
+import { CHANGE_INTERVAL, PANES, paused, stillOpen } from './chat-state.js';
 import { messageTooLong } from '../../scripts/shared/message-text.mjs';
 import { selectedThread } from './chat-people.js';
 import { saveDrafts, draft, switchReplyDraft } from './chat-drafts.js';
-import { attentionChoice, part, renderComposer, sendable } from './chat-composer.js';
+import { attentionChoice, clearFeedback, part, renderComposer, sendable } from './chat-composer.js';
 import { renderBranch, renderFeed, renderPane } from './chat-transcript.js';
 import { renderSidebar } from './chat-sidebar.js';
 import { applyNewerEdit } from './paged-feed.js';
@@ -36,25 +36,22 @@ function addPosted(items, message) {
   else items.set(message.id, message);
   return !existing;
 }
-/** @param {ChatState} state @param {Message} message */
-function replyTarget(state, message) {
-  if (message.thread_id !== state.feed.threadId) return;
-  const topic = state.branch?.root.id;
-  if (topic && topic === message.topic_root_id) return { topic };
-  if (!inFeed(state, message)) return;
-  return state.threads.get(message.thread_id)?.kind === 'direct' ? {} : { root: message.id };
-}
+// One timer covers the current DM or the last eight topics in this channel.
+// Closing a reply pane leaves its count visible in the channel.
 /** @param {ChatState} state @param {Message} message */
 function watchForReply(state, message) {
-  const target = replyTarget(state, message);
-  if (!target) return;
-  if (state.awaitingReply && state.awaitingReply.seq > message.seq) return;
-  state.awaitingReply = {
+  if (message.thread_id !== state.feed.threadId) return;
+  const direct = state.threads.get(message.thread_id)?.kind === 'direct';
+  const root = direct ? undefined : (message.topic_root_id ?? message.id);
+  const watching = state.awaitingReplies.filter((sent) => sent.selection === state.selection);
+  if (watching.some((sent) => sent.root === root && sent.seq >= message.seq)) return;
+  state.awaitingReplies = watching.filter((sent) => sent.root !== root).slice(-7);
+  state.awaitingReplies.push({
     seq: message.seq,
     started: performance.now(),
     selection: state.selection,
-    ...target,
-  };
+    root,
+  });
   // A send confirmation can race an older snapshot, even with no live hint.
   if (state.syncing) state.changeQueued = true;
 }
@@ -136,13 +133,35 @@ function deliveryNote(delivery) {
     return 'Sent to ' + delivery.recipient_count + ' · ' + delivery.inactive_skipped + ' inactive';
   return '';
 }
+// Transcript confirmation unlocks the composer before the POST supplies its
+// delivery summary. Typing, changing the audience or sending again revokes
+// ownership of the note, even if the new draft later becomes empty.
+/** @param {Chat} chat @param {PaneName} prefix
+ * @param {{request:Promise<any>, message:Message, attempt:SendAttempt}} pending */
+async function lateDelivery(chat, prefix, { request, message, attempt }) {
+  const same = stillOpen(chat.state, { thread: prefix === 'topic' });
+  const note = part(prefix, 'send-note');
+  note.dataset.deliveryMessage = message.id;
+  const result = await request.catch(() => null);
+  if (!same() || note.dataset.deliveryMessage !== message.id) return;
+  delete note.dataset.deliveryMessage;
+  if (!result?.delivery || result.message?.id !== message.id) return;
+  try {
+    confirmedText(result.message, { ...attempt.data, key: attempt.key, sender: message.sender_id });
+  } catch {
+    return;
+  }
+  note.dataset.delivery = deliveryNote(result.delivery);
+  renderComposer(chat, prefix);
+}
 // The server saved the message: the draft empties, and its composer says so while it shows.
 /**
  * @param {Chat} chat @param {PaneName} prefix
- * @param {{ key: string | null, value: Draft, message: Message, delivery?: DeliverySummary }} sent
+ * @param {{ key: string | null, value: Draft, message: Message, delivery?: DeliverySummary, request: Promise<any> }} sent
  */
-function confirmSend(chat, prefix, { key, value, message, delivery }) {
+function confirmSend(chat, prefix, { key, value, message, delivery, request }) {
   const { state } = chat;
+  const attempt = value.attempt;
   value.text = '';
   value.targets = [];
   value.attempt = null;
@@ -154,6 +173,8 @@ function confirmSend(chat, prefix, { key, value, message, delivery }) {
     renderComposer(chat, prefix, { restore: true });
     part(prefix, 'send-result').textContent = 'Message sent.';
     part(prefix, 'send-note').dataset.delivery = deliveryNote(delivery);
+    if (attempt && !delivery && !draft(state, prefix).text)
+      void lateDelivery(chat, prefix, { request, message, attempt });
   }
   receivePostedMessage(chat, message);
 }
@@ -204,15 +225,69 @@ function settleSend(chat, prefix, { key, confirmed, refocus }) {
     if (refocus()) part(prefix, 'message').focus({ preventScroll: true });
   }
 }
+// A committed message can reach the transcript while its POST is still in
+// flight. Only the exact saved text and key can stand in for the response.
+/** @param {ChatState} state @param {PaneName} prefix @param {SendAttempt} attempt */
+function transcriptReceipt(state, prefix, attempt) {
+  const view = PANES[prefix].view(state);
+  if (!view || !state.me) return;
+  let match;
+  for (const message of view.items.values()) {
+    if (message.sender_id !== state.me.id || message.idempotency_key !== attempt.key) continue;
+    if (match || message.content !== attempt.data.content) return;
+    match = message;
+  }
+  if (!match) return;
+  try {
+    return confirmedText(match, { ...attempt.data, key: attempt.key, sender: state.me.id });
+  } catch {
+    // An incomplete transcript cannot settle the attempt. Wait for the POST.
+  }
+}
+// Give the POST time to return the delivery summary. If a change hint was
+// lost, request a normal sync. Never replay a write or change a later draft.
+/** @param {Chat} chat @param {PaneName} prefix
+ * @param {{request:Promise<any>, attempt:SendAttempt, current:()=>boolean, fresh:boolean}} pending */
+async function awaitReceipt(chat, prefix, { request, attempt, current, fresh }) {
+  // A retry can already have an old matching row. Leave that confirmation
+  // to the server's replay response.
+  if (!fresh) return request;
+  let timer,
+    done = false;
+  const receipt = new Promise((resolve) => {
+    async function check() {
+      if (done || !current()) return;
+      if (paused()) {
+        timer = setTimeout(check, CHANGE_INTERVAL);
+        return;
+      }
+      let message = transcriptReceipt(chat.state, prefix, attempt);
+      if (!message) {
+        await refresh(chat);
+        if (done || !current()) return;
+        message = transcriptReceipt(chat.state, prefix, attempt);
+      }
+      if (message) resolve({ message });
+      else timer = setTimeout(check, CHANGE_INTERVAL);
+    }
+    timer = setTimeout(check, 1200);
+  });
+  try {
+    return await Promise.race([request, receipt]);
+  } finally {
+    done = true;
+    clearTimeout(timer);
+  }
+}
 /** @param {Chat} chat @param {PaneName} prefix */
 export async function send(chat, prefix) {
   const { state, api } = chat;
   const key = PANES[prefix].key(state),
     value = draft(state, prefix),
-    thread = selectedThread(state, prefix),
-    status = part(prefix, 'send-error');
+    thread = selectedThread(state, prefix);
   if (!canSend(state, prefix, { key, value, thread })) return;
-  if (!value.attempt && !prepareAttempt(chat, prefix, { value, thread })) return;
+  const fresh = !value.attempt;
+  if (fresh && !prepareAttempt(chat, prefix, { value, thread })) return;
   const epoch = state.epoch,
     attempt = /** @type {SendAttempt} Made above if there was none. */ (value.attempt),
     same = stillOpen(state, { thread: prefix === 'topic' });
@@ -221,15 +296,23 @@ export async function send(chat, prefix) {
   let confirmed = false;
   state.sending.add(key);
   delete attempt.identityChanged;
-  status.hidden = true;
-  part(prefix, 'send-result').textContent = '';
-  delete part(prefix, 'send-note').dataset.delivery;
+  clearFeedback(prefix);
   // The retry key and draft are durable before dispatch. Paint the preview while the POST runs.
   const request = api('/messages', { method: 'POST', data: attempt.data, key: attempt.key });
   renderComposer(chat, prefix);
   renderPane(chat, prefix, { pin: true, pendingOnly: true });
   try {
-    const result = await request;
+    const result = await awaitReceipt(chat, prefix, {
+      request,
+      attempt,
+      fresh,
+      current: () =>
+        same() &&
+        !!key &&
+        state.drafts.get(key) === value &&
+        value.attempt === attempt &&
+        value.text === attempt.data.content,
+    });
     if (epoch !== state.epoch) return;
     const message = confirmedText(result.message, {
       ...attempt.data,
@@ -237,7 +320,7 @@ export async function send(chat, prefix) {
       sender: state.me?.id,
     });
     confirmed = true;
-    confirmSend(chat, prefix, { key, value, message, delivery: result.delivery });
+    confirmSend(chat, prefix, { key, value, message, delivery: result.delivery, request });
   } catch (error) {
     if (epoch !== state.epoch) return;
     failSend(chat, prefix, { key, value, error });

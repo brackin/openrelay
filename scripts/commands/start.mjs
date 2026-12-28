@@ -55,11 +55,11 @@ export const policyVersion = (value) =>
 function startOptions(values) {
   const misuse = () =>
     new Error(
-      'Use start [--limit 1..100] [--attention-only] [--known-version N] [--compact], with each option once.',
+      'Use start [--limit 1..100] [--attention-only] [--managed] [--known-version N] [--compact], with each option once.',
     );
   const options = readOptions('start', values, {
-    allowed: ['--limit', '--attention-only', '--known-version', '--compact'],
-    switches: ['--attention-only', '--compact'],
+    allowed: ['--limit', '--attention-only', '--managed', '--known-version', '--compact'],
+    switches: ['--attention-only', '--managed', '--compact'],
     misuse,
     check: (flag, value) => {
       const valid = flag === '--limit' ? between(value, 100) : policyVersion(value);
@@ -72,6 +72,7 @@ function startOptions(values) {
       `after=0&limit=${options.get('--limit') ?? 10}` +
       (options.has('--attention-only') ? '&attention_only=1' : '') +
       '&compact=1',
+    managed: options.has('--managed'),
     knownVersion: options.has('--known-version')
       ? Number(options.get('--known-version'))
       : undefined,
@@ -119,9 +120,10 @@ async function startResult(
  * @param {NoticeFor} noticeFor
  */
 export async function start(session, noticeFor) {
-  const { query, knownVersion } = startOptions(session.args);
+  const { query, knownVersion, managed } = startOptions(session.args);
   return reactionUpdates(session, new URLSearchParams(query), {
     knownVersion,
+    managed,
     project: (page, principalId) =>
       startResult(session, page, { principalId, knownVersion, noticeFor }),
   });

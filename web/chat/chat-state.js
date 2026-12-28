@@ -65,7 +65,7 @@ export const TEAM_THREAD_ID = 'thr_team';
  *   threadBusy: boolean, threadRefreshQueued: boolean, threadListDirty: boolean, feed: Feed, transcripts: Map<string, Element[]>, branch: Branch | null, pollPage: number,
  *   drafts: Map<string, Draft>, draftGroups?: { saved: Map<string, string>, retry: boolean } | null,
  *   sending: Set<string | null>, closingTopics: Set<string>,
- *   awaitingReply: {seq:number,started:number,selection:number,topic?:string,root?:string}|null,
+ *   awaitingReplies: {seq:number,started:number,selection:number,root?:string}[],
  *   editor: import('../messages/message-editing.js').Editor | null, syncing: boolean, forceSync: boolean, changes: Changes | null,
  *   detailsRunning: boolean, detailsChanges: Changes | null,
  *   detailsPending: { snapshot: Changes, force: boolean, metadataFresh: boolean } | null, metadataAt: number, retryDelay: number, retryAt: number,
@@ -189,7 +189,7 @@ export function identityState(me, selected) {
     drafts: new Map(),
     draftGroups: undefined,
     sending: new Set(),
-    awaitingReply: null,
+    awaitingReplies: [],
     closingTopics: new Set(),
     editor: null,
     syncing: false,
@@ -278,28 +278,44 @@ export function stillOpen(state, { thread = false } = {}) {
     (!thread || branchSelection === state.branchSelection);
 }
 
-// A proxy can keep sending heartbeats after losing a change event. Limit
-// the extra checks to a short period in the view where the user just posted.
-/** @param {ChatState} state @param {NonNullable<ChatState['awaitingReply']>} sent */
-function stillWaiting(state, sent) {
-  if (!viewingChat(state) || sent.selection !== state.selection) return false;
-  if (sent.topic) return sent.topic === state.branch?.root.id && state.branch.latestSeq <= sent.seq;
-  // Group feeds only advance on new roots. An unrelated post can arrive
-  // before the reply, which only advances the original root’s last_seq.
-  if (sent.root) return (state.feed.items.get(sent.root)?.last_seq ?? sent.seq) <= sent.seq;
-  return state.feed.latestSeq <= sent.seq;
+// A healthy stream can lose one change. A DM ends its watch on a reply
+// from the other person. A group can have several responders, so keep
+// checking less often after the first reply or while a slow turn finishes.
+const FOLLOW_UP_INTERVAL = 5000;
+/** @param {ChatState} state @param {string} id @param {{seq:number, delay:number}} watch */
+function topicInterval(state, id, { seq, delay }) {
+  const branch = state.branch?.root.id === id ? state.branch : null;
+  const root = branch ? branch.root : state.feed.items.get(id);
+  if (root?.closed_at) return;
+  const latest = branch ? branch.latestSeq : root?.last_seq;
+  return latest && latest > seq ? FOLLOW_UP_INTERVAL : delay;
+}
+/** @param {ChatState} state @param {number} seq */
+function answeredDM(state, seq) {
+  if (state.feed.latestSeq <= seq) return false;
+  for (const message of state.feed.items.values())
+    if (message.seq > seq && message.sender_id !== state.me?.id) return true;
+  return false;
+}
+/** @param {ChatState} state @param {ChatState['awaitingReplies'][number]} sent @param {number} now */
+function replyInterval(state, sent, now) {
+  const age = now - sent.started;
+  if (!viewingChat(state) || sent.selection !== state.selection || age >= 120000) return;
+  const delay = age >= 45000 ? FOLLOW_UP_INTERVAL : age < 1500 ? 600 : CHANGE_INTERVAL;
+  if (sent.root) return topicInterval(state, sent.root, { seq: sent.seq, delay });
+  if (!answeredDM(state, sent.seq)) return delay;
 }
 /** @param {Chat} chat */
 export function liveInterval({ liveUpdates, state }) {
-  if (!liveUpdates.status().healthy) return CHANGE_INTERVAL;
-  const sent = state.awaitingReply;
-  if (!sent) return LIVE_RECONCILE_INTERVAL;
-  const age = performance.now() - sent.started;
-  if (!stillWaiting(state, sent) || age >= 45000) {
-    state.awaitingReply = null;
-    return LIVE_RECONCILE_INTERVAL;
-  }
-  return age < 1500 ? 600 : CHANGE_INTERVAL;
+  const now = performance.now();
+  let interval = LIVE_RECONCILE_INTERVAL;
+  state.awaitingReplies = state.awaitingReplies.filter((sent) => {
+    const delay = replyInterval(state, sent, now);
+    if (!delay) return false;
+    interval = Math.min(interval, delay);
+    return true;
+  });
+  return liveUpdates.status().healthy ? interval : CHANGE_INTERVAL;
 }
 
 // One queued change may take over a transiently failed snapshot. Keep the

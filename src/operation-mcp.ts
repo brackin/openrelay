@@ -56,6 +56,7 @@ function inheritedHeaders(source: Headers) {
 function requestHeaders(source: Headers, method: Method, raw: Raw) {
   const headers = inheritedHeaders(source);
   if (raw.attempt !== undefined) headers.set('X-OpenRelay-Turn', raw.attempt);
+  if (raw.managed === true) headers.set('X-OpenRelay-Managed', '1');
   if (raw.key === undefined && method !== 'GET' && source.has('Idempotency-Key'))
     headers.set('Idempotency-Key', source.get('Idempotency-Key') ?? '');
   if (raw.expected !== undefined) headers.set('If-Match', String(raw.expected));

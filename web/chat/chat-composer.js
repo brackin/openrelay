@@ -136,8 +136,9 @@ function chooseTarget(chosen, id, checked) {
     : [...new Set([...chosen.filter((v) => v !== 'all' && v !== id), ...(checked ? [id] : [])])];
 }
 /** @param {PaneName} prefix */
-function clearFeedback(prefix) {
+export function clearFeedback(prefix) {
   delete part(prefix, 'send-note').dataset.delivery;
+  delete part(prefix, 'send-note').dataset.deliveryMessage;
   part(prefix, 'send-error').hidden = true;
   part(prefix, 'send-result').textContent = '';
 }

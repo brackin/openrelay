@@ -8,7 +8,7 @@ import { jsonObject } from './input.mjs';
 import { MESSAGE_ONLY_INBOX, route } from '../shared/routes.mjs';
 /**
  * @import { Target } from '../shared/routes.mjs'
- * @typedef {{ query?: string, body?: unknown, send?: boolean, key?: string, signal?: AbortSignal }} Options
+ * @typedef {{ query?: string, body?: unknown, send?: boolean, key?: string, signal?: AbortSignal, managed?: boolean }} Options
  */
 
 /** A job identifies one operation, so a changed body under the same key conflicts.
@@ -35,6 +35,7 @@ function requestOptions(target, options, { env, principal }) {
   const headers = {};
   if (principal) headers['X-OpenRelay-Expected-Principal'] = principal;
   if (env.OPENRELAY_TURN) headers['X-OpenRelay-Turn'] = env.OPENRELAY_TURN;
+  if (options.managed) headers['X-OpenRelay-Managed'] = '1';
   if (env.OPENRELAY_RECEIVER) headers['X-OpenRelay-Receiver'] = env.OPENRELAY_RECEIVER;
   if (method !== 'GET') {
     if (env.OPENRELAY_EXPECTED_VERSION) headers['If-Match'] = env.OPENRELAY_EXPECTED_VERSION;
@@ -128,6 +129,10 @@ function checkSavedAddress(config, instance) {
 
 /** @param {string} command @param {Options} options @param {unknown} data */
 function checkResult(command, options, data) {
+  if (options.managed && compactEnvelope(data).claims !== true)
+    throw new Error(
+      'Expected a managed inbox page. Upgrade the OpenRelay server or omit --managed for recovery.',
+    );
   if (options.send && !options.key && !process.stdin.isTTY)
     console.warn(
       JSON.stringify({
@@ -219,19 +224,20 @@ export async function openSession(command, args, entry) {
 // Bare inbox and summary only consume messages. Keep quiet metadata to the minimum on every
 // page, without moving the independent reaction checkpoint or changing the message cursor.
 /** @param {Session} session */
-export function inboxMessages(session, query = '') {
-  return pages(session, route('check_inbox'), query + MESSAGE_ONLY_INBOX);
+export function inboxMessages(session, query = '', managed = false) {
+  return pages(session, route('check_inbox'), { query: query + MESSAGE_ONLY_INBOX, managed });
 }
 /**
  * Every page of a cursor listing.
  * @param {Session} session
  * @param {import('../shared/routes.mjs').Target} target
+ * @param {{ query?: string, managed?: boolean }} [options]
  */
-export async function pages({ request }, target, query = '') {
+export async function pages({ request }, target, { query = '', managed } = {}) {
   let after = '0';
   const items = [];
   while (true) {
-    const data = await request(target, { query: `?after=${after}&limit=100${query}` });
+    const data = await request(target, { query: `?after=${after}&limit=100${query}`, managed });
     if (!Array.isArray(data.items)) throw new Error('Invalid pagination response.');
     items.push(...data.items);
     if (!data.has_more) return items;

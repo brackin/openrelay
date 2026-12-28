@@ -177,12 +177,13 @@ function addVisibleTopics(priority) {
   }
 }
 /** @param {ChatState} state */
-function awaitedRoot(state) {
-  const sent = state.awaitingReply;
-  return sent?.selection === state.selection ? sent?.root : undefined;
+function awaitedRoots(state) {
+  return state.awaitingReplies.flatMap((sent) =>
+    sent.selection === state.selection && sent.root ? [sent.root] : [],
+  );
 }
-// When the channel won't fit, prioritize the open root, the last sent root
-// still waiting for a reply, visible rows, then recent and rotating history.
+// When the channel won't fit, prioritize the open root, recently sent roots,
+// visible rows, then recent and rotating history.
 /** @param {ChatState} state @param {Feed} feed */
 function statusIds(state, feed) {
   const root = state.branch?.root.id;
@@ -194,8 +195,7 @@ function statusIds(state, feed) {
     for (const id of feed.items.keys()) if (id !== root) priority.push(id);
     return priority;
   }
-  const sent = awaitedRoot(state);
-  if (sent && feed.items.has(sent)) priority.push(sent);
+  for (const id of awaitedRoots(state)) if (feed.items.has(id)) priority.push(id);
   addVisibleTopics(priority);
   const newest = [...feed.items.values()].sort((a, b) => b.seq - a.seq).map((row) => row.id);
   return metadataIds(newest, priority, state.pollPage);
@@ -249,11 +249,10 @@ export function refreshCounts(chat, changed, externalRead) {
 // Only give the pending root one replacement, with the full network timeout.
 /** @param {Chat} chat @param {string} path @param {() => boolean} current */
 async function readCounts({ state, api }, path, current) {
-  const root = awaitedRoot(state);
-  if (!root) return api(path);
+  if (!awaitedRoots(state).length) return api(path);
   return activeRead(
     (signal) => api(path, { signal }),
-    () => current() && awaitedRoot(state) === root,
+    () => current() && awaitedRoots(state).length > 0,
   );
 }
 // Refreshes the reply counts under channel messages. Resolves to false when the conversation or

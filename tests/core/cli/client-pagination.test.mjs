@@ -121,6 +121,9 @@ test('bounded page reads and full backlog drains preserve sequence across restar
       assert.match(queries[i], /attention_only=1&include_updates=0&reaction_limit=1/);
   for (const command of ['inbox', 'probe', 'summary'])
     await assert.rejects(run(command, '--attention-only', '--attention-only'), /once/);
+  for (const command of ['inbox', 'start'])
+    await assert.rejects(run(command, '--managed', '--managed'), /once/);
+  await assert.rejects(run('inbox', '--managed'), /Expected a managed inbox page/);
   await assert.rejects(run('probe', '--all'), /Use probe/);
   stuck = true;
   await assert.rejects(run('inbox'), /Pagination did not advance/);

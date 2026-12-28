@@ -69,8 +69,14 @@ browserTest(
       await topicButton(page, sent).locator('.reply-count-label').innerText(),
       '1 reply',
     );
-    // Let the already scheduled check observe the updated count.
+    // Let the already scheduled check observe the updated count. Wait for
+    // that request before measuring the slower group follow-up interval.
+    const observed = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/v1/browser/changes',
+    );
     await advance();
+    await observed;
+    await waitForAppIdle(page);
     let polls = 0;
     page.on('request', (request) => {
       if (new URL(request.url()).pathname === '/api/v1/browser/changes') polls++;

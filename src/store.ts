@@ -312,7 +312,7 @@ export function messageHistory(
 }
 
 export function ackMessage(db: Db, id: string, principal: string) {
-  const receipt = shape({ acked_at: text });
+  const receipt = shape({ acked_at: text, message_seq: num });
   const delivery =
     'WHERE recipient_id = ? AND message_seq = (SELECT seq FROM messages WHERE id = ?)';
   return (
@@ -320,11 +320,9 @@ export function ackMessage(db: Db, id: string, principal: string) {
       db,
       receipt,
       `UPDATE deliveries SET acked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-      ${delivery} AND acked_at IS NULL RETURNING acked_at`,
+      ${delivery} AND acked_at IS NULL RETURNING acked_at,message_seq`,
       principal,
       id,
-    )?.acked_at ??
-    one(db, receipt, `SELECT acked_at FROM deliveries ${delivery}`, principal, id)?.acked_at ??
-    null
+    ) ?? one(db, receipt, `SELECT acked_at,message_seq FROM deliveries ${delivery}`, principal, id)
   );
 }

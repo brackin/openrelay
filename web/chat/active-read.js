@@ -68,7 +68,8 @@ export async function syncRead(state, run) {
   /** @type {NonNullable<ChatState['syncRead']>} */
   const read = { controller: new AbortController(), interrupted: false };
   state.syncRead = read;
-  if (state.awaitingReply || !state.metadataAt || !state.feed.loaded) supersedeStalled(state);
+  if (state.awaitingReplies.length || state.sending.size || !state.metadataAt || !state.feed.loaded)
+    supersedeStalled(state);
   const { signal } = read.controller;
   try {
     const result = await run(signal);

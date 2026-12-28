@@ -106,6 +106,7 @@ export type Raw = {
   body?: unknown;
   key?: string;
   attempt?: string;
+  managed?: boolean;
   expected?: string | number;
 };
 type Route<

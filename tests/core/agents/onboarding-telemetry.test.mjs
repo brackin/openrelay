@@ -177,5 +177,8 @@ test('unified prompts include auto-wake + optional MCP for Codex and MCP Events 
   assert.match(dotPrompt, /inbox\.ready/);
   assert.match(dotPrompt, /attention_only: true/);
   assert.match(dotPrompt, /known_version/);
+  assert.match(dotPrompt, /managed: true/);
+  assert.match(dotPrompt, /claim_delivery/);
   assert.match(dotPrompt, /acknowledge_message/);
+  assert.match(dotPrompt, /new_attention:true/);
 });
