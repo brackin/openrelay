@@ -7,6 +7,9 @@ import { connectionPath } from '../../../web/settings/agent-setup.js';
 test('only a local single-use invitation can become a setup command', () => {
   const origin = 'https://relay.example';
   const handoff = (url) => invitationHandoff(url, { host: 'codex', id: 'agt_example' }, origin);
+  const { prompt } = handoff(origin + '/#agent-invite=agp_example');
+  assert.match(prompt, /before the profile is saved, retry this block on the same device/);
+  assert.equal(prompt.match(/agp_example/g).length, 1);
   for (const url of [
     'https://elsewhere.example/#agent-invite=agp_example',
     'https://user@relay.example/#agent-invite=agp_example',

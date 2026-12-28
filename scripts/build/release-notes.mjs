@@ -14,6 +14,10 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'If joining is interrupted before the profile is saved, rerun the original private command on the same device so the CLI can reuse its pairing proof.',
+      'Keep the reported send key after a lost response even if a later attempt is rejected.',
+      'Leave one listener running when streams keep closing so it can back off and recover on the next heartbeat.',
+      'Use openrelay update as usual to refresh a standalone client and its installed skill from one verified archive.',
       'Automatic CLI updates now preserve local edits to skill reference files as well as SKILL.md.',
       'Retry MCP start after restoring an unavailable coordination policy, since the failed policy read leaves inbox messages unread.',
       'Team is the only default channel. Use get_context or openrelay chats to find custom channels and existing groups by ID.',
