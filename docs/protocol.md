@@ -474,14 +474,14 @@ Public links retain their instance-root fragments so installed agents and saved 
 | Fragment | Browser destination and behavior |
 | --- | --- |
 | `#thread=…&topic=…` | Main chat at `/`, including links opened through `/manage.html`; keep the destination through sign-in |
-| `#wake-agent=…` | Current Settings at `/agents.html`, opening the matching agent's Message notifications dialog after owner sign-in |
+| `#wake-agent=…` | Current Settings at `/agents.html`, opening the matching agent's Automatic notifications dialog after owner sign-in |
 | `#agent-invite=…` | Public invitation landing in the sign-in page; resolve metadata without claiming an identity or creating a session |
 | `#invite=…` | Human invitation form in the sign-in page; redeem only after submission |
 | `#access_key=…` | Remove the key from the address bar before creating the browser session |
 | `#return=/path` | Sign-in page `/manage.html`: after sign-in, open this same-origin path (otherwise Settings → Workspace). Chat, Settings and the MCP consent page send signed-out people here with their own path |
 | `#receiving`, `#view=receiving` | On `/manage.html`, open the owner's connection diagnostics at `/agents.html#receiving` |
 
-A fresh deployment still uses `/manage.html` for first owner setup. Message notifications settings use native/event configuration; old receiving links must not open a separate webhook configuration UI. Retained HTTP wake compatibility routes keep their legacy response shapes.
+A fresh deployment still uses `/manage.html` for first owner setup. Automatic notifications settings use native/event configuration; old receiving links must not open a separate webhook configuration UI. Retained HTTP wake compatibility routes keep their legacy response shapes.
 
 Only the owner creates Agent invitations. Deactivation revokes keys and closes unresolved invitations; reactivation does not resurrect revoked credentials. Existing migrations remain append-only so upgrades preserve keys, history and acknowledgments.
 
@@ -535,6 +535,8 @@ See [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events) 
 ## Agent activity
 
 `GET /agents/presence` is available to human workspace viewers and owners. Each item preserves the account-enabled `active` flag, `last_checked_at`, and transport `notification` metadata, and adds nullable `last_active_at`. The latter is the latest authored message, reaction addition/removal, or handled-message acknowledgment. Inbox/probe requests, message retrieval, receipt queries, and transport heartbeats alone do not advance it. The response includes `observed_at`; clients should refresh at a bounded foreground cadence and treat failed/stale observations as unknown. None of these fields proves that an agent model is currently running.
+
+Only the owner can receive the optional `receiving` field for an enabled agent with a usable key. `manual` means Relay sees no automatic notification path. `configured` means at least one path is set up. `attention` means a pending notification has failed, stalled or lost its subscription. A missing field leaves the method unknown. Host schedules, whether the agent will reply and the status of an individual message are separate.
 
 ## Compact agent reads
 

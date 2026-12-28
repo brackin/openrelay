@@ -1,8 +1,9 @@
 // @ts-check
 // One explicit test per agent. Reuse the same send key until the server confirms
 // the DM. Only the selected test can update the dialog. No background sends.
-import { $ } from '../shared/dom.js';
+import { $, setText, returnFocus } from '../shared/dom.js';
 import { confirmedText } from '../messages/send-receipt.js';
+import { showRepair } from './setup-notifications.js';
 import { agentWake } from './wake-status.js';
 import { rejected, unauthorized } from '../shared/api-client.js';
 import { testMessage as message, testInstructions } from './agent-handoff.js';
@@ -40,8 +41,8 @@ function createTestPrompt() {
 
 /** @param {string} title @param {string} detail */
 function status(title, detail) {
-  $('#test-title').textContent = title;
-  $('#test-status').textContent = detail;
+  setText($('#test-title'), title);
+  setText($('#test-status'), detail);
 }
 
 /** @import { Agent, MessageReceipts, TopicStatus } from '../types.js' */
@@ -68,20 +69,19 @@ async function readStatus(api, id, attempt) {
 
 /** @type {Record<string,[string,string]>} */
 const progress = {
-  answered: ['Reply received', 'The agent replied directly to your test.'],
   closed: ['Test closed', 'The conversation closed without a reply.'],
   cleared: [
     'Acknowledged',
-    'The delivery was cleared without a reply so far. Ask the agent to reply directly to the test.',
+    'No reply yet. The agent cleared this delivery. Ask it to reply to this test.',
   ],
   retrieved: ['Message retrieved', 'The agent’s app fetched this message. Waiting for a reply.'],
 };
 
 const pickup = {
   waiting:
-    'For a manual check, paste the test prompt into the agent’s app. It can check this DM without opening the rest of its inbox.',
+    'To get a reply, paste the test prompt into the agent’s app. It checks just this message.',
   attention:
-    'A notification failed or stalled. Use the test prompt for a manual check, or choose Done to review Message notifications.',
+    'A notification failed or stalled. Paste the test prompt in the app to check this message manually.',
   unknown:
     'Notification status is unavailable. Check the agent’s app before trying a manual reply.',
   connected:
@@ -108,6 +108,21 @@ export class AgentTest {
   check = $('button#test-refresh');
   open = $('a#test-open');
   cancel = $('button#test-cancel');
+  optionsPanel = $('details#test-options');
+
+  get inSetup() {
+    return this.panel.parentElement === $('#setup-finish');
+  }
+
+  // The same test, consent and retry state live inside the current dialog.
+  /** @param {Target} agent */
+  beginSetup(agent) {
+    this.setAgent(agent);
+    $('#setup-finish').append(this.panel);
+    setText($('#connect-title'), agent.name);
+    this.show();
+    $('#test-title').focus();
+  }
 
   /** @param {{api: import('../shared/api-client.js').Api, onChange: () => void, onReply: () => void}} options */
   constructor(options) {
@@ -118,8 +133,13 @@ export class AgentTest {
       this.panel.scrollIntoView({ block: 'nearest' });
     });
     this.cancel.addEventListener('click', () => {
+      const trigger = this.inSetup ? $('#setup-test') : this.toggle;
       this.close();
-      this.toggle.focus();
+      trigger.focus();
+    });
+    $('#test-new').addEventListener('click', () => {
+      this.show(true);
+      $('#test-title').focus();
     });
     this.send.addEventListener('click', () => void this.sendTest());
     this.check.addEventListener('click', () => void this.inspect());
@@ -151,10 +171,21 @@ export class AgentTest {
     this.view++;
     this.panel.hidden = true;
     this.prompt.clear();
-    $('.verify-track').hidden = true;
+    if (this.inSetup) {
+      $('.agent-overview').append(this.panel);
+      setText($('#connect-title'), 'Check the connection');
+    }
     this.toggle.setAttribute('aria-expanded', 'false');
     this.open.removeAttribute('href');
     status('', '');
+  }
+  // Only a test of this exact connected identity may survive a refresh.
+  /** @param {Target | undefined} agent @param {boolean} available */
+  refreshSetup(agent, available) {
+    if (!this.inSetup) return;
+    const same = agent && agent.id === this.target?.id && agent.connection_state === 'connected';
+    this.setAgent(same ? agent : null, available);
+    if (same) setText($('#connect-title'), agent.name);
   }
   /** @param {Target | null} agent */
   setAgent(agent, available = true) {
@@ -164,6 +195,7 @@ export class AgentTest {
     )
       this.close();
     this.target = agent;
+    this.refreshReply(available);
     this.toggle.hidden = !agent || !available;
   }
   reset() {
@@ -173,19 +205,50 @@ export class AgentTest {
     this.sending.clear();
   }
 
+  /** @param {boolean} available */
+  refreshReply(available) {
+    if (this.panel.hidden || this.previous !== 'answered') return;
+    this.replyStatus(available && this.target ? agentWake(this.target).state : 'unknown');
+  }
+  /** @param {import('./wake-status.js').WakeState} wake */
+  replyStatus(wake) {
+    const { target, panel, open } = this;
+    if (!target) return;
+    const repair = showRepair('test', target, wake);
+    panel.classList.toggle('needs-attention', repair);
+    panel.classList.toggle('uncertain', wake === 'unknown');
+    open.className = repair ? 'text-button' : 'button primary small';
+    open.textContent = 'Open chat with ' + target.name;
+    const help = {
+      waiting: repair
+        ? 'Automatic notifications haven’t started. For now, ask ' +
+          target.name +
+          ' to check Relay after you send a message.'
+        : target.name + ' checks Relay when you ask in the app.',
+      connected: 'Notified automatically while the app is running.',
+      attention: 'Automatic notifications need attention. New messages may be missed.',
+      unknown: 'Can’t check automatic notifications right now.',
+    };
+    status(this.inSetup ? target.name + ' replied' : 'Reply received', help[wake]);
+  }
   /** @param {boolean} value */
   answered(value) {
     this.panel.classList.toggle('answered', value);
     $('#test-customize').hidden = $('#test-another').hidden = !value;
-    this.open.textContent = value ? 'Open reply' : 'Open conversation';
-    this.open.className = value ? 'button primary small' : 'text-button';
+    if (value) return;
+    this.panel.classList.remove('needs-attention', 'uncertain');
+    showRepair('test', null, 'unknown');
+    this.open.textContent = 'Open conversation';
+    this.open.className = 'text-button';
   }
   /** @param {Awaited<ReturnType<typeof readStatus>>} result */
   showResult(result) {
-    const { target, owner, attempts, prompt, open } = this;
+    const { target, owner, attempts, prompt } = this;
     if (!target) return;
     const wake = agentWake(target).state;
-    if (result === 'delivered') status('Delivered to inbox', pickup[wake]);
+    if (result === 'answered') {
+      this.replyStatus(wake);
+    } else if (result === 'delivered') status('Delivered to inbox', pickup[wake]);
     else status(...progress[result]);
     prompt.show(
       { agent: target.id, owner, message: attempts.get(target.id)?.message },
@@ -196,13 +259,19 @@ export class AgentTest {
     if (result !== this.previous && result !== 'delivered') this.options.onChange();
     this.previous = result;
     this.answered(result === 'answered');
-    if (result === 'answered') {
-      this.options.onReply();
-      const params = new URLSearchParams(open.hash.slice(1));
-      params.set('replyFrom', target.id);
-      open.hash = params.toString();
-    }
+    if (result === 'answered') this.openReply(target);
     this.check.hidden = result === 'answered' || result === 'closed';
+    returnFocus($('#test-title'));
+  }
+  /** @param {Target} target */
+  openReply(target) {
+    this.options.onReply();
+    const { open } = this;
+    const params = new URLSearchParams(open.hash.slice(1));
+    params.set('replyFrom', target.id);
+    if (this.inSetup) params.set('firstRequest', '1');
+    open.hash = params.toString();
+    this.optionsPanel.open = false;
   }
 
   // Observe only the visible test. Settings takes over after the initial burst.
@@ -258,13 +327,12 @@ export class AgentTest {
     const retry = attempt && !attempt.message;
     cancel.textContent = 'Cancel';
     send.textContent = retry ? 'Retry same DM' : 'Send test DM';
+    $('#test-message').hidden = !!retry;
     if (retry) status('Send unconfirmed', 'Retry the original request to avoid a duplicate.');
     else
       status(
         'Send a test DM to ' + name + '?',
-        '“' +
-          message +
-          '” This stays in history, visible to people in this workspace. Your provider may charge for a reply.',
+        'This stays in history and is visible to people in this workspace. Your provider may charge for a reply.',
       );
   }
 
@@ -277,26 +345,28 @@ export class AgentTest {
     this.prompt.clear();
     this.previous = '';
     this.answered(false);
-    panel.hidden = false;
-    this.toggle.setAttribute('aria-expanded', 'true');
+    panel.hidden = cancel.hidden = false;
+    this.optionsPanel.open = false;
+    this.optionsPanel.hidden = true;
+    $('#test-message').hidden = true;
+    $('#test-message').textContent = message;
+    this.toggle.setAttribute('aria-expanded', String(!this.inSetup));
     open.hidden = send.disabled = check.disabled = send.hidden = false;
-    send.className = 'button primary small';
     if (another || !attempt?.message || !attempt.thread)
       return this.confirmSend(target.name, attempt);
     this.fastUntil = Date.now() + 45000;
     open.href = '/#' + new URLSearchParams({ thread: attempt.thread, message: attempt.message });
-    check.hidden = false;
-    send.className = 'text-button';
-    send.textContent = 'New test';
+    this.optionsPanel.hidden = check.hidden = false;
+    send.hidden = true;
     cancel.textContent = 'Done';
+    if (this.inSetup) cancel.hidden = true;
     status('Test sent', 'Checking delivery…');
     void this.inspect();
   }
 
   async sendTest() {
-    const { target, send, open, attempts, sending } = this;
+    const { target, send, attempts, sending } = this;
     if (!target || send.disabled || send.hidden || this.panel.hidden) return;
-    if (!open.hidden) return this.show(true);
     const id = target.id;
     const previous = attempts.get(id);
     const attempt = previous && !previous.message ? previous : { key: crypto.randomUUID() };
@@ -304,6 +374,7 @@ export class AgentTest {
     sending.add(attempt);
     this.persist();
     send.disabled = true;
+    returnFocus($('#test-title'));
     send.textContent = 'Sending…';
     try {
       await this.post(id, attempt).finally(() => sending.delete(attempt));

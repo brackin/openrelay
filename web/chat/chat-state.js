@@ -26,7 +26,8 @@ export const TEAM_THREAD_ID = 'thr_team';
  */
 /**
  * Where a link or notification asked to go once the page has loaded.
- * @typedef {{ taskId?: string | null, view?: string | null, thread?: string | null, topic: string | null, message: string | null, replyFrom?: string | null }} Pending
+ * @typedef {{ taskId?: string | null, view?: string | null, thread?: string | null, topic: string | null, message: string | null,
+ *   replyFrom?: string | null, firstRequest?: boolean }} Pending
  * @typedef {Record<string, unknown>} Changes The /browser/changes counters. A changed counter means that part needs reading again.
  * @typedef {'chat' | 'inbox' | 'tasks' | 'waiting'} ViewName The workspace shows a conversation, the Inbox, Tasks or what is waiting on the owner.
  * @typedef {keyof typeof PANES} PaneName
@@ -72,7 +73,7 @@ export const TEAM_THREAD_ID = 'thr_team';
  *   syncRead: { controller: AbortController, interrupted: boolean } | null,
  *   liveTimer: number | null, rootStatusDirty: boolean, visibleDirty: boolean, presence: Map<string, import('../settings/agent-activity.js').Presence>, presenceAvailable: boolean,
  *   presenceObservedAt: string | null, presenceReceivedAt: number, activityRenderedAt: number,
- *   presencePending: { stale: boolean } | null, presenceRequestedAt: number }} PageState
+ *   presencePending: { stale: boolean, retry: boolean } | null, presenceRequestedAt: number }} PageState
  * @typedef {PageState & IdentityState} ChatState
  */
 /**
@@ -233,6 +234,16 @@ export function createChatState() {
 /** @param {ChatState} state */
 export function viewingChat(state) {
   return state.view === 'chat';
+}
+// A setup link may arrive on first load or as a hash change in an open chat.
+/** @param {URLSearchParams} params */
+export function messageRoute(params) {
+  return {
+    topic: params.get('topic'),
+    message: params.get('message'),
+    replyFrom: params.get('replyFrom'),
+    firstRequest: params.get('firstRequest') === '1',
+  };
 }
 // A hidden or offline page waits to sync until it is shown and online again.
 export function paused() {

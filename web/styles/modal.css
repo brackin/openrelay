@@ -21,10 +21,17 @@
   letter-spacing: var(--tracking-title);
   margin: var(--space-3-5) 0 var(--space-2);
 }
-#modal-description {
+#modal-description,
+.secret-status {
   font-size: var(--text-sm);
   color: var(--muted);
   line-height: var(--leading-relaxed);
+}
+.secret-status {
+  margin: var(--space-2) 0 0;
+}
+.secret-status:empty {
+  display: none;
 }
 #modal-fields > label {
   display: block;

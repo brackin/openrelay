@@ -31,8 +31,7 @@ import { loadBranch, loadFeed } from './chat-history.js';
 import { renderWorking } from './chat-working.js';
 import { renderQuestionBanners, showWaiting } from '../inbox/owner-questions.js';
 
-// The workspace shows a conversation, the Inbox, Tasks or what is waiting on the owner. Each view
-// has a sidebar link and a button that opens the navigation on a phone.
+// Keep #view=waiting as the saved link for the owner's Needs you filter in the Inbox.
 const PANELS = /** @type {const} */ (['inbox', 'tasks', 'waiting']);
 const VIEWS = {
   chat: { link: '#team-link', menu: '#open-nav' },
@@ -52,8 +51,8 @@ const VIEWS = {
   },
   waiting: {
     link: '#waiting-link',
-    menu: '#waiting-open-nav',
-    title: 'Waiting on you · Relay',
+    menu: '#inbox-open-nav',
+    title: 'Needs you · Inbox · Relay',
     show: showWaiting,
   },
 };
@@ -107,8 +106,7 @@ function setView({ state, tasks, inbox }, view) {
   state.view = view;
   for (const name of PANELS) $('#workspace').classList.toggle(name + '-open', name === view);
   if (view !== 'tasks') tasks.hide();
-  if (view !== 'inbox') inbox.setVisible(false);
-  if (view !== 'waiting') $('#waiting-panel').hidden = true;
+  if (view !== 'inbox' && view !== 'waiting') inbox.setVisible(false);
 }
 // How many conversations left keep their rows to show at once when opened again.
 const KEPT_TRANSCRIPTS = 8;
@@ -182,6 +180,7 @@ function leaveTranscript(chat, view, { selected = chat.state.selected, pending =
   keepTranscript(state);
   // Other views hide chat without rendering a new feed. Release the old rows there too.
   $('#messages').replaceChildren();
+  document.getElementById('first-request')?.remove();
   setView(chat, view);
   state.selection++;
   state.pending = pending;
@@ -330,7 +329,7 @@ function closeNavigation(view) {
 }
 /** @param {ChatState} state */
 export function openNavigation(state) {
-  const view = VIEWS[state.view];
+  const view = VIEWS[state.view === 'waiting' ? 'inbox' : state.view];
   const name = viewingChat(state)
     ? $('#thread-title').textContent
     : $(view.link + ' span').textContent;
@@ -372,7 +371,7 @@ export function selectView(chat, view, { taskId = null, hash = true, focus = fal
   renderSidebar(chat);
   setPageTitle(VIEWS[view].title);
   if (hash) updateHash(state);
-  if (focus) $(`#${view}-panel h1`)?.focus({ preventScroll: true });
+  if (focus) $(`#${view}-panel :is(h1, h2)[tabindex]`)?.focus({ preventScroll: true });
   return true;
 }
 function focusTopicHeading() {

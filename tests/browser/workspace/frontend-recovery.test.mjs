@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { browserTest, dispatchOnline, topicButton } from '../../helpers/native-browser.mjs';
+import {
+  signOut,
+  browserTest,
+  dispatchOnline,
+  topicButton,
+} from '../../helpers/native-browser.mjs';
 
 async function expireSession(page) {
   await page.context().clearCookies();
@@ -8,12 +13,58 @@ async function expireSession(page) {
 }
 
 browserTest(
+  'sign-out starts on Cancel in Chat and Settings and leaves the session and drafts alone on dismissal',
+  async ({ page, start, base, owner }) => {
+    await start();
+    const text = 'Keep this draft when I change my mind.';
+    await page.fill('#main-message', text);
+    const deletions = [];
+    page.on('request', (request) => {
+      if (request.method() === 'DELETE') deletions.push(new URL(request.url()).pathname);
+    });
+    const trigger = page.locator('#logout');
+    const dialog = page.getByRole('dialog', { name: 'Sign out?' });
+    const cancel = dialog.getByRole('button', { name: 'Cancel' });
+    for (const settings of [false, true]) {
+      if (settings) await page.goto(base + '/agents.html#access');
+      await trigger.waitFor();
+      await trigger.press('Enter');
+      await dialog.waitFor();
+      assert.match(await dialog.innerText(), /access key.*drafts in this tab will be deleted/);
+      assert.ok(await cancel.evaluate((button) => button === document.activeElement));
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+      assert.ok(await trigger.evaluate((button) => button === document.activeElement));
+      await trigger.click();
+      await cancel.click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(await trigger.isEnabled(), true);
+      assert.equal((await page.request.get(base + '/api/v1/me')).status(), 200);
+      assert.ok(
+        await page.evaluate(
+          ({ id, text }) => sessionStorage.getItem('openrelay-drafts:' + id)?.includes(text),
+          { id: owner.principal.id, text },
+        ),
+      );
+    }
+    assert.deepEqual(deletions, []);
+    await page.goto(base + '/');
+    await page.waitForFunction(
+      (draft) => document.querySelector('#main-message')?.value === draft,
+      text,
+    );
+  },
+);
+
+browserTest(
   'drafts restore after session expiry and explicit sign-out clears private drafts',
   { timeout: 30000 },
   async ({ page, owner, send, muse, start }) => {
     await send(muse, 'A conversation');
     await start();
     await page.locator('#main-message').fill('Keep this unsent message.');
+    await page.locator('#logout').click();
+    await page.locator('#sign-out-dialog').waitFor();
     await expireSession(page);
     assert.equal(
       new URL(page.url()).pathname + new URL(page.url()).hash,
@@ -28,7 +79,7 @@ browserTest(
     const skill = 'openrelay-skill-draft:' + owner.principal.id;
     assert.ok(await page.evaluate((key) => sessionStorage.getItem(key), drafts));
     await page.evaluate((key) => sessionStorage.setItem(key, 'private instructions draft'), skill);
-    await page.locator('#logout').click();
+    await signOut(page);
     await page.locator('#auth-form').waitFor({ state: 'visible' });
     for (const key of [drafts, skill])
       assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), key), null);

@@ -2,7 +2,7 @@
 // Inbox badge: the unread count on every [data-inbox-badge] link to the Inbox, plus browser push
 // restore for the signed-in human.
 /** @import { Person } from '../types.js' */
-import { $, $$, setText, setUnreadTitleCount } from '../shared/dom.js';
+import { $$, setText, setUnreadTitleCount } from '../shared/dom.js';
 import { signedOut } from '../shared/api-client.js';
 import { readNotifications } from './notification-page.js';
 import { BrowserPush } from './browser-push.js';
@@ -35,7 +35,20 @@ export function createInboxBadge({ api, onPush, onPushChange }) {
     for (const badge of $$('[data-inbox-badge]')) {
       badge.hidden = !identity;
       badge.setAttribute('aria-label', count ? `Inbox, ${count} unread` : 'Inbox');
-      showBadgeCount($('[data-inbox-count]', badge), count);
+    }
+    for (const label of $$('[data-inbox-count]')) showBadgeCount(label, count);
+  }
+  // Questions can remain open long after all addressed messages are read.
+  /** @param {number} count */
+  function showQuestions(count) {
+    for (const badge of $$('[data-inbox-badge]')) {
+      badge.toggleAttribute('data-open-questions', count > 0);
+      if (count)
+        badge.setAttribute(
+          'aria-description',
+          count === 1 ? '1 question needs you' : count + ' questions need you',
+        );
+      else badge.removeAttribute('aria-description');
     }
   }
   async function refresh() {
@@ -61,5 +74,5 @@ export function createInboxBadge({ api, onPush, onPushChange }) {
     void push.setIdentity(next);
     show(0);
   }
-  return { setIdentity, refresh, show, push };
+  return { setIdentity, refresh, show, showQuestions, push };
 }

@@ -2,7 +2,7 @@ import { row, open, feed, refresh, untilFeed, holdMarkRead } from '../../helpers
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { projectChannelFixture as fixture } from '../../helpers/chat-browser.mjs';
-import { waitForAppIdle, dispatchOnline } from '../../helpers/native-browser.mjs';
+import { signOut, waitForAppIdle, dispatchOnline } from '../../helpers/native-browser.mjs';
 import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 test(
@@ -242,7 +242,7 @@ test(
     try {
       await dispatchOnline(page);
       await waiting;
-      await page.locator('#logout').click();
+      await signOut(page);
       await page.locator('#auth-form').waitFor({ state: 'visible' });
       release();
       await page.waitForTimeout(200);
@@ -378,3 +378,34 @@ test(
     assert.ok(receipts.recipients.every((item) => !item.acked_at));
   },
 );
+
+test('Unread folds consecutive channel updates while keeping direct messages and exact reply links', async (t) => {
+  const f = await fixture(t);
+  const { page } = f;
+  const direct = await f.send(f.muse, 'Please review this first', { to: [f.owner.principal.id] });
+  const root = await f.send(f.muse, 'Progress report', { notify: 'all' });
+  const reply = await f.send(f.grok, 'Initial estimate', { reply_to: root.id, notify: 'all' });
+  const latest = await f.send(f.muse, 'Updated estimate', { reply_to: root.id, notify: 'all' });
+  await refresh(page, 4);
+  await open(page);
+  await row(page, latest).waitFor();
+  assert.ok(await row(page, direct).isVisible());
+  assert.equal(await row(page, reply).isVisible(), false);
+  const group = page.locator('.inbox-updates summary');
+  assert.match(await group.innerText(), /2 earlier updates in Team/);
+  await group.focus();
+  await page.keyboard.press('Enter');
+  await row(page, reply).focus();
+  const next = await f.send(f.grok, 'Fresh estimate', { reply_to: root.id, notify: 'all' });
+  await row(page, next).waitFor();
+  assert.equal(await row(page, reply).evaluate((item) => item === document.activeElement), true);
+  assert.equal((await feed(f)).unread_count, 5, 'expanding previews leaves every message unread');
+  await page.locator('[data-inbox-filter=all]').click();
+  await row(page, reply).waitFor();
+  assert.equal(await group.count(), 0, 'All keeps the complete chronological list');
+  await page.locator('[data-inbox-filter=unread]').click();
+  await group.click();
+  await row(page, reply).click();
+  await page.locator(`#topic-messages [data-message="${reply.id}"]`).waitFor();
+  assert.equal((await feed(f)).items.find((item) => item.id === direct.id).read_at, null);
+});

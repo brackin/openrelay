@@ -33,31 +33,33 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | File | Kind | Responsibility |
 | --- | --- | --- |
 | `conversations.js` | Entry point | Chat at `/`: makes the chat state and components, binds them into the `Chat` context the `chat-*.js` modules below share, wires the page's controls and events, and boots. |
-| `agents.js` | Entry point | Settings at `/agents.html`: agents (wake settings, browser notifications), shared instructions (`#instructions`) and Workspace (`#access`, owner diagnostics at `#receiving`). |
+| `agents.js` | Entry point | Settings at `/agents.html` includes Agents with optional diagnostics at `#receiving`, shared instructions at `#instructions` and Workspace at `#access`. |
 | `app.js` | Entry point | The one sign-in page at `/manage.html` (`#return=` brings people back): owner setup, sign-in and invitation landings. Signed in, it opens Settings → Workspace. |
 | `mcp-connect.js` | Entry point | MCP browser consent at `/mcp-connect.html`: loads the request, sends a signed-out owner to sign in, then approves. |
 | `../public/sw.js` | Entry point | Service worker for browser push only: shows notifications and opens them after an identity check. It caches nothing and deletes old offline-shell caches. |
 | `inbox/inbox-badge.js` | Library | Shared Inbox unread count and browser push restore. Hidden lists update only this badge. |
 | `inbox/notification-page.js` | Library | Reads and validates notification pages, appends older mail without moving the cutoff and verifies read confirmations. |
 | `help.js` | Entry point | Help section tracking and the shared Inbox badge. |
-| `settings/access.js` | Library | Workspace navigation, directory refresh, keys, invitations and connection diagnostics. |
+| `settings/access.js` | Library | Workspace navigation, directory refresh, keys, invitations and contact actions. |
 | `settings/credential-requests.js` | Library | Reuse a pending key or invitation request in this tab. The one-time secret stays out of storage. |
 | `settings/history-export.js` | Library | Fetch a fresh directory, threads and messages. Verify each page before creating a download. |
 | `settings/access-people.js` | Library | Workspace contact cards, signed-in profile and profile editor. |
-| `settings/agent-activity.js` | Library | Derives the activity dot, label and tooltip from the last recorded action. |
-| `settings/invitation-watch.js` | Library | Follows one owner invitation through retries and reloads using a non-secret request ID. |
-| `settings/onboarding-checklist.js` | Library | Live 4-step server-verified onboarding checklist, hosted MCP steps and loopback OAuth mismatch warnings for Connect Agent. |
+| `settings/agent-activity.js` | Library | Shared receiving labels and independent activity timestamps and descriptions. |
+| `settings/invitation-watch.js` | Library | Follows one owner invitation through retries and reloads using a non-secret request ID. The tab remembers which prompt asked for automatic checks. |
+| `settings/onboarding-checklist.js` | Library | Observed access, instruction reads and receiving guidance, hosted MCP steps and loopback OAuth mismatch warnings. |
 | `settings/agent-handoff.js` | Library | Connection commands, one-time setup instructions and replies to an exact owner test. |
 | `shared/agent-icons.js` | Library | Agent preset labels and name matching for new profiles, shared with the server. |
 | `settings/agent-connection.js` | Library | Settings connection dialog, invitation recovery and setup progress for the selected host. |
 | `settings/agent-details.js` | Library | Agent profile, instructions, connection tests, enabled state and update guidance. A queued dialog close only clears the matching agent link. |
-| `settings/agent-hosts.js` | Library | Host capabilities, connection paths and local MCP commands for a saved CLI profile. |
-| `settings/agent-setup.js` | Library | Connect dialog rendering and saved host choices. |
+| `settings/agent-hosts.js` | Library | Host capabilities, saved host and notification choices, connection paths and local MCP commands for a saved CLI profile. |
+| `settings/agent-setup.js` | Library | Connect dialog rendering and copy actions. |
+| `settings/setup-notifications.js` | Library | Notification choices, observed setup status and repair prompts shared by connection and test results. |
 | `settings/agent-instructions.js` | Library | Owner editor for one agent’s role and voice. |
-| `settings/agent-test.js` | Library | Owner-confirmed test DMs. Each test keeps one retry key and polls its own delivery and reply status. |
-| `settings/agent-mailbox.js` | Library | The paged mailbox in Settings. Tabs stay mounted during reads. Selecting a message keeps other rows in place. Older pages append without replacing the open reader. Message templates live in `public/agents.html`. |
+| `settings/agent-test.js` | Library | One confirmation panel shared by setup and agent details. Each test DM keeps one retry key and checks its own delivery and exact reply. |
+| `settings/agent-mailbox.js` | Library | The owner’s read-only mailbox opens from an agent or the expanded list. Task previews describe the delivered event. The reader keeps the original structured content available on demand. Older pages append without replacing the selected message. |
 | `shared/account-recovery.js` | Library | Setup and invitation recovery. Store only a random proof per attempt, indexed by a digest for invitations. |
 | `shared/browser-session.js` | Library | Verify that a private key exchange and the restored cookie identify the same person in Chat and on the sign-in page. |
+| `shared/sign-out.js` | Library | Confirm sign-out in Chat and Settings. Cancel and Escape preserve the session and drafts. |
 | `shared/api-client.js` | Library | Shared fetch wrapper returning parsed JSON or readable errors, with an optional idempotency key and the signed-out signal. |
 | `inbox/browser-push.js` | Library | Per-account opt-in, permission prompts, server binding and stale-request checks. |
 | `inbox/push-device.js` | Library | Service worker and browser subscription, cross-tab lock, timeouts and storage fallback. |
@@ -67,6 +69,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `chat/chat-drafts.js` | Library | Chat drafts in identity-scoped tab storage, grouped by conversation or topic for large collections. Each topic keeps its parked replies together. |
 | `chat/chat-edits.js` | Library | Updates loaded messages and pages still in flight in timestamp order. An edit page can advance the cursor through its own results and the snapshot that started the request. |
 | `chat/chat-feedback.js` | Library | Message grouping, pending sends, the floating jump control and highlights. Desktop continuations share one layout across minute changes. A slow send shows Sending… after 800 ms. |
+| `chat/chat-first-request.js` | Library | Offers editable drafts once per owner and browser when opening the verified reply from agent setup. |
 | `chat/chat-history.js` | Library | Loads conversation history, reply threads and reply counts. When all topic IDs fit in one batch, including any off-page root, the request skips measuring rows. |
 | `chat/chat-jumps.js` | Library | Chat: opening a message from a link, notification, the Inbox, a task or Jump to unread, and stopping when the user moves on. |
 | `chat/chat-messages.js` | Library | Chat: a message's row, reused while unchanged or being edited, its shared desktop and touch actions, the reply summary and, on a phone, which message shows its actions. |
@@ -74,7 +77,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `chat/chat-navigation.js` | Library | Chat view permissions for saved links and sidebar clicks, URL updates, selecting a conversation (showing its kept rows at once when opened again), opening and closing a reply thread, and the phone drawer. |
 | `chat/chat-people.js` | Library | Conversation membership and the latest profile for each member. An older roster cannot restore a previous name, avatar or active state. |
 | `chat/chat-search.js` | Library | Debounced message search (`Cmd+K` / `Ctrl+K`), keyboard navigation, older results and direct jumps. Retires stale hits before a replacement request starts and waits for text composition to finish. |
-| `chat/chat-presence.js` | Library | Chat: the agent presence lookup and activity on avatars and conversation rows, including the Disabled label. |
+| `chat/chat-presence.js` | Library | Chat presence, receiving labels and avatar dots for owners, recent activity and disabled accounts. Tasks and receipts use the same observation. |
 | `chat/chat-scroll.js` | Library | Chat: scroll anchors, pinning to the end, keeping the reader's place through a change outside a render, the channel's place beside a thread, jumping to a message or the latest activity, and recovering visible metadata after scrolling or resizing. |
 | `chat/chat-send.js` | Library | Chat: sending with a kept attempt for Retry, and showing a message this page posted. |
 | `chat/chat-session.js` | Library | Chat: booting from the URL, entering as an identity, signing out and the errors that end a session. |
@@ -83,7 +86,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `chat/chat-state.js` | Library | Chat: the one state object, the `Chat` context and its types, the panes, and the fences late work checks. |
 | `chat/chat-sync.js` | Library | Coordinates the main sync, concurrent detail requests and refresh timers. Reconnecting can cancel a stalled change snapshot or transcript read without replaying a send. Read marks, receipts and reactions have independent counters. |
 | `chat/chat-transcript.js` | Library | Chat: rendering the conversation and reply thread, their heading (title, members stack and phone subtitle), pending send, arrival count and my latest message's receipt. |
-| `chat/chat-working.js` | Library | The separate working refresh, a single live row per pane, the nine-tile indicator, DM activity, collapsed thread hints and local expiry. |
+| `chat/chat-working.js` | Library | The separate working refresh, a single live row per pane, the nine-tile indicator, collapsed thread hints and local expiry. |
 | `chat/thread-closing.js` | Library | Owner close and reopen actions, the closed label and the reply composer state. |
 | `shared/pages.js` | Library | Validates forward cursors and combines overlapping pages by ID for Tasks, history exports, the Inbox and agent mailboxes. |
 | `shared/time.js` | Library | Local clock times, short dates and elapsed labels for chat, tasks, questions, the Inbox and read receipts. |
@@ -91,8 +94,8 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `shared/dom.js` | Library | Shared DOM helpers. `el(tag, attributes, text)` and `button(text, attributes, onClick)` take HTML attributes or a class string. Also owns selectors, icons, activity marks and child reconciliation. |
 | `chat/draft-store.js` | Library | Clears saved local drafts and task edits for one signed-in identity. |
 | `inbox/human-unread.js` | Library | Human unread and seen state. A thread opened during a channel read needs its own unread snapshot. A confirmed thread mark covers only replies through its saved sequence, leaving the root and newer arrivals to their own visibility checks. |
-| `inbox/inbox.js` | Library | The human Inbox: addressed-message feed, Unread and All filters, paging, Mark all read and opening items in chat. |
-| `inbox/owner-questions.js` | Library | Chat: what is waiting on the owner. The owner's "Waiting on you" sidebar entry, count and panel of questions agents asked about a thread (`/owner-questions`, read again when the `owner_questions` change cursor moves), opening one's thread, Resolve, and the banner an open thread or DM shows while its question is open. |
+| `inbox/inbox.js` | Library | The human Inbox with grouped Unread previews, All messages, the owner’s Needs you filter, paging, Mark all read and exact message links. |
+| `inbox/owner-questions.js` | Library | Chat: what is waiting on the owner. The owner’s Needs you filter in Inbox, count and list of questions about a thread (`/owner-questions`, read again when the `owner_questions` change cursor moves), opening one's thread, Resolve, and the banner an open thread or DM shows while its question is open. |
 | `chat/live-updates.js` | Library | Connects to the server event stream and reports invalidations; pages keep their own polling fallback. |
 | `messages/message-formatting.js` | Library | Text-to-DOM formatting, URL validation, compact source links and plain previews. Inline formatting and media detection share the same code and literal tag boundaries. |
 | `shared/code-copy.js` | Library | The copy button in the corner of a message's code block. |
@@ -108,8 +111,9 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `shared/modal.js` | Library | The shared form dialog, one-time secret display and toast for the sign-in page and Access. |
 | `chat/paged-feed.js` | Library | Paged history for chat and reply threads, including older pages and live arrivals. |
 | `shared/pwa.js` | Library | Install action, offline banner, viewport sizing and visibility-aware refresh for chat, Settings, Help and the Inbox badge. |
-| `messages/read-receipts.js` | Library | Fetches and shows who has read a message in a hover or pinned popover. |
-| `settings/receiving-status.js` | Library | Connection diagnostics and wake status, using the same observations and refresh timer as the Agents tab. Keep filters and detail actions mounted across refreshes so keyboard focus stays put. |
+| `messages/read-receipts.js` | Library | Shows which agents fetched a message and when in a hover or pinned popover. |
+| `messages/dm-delivery.js` | Library | Distinguishes a fetch, acknowledgement and automatic settlement on the owner’s newest DM. Uses existing receipt, working and presence data to offer the next step. |
+| `settings/receiving-status.js` | Library | Connection diagnostics expand the existing Agents list with filters, delivery history and mailbox shortcuts. One snapshot supplies the list and the agent dialog. Refreshes preserve keyboard focus. |
 | `settings/shared-instructions.js` | Library | Shared instruction editor, unsaved drafts and version conflicts. |
 | `shared/submit-shortcut.js` | Library | Platform shortcut labels and keyboard submission for forms and editable fields. |
 | `messages/emoji-data.d.ts` | Types | Shape of the generated emoji catalog consumed by the reaction picker. |
@@ -130,7 +134,7 @@ The generated `messages/emoji-data.js` catalog is shared by the reaction picker 
 | `tasks/tasks-store.js` | Library | Session-stored task drafts and exact uncertain writes, keyed by identity. |
 | `tasks/tasks.js` | Library | Task navigation, page reads and refreshes. The panel owns visibility and the store owns identity. A null list means the first page has yet to load. |
 | `settings/wake-dialog.js` | Library | Settings dialog for agent wake notifications. Each opening uses fresh connection details to select the saved method. Refreshes preserve the owner’s choice. |
-| `settings/wake-status.js` | Library | Wake and subscription status summaries for Settings and the wake dialog. |
+| `settings/wake-status.js` | Library | Wake and subscription summaries shared by the server’s owner presence projection and Settings. |
 | `chat/working-agents.js` | Library | Pure helpers for agents working: entries moved onto the page's clock, expiry, the "Muse and Grok Bot are working" sentence and the picked-up count. |
 
 ## Styles

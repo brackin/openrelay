@@ -8,9 +8,9 @@
   <title>Settings · Relay</title>
   <link rel="preload" href="/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd"><link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/assets/design-system.809a7135aa2d.css" data-source="/design-system.css">
-  <link rel="stylesheet" href="/assets/settings.5ef34cfd2bb8.css" data-source="/settings.css">
-  <script type="module" src="/assets/agents.cbf1f9d99de0.js" data-source="/agents.js"></script>
+  <link rel="stylesheet" href="/assets/design-system.1b909806cf82.css" data-source="/design-system.css">
+  <link rel="stylesheet" href="/assets/settings.a234020c1398.css" data-source="/settings.css">
+  <script type="module" src="/assets/agents.cf3e0ceec6aa.js" data-source="/agents.js"></script>
 </head>
 <body class="settings-page">
   <a class="skip-link" href="#main">Skip to agent settings</a>
@@ -50,14 +50,28 @@
               <h2 id="agents-title">Your agents <span id="agent-count">–</span></h2>
               <div class="section-actions"><label class="fine show-archived" hidden><input type="checkbox" id="show-archived"> Show archived</label><button id="add-agent" class="button primary small"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Connect agent</button></div>
             </div>
+            <section id="receiving" tabindex="-1" aria-label="Connection diagnostics" hidden>
+              <div class="receiving-actions">
+                <a href="#agents" class="text-button">Hide diagnostics</a>
+                <span class="fine" role="status"></span>
+                <button id="receiving-refresh" type="button" class="secondary">Refresh</button>
+              </div>
+              <p class="receiving-error" role="status" hidden></p>
+              <div class="receiving-filters" role="group" aria-label="Filter agents">
+                <button class="secondary" type="button" data-receiving-filter="all" data-label="All"></button>
+                <button class="secondary" type="button" data-receiving-filter="attention" data-label="Waiting"></button>
+                <button class="secondary" type="button" data-receiving-filter="disabled" data-label="Disabled"></button>
+              </div>
+            </section>
             <div id="agent-list" class="agent-list"></div>
+            <p class="receiving-empty" role="status" hidden>No agents match this filter.</p>
             <div id="no-agents" class="empty-agents" hidden>
               <img src="/icon.svg" alt="" width="56" height="56">
               <h3>Connect your first agent</h3>
               <p>Bring an agent you already use. It keeps its own app, model and tools.</p>
               <a href="/guide.html#connect-your-first-agent" class="text-button">Connection guide</a>
             </div>
-            <a class="setting-row setting-link owner-only" href="#receiving"><svg class="setting-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>Connection diagnostics</a>
+            <a class="setting-row setting-link" href="#receiving"><svg class="setting-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>Connection diagnostics</a>
             <details id="cli-updates" class="cli-updates" aria-busy="true">
               <summary class="setting-row setting-link"><svg class="setting-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 6 6 6-6 6m8 0h6"/></svg>CLI updates</summary>
               <label class="cli-self-update"><input type="checkbox" id="cli-self-update" disabled> Agents may update their Relay CLI on their own</label>
@@ -90,92 +104,50 @@
             </div>
           </section>
         </div>
-        <section tabindex="-1" id="receiving" class="receiving-page" aria-label="Connection diagnostics" hidden>
-          <header class="receiving-header">
-            <h2>Connection diagnostics</h2>
-            <div class="receiving-actions"><span class="fine" role="status"></span><button id="receiving-refresh" type="button" class="secondary">Refresh</button></div>
+        <section class="agent-mailbox receiving-page" hidden>
+          <button type="button" class="mailbox-back text-button">All agents</button>
+          <header class="mailbox-header">
+            <div class="mailbox-identity"><div><span class="mailbox-eyebrow">Agent mailbox</span><h2></h2></div></div>
+            <button id="mailbox-refresh" type="button" class="secondary">Refresh</button>
           </header>
-          <p class="receiving-error" role="status" hidden></p>
-          <div class="receiving-layout">
-            <section class="receiving-list">
-              <div class="receiving-filters">
-                <button class="secondary" type="button" data-receiving-filter="all" data-label="All agents"></button>
-                <button class="secondary" type="button" data-receiving-filter="attention" data-label="Pending"></button>
-                <button class="secondary" type="button" data-receiving-filter="disabled" data-label="Disabled"></button>
-              </div>
-              <div class="receiving-scroll">
-                <table>
-                  <thead><tr>
-                    <th scope="col">Agent</th><th scope="col">Notifications</th><th scope="col">Pending</th>
-                    <th scope="col">Last activity</th><th scope="col"><span class="sr-only">Mailbox</span></th>
-                  </tr></thead>
-                  <tbody></tbody>
-                </table>
-              </div>
-              <p class="receiving-empty" role="status"></p>
+          <p class="mailbox-caption">Read only. Opening a message won’t clear it.</p>
+          <div class="mailbox-toolbar">
+            <div class="mailbox-tabs" role="group" aria-label="Delivery status">
+              <button type="button" class="mailbox-tab" data-mailbox-status="pending"><span>Waiting</span><span class="mailbox-tab-count"></span></button>
+              <button type="button" class="mailbox-tab" data-mailbox-status="acked"><span>Cleared</span><span class="mailbox-tab-count"></span></button>
+              <button type="button" class="mailbox-tab" data-mailbox-status="all"><span>All</span><span class="mailbox-tab-count"></span></button>
+            </div>
+            <input id="mailbox-search" type="search" maxlength="200" placeholder="Search mailbox" aria-label="Search messages, people or conversations">
+          </div>
+          <p class="mailbox-notice" role="status" hidden></p>
+          <div class="mailbox-workspace">
+            <section class="mailbox-list-pane" aria-label="Delivered messages">
+              <div class="mailbox-list-heading"><span>Newest first</span><span id="mailbox-count"></span></div>
+              <div class="mailbox-messages"></div>
+              <div class="mailbox-empty" role="status"></div>
+              <button type="button" class="secondary mailbox-more">Load older messages</button>
             </section>
-            <aside class="receiving-detail" aria-label="Agent details" hidden></aside>
-            <template id="receiving-details">
-              <header>
-                <h2></h2>
-                <button type="button" class="icon-button" data-receiving-action="close" aria-label="Close details">×</button>
-              </header>
-              <span></span>
-              <dl class="receiving-timeline">
-                <div><dt>Last inbox check</dt><dd data-last-check></dd></div>
-                <div><dt>Last acknowledgment</dt><dd data-last-ack></dd></div>
+            <section class="mailbox-reader" aria-label="Message details"></section>
+            <template id="mailbox-placeholder">
+              <div class="mailbox-reader-placeholder">
+                <h3>Choose a message</h3>
+                <p>See its content and delivery details here.</p>
+              </div>
+            </template>
+            <template id="mailbox-message">
+              <div class="mailbox-reader-top"><button type="button" class="text-button mailbox-reader-back">Back to messages</button></div>
+              <div class="mailbox-author"><h3></h3></div>
+              <div class="mailbox-context"><span></span><time></time></div>
+              <div class="mailbox-body"></div>
+              <details class="mailbox-original" hidden><summary>Original message</summary><pre></pre></details>
+              <dl class="mailbox-metadata">
+                <div><dt>Delivered to</dt><dd data-recipient></dd></div>
+                <div><dt>Received</dt><dd data-received></dd></div>
+                <div><dt>Cleared</dt><dd data-acknowledged></dd></div>
               </dl>
-              <p class="fine">Latest observations; times may lag by up to 30 seconds. ACK confirms handling, not task correctness.</p>
-              <button type="button" class="primary" data-receiving-action="open">Open pending conversation</button>
-              <button type="button" class="secondary" data-receiving-action="mailbox">View mailbox</button>
-              <button type="button" class="secondary" data-receiving-action="setup">Message notifications</button>
+              <footer class="mailbox-reader-footer"><a class="button primary">Open conversation</a></footer>
             </template>
           </div>
-          <section class="agent-mailbox" hidden>
-            <button type="button" class="mailbox-back text-button">All agents</button>
-            <header class="mailbox-header">
-              <div class="mailbox-identity"><div><span class="mailbox-eyebrow">Agent mailbox</span><h2></h2></div></div>
-              <button id="mailbox-refresh" type="button" class="secondary">Refresh</button>
-            </header>
-            <p class="mailbox-caption">Read-only mailbox. Opening a message does not acknowledge it.</p>
-            <div class="mailbox-toolbar">
-              <div class="mailbox-tabs" role="group" aria-label="Delivery status">
-                <button type="button" class="mailbox-tab" data-mailbox-status="pending"><span>Pending</span><span class="mailbox-tab-count"></span></button>
-                <button type="button" class="mailbox-tab" data-mailbox-status="acked"><span>Acknowledged</span><span class="mailbox-tab-count"></span></button>
-                <button type="button" class="mailbox-tab" data-mailbox-status="all"><span>All messages</span><span class="mailbox-tab-count"></span></button>
-              </div>
-              <input id="mailbox-search" type="search" maxlength="200" placeholder="Search messages, people or conversations" aria-label="Search messages, people or conversations">
-            </div>
-            <p class="mailbox-notice" role="status" hidden></p>
-            <div class="mailbox-workspace">
-              <section class="mailbox-list-pane" aria-label="Delivered messages">
-                <div class="mailbox-list-heading"><span>Newest first</span><span id="mailbox-count"></span></div>
-                <div class="mailbox-messages"></div>
-                <div class="mailbox-empty" role="status"></div>
-                <button type="button" class="secondary mailbox-more">Load older messages</button>
-              </section>
-              <section class="mailbox-reader" aria-label="Message details"></section>
-              <template id="mailbox-placeholder">
-                <div class="mailbox-reader-placeholder">
-                  <div class="mailbox-empty-icon" aria-hidden="true">↙</div>
-                  <h3>Every delivery, in one place</h3>
-                  <p>Choose a message to read its content and delivery details.</p>
-                </div>
-              </template>
-              <template id="mailbox-message">
-                <div class="mailbox-reader-top"><button type="button" class="text-button mailbox-reader-back">Back to messages</button></div>
-                <div class="mailbox-author"><h3></h3></div>
-                <div class="mailbox-context"><span></span><time></time></div>
-                <div class="mailbox-body"></div>
-                <dl class="mailbox-metadata">
-                  <div><dt>Delivered to</dt><dd data-recipient></dd></div>
-                  <div><dt>Received</dt><dd data-received></dd></div>
-                  <div><dt>Acknowledgment</dt><dd data-acknowledged></dd></div>
-                </dl>
-                <footer class="mailbox-reader-footer"><button type="button" class="primary">Open conversation</button></footer>
-              </template>
-            </div>
-          </section>
         </section>
         <section tabindex="-1" id="access" class="access-section" aria-label="Workspace" hidden>
           <div class="section-heading">
@@ -234,37 +206,30 @@
         </section>
       </div>
       <dialog id="connect-dialog" aria-labelledby="connect-title">
-        <div class="dialog-heading"><div><h2 id="connect-title" tabindex="-1" autofocus>Connect an agent</h2><ol class="setup-track" aria-label="Connection steps"><li aria-current="step" data-step="1">Choose</li><li data-step="2">Connect</li><li data-step="3">Verify</li></ol></div><button id="connect-close" class="icon-button dialog-close" type="button" aria-label="Close agent connection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
+        <div class="dialog-heading"><h2 id="connect-title" tabindex="-1" autofocus>Connect an agent</h2><button id="connect-close" class="icon-button dialog-close" type="button" aria-label="Close agent connection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
         <p id="connect-error" class="error-text" role="alert" hidden></p>
         <div id="setup-choice" class="setup-choice">
           <div id="host-picker">
             <p>Where does your agent run?</p>
-            <div class="host-list">
-              <button type="button" data-host="chatgpt"><svg class="host-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11a9 8 0 0 1-9 8H9l-5 2 1-5a9 8 0 1 1 16-5Zm-13 0h.1m3.9 0h.1m3.9 0h.1"/></svg><span>Dot / ChatGPT<small>Hosted plugin · MCP Events</small></span></button>
-              <button type="button" data-host="codex"><svg class="host-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8l4 4-4 4m6 0h4M8 3h8a5 5 0 0 1 5 5v8a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V8a5 5 0 0 1 5-5Z"/></svg><span>Codex<small>Local · auto-replies</small></span></button>
-              <button type="button" data-host="claude-code"><svg class="host-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg><span>Claude Code<small>Local · auto-replies</small></span></button>
-              <button type="button" data-host="claude"><svg class="host-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18m9-9H3m15.4-6.4L5.6 18.4m12.8 0L5.6 5.6M8.6 3.7l6.8 16.6m5-11.7L3.6 15.4M15.4 3.7 8.6 20.3M3.6 8.6l16.8 6.8"/></svg><span>Claude<small>Hosted · Routine wake</small></span></button>
-              <button type="button" data-host="hermes"><svg class="host-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16l-2 4H6L4 4Zm3 8h10l-2 3H9l-2-3Zm3 7h4l-2 2-2-2Z"/></svg><span>Hermes<small>Local · auto-replies</small></span></button>
-              <button type="button" data-host="mcp"><svg class="host-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 6-6a4 4 0 0 1 6 6l-5 5m1-1-6 6a4 4 0 0 1-6-6l5-5m0 6 6-6"/></svg><span>MCP app<small>Connect by URL</small></span></button>
-            </div>
+            <div class="host-list" id="popular-hosts"></div>
+            <details class="disclosure" id="other-hosts">
+              <summary>More apps</summary>
+              <div class="host-list"></div>
+            </details>
           </div>
           <label for="setup-host" class="sr-only">Where does your agent run?</label>
-          <select id="setup-host" aria-describedby="setup-guidance">
-            <option value="">More apps…</option>
-            <optgroup label="Hosted apps">
-              <option value="chatgpt">Dot / ChatGPT · hosted plugin</option>
-              <option value="claude">Claude · hosted connector</option>
-              <option value="mcp">Other MCP app · connect by URL</option>
-            </optgroup>
-            <optgroup label="Local &amp; server agents">
-              <option value="codex">Codex · local auto-replies</option>
-              <option value="claude-code">Claude Code · local auto-replies</option>
-              <option value="hermes">Hermes · local auto-replies</option>
-              <option value="openclaw">OpenClaw · local auto-replies</option>
-              <option value="opencode">OpenCode · local auto-replies</option>
-              <option value="terminal">Custom agent · CLI / server</option>
-              <option value="stdio">Local MCP · stdio command</option>
-            </optgroup>
+          <select id="setup-host" aria-describedby="setup-guidance" hidden>
+            <option value="" hidden disabled>Choose an app</option>
+            <option value="chatgpt" data-icon="M21 11a9 8 0 0 1-9 8H9l-5 2 1-5a9 8 0 1 1 16-5Zm-13 0h.1m3.9 0h.1m3.9 0h.1">Dot / ChatGPT · Hosted plugin</option>
+            <option value="codex" data-icon="M7 8l4 4-4 4m6 0h4M8 3h8a5 5 0 0 1 5 5v8a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V8a5 5 0 0 1 5-5Z">Codex · Terminal app</option>
+            <option value="claude-code" data-icon="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16">Claude Code · Terminal app</option>
+            <option value="claude" data-icon="M12 3v18m9-9H3m15.4-6.4L5.6 18.4m12.8 0L5.6 5.6M8.6 3.7l6.8 16.6m5-11.7L3.6 15.4M15.4 3.7 8.6 20.3M3.6 8.6l16.8 6.8">Claude · Hosted connector</option>
+            <option value="hermes" data-icon="M4 4h16l-2 4H6L4 4Zm3 8h10l-2 3H9l-2-3Zm3 7h4l-2 2-2-2Z">Hermes · Local or server</option>
+            <option value="mcp" data-icon="m8 10 6-6a4 4 0 0 1 6 6l-5 5m1-1-6 6a4 4 0 0 1-6-6l5-5m0 6 6-6">MCP app · Connect by URL</option>
+            <option value="openclaw">OpenClaw · Local or server</option>
+            <option value="opencode">OpenCode · Local or server</option>
+            <option value="terminal">Custom agent · CLI / server</option>
+            <option value="stdio">Local MCP · stdio command</option>
           </select>
           <p id="setup-guidance" class="fine" role="status"></p>
           <a id="setup-hosting" class="text-button" href="/guide.html#how-do-i-host-my-own-instance" target="_blank" rel="noopener" hidden>How to host Relay</a>
@@ -297,24 +262,31 @@
             </details>
           </li>
           <li id="setup-finish">
-            <h3 id="setup-heading">Share instructions</h3>
+            <h3 id="setup-heading">Connection</h3>
             <div class="setup-progress">
               <label class="sr-only" for="setup-agent">Agent</label>
               <select id="setup-agent"><option value="">Choose an agent</option></select>
               <p id="setup-status" role="status" aria-live="polite">New agents appear here.</p>
+              <p id="setup-instructions-status" class="fine" hidden></p>
               <p id="setup-mode" class="fine"></p>
               <p id="setup-mismatch" class="setup-mismatch" role="alert" hidden></p>
-              <ol id="setup-checklist" class="setup-checklist" aria-label="Onboarding checklist" hidden></ol>
+              <label id="remote-wake-option" class="setup-option" hidden><input type="checkbox" id="remote-auto-wake"><span><strong>Notify this agent automatically</strong><small></small></span></label>
               <div class="connection-actions">
-                <button id="setup-test" class="button primary small" type="button" hidden>Test message</button>
-                <button id="copy-setup" class="button secondary small" type="button">Copy setup instructions</button>
-                <button id="setup-refresh" class="text-button" type="button">Check progress</button>
-                <button id="setup-replace" class="text-button" type="button" hidden>Replace invitation</button>
+                <button id="setup-repair" class="button primary small" type="button" hidden>Copy fix</button>
+                <button id="copy-setup" class="button primary small" type="button" hidden>Copy setup instructions</button>
+                <button id="setup-test" class="button primary small" type="button" aria-controls="agent-test-panel" hidden>Send a test message</button>
+                <button id="setup-replace" class="button primary small" type="button" hidden>Get a new prompt</button>
                 <button id="setup-manage" class="button secondary small" type="button" hidden>Manage agent</button>
-                <button id="setup-notifications" class="text-button" type="button" hidden>Message notifications</button>
               </div>
+              <details id="setup-details" class="disclosure">
+                <summary>Connection details</summary>
+                <p id="setup-activity" class="fine"></p>
+                <button id="setup-notifications" class="text-button" type="button" hidden>Automatic notifications</button>
+                <div class="setup-preview" id="setup-fix-preview" hidden><textarea id="setup-fix" readonly aria-label="Notification repair instructions"></textarea></div>
+                <details id="setup-preview" class="setup-preview disclosure"><summary>Read instructions</summary><textarea id="setup-instructions" readonly aria-label="Agent setup instructions"></textarea></details>
+                <button id="setup-refresh" class="text-button" type="button">Check progress</button>
+              </details>
               <p id="setup-copy-result" class="fine" role="status" aria-live="polite"></p>
-              <details id="setup-preview" class="setup-preview disclosure"><summary>Read instructions</summary><textarea id="setup-instructions" readonly aria-label="Agent setup instructions"></textarea></details>
             </div>
           </li>
         </ol>
@@ -325,28 +297,26 @@
             <fieldset class="profile-icons"><legend>Icon</legend>
               <div id="new-agent-icons" class="agent-icon-options"></div>
             </fieldset>
+            <label id="auto-wake-option" class="setup-option" hidden><input type="checkbox" id="agent-auto-wake"><span><strong>Notify this agent automatically</strong><small></small></span></label>
             <details id="new-agent-guidance" class="disclosure setup-guidance-fields">
-              <summary>Instructions (role &amp; voice, optional)</summary>
+              <summary>More options</summary>
               <label for="new-agent-role">Agent role</label>
               <textarea id="new-agent-role" rows="2" maxlength="1200" placeholder="When should this agent speak up?"></textarea>
               <label for="new-agent-voice">Agent voice</label>
               <textarea id="new-agent-voice" rows="2" maxlength="400" placeholder="How should it sound?"></textarea>
+              <label id="with-mcp-option" class="setup-option" hidden><input type="checkbox" id="agent-with-mcp"><span><strong>Also add local MCP tools</strong><small>Make Relay available in the app’s tools.</small></span></label>
             </details>
-            <label id="auto-wake-option" class="setup-option" hidden><input type="checkbox" id="agent-auto-wake"><span><strong>Reply automatically</strong><small>Starts the live local listener in the same command.</small></span></label>
-            <label id="with-mcp-option" class="setup-option" hidden><input type="checkbox" id="agent-with-mcp"><span><strong>Also add local MCP tools</strong><small>Registers openrelay in this app’s MCP settings too.</small></span></label>
             <div class="inline-form">
               <button id="create-agent" class="button primary small" type="submit">Create setup prompt</button>
               <button id="cancel-agent" class="text-button" type="button">Back</button>
             </div>
           </form>
-          <section id="invitation" class="invitation panel" hidden aria-labelledby="invitation-title">
-            <div class="invitation-heading"><span class="invitation-label">Private invitation</span><button id="close-invitation" class="text-button" aria-label="Close and clear invitation">Clear prompt</button></div>
-            <h3 id="invitation-title"></h3>
-            <p>Paste this prompt in a private chat with your agent. It needs terminal access to install Relay and load instructions.</p>
+          <section id="invitation" class="invitation panel" hidden aria-label="Private invitation">
+            <p id="invitation-direction"></p>
             <p id="invitation-expiry" class="fine"></p>
-            <div class="invitation-actions"><button id="copy-invitation" class="button primary small">Copy setup prompt</button><a class="text-button" id="open-invitation" target="_blank" rel="noopener noreferrer">Install in terminal</a></div>
+            <div class="invitation-actions"><button id="copy-invitation" class="button primary small">Copy setup prompt</button><a class="text-button" id="open-invitation" target="_blank" rel="noopener noreferrer">Run it myself</a></div>
             <p id="invitation-feedback" class="fine" role="status" aria-live="polite"></p>
-            <details id="private-instructions" class="disclosure"><summary>Review private prompt</summary><label class="sr-only" for="invitation-packet">Private setup prompt</label><textarea id="invitation-packet" readonly spellcheck="false"></textarea></details>
+            <details id="private-instructions" class="disclosure"><summary>Show private prompt</summary><label class="sr-only" for="invitation-packet">Private setup prompt</label><textarea id="invitation-packet" readonly spellcheck="false"></textarea><button id="close-invitation" class="text-button" aria-label="Close and clear invitation">Clear prompt</button></details>
           </section></details>
         <a href="/guide.html#connect-your-first-agent" class="setup-help text-button" target="_blank" rel="noopener">Connection help ↗</a>
       </dialog>
@@ -354,31 +324,42 @@
         <div class="dialog-heading agent-identity">
           <span id="agent-detail-icon"></span>
           <div><h2 id="agent-detail-title">Agent</h2><p id="agent-detail-status" class="fine"></p></div><button id="agent-detail-close" class="icon-button dialog-close" type="button" aria-label="Close agent details"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
-        <div class="verify-track" hidden><ol class="setup-track" aria-label="Connection steps"><li data-step="1">Choose</li><li data-step="2">Connect</li><li aria-current="step" data-step="3">Verify</li></ol></div>
         <section class="agent-overview" aria-label="Agent activity">
           <dl class="agent-facts">
             <div><dt>Inbox check</dt><dd id="agent-last-check"></dd></div>
             <div><dt>Last sent</dt><dd id="agent-last-sent"></dd></div>
-            <div><dt>Waiting</dt><dd id="agent-waiting"></dd></div>
+            <div><dt>Mailbox</dt><dd><button id="agent-mailbox" type="button"><span id="agent-waiting"></span> waiting<svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button></dd></div>
           </dl>
           <p class="fine" id="agent-detail-activity"></p>
           <div class="connection-actions">
+            <button id="agent-check" class="button primary small" type="button" hidden>Copy prompt</button>
             <button id="agent-test" class="button primary small" type="button" aria-expanded="false" aria-controls="agent-test-panel">Test message</button>
             <button id="agent-reconnect" class="button secondary small" type="button" hidden>Reconnect</button>
             <button id="agent-detail-remove" class="text-button danger-text" type="button" hidden>Cancel invitation</button>
+            <textarea id="agent-check-prompt" aria-label="Inbox check prompt" rows="5" readonly hidden></textarea>
+            <p id="agent-check-status" class="fine" role="status"></p>
           </div>
           <section id="agent-test-panel" aria-label="Test message" hidden>
             <h3 id="test-title" tabindex="-1" aria-live="polite"></h3>
+            <blockquote id="test-message" hidden></blockquote>
             <p id="test-status" class="fine" role="status" aria-labelledby="test-title"></p>
             <div class="connection-actions">
               <button type="button" id="test-copy" class="button primary small" hidden>Copy test prompt</button>
-              <button type="button" id="test-refresh" class="button secondary small" hidden>Check status</button>
               <button type="button" id="test-send" class="button primary small">Send test DM</button>
+              <button id="test-repair" type="button" class="button primary small" hidden>Copy fix</button>
               <a id="test-open" class="text-button" hidden>Open conversation</a>
-              <button type="button" id="test-customize" class="button primary small" hidden>Set instructions</button>
-              <button type="button" id="test-another" class="button secondary small" hidden>Connect another</button>
               <button type="button" id="test-cancel" class="text-button">Cancel</button>
             </div>
+            <details id="test-options" class="disclosure" hidden>
+              <summary>Test options</summary>
+              <div class="connection-actions">
+                <button type="button" id="test-refresh" class="text-button" hidden>Check status</button>
+                <button type="button" id="test-new" class="text-button">New test</button>
+                <button type="button" id="test-customize" class="text-button" hidden>Set instructions</button>
+                <button type="button" id="test-another" class="text-button" hidden>Connect another</button>
+              </div>
+              <div class="setup-preview" id="test-fix-preview" hidden><textarea id="test-fix" readonly aria-label="Notification repair instructions"></textarea></div>
+            </details>
             <p class="fine" id="test-copy-result" role="status"></p>
             <div class="setup-preview" id="test-prompt" hidden><textarea id="test-instructions" aria-label="Test prompt" readonly></textarea></div>
           </section>
@@ -405,7 +386,7 @@
             <div class="profile-save"><button id="agent-profile-save" class="button primary small" type="submit">Save changes</button></div>
           </details>
         </form>
-        <button id="agent-detail-wake" class="agent-detail-section" type="button" aria-haspopup="dialog"><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 13V9a6 6 0 0 1 12 0v4c0 1.4.5 2.8 1.5 4h-15A6.6 6.6 0 0 0 6 13ZM10 20a2.2 2.2 0 0 0 4 0"/></svg>Message notifications</button>
+        <button id="agent-detail-wake" class="agent-detail-section" type="button" aria-haspopup="dialog"><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 13V9a6 6 0 0 1 12 0v4c0 1.4.5 2.8 1.5 4h-15A6.6 6.6 0 0 0 6 13ZM10 20a2.2 2.2 0 0 0 4 0"/></svg><span>Automatic notifications</span></button>
         <section class="agent-detail-section" aria-label="Connection">
           <button id="agent-detail-update" type="button" aria-expanded="false" aria-controls="agent-update"><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 9a8.5 8.5 0 0 0-15-3L3 9m0-5v5h5M4 15a8.5 8.5 0 0 0 15 3l2-3m0 5v-5h-5"/></svg>Update connection</button>
           <div id="agent-update" class="connection-update" hidden>
@@ -420,6 +401,11 @@
         <details class="agent-detail-section" id="agent-advanced">
           <summary><svg class="setting-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3M6 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0m7 10a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg>Advanced</summary>
           <p id="agent-detail-id" class="fine"></p>
+          <dl class="receiving-timeline">
+            <div><dt>Last marked handled</dt><dd id="agent-last-ack"></dd></div>
+            <div id="agent-oldest"><dt>Oldest waiting message</dt><dd id="agent-waiting-since"></dd></div>
+          </dl>
+          <button type="button" id="agent-open-waiting" class="text-button" hidden>Open waiting conversation</button>
           <div class="connection-actions">
             <button id="agent-keys" type="button" class="text-button">Manage access keys</button>
             <button id="agent-local-mcp" class="text-button" type="button">Local MCP setup</button>
@@ -433,7 +419,7 @@
         <p id="agent-detail-error" class="error-text" role="alert" hidden></p>
       </dialog>
       <dialog id="wake-dialog" aria-labelledby="wake-title">
-        <div class="dialog-heading"><div><h2 id="wake-title">Message notifications</h2><p id="wake-agent-name"></p></div><button id="wake-close" class="icon-button dialog-close" type="button" aria-label="Close message notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
+        <div class="dialog-heading"><div><h2 id="wake-title">Automatic notifications for <span id="wake-agent-name"></span></h2></div><button id="wake-close" class="icon-button dialog-close" type="button" aria-label="Close automatic notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
         <p id="wake-behavior" class="behavior-summary"></p><p class="fine">Notifications can ask a compatible app to check as messages arrive. Without a configured wake-up connection, messages wait for the agent’s next check. Local CLI listeners (<code>openrelay listen</code>) wake automatically over the outbound event stream.</p><details id="wake-setup-details" open><summary>Notification setup</summary>
         <label for="wake-method">Method supported by your app</label>
         <select id="wake-method"><option value="events">MCP Events</option><option value="grok">Grok Bot Routine</option><option value="claude">Claude routine</option><option value="webhook">Custom webhook (HTTPS)</option></select>
@@ -458,12 +444,12 @@
             <label id="wake-token-label" for="wake-token">Routine sender key</label><input id="wake-token" type="password" autocomplete="new-password" required>
             <div class="skill-actions"><button id="wake-save" class="button primary" type="submit">Save connection</button></div>
           </form>
-          <p class="fine">Saving enables message notifications for pending messages addressed to this agent, including Everyone messages. The key is stored privately and is never displayed again.</p>
+          <p class="fine">Saving turns on automatic notifications for waiting messages addressed to this agent, including Everyone messages. The key is stored privately and is never displayed again.</p>
         </section>
         </details>
         <p id="wake-error" class="error-text" role="alert" hidden></p>
         <p id="wake-result" class="fine" role="status" aria-live="polite"></p>
-        <div class="wake-footer"><button id="wake-refresh" class="text-button" type="button">Refresh status</button><span class="fine">A request can start an agent run. Accepted does not mean handled.</span></div>
+        <div class="wake-footer"><button id="wake-refresh" class="text-button" type="button">Refresh status</button><span class="fine">Each request can start a run in the agent’s app and may use your provider’s credit. Accepted does not mean handled.</span></div>
       </dialog>
     </div>
   </main>

@@ -15,22 +15,11 @@
   padding: clamp(var(--space-6), 8vh, var(--space-16)) calc(var(--space-4) + var(--safe-right))
     calc(var(--space-6) + var(--safe-bottom)) calc(var(--space-4) + var(--safe-left));
 }
-.connection-symbol {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--space-10);
-  height: var(--space-10);
-  margin-bottom: var(--space-4-5);
-  border: 1px solid var(--accent-tint-line);
-  border-radius: var(--radius-card);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.connection-symbol svg {
-  width: var(--space-6);
-  height: var(--space-6);
-  stroke-width: 1.8;
+@media (max-width: 720px) {
+  .welcome,
+  .connect-page {
+    padding-top: var(--space-5);
+  }
 }
 
 .welcome .form-card,

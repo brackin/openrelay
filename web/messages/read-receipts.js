@@ -4,25 +4,29 @@
 import { isRecord } from '../shared/api-client.js';
 import { clockTime, calendarDay } from '../shared/time.js';
 import { createMetadataBatcher } from './message-metadata.js';
+import { dmDelivery } from './dm-delivery.js';
 import { $$, $, el, icon } from '../shared/dom.js';
 import { fitPopover, watchMessageAnchor } from './message-popover.js';
-/** @typedef {{recipient_id:string, name:string, kind:string}} Recipient */
+/** @typedef {{recipient_id:string, name:string, kind:string, settled?:boolean, acked_at?:string|null}} Recipient */
 /** @typedef {{readers:Reader[], recipients:Recipient[]}} Receipt */
 /** @typedef {ReturnType<typeof createMetadataBatcher<Receipt>>} Receipts */
 
+/** @param {unknown} value */
+const validTime = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value));
 /** @param {unknown} reader @returns {reader is Reader} */
 const validReader = (reader) =>
   isRecord(reader) &&
   typeof reader.principal_id === 'string' &&
   typeof reader.name === 'string' &&
-  typeof reader.read_at === 'string' &&
-  Number.isFinite(Date.parse(reader.read_at));
+  validTime(reader.read_at);
 /** @param {unknown} recipient @returns {recipient is Recipient} */
 const validRecipient = (recipient) =>
   isRecord(recipient) &&
   typeof recipient.recipient_id === 'string' &&
   typeof recipient.name === 'string' &&
-  typeof recipient.kind === 'string';
+  typeof recipient.kind === 'string' &&
+  (recipient.acked_at == null || validTime(recipient.acked_at)) &&
+  (recipient.settled === undefined || typeof recipient.settled === 'boolean');
 /** @param {unknown} value @returns {value is Receipt} */
 const validReceipt = (value) =>
   isRecord(value) &&
@@ -47,8 +51,8 @@ const buttons = () => [...$$('button[data-receipt-message]')];
 /** @param {Reader[]} readers */
 const label = (readers) =>
   readers.length === 1
-    ? `Read by ${readers[0].name}`
-    : `Read by ${readers.length} agents: ${readers.map((reader) => reader.name).join(', ')}`;
+    ? `Fetched by ${readers[0].name}`
+    : `Fetched by ${readers.length} agents · ${readers.map((reader) => reader.name).join(', ')}`;
 /** @param {string} value @param {Date} now */
 function formatViewTime(value, now) {
   const date = new Date(value),
@@ -68,10 +72,10 @@ function updateButton(button, { cache, failed }) {
     readers.length
       ? label(readers)
       : failed.has(id)
-        ? 'Read status unavailable'
+        ? 'Status unavailable'
         : receipt
-          ? 'No read receipt yet'
-          : 'Loading read status',
+          ? 'No fetch recorded yet'
+          : 'Loading status',
   );
   const count = $('[data-receipt-count]', button);
   count.hidden = !readers.length;
@@ -83,9 +87,9 @@ function receiptStatus(receipt, unavailable) {
   if (unavailable)
     return receipt?.readers.length
       ? 'Latest status unavailable. Showing known receipts.'
-      : 'Read status is temporarily unavailable.';
-  if (!receipt) return 'Loading read status…';
-  return receipt.readers.length ? '' : 'No read receipt yet.';
+      : 'Fetch status is temporarily unavailable.';
+  if (!receipt) return 'Loading status…';
+  return receipt.readers.length ? '' : 'No fetch recorded yet.';
 }
 
 class ReceiptPopover {
@@ -163,7 +167,7 @@ class ReceiptPopover {
         const value = el('time', '', formatViewTime(reader.read_at, now));
         value.dateTime = reader.read_at;
         value.title =
-          'First viewed ' +
+          'First fetched ' +
           new Date(reader.read_at).toLocaleString(undefined, {
             dateStyle: 'full',
             timeStyle: 'short',
@@ -260,9 +264,42 @@ function matchesRoster(members) {
     receipt.recipients.every((recipient) => names.get(recipient.recipient_id) === recipient.name);
 }
 
+/** @param {Message} message @param {ReceiptPopover} card */
+function receiptButton(message, card) {
+  const button = el('button', 'message-receipt');
+  button.type = 'button';
+  button.dataset.receiptMessage = message.id;
+  button.dataset.receiptThread = message.thread_id || '';
+  button.dataset.receiptSeq = String(message.seq || 0);
+  button.dataset.action = 'read-receipts';
+  button.dataset.id = message.id;
+  button.setAttribute('aria-controls', card.popover.id);
+  button.setAttribute('aria-expanded', 'false');
+  const count = el('span', { 'aria-hidden': 'true' });
+  count.dataset.receiptCount = '';
+  button.append(icon('M4 10.5 8 14.5 16 5.5', '0 0 20 20'), count);
+  card.bind(button);
+  updateButton(button, card.receipts);
+  return button;
+}
+
 // Receipt lookups contain metadata only. They never fetch a body or mark it read.
-/** @param {{ api: import('../shared/api-client.js').Api, popover: HTMLElement }} options */
-export function createReadReceipts({ api, popover }) {
+/** @param {{ api: import('../shared/api-client.js').Api, popover: HTMLElement, now:()=>number,
+ * receivingFor:(id:string) => import('../settings/agent-activity.js').Receiving }} options */
+export function createReadReceipts({ api, popover, receivingFor, now }) {
+  /** @type {ReturnType<typeof dmDelivery>|undefined} */
+  let latest;
+  let working = false;
+  function refreshReceiving() {
+    if (!latest) return;
+    const { id, peer } = latest;
+    latest.update(batcher.cache.get(id), {
+      failed: batcher.failed.has(id),
+      receiving: receivingFor(peer),
+      working,
+      now: now(),
+    });
+  }
   const batcher = createMetadataBatcher({
     api,
     kind: 'receipts',
@@ -272,36 +309,40 @@ export function createReadReceipts({ api, popover }) {
     paint(changed) {
       for (const button of buttons())
         if (changed.has(messageOf(button))) updateButton(button, batcher);
+      if (latest && changed.has(latest.id)) refreshReceiving();
       if (card.anchor && changed.has(messageOf(card.anchor))) card.renderDetails();
     },
   });
 
   const card = new ReceiptPopover(popover, batcher);
-  /** @param {Message} message */
-  function element(message) {
-    const button = el('button', 'message-receipt');
-    button.type = 'button';
-    button.dataset.receiptMessage = message.id;
-    button.dataset.receiptThread = message.thread_id || '';
-    button.dataset.receiptSeq = String(message.seq || 0);
-    button.dataset.action = 'read-receipts';
-    button.dataset.id = message.id;
-    button.setAttribute('aria-controls', popover.id);
-    button.setAttribute('aria-expanded', 'false');
-    const count = el('span', { 'aria-hidden': 'true' });
-    count.dataset.receiptCount = '';
-    button.append(icon('M4 10.5 8 14.5 16 5.5', '0 0 20 20'), count);
-    card.bind(button);
-    updateButton(button, batcher);
-    return button;
-  }
   return {
-    element,
+    /** @param {Message} message */
+    element: (message) => receiptButton(message, card),
+    refreshReceiving,
+    /** @param {boolean} visible */
+    setWorking(visible) {
+      if (working === visible) return;
+      working = visible;
+      refreshReceiving();
+    },
+    refreshDelivery() {
+      const row = latest?.pendingReceipt;
+      return !row || batcher.refresh({ row });
+    },
+    /** @param {Element|null} row @param {string|undefined} peer */
+    showLatest(row, peer) {
+      if (latest && latest.row === row && latest.peer === peer) return;
+      latest?.remove();
+      latest = row && peer ? dmDelivery(row, peer) : undefined;
+      refreshReceiving();
+    },
     /** @param {{ revision?: string, members?: Person[] }} options */
     refresh({ revision, members } = {}) {
       return batcher.refresh({ revision, canReuse: members && matchesRoster(members) });
     },
     invalidate({ clear = false } = {}) {
+      latest?.remove();
+      latest = undefined;
       batcher.reset(clear);
       card.reset();
     },

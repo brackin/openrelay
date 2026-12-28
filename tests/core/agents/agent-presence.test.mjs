@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { migrate } from '../../../server/sqlite.mjs';
+import { NativeWakeDispatcher } from '../../../server/wake-dispatcher.mjs';
+import { McpEventsService } from '../../../server/mcp-events.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
 import { capturePlans } from '../../helpers/query-plans.mjs';
 
@@ -31,7 +33,102 @@ test('presence requires a human identity and preserves enabled versus disabled a
     const disabled = result.data.items.find((item) => item.id === f.c.id);
     assert.equal(disabled.active, 0);
     assert.equal(disabled.notification.state, 'disabled');
+    assert.ok(!('receiving' in disabled));
+    if (key === viewer.key) assert.ok(result.data.items.every((item) => !('receiving' in item)));
   }
+});
+
+test('only the owner gets a compact receiving hint independent of recent activity', async (t) => {
+  const f = await conversationFixture(t);
+  const { db, env, a, b, c, owner } = f;
+  const viewer = await f.identity('viewer', 'human');
+  env.NATIVE_WAKE = new NativeWakeDispatcher(db);
+  env.MCP_EVENTS = new McpEventsService(db, {
+    fetcher: async (_, { body }) => Response.json({ challenge: JSON.parse(body).challenge }),
+  });
+  const url = 'https://receiver.example.com/inbox';
+  await env.NATIVE_WAKE.configure(a.id, {
+    provider: 'webhook',
+    url,
+    token: 'fixture-native-token',
+  });
+  await env.MCP_EVENTS.subscribe(
+    { principalId: b.id, tokenId: 'tok_' + b.id, origin: 'https://mail.example.com' },
+    {
+      name: 'inbox.ready',
+      arguments: {},
+      delivery: { mode: 'webhook', url, secret: 'whsec_' + Buffer.alloc(32, 1).toString('base64') },
+    },
+  );
+  const sent = await f.createMessage({ to: [owner.id] }, c);
+  const plans = capturePlans(db, (sql) => sql.includes('AS last_ack_at'));
+  const read = async (key) => {
+    const data = (await f.call('/agents/presence', { key })).data;
+    assert.doesNotMatch(
+      JSON.stringify(data),
+      /receiver\.example|fixture-native|pending_count|wake|whsec_/,
+    );
+    return new Map(data.items.map((row) => [row.id, row]));
+  };
+  const viewerRows = await read(viewer.key);
+  for (const agent of viewerRows.values()) assert.ok(!('receiving' in agent));
+  const rows = await read(owner.key);
+  assert.equal(rows.get(a.id).receiving, 'configured');
+  assert.equal(rows.get(b.id).receiving, 'configured');
+  assert.equal(rows.get(a.id).last_active_at, null, 'a connected app may be quiet');
+  assert.equal(rows.get(c.id).last_active_at, sent.created_at);
+  assert.equal(rows.get(c.id).receiving, 'manual', 'a recent post proves nothing about wake-ups');
+  assert.doesNotMatch(plans[0], /deliveries_pending_attention/);
+  assert.match(plans[1], /SEARCH .*INDEX deliveries_pending_attention \(recipient_id=\?\)/);
+  assert.equal(plans[1].match(/deliveries_pending_attention/g)?.length, 1);
+  env.AGENT_EVENTS = { connectionCount: (id) => Number(id === c.id) };
+  assert.equal((await presence(f, c)).receiving, 'configured');
+  env.AGENT_EVENTS.connectionCount = () => 0;
+  assert.equal((await presence(f, c)).receiving, 'manual');
+  const addressed = await f.createMessage({ to: [a.id, b.id] }, owner);
+  db.prepare("UPDATE messages SET created_at='2001-01-01T00:00:00Z' WHERE seq=?").run(
+    addressed.seq,
+  );
+  const stalled = await read(owner.key);
+  assert.equal(stalled.get(a.id).receiving, 'attention');
+  assert.equal(stalled.get(b.id).receiving, 'attention');
+  // After normal mail settles, only the native service can address this wide sequence.
+  db.prepare("UPDATE deliveries SET acked_at='handled' WHERE message_seq=?").run(addressed.seq);
+  db.exec(`INSERT INTO messages(seq,id,thread_id,sender_id,type,content,idempotency_key,request_hash,created_at)
+    VALUES(9007199254740993,'wide','thr_team','owner','text','"Example"','wide','hash','2001-01-01T00:00:00Z')`);
+  db.prepare(
+    'INSERT INTO deliveries(recipient_id,message_seq,wake_requested) VALUES (?,9007199254740993,1),(?,9007199254740993,1)',
+  ).run(a.id, b.id);
+  const wide = await read(owner.key);
+  assert.equal(wide.get(a.id).receiving, 'attention');
+  assert.equal(wide.get(b.id).receiving, 'configured');
+  assert.equal((await env.MCP_EVENTS.status(b.id)).pending_count, 0);
+  db.prepare("UPDATE tokens SET revoked_at='2001-01-01T00:00:00Z' WHERE principal_id=?").run(a.id);
+  assert.ok(!('receiving' in (await presence(f, a))), 'no valid access key');
+});
+
+test('missing or unavailable observations preserve activity without guessing a receiving method', async (t) => {
+  const f = await conversationFixture(t);
+  const posted = await f.createMessage({ thread_id: 'thr_team' });
+  let individuallyRead = false;
+  f.env.NATIVE_WAKE = {
+    status() {
+      individuallyRead = true;
+    },
+  };
+  for (const statusPage of [
+    undefined,
+    () => new Map(),
+    () => {
+      throw new Error('unavailable');
+    },
+  ]) {
+    f.env.NATIVE_WAKE.statusPage = statusPage;
+    const item = await presence(f);
+    assert.equal(item.last_active_at, posted.created_at);
+    assert.ok(!('receiving' in item));
+  }
+  assert.equal(individuallyRead, false, 'presence never falls back to one request per agent');
 });
 
 test('inbox checks, fetched context and read receipts do not establish activity', async (t) => {

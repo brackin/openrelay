@@ -12,6 +12,7 @@ import { renderBranch } from './chat-transcript.js';
 import { readTranscript } from './chat-edits.js';
 import { mergeMessages } from './paged-feed.js';
 import { loadFeed } from './chat-history.js';
+import { offerFirstRequest } from './chat-first-request.js';
 import { closeTopic, openTopic, selectConversation, setNavigationOpen } from './chat-navigation.js';
 
 /** @param {Chat} chat @param {{ id: string }} target */
@@ -225,6 +226,8 @@ export async function openPending(chat) {
     const reply = await testReply(chat, target);
     if (!current()) return;
     if (reply) {
+      // Make room for the suggestions before scrolling to the exact reply.
+      if (target.firstRequest) offerFirstRequest(state, reply);
       await openMessageTarget(chat, reply);
       return;
     }

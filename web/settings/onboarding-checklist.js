@@ -1,19 +1,18 @@
 // @ts-check
-// Live 4-step server-verified onboarding checklist, loopback OAuth mismatch detection,
+import { setupActions } from './setup-notifications.js';
+// Server-observed connection progress, loopback OAuth mismatch detection,
 // and host-specific connection steps for the unified Connect Agent dialog.
 /** @import { Agent } from './settings-session.js' */
-import { $, el, reconcileChildren } from '../shared/dom.js';
-import { agentWake } from './wake-status.js';
+import { state, activity, agentStatus } from './settings-session.js';
+import { $, el, setText, reconcileChildren } from '../shared/dom.js';
 import { isHostedMcp, supportsAutoWake, supportsMcpAddon } from './agent-hosts.js';
 
 /** Syncs automatic-reply and local-MCP checkboxes when the chosen host changes. @param {string} host */
 export function syncNewAgentOptions(host) {
-  const canAuto = supportsAutoWake(host);
-  const canMcp = supportsMcpAddon(host);
-  $('#auto-wake-option').hidden = !canAuto;
-  $('input#agent-auto-wake').checked = canAuto;
-  $('#with-mcp-option').hidden = !canMcp;
-  if (!canMcp) $('input#agent-with-mcp').checked = false;
+  // A host switch can happen after the form is hidden. Preserve the owner's
+  // choices when switching back and apply only options the current host supports.
+  $('#auto-wake-option').hidden = !supportsAutoWake(host);
+  $('#with-mcp-option').hidden = !supportsMcpAddon(host);
 }
 
 /** Reads optional up-front Role & Voice inputs from #new-agent-form. */
@@ -46,7 +45,7 @@ export function hostedMcpSteps(host) {
     return [
       'In Claude, open Settings → Connectors → Add custom connector.',
       'Paste the address below and approve access in this browser.',
-      'After approval, paste the setup prompt and configure a Claude Routine under Message notifications.',
+      'After approval, paste the setup prompt and configure a Claude Routine under Automatic notifications.',
     ];
   return [];
 }
@@ -71,58 +70,86 @@ export function oauthMismatchMessage(agent, host) {
   return `Connected via local ${client.name} (${client.redirect_host}). Hosted MCP callbacks cannot reach a local loopback client; reconnect from the hosted app or run openrelay listen locally.`;
 }
 
-/** Summarizes the observed automatic-reply channel for step 3 of the checklist. @param {Agent} agent */
-function wakeStepDetail(agent) {
-  const wake = agentWake(agent);
-  const active = wake.connections.filter((item) => item.configured && !item.attention);
-  if (active.length) return { done: true, detail: active.map((item) => item.label).join(' · ') };
-  if (wake.state === 'attention') return { done: false, detail: 'Needs attention' };
-  return { done: false, detail: 'Waiting for listener, MCP Events, or Routine' };
+/**
+ * @typedef {{host:string, connected:boolean, mode:Parameters<typeof setupActions>[2]["mode"], starting:boolean, newDevice:boolean, invited:boolean}} Progress
+ * @param {Agent | undefined} agent @param {Progress} setup
+ */
+function setupStatus(agent, setup) {
+  if (!state.statusLoaded) return 'Status unavailable. Check progress to retry.';
+  if (setup.newDevice) return 'Waiting for the new device';
+  if (!agent) {
+    if (setup.invited) return 'Waiting for connection';
+    return state.agents.length ? '' : 'Waiting for approval';
+  }
+  if (agent.connection_state === 'disabled') return 'Agent disabled';
+  if (!setup.connected) return 'Waiting for ' + agent.name + ' to join';
+  return agent.name + ' connected';
 }
 
-/** Builds one row in the live onboarding checklist. @param {{ done: boolean, label: string, detail: string }} item */
-function checklistRow({ done, label, detail }) {
-  const row = el('li', done ? 'is-done' : 'is-pending');
-  row.append(
-    el('span', { class: 'check-mark', 'aria-hidden': 'true' }, done ? '✓' : '○'),
-    el('span', 'check-copy', `${label} — ${detail}`),
-  );
-  return row;
+/** @param {ReturnType<typeof agentStatus>} status @param {boolean} starting @param {boolean} repair */
+function notificationStatus(status, starting, repair) {
+  switch (status.wake?.state) {
+    case 'waiting':
+      if (repair)
+        return 'Automatic notifications haven’t started. For now, ask the agent to check Relay.';
+      return starting ? 'Waiting for automatic notifications to start…' : status.label;
+    case 'connected':
+      return status.label + ' while the app is running.';
+    case 'attention':
+      return 'Automatic notifications need attention.';
+    case 'unknown':
+      return 'Can’t check automatic notifications right now.';
+    default:
+      return status.help;
+  }
 }
 
 /**
- * Updates the live 4-step server-verified onboarding checklist and any OAuth mismatch warning.
- * @param {Agent | undefined} agent
- * @param {{ host: string, statusLoaded: boolean, hasPacket: boolean }} context
+ * Only AgentTest can verify the exact reply. Access and instruction reads
+ * are independent observations and may happen in either order.
+ * @param {Agent | undefined} agent @param {Progress} setup
  */
-export function renderOnboardingChecklist(agent, { host, statusLoaded, hasPacket }) {
-  const list = $('#setup-checklist');
+export function renderOnboardingChecklist(agent, setup) {
+  const { host, connected } = setup;
+  setText($('#setup-status'), setupStatus(agent, setup));
+  showNotifications(agent, setup);
+  setText($('#setup-activity'), agent && connected ? activity(agent) : '');
+  if (!state.statusLoaded) $('details#setup-details').open = true;
   const mismatch = $('#setup-mismatch');
-  const warning = statusLoaded ? oauthMismatchMessage(agent, host) : '';
-  mismatch.textContent = warning;
+  const warning = state.statusLoaded ? oauthMismatchMessage(agent, host) : '';
+  setText(mismatch, warning);
   mismatch.hidden = !warning;
-  if (!agent || !statusLoaded || hasPacket) {
-    list.hidden = true;
-    reconcileChildren(list, []);
-    return;
-  }
-  const signedIn = agent.connection_state === 'connected';
-  const via = agent.oauth_client?.name ? `Connected via ${agent.oauth_client.name}` : 'Connected';
-  const wake = wakeStepDetail(agent);
-  const items = [
-    { done: signedIn, label: 'Signed in', detail: signedIn ? via : 'Waiting for approval' },
-    {
-      done: Boolean(agent.last_context_at),
-      label: 'Instructions loaded',
-      detail: agent.last_context_at ? 'Shared policy & role read' : 'Paste the setup prompt',
-    },
-    { done: wake.done, label: 'Automatic replies', detail: wake.detail },
-    {
-      done: Boolean(agent.last_sent_at),
-      label: 'Test reply',
-      detail: agent.last_sent_at ? 'Reply observed' : 'Send a Test message to confirm',
-    },
-  ];
-  list.hidden = false;
-  reconcileChildren(list, items.map(checklistRow));
+  const instructions = $('#setup-instructions-status');
+  instructions.hidden = !connected;
+  instructions.classList.toggle('pending', !agent?.last_context_at);
+  setText(
+    instructions,
+    agent?.last_context_at ? 'Instructions loaded.' : 'Instructions haven’t been loaded yet.',
+  );
+}
+
+/** @param {Agent|undefined} agent @param {Progress} setup @returns {ReturnType<typeof agentStatus>} */
+function observedStatus(agent, setup) {
+  if (!agent || !state.statusLoaded || setup.newDevice) return { label: '', help: '' };
+  if (agent.connection_state === 'invited' && !setup.invited)
+    return {
+      label: '',
+      help: 'Already pasted the prompt? Relay is checking. Getting a new prompt invalidates the previous link.',
+    };
+  return agentStatus(agent);
+}
+
+/** @param {Agent|undefined} agent @param {Progress} setup */
+function showNotifications(agent, setup) {
+  const current = setup.connected ? agent : undefined;
+  const status = observedStatus(agent, setup);
+  const wake = status.wake?.state ?? 'unknown';
+  const repair = setupActions(current, wake, setup);
+  setText($('#setup-mode'), notificationStatus(status, setup.starting, repair));
+  $('#setup-mode').classList.toggle('needs-attention', repair);
+  $('#setup-mode').classList.toggle('automatic', wake === 'connected');
+  $('#setup-mode').classList.toggle(
+    'pending',
+    (setup.starting && wake === 'waiting') || wake === 'unknown',
+  );
 }

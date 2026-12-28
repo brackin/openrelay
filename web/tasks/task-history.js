@@ -87,6 +87,7 @@ function snapshot(task, personLabel) {
   const facts = el('p', '', taskStatus(task));
   const owner = task.accepted_by || task.requested_to;
   if (owner) facts.append(' · ', el('span', { 'data-task-person': owner }, personLabel(owner)));
+  else if (task.available_to_agents) facts.append(' · Any agent');
   if (task.due_at) facts.append(' · Due ' + dueLabel(task, { full: true }));
   box.append(el('strong', '', task.title), facts);
   if (task.description) box.append(prose(task.description, 'task-result-prose'));

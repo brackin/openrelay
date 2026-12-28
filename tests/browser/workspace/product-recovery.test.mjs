@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture } from '../../helpers/native-browser.mjs';
+import { signOut, nativeBrowserFixture } from '../../helpers/native-browser.mjs';
 
 async function fixture(t, signedIn = true) {
   const f = await nativeBrowserFixture(t);
@@ -79,7 +79,7 @@ test(
         ),
       false,
     );
-    await page.locator('#logout').click();
+    await signOut(page);
     await page.locator('#onboarding').waitFor();
     assert.equal(await page.locator('#token-list tr').count(), 0);
     assert.equal(await page.locator('#principal-grid .principal-card').count(), 0);
@@ -135,7 +135,21 @@ test(
     await page.locator('#field-secret').waitFor();
     const key = await page.locator('#field-secret').inputValue();
     assert.match(key, /^agt_/);
-    await page.locator('#modal-submit').click();
+    assert.equal(await page.isVisible('#modal-close'), false);
+    await page.keyboard.press('Escape');
+    await page.locator('#modal-error').filter({ hasText: 'Save your key' }).waitFor();
+    assert.ok((await page.inputValue('#field-secret')) === key);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    });
+    await page.getByRole('button', { name: 'Copy to clipboard' }).click();
+    await page.locator('#modal [role=status]').filter({ hasText: 'manually' }).waitFor();
+    assert.ok(
+      await page
+        .locator('#field-secret')
+        .evaluate((box) => box.selectionStart === 0 && box.selectionEnd === box.value.length),
+    );
+    await page.getByRole('button', { name: 'I’ve saved my key' }).click();
     await page.locator('#workspace').waitFor({ timeout: 5000 });
     assert.equal(new URL(page.url()).pathname, '/');
     assert.equal(await page.locator('#account-name').textContent(), 'First owner');
@@ -170,7 +184,7 @@ test(
     await page.locator('#modal-submit').click();
     await requested;
     await page.locator('#modal-close').click();
-    await page.locator('#logout').click();
+    await signOut(page);
     await page.locator('#onboarding').waitFor();
     release();
     await page.locator('#auth-form').waitFor();

@@ -10,6 +10,7 @@
 /** @import { Chat, ChatActions } from './chat/chat-state.js' */
 import { createApiClient, onSignedOut } from './shared/api-client.js';
 import { createReadReceipts } from './messages/read-receipts.js';
+import { activityClock } from './settings/agent-activity.js';
 import { HumanUnread } from './inbox/human-unread.js';
 import { getChatMotion } from './chat/chat-motion.js';
 import { MessageReactions } from './messages/message-reactions.js';
@@ -21,9 +22,9 @@ import { createTaskCards } from './tasks/task-cards.js';
 import { LiveUpdates } from './chat/live-updates.js';
 import { $, wireSkipLink } from './shared/dom.js';
 import { wireAppViewport } from './shared/pwa.js';
-import { createChatState, stillOpen } from './chat/chat-state.js';
-import { avatar, personName } from './chat/chat-people.js';
-import { refreshActivity, resetPresence } from './chat/chat-presence.js';
+import { createChatState, messageRoute, stillOpen } from './chat/chat-state.js';
+import { avatar, personName, title } from './chat/chat-people.js';
+import { receivingFor, refreshActivity, resetPresence } from './chat/chat-presence.js';
 import { draft, hasDraft } from './chat/chat-drafts.js';
 import { setError } from './chat/chat-dom.js';
 import { chooseReply, wireAttentionMenus, wireComposerInputs } from './chat/chat-composer.js';
@@ -59,7 +60,12 @@ import { boot, handleError, wireLogout, wireRetryBoot } from './chat/chat-sessio
 const state = createChatState();
 const api = createApiClient({ principal: () => state.me?.id });
 onSignedOut((error) => handleError(chat, error));
-const receipts = createReadReceipts({ api, popover: $('#read-receipts-popover') });
+const receipts = createReadReceipts({
+  api,
+  popover: $('#read-receipts-popover'),
+  now: () => activityClock(state.presenceObservedAt, state.presenceReceivedAt),
+  receivingFor: (id) => receivingFor(state, id),
+});
 const unread = new HumanUnread({
   api,
   onChange: () => {
@@ -96,6 +102,7 @@ const inbox = new Inbox({
   avatar: (name, id) => avatar(state, name, id),
   onMenu: () => openNavigation(state),
   badge,
+  onMessages: () => selectView(chat, 'inbox'),
   onOpen: async (item) => {
     const { epoch, me } = state;
     if (!me) return;
@@ -118,6 +125,8 @@ const tasks = new Tasks({
   panel: $('#tasks-panel'),
   api,
   getPeople: () => state.people,
+  receivingFor: (id) => receivingFor(state, id),
+  conversationTitle: (thread) => title(state, thread),
   directoryReady: () => Boolean(state.metadataAt),
   getThread: (id) => state.threads.get(id),
   onNavigate: (id) => selectView(chat, 'tasks', { taskId: id }),
@@ -200,7 +209,7 @@ wireLogout(chat);
 wireMissedMessages(chat);
 wireNavigation(chat);
 wireThreadClosing(chat);
-wireOwnerQuestions(chat, { onMenu: () => openNavigation(state) });
+wireOwnerQuestions(chat);
 wireMoreThreads(chat);
 wireOlderHistory(chat);
 wireNewDirect(chat);
@@ -223,7 +232,7 @@ function followRoute(route) {
   if (selectView(chat, taskId === null ? route.get('view') : 'tasks', { taskId, hash: false }))
     return;
   const threadId = route.get('thread') || 'thr_team',
-    target = { thread: threadId, topic: route.get('topic'), message: route.get('message') };
+    target = { thread: threadId, ...messageRoute(route) };
   // The fence is made after selecting, which moves the selection on.
   const loading = selectConversation(chat, threadId, { hash: false, pending: target }),
     current = stillOpen(state);
@@ -241,7 +250,7 @@ window.addEventListener('offline', () => {
   stopLive(state);
   state.syncRead?.controller.abort();
   resetPresence(state);
-  refreshActivity(state, { force: true });
+  refreshActivity(chat, { force: true });
   if (state.me) setError('You’re offline. Your loaded messages and drafts are still here.');
 });
 window.addEventListener('focus', () => {

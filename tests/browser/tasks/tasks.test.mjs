@@ -62,7 +62,7 @@ async function create(page, { title = 'Prepare a short research brief', owner } 
 }
 
 test(
-  'Any agent is the default, survives quiet draft recovery and moves to In progress once one agent claims it',
+  'Any agent is the default, survives quiet draft recovery and moves to Accepted once one agent claims it',
   { timeout: 70000 },
   async (t) => {
     const f = await fixture(t),
@@ -83,7 +83,7 @@ test(
     await page.locator('#task-title-input').fill('Find the best train');
     assert.equal(
       await page.locator('#task-assignment-hint').innerText(),
-      'Any workspace agent can claim it.',
+      'All agents in the workspace get the offer. One can accept.',
     );
     await capture(page, 'tasks-any-agent');
     for (const width of [390, 320]) {
@@ -95,6 +95,18 @@ test(
       );
       const submit = await page.locator('.task-dialog [data-task-submit]').boundingBox();
       assert.ok(submit.y + submit.height <= 844, 'create action stays visible at ' + width);
+      const picker = await page.locator('#task-owner-input').boundingBox();
+      assert.ok(picker.height >= 44, 'the native assignee picker fills its touch target');
+      assert.ok(
+        await page.locator('.task-assignee > :first-child').evaluate((face) => {
+          const box = face.getBoundingClientRect();
+          return (
+            document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.id ===
+            'task-owner-input'
+          );
+        }),
+        'the avatar is part of the assignee picker',
+      );
       await capture(page, 'tasks-new-' + width);
     }
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -132,13 +144,13 @@ test(
       'unrelated edits retain explicit sharing',
     );
 
-    // Work any agent may claim waits in Open, not started, with a dashed ring.
+    // Work any agent may claim waits with a dashed ring.
     await page.locator(`[data-task-row="${id}"]`).waitFor();
-    assert.equal(await groupOf(page, id), 'Not started');
+    assert.equal(await groupOf(page, id), 'Waiting');
     assert.match(await page.locator(`[data-task-row="${id}"]`).innerText(), /Any agent/);
     assert.equal(
       await page.locator(`[data-task-row="${id}"] .task-status-mark`).getAttribute('aria-label'),
-      'Available for pickup',
+      'Waiting',
     );
     assert.equal(await page.locator('.tasks-tab').count(), 2, 'Open and Done are the only tabs');
     await page.setViewportSize({ width: 320, height: 844 });
@@ -172,7 +184,7 @@ test(
         document
           .querySelector(`[data-task-row="${task}"]`)
           ?.closest('.task-group')
-          ?.querySelector('h2 > span')?.textContent === 'In progress',
+          ?.querySelector('h2 > span')?.textContent === 'Accepted',
       id,
     );
     assert.equal(
@@ -319,7 +331,7 @@ test(
     await page.locator('#task-title-input').fill('Compare hotels');
     assert.equal(
       await page.locator('#task-assignment-hint').innerText(),
-      'This conversation’s agents can claim it.',
+      'Posts in Team. All agents in this conversation get the offer. One can accept.',
     );
     await page.keyboard.press('Escape');
     await tasks(page);
@@ -333,7 +345,7 @@ test(
     assert.equal(await page.locator('#task-owner-input').inputValue(), 'any_agent');
     assert.equal(
       await page.locator('#task-assignment-hint').innerText(),
-      'This conversation’s agents can claim it.',
+      'Posts in Team. All agents in this conversation get the offer. One can accept.',
       'draft retains its conversation visibility',
     );
     await dialogButton(page, 'Create task').click();
@@ -375,10 +387,7 @@ test(
       page.locator(`#topic-panel [data-message="${message.id}"] .task-card[data-task-id="${id}"]`),
     );
     for (const card of cards) {
-      await card
-        .locator('.task-card-kicker')
-        .getByText('Available for pickup', { exact: true })
-        .waitFor();
+      await card.locator('.task-card-kicker').getByText('Waiting', { exact: true }).waitFor();
       assert.equal(await card.locator('.task-card-meta').innerText(), 'Any agent');
     }
     assert.equal(
@@ -670,7 +679,7 @@ test(
       await button(page, 'Edit task').evaluate((element) => element === document.activeElement),
       true,
     );
-    await button(page, 'Close task').click();
+    await button(page, 'Back to Tasks').click();
     await page.locator('.tasks-list').waitFor({ state: 'visible' });
     await page.locator('#tasks-open-nav').click();
     await page.locator('#sidebar').waitFor({ state: 'visible' });
@@ -1023,6 +1032,64 @@ test('phone tasks distinguish unassigned work from an open handoff by icon and a
   await available.locator('.task-owner-any.is-available svg').waitFor();
   await available.click();
   await page.locator('.task-fact-person .task-owner-any.is-available svg').waitFor();
+  assert.equal(await page.locator('.tasks-heading').isVisible(), false);
+  const back = button(page, 'Back to Tasks');
+  assert.ok((await back.boundingBox()).height >= 44);
+  await back.press('Enter');
+  assert.ok(await available.evaluate((row) => row === document.activeElement));
+  assert.ok(await page.locator('.tasks-heading').isVisible());
+  await unassigned.click();
+  // The toolbar is already visible while the selected task is loading.
+  await page.getByRole('heading', { name: 'Write the announcement', exact: true }).waitFor();
+  assert.equal(await page.locator('.task-state-label').innerText(), 'Unassigned');
+});
+
+test('a waiting task names its recipient and can be reassigned without losing the request', async (t) => {
+  const f = await nativeBrowserFixture(t);
+  const { page, owner, muse, grok } = f;
+  const { task } = await f.api('/tasks', owner.access_key, {
+    title: 'Review the complete release checklist',
+    requested_to: grok.principal.id,
+    due_at: '2027-06-16T21:30:00Z',
+  });
+  await f.start();
+  await tasks(page);
+  await page.setViewportSize({ width: 320, height: 640 });
+  const row = page.locator(`[data-task-row="${task.id}"]`);
+  assert.equal(await groupOf(page, task.id), 'Waiting');
+  const title = await row.locator('.task-row-title').boundingBox();
+  const due = await row.locator('.task-row-due').boundingBox();
+  const name = await row.getByText('Grok Bot', { exact: true }).boundingBox();
+  assert.ok(name.width > 40 && name.y >= title.y + title.height - 1);
+  assert.ok(due.y >= title.y + title.height - 1 && due.x >= name.x + name.width);
+  await assertNoHorizontalOverflow(page, 'a due date leaves room for the name and title');
+  await row.click();
+  const detail = page.locator('.task-detail');
+  await detail.locator('.task-state-label').getByText('Waiting', { exact: true }).waitFor();
+  const status = detail.getByRole('link', { name: 'Checks when asked' });
+  assert.equal(await status.getAttribute('href'), '/agents.html#agent=' + grok.principal.id);
+  await detail.locator('.task-history > summary').click();
+  await detail.locator('.task-history-record').first().waitFor();
+  await waitForAppIdle(page);
+  await page.context().setOffline(true);
+  await detail.locator('.task-receiving').waitFor({ state: 'hidden' });
+  assert.equal(await detail.locator('.task-history').evaluate((node) => node.open), true);
+  await page.context().setOffline(false);
+  await status.waitFor();
+  assert.equal(await detail.locator('.task-history').evaluate((node) => node.open), true);
+  await button(page, 'Reassign').click();
+  const picker = page.locator('#task-owner-input');
+  assert.ok(await picker.evaluate((input) => input === document.activeElement));
+  assert.equal(await picker.inputValue(), grok.principal.id);
+  assert.equal(await page.locator('#task-title-input').inputValue(), task.title);
+  await picker.selectOption(muse.principal.id);
+  await dialogButton(page, 'Save changes').click();
+  await detail.locator('.task-facts').getByText('Muse', { exact: true }).waitFor();
+  assert.equal(await status.getAttribute('href'), '/agents.html#agent=' + muse.principal.id);
+  await mutation(f, task.id, 'accept', {}, muse.token.token);
+  await detail.locator('.task-state-label').getByText('Accepted', { exact: true }).waitFor();
+  assert.equal(await button(page, 'Reassign').count(), 0);
+  assert.equal(await status.count(), 0);
 });
 
 test('linked task choices follow channel membership, including restored drafts and a stale save', async (t) => {
@@ -1049,6 +1116,7 @@ test('linked task choices follow channel membership, including restored drafts a
   await tasks(page);
   await button(page, 'New task').click();
   assert.equal(await picker.inputValue(), muse.principal.id);
+  assert.match(await page.locator('#task-assignment-hint').innerText(), /^Posts in Review\./);
   assert.equal(await picker.locator('option[value="' + grok.principal.id + '"]').count(), 0);
   await page.route('**/api/v1/tasks', async (route) => {
     if (route.request().method() !== 'POST') return route.continue();

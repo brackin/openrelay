@@ -388,12 +388,14 @@ body:has(#workspace:not([hidden])) > #main {
 .thread-item.selected .presence-dot {
   border-color: var(--selected);
 }
-/* An agent at work is active, whatever its last lookup said. */
-.presence-dot.is-active,
-.thread-item.is-working .presence-dot {
+/* A recent action never turns a manual agent green. */
+.presence-dot[data-receiving='configured'] {
   background: var(--presence-active);
 }
-.presence-dot.is-unknown {
+.presence-dot[data-receiving='attention'] {
+  background: var(--warning-mark);
+}
+.presence-dot:not([data-receiving]) {
   background: var(--canvas);
   box-shadow: inset 0 0 0 1px var(--presence-idle);
 }

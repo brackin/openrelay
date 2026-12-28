@@ -2,7 +2,6 @@
 .conversation,
 .topic-panel,
 .inbox-panel,
-.waiting-panel,
 .tasks-panel {
   grid-row: 2;
   display: flex;
@@ -13,7 +12,6 @@
 }
 .conversation,
 .inbox-panel,
-.waiting-panel,
 .tasks-panel {
   grid-column: 2;
 }
@@ -25,7 +23,6 @@
 .conversation-heading,
 .topic-heading,
 .inbox-heading,
-.waiting-heading,
 .tasks-heading {
   display: flex;
   align-items: center;
@@ -45,7 +42,6 @@
 .conversation-title h1,
 .topic-heading h2,
 .inbox-heading h1,
-.waiting-heading h1,
 .tasks-heading h1 {
   margin: 0;
   font-size: var(--text-base);
@@ -103,13 +99,37 @@
 .conversation-kind:empty {
   display: none;
 }
-.conversation-kind {
+.conversation-kind,
+.conversation-receiving {
   flex: none;
-  padding-left: var(--space-2-5);
-  border-left: 1px solid var(--line-control);
   color: var(--muted);
   font-size: var(--text-sm);
   line-height: var(--leading-tight);
+}
+.conversation-kind {
+  padding-left: var(--space-2-5);
+  border-left: 1px solid var(--line-control);
+}
+.conversation-receiving {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-target);
+  margin-block: calc(-1 * var(--space-2));
+  color: var(--ink-secondary);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+.conversation-receiving:is(:hover, :focus-visible) {
+  color: var(--accent);
+  text-decoration-color: currentColor;
+}
+@media (width > 720px) {
+  .conversation-receiving::before {
+    content: '·' / '';
+    margin-right: var(--space-2-5);
+    color: var(--muted);
+  }
 }
 /* A side-by-side thread can leave the conversation much narrower than the window.
    Keep the full member count and give the title priority over the kind and extra faces. */

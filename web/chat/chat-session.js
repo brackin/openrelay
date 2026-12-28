@@ -7,8 +7,9 @@
 import { forgetIdentityDrafts } from './draft-store.js';
 import { unauthorized } from '../shared/api-client.js';
 import { exchangeKey, restoreAccount } from '../shared/browser-session.js';
+import { wireSignOut } from '../shared/sign-out.js';
 import { $, setPageTitle } from '../shared/dom.js';
-import { PANE_NAMES, identityState, paused } from './chat-state.js';
+import { PANE_NAMES, identityState, messageRoute, paused } from './chat-state.js';
 import { absorbPeople, avatar } from './chat-people.js';
 import { resetPresence } from './chat-presence.js';
 import { stopWorking } from './chat-working.js';
@@ -32,6 +33,7 @@ export function handleError(chat, error) {
 function startIdentity(chat, me, selected = null) {
   const { state, receipts, reactions, unread } = chat;
   stopLive(state);
+  document.getElementById('first-request')?.remove();
   resetPresence(state);
   stopWorking(state);
   receipts.invalidate({ clear: true });
@@ -53,6 +55,7 @@ function leave(chat, { discardDrafts = false } = {}) {
   for (const composer of chat.mentionComposers.values()) composer.close();
   $('dialog#channel-dialog').close();
   $('dialog#search-dialog').close();
+  $('dialog#sign-out-dialog').close();
   $('input#search-input').value = '';
   chat.motion.reset();
   chat.liveUpdates.stop();
@@ -167,9 +170,7 @@ export async function boot(chat, hash = location.hash) {
     taskId: params.get('task'),
     view: params.get('view'),
     thread: params.get('thread'),
-    topic: params.get('topic'),
-    message: params.get('message'),
-    replyFrom: params.get('replyFrom'),
+    ...messageRoute(params),
   };
   const key = params.get('access_key') || params.get('key');
   if (key) history.replaceState(null, '', location.pathname + location.search);
@@ -194,9 +195,8 @@ async function openSession(chat, key, signal) {
 // Sign out ends the session and forgets this identity's drafts; Retry boots again.
 /** @param {Chat} chat */
 export function wireLogout(chat) {
-  $('#logout').addEventListener('click', async () => {
+  wireSignOut(async () => {
     const { state, api } = chat;
-    $('button#logout').disabled = true;
     const epoch = state.epoch,
       signingOut = state.me?.id;
     try {
@@ -208,8 +208,6 @@ export function wireLogout(chat) {
       showSignIn(chat, { discardDrafts: true });
     } catch (error) {
       if (epoch === state.epoch) handleError(chat, error);
-    } finally {
-      $('button#logout').disabled = false;
     }
   });
 }

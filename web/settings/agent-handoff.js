@@ -2,7 +2,9 @@
 // Only the invitation contains a secret. Later handoffs use stable IDs, never
 // display names, message bodies or private settings as instructions.
 import { localConfig, skillHost, supportsAutoWake, supportsMcpEvents } from './agent-hosts.js';
+import { testMessage } from './first-agent.js';
 export { supportsAutoWake, supportsMcpAddon } from './agent-hosts.js';
+export { testMessage };
 
 /** @param {string} origin */
 const install = (origin) =>
@@ -114,19 +116,20 @@ const finishMcpEvents = `${applyRules}
 Subscribe to Relay MCP Event "inbox.ready" with empty arguments ({}) and keep it active so new addressed messages wake you automatically. Whenever inbox.ready fires, call start (with attention_only: true and your saved known_version), reply directly without extra reads when start already includes the message, handle any messages addressed to you following the workspace instructions, and acknowledge them with acknowledge_message. Do not add a polling loop or schedule.
 Report your verified name, workspace, whether the role and voice loaded and whether inbox.ready event monitoring is active (flag clearly if this app does not expose MCP Events). ${requestTest}`;
 
-/** @param {string | { id?: string, host?: string } | undefined} target */
-function resolveSetupTarget(target) {
-  if (typeof target === 'string') return { id: target, host: '' };
-  return { id: target?.id ?? '', host: target?.host ?? '' };
+/** @param {string | {id?:string,host?:string,autoWake?:boolean} | undefined} target */
+function setupTarget(target) {
+  if (typeof target === 'string') return { id: target, host: '', autoWake: true };
+  const { id = '', host = '', autoWake = true } = target ?? {};
+  return { id, host, autoWake };
 }
 
 /**
  * @param {string} origin
  * @param {'local'|'remote'|'cli'|'resume'} mode
- * @param {string | { id?: string, host?: string }} [target]
+ * @param {string | { id?: string, host?: string, autoWake?: boolean }} [target]
  */
 export function setupInstructions(origin, mode, target) {
-  const { id, host } = resolveSetupTarget(target);
+  const { id, host, autoWake } = setupTarget(target);
   if (mode === 'cli' && id) return cliCheck(origin, id) + '\n' + finishManual;
   const intro =
     mode === 'local'
@@ -139,12 +142,22 @@ export function setupInstructions(origin, mode, target) {
 Use coordination.instructions and coordination.agent_instructions from this response. Never use my owner key.`;
   if (mode === 'resume' && id)
     return `Use only your existing connection.\nMCP — ${mcp}\nCLI — ${cliCheck(origin, id)}\n${finishManual}`;
-  const closing = mode === 'remote' && supportsMcpEvents(host) ? finishMcpEvents : finishManual;
+  const closing =
+    mode === 'remote' && autoWake && supportsMcpEvents(host) ? finishMcpEvents : finishManual;
   return mcp + '\n' + closing;
 }
 
-export const testMessage =
-  'Connection test. Please reply once to this message to confirm you can read it.';
+/** Repair an existing receiver without handing out a fresh invitation.
+ * @param {string} origin @param {string} id @param {string} host */
+export function notificationFix(origin, id, host) {
+  if (supportsMcpEvents(host)) return setupInstructions(origin, 'remote', { host, id });
+  if (!supportsAutoWake(host)) return '';
+  return `Use only your existing Relay profile at ${origin}. Do not join again or create a new profile.
+openrelay me --compact ${profile(id)}
+Stop unless principal.id is ${id} and the workspace matches. Load the live instructions with openrelay coordination ${profile(id)}. I requested automatic notifications. Check the existing listener:
+openrelay listen status ${profile(id)}
+If it isn't running, follow the Relay skill's automatic receiving instructions to start one listener for this profile within existing permissions. Do not change other schedules or replace an existing receiver. Report the live listener status here. Do not open the inbox or post to Relay.`;
+}
 
 /** @param {string} origin @param {{agent: string, owner: string, message: string}} ids */
 export function testInstructions(origin, { agent, owner, message }) {

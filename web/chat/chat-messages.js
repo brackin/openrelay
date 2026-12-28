@@ -27,12 +27,13 @@ import { editButton, canEdit, editedLabel, isEditing } from '../messages/message
 // Recipient IDs control delivery. A name typed in the body can be just a reference.
 /** @param {Chat} chat @param {Message} message */
 function notificationLabel({ state }, message) {
-  if (!message.mentions?.length) return '';
-  if (message.notify === 'all') return 'Notified everyone';
+  if (!message.mentions?.length || state.threads.get(message.thread_id)?.kind === 'direct')
+    return '';
+  if (message.notify === 'all') return 'To everyone';
   const people = message.mentions.map((id) =>
     id === state.me?.id ? 'you' : personName(state, id),
   );
-  return 'Notified ' + people.join(', ');
+  return 'To ' + people.join(', ');
 }
 // Sender, time, whether it was edited, and read receipts.
 /** @param {Chat} chat @param {Message} message */

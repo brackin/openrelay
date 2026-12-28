@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeBrowserFixture } from '../../helpers/native-browser.mjs';
+import { signOut, nativeBrowserFixture } from '../../helpers/native-browser.mjs';
 
 test('saved links preserve onboarding, route conversations to main chat, and clear identity drafts on sign-out', async (t) => {
   const { page, base, api, setupSecret } = await nativeBrowserFixture(t, {
@@ -29,9 +29,11 @@ test('saved links preserve onboarding, route conversations to main chat, and cle
     })
   ).message;
   await page.goto(base + '/#agent-invite=' + encodeURIComponent(invite.pairing.code));
-  await page.locator('#invite-command').waitFor({ state: 'visible' });
+  await page.locator('#copy-invite-command').waitFor({ state: 'visible' });
   assert.equal(new URL(page.url()).pathname, '/manage.html');
   assert.equal(await page.locator('#auth-form').isHidden(), true);
+  assert.equal(await page.locator('#invite-command').isHidden(), true);
+  await page.locator('#invite-preview summary').click();
   assert.match(await page.locator('#agent-invite').innerText(), /openrelay join --invite/);
   // A retired owner sign-in link only opens the ordinary sign-in form.
   await page.goto(base + '/manage.html#owner-login=retired-link');
@@ -94,7 +96,7 @@ test('saved links preserve onboarding, route conversations to main chat, and cle
   await page.goto(base + '/manage.html');
   await page.locator('#access').waitFor({ state: 'visible' });
   assert.equal(new URL(page.url()).pathname + new URL(page.url()).hash, '/agents.html#access');
-  await page.locator('#logout').click();
+  await signOut(page);
   await page.locator('#onboarding[data-mode="login"]').waitFor({ state: 'visible' });
   assert.equal(new URL(page.url()).hash, '#return=%2Fagents.html%23access');
   assert.deepEqual(

@@ -3,6 +3,10 @@
 // belongs here. Settings checks the actual connection before offering a test.
 import { $ } from '../shared/dom.js';
 
+// Settings sends this test. Chat checks it before offering a first draft.
+export const testMessage =
+  'Connection test. Please reply once to this message to confirm you can read it.';
+
 const choices = new Map();
 /** @param {string} owner @param {'started' | 'hidden'} [choice] */
 export function firstAgentChoice(owner, choice) {
@@ -57,11 +61,13 @@ function renderPrompt(state, hasActive) {
 
 /** @param {import('../chat/chat-state.js').ChatState} state @param {boolean} hasActive */
 function showNextStep(state, hasActive) {
-  const existing = [...state.people.values()].some((person) => person.kind === 'agent');
+  const agents = [...state.people.values()].filter((person) => person.kind === 'agent');
+  const existing = agents.length > 0;
+  const target = agents.length === 1 ? agents[0].name : agents.length + ' agents';
   $('#first-agent-title').textContent = hasActive
     ? 'Test your first agent'
     : existing
-      ? 'Finish connecting an agent'
+      ? `Finish connecting ${target}`
       : 'Connect your first agent';
   $('#first-agent-copy').textContent = hasActive
     ? 'Send a test message and check that your agent can reply.'

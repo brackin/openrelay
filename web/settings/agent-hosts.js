@@ -74,18 +74,18 @@ export function connectionPath(host, address) {
       path: 'blocked',
       help:
         host === 'chatgpt'
-          ? 'Dot / ChatGPT runs in OpenAI’s cloud and can’t reach Relay on this computer. Open Relay at a public HTTPS address, or choose Codex / Claude Code for local testing.'
+          ? 'Dot / ChatGPT needs a public HTTPS address. For a local workspace, choose Codex or Claude Code.'
           : 'This agent can’t connect to Relay here. Open Relay at an HTTPS address the agent can reach, or choose an agent running on this computer.',
     };
   if (!host)
     return {
       path: 'choose',
-      help: 'Your agent keeps its own model, tools and instructions.',
+      help: '',
     };
   if (host === 'terminal' || localApps.has(host) || runtimes.has(host))
     return {
       path: 'cli',
-      help: 'One prompt connects your agent and loads its instructions. It can read past Team messages.',
+      help: 'Your agent needs terminal access and can read past Team messages once connected.',
     };
   return {
     path: 'mcp',
@@ -93,4 +93,58 @@ export function connectionPath(host, address) {
       ? 'For this computer only. Hosted apps need HTTPS.'
       : 'Paste this address into your app’s remote MCP settings.',
   };
+}
+
+// These are the owner's choices in this browser, never evidence of a working receiver.
+// Keep the original requested runtime even if the owner browses another setup method.
+const preferences = new Map();
+/** @param {'host'|'auto'} field @param {string} id @param {string} [value] */
+function preference(field, id, value) {
+  if (!id) return '';
+  const key = 'openrelay-agent-' + field + ':' + id;
+  try {
+    if (value === undefined) return preferences.get(key) ?? localStorage.getItem(key) ?? '';
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch {
+    // Reads can still succeed when writes fail (for example, exhausted quota).
+    if (value !== undefined) preferences.set(key, value);
+    return preferences.get(key) ?? '';
+  }
+  preferences.delete(key);
+  return value;
+}
+
+/** @param {string} id */
+export function forgetSetupPreferences(id) {
+  preference('auto', id, '');
+  preference('host', id, '');
+}
+
+/** @param {string} id @param {string} host */
+export function rememberHost(id, host) {
+  if (host) preference('host', id, host);
+}
+
+/** @param {string} id @param {string} host @param {boolean} automatic */
+export function rememberNotifications(id, host, automatic) {
+  preference('auto', id, automatic ? host : 'manual');
+}
+
+/** @param {string} id */
+export function notificationChoice(id) {
+  const host = preference('auto', id);
+  return host === 'manual' || supportsAutoWake(host) || supportsMcpEvents(host) ? host : '';
+}
+
+/** @param {{ id: string, connection_state?: string } | null} agent @param {boolean} returning */
+export function initialSetupHost(agent, returning) {
+  if (!agent || returning) return '';
+  const stored = preference('host', agent.id);
+  if (
+    stored &&
+    document.querySelector('select#setup-host option[value="' + CSS.escape(stored) + '"]')
+  )
+    return stored;
+  return agent.connection_state === 'invited' ? 'terminal' : 'mcp';
 }

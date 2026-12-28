@@ -330,6 +330,8 @@ browserTest(
       'a disabled Mark all read control leaves deliberate keyboard focus',
     );
     await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'waiting-link');
+    await page.keyboard.press('Tab');
     assert.equal(
       await page
         .locator('[data-inbox-filter="unread"]')

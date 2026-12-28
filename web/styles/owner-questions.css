@@ -1,6 +1,33 @@
-/* "Waiting on you": the owner's list of questions agents asked about a thread, and the banner a
-   thread (or a DM) shows while its question is open. The panel reuses the Inbox heading, column
-   and rows; the banner is one quiet blue-tinted card above the transcript. */
+/* An open decision can outlast the blue unread count. Keep it visible in chat. */
+#inbox-link[data-open-questions] > span:first-of-type::after,
+.mobile-inbox-badge[data-open-questions]::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-round);
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: var(--space-1-5);
+  background: var(--warning-mark);
+}
+.mobile-inbox-badge[data-open-questions]::after {
+  position: absolute;
+  top: 9px;
+  left: 16px;
+  border: 1px solid var(--surface);
+  box-sizing: content-box;
+}
+#waiting-title {
+  color: var(--ink);
+  font-size: var(--text-base);
+  font-weight: 600;
+  margin: 0 0 var(--space-3);
+}
+#waiting-count {
+  color: var(--warning);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
 .waiting-list {
   display: grid;
   gap: var(--space-0-5);

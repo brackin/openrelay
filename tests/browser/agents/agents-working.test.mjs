@@ -32,8 +32,6 @@ const corner = (page) =>
         null,
       count: element.querySelector('.working-count')?.textContent ?? null,
     }));
-const top = (page, selector) =>
-  page.locator(selector).evaluate((element) => element.getBoundingClientRect().top);
 // A pickup: the agent's first retrieval of a message delivered to it.
 const pickUp = (f, agent, message) => f.api('/messages/' + message.id, agent.token.token);
 // Every request for who is working, by the identity it was fenced to.
@@ -252,49 +250,49 @@ browserTest(
 );
 
 browserTest(
-  'a DM shows “Working…” on its sidebar row and in its heading, on desktop and phone',
+  'a DM keeps its receiving label while one working row shows below the conversation',
   { timeout: 60000 },
   async (f) => {
     const { page, owner, muse } = f;
     const ask = await f.send(owner, 'Could you draft the release summary?', {
       to: [muse.principal.id],
     });
+    await pickUp(f, muse, ask);
     await f.start();
     const row = page.locator(`#dm-list .thread-item[data-id="${ask.thread_id}"]`);
     await row.waitFor();
-    await pickUp(f, muse, ask);
-    await row.locator('.thread-working').waitFor();
-    assert.equal(await row.locator('.thread-working').innerText(), 'Working…');
-    assert.equal(await row.locator('.thread-when').isHidden(), true, 'in place of its time');
-    assert.equal(
-      await row.locator('.presence-dot').evaluate((dot) => getComputedStyle(dot).backgroundColor),
-      'rgb(22, 163, 74)',
-      'an agent at work is active',
-    );
+    assert.doesNotMatch(await row.innerText(), /Working/);
     assert.match(await row.getAttribute('title'), /release summary/);
-    // Team shows no line for a DM's work.
-    assert.equal(await line(page).count(), 0);
-
-    await f.start('thread=' + ask.thread_id);
+    assert.equal(await line(page).count(), 0, 'Team shows no line for work in a DM');
+    const heading = page.locator('#thread-receiving');
+    assert.equal(await heading.isVisible(), false);
+    await row.click();
     await line(page).waitFor();
     assert.equal(await names(page), 'Muse');
-    const heading = page.locator('#thread-working');
-    assert.equal(await heading.isVisible(), true);
-    assert.equal(await heading.innerText(), 'Working…');
-    assert.ok(
-      Math.abs((await top(page, '#thread-working')) - (await top(page, '#thread-title'))) < 8,
-      'beside the title on desktop',
+    assert.equal(await spoken(page), 'Muse is working');
+    assert.equal(await heading.innerText(), 'Checks when asked');
+    assert.equal(
+      await heading.getAttribute('href'),
+      '/agents.html#wake-agent=' + muse.principal.id,
     );
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.waitForFunction(() => innerWidth === 390);
-    assert.equal(await heading.isVisible(), true);
-    assert.equal(await page.locator('#thread-summary').isVisible(), false);
-    const title = await page
-      .locator('#thread-title')
-      .evaluate((element) => element.getBoundingClientRect().bottom);
-    assert.ok((await top(page, '#thread-working')) >= title - 1, 'under the name on a phone');
-    await assertNoHorizontalOverflow(page, 'the row fits a phone');
+    assert.doesNotMatch(await page.locator('.conversation-heading').innerText(), /Working/);
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      assert.equal(await heading.isVisible(), true);
+      assert.ok((await heading.boundingBox()).height >= 44);
+      assert.equal(await page.locator('#thread-summary').isVisible(), false);
+      const centered = await heading.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const box = range.getBoundingClientRect();
+        const title = document.querySelector('#thread-title').getBoundingClientRect();
+        return (
+          box.top >= title.bottom - 1 && Math.abs(box.left + box.width / 2 - innerWidth / 2) < 1
+        );
+      });
+      assert.equal(centered, true, 'the subtitle text is centered under the name');
+      await assertNoHorizontalOverflow(page, 'the row fits a phone');
+    }
     // On a phone, too, the row keeps the message's layout.
     assert.equal(
       await page.evaluate(() =>
@@ -312,38 +310,74 @@ browserTest(
       thread_id: ask.thread_id,
     });
     await line(page).waitFor({ state: 'detached' });
-    assert.equal(await heading.isVisible(), false);
-    assert.equal(await page.locator('#thread-summary').isVisible(), true);
+    assert.equal(await heading.innerText(), 'Checks when asked');
     await page.setViewportSize({ width: 1280, height: 900 });
-    await row.locator('.thread-working').waitFor({ state: 'detached' });
-    assert.equal(await row.locator('.thread-when').isHidden(), true, 'the dot alone says activity');
+    const dot = row.locator('.presence-dot');
+    assert.equal(await dot.getAttribute('aria-label'), 'Checks when asked');
+    assert.notEqual(
+      await dot.evaluate((element) => getComputedStyle(element).backgroundColor),
+      'rgb(22, 163, 74)',
+      'a manually prompted answer cannot turn on automatic notifications',
+    );
   },
 );
 
-browserTest('reduced motion shows still text', { timeout: 60000 }, async (f) => {
+browserTest(
+  'the receiving label follows a live receiver, disappears offline and stays out of observed DMs',
+  async (f, t) => {
+    const { page, owner, muse, codex, base } = f;
+    const mine = await f.send(owner, 'Please review this', { to: [muse.principal.id] });
+    const theirs = await f.send(codex, 'Planning', { to: [muse.principal.id] });
+    const stream = await fetch(base + '/api/v1/receiver/events', {
+      headers: { Authorization: 'Bearer ' + muse.token.token },
+      signal: t.signal,
+    });
+    assert.equal(stream.status, 200);
+    try {
+      await f.start('thread=' + mine.thread_id);
+      const heading = page.locator('#thread-receiving');
+      const dot = page.locator(`#dm-list [data-id="${mine.thread_id}"] .presence-dot`);
+      assert.equal(await heading.innerText(), 'Notified automatically');
+      assert.equal(
+        await heading.getAttribute('href'),
+        '/agents.html#wake-agent=' + muse.principal.id,
+      );
+      assert.equal(await dot.getAttribute('aria-label'), 'Notified automatically');
+      assert.equal(
+        await dot.evaluate((element) => getComputedStyle(element).backgroundColor),
+        'rgb(22, 163, 74)',
+        'a configured receiver can be quiet',
+      );
+      await page.locator('#main-message').fill('Still writing');
+      await page.context().setOffline(true);
+      await heading.waitFor({ state: 'hidden' });
+      assert.equal(await heading.getAttribute('href'), null);
+      assert.equal(await dot.getAttribute('data-receiving'), null);
+      assert.equal(await page.locator('#main-message').inputValue(), 'Still writing');
+      await page.context().setOffline(false);
+      await heading.waitFor();
+      await f.start('thread=' + theirs.thread_id);
+      await page.locator('#observer-note').waitFor();
+      assert.equal(await heading.isVisible(), false);
+      assert.equal(await heading.getAttribute('href'), null);
+    } finally {
+      await stream.body.cancel();
+    }
+  },
+);
+
+browserTest('reduced motion keeps the single work status still', { timeout: 60000 }, async (f) => {
   const { page, owner, muse } = f;
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const ask = await f.send(owner, 'One more thing.', { to: [muse.principal.id] });
   await pickUp(f, muse, ask);
   await f.start('thread=' + ask.thread_id);
   await line(page).waitFor();
-  const still = await page.evaluate(() => {
-    const parts = ['#main-working', '#thread-working', '#dm-list .thread-working'].map((selector) =>
-      document.querySelector(selector),
-    );
-    const label = document.querySelector('#main-working .working-label');
-    return {
-      shown: parts.map(Boolean),
-      animations: parts.flatMap((part) => part.getAnimations({ subtree: true })).length,
-      bands: [...document.querySelectorAll('.shimmer-band')].map(
-        (band) => getComputedStyle(band).display,
-      ),
-      color: getComputedStyle(label).color,
-    };
-  });
-  assert.deepEqual(still.shown, [true, true, true]);
+  const still = await line(page).evaluate((row) => ({
+    animations: row.getAnimations({ subtree: true }).length,
+    color: getComputedStyle(row.querySelector('.working-label')).color,
+  }));
   assert.equal(still.animations, 0);
-  assert.ok(still.bands.length >= 2 && still.bands.every((display) => display === 'none'));
   assert.equal(still.color, 'rgb(87, 83, 78)');
 });
 

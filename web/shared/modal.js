@@ -5,6 +5,7 @@ import { $, el, button } from './dom.js';
 /** @type {{ action: Action | null, resolveSecret: (() => void) | null }} */
 const modal = { action: null, resolveSecret: null };
 const dialog = $('dialog#modal'),
+  dismiss = $('button#modal-close'),
   submit = $('button#modal-submit');
 /** @type {ReturnType<typeof setTimeout> | undefined} */
 let toastTimer;
@@ -45,15 +46,20 @@ export function field(label, name, input) {
 export function closeModal() {
   modal.action = null;
   dialog.close();
+  dismiss.hidden = false;
   $('#modal-fields').replaceChildren();
   $('#modal-error').textContent = '';
   const resolve = modal.resolveSecret;
   modal.resolveSecret = null;
   resolve?.();
 }
-$('#modal-close').addEventListener('click', closeModal);
+dismiss.addEventListener('click', closeModal);
 dialog.addEventListener('cancel', (event) => {
   event.preventDefault();
+  if (dismiss.hidden) {
+    $('#modal-error').textContent = 'Save your key, then confirm to continue.';
+    return;
+  }
   closeModal();
 });
 const form = $('form#modal-form');
@@ -75,10 +81,10 @@ form.addEventListener('submit', async (event) => {
 });
 /**
  * Shows a value to copy; resolves when the dialog closes.
- * @param {{ title: string, description: string, label: string, value: string }} secret
+ * @param {{ title: string, description: string, label: string, value: string, acknowledgement?: string }} secret
  * @returns {Promise<void>}
  */
-export function showSecret({ title, description, label, value }) {
+export function showSecret({ title, description, label, value, acknowledgement }) {
   return new Promise((resolve) => {
     openModal(title, description);
     modal.resolveSecret = resolve;
@@ -86,16 +92,23 @@ export function showSecret({ title, description, label, value }) {
     box.value = value;
     box.readOnly = true;
     box.className = 'secret-box';
+    const status = el('p', { role: 'status', class: 'secret-status' });
     const copy = button('Copy to clipboard', 'button secondary', async () => {
+      $('#modal-error').textContent = '';
       try {
         await navigator.clipboard.writeText(box.value);
-        toast('Copied. Save it somewhere safe.');
+        status.textContent = 'Copied. Save it somewhere safe.';
       } catch {
         box.select();
-        toast('Select and copy it manually.');
+        status.textContent = 'Copy the selected text manually.';
       }
     });
-    $('#modal-fields').append(copy);
-    submit.textContent = 'Done';
+    $('#modal-fields').append(copy, status);
+    submit.textContent = acknowledgement ?? 'Done';
+    // A one-time sign-in key must stay available until its recipient confirms.
+    if (acknowledgement) {
+      dismiss.hidden = true;
+      copy.focus();
+    }
   });
 }

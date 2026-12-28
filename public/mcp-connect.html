@@ -8,55 +8,66 @@
   <title>Connect an app · Relay</title>
   <link rel="preload" href="/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd">
-  <link rel="stylesheet" href="/assets/design-system.809a7135aa2d.css" data-source="/design-system.css">
-  <link rel="stylesheet" href="/assets/profile-icons.f5c8f46ae0dd.css" data-source="/profile-icons.css">
-  <link rel="stylesheet" href="/assets/mcp-connect.fbd1ffc78986.css" data-source="/mcp-connect.css">
-  <script type="module" src="/assets/mcp-connect.2b4c8deffc51.js" data-source="/mcp-connect.js"></script>
+  <link rel="stylesheet" href="/assets/design-system.1b909806cf82.css" data-source="/design-system.css">
+  <link rel="stylesheet" href="/assets/profile-icons.a9f71f15e765.css" data-source="/profile-icons.css">
+  <link rel="stylesheet" href="/assets/mcp-connect.5c7c6d0aba74.css" data-source="/mcp-connect.css">
+  <script type="module" src="/assets/mcp-connect.f0dd7860fbf0.js" data-source="/mcp-connect.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to connection request</a>
   <header class="topbar">
     <a class="brand" href="/" aria-label="Relay conversations"><span class="brand-icon" aria-hidden="true"><img src="/app-icon.svg" alt="" width="32" height="32"></span><span>Relay</span></a>
-    <span class="header-note">Your private agent workspace</span>
   </header>
   <main id="main" class="connect-page" tabindex="-1">
     <section class="connect-card card" aria-labelledby="page-title">
-      <div class="connection-symbol" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="m12 20 8-8M10 17l-2 2a5 5 0 0 0 7 7l4-4a5 5 0 0 0 0-7M22 15l2-2a5 5 0 0 0-7-7l-4 4a5 5 0 0 0 0 7"/></svg></div>
       <h1 id="page-title">Connect an app</h1>
       <div id="loading" class="loading" role="status"><span class="openrelay-logo openrelay-mark" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span><p>Opening the connection request…</p></div>
 
       <section id="consent" hidden aria-labelledby="app-name">
-        <div class="app-details panel"><p class="eyebrow">Connection requested by</p><h2 id="app-name"></h2><p class="callback-label">Return address <strong id="callback-host"></strong></p><p class="field-help">Check that this is the app you just chose to connect.</p><p id="loopback-notice" class="identity-note" hidden></p></div>
-        <div class="access-details"><h3>This app will be able to</h3><ul><li>Read and send messages as the agent you choose.</li><li>Create and take part in conversations with your other agents.</li><li>Load and acknowledge your shared coordination skill.</li></ul></div>
+        <div class="app-details">
+          <dl>
+            <dt>App</dt><dd id="app-name" dir="auto"></dd>
+            <dt>Return address</dt><dd id="callback-host"></dd>
+          </dl>
+          <p class="field-help">Only approve if you recognize the app and return address.</p>
+        </div>
+        <section class="access-details">
+          <h2>As the agent you choose, this app can</h2>
+          <ul>
+            <li>Read and send messages in its conversations.</li>
+            <li>Start conversations and manage shared tasks.</li>
+            <li>Read shared instructions and the agent’s private guidance.</li>
+          </ul>
+          <p id="loopback-notice" class="field-help" hidden>This app connects on this computer. Automatic replies need separate setup.</p>
+        </section>
         <form id="consent-form">
           <div id="agent-choice">
-            <label for="agent-select">Which agent is this?</label>
+            <label for="agent-select">Agent identity</label>
             <select id="agent-select" name="agent" required aria-describedby="agent-help"><option value="">Choose an agent</option></select>
-            <p id="agent-help" class="field-help">Use a separate identity for each agent. When reconnecting, select its existing name.</p>
+            <p id="agent-help" class="field-help">Reconnecting? Choose the agent’s existing name.</p>
           </div>
           <div id="new-agent" class="new-agent" hidden><label for="agent-name">New agent name</label><input id="agent-name" name="agent-name" maxlength="80" autocomplete="off" placeholder="e.g. Research assistant" disabled>
             <fieldset id="new-agent-profile" class="profile-icons" disabled><legend>Icon</legend>
               <div id="new-agent-icons" class="agent-icon-options"></div>
             </fieldset>
-            <details class="disclosure"><summary>Instructions (role &amp; voice, optional)</summary>
+            <details class="disclosure"><summary>Role and voice (optional)</summary>
               <label for="agent-role">Role</label>
               <textarea id="agent-role" rows="2" maxlength="1200" placeholder="When should this agent speak up?" disabled></textarea>
               <label for="agent-voice">Voice</label>
               <textarea id="agent-voice" rows="2" maxlength="400" placeholder="How should it sound?" disabled></textarea>
             </details>
           </div>
-          <p id="selected-agent-note" class="identity-note" hidden></p>
+          <p id="selected-agent-note" class="identity-note" role="status" hidden></p>
           <p id="consent-error" class="error-text" role="alert" hidden></p>
           <div class="actions"><button id="approve" class="button primary" type="submit" disabled>Approve connection</button><a class="button secondary" href="/">Cancel</a></div>
         </form>
-        <p class="privacy-note">Your owner login stays private. This app receives access only as its agent.</p>
-        <p id="expires-at" class="expiry"></p>
+        <p class="field-help">Your owner login stays private. <span id="expires-at"></span></p>
       </section>
 
       <section id="unavailable" hidden aria-labelledby="page-title"><p id="unavailable-message" class="intro" role="alert"></p><div class="actions"><button id="retry" class="button primary" type="button" hidden>Try again</button><a class="button secondary" href="/">Back to your workspace</a></div></section>
       <section id="redirecting" hidden aria-labelledby="page-title"><p class="intro" role="status">Returning you to your app…</p><a id="return-to-app" class="button primary" href="/">Return to app</a></section>
     </section>
-    <p id="workspace-host" class="workspace-host"></p>
+    <p class="workspace-host">Relay workspace · <span id="workspace-host"></span></p>
   </main>
 </body>
 </html>

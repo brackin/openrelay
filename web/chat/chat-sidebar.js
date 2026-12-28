@@ -26,7 +26,6 @@ import {
 } from './chat-people.js';
 import { paintActivity, personAvatar } from './chat-presence.js';
 import { actionButton, focusMark, restoreFocus, markCurrent, setUnreadDot } from './chat-dom.js';
-import { paintWorkingRow, workingDirects } from './chat-working.js';
 
 /** @typedef {Map<string, UnreadConversation>} UnreadSummary */
 
@@ -88,14 +87,12 @@ function renderCustomChannels(chat, summary, arriving) {
 /** @param {Chat} chat @param {UnreadSummary} summary */
 function renderUnreadTotal({ unread }, summary) {
   const total = [...summary.values()].reduce((sum, item) => sum + item.unread_count, 0);
-  $('#missed-messages').hidden = !unread.enabled || !total;
-  $('#missed-count').textContent = String(total);
-  $('#missed-messages').setAttribute('aria-label', `Jump to unread: ${total} unread messages`);
+  const label = plural(total, 'unread message', 'unread messages');
+  const jump = $('#missed-messages');
+  jump.hidden = !unread.enabled || !total;
+  jump.setAttribute('aria-label', 'Jump to unread, ' + label + ' across chats');
   showBadgeCount($('#nav-unread'), total, unread.enabled);
-  $('#open-nav').setAttribute(
-    'aria-label',
-    total ? 'Chats, ' + plural(total, 'unread message', 'unread messages') : 'Chats',
-  );
+  $('#open-nav').setAttribute('aria-label', total ? 'Chats, ' + label : 'Chats');
 }
 /** @param {Thread} thread @param {boolean} observer */
 const threadPreview = (thread, observer) =>
@@ -228,8 +225,7 @@ function renderFoldedSection(state, cfg, rows) {
 /** @param {Chat} chat @param {UnreadSummary} summary @param {boolean} arriving */
 function renderThreadLists(chat, summary, arriving) {
   const { state } = chat,
-    shown = shownDots(),
-    working = workingDirects(state);
+    shown = shownDots();
   /** @type {Record<'direct' | 'agents' | 'group' | 'archived', HTMLButtonElement[]>} */
   const lists = { direct: [], agents: [], group: [], archived: [] };
   for (const thread of [...state.threads.values()].sort(
@@ -238,7 +234,6 @@ function renderThreadLists(chat, summary, arriving) {
     if (thread.id === TEAM_THREAD_ID || customChannel(thread.id)) continue;
     const { button, list, empty } = threadButton(chat, thread, { summary, shown, arriving });
     if (list === 'archived' && empty && state.selected !== thread.id) continue;
-    paintWorkingRow(button, working.has(thread.id));
     lists[list].push(button);
   }
   $('#dm-list').replaceChildren(...lists.direct);
@@ -271,9 +266,8 @@ function renderDirectPicker(state) {
 export function renderSidebar(chat) {
   const { state } = chat;
   const focused = focusMark($('#sidebar'));
-  markCurrent($('#inbox-link'), state.view === 'inbox');
+  markCurrent($('#inbox-link'), state.view === 'inbox' || state.view === 'waiting');
   markCurrent($('#tasks-link'), state.view === 'tasks');
-  markCurrent($('#waiting-link'), state.view === 'waiting');
   const summary = chat.unread.conversations;
   // Dots appear without motion until the person has used the page.
   const arriving = chat.motion.armed;

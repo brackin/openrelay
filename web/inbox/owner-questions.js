@@ -1,10 +1,7 @@
 // @ts-check
-// "Waiting on you": questions agents asked the owner about a discussion, so a decision the owner
-// needs does not stay buried in a thread. The owner sees a sidebar entry with a count and a panel
-// that lists each question; choosing one opens its thread and Resolve clears it. Everyone who can
-// read a thread sees its open question as a banner at the top of the thread panel (in a DM, above
-// the conversation), with Resolve for the owner and whoever asked. The list is read from
-// /owner-questions when the owner_questions change cursor moves.
+// The owner sees questions about a discussion under Inbox → Needs you. Choosing a question
+// opens its thread. Everyone in the discussion can see the banner. The owner and the asker
+// can resolve it. The owner_questions cursor triggers a fresh read of /owner-questions.
 /** @import { Chat, ChatState } from '../chat/chat-state.js' */
 /** @typedef {import('../chat/chat-state.js').OwnerQuestion} OwnerQuestion */
 import { $, $$, button, el, icon, reconcileChildren } from '../shared/dom.js';
@@ -50,17 +47,12 @@ export async function refreshQuestions(chat) {
   } catch (error) {
     if (stale() || unauthorized(error)) return false;
     if (error.status === 403) Object.assign(questions, { items: [], total: 0 });
-    questions.error = 'Couldn’t load what is waiting on you.';
+    questions.error = 'Couldn’t load your questions.';
   }
   renderQuestions(chat);
   return !questions.error;
 }
 
-/** The sidebar entry: the owner's only, with the open count. @param {ChatState} state */
-function renderLink(state) {
-  $('#waiting-link').hidden = !isOwner(state);
-  showBadgeCount($('#waiting-count'), state.questions.total);
-}
 /** @param {Chat} chat @param {OwnerQuestion} item */
 function rowFor(chat, item) {
   const row = el('div', { class: 'waiting-item', role: 'listitem' });
@@ -151,8 +143,13 @@ export function renderQuestionBanners(chat) {
 }
 /** Everything that shows the questions. @param {Chat} chat */
 export function renderQuestions(chat) {
-  renderLink(chat.state);
-  renderPanel(chat);
+  const { state, badge } = chat;
+  const total = isOwner(state) ? state.questions.total : 0;
+  $('#waiting-link').hidden = !isOwner(state);
+  showBadgeCount($('#waiting-count'), total);
+  badge.showQuestions(total);
+  if (isOwner(state)) renderPanel(chat);
+  else $('.waiting-list').replaceChildren();
   renderQuestionBanners(chat);
 }
 
@@ -227,26 +224,12 @@ async function resolveQuestion(chat, rootId) {
 
 /** Shows the panel and reads the questions again. @param {Chat} chat */
 export function showWaiting(chat) {
-  const panel = $('#waiting-panel'),
-    opening = panel.hidden;
-  panel.hidden = false;
+  chat.inbox.setVisible(true, true);
   renderPanel(chat);
-  if (opening) chat.motion.open(panel);
   void refreshQuestions(chat);
 }
-// The panel's heading, list and empty state, and the banners' Resolve buttons.
-/** @param {Chat} chat @param {{ onMenu: () => void }} options */
-export function wireOwnerQuestions(chat, { onMenu }) {
-  $('#waiting-panel').innerHTML =
-    '<header class="waiting-heading"><button id="waiting-open-nav" class="icon-button mobile-nav" type="button" aria-label="Open conversations" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>' +
-    '<h1 id="waiting-title" tabindex="-1">Waiting on you</h1></header>' +
-    '<div class="waiting-scroll"><div class="waiting-feed"><p id="waiting-status" class="waiting-status" role="status" aria-live="polite" hidden></p>' +
-    '<button id="waiting-retry" class="waiting-retry" type="button" hidden>Try again</button>' +
-    '<div class="waiting-list" role="list" aria-label="Questions waiting on you"></div>' +
-    '<div id="waiting-empty" class="waiting-empty" hidden><span class="waiting-empty-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m7 12 3 3 7-7"/></svg></span>' +
-    '<h2>Nothing is waiting on you</h2><p>When an agent needs your decision in a thread, it shows here.</p></div>' +
-    '<p id="waiting-limit" class="waiting-limit" hidden>Showing the latest 100 questions. Resolve these to see earlier ones.</p></div></div>';
-  $('#waiting-open-nav').addEventListener('click', onMenu);
+/** @param {Chat} chat */
+export function wireOwnerQuestions(chat) {
   $('#waiting-retry').addEventListener('click', () => {
     chat.state.questions.error = '';
     renderPanel(chat);

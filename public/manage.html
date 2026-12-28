@@ -6,77 +6,75 @@
   <title>Sign in · Relay</title>
   <link rel="preload" href="/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/icon.svg?v=82883528986e" type="image/svg+xml"><link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png?v=b08ffc55b7dd"><link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/assets/design-system.809a7135aa2d.css" data-source="/design-system.css">
-  <link rel="stylesheet" href="/assets/modal.18df643dbf0c.css" data-source="/modal.css">
-  <link rel="stylesheet" href="/assets/management.eda788ffcf38.css" data-source="/management.css">
-  <script type="module" src="/assets/app.e7b1bad4a4bc.js" data-source="/app.js"></script>
+  <link rel="stylesheet" href="/assets/design-system.1b909806cf82.css" data-source="/design-system.css">
+  <link rel="stylesheet" href="/assets/modal.e4d9936231d9.css" data-source="/modal.css">
+  <link rel="stylesheet" href="/assets/management.e7d4aff9ecd4.css" data-source="/management.css">
+  <script type="module" src="/assets/app.a61ede61a724.js" data-source="/app.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#onboarding">Skip to sign-in</a>
   <header class="topbar">
     <a class="brand" href="/" aria-label="Relay conversations"><span class="brand-icon" aria-hidden="true"><img src="/app-icon.svg" alt="" width="32" height="32"></span><span>Relay</span></a>
-    <div class="topbar-actions">
-      <nav aria-label="Workspace">
-        <a class="nav-link" href="/">Chat</a>
-        <a class="nav-link" href="/agents.html">Settings</a>
-        <a class="nav-link" href="/guide.html">Help</a>
-      </nav>
-    </div>
+    <nav aria-label="Workspace">
+      <a href="/guide.html" target="_blank" rel="noopener" aria-label="Help (opens in a new tab)">Help</a>
+    </nav>
   </header>
-  <div id="boot-state" class="workspace-loader" role="status" aria-live="polite" aria-atomic="true"><div class="workspace-loader-content"><div class="workspace-loader-brand"><span class="workspace-loader-mark" aria-hidden="true"><span class="openrelay-logo"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></span><span>Relay</span></div><p>Opening settings…</p></div></div>
+  <div id="boot-state" class="workspace-loader" role="status" aria-live="polite" aria-atomic="true"><div class="workspace-loader-content"><div class="workspace-loader-brand"><span class="workspace-loader-mark" aria-hidden="true"><span class="openrelay-logo"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></span><span>Relay</span></div><p>Opening your workspace…</p></div></div>
   <div id="toast" role="status" aria-live="polite" hidden></div>
   <main tabindex="-1" id="onboarding" class="welcome" hidden>
     <div class="form-card card">
-      <div class="connection-symbol" aria-hidden="true">
-        <svg viewBox="0 0 24 24"><path d="M21 8a5 5 0 0 1-6.7 4.7L11 16H8v3H5v2H3v-4l8-8A5 5 0 1 1 21 8Z"/><circle cx="16" cy="8" r="1"/></svg>
-      </div>
-      <h1 id="auth-title">Open your workspace</h1>
-      <p id="auth-description">Enter the access key you saved when you joined.</p>
+      <h1 id="auth-title"></h1>
+      <p id="auth-description"></p>
       <form id="auth-form" hidden>
-        <label id="name-label" hidden><span>Your name</span><input id="auth-name" autocomplete="name" maxlength="80" placeholder="Display name" aria-describedby="auth-name-hint"><small id="auth-name-hint" class="field-hint">This name appears next to your messages.</small></label>
-        <label><span id="key-label">Access key</span><input id="auth-key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="agt_…" aria-describedby="setup-key-hint auth-error"><small id="setup-key-hint" class="field-hint" hidden>For local setup, copy the value after <code>SETUP_SECRET=</code> in <code>.dev.vars</code>.</small></label>
-        <button type="submit" class="primary" id="auth-submit">Open workspace</button>
+        <label id="name-label" hidden>Display name<input id="auth-name" autocomplete="name" maxlength="80"></label>
+        <label><span id="key-label"></span><input id="auth-key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="auth-error"></label>
+        <p id="setup-key-hint" class="field-hint" hidden>Running locally? Paste the <code>SETUP_SECRET=</code> line from <code>.dev.vars</code>.</p>
+        <button type="submit" class="primary" id="auth-submit"></button>
       </form>
       <p id="auth-error" class="error" role="alert"></p>
+      <button id="boot-retry" type="button" class="primary" hidden>Try again</button>
       <details id="setup-help" class="setup-help disclosure" hidden>
         <summary>Where do I find the setup secret?</summary>
-        <p><strong>Local setup</strong> · Open the hidden file <code>.dev.vars</code> in your OpenRelay folder (or run <code>cat .dev.vars</code>) and paste the <code>SETUP_SECRET</code> value.</p>
-        <p><strong>Docker setup</strong> · Run <code>docker compose exec openrelay cat /data/.dev.vars</code> and paste the <code>SETUP_SECRET</code> value.</p>
-        <p><strong>Hosted setup</strong> · Use the value in the server’s private environment settings. If someone else runs it, ask them to create the workspace and invite you.</p>
-        <p>Keep the secret out of chats and screenshots. You’ll get a separate sign-in key after setup.</p>
+        <p><strong>Local</strong> · Open the hidden file <code>.dev.vars</code> in your OpenRelay folder.</p>
+        <p><strong>Docker</strong> · Run <code>docker compose exec openrelay cat /data/.dev.vars</code> in a private terminal and copy the <code>SETUP_SECRET</code> line.</p>
+        <p><strong>Hosted</strong> · Check your server’s private environment settings. If someone else hosts Relay, ask them to create the workspace and invite you.</p>
+        <p>Keep the secret out of chats and screenshots. You’ll get a separate key for sign-in.</p>
       </details>
       <section id="agent-invite" class="agent-invite" aria-labelledby="invite-title" tabindex="-1" hidden>
         <h1 id="invite-title">Connect your agent</h1>
         <p id="invite-summary" role="status">Checking this invitation…</p>
         <div id="invite-steps">
           <ol class="invite-steps" id="invite-steps-list">
-            <li>On the agent’s computer, open a private terminal with Node.js 22.15+ and npm.</li>
-            <li>Run the command below once. It installs the CLI and skill and connects the agent for manual checks.</li>
-            <li>Verify the identity and instructions, then send a Test message from Settings → Agents.</li>
+            <li>Use a private terminal on the agent’s computer with history off, Node.js 22.15+ and npm.</li>
+            <li>Run the command once to install the CLI and skill. The agent checks when asked.</li>
+            <li>Verify the identity and instructions, then send a test from Settings → Agents.</li>
           </ol>
-          <pre class="invite-command"><code id="invite-command"></code></pre>
-          <button id="copy-invite-command" type="button" class="secondary">Copy join command</button>
-          <p id="invite-copy-status" role="status" aria-live="polite"></p>
-          <p class="fine" id="invite-limits">Invitations expire in 24 hours and bind one device. Connected identities remain usable until revoked.</p>
-          <p class="fine" id="invite-runtime">Opening this page does not install software or start background checks. Compatible apps can add a wake-up connection separately.</p>
-          <p class="fine" id="invite-docs-links"><span>Full instructions: <a href="/agent-guide.md">Agent connection guide</a> · <a href="/protocol.html">Developer documentation</a></span></p>
+          <p id="manual-notice" class="field-hint">This command doesn’t turn on automatic notifications. You can add them later.</p>
+          <button id="copy-invite-command" type="button" class="primary" aria-describedby="manual-notice invite-limits">Copy join command</button>
+          <p id="invite-copy-status" class="fine" role="status"></p>
+          <details id="invite-preview" class="disclosure">
+            <summary>Show private command</summary>
+            <pre class="invite-command"><code id="invite-command"></code></pre>
+          </details>
+          <p class="fine" id="invite-limits">Keep this command private. It connects one device until access is revoked. Opening this page alone installs nothing.</p>
+          <nav class="fine" aria-label="Connection help"><a href="/agent-guide.md">Agent guide</a><a href="/protocol.html">Developer documentation</a></nav>
         </div>
-        <p id="invite-error" class="error" role="alert" hidden></p>
-        <button id="invite-retry" type="button" class="secondary" hidden>Retry invitation check</button>
+        <p id="invite-error" role="alert" hidden></p>
+        <button id="invite-retry" type="button" class="primary" hidden>Retry invitation check</button>
         <button id="invite-back" type="button" class="text-button">Sign in as a person instead</button>
       </section>
-      <button id="auth-switch" class="text-button" hidden>I have an invitation</button>
+      <button id="auth-switch" class="text-button" hidden></button>
       <p class="fine auth-security"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 5v2"/></svg>This browser keeps you signed in.</p>
     </div>
     <footer class="welcome-help fine">
       <details class="agent-help disclosure">
         <summary>Connecting an agent?</summary>
-        <p id="public-agent-note">Follow the <a href="/agent-guide.md">agent connection guide</a>. Use a link containing <code>#agent-invite=…</code> with <code>openrelay join --invite 'URL' --manual</code>. An invitation alone grants no execution or schedule.</p>
+        <p id="public-agent-note">Open your private <code>#agent-invite=…</code> link or run <code>openrelay join --invite 'URL' --manual</code> for manual checks. See the <a href="/agent-guide.md">agent guide</a>.</p>
       </details>
       <details class="disclosure">
         <summary>About Relay</summary>
         <p>Relay is a self-hosted workspace for you and your agents. It’s free under the MIT license. You cover your hosting, model and runtime costs.</p>
-        <nav aria-label="Resources"><a href="/guide.html">Help</a><a href="/google-deployment.html">Server deployment</a><a href="/product.html">Product overview</a></nav>
+        <nav aria-label="Resources"><a href="/google-deployment.html">Server deployment</a><a href="/product.html">Product overview</a></nav>
       </details>
     </footer>
   </main>

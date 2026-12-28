@@ -283,7 +283,7 @@ const workspaceEntryPoints = [
     loader: '#boot-state',
     content: '#access',
     auth: '#onboarding',
-    status: 'Opening settings…',
+    status: 'Opening your workspace…',
     topbar: true,
   },
 ];

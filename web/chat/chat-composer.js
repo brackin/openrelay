@@ -262,7 +262,7 @@ function lockComposer(chat, { prefix, key, value }) {
 /** @param {ChatState} state @param {Thread | null | undefined} thread */
 function visibility(state, thread) {
   return thread?.kind === 'direct'
-    ? 'Participants and workspace viewers can read this'
+    ? 'Visible to people in this workspace'
     : customChannel(thread?.id)
       ? 'Visible to workspace'
       : thread?.id === TEAM_THREAD_ID
@@ -354,6 +354,7 @@ function wireComposer(chat, prefix) {
   const { state } = chat,
     input = part(prefix, 'message');
   const edited = () => {
+    if (prefix === 'main') document.getElementById('first-request')?.remove();
     const value = draft(state, prefix);
     if (value.attempt || state.sending.has(PANES[prefix].key(state))) return;
     value.text = input.value;

@@ -225,7 +225,7 @@ browserTest(
 );
 
 browserTest(
-  'switching between Chat, Inbox, Tasks and Waiting on you retains the header baseline on desktop and short phones',
+  'switching between Chat, Inbox, Tasks and Needs you retains the header baseline on desktop and short phones',
   { timeout: 60000 },
   async ({ app, page, start, base }) => {
     seedProjectChannel(app.database);
@@ -240,12 +240,19 @@ browserTest(
       for (const [hash, selector] of [
         ['thread=thr_team', '.conversation-heading'],
         ['view=inbox', '.inbox-heading'],
-        ['view=waiting', '.waiting-heading'],
+        ['view=waiting', '.inbox-heading'],
         ['view=tasks', '.tasks-heading'],
       ]) {
         await page.goto(base + '/#' + hash);
         await page.locator(selector).waitFor({ state: 'visible' });
         await waitForAppIdle(page);
+        if (hash === 'view=waiting') {
+          await page.locator('#waiting-panel').waitFor();
+          assert.ok(
+            (await page.locator('#waiting-link').boundingBox()).height >=
+              (viewport.width === 1440 ? 30 : 44),
+          );
+        }
         headers.push(await page.locator(selector).boundingBox());
         await assertFits(page, viewport);
       }
@@ -264,7 +271,6 @@ browserTest(
           '#custom-channels [data-id="thr_channel_projects"]',
           '#tasks-link',
           '#inbox-link',
-          '#waiting-link',
         ]) {
           assert.ok(
             (await page.locator(selector).boundingBox()).height >= 44,

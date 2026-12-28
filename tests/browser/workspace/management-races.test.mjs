@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  signOut,
   nativeBrowserFixture as fixture,
   holdRequest,
   waitForAppIdle,
@@ -119,7 +120,7 @@ async function pendingContact(t) {
 
 test('a pending contact request cannot redirect or sign out a later page state', async (t) => {
   const { page, release } = await pendingContact(t);
-  await page.locator('#logout').click();
+  await signOut(page);
   await page.locator('#onboarding[data-mode="login"]').waitFor();
   release();
   await page.waitForLoadState('networkidle');
@@ -174,17 +175,36 @@ test('a dropped invitation check can resume in the same tab without keeping a li
   for (let i = 0; i < 2; i++) {
     await page.locator('#invite-error').waitFor();
     assert.equal(new URL(page.url()).hash, '');
+    assert.equal(await page.isVisible('#invite-summary'), false);
+    assert.match(await page.innerText('#invite-error'), /Keep this tab open/);
     assert.equal(await page.locator('#invite-command').textContent(), '');
     assert.equal(await retry.isVisible(), true);
     await retry.click();
   }
   await page.locator('#copy-invite-command').waitFor();
   assert.equal(await retry.isVisible(), false);
+  assert.match(await page.innerText('#manual-notice'), /doesn’t turn on automatic notifications/);
+  assert.match(
+    await page.getAttribute('#copy-invite-command', 'aria-describedby'),
+    /manual-notice/,
+  );
   assert.match(
     await page.locator('#invite-command').textContent(),
     /SKILL_HOST=hermes .*agp_repeat.*--manual/,
   );
   assert.deepEqual(attempts, Array(3).fill('agp_repeat'));
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined });
+  });
+  assert.equal(await page.isVisible('#invite-command'), false);
+  await page.click('#copy-invite-command');
+  await page.locator('#invite-copy-status').filter({ hasText: 'manually' }).waitFor();
+  assert.equal(await page.isVisible('#invite-command'), true);
+  assert.ok(
+    await page
+      .locator('#invite-command')
+      .evaluate((code) => getSelection().toString() === code.textContent),
+  );
 });
 
 test('invitation navigation and Back ignore old resolutions and clear the active invitation', async (t) => {

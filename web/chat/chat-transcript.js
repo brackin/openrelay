@@ -28,7 +28,7 @@ import {
 } from './chat-people.js';
 import { refitMessages } from '../messages/message-collapse.js';
 import { renderMessageMedia } from '../messages/message-media.js';
-import { personAvatar } from './chat-presence.js';
+import { directAgent, paintReceivingHeading, personAvatar } from './chat-presence.js';
 import { draft } from './chat-drafts.js';
 import { renderThreadClosing } from './thread-closing.js';
 import { renderQuestionBanners } from '../inbox/owner-questions.js';
@@ -43,7 +43,7 @@ import {
   restoreFocus,
   setHistoryStatus,
 } from './chat-dom.js';
-import { paintWorkingHeading, renderWorking } from './chat-working.js';
+import { renderWorking } from './chat-working.js';
 import { groupedView, messageView, updateTopicActions } from './chat-messages.js';
 
 /**
@@ -72,6 +72,8 @@ export function blankHeading() {
   for (const id of ['#thread-title', '#thread-members', '#thread-kind', '#thread-summary'])
     $(id).textContent = '';
   $('#thread-title').classList.remove('is-channel');
+  $('#thread-receiving').hidden = true;
+  $('#thread-receiving').removeAttribute('href');
   $('#channel-options').hidden = true;
   $('#thread-avatars').replaceChildren();
   $('#thread-member-count').textContent = '';
@@ -117,7 +119,7 @@ export function renderHeading(chat, { loading = false } = {}) {
   $('#observer-note').hidden = loading || writable;
   $('#main-message-label').textContent = channel ? 'Message ' + label : 'Send a message';
   $('textarea#main-message').placeholder = channel ? 'Message #' + label : 'Write a message…';
-  paintWorkingHeading(chat);
+  paintReceivingHeading(state);
   renderQuestionBanners(chat);
   if (viewingChat(state)) setPageTitle(label + ' · Relay');
   renderComposer(chat, 'main');
@@ -245,13 +247,23 @@ function savedSend(chat, before, mine) {
 function countArrivals(view, { pinned, added, fresh }) {
   view.newCount = pinned ? 0 : (view.newCount || 0) + (added ? fresh : 0);
 }
+// A later message retires the guidance without implying it was a reply.
+/** @param {ChatState} state @param {Message|null} mine @param {Message|undefined} last */
+function deliveryPeer(state, mine, last) {
+  if (state.me?.kind === 'owner' && mine === last && mine?.type === 'text')
+    return directAgent(state);
+}
 // My latest message keeps its receipt in view; the others show theirs on hover or focus.
-/** @param {Element} list @param {Message | null} message */
-function markOwnLatest(list, message) {
-  const id = message?.id;
+/** @param {Chat} chat @param {PaneName} prefix
+ * @param {{list:Element,mine:Message|null,preview:HTMLElement|null,messages:Message[]}} transcript */
+function markOwnLatest({ state, receipts }, prefix, { list, mine, preview, messages }) {
+  const id = mine?.id;
   for (const element of $$('.message.is-own-latest', list))
     if (element.dataset.message !== id) element.classList.remove('is-own-latest');
-  if (id) messageRow(list, id, '.message')?.classList.add('is-own-latest');
+  const row = id ? messageRow(list, id, '.message') : null;
+  row?.classList.add('is-own-latest');
+  if (prefix === 'main')
+    receipts.showLatest(row, deliveryPeer(state, mine, preview ? undefined : messages.at(-1)));
 }
 // After the scroll settles: the channel's place, the jump control, arrival motion (a new pending
 // send enters, its saved row only firms up) and draft recovery.
@@ -299,8 +311,8 @@ function renderTranscript(chat, pane, options) {
   pane.chrome(Boolean(preview));
   // Who is working shows under the pane's last message, inside this render's place.
   renderWorking(chat, { render: prefix });
+  markOwnLatest(chat, prefix, { list, mine, preview, messages });
   restoreFocus(list, focus);
-  markOwnLatest(list, mine);
   countArrivals(view, { pinned: place.pinned, added, fresh: fresh.length });
   if (added) chat.unread.arrived(fresh);
   if (refresh) chat.unread.decorate();

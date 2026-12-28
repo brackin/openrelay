@@ -28,6 +28,9 @@
   max-height: 2lh;
   overflow: auto;
 }
+#agent-detail-status {
+  text-wrap: balance;
+}
 #agent-detail-icon .avatar {
   width: 44px;
   height: 44px;
@@ -36,18 +39,38 @@
 }
 .agent-facts {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  padding: var(--space-3-5) 0;
-  background: var(--canvas);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-card);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(84px, 1fr);
+  gap: var(--space-2);
   margin: var(--space-4) 0;
 }
 .agent-facts div {
-  padding-inline: var(--space-4);
+  position: relative;
+  min-height: var(--touch-target);
 }
-.agent-facts div + div {
-  border-left: 1px solid var(--line);
+#agent-mailbox {
+  border: none;
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+}
+#agent-mailbox::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-control);
+}
+#agent-mailbox svg {
+  width: 14px;
+  height: 14px;
+  margin-left: var(--space-0-5);
+  vertical-align: -2px;
+  stroke-width: 2;
+}
+#agent-mailbox:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .agent-facts dt {
   color: var(--muted);
@@ -63,6 +86,17 @@
 }
 #agent-detail-activity {
   margin-bottom: var(--space-4);
+}
+#agent-check {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+#agent-check-status {
+  flex-basis: 100%;
+}
+#agent-check-status:empty,
+#agent-detail-wake.primary .setting-icon {
+  display: none;
 }
 .agent-overview:has(#agent-test-panel:not([hidden])) > .connection-actions,
 .agent-overview:has(#agent-test-panel:not([hidden])) #agent-detail-activity {
@@ -97,9 +131,7 @@
 }
 .agent-overview {
   padding-bottom: var(--space-5);
-}
-.agent-detail-section {
-  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
 }
 section.agent-detail-section:has(#agent-detail-update[hidden]) {
   display: none;
@@ -109,12 +141,13 @@ section.agent-detail-section:has(#agent-detail-update[hidden]) {
   overflow-wrap: anywhere;
 }
 .agent-detail-section summary,
-#agent-detail-wake,
+button.agent-detail-section,
 #agent-detail-update {
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
-  padding: var(--space-4) 0;
+  min-height: var(--touch-target);
+  padding: var(--space-3) 0;
   border: 0;
   width: 100%;
   background: none;
@@ -124,11 +157,8 @@ section.agent-detail-section:has(#agent-detail-update[hidden]) {
   line-height: var(--leading-normal);
   list-style: none;
 }
-#agent-detail-wake {
-  border-top: 1px solid var(--line);
-}
 .agent-detail-section summary:hover,
-#agent-detail-wake:hover,
+button.agent-detail-section:hover,
 #agent-detail-update:hover {
   color: var(--accent);
 }
@@ -153,7 +183,7 @@ section.agent-detail-section:has(#agent-detail-update[hidden]) {
 .contact-options summary::after,
 .setting-link::after,
 .agent-detail-section summary::after,
-#agent-detail-wake::after,
+button.agent-detail-section::after,
 #agent-detail-update::after {
   content: '';
   flex-shrink: 0;
@@ -173,9 +203,6 @@ section.agent-detail-section:has(#agent-detail-update[hidden]) {
 }
 .agent-detail-section[open] {
   padding-bottom: var(--space-4);
-}
-#agent-advanced:not([open]) summary {
-  padding-bottom: 0;
 }
 #agent-edit label[for='agent-profile-name'] {
   margin-top: 0;

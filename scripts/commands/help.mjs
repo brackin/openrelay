@@ -214,7 +214,7 @@ ${sharedHelp}
 Pass a built-in runtime (${nativeHosts.join(', ')}) with --no-post to connect and start automatic replies in one command, or --manual for manual checks.
 Verify with me --compact and coordination before checking a test DM.
 Raw join without a receiving preference retains legacy automatic setup behavior.
-Native server wake connections use Settings → the agent’s Message notifications.
+Native server wake connections use Settings → the agent’s Automatic notifications.
 One saved profile is selected automatically. Use --profile AGENT_ID for multiple identities.`;
 
 const clientHelp = `OpenRelay CLI (Node 22.15+)

@@ -1,6 +1,7 @@
 // @ts-check
 // Tasks coordinates navigation, the list, and reads for the signed-in identity.
-import { $, $$, el } from '../shared/dom.js';
+import { $, $$, el, returnFocus, setText } from '../shared/dom.js';
+import { receivingLabel } from '../settings/agent-activity.js';
 import { addTasks, FILTERS, pickedUp, renderTaskList, validTask } from './task-list.js';
 import { rowOwner } from './task-row.js';
 import { taskDirectory } from './task-roster.js';
@@ -15,6 +16,7 @@ import { renderTaskDetail } from './task-detail.js';
 /** @import { Context } from './task-editor.js' */
 /** @import {Filter, Rows} from './task-list.js' */
 /** @import {Click} from './task-controls.js' */
+/** @import {Receiving} from '../settings/agent-activity.js' */
 /** @typedef {ReturnType<typeof createTasksStore>} Store */
 export class Tasks {
   /** @type {Filter} */ filter = 'open';
@@ -27,7 +29,7 @@ export class Tasks {
   detailRequest = 0;
   directoryVersion = '';
   /**
-   * @param {DirectorySource & { panel: HTMLElement, api: Api, onNavigate: (id: string | null) => void,
+   * @param {DirectorySource & { panel: HTMLElement, api: Api, onNavigate: (id: string | null) => void, receivingFor:(id:string)=>Receiving,
    *   onOpenNavigation: Click, onOpenMessage: (message: { id: string, thread_id: string }) => void, onPosted?: (message: Message|undefined) => void, onChange?: () => void }} options
    */
   constructor(options) {
@@ -105,6 +107,17 @@ export class Tasks {
     if (blocked && this.current?.blocked_on)
       blocked.textContent = 'Needs input from ' + who(this.current.blocked_on);
     if (this.items) this.refreshOwners(this.items);
+  }
+  // Receiving is independent of task revisions. Avoid closing Activity or moving focus
+  // when agent metadata arrives after a task link.
+  refreshReceiving() {
+    const id = this.current?.requested_to;
+    if (!id || this.options.panel.hidden) return;
+    const link = $('a.task-receiving', this.view.detail);
+    if (!link) return;
+    const status = this.options.receivingFor(id);
+    link.hidden = !status;
+    setText(link, status ? receivingLabel(status) : '');
   }
   /** @param {Rows} byId */
   refreshOwners(byId) {
@@ -258,7 +271,7 @@ export class Tasks {
 
   /** @param {Context} [context] @param {EventTarget | null} [source] */
   openCreate(context = {}, source = null) {
-    this.dialogs.openEditor(null, context, source);
+    this.dialogs.openEditor(null, source, { context });
   }
   /** @param {Person|null} value */
   setIdentity(value) {
@@ -276,6 +289,8 @@ export class Tasks {
       row.setAttribute('aria-current', String(selected));
       if (closing) row.focus({ preventScroll: true });
     }
+    // A task opened from chat, or since completed, can be outside the current list.
+    if (closing) returnFocus($('h1', this.options.panel));
   }
   /** @param {string | null} [id] */
   show(id = null) {

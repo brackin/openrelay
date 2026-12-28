@@ -113,6 +113,14 @@ export function browserTest(name, options, run) {
   test(name, options, async (t) => run(await nativeBrowserFixture(t), t));
 }
 
+export async function signOut(page) {
+  await page.locator('#logout').click();
+  await page
+    .getByRole('dialog', { name: 'Sign out?' })
+    .getByRole('button', { name: 'Sign out', exact: true })
+    .click();
+}
+
 export async function agentSettingsFixture(t) {
   const f = await nativeBrowserFixture(t);
   await f.start();

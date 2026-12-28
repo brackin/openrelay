@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { captureProof } from '../../helpers/browser.mjs';
-import { browserTest, waitForAppIdle, dispatchOnline } from '../../helpers/native-browser.mjs';
+import {
+  signOut,
+  browserTest,
+  waitForAppIdle,
+  dispatchOnline,
+} from '../../helpers/native-browser.mjs';
 
 const panel = '#read-receipts-popover';
 async function readCount(page, message, count, scope = '#messages') {
@@ -26,7 +31,7 @@ browserTest(
     await f.api('/messages/' + handled.id + '/ack', muse.token.token, {});
     await f.start();
     assert.equal(await f.receipt(root).isVisible(), true);
-    assert.equal(await f.receipt(root).getAttribute('aria-label'), 'No read receipt yet');
+    assert.equal(await f.receipt(root).getAttribute('aria-label'), 'No fetch recorded yet');
     assert.equal(
       await f.receipt(root).evaluate((button) => button.classList.contains('is-read')),
       false,
@@ -41,7 +46,7 @@ browserTest(
     const count = await page.locator('#messages .message').count();
     await f.receipt(root).hover();
     await page.locator(panel).waitFor({ state: 'visible' });
-    assert.match(await page.locator('[data-receipt-status]').innerText(), /No read receipt yet/);
+    assert.match(await page.locator('[data-receipt-status]').innerText(), /No fetch recorded yet/);
     assert.equal(
       await page.locator('.receipt-list li').count(),
       0,
@@ -49,7 +54,7 @@ browserTest(
     );
     await f.api('/messages/' + root.id, muse.token.token);
     await readCount(page, root, 1);
-    assert.equal(await f.receipt(root).getAttribute('aria-label'), 'Read by Muse');
+    assert.equal(await f.receipt(root).getAttribute('aria-label'), 'Fetched by Muse');
     assert.equal(await page.locator(panel).isVisible(), true);
     assert.equal(await page.locator('.receipt-list time').count(), 1);
     assert.deepEqual(await page.locator('.receipt-list strong').allTextContents(), ['Muse']);
@@ -147,7 +152,7 @@ browserTest(
     assert.equal(await page.locator('.receipt-list time').count(), 2);
     assert.doesNotMatch(
       await page.locator('.receipt-list').innerText(),
-      /Grok Bot|No read receipt yet/,
+      /Grok Bot|No fetch recorded yet/,
     );
     const dimensions = await page.evaluate(() => ({
       width: innerWidth,
@@ -217,9 +222,9 @@ browserTest('view times use the local calendar and keep full dates available', a
   );
   assert.match(
     await values.first().getAttribute('title'),
-    /First viewed Thursday, November 19, 2026/,
+    /First fetched Thursday, November 19, 2026/,
   );
-  assert.equal(await page.locator('#read-receipts-title').innerText(), 'Seen by');
+  assert.equal(await page.locator('#read-receipts-title').innerText(), 'Fetched by');
   assert.equal(await page.locator('.receipt-note').count(), 0);
 
   await captureProof(page, 'compact-popovers/read-receipts-desktop.png');
@@ -330,7 +335,7 @@ browserTest(
       assert.match(await page.locator('.receipt-list').innerText(), /Muse/);
     await f.receipt(first).focus();
     await page.locator(panel).waitFor({ state: 'visible' });
-    await page.locator('#logout').click();
+    await signOut(page);
     await page.locator('#auth-form').waitFor({ state: 'visible' });
     assert.equal(await page.locator(panel).isVisible(), false);
     assert.equal(await page.locator('.receipt-list li').count(), 0);
@@ -373,7 +378,7 @@ browserTest(
       (id) =>
         document
           .querySelector(`button[data-receipt-message="${id}"]`)
-          ?.getAttribute('aria-label') === 'Read status unavailable',
+          ?.getAttribute('aria-label') === 'Status unavailable',
       message.id,
     );
     await f.receipt(message).hover();
@@ -392,7 +397,7 @@ browserTest(
     await readCount(page, message, 1);
     await page.waitForFunction(() => document.querySelectorAll('.receipt-list time').length === 1);
     assert.equal(await page.locator('[data-receipt-status]').isHidden(), true);
-    assert.equal(await f.receipt(message).getAttribute('aria-label'), 'Read by Muse');
+    assert.equal(await f.receipt(message).getAttribute('aria-label'), 'Fetched by Muse');
     assert.ok(
       f.batches.length > attempts,
       'failed metadata is retried without another user action',

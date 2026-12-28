@@ -65,15 +65,24 @@ test(
         // The consent page sends a signed-out owner to the one sign-in page, which returns here.
         await page.locator('#auth-form').waitFor();
         assert.match(new URL(page.url()).hash, /^#return=%2Fmcp-connect\.html%3Frequest%3D/);
+        assert.match(await page.innerText('#auth-description'), /owner.*review/);
         await page.locator('#auth-key').fill(owner.access_key);
         await page.locator('#auth-submit').click();
       }
       await page.locator('#consent').waitFor({ state: 'visible' });
       assert.equal(await page.locator('#approve').isDisabled(), true);
       assert.equal(await page.locator('#app-name').innerText(), names[index]);
+      assert.equal(await page.innerText('#callback-host'), new URL(base).host);
+      assert.equal(await page.innerText('#workspace-host'), new URL(base).host);
+      assert.match(
+        await page.innerText('#loopback-notice'),
+        /Automatic replies need separate setup/,
+      );
+      assert.match(await page.innerText('.access-details'), /private guidance/);
       if (index === 0) {
         assert.equal(await page.isVisible('#agent-select'), false);
         assert.equal(await page.isVisible('#agent-name'), true);
+        assert.equal(await page.isVisible('#new-agent-profile'), false);
         await page.fill('#agent-name', '   ');
         assert.equal(await page.isDisabled('#approve'), true);
         await page.fill('#agent-name', names[index]);
@@ -88,11 +97,14 @@ test(
         assert.equal(await page.isVisible('#agent-name'), false);
         await page.locator('#agent-select').selectOption(identities[index].id);
         assert.equal(await page.locator('#new-agent-icons').isHidden(), true);
+        assert.match(await page.innerText('#selected-agent-note'), /existing conversations/);
+        assert.equal(await page.isVisible('#agent-help'), false);
       } else {
         await page.setViewportSize({ width: 320, height: 740 });
         await page.selectOption('#agent-select', '__new__');
         await page.fill('#agent-name', 'Grok Bot');
         const picker = page.locator('#new-agent-icons');
+        assert.equal(await page.isVisible('#new-agent-profile'), true);
         assert.equal(await picker.locator('button').count(), 2);
         assert.equal(
           await picker.locator('[aria-pressed="true"] img').getAttribute('src'),
@@ -106,6 +118,10 @@ test(
         for (const width of [320, 390]) {
           await page.setViewportSize({ width, height: 844 });
           await assertNoHorizontalOverflow(page);
+          const button = await page.locator('#approve').boundingBox();
+          assert.ok(button.height >= 44);
+          if (width === 390)
+            assert.ok(button.y + button.height < 844, 'the first decision fits on a phone');
         }
         await captureProof(page, 'mcp/consent-mobile.png');
         await page.setViewportSize({ width: 1280, height: 800 });

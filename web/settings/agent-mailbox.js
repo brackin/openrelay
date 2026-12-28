@@ -3,39 +3,53 @@
 // two selection states. Paging keeps the reader and earlier rows mounted.
 import { $, $$, el, button, setText } from '../shared/dom.js';
 import { appendPage } from '../shared/pages.js';
-import { unauthorized } from '../shared/api-client.js';
+import { isRecord, unauthorized } from '../shared/api-client.js';
+import { conversationLink } from './receiving-status.js';
+import { dateText } from './settings-session.js';
 import { keepFocus, tree, say } from './settings-content.js';
 
 /** @import { AgentMailboxPage } from '../types.js' */
 /** @typedef {AgentMailboxPage['agent']} MailboxAgent */
 /** @typedef {AgentMailboxPage['items'][number]} MailboxMessage */
+// Describe the event that was delivered. A task may have changed since then.
+const taskEvents = new Map([
+  ['created', 'Shared a task'],
+  ['assigned', 'Requested a task'],
+  ['available', 'Offered a task'],
+  ['blocked', 'Reported a blocked task'],
+  ['completed', 'Completed a task'],
+]);
+/** @param {Record<string,unknown>} value */
+function caption(value) {
+  for (const field of ['title', 'caption', 'text', 'body', 'name']) {
+    const text = value[field];
+    if (typeof text === 'string' && text.trim()) return text;
+  }
+  return '';
+}
 /** @param {MailboxMessage} message */
-const mailboxContent = (message) =>
-  typeof message.content === 'string' ? message.content : JSON.stringify(message.content, null, 2);
-/** @param {string} value */
-const date = (value) =>
-  new Date(value).toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+function mailboxContent({ type, content }) {
+  if (typeof content === 'string') return content;
+  const object = isRecord(content) ? content : {};
+  if (type === 'json' && object.kind === 'task' && typeof object.task_id === 'string') {
+    const event = typeof object.event === 'string' ? object.event : '';
+    return taskEvents.get(event) ?? 'Shared a task';
+  }
+  return caption(object) || (type === 'artifact' ? 'Shared an attachment' : 'Shared data');
+}
 /** @param {MailboxMessage} m */
 const badge = (m) =>
   el(
     'span',
     `mailbox-badge ${m.acked_at ? 'is-acked' : 'is-pending'}`,
-    m.acked_at ? 'Acknowledged' : 'Pending',
+    m.acked_at ? 'Cleared' : 'Waiting',
   );
 /** @param {MailboxMessage} m */
 const conversation = (m) => (m.thread_kind === 'direct' ? 'Direct conversation' : m.thread_title);
 const emptyStates = {
   failed: ['Messages unavailable', 'Try refreshing the mailbox.'],
   search: ['No matching messages', 'Try another name or a few words from the message.'],
-  pending: [
-    'All caught up',
-    'There are no deliveries waiting for this Agent. Browse acknowledged messages to see past activity.',
-  ],
+  pending: ['Nothing waiting', 'Choose All to see earlier deliveries.'],
   other: ['No messages yet', 'Delivered messages will appear here.'],
 };
 /** @param {MailboxMessage} m */
@@ -52,6 +66,7 @@ export class AgentMailbox {
   /** @type {ReturnType<typeof setTimeout> | undefined} */ searchTimer;
 
   status = 'pending';
+  fromDetails = false;
   /** @type {Promise<AgentMailboxPage> | null} */
   request = null;
   failed = false;
@@ -64,7 +79,7 @@ export class AgentMailbox {
 
   /**
    * @param {{ api: import('../shared/api-client.js').Api, avatar: (person: Pick<MailboxAgent,'id'|'name'|'avatar'>) => HTMLElement,
-   *   openConversation: (message: MailboxMessage) => Promise<void>, onBack: () => void }} options
+   *   onBack: (id:string, fromDetails:boolean) => void }} options
    */
   constructor(options) {
     this.options = options;
@@ -78,8 +93,9 @@ export class AgentMailbox {
       });
     }
     $('.mailbox-back').addEventListener('click', () => {
+      const id = this.agent?.id;
       this.reset();
-      options.onBack();
+      if (id) options.onBack(id, this.fromDetails);
     });
     $('#mailbox-refresh').addEventListener('click', () => void this.load());
     $('.mailbox-more').addEventListener('click', () => void this.load(true));
@@ -91,9 +107,11 @@ export class AgentMailbox {
     });
   }
   /** @param {MailboxAgent} agent */
-  open(agent) {
+  open(agent, fromDetails = false) {
     this.reset();
     this.agent = agent;
+    this.fromDetails = fromDetails;
+    $('.mailbox-back').textContent = fromDetails ? 'Agent details' : 'All agents';
     this.root.hidden = false;
     void this.load();
     $('.mailbox-back').focus();
@@ -119,8 +137,8 @@ export class AgentMailbox {
 
   /** @param {MailboxMessage} [m] */
   showMessage(m) {
-    const { reader, list, agent, notice } = this;
-    const { avatar, openConversation } = this.options;
+    const { reader, list, agent } = this;
+    const { avatar } = this.options;
     this.selected = m?.id ?? null;
     $('.mailbox-workspace').classList.toggle('is-reading', !!m);
     list.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
@@ -135,26 +153,22 @@ export class AgentMailbox {
     );
     $('h3', reader).textContent = m.sender_name;
     $('.mailbox-context span', reader).textContent = conversation(m);
-    $('time', reader).textContent = date(m.created_at);
-    const body = $('.mailbox-body', reader);
-    body.textContent = mailboxContent(m);
-    body.classList.toggle('is-json', m.type === 'json' || typeof m.content !== 'string');
+    $('time', reader).textContent = dateText(m.created_at);
+    $('.mailbox-body', reader).textContent = mailboxContent(m);
+    if (typeof m.content !== 'string') {
+      $('.mailbox-original', reader).hidden = false;
+      $('.mailbox-original pre', reader).textContent = JSON.stringify(m.content, null, 2);
+    }
     $('[data-recipient]', reader).textContent = agent.name;
     $('[data-received]', reader).textContent = new Date(m.created_at).toLocaleString();
     $('[data-acknowledged]', reader).textContent = m.acked_at
       ? new Date(m.acked_at).toLocaleString()
-      : 'Awaiting Agent processing';
+      : 'Waiting';
     $('.mailbox-reader-back', reader).addEventListener('click', () => {
       this.showMessage();
       row.focus();
     });
-    $('.mailbox-reader-footer button', reader).addEventListener(
-      'click',
-      () =>
-        void openConversation(m).catch(() =>
-          say(notice, 'Could not open this conversation. Try again.'),
-        ),
-    );
+    $('a.primary', reader).href = conversationLink(m);
   }
 
   /** @param {MailboxMessage} m */
@@ -175,10 +189,14 @@ export class AgentMailbox {
       tree(
         el('span', 'mailbox-message-top'),
         el('strong', '', m.sender_name),
-        el('time', '', date(m.created_at)),
+        el('time', '', dateText(m.created_at)),
       ),
       el('span', 'mailbox-preview', preview(m)),
-      tree(el('span', 'mailbox-message-bottom'), el('span', '', conversation(m)), badge(m)),
+      tree(
+        el('span', 'mailbox-message-bottom'),
+        el('span', '', conversation(m)),
+        ...(this.status === 'all' ? [badge(m)] : []),
+      ),
     );
   }
 

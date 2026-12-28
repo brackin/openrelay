@@ -142,33 +142,31 @@ browserTest(
     });
     await page.locator('#agents-tab').click();
     await page.locator('#agents-section a[href="#receiving"]').click();
-    await page.locator('[data-receiving-agent="' + muse.principal.id + '"]').waitFor();
-    const museRow = page
-      .locator('tr')
-      .filter({ has: page.locator('[data-receiving-agent="' + muse.principal.id + '"]') });
-    assert.match(await museRow.innerText(), /Connected/);
+    const museRow = page.locator(`[data-agent-id="${muse.principal.id}"]`);
+    await museRow.locator('.agent-diagnostics').waitFor();
+    assert.match(await museRow.innerText(), /Notified automatically/);
+    assert.match(await museRow.innerText(), /Routine · Connected/);
     assert.doesNotMatch(await museRow.innerText(), /Not supported/);
-    await page.locator('[data-receiving-agent="' + muse.principal.id + '"]').click();
-    assert.equal(await page.locator('[data-receiving-action="wake"]').count(), 0);
-    assert.doesNotMatch(await page.locator('.receiving-detail').innerText(), /Not reported/);
+    await museRow.click();
+    assert.equal(await page.locator('#agent-open-waiting').isHidden(), true);
+    assert.doesNotMatch(await page.locator('#agent-dialog').innerText(), /Not reported/);
     await page.setViewportSize({ width: 390, height: 844 });
-
     await captureProof(page, 'management/diagnostics-mobile.png');
     await assertNoHorizontalOverflow(page);
     assert.equal(
-      await page
-        .locator('.receiving-detail')
-        .evaluate((el) => getComputedStyle(el).backgroundColor),
+      await page.locator('#agent-dialog').evaluate((el) => getComputedStyle(el).backgroundColor),
       'rgb(255, 255, 255)',
     );
-    await page.locator('[data-receiving-agent="' + grok.principal.id + '"]').click();
-    await page
-      .locator('.receiving-detail')
-      .getByRole('button', { name: 'View mailbox', exact: true })
-      .click();
+    await page.locator('#agent-detail-close').click();
+    await page.locator(`[data-agent-id="${grok.principal.id}"]`).click();
+    await page.locator('#agent-advanced summary').click();
+    assert.equal(await page.locator('#agent-open-waiting').isVisible(), true);
+    await page.locator('#agent-mailbox').click();
     await page.locator('[data-mailbox-message="' + reply.id + '"]').click();
     // Leaving diagnostics must close the reader, including when a search is pending.
-    const search = page.getByPlaceholder('Search messages, people or conversations');
+    const search = page.getByRole('searchbox', {
+      name: 'Search messages, people or conversations',
+    });
     await search.fill('no matching message');
     await page.locator('#agents-tab').click();
     await page.locator('#agents-section a[href="#receiving"]').click();
@@ -180,6 +178,7 @@ browserTest(
     const acknowledged = page.locator('[data-mailbox-status="acked"]');
     await acknowledged.click();
     await page.locator('[data-mailbox-message="' + root.id + '"]').waitFor();
+    assert.match(await acknowledged.innerText(), /Cleared/);
     assert.equal(await acknowledged.getAttribute('aria-pressed'), 'true');
     assert.ok(await acknowledged.evaluate((node) => node === document.activeElement));
     await page.locator('[data-mailbox-status="all"]').click();
@@ -191,7 +190,7 @@ browserTest(
     );
     await page
       .locator('.mailbox-reader-footer')
-      .getByRole('button', { name: 'Open conversation', exact: true })
+      .getByRole('link', { name: 'Open conversation', exact: true })
       .click();
     await page.locator('#messages .message[data-message="' + reply.id + '"]').waitFor();
     assert.equal(await page.locator('#topic-panel').isHidden(), true);
@@ -199,6 +198,59 @@ browserTest(
       new URLSearchParams(new URL(page.url()).hash.slice(1)).get('thread'),
       root.thread_id,
     );
+  },
+);
+
+browserTest(
+  'agent details open a read-only mailbox with human previews and original structured content',
+  async ({ page, base, owner, muse, signIn, api }) => {
+    const id = muse.principal.id;
+    const { task } = await api('/tasks', owner.access_key, {
+      title: 'Review a private document',
+      requested_to: id,
+    });
+    const data = { title: 'Notes for <b>review</b>', value: 7 };
+    await api('/messages', owner.access_key, { type: 'json', content: data, to: [id] });
+    await signIn();
+    await page.setViewportSize({ width: 320, height: 680 });
+    await page.goto(base + '/agents.html');
+    const row = page.locator(`[data-agent-id="${id}"]`);
+    await row.waitFor();
+    assert.match(await row.innerText(), /Checks when asked/);
+    assert.match(await row.innerText(), /2 waiting since /);
+    await row.press('Enter');
+    const mailbox = page.locator('#agent-mailbox');
+    assert.equal(await mailbox.innerText(), '2 waiting');
+    const unexpected = [];
+    page.on('request', (r) => {
+      const path = new URL(r.url()).pathname;
+      if (path.startsWith('/api/v1/') && (r.method() !== 'GET' || path.includes('/tasks')))
+        unexpected.push(path);
+    });
+    await mailbox.press('Enter');
+    const rows = page.locator('.mailbox-message');
+    await rows.nth(1).waitFor();
+    assert.match(await page.innerText('[data-mailbox-status="pending"]'), /Waiting/);
+    assert.deepEqual(await rows.locator('.mailbox-preview').allTextContents(), [
+      data.title,
+      'Requested a task',
+    ]);
+    assert.equal(await rows.locator('b').count(), 0);
+    await rows.nth(1).click();
+    assert.equal(await page.innerText('.mailbox-reader .mailbox-badge'), 'Waiting');
+    assert.equal(await page.locator('.mailbox-body').innerText(), 'Requested a task');
+    assert.equal(await page.locator('.mailbox-original pre').isHidden(), true);
+    await page.locator('.mailbox-original summary').click();
+    assert.equal(
+      JSON.parse(await page.locator('.mailbox-original pre').innerText()).task_id,
+      task.id,
+    );
+    await assertNoHorizontalOverflow(page);
+    await page.locator('.mailbox-back').press('Enter');
+    await mailbox.waitFor();
+    assert.ok(await mailbox.evaluate((node) => node === document.activeElement));
+    assert.deepEqual(unexpected, []);
+    assert.equal((await api('/agents/' + id + '/mailbox', owner.access_key)).totals.pending, 2);
   },
 );
 
@@ -264,13 +316,16 @@ browserTest(
     assert.equal(same.items_version, initial.items_version);
     assert.equal(same.items, undefined);
     assert.ok(Date.parse(same.observed_at) > Date.parse(initial.observed_at));
-    assert.equal(await page.locator('[data-receiving-agent]').count(), initial.items.length);
+    assert.equal(await page.locator('#agent-list [data-agent-id]').count(), initial.items.length);
 
     await send(owner, 'One pending delivery', { to: [muse.principal.id] });
     const changed = await reload();
     assert.notEqual(changed.items_version, initial.items_version);
     assert.equal(changed.items.find((agent) => agent.id === muse.principal.id).pending_count, 1);
-    assert.equal(await page.locator('.receiving-pending').innerText(), '1');
+    assert.match(
+      await page.locator(`[data-agent-id="${muse.principal.id}"] .agent-activity`).innerText(),
+      /1 waiting/,
+    );
 
     const held = await holdRequest(page, endpoint, { afterFetch: true });
     await refresh.click();
@@ -282,7 +337,7 @@ browserTest(
       held.release();
     }
     await waitForAppIdle(page);
-    assert.match(await page.innerText('.receiving-list'), /Status unavailable/);
+    assert.match(await page.innerText('#agent-list'), /Status unavailable/);
     const resumed = next();
     await page.context().setOffline(false);
     assert.deepEqual((await resumed).items, changed.items);
@@ -292,10 +347,10 @@ browserTest(
     await page.route(endpoint, (route) => route.abort('connectionreset'), { times: 1 });
     await refresh.click();
     await warning.waitFor();
-    assert.match(await page.innerText('.receiving-list'), /Status unavailable/);
+    assert.match(await page.innerText('#agent-list'), /Status unavailable/);
     assert.deepEqual((await reload()).items, changed.items);
     assert.equal(await warning.isHidden(), true);
-    assert.doesNotMatch(await page.innerText('.receiving-list'), /Status unavailable/);
+    assert.doesNotMatch(await page.innerText('#agent-list'), /Status unavailable/);
   },
 );
 
@@ -305,7 +360,7 @@ browserTest(
   async ({ page, base, owner, api, signIn }) => {
     await signIn();
     await page.goto(base + '/agents.html#receiving');
-    await page.locator('[data-receiving-agent]').first().waitFor();
+    await page.locator('#agent-list [data-agent-id]').first().waitFor();
     await waitForAppIdle(page);
     const { invite } = await api('/invites', owner.access_key, {});
     const human = await api('/invites/redeem', null, { code: invite.code, name: 'Another viewer' });
@@ -318,7 +373,7 @@ browserTest(
     await page.locator('#receiving-refresh').click();
     assert.equal((await denied).status(), 403);
     await page.locator('#instructions').waitFor();
-    assert.equal(await page.locator('[data-receiving-agent]').count(), 0);
+    assert.equal(await page.locator('#agent-list [data-agent-id]').count(), 0);
     assert.equal(await page.locator('#agents-tab').isHidden(), true);
   },
 );
@@ -332,8 +387,8 @@ browserTest(
     await waitForAppIdle(page);
     await page.locator('#agents-tab').click();
     await page.locator('#agents-section a[href="#receiving"]').click();
-    const name = page.locator('[data-receiving-agent="' + muse.principal.id + '"]'),
-      detail = page.locator('.receiving-detail');
+    const name = page.locator('[data-agent-id="' + muse.principal.id + '"]'),
+      detail = page.locator('#agent-dialog');
     await name.waitFor();
     await waitForAppIdle(page);
     let calls = 0;
@@ -362,14 +417,14 @@ browserTest(
     await name.click();
     await detail.waitFor();
     await keepsFocus(
-      detail.getByRole('button', { name: 'View mailbox', exact: true }),
+      detail.getByRole('button', { name: /^View mailbox,/ }),
       'the details’ View mailbox',
     );
     await keepsFocus(
-      detail.getByRole('button', { name: 'Message notifications', exact: true }),
-      'the details’ Message notifications',
+      detail.getByRole('button', { name: 'Automatic notifications', exact: true }),
+      'the details’ Automatic notifications',
     );
-    await detail.locator('[data-receiving-action="setup"]').click();
+    await detail.locator('#agent-detail-wake').click();
     await page.locator('#wake-dialog').waitFor();
     assert.equal(await page.locator('#wake-agent-name').innerText(), 'Muse');
   },

@@ -1,7 +1,6 @@
-/* The first connection has three steps. Keep the same controls for returning owners. */
-#connect-dialog,
-#agent-dialog:has(.verify-track:not([hidden])) {
-  width: min(544px, calc(100vw - 32px));
+/* Keep host choice, invitation and the exact test in the same dialog. */
+#connect-dialog {
+  width: min(504px, calc(100vw - 32px));
 }
 #connect-title:focus,
 #test-title:focus {
@@ -10,60 +9,48 @@
 }
 #connect-title {
   font-size: var(--text-title-sm);
-  margin-bottom: var(--space-4);
+  overflow-wrap: anywhere;
 }
-.setup-track {
-  list-style: none;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 0;
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--text-sm);
-  font-weight: 500;
+#other-hosts {
+  margin-top: var(--space-1);
 }
-.setup-track li {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-}
-.setup-track li::before {
-  content: attr(data-step);
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--wash);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-}
-.setup-track li:not(:last-child)::after {
-  content: '';
-  height: 1px;
-  width: clamp(8px, 3vw, 32px);
-  background: var(--line-control);
-}
-.setup-track [aria-current] {
-  color: var(--ink);
-}
-.setup-track [aria-current]::before {
-  color: var(--on-accent);
-  background: var(--accent);
-}
-.setup-track li:has(~ [aria-current])::before {
-  content: '✓';
-  color: var(--success);
-  background: var(--success-soft);
-}
-@media (max-width: 374px) {
-  .setup-track li {
-    gap: var(--space-1);
-  }
-  .setup-track li:not(:last-child)::after {
+#connect-dialog:has(#agent-test-panel) {
+  #setup-choice,
+  #setup-notice,
+  #setup-approval,
+  #setup-address,
+  #channel-capacity,
+  #local-mcp,
+  #advanced-connections,
+  #setup-heading,
+  .setup-progress,
+  .setup-help,
+  #setup-steps > li::before {
     display: none;
   }
+  #setup-steps > li {
+    padding: 0;
+  }
+  #agent-test-panel {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+  }
+  #test-options {
+    margin-top: var(--space-3);
+  }
+  #agent-test-panel.answered .connection-actions {
+    margin-top: var(--space-4);
+  }
+}
+#test-message {
+  margin: var(--space-3) 0;
+  padding: var(--space-3) var(--space-4);
+  border-left: 2px solid var(--line-strong);
+  background: var(--canvas);
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
 }
 #host-picker p {
   font-weight: 500;
@@ -71,7 +58,7 @@
 }
 /* Name, connection method and next step share one selectable row. */
 .host-list {
-  margin-bottom: var(--space-4);
+  margin: 0;
   border-block: 1px solid var(--line-soft);
 }
 .host-list button {
@@ -135,23 +122,6 @@
   padding: 0;
   background: var(--surface);
 }
-#agent-dialog:has(.verify-track:not([hidden])) {
-  #agent-test-panel.answered #test-send,
-  #agent-test-panel.answered #test-cancel,
-  .agent-facts,
-  .agent-detail-section,
-  #agent-profile-form {
-    display: none;
-  }
-  #agent-test-panel {
-    padding: var(--space-5);
-    border-radius: var(--radius-dialog);
-    margin-top: var(--space-5);
-  }
-  .connection-actions {
-    margin-top: var(--space-4);
-  }
-}
 @media (max-width: 510px) {
   .host-list span {
     display: grid;
@@ -172,6 +142,21 @@
   #connect-dialog .inline-form {
     flex-wrap: wrap;
   }
+}
+#setup-host {
+  field-sizing: content;
+  width: auto;
+  max-width: 100%;
+  border-color: transparent;
+  background-color: transparent;
+  padding-left: 0;
+  color: var(--ink-secondary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+#setup-host:hover {
+  background-color: var(--wash-soft);
 }
 .setup-choice {
   margin-bottom: var(--space-4);
@@ -196,28 +181,82 @@
 #setup-steps.single #setup-finish {
   padding-top: var(--space-3);
 }
-#setup-finish:has(#setup-heading[hidden]) .setup-progress {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  padding: var(--space-2) var(--space-3);
+#setup-steps.single .setup-progress {
+  padding: 0;
+  background: transparent;
 }
-#setup-finish:has(#setup-heading[hidden]) :is(#setup-status, .connection-actions) {
-  margin: 0;
+#setup-finish.has-prompt .setup-progress {
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding-top: var(--space-3);
+}
+#setup-details {
+  margin-top: var(--space-3);
+}
+#setup-details #setup-activity:empty {
+  display: none;
+}
+#setup-agent {
+  margin-bottom: var(--space-3);
 }
 #setup-steps #setup-status {
   font-weight: 500;
   color: var(--ink);
   margin-bottom: var(--space-1);
+  overflow-wrap: anywhere;
 }
 #setup-steps #setup-mode {
   margin-top: var(--space-1);
 }
-#setup-finish.ready #setup-status {
+#setup-finish.ready :is(#setup-status, #setup-instructions-status, #setup-mode) {
+  display: grid;
+  grid-template-columns: 1em minmax(0, 1fr);
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  color: var(--ink);
+  font-size: var(--text-base);
+}
+#setup-finish.ready :is(#setup-status, #setup-instructions-status, #setup-mode)::before {
+  content: '✓' / '';
+  font-weight: 500;
+}
+#setup-finish.ready .pending:is(#setup-mode, #setup-instructions-status)::before {
+  content: '○' / '';
+  color: var(--muted);
+}
+#setup-finish.ready #setup-mode.automatic {
   color: var(--success);
 }
-#setup-host,
+#setup-finish.ready #setup-mode.needs-attention::before {
+  content: '!' / '';
+  text-align: center;
+}
+#setup-finish.ready #setup-mode.needs-attention,
+#agent-test-panel.answered.needs-attention h3 {
+  color: var(--warning);
+}
+#agent-test-panel.answered.needs-attention {
+  background: var(--warning-soft);
+  border-color: var(--warning-line);
+}
+#agent-test-panel.answered.uncertain {
+  background: var(--canvas);
+  border-color: var(--line);
+}
+#agent-test-panel.answered.uncertain h3 {
+  color: var(--ink);
+}
+#agent-test-panel.answered.needs-attention #test-open {
+  order: 0;
+}
+:is(#test-open, #test-repair, #setup-repair) {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#setup-finish.ready .connection-actions {
+  margin-top: var(--space-4);
+}
 #setup-agent {
   width: 100%;
   min-width: 0;
@@ -324,8 +363,7 @@
   margin-top: var(--space-5);
   border-top: 1px solid var(--line);
 }
-.advanced-settings p,
-#wake-agent-name {
+.advanced-settings p {
   color: var(--muted);
   font-size: var(--text-sm);
 }
@@ -335,19 +373,10 @@
   padding: var(--space-4-5);
 }
 .inline-form,
-.invitation-actions,
-.invitation-heading {
+.invitation-actions {
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
-}
-.invitation-heading {
-  justify-content: space-between;
-}
-.invitation-label {
-  color: var(--accent);
-  font-size: var(--text-xs);
-  font-weight: 500;
 }
 .invitation-actions {
   flex-wrap: wrap;
@@ -358,9 +387,13 @@
   display: inline-flex;
   align-items: center;
 }
-.invitation h3 {
-  margin-top: var(--space-3);
-  overflow-wrap: anywhere;
+#invitation-direction {
+  color: var(--ink);
+  font-size: var(--text-base);
+}
+#close-invitation {
+  color: var(--muted);
+  font-size: var(--text-sm);
 }
 .invitation :is(#invitation-expiry, #invitation-feedback) {
   font-size: var(--text-xs);
@@ -436,30 +469,4 @@ dialog label.setup-option {
   color: var(--ink);
   font-size: var(--text-sm);
   line-height: var(--leading-relaxed);
-}
-.setup-checklist {
-  list-style: none;
-  margin: var(--space-3) 0;
-  padding: 0;
-  display: grid;
-  gap: var(--space-1-5);
-  font-size: var(--text-sm);
-}
-.setup-checklist li {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  color: var(--muted);
-}
-.setup-checklist li.is-done {
-  color: var(--ink);
-}
-.setup-checklist .check-mark {
-  flex: none;
-  width: 16px;
-  text-align: center;
-  font-weight: 600;
-}
-.setup-checklist li.is-done .check-mark {
-  color: var(--success);
 }

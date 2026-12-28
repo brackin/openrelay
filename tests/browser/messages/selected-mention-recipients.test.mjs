@@ -46,12 +46,9 @@ browserTest(
     const row = (m) => page.locator('#topic-messages [data-message="' + m.id + '"]');
     await start('thread=' + team.id + '&topic=' + root.id);
     await row(broadcast).waitFor();
-    assert.equal(await row(plain).locator('.message-notified').innerText(), 'Notified Muse');
-    assert.equal(await row(ref).locator('.message-notified').innerText(), 'Notified Muse');
-    assert.equal(
-      await row(broadcast).locator('.message-notified').innerText(),
-      'Notified everyone',
-    );
+    assert.equal(await row(plain).locator('.message-notified').innerText(), 'To Muse');
+    assert.equal(await row(ref).locator('.message-notified').innerText(), 'To Muse');
+    assert.equal(await row(broadcast).locator('.message-notified').innerText(), 'To everyone');
     await page.setViewportSize({ width: 375, height: 710 });
     await row(plain).locator('.message-notified').waitFor();
     await row(broadcast).locator('.message-notified').waitFor();

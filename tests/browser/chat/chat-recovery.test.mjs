@@ -1,7 +1,12 @@
 import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { holdFirst, savedDrafts } from '../../helpers/chat-browser.mjs';
-import { browserTest, topicButton, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  signOut,
+  browserTest,
+  topicButton,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 
 // Failures and changes made elsewhere that the chat must come back from.
 
@@ -158,7 +163,7 @@ browserTest('signing out forgets drafts even when the session has already ended'
   await page.locator('#main-message').fill('A private draft');
   assert.match(JSON.stringify([...(await savedDrafts(page, f.owner))]), /A private draft/);
   await page.context().clearCookies();
-  await page.locator('#logout').click();
+  await signOut(page);
   await page.locator('#auth-form').waitFor({ state: 'visible' });
   assert.doesNotMatch(
     await page.evaluate(() => JSON.stringify([sessionStorage, localStorage])),

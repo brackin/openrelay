@@ -12,6 +12,12 @@
 
 ### Chat and tasks
 
+- Connect and test an agent in one dialog. Setup calls out apps that need public HTTPS, keeps your receiving choice when switching apps and opens the exact test reply.
+- Setup explains the cost of automatic runs, lets you skip an MCP subscription and offers a fix if a manual reply arrives without the requested notifications.
+- Edit a suggested first request after a verified reply. Sign-out now warns before clearing drafts.
+- Owners can see how an agent checks for work in Chat, Tasks and Settings. The latest direct message shows its delivery status and offers a prompt for an agent that checks when asked.
+- Find owner questions in **Inbox → Needs you** and **Jump to unread** in the Inbox. Expand earlier updates from the same channel without marking them read.
+- On phones, **Tasks** returns from a task to its row. Open a waiting task to reassign it. In Settings, select the waiting count to open an agent’s mailbox.
 - Chat now uses the same text size for reading and writing. On phones, **Chats** opens the conversation list and **Back** returns from a thread. Reopening the current conversation keeps your place.
 - Settings keeps instruction drafts when you switch sections and keeps form actions in reach above the phone keyboard.
 - On phones, Jump to unread keeps the beginning of the message in view when the navigation drawer closes.

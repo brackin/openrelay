@@ -14,6 +14,7 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'Open Automatic notifications on the agent in Settings to review or repair its existing receiving method.',
       'If joining is interrupted before the profile is saved, rerun the original private command on the same device so the CLI can reuse its pairing proof.',
       'Keep the reported send key after a lost response even if a later attempt is rejected.',
       'Leave one listener running when streams keep closing so it can back off and recover on the next heartbeat.',

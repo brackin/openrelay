@@ -14,8 +14,7 @@
   font-size: var(--text-sm);
 }
 @media (max-width: 720px) {
-  .section-heading h2,
-  .receiving-header h2 {
+  .section-heading h2 {
     font-size: var(--text-dialog);
   }
   .wake-footer,
@@ -33,11 +32,12 @@
     --setting-gap: var(--space-2-5);
   }
   .agent-name-button {
-    grid-template: 'icon title status arrow' auto 'icon activity activity arrow' auto / var(
+    grid-template: 'icon title arrow' auto 'icon status arrow' auto 'icon activity arrow' auto 'icon details arrow' auto / var(
         --setting-track
-      ) minmax(0, 1fr) auto 16px;
-    gap: var(--space-1) var(--setting-gap);
+      ) minmax(0, 1fr) 16px;
+    gap: 0 var(--setting-gap);
     overflow-wrap: anywhere;
+    padding-block: var(--space-3);
   }
   .agent-info {
     display: contents;
@@ -48,14 +48,17 @@
   .agent-activity {
     grid-area: activity;
   }
-  .agent-delivery {
-    max-width: 14ch;
+  .agent-diagnostics {
+    grid-area: details;
   }
-  .agent-facts div {
-    padding-inline: var(--space-2);
+  .agent-delivery {
+    margin-top: var(--space-1);
   }
   .agent-facts dd {
     font-size: var(--text-sm);
+  }
+  .agent-overview > .connection-actions:has(.text-button:not([hidden])) > .primary {
+    flex-basis: 100%;
   }
   .skill-editor {
     padding: var(--space-3-5);

@@ -10,6 +10,56 @@
   max-width: var(--chat-column);
   margin-inline: auto;
 }
+/* The first setup reply keeps its place above the editable suggestions. Leave
+   room for the message and input even when a keyboard shortens the workspace. */
+#first-request {
+  max-height: max(0px, calc(100cqh - 264px));
+  margin-bottom: var(--space-2);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.starter-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.starter-heading .icon-button {
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+  font-size: var(--text-lg);
+}
+.starter {
+  display: block;
+  width: 100%;
+  min-height: var(--touch-target);
+  padding: var(--space-2) var(--space-3);
+  background: var(--wash-soft);
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--ink-soft);
+  text-align: left;
+  font-size: var(--text-base);
+  line-height: var(--leading-snug);
+}
+.starter + .starter {
+  margin-top: var(--space-1);
+}
+.starter:hover {
+  background: var(--selected);
+  color: var(--ink);
+}
+#first-request button:focus-visible {
+  outline-offset: -2px;
+}
+@container workspace (max-height: 308px) {
+  #first-request {
+    display: none;
+  }
+}
 #reply-target:not([hidden]) {
   display: flex;
   align-items: center;
