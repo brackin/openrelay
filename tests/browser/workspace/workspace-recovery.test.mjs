@@ -9,13 +9,13 @@ async function workspace(t) {
 }
 
 test('a saved task link fills in the assignee when the directory arrives after the task', async (t) => {
-  const f = await workspace(t);
+  const f = await nativeBrowserFixture(t);
   const { page } = f;
   const { task } = await f.api('/tasks', f.owner.access_key, {
     title: 'Review the launch checklist',
     requested_to: f.grok.principal.id,
   });
-  await page.goto('about:blank');
+  await f.signIn();
   const gate = Promise.withResolvers();
   await page.route('**/api/v1/principals', async (route) => {
     await gate.promise;

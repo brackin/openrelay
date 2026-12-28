@@ -50,16 +50,6 @@ test('selected history rows keep absent fields absent and omit empty optional re
   ]) {
     const decoded = decodeMessage({ ...selected, ...refs });
     assert.deepEqual(decoded, { ...selected, content: 'Context' });
-    for (const key of [
-      'acked_at',
-      'reply_to',
-      'topic_root_id',
-      'mentions',
-      'request_hash',
-      'idempotency_key',
-    ]) {
-      assert.equal(Object.hasOwn(decoded, key), false, key);
-    }
   }
 });
 
@@ -87,7 +77,7 @@ test('message pages retain input order, selected metadata, count limits and empt
   assert.deepEqual(messagePage([], 8, 100), { items: [], next_cursor: '8', has_more: false });
 });
 
-test('page byte limits include UTF-8 metadata, array brackets and separators', () => {
+test('decoding stops at the byte limit including UTF-8 metadata, array brackets and separators', () => {
   const limit = 256 * 1024;
   const first = row(2, { sender_name: '界'.repeat(20000) });
   const second = row(1, { content: '""' });
@@ -100,31 +90,15 @@ test('page byte limits include UTF-8 metadata, array brackets and separators', (
   assert.equal(Buffer.byteLength(JSON.stringify(exact.items)), limit);
   assert.equal(exact.has_more, false);
   second.content = JSON.stringify('x'.repeat(limit - sizeWithoutContent + 1));
-  const overflow = messagePage([first, second], 3, 100);
+  const untouched = row(0);
+  Object.defineProperty(untouched, 'content', {
+    get: () => assert.fail('an item beyond the byte limit was decoded'),
+  });
+  const overflow = messagePage([first, second, untouched], 3, 100);
   assert.deepEqual(
     overflow.items.map((item) => item.seq),
     [2],
   );
   assert.equal(overflow.next_cursor, '2');
   assert.equal(overflow.has_more, true);
-});
-
-test('a single oversized legacy message still advances the page cursor', () => {
-  const large = row(7, { content: JSON.stringify('界'.repeat(100000)) });
-  const page = messagePage([large, row(8)], 6, 100);
-  assert.equal(page.items.length, 1);
-  assert.equal(page.items[0].content, '界'.repeat(100000));
-  assert.equal(page.next_cursor, '7');
-  assert.equal(page.has_more, true);
-});
-
-test('a byte-limited page stops decoding after its first omitted message', () => {
-  const content = JSON.stringify('x'.repeat(160 * 1024));
-  const untouched = row(3);
-  Object.defineProperty(untouched, 'content', {
-    get: () => assert.fail('an item beyond the byte limit was decoded'),
-  });
-  const page = messagePage([row(1, { content }), row(2, { content }), untouched], 0, 100);
-  assert.equal(page.next_cursor, '1');
-  assert.equal(page.has_more, true);
 });

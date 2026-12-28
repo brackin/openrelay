@@ -240,7 +240,7 @@ test('model bots send the conversation and current personal instructions', async
   ]);
 });
 
-test('a model answer without text keeps the message pending and is retried soon', async (t) => {
+test('each model retries until the clipped answer contains visible text', async (t) => {
   const { url, api, owner, agent, send, connected, handled } = await workspace(t);
   const handlers = {
     Claude: [
@@ -249,17 +249,28 @@ test('a model answer without text keeps the message pending and is retried soon'
     ],
     GPT: [createOpenAiHandler, (content) => ({ choices: [{ message: { content } }] })],
   };
+  // The last rejected answer only becomes visible beyond the message limit.
+  const rejected = ['', ' \n\t ', '\u200B', '\u200B'.repeat(5462) + 'x'];
   for (const [name, [create, answer]] of Object.entries(handlers)) {
     const bot = await agent(name);
-    const model = await modelServer(t, (count) => answer(count > 2 ? 'Back again.' : ''));
+    const model = await modelServer(t, (count) => answer(rejected[count - 1] ?? 'Back again.'));
     const handler = create({ baseUrl: model.url + '/', apiKey: 'test-key', model: 'test' });
     const { logs } = start(t, url, bot, handler, { retryMs: 20 });
     await connected(bot.principal.id);
     const dm = await send(owner.access_key, { to: [bot.principal.id], content: 'Hello' });
     await handled(bot.principal.id);
     const { items } = await api('/threads/' + dm.thread_id, owner.access_key);
-    assert.equal(items.at(-1).content, 'Back again.');
-    assert.equal(logs.filter((line) => line.startsWith('Will retry')).length, 2);
+    assert.deepEqual(
+      items.map((item) => item.content),
+      ['Hello', 'Back again.'],
+      name,
+    );
+    assert.equal(model.requests.length, rejected.length + 1, name);
+    assert.equal(
+      logs.filter((line) => line.startsWith('Will retry')).length,
+      rejected.length,
+      name,
+    );
     assert.doesNotMatch(model.requests[0].path, /^\/\//);
   }
 });
@@ -487,33 +498,6 @@ for (const kind of ['DM', 'Team thread']) {
       [{ role: 'user', content: 'Owner: Note 1\nOwner: Note 2\nOwner: Note 3' }],
     ]);
   });
-}
-
-for (const [label, invalid] of [
-  ['whitespace', ' \n\t '],
-  ['zero-width text', '\u200B'],
-  ['text visible only beyond the byte limit', '\u200B'.repeat(5462) + 'x'],
-]) {
-  for (const [name, create, wrap] of [
-    ['Claude', createAnthropicHandler, (text) => ({ content: [{ type: 'text', text }] })],
-    ['GPT', createOpenAiHandler, (content) => ({ choices: [{ message: { content } }] })],
-  ]) {
-    test(`${name} starter retries ${label} before acknowledging the request`, async (t) => {
-      const { url, api, owner, agent, send, handled } = await workspace(t);
-      const bot = await agent(name);
-      const model = await modelServer(t, (n) => wrap(n === 1 ? invalid : 'Recovered'));
-      const handler = create({ baseUrl: model.url, apiKey: 'fixture', model: 'fixture' });
-      const dm = await send(owner.access_key, { to: [bot.principal.id], content: 'Hello' });
-      start(t, url, bot, handler, { retryMs: 20 });
-      await handled(bot.principal.id);
-      const { items } = await api('/threads/' + dm.thread_id, owner.access_key);
-      assert.equal(model.requests.length, 2);
-      assert.deepEqual(
-        items.map((item) => item.content),
-        ['Hello', 'Recovered'],
-      );
-    });
-  }
 }
 
 test('an uncertain custom handler is neither acknowledged nor run again', async (t) => {

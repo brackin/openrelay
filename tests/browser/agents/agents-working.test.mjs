@@ -21,14 +21,14 @@ const label = (page) =>
     .locator('.working-label')
     .evaluate((node) => node.firstChild.nodeValue);
 const names = (page) => line(page).locator('.working-name').innerText();
-async function say(f, agent, text) {
+async function say(f, agent, text, threadId) {
   const response = await fetch(f.base + '/api/v1/me/working', {
     method: 'PUT',
     headers: {
       Authorization: 'Bearer ' + agent.token.token,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, thread_id: threadId }),
   });
   assert.equal(response.status, 200);
 }
@@ -277,6 +277,7 @@ browserTest(
   { timeout: 60000 },
   async (f) => {
     const { page, owner, muse } = f;
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     const intro = await f.send(muse, 'What should we write?', { to: [owner.principal.id] });
     const ask = await f.send(owner, 'Could you draft the release summary?', {
       thread_id: intro.thread_id,
@@ -294,6 +295,10 @@ browserTest(
     await line(page).waitFor();
     assert.equal(await names(page), 'Muse');
     assert.equal(await spoken(page), 'Muse is working');
+    assert.equal(
+      await line(page).evaluate((row) => row.getAnimations({ subtree: true }).length),
+      0,
+    );
     assert.equal(await heading.innerText(), 'Checks when asked');
     assert.equal(
       await heading.getAttribute('href'),
@@ -388,21 +393,6 @@ browserTest(
     }
   },
 );
-
-browserTest('reduced motion keeps the single work status still', { timeout: 60000 }, async (f) => {
-  const { page, owner, muse } = f;
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  const ask = await f.send(owner, 'One more thing.', { to: [muse.principal.id] });
-  await pickUp(f, muse, ask);
-  await f.start('thread=' + ask.thread_id);
-  await line(page).waitFor();
-  const still = await line(page).evaluate((row) => ({
-    animations: row.getAnimations({ subtree: true }).length,
-    color: getComputedStyle(row.querySelector('.working-label')).color,
-  }));
-  assert.equal(still.animations, 0);
-  assert.equal(still.color, 'rgb(87, 83, 78)');
-});
 
 browserTest(
   'the line never moves a reader holding their place, and keeps a pinned reader pinned',
@@ -584,7 +574,7 @@ browserTest(
 );
 
 browserTest(
-  'an agent’s own status replaces “Working” live and clears back',
+  'agent status can be cleared or continued in the same conversation after a reply',
   { timeout: 60000 },
   async (f) => {
     const { page, owner, muse } = f;
@@ -609,6 +599,14 @@ browserTest(
     await say(f, muse, '');
     await shows('Working');
     assert.equal(await spoken(page), 'Muse is working');
+
+    await f.send(muse, 'On it.', { reply_to: ask.id });
+    await line(page).waitFor({ state: 'detached' });
+    await say(f, muse, 'Comparing flight options', ask.thread_id);
+    await line(page).waitFor();
+    assert.equal(await label(page), 'Comparing flight options…');
+    await f.send(muse, 'Here are the top three flights.', { reply_to: ask.id });
+    await line(page).waitFor({ state: 'detached' });
   },
 );
 
@@ -641,35 +639,6 @@ browserTest(
       body: JSON.stringify({ emoji: '👍' }),
     });
     assert.equal(reacted.status, 200);
-    await line(page).waitFor({ state: 'detached' });
-  },
-);
-
-browserTest(
-  'a conversation-scoped working status set after an interim reply stays visible in Chat',
-  { timeout: 60000 },
-  async (f) => {
-    const { page, owner, muse } = f;
-    const ask = await f.send(owner, 'Research flight options and write it up.', {
-      mentions: [muse.principal.id],
-    });
-    await f.start();
-    await pickUp(f, muse, ask);
-    await line(page).waitFor();
-    await f.send(muse, 'On it.', { reply_to: ask.id });
-    await line(page).waitFor({ state: 'detached' });
-    const say = await fetch(f.base + '/api/v1/me/working', {
-      method: 'PUT',
-      headers: {
-        Authorization: 'Bearer ' + muse.token.token,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ text: 'Comparing flight options', thread_id: 'thr_team' }),
-    });
-    assert.equal(say.status, 200);
-    await line(page).waitFor();
-    assert.equal(await label(page), 'Comparing flight options…');
-    await f.send(muse, 'Here are the top three flights.', { reply_to: ask.id });
     await line(page).waitFor({ state: 'detached' });
   },
 );

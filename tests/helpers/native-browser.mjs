@@ -123,7 +123,7 @@ export async function signOut(page) {
 
 export async function agentSettingsFixture(t) {
   const f = await nativeBrowserFixture(t);
-  await f.start();
+  await f.signIn();
   await f.page.goto(f.base + '/agents.html');
   await f.page.locator('.agent-card').first().waitFor();
   return f;
@@ -192,34 +192,12 @@ export async function nativeBrowserFixture(
   const receipt = (message, scope = '#messages') =>
     page.locator(`${scope} button[data-receipt-message="${message.id}"]`);
   async function start(hash = '') {
-    await page.goto(base + '/#access_key=' + owner.access_key);
-    await page.locator('#workspace').waitFor({ state: 'visible' });
+    // Open the requested conversation without loading and marking Team read first.
+    const params = new URLSearchParams(hash);
+    params.set('access_key', owner.access_key);
+    await page.goto(base + '/#' + params);
+    await page.locator('#workspace').waitFor();
     await waitForAppIdle(page);
-    if (hash) {
-      const current = new URL(page.url()),
-        target = new URL(current);
-      target.hash = hash;
-      if (target.hash === current.hash) return;
-      const threadId = new URLSearchParams(target.hash.slice(1)).get('thread') || team.id;
-      const path =
-        threadId === team.id ? '/api/v1/team' : '/api/v1/threads/' + encodeURIComponent(threadId);
-      // Setting a hash returns before its navigation event starts loading. Wait
-      // for the destination's initial history, not the old conversation's idle state.
-      const destination = page.waitForResponse((response) => {
-        const url = new URL(response.url());
-        return (
-          (url.pathname === path || url.pathname === path + '/topics') &&
-          url.searchParams.get('order') === 'desc'
-        );
-      });
-      await Promise.all([
-        destination,
-        page.evaluate((value) => {
-          location.hash = value;
-        }, hash),
-      ]);
-      await waitForAppIdle(page);
-    }
   }
   async function refresh() {
     const result = page.waitForResponse((response) =>

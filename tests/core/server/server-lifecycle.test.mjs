@@ -7,10 +7,7 @@ import { text as textOf } from 'node:stream/consumers';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { nativeApplication, nativeServer } from '../../helpers/native-server.mjs';
 
-async function fixture(t, handler) {
-  const { app } = await nativeApplication(t, { handler, autoStart: false });
-  return app;
-}
+const fixture = (t, handler) => nativeServer(t, { handler, autoStart: false });
 
 test('server stops listening before draining callbacks and closes storage only after requests finish', async (t) => {
   const { promise: started, resolve: entered } = Promise.withResolvers();
@@ -20,17 +17,14 @@ test('server stops listening before draining callbacks and closes storage only a
     releaseRequest();
     releaseEvents();
   });
-  const app = await fixture(t, {
+  const { app, url } = await fixture(t, {
     async fetch(_request, env) {
       entered();
       await pendingRequest;
       return Response.json(env.DB.prepare('SELECT 1 AS available').get() ?? null);
     },
   });
-  await new Promise((resolveListen) => app.server.listen(0, '127.0.0.1', resolveListen));
-  const pendingResponse = fetch(`http://127.0.0.1:${app.server.address().port}/in-flight`).then(
-    (response) => response.json(),
-  );
+  const pendingResponse = fetch(url + '/in-flight').then((response) => response.json());
   await started;
   // Hold callback cleanup to expose the interval between stopping timers and
   // finishing shutdown, without relying on a live network timeout.
@@ -171,7 +165,7 @@ for (const outcome of ['already buffered', 'finishes', 'disconnects']) {
 }
 
 test('closing before listen or more than once still releases the database', async (t) => {
-  const app = await fixture(t, { fetch: () => Response.json({ ok: true }) });
+  const { app } = await nativeApplication(t, { autoStart: false });
   await Promise.all([app.close(), app.close()]);
   await app.close();
   assert.throws(() => app.database.prepare('SELECT 1').get(), /database is not open/);
@@ -183,7 +177,7 @@ test('shutdown waits for a disconnected client handler before closing its databa
   const { promise: pendingRequest, resolve: releaseRequest } = Promise.withResolvers();
   const { promise: result, resolve: handled } = Promise.withResolvers();
   t.after(() => releaseRequest());
-  const app = await fixture(t, {
+  const { app, url } = await fixture(t, {
     async fetch(_request, env) {
       env.onMessageRead();
       env.onMessageRead();
@@ -199,12 +193,11 @@ test('shutdown waits for a disconnected client handler before closing its databa
       }
     },
   });
-  await new Promise((resolveListen) => app.server.listen(0, '127.0.0.1', resolveListen));
   const disconnected = new Promise((resolveDisconnected) => {
     app.server.once('connection', (socket) => socket.once('close', resolveDisconnected));
   });
   const abort = new AbortController();
-  const response = fetch(`http://127.0.0.1:${app.server.address().port}/disconnected`, {
+  const response = fetch(url + '/disconnected', {
     signal: abort.signal,
   });
   const rejected = assert.rejects(response, { name: 'AbortError' });
@@ -233,15 +226,14 @@ test('shutdown waits for a disconnected client handler before closing its databa
 });
 
 test('HTTP error handling returns a safe response for non-Error throws and invalid status values', async (t) => {
-  const app = await fixture(t, {
+  const { url } = await fixture(t, {
     fetch(request) {
       if (new URL(request.url).pathname === '/null') throw null;
       throw { status: 1000, message: 'Private internal failure details' };
     },
   });
-  await new Promise((resolveListen) => app.server.listen(0, '127.0.0.1', resolveListen));
   for (const path of ['/null', '/invalid-status']) {
-    const response = await fetch(`http://127.0.0.1:${app.server.address().port}${path}`, {
+    const response = await fetch(url + path, {
       signal: AbortSignal.timeout(1000),
     });
     assert.equal(response.status, 500);
@@ -256,12 +248,10 @@ test('HTTP error handling returns a safe response for non-Error throws and inval
 });
 
 test('waitUntil work does not delay HTTP responses and drains before storage closes', async (t) => {
-  let release, queried;
-  const gate = new Promise((resolve) => {
-    release = resolve;
-  });
-  t.after(() => release());
-  const app = await fixture(t, {
+  let queried;
+  const { promise: gate, resolve: release } = Promise.withResolvers();
+  t.after(release);
+  const { app, url } = await fixture(t, {
     fetch(_request, env, ctx) {
       ctx.waitUntil(
         (async () => {
@@ -276,8 +266,7 @@ test('waitUntil work does not delay HTTP responses and drains before storage clo
       return Response.json({ accepted: true });
     },
   });
-  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
-  const response = await fetch(`http://127.0.0.1:${app.server.address().port}/push`, {
+  const response = await fetch(url + '/push', {
     signal: AbortSignal.timeout(1000),
   });
   assert.deepEqual(
@@ -290,7 +279,7 @@ test('waitUntil work does not delay HTTP responses and drains before storage clo
   const closing = app.close().then(() => {
     closed = true;
   });
-  await new Promise((resolve) => setImmediate(resolve));
+  await nextTurn();
   assert.equal(closed, false);
   release();
   await closing;
@@ -339,8 +328,7 @@ test(
 );
 
 test('errors the host answers itself keep the API error shape', async (t) => {
-  const app = await fixture(t, { fetch: () => Response.json({ ok: true }) });
-  await new Promise((resolveListen) => app.server.listen(0, '127.0.0.1', resolveListen));
+  const { app } = await fixture(t, { fetch: () => Response.json({ ok: true }) });
   const { port } = app.server.address();
   const ask = (options, body) =>
     new Promise((resolve, reject) => {
@@ -354,6 +342,12 @@ test('errors the host answers itself keep the API error shape', async (t) => {
     [{ method: 'TRACE' }, undefined, 405, 'method_not_allowed'],
     [{ path: '//x' }, undefined, 400, 'invalid_request'],
     [{ method: 'POST' }, 'x'.repeat(65537), 413, 'body_too_large'],
+    [
+      { method: 'POST', headers: { 'Transfer-Encoding': 'chunked' } },
+      'x'.repeat(65537),
+      413,
+      'body_too_large',
+    ],
   ]) {
     const { reply, error } = await ask(options, body);
     assert.equal(reply.statusCode, status);

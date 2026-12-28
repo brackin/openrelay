@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
+import { cliEnv } from '../../helpers/cli.mjs';
 
 const token = 'agt_lifecycle_fixture_private_key';
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -45,21 +46,15 @@ globalThis.fetch=async(url,options={})=>{
 `,
   );
   const env = {
-    ...process.env,
-    NODE_USE_ENV_PROXY: '0',
+    ...cliEnv(directory),
     NODE_OPTIONS: '--import=' + pathToFileURL(preload).href,
     OPENRELAY_TEST_PID: pidPath,
     OPENRELAY_TEST_REQUEST: requestPath,
     OPENRELAY_TEST_RESPONSE: mode,
   };
-  for (const key of Object.keys(env))
-    if (/^AGENT(PEERCHAT|GRAM|PENPAL)_/.test(key)) delete env[key];
   env.OPENRELAY_TOKEN = token;
   env.OPENRELAY_URL = 'https://fixture.invalid';
-  if (args[0] === 'join') {
-    env.HOME = directory;
-    env.OPENRELAY_CONFIG = join(directory, 'config.json');
-  }
+  if (args[0] === 'join') env.OPENRELAY_CONFIG = join(directory, 'config.json');
   const child = spawn(process.execPath, [resolve(entry), ...args], { env });
   let stdout = '',
     stderr = '',
@@ -86,9 +81,6 @@ globalThis.fetch=async(url,options={})=>{
   });
   return {
     child,
-    exited,
-    closed,
-    output: () => ({ stdout, stderr }),
     /** How the command ended and everything it wrote. */
     async result() {
       const { code, signal } = await exited;
@@ -128,16 +120,12 @@ for (const [layout, entry] of Object.entries(launchers))
         // The client runs in the launcher's own process, so the host's PID is the command's.
         assert.equal(pid, run.child.pid);
         assert.equal(run.child.kill(signal), true);
-        const result = await run.exited;
-        assert.equal(result.code, null);
-        assert.equal(result.signal, signal);
+        assert.deepEqual(await run.result(), { code: null, signal, stdout: '', stderr: '' });
         assert.throws(
           () => process.kill(pid, 0),
           { code: 'ESRCH' },
           'Cancellation must not leave the command running',
         );
-        await run.closed;
-        assert.deepEqual(run.output(), { stdout: '', stderr: '' });
       },
     );
 
@@ -160,30 +148,7 @@ for (const [layout, entry] of Object.entries(launchers))
     },
   );
 
-for (const mode of ['success', 'error'])
-  test(
-    'CLI preserves normal ' + mode + ' output and exit status',
-    { timeout: 10000 },
-    async (t) => {
-      const run = await command(t, mode),
-        result = await run.exited;
-      await run.closed;
-      assert.equal(result.signal, null);
-      assert.equal(result.code, mode === 'success' ? 0 : 1);
-      const { stdout, stderr } = run.output();
-      if (mode === 'success') {
-        assert.equal(JSON.parse(stdout).principal.id, 'agt_fixture');
-        assert.equal(stderr, '');
-      } else {
-        assert.equal(stdout, '');
-        assert.equal(stderr.trim(), '403: Fixture access denied');
-      }
-    },
-  );
-
-// When the launcher ran the client as a child, it passed through exactly what the client printed
-// and its exit status. Running in one process, each launcher must still match the client byte for
-// byte: results, request errors (plain and compact), usage errors and unknown commands.
+// Establish each client result once. Both launchers must preserve its bytes and exit status.
 const outcomes = [
   ['success', ['me']],
   ['success', ['me', '--compact']],
@@ -195,20 +160,33 @@ const outcomes = [
   ['success', ['not-a-command']],
   ['success', ['ack', '42']],
 ];
-for (const [layout, entry] of Object.entries(launchers))
-  test(
-    `${layout} CLI runs the client in its own process with the client's output and exit status`,
-    { timeout: 30000 },
-    async (t) => {
-      for (const [mode, args] of outcomes) {
-        const direct = await (await command(t, mode, { entry: client, args })).result();
+test(
+  'source and package launchers preserve client output, exit status and PID',
+  { timeout: 30000 },
+  async (t) => {
+    for (const [mode, args] of outcomes) {
+      const direct = await (await command(t, mode, { entry: client, args })).result();
+      if (args[0] === 'me' && args.length === 1) {
+        assert.equal(direct.signal, null);
+        if (mode === 'success') {
+          assert.equal(direct.code, 0);
+          assert.equal(JSON.parse(direct.stdout).principal.id, 'agt_fixture');
+          assert.equal(direct.stderr, '');
+        } else {
+          assert.equal(direct.code, 1);
+          assert.equal(direct.stdout, '');
+          assert.equal(direct.stderr.trim(), '403: Fixture access denied');
+        }
+      }
+      for (const [layout, entry] of Object.entries(launchers)) {
         const run = await command(t, mode, { entry, args });
-        assert.deepEqual(await run.result(), direct, args.join(' '));
-        if (mode === 'success' && args[0] === 'me' && args[1] !== 'extra')
+        assert.deepEqual(await run.result(), direct, layout + ' ' + args.join(' '));
+        if (direct.code === 0)
           assert.equal((await run.request()).pid, run.child.pid, 'one process, not two');
       }
-    },
-  );
+    }
+  },
+);
 
 test('CLI reads message text from stdin in its own process', { timeout: 10000 }, async (t) => {
   const text = 'Multi-line stdin\n$HOME stays literal 👋\n';

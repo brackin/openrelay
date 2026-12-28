@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { expectStatus } from '../../helpers/http.mjs';
 import { importSource } from '../../../scripts/build/source-bundle.mjs';
 import { migrate, openDatabase } from '../../../server/sqlite.mjs';
+import { oauthMismatchMessage } from '../../../web/settings/onboarding-checklist.js';
 
 const origin = 'https://oauth.test',
   resource = origin + '/mcp',
@@ -182,11 +183,7 @@ test('registration validates redirect schemes and metadata, preserving exact cal
     const result = await register({ redirect_uris: [uri] });
     assert.equal(result.status, 400, uri);
   }
-  for (const uri of [
-    'http://127.0.0.1:8123/callback',
-    'http://localhost:8123/callback',
-    'http://[::1]:8123/callback',
-  ])
+  for (const uri of ['http://localhost:8123/callback', 'http://[::1]:8123/callback'])
     await expectStatus(201, register({ redirect_uris: [uri] }));
   await expectStatus(400, register({ token_endpoint_auth_method: 'client_secret_post' }));
   await expectStatus(400, register({ response_types: ['token'] }));
@@ -206,6 +203,36 @@ test('registration validates redirect schemes and metadata, preserving exact cal
   assert.equal((await begin({ scope: 'owner' })).data.error, 'invalid_scope');
   await expectStatus(400, call('/oauth/token?access_token=secret', { method: 'POST', form: {} }));
   await expectStatus(400, call('/oauth/authorize?client_id=x&client_id=y'));
+});
+
+test('loopback approval saves the initial instructions and identifies the local client in Settings', async () => {
+  const redirect_uri = 'http://127.0.0.1:41234/callback';
+  const registered = await register({ client_name: 'Codex', redirect_uris: [redirect_uri] });
+  assert.equal(registered.status, 201);
+  const started = await begin({ redirect_uri }, registered.data);
+  assert.equal(started.status, 302);
+  const approved = await approve(started.requestId, {
+    name: 'Dot',
+    instructions: 'Monitor inbox events.',
+    voice: 'Brief.',
+  });
+  assert.equal(approved.status, 200);
+  const code = new URL(approved.data.redirect_url).searchParams.get('code');
+  await expectStatus(200, exchange(code, { redirect_uri }, registered.data));
+
+  const headers = bearer(owner.access_key);
+  const receiving = await call('/api/v1/agents/receiving', { headers });
+  const agent = receiving.data.items.find((item) => item.name === 'Dot');
+  assert.deepEqual(agent.oauth_client, {
+    name: 'Codex',
+    redirect_host: '127.0.0.1:41234',
+    is_loopback: true,
+  });
+  assert.match(oauthMismatchMessage(agent, 'chatgpt'), /local Codex \(127\.0\.0\.1:41234\)/);
+  assert.equal(oauthMismatchMessage(agent, 'codex'), '');
+  const saved = await call('/api/v1/agents/' + agent.id + '/instructions', { headers });
+  assert.equal(saved.data.instructions, 'Monitor inbox events.');
+  assert.equal(saved.data.voice, 'Brief.');
 });
 
 test('owner consent is explicit, same-origin, session-only, and reveals no code to other identities', async () => {

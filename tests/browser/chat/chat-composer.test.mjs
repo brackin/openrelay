@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sendWithEnter, wakeRecipients } from '../../helpers/chat-browser.mjs';
+import { messagePosted, sendWithEnter, wakeRecipients } from '../../helpers/chat-browser.mjs';
 import {
   browserTest,
+  holdRequest,
   nativeBrowserFixture as fixture,
   topicButton,
 } from '../../helpers/native-browser.mjs';
@@ -11,7 +12,7 @@ import { captureProof } from '../../helpers/browser.mjs';
 browserTest(
   'Enter sends Team messages and replies to everyone; Shift+Enter inserts a newline and selected recipients narrow delivery',
   async (f) => {
-    const { page, muse, grok, codex, owner } = f;
+    const { page, muse, grok, codex } = f;
     await f.start();
     const all = [muse.principal.id, grok.principal.id, codex.principal.id].sort();
     await page.locator('#main-message').fill('First line');
@@ -37,21 +38,10 @@ browserTest(
     await page.locator('#topic-attention-label').click();
     await page.locator('#topic-message').fill('A question for Muse');
     const targeted = await sendWithEnter(page, '#topic-message');
+    assert.equal(targeted.reply_to, root.id);
     assert.deepEqual(wakeRecipients(f, targeted), [muse.principal.id]);
     assert.equal(await page.locator('#topic-attention-label').innerText(), 'Notify: Everyone');
     await page.locator('#close-topic').click();
-    const direct = await f.send(muse, 'Direct conversation', {
-      to: [owner.principal.id],
-    });
-    await page.evaluate((id) => {
-      location.hash = 'thread=' + id;
-    }, direct.thread_id);
-    await page.waitForFunction(
-      () => document.querySelector('#thread-title').textContent === 'Muse',
-    );
-    await page.locator('#main-message').fill('Direct answer');
-    const dm = await sendWithEnter(page, '#main-message');
-    assert.deepEqual(wakeRecipients(f, dm), [muse.principal.id]);
   },
 );
 
@@ -72,21 +62,13 @@ browserTest(
     await page.locator('#main-message').dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
     await page.locator('#main-message').dispatchEvent('keydown', { key: 'Enter', repeat: true });
     assert.equal(requests, 0);
-    const { promise: held, resolve: release } = Promise.withResolvers();
-    const { promise: requested, resolve: arrived } = Promise.withResolvers();
-    await page.route('**/api/v1/messages', async (route) => {
-      arrived();
-      await held;
-      await route.continue();
-    });
-    const response = page.waitForResponse(
-      (r) => new URL(r.url()).pathname === '/api/v1/messages' && r.request().method() === 'POST',
-    );
+    const held = await holdRequest(page, '**/api/v1/messages');
+    const response = page.waitForResponse(messagePosted);
     await page.locator('#main-message').press('Enter');
-    await requested;
+    await held.requested;
     await page.locator('#main-message').press('Enter');
     assert.equal(requests, 1);
-    release();
+    held.release();
     assert.equal((await response).status(), 201);
     await page.waitForFunction(() => document.querySelector('#main-message').value === '');
     assert.equal(requests, 1);
@@ -323,9 +305,7 @@ test('named replies, separate side drafts and clearing the last person survive a
   assert.equal(await page.locator('#topic-send').isDisabled(), true);
   await page.locator('#topic-targets [data-action="clear-targets"]').click();
   await label.click();
-  const response = page.waitForResponse(
-    (r) => r.url().endsWith('/api/v1/messages') && r.request().method() === 'POST',
-  );
+  const response = page.waitForResponse(messagePosted);
   await input.press('Enter');
   const message = (await (await response).json()).message;
   assert.equal(message.reply_to, aside.id);

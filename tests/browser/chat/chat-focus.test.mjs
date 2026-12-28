@@ -1,5 +1,6 @@
 import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
+import { messagePosted } from '../../helpers/chat-browser.mjs';
 import { captureProof, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 import {
   browserTest,
@@ -35,23 +36,23 @@ browserTest(
 );
 
 browserTest(
-  'cached conversation headings match the selected conversation while fresh metadata is loading',
+  'switching conversations shows the right heading and cached transcript while fresh history loads',
   { timeout: 30000 },
   async ({ page, send, muse, owner, start }) => {
+    const team = await send(muse, 'Team context');
     const direct = await send(muse, 'A private conversation', {
       to: [owner.principal.id],
     });
     await start();
     const directRow = page.locator(`[data-action="thread"][data-id="${direct.thread_id}"]`);
-    assert.equal(
-      await directRow.getAttribute('title'),
-      'A private conversation',
-      'the latest message remains discoverable without a third sidebar line',
-    );
-    assert.equal(
-      await directRow.locator('.thread-copy > .thread-activity').innerText(),
-      'Active now',
-    );
+    const teamRow = page.locator(`#messages .message[data-message="${team.id}"]`);
+    const dot = () =>
+      teamRow
+        .locator('.message-meta > strong')
+        .evaluate((sender) => getComputedStyle(sender, '::after').content);
+    await teamRow.locator('.new-message-label').waitFor({ state: 'attached' });
+    assert.notEqual(await dot(), 'none');
+    await page.waitForFunction(() => document.title === '(1) Team · Relay');
     // A known DM's first page carries its metadata, so it asks for none separately.
     const metadataReads = [];
     page.on('request', (sent) => {
@@ -63,7 +64,7 @@ browserTest(
       page,
       (url) => url.pathname === `/api/v1/threads/${direct.thread_id}`,
     );
-    await page.locator(`[data-action="thread"][data-id="${direct.thread_id}"]`).click();
+    await directRow.click();
     await request.requested;
     try {
       assert.equal(await page.locator('#thread-title').innerText(), 'Muse');
@@ -80,6 +81,24 @@ browserTest(
     await page.locator(`#messages .message[data-message="${direct.id}"]`).waitFor();
     await page.waitForFunction(() => document.title === 'Muse · Relay');
     assert.deepEqual(metadataReads, []);
+
+    await waitForAppIdle(page);
+    const loading = await holdRequest(page, (url) => url.pathname === '/api/v1/team');
+    await page.locator('#team-link').click();
+    await loading.requested;
+    try {
+      assert.ok(await teamRow.isVisible());
+      assert.equal(await dot(), 'none', 'the preview dropped the old unread dot');
+      assert.ok(await page.locator('#messages').evaluate((element) => element.inert));
+      assert.ok(await page.locator('.history-skeleton').isHidden());
+      assert.equal(await page.locator('#history-status').innerText(), 'Loading messages…');
+      assert.equal(await page.locator(`#messages [data-message="${direct.id}"]`).count(), 0);
+    } finally {
+      loading.release();
+    }
+    await page.waitForFunction(() => !document.querySelector('#messages').inert);
+    assert.equal(await page.locator('#history-status').innerText(), '');
+    assert.equal(await teamRow.count(), 1);
   },
 );
 
@@ -94,17 +113,30 @@ browserTest(
         await topicButton(page, root).click();
         await page.locator('#topic-root .message').waitFor();
       }
-      await page.locator(`#${prefix}-message`).fill('A short reply');
-      const before = await page.locator(`#${prefix}-composer`).boundingBox();
-      await page.locator(`#${prefix}-send`).click();
+      const composer = page.locator(`#${prefix}-composer`);
+      const input = page.locator(`#${prefix}-message`);
+      const submit = composer.getByRole('button', {
+        name: prefix === 'main' ? 'Send' : 'Reply',
+        exact: true,
+      });
+      assert.ok(await submit.isDisabled());
+      if (prefix === 'main') {
+        const single = (await input.boundingBox()).height;
+        await input.fill('Line\n'.repeat(40));
+        const tall = (await input.boundingBox()).height;
+        assert.ok(tall > single * 3 && tall <= page.viewportSize().height * 0.4 + 1);
+        await input.fill('');
+        assert.ok(Math.abs((await input.boundingBox()).height - single) < 1, 'shrinks back');
+      }
+      await input.fill('A short reply');
+      assert.ok(await submit.isEnabled());
+      const before = await composer.boundingBox();
+      await submit.click();
       await sent(page, prefix);
       assert.equal(await page.evaluate(() => document.activeElement.id), `${prefix}-message`);
-      assert.equal(await page.locator(`#${prefix}-message`).inputValue(), '');
-      assert.equal(
-        await page.locator(`#${prefix}-message`).evaluate((element) => element.readOnly),
-        false,
-      );
-      const after = await page.locator(`#${prefix}-composer`).boundingBox();
+      assert.equal(await input.inputValue(), '');
+      assert.ok(await input.isEditable());
+      const after = await composer.boundingBox();
       assert.ok(
         Math.abs(before.height - after.height) < 1 && Math.abs(before.y - after.y) < 1,
         'successful send feedback does not shift the composer',
@@ -134,11 +166,7 @@ browserTest(
     await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
     await page.locator('#main-composer').waitFor({ state: 'visible' });
     await page.locator('#main-message').fill('Keep the Projects draft');
-    const response = page.waitForResponse(
-      (response) =>
-        response.request().method() === 'POST' &&
-        new URL(response.url()).pathname === '/api/v1/messages',
-    );
+    const response = page.waitForResponse(messagePosted);
     request.release();
     await response;
     await page.waitForFunction(

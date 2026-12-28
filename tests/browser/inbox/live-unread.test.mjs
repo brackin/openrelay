@@ -1,27 +1,13 @@
 import assert from 'node:assert/strict';
+import { unread, waitForUnread } from '../../helpers/chat-browser.mjs';
 import { captureProof, settleLayout, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 import {
   browserTest,
+  holdRequest,
   waitForAppIdle,
   topicButton,
   routeOnce,
 } from '../../helpers/native-browser.mjs';
-
-async function summary(f) {
-  const response = await f.page.request.get(f.base + '/api/v1/browser/unread');
-  assert.equal(response.status(), 200);
-  return response.json();
-}
-async function waitUntil(run, predicate, message) {
-  const until = Date.now() + 10000;
-  let value;
-  do {
-    value = await run();
-    if (predicate(value)) return value;
-    await new Promise((done) => setTimeout(done, 100));
-  } while (Date.now() < until);
-  assert.fail(message + ': ' + JSON.stringify(value));
-}
 
 // Every arrival is announced, while only the first sender gets a visible dot.
 async function assertArrivalMarkers(page, ids) {
@@ -73,7 +59,6 @@ browserTest(
       roots[41].id,
     );
     assert.equal(await page.locator('#more-messages').isVisible(), true);
-    assert.equal(await page.locator('#team-intro,[data-action="follow"],#topic-follow').count(), 0);
     await page.locator('#main-message').fill('Draft stays here');
     const latest = await send(muse, 'Live latest root');
     await page
@@ -120,9 +105,9 @@ browserTest('loaded history cannot crowd a new message out of the unread batch',
   }
   const latest = await f.send(muse, 'New arrival');
   await page.locator(`#messages .message[data-message="${latest.id}"]`).waitFor();
-  await waitUntil(
-    () => summary(f),
-    (result) => !result.conversations.length,
+  await waitForUnread(
+    f,
+    (items) => !items.length,
     'the latest post was marked seen after paging through history',
   );
 });
@@ -151,18 +136,8 @@ browserTest(
       2,
       'roots and replies share one DM timeline',
     );
-    assert.equal(
-      await page
-        .locator('#messages')
-        .innerText()
-        .then((text) => text.includes('An inline DM reply')),
-      true,
-    );
-    await waitUntil(
-      () => summary(f),
-      (value) => value.conversations.length === 0,
-      'visible root and reply are seen',
-    );
+    assert.match(await page.locator('#messages').innerText(), /An inline DM reply/);
+    await waitForUnread(f, (items) => !items.length, 'visible root and reply are seen');
     assert.ok(seenBatches.some((ids) => ids.includes(root.id)));
     assert.ok(seenBatches.some((ids) => ids.includes(reply.id)));
     assert.equal(
@@ -203,11 +178,7 @@ browserTest(
     });
     await page.locator(`#messages .message.is-new[data-message="${latest.id}"]`).waitFor();
     await assertArrivalMarkers(page, [latest.id]);
-    await waitUntil(
-      () => summary(f),
-      (value) => value.conversations.length === 0,
-      'live visible reply is eventually seen',
-    );
+    await waitForUnread(f, (items) => !items.length, 'live visible reply is eventually seen');
     assert.equal(await page.locator('#topic-panel').isHidden(), true);
     // The database write can complete before the browser receives its unread summary.
     await page.locator('#missed-messages[hidden]').waitFor({ state: 'attached', timeout: 5000 });
@@ -235,11 +206,7 @@ browserTest(
     await f.start();
     await topicButton(page, root).click();
     await page.locator('#topic-messages .message').first().waitFor();
-    await waitUntil(
-      () => summary(f),
-      (value) => value.conversations.length === 0,
-      'the opened thread is seen',
-    );
+    await waitForUnread(f, (items) => !items.length, 'the opened thread is seen');
     await waitForAppIdle(page);
     // Records every moment Jump to unread, Team's dot or the Inbox count shows.
     await page.evaluate(() => {
@@ -273,11 +240,7 @@ browserTest(
       mentions: [owner.principal.id],
     });
     await page.locator(`#topic-messages .message[data-message="${reply.id}"]`).waitFor();
-    await waitUntil(
-      () => summary(f),
-      (value) => value.conversations.length === 0,
-      'the arriving reply is seen',
-    );
+    await waitForUnread(f, (items) => !items.length, 'the arriving reply is seen');
     await waitForAppIdle(page);
     await page.waitForTimeout(300);
     assert.deepEqual(
@@ -314,11 +277,7 @@ browserTest(
     await page.locator('#missed-messages').click();
     await page.locator(`#messages .message[data-message="${root.id}"]`).waitFor();
     assert.equal(await page.locator('#thread-title').innerText(), 'Muse');
-    await waitUntil(
-      () => summary(f),
-      (value) => value.conversations.length === 0,
-      'old message marked only after jump',
-    );
+    await waitForUnread(f, (items) => !items.length, 'old message marked only after jump');
   },
 );
 
@@ -341,21 +300,17 @@ browserTest(
     assert.equal(await page.locator('#main-composer').isHidden(), true);
     assert.equal(await page.locator('#topic-composer').isHidden(), true);
     assert.equal(await page.locator('#messages [data-action="open-topic"]').count(), 0);
-    const value = await waitUntil(
-      () => summary(f),
-      (value) => value.conversations[0]?.unread_count < 37,
+    const [remaining] = await waitForUnread(
+      f,
+      (items) => items[0]?.unread_count < 37,
       'the loaded messages are seen',
     );
-    assert.equal(value.conversations[0].unread_count, 7, 'messages not loaded yet stay unread');
-    assert.equal(value.conversations[0].first_unread_message_id, root.id);
+    assert.equal(remaining.unread_count, 7, 'messages not loaded yet stay unread');
+    assert.equal(remaining.first_unread_message_id, root.id);
     await page.locator('#inbox-link').click();
     await page.locator('#missed-messages').click();
     await page.locator(`#messages .message[data-message="${root.id}"]`).waitFor();
-    await waitUntil(
-      () => summary(f),
-      (value) => value.conversations.length === 0,
-      'jumping loads and marks the rest',
-    );
+    await waitForUnread(f, (items) => !items.length, 'jumping loads and marks the rest');
     assert.equal(
       await page.locator(`#messages .message[data-message="${replies[0].id}"]`).count(),
       1,
@@ -372,19 +327,10 @@ browserTest(
     const root = await send(muse, 'Slow reply branch');
     await send(muse, 'Inside slow branch', { reply_to: root.id });
     await start();
-    const { promise: held, resolve: release } = Promise.withResolvers();
-    const { promise: requested, resolve: arrived } = Promise.withResolvers();
-    let first = true,
-      checks = 0;
+    const { requested, release } = await holdRequest(page, '**/api/v1/topics/' + root.id + '?*');
+    let checks = 0;
     page.on('request', (request) => {
       if (new URL(request.url()).pathname === '/api/v1/browser/changes') checks++;
-    });
-    await page.route('**/api/v1/topics/' + root.id + '?*', async (route) => {
-      if (!first) return route.continue();
-      first = false;
-      arrived();
-      await held;
-      await route.continue();
     });
     await topicButton(page, root).click();
     await requested;
@@ -393,11 +339,8 @@ browserTest(
     assert.ok(checks - before <= 4, 'in-flight branch must not spin change probes');
     release();
     await page.locator('#topic-messages .message').waitFor();
-    let fail = true,
-      failedAt = 0;
-    await page.route('**/api/v1/browser/unread?*', async (route) => {
-      if (!fail) return route.continue();
-      fail = false;
+    let failedAt = 0;
+    await routeOnce(page, '**/api/v1/browser/unread?*', async (route) => {
       failedAt = Date.now();
       await route.fulfill({ status: 503, json: { error: { message: 'Temporary test outage' } } });
     });
@@ -439,7 +382,7 @@ browserTest('a hidden tab marks nothing seen until it is shown', { timeout: 6000
   await page.locator(`#messages .message[data-message="${target.id}"]`).waitFor();
   await new Promise((done) => setTimeout(done, 1000));
   assert.equal(
-    (await summary(f)).conversations[0]?.first_unread_message_id,
+    (await unread(f))[0]?.first_unread_message_id,
     target.id,
     'a hidden tab does not mark messages seen',
   );
@@ -447,9 +390,9 @@ browserTest('a hidden tab marks nothing seen until it is shown', { timeout: 6000
     window.testHidden = false;
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await waitUntil(
-    () => summary(f),
-    (value) => value.conversations.length === 0,
+  await waitForUnread(
+    f,
+    (items) => !items.length,
     'showing the tab marks the open conversation seen',
   );
 });
@@ -476,11 +419,7 @@ browserTest(
     await page.locator('#topic-messages .message').last().waitFor();
     await waitForAppIdle(page);
     assert.equal(warnings.length, 1);
-    await waitUntil(
-      () => summary(f),
-      (result) => result.conversations.length === 0,
-      'the hidden reply was marked too',
-    );
+    await waitForUnread(f, (items) => !items.length, 'the hidden reply was marked too');
     assert.equal(marks[0].topic_id, root.id);
     assert.deepEqual(marks, [marks[0], marks[0]]);
   },

@@ -83,6 +83,18 @@ test('available work is an explicit sharing choice with one durable alert per ot
   );
   assert.deepEqual(await listed(f), [task.id]);
   assert.deepEqual(await listed(f, '?available=0'), [task.id]);
+  // The requester sees the private task only with the availability filter off.
+  for (const [word, digit, expected] of [
+    ['true', '1', [task.id]],
+    ['false', '0', [privateTask.id, task.id]],
+  ]) {
+    const page = await f.call('/tasks?available=' + word);
+    assert.deepEqual(page.data, (await f.call('/tasks?available=' + digit)).data);
+    assert.deepEqual(
+      page.data.items.map((item) => item.id),
+      expected,
+    );
+  }
   for (const path of ['/me', '/inbox?attention_only=1']) {
     const updates = (await f.call(path, { key: f.b.key })).data.task_updates;
     assert.equal(updates.items[0].id, task.id);
@@ -167,10 +179,6 @@ test('availability rejects conflicting modes, stays quiet on edits and exposes o
     await expectStatus(400, create(f, { available_to_agents: value }));
   await expectStatus(400, create(f, { available_to_agents: true, requested_to: f.b.id }));
   await f.expectCall(400, '/tasks?available=maybe');
-  assert.deepEqual(
-    (await f.call('/tasks?available=true')).data,
-    (await f.call('/tasks?available=1')).data,
-  );
   await f.expectCall(400, '/tasks?available=1&available=0');
   let task = okay(await create(f, { requested_to: f.b.id }));
   await expectStatus(400, change(f, task, '', { available_to_agents: true }));

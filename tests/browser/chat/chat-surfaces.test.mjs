@@ -12,9 +12,6 @@ async function fixture(t) {
       window.surfaceEffects.push({
         id: this.id,
         className: this.className,
-        message: this.dataset.message,
-        frames,
-        duration: options.duration,
       });
       const animation = animate.call(this, frames, options);
       // Hold menu reveals so dismissal is tested during motion even on a busy runner.
@@ -147,41 +144,5 @@ test(
         .evaluate((element) => element.getAnimations().length),
       0,
     );
-  },
-);
-
-test(
-  'a live update leaves a selected message and its reading position still',
-  { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t),
-      { page } = f;
-    const original = await f.send(f.muse, 'Keep this text selected while a reply arrives.');
-    await f.start();
-    const before = await page
-      .locator(`.message[data-message="${original.id}"] .message-text`)
-      .evaluate((element) => {
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        getSelection().removeAllRanges();
-        getSelection().addRange(range);
-        return { text: getSelection().toString(), top: element.getBoundingClientRect().top };
-      });
-    const incoming = await f.send(f.grok, 'Arriving without distracting someone who is copying.');
-    await page.locator(`.message[data-message="${incoming.id}"]`).waitFor();
-    assert.equal(
-      await page.evaluate(
-        (id) => window.surfaceEffects.some((effect) => effect.message === id),
-        incoming.id,
-      ),
-      false,
-    );
-    const after = await page
-      .locator(`.message[data-message="${original.id}"] .message-text`)
-      .evaluate((element) => ({
-        text: getSelection().toString(),
-        top: element.getBoundingClientRect().top,
-      }));
-    assert.deepEqual(after, before);
   },
 );

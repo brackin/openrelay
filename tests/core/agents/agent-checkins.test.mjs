@@ -57,6 +57,12 @@ test('check-in inserts, coalesced checks and updates reuse the same peer summary
   const handled = await receipt();
   assert.ok(handled.acked_at);
   assert.equal(handled.read_at, read[0].last_read_at);
+
+  // Losing observability storage must not prevent the agent from reading its inbox.
+  db.exec('DROP TABLE agent_receiving_activity');
+  const warnings = t.mock.method(console, 'warn', () => {});
+  await expectCall(200, '/inbox', a);
+  assert.match(warnings.mock.calls[0].arguments[0], /receiving_activity_unavailable/);
 });
 
 for (const [path, table] of [

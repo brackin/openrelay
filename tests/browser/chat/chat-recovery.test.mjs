@@ -26,18 +26,21 @@ async function setClosed(f, rootId, closed) {
   assert.equal(response.status, 200);
 }
 
-browserTest(
-  'a message of nothing but quote marks shows as text and leaves the chat working',
-  async (f) => {
-    const { page } = f;
-    const deep = await f.send(f.muse, '>'.repeat(16000));
-    const after = await f.send(f.muse, 'Still here');
-    await f.start();
-    await message(page, after.id).waitFor();
-    assert.equal(await message(page, deep.id).locator('blockquote').count(), 8);
-    assert.equal(await page.locator('#workspace-error-text').textContent(), '');
-  },
-);
+browserTest('long quotations, literal HTML and JSON render safely in Team', async (f) => {
+  const { page } = f;
+  const deep = await f.send(f.muse, '>'.repeat(16000));
+  const notice = { kind: 'coordination_skill_updated', version: 3 };
+  await f.send(f.owner, notice, { type: 'json' });
+  const after = await f.send(f.muse, 'Latest context <img src=x onerror=alert(1)>');
+  await f.start();
+  await message(page, after.id).waitFor();
+  assert.equal(await message(page, deep.id).locator('blockquote').count(), 8);
+  assert.deepEqual(JSON.parse(await page.locator('#messages .message-code').innerText()), notice);
+  const body = message(page, after.id).locator('.message-text');
+  assert.equal(await body.textContent(), after.content);
+  assert.equal(await body.locator('img').count(), 0);
+  assert.equal(await page.locator('#workspace-error-text').textContent(), '');
+});
 
 browserTest(
   'a direct message opened by a link shows its replies even when a sync runs before its metadata',

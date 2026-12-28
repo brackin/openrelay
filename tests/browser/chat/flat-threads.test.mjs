@@ -1,29 +1,6 @@
 import assert from 'node:assert/strict';
+import { messagePosted, savedDrafts, sendWithEnter } from '../../helpers/chat-browser.mjs';
 import { browserTest } from '../../helpers/native-browser.mjs';
-
-async function sendEnter(page, prefix = 'topic') {
-  const received = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === '/api/v1/messages' &&
-      response.request().method() === 'POST',
-  );
-  await page.locator('#' + prefix + '-message').press('Enter');
-  const response = await received;
-  assert.ok(response.ok());
-  const result = await response.json();
-  await page.waitForFunction(
-    (prefix) => document.querySelector('#' + prefix + '-message').value === '',
-    prefix,
-  );
-  return result;
-}
-async function savedDraft(page, identity, key) {
-  return page.evaluate(
-    ({ identity, key }) =>
-      new Map(JSON.parse(sessionStorage.getItem('openrelay-drafts:' + identity))).get(key),
-    { identity, key },
-  );
-}
 
 browserTest(
   'Team threads keep legacy nested history flat and new replies attached to the root',
@@ -91,11 +68,11 @@ browserTest(
       await page.locator('#topic-message').inputValue(),
       'Keep this draft and its recipients',
     );
-    const restored = await savedDraft(page, owner.principal.id, draftKey);
+    const restored = (await savedDrafts(page, owner)).get(draftKey);
     assert.deepEqual(restored.targets, targets);
     // The retired reply fields in this saved draft must not affect where it is sent.
     assert.equal(await page.locator('#topic-attention-label').innerText(), 'Notify: Grok Bot');
-    const sent = (await sendEnter(page)).message;
+    const sent = await sendWithEnter(page, '#topic-message');
     assert.equal(sent.reply_to, root.id);
     assert.equal(sent.topic_root_id, root.id);
     const recipients = f.app.database
@@ -105,7 +82,7 @@ browserTest(
     assert.deepEqual(recipients, [grok.principal.id]);
     assert.equal(await page.locator('#topic-attention-label').innerText(), 'Notify: Everyone');
     await page.locator('#topic-message').fill('A follow-up to everyone');
-    const everyone = (await sendEnter(page)).message;
+    const everyone = await sendWithEnter(page, '#topic-message');
     assert.equal(everyone.reply_to, root.id);
     const delivered = f.app.database
       .prepare('SELECT recipient_id FROM deliveries WHERE message_seq=? ORDER BY recipient_id')
@@ -120,7 +97,7 @@ browserTest(
     );
     await page.locator('#close-topic').click();
     assert.equal(await page.locator('#main-message').inputValue(), 'A new top-level message');
-    const topLevel = (await sendEnter(page, 'main')).message;
+    const topLevel = await sendWithEnter(page, '#main-message');
     assert.equal(topLevel.reply_to, undefined);
     assert.equal(topLevel.topic_root_id, undefined);
     const retained = f.app.database
@@ -190,17 +167,18 @@ browserTest(
     await page.locator(`#topic-root [data-message="${root.id}"]`).waitFor();
     assert.equal(await page.locator('#topic-send').innerText(), 'Retry send');
     assert.equal(await page.locator('#topic-message').getAttribute('readonly'), '');
-    assert.deepEqual((await savedDraft(page, owner.principal.id, draftKey)).attempt, attempt);
+    assert.deepEqual((await savedDrafts(page, owner)).get(draftKey).attempt, attempt);
     assert.equal(
       await page.locator('.replying-label,.reply-quote,[data-action="reply"]').count(),
       0,
     );
-    const request = page.waitForRequest(
-      (request) =>
-        new URL(request.url()).pathname === '/api/v1/messages' && request.method() === 'POST',
-    );
-    const replayed = await sendEnter(page),
-      retry = await request;
+    const posted = page.waitForResponse(messagePosted);
+    await page.locator('#topic-message').press('Enter');
+    const response = await posted;
+    const retry = response.request();
+    assert.ok(response.ok());
+    const replayed = await response.json();
+    await page.waitForFunction(() => document.querySelector('#topic-message').value === '');
     assert.deepEqual(retry.postDataJSON(), data);
     assert.equal(retry.headers()['idempotency-key'], key);
     assert.equal(replayed.replayed, true);
@@ -211,7 +189,7 @@ browserTest(
       1,
     );
     await page.locator('#topic-message').fill('Now a fresh thread reply');
-    const fresh = (await sendEnter(page)).message;
+    const fresh = await sendWithEnter(page, '#topic-message');
     assert.equal(fresh.reply_to, root.id);
     assert.equal(fresh.topic_root_id, root.id);
     assert.equal(

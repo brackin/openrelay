@@ -164,26 +164,3 @@ test('task compact validation, assignment guidance and revision errors leave dur
   assert.match(invalid.data.error.message, /revision.*expected_revision/);
   assert.deepEqual(await state(f), beforeEdit);
 });
-
-test('available boolean aliases preserve task filtering and page boundaries', async (t) => {
-  const f = await conversationFixture(t);
-  okay(
-    await f.call('/tasks', {
-      body: { title: 'Any agent', available_to_agents: true, idempotency_key: 'available-alias' },
-    }),
-  );
-  okay(
-    await f.call('/tasks', { body: { title: 'Ordinary task', idempotency_key: 'ordinary-alias' } }),
-  );
-  for (const [word, digit] of [
-    ['true', '1'],
-    ['false', '0'],
-  ]) {
-    assert.deepEqual(
-      okay(await f.call('/tasks?available=' + word)),
-      okay(await f.call('/tasks?available=' + digit)),
-    );
-  }
-  assert.equal(okay(await f.call('/tasks?available=true')).items.length, 1);
-  assert.equal(okay(await f.call('/tasks?available=false')).items.length, 2);
-});

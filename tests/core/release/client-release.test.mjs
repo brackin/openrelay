@@ -29,7 +29,7 @@ test('the generated release names this build, every download checksum and the ch
   assert.equal(release.version, pkg.version);
   assert.equal(release.minimum_version, minimumVersion);
   assert.equal(release.command, 'openrelay update');
-  assert.ok(compareVersions(release.minimum_version, release.version) <= 0);
+  assert.ok([-1, 0].includes(compareVersions(release.minimum_version, release.version)));
   assert.deepEqual(Object.keys(release.artifacts).sort(), ['package', 'source', 'standalone']);
   for (const artifact of Object.values(release.artifacts)) {
     assert.match(artifact.path, /^\/openrelay(?:-[a-z-]+)?\.(mjs|tgz)$/);
@@ -48,9 +48,8 @@ test('the generated release names this build, every download checksum and the ch
     release.notes.flatMap((entry) => entry.changes),
     releaseNotes.flatMap((entry) => entry.changes),
   );
-  assert.equal(new Set(release.notes.map((entry) => entry.version)).size, release.notes.length);
   for (const [index, entry] of release.notes.entries()) {
-    assert.ok(compareVersions(entry.version, release.version) <= 0, entry.version);
+    assert.ok([-1, 0].includes(compareVersions(entry.version, release.version)), entry.version);
     if (index) assert.equal(compareVersions(release.notes[index - 1].version, entry.version), 1);
     for (const change of entry.changes) {
       assert.doesNotMatch(change, /\n/);
@@ -100,6 +99,10 @@ test('agents read the release and the owner’s self-update choice; only the own
   assert.equal(read.status, 200, JSON.stringify(read.data));
   assert.equal(read.headers.get('X-OpenRelay-CLI-Version'), pkg.version);
   assert.deepEqual(read.data, { ...release, self_update: { allowed: true, updated_at: null } });
+
+  // The migrated policy must stay a single Boolean row.
+  assert.throws(() => f.db.exec('INSERT INTO client_update_policy (id) VALUES (2)'), /CHECK/);
+  assert.throws(() => f.db.exec('UPDATE client_update_policy SET agents_may_update = 2'), /CHECK/);
 
   // Every API response names the release, including refusals, so an old client notices.
   for (const response of [await f.call('/me'), await f.call('/me', { key: null })])
@@ -159,14 +162,4 @@ test('agents read the release and the owner’s self-update choice; only the own
   });
   assert.equal(on.status, 200, JSON.stringify(on.data));
   assert.equal((await f.call('/client/release')).data.self_update.allowed, true);
-});
-
-test('agents may update by default after migration 0037', async (t) => {
-  const f = await conversationFixture(t);
-  assert.deepEqual(
-    { ...f.db.prepare('SELECT agents_may_update, updated_at FROM client_update_policy').get() },
-    { agents_may_update: 1, updated_at: null },
-  );
-  assert.throws(() => f.db.exec('INSERT INTO client_update_policy (id) VALUES (2)'));
-  assert.throws(() => f.db.exec('UPDATE client_update_policy SET agents_may_update = 2'));
 });

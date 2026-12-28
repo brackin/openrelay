@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { installCli, runCli, runExecutable, serveCli } from '../../helpers/cli.mjs';
+import { cliEnv, installCli, runCli, runExecutable, serveCli } from '../../helpers/cli.mjs';
 import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -212,16 +212,11 @@ async function home(t, url) {
   // No systemd here, so a listener is a process listener on every host.
   await mkdir(bin);
   await writeFile(join(bin, 'systemctl'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
-  const env = { ...process.env };
-  for (const name of Object.keys(env))
-    if (/^(OPENRELAY|AGENTGRAM|AGENTPENPAL)_|_PROXY$|_proxy$/.test(name)) delete env[name];
-  Object.assign(env, {
-    HOME: join(root, 'home'),
-    PATH: bin + ':' + env.PATH,
-    OPENRELAY_CONFIG: profile,
-    OPENRELAY_SKILL_DIRECTORY: skills,
-    NODE_USE_ENV_PROXY: '0',
-  });
+  const env = cliEnv(join(root, 'home'));
+  for (const name of Object.keys(env)) if (/_proxy$/i.test(name)) delete env[name];
+  env.PATH = bin + ':' + env.PATH;
+  env.OPENRELAY_CONFIG = profile;
+  env.OPENRELAY_SKILL_DIRECTORY = skills;
   return { root, directory, profile, skills, env, stop };
 }
 const run = (file, args, env) =>
@@ -300,26 +295,13 @@ test('update --check reports the newer release and its changes without downloadi
   const result = await run(cli, ['update', '--check'], place.env);
   assert.equal(result.code, 0, result.stderr);
   const report = JSON.parse(result.stdout);
-  assert.deepEqual(
-    {
-      status: report.status,
-      current: report.current_version,
-      latest: report.latest_version,
-      allowed: report.allowed,
-      distribution: report.distribution,
-      command: report.command,
-      required: report.required,
-    },
-    {
-      status: 'update_available',
-      current,
-      latest: newer,
-      allowed: true,
-      distribution: 'standalone',
-      command: 'openrelay update',
-      required: false,
-    },
-  );
+  assert.equal(report.status, 'update_available');
+  assert.equal(report.current_version, current);
+  assert.equal(report.latest_version, newer);
+  assert.equal(report.allowed, true);
+  assert.equal(report.distribution, 'standalone');
+  assert.equal(report.command, 'openrelay update');
+  assert.equal(report.required, false);
   assert.deepEqual(report.changes, [
     { version: newer, changes: ['A fake change only the newer release has.'] },
   ]);
@@ -371,12 +353,9 @@ test('client_update appears only when the instance serves a newer CLI', async (t
   const short = outdated.client_update;
   const started = await run(cli, ['start'], { ...place.env, OPENRELAY_AUTO_UPDATE: '0' });
   assert.equal(started.code, 0, started.stderr);
-  assert.deepEqual(JSON.parse(started.stdout).client_update, {
-    ...short,
-    notes: 'openrelay update --check',
-  });
+  assert.deepEqual(JSON.parse(started.stdout).client_update, short);
   const compactMe = JSON.parse((await run(cli, ['me', '--compact'], place.env)).stdout);
-  assert.deepEqual(compactMe.client_update, JSON.parse(started.stdout).client_update);
+  assert.deepEqual(compactMe.client_update, short);
   const report = JSON.parse((await run(cli, ['doctor'], place.env)).stdout);
   assert.equal(report.client_update.latest_version, newer);
   assert.equal(report.client_update.changes[0].version, newer);
@@ -644,13 +623,14 @@ test(
     assert.equal(report.status, 'updated');
     assert.equal(report.distribution, 'source');
     assert.equal(report.checks.version.version, newer);
-    assert.equal(JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version, newer);
+    const updated = JSON.parse(await readFile(manifest, 'utf8'));
+    assert.equal(updated.version, newer);
+    assert.equal(updated.name, 'openrelay');
     assert.ok((await readFile(join(root, 'scripts', 'agent.mjs'), 'utf8')).endsWith(marker + '\n'));
     assert.ok(
       (await readFile(join(root, 'skills', 'openrelay', 'SKILL.md'), 'utf8')).includes(marker),
     );
     assert.ok((await readFile(join(place.skills, 'SKILL.md'), 'utf8')).includes(marker));
-    assert.equal(JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).name, 'openrelay');
     assert.deepEqual(downloads(state), ['GET /openrelay-source.tgz']);
   },
 );

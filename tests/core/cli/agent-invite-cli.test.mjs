@@ -284,6 +284,10 @@ test(
     );
     assert.ok(!evil.seen.some((call) => call.authorization === `Bearer ${proof.token}`));
     assert.ok(!fooled.stdout.includes(proof.token) && !fooled.stderr.includes(proof.token));
-    assert.equal(saved.token, proof.token, 'the original working profile is untouched');
+    assert.deepEqual(
+      JSON.parse(await readFile(profile, 'utf8')),
+      saved,
+      'the original working profile is untouched',
+    );
   },
 );

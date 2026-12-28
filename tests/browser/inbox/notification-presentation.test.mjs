@@ -1,10 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { projectChannelFixture as fixture } from '../../helpers/chat-browser.mjs';
-import { waitForAppIdle, dispatchOnline, holdRequest } from '../../helpers/native-browser.mjs';
+import {
+  nativeBrowserFixture,
+  waitForAppIdle,
+  dispatchOnline,
+  holdRequest,
+} from '../../helpers/native-browser.mjs';
+import { row, feed, open } from '../../helpers/inbox.mjs';
 import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
-const inboxRow = (page, message) => page.locator(`[data-inbox-message="${message.id}"]`);
 async function refresh(page) {
   await dispatchOnline(page);
   await waitForAppIdle(page);
@@ -28,11 +33,11 @@ test(
       notify: 'all',
     });
     await refresh(page);
-    await page.locator('#inbox-link').click();
-    await inboxRow(page, saved).waitFor();
+    await open(page);
+    await row(page, saved).waitFor();
     // An explicit reset to initials wins even when the name matches a preset.
-    assert.equal(await inboxRow(page, saved).locator('img').count(), 0);
-    assert.equal(await inboxRow(page, saved).locator('.avatar').textContent(), 'M');
+    assert.equal(await row(page, saved).locator('img').count(), 0);
+    assert.equal(await row(page, saved).locator('.avatar').textContent(), 'M');
     const preset = await page.request.patch(`${f.base}/api/v1/principals/${f.muse.principal.id}`, {
       headers: { Origin: f.base },
       data: { avatar: 'preset:muse' },
@@ -45,7 +50,7 @@ test(
         '/avatars/muse.svg',
       saved.id,
     );
-    assert.equal(await inboxRow(page, fallback).locator('img').count(), 0);
+    assert.equal(await row(page, fallback).locator('img').count(), 0);
     // The list can finish refreshing before the directory has the new avatar.
     await waitForAppIdle(page);
     const now = Date.now();
@@ -67,13 +72,9 @@ test(
       directory.release();
     }
     await waitForAppIdle(page);
-    assert.equal(
-      await inboxRow(page, saved).locator('img').getAttribute('src'),
-      '/avatars/dots.svg',
-    );
-    const feed = await (await page.request.get(f.base + '/api/v1/browser/notifications')).json();
+    assert.equal(await row(page, saved).locator('img').getAttribute('src'), '/avatars/dots.svg');
     assert.ok(
-      feed.items.every((item) => item.read_at === null),
+      (await feed(f)).items.every((item) => item.read_at === null),
       'presentation changes never record reads',
     );
   },
@@ -83,18 +84,16 @@ test(
   'wide touch screens keep full-sized Inbox controls without expanding visual avatars',
   { timeout: 45000 },
   async (t) => {
-    const f = await fixture(t);
+    const f = await nativeBrowserFixture(t, {
+      pageOptions: { viewport: { width: 1024, height: 900 }, hasTouch: true },
+    });
+    const { page } = f;
     const message = await f.send(f.muse, 'A notification on a touch device.', {
-      notify: 'all',
+      to: [f.owner.principal.id],
     });
-    const touch = await f.browser.newContext({
-      viewport: { width: 1024, height: 900 },
-      hasTouch: true,
-    });
-    await touch.addCookies(await f.page.context().cookies());
-    const page = await touch.newPage();
+    await f.signIn();
     await page.goto(f.base + '/#view=inbox');
-    await inboxRow(page, message).waitFor();
+    await row(page, message).waitFor();
     assert.equal(await page.evaluate(() => matchMedia('(pointer:coarse)').matches), true);
     for (const selector of [
       '[data-inbox-filter="all"]',
@@ -107,12 +106,11 @@ test(
       assert.ok(size.width >= 44 && size.height >= 44, selector + ' has a full touch target');
     }
     assert.equal(
-      await inboxRow(page, message)
+      await row(page, message)
         .locator('.inbox-avatar')
         .evaluate((el) => el.offsetWidth),
       28,
     );
     await assertNoHorizontalOverflow(page);
-    await touch.close();
   },
 );

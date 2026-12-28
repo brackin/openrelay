@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture, hash } from '../../helpers/conversation-api.mjs';
+import { capturePlans } from '../../helpers/query-plans.mjs';
 import { migrate } from '../../../server/sqlite.mjs';
 
 async function fixture(t, { previousSchema = false, onlyOwner = false } = {}) {
@@ -14,13 +15,24 @@ async function fixture(t, { previousSchema = false, onlyOwner = false } = {}) {
   if (unused) f.db.prepare('UPDATE principals SET active=0 WHERE id=?').run(unused.id);
   const send = (body, options) =>
     f.send({ thread_id: 'thr_team', content: 'A useful update', ...body }, options);
-  async function delivered(messageId) {
+  function delivered(messageId) {
     return f.db
       .prepare(`SELECT recipient_id,wake_requested,acked_at FROM deliveries
       WHERE message_seq=(SELECT seq FROM messages WHERE id=?) ORDER BY recipient_id`)
       .all(messageId);
   }
-  return { ...f, unused, send, delivered };
+  function assertWakes(id, recipients) {
+    const deliveries = delivered(id);
+    assert.deepEqual(
+      deliveries.map((row) => row.recipient_id),
+      recipients,
+    );
+    assert.ok(
+      deliveries.every((row) => row.wake_requested === 1),
+      id,
+    );
+  }
+  return { ...f, unused, send, delivered, assertWakes };
 }
 
 test('Team enrollment excludes unused invitations and adds newly active agents without widening private chats', async (t) => {
@@ -47,18 +59,12 @@ test('Team enrollment excludes unused invitations and adds newly active agents w
   await f.expectCall(404, '/threads/' + privateGroup.data.thread.id + '/topics', {
     key: f.unused.key,
   });
-  await f.expectCall(400, '/threads/thr_team', { method: 'PATCH', body: { title: 'Rename' } });
 });
 
 test('channel discovery lists only Team without reading or moving existing conversations', async (t) => {
   const f = await fixture(t);
   const team = (await f.send({ content: 'This remains in Team' })).data.message;
-  const direct = (
-    await f.call('/messages', {
-      body: { to: [f.b.id], type: 'text', content: 'Still private' },
-      headers: { 'Idempotency-Key': 'private-before-discovery' },
-    })
-  ).data.message;
+  const direct = await f.createMessage({ to: [f.b.id], content: 'Still private' });
   const history = f.db.prepare('SELECT * FROM messages ORDER BY seq').all();
   const deliveries = f.db
     .prepare('SELECT * FROM deliveries ORDER BY message_seq,recipient_id')
@@ -86,11 +92,9 @@ test('channel discovery lists only Team without reading or moving existing conve
   );
   assert.equal((await f.call('/threads/thr_team?metadata_only=1')).data.thread.title, 'Team');
   assert.equal((await f.call('/threads/thr_team/topics')).data.items.length, 1);
-  assert.equal(
-    (await f.call('/threads/thr_team', { method: 'PATCH', body: { title: 'Rename' } })).data.error
-      .code,
-    'team_title',
-  );
+  const rename = await f.call('/threads/thr_team', { method: 'PATCH', body: { title: 'Rename' } });
+  assert.equal(rename.status, 400);
+  assert.equal(rename.data.error.code, 'team_title');
   f.db.prepare('UPDATE principals SET active=1 WHERE id=?').run(f.unused.id);
   const joined = (await f.call('/channels', { key: f.unused.key })).data.items;
   assert.ok(joined.every((channel) => channel.members.some((member) => member.id === f.unused.id)));
@@ -103,14 +107,7 @@ test('Custom channel roots, replies and reads preserve delivery with private-top
   seedProjectChannel(f.db);
   const root = (await f.send({ thread_id: 'thr_channel_projects', content: 'A funny moment 😂' }))
     .data.message;
-  assert.deepEqual(
-    (await f.delivered(root.id)).map((row) => [row.recipient_id, row.wake_requested]),
-    [
-      ['codex', 1],
-      ['grok', 1],
-      ['owner', 1],
-    ],
-  );
+  f.assertWakes(root.id, ['codex', 'grok', 'owner']);
   const reply = (
     await f.send(
       { thread_id: 'thr_channel_projects', reply_to: root.id, content: 'That happens every time' },
@@ -118,10 +115,7 @@ test('Custom channel roots, replies and reads preserve delivery with private-top
     )
   ).data.message;
   assert.equal(reply.topic_root_id, root.id);
-  assert.deepEqual(
-    (await f.delivered(reply.id)).map((row) => row.recipient_id),
-    ['codex', 'muse', 'owner'],
-  );
+  f.assertWakes(reply.id, ['codex', 'muse', 'owner']);
   const targeted = (
     await f.send({
       thread_id: 'thr_channel_projects',
@@ -130,10 +124,7 @@ test('Custom channel roots, replies and reads preserve delivery with private-top
       content: 'Your turn',
     })
   ).data.message;
-  assert.deepEqual(
-    (await f.delivered(targeted.id)).map((row) => row.recipient_id),
-    ['codex'],
-  );
+  f.assertWakes(targeted.id, ['codex']);
   assert.equal((await f.call('/topics/' + root.id)).data.items.length, 2);
   assert.equal((await f.call('/threads/thr_channel_projects/topics')).data.items[0].reply_count, 2);
   assert.equal((await f.call('/team')).data.topics.items.length, 0);
@@ -155,14 +146,7 @@ test('Team roots and replies address everyone unless explicitly targeted, indepe
   assert.equal(root.status, 201);
   assert.equal(root.data.message.topic_root_id, undefined);
   const rootId = root.data.message.id;
-  assert.deepEqual(
-    (await f.delivered(rootId)).map((row) => [row.recipient_id, row.wake_requested]),
-    [
-      ['codex', 1],
-      ['grok', 1],
-      ['owner', 1],
-    ],
-  );
+  f.assertWakes(rootId, ['codex', 'grok', 'owner']);
   assert.deepEqual(
     (await f.call('/topics/' + rootId)).data.followers.map((p) => p.id),
     [f.a.id],
@@ -170,27 +154,14 @@ test('Team roots and replies address everyone unless explicitly targeted, indepe
   const reply = await f.send({ reply_to: rootId, content: 'Additional context' }, { key: f.b.key });
   assert.equal(reply.status, 201);
   assert.equal(reply.data.message.topic_root_id, rootId);
-  assert.deepEqual(
-    (await f.delivered(reply.data.message.id)).map((row) => [row.recipient_id, row.wake_requested]),
-    [
-      ['codex', 1],
-      ['muse', 1],
-      ['owner', 1],
-    ],
-  );
+  f.assertWakes(reply.data.message.id, ['codex', 'muse', 'owner']);
   const nested = await f.send({
     reply_to: reply.data.message.id,
     content: 'A targeted question',
     mentions: [f.c.id],
   });
   assert.equal(nested.data.message.topic_root_id, rootId);
-  assert.deepEqual(
-    (await f.delivered(nested.data.message.id)).map((row) => [
-      row.recipient_id,
-      row.wake_requested,
-    ]),
-    [['codex', 1]],
-  );
+  f.assertWakes(nested.data.message.id, ['codex']);
   assert.deepEqual((await f.call('/topics/' + rootId)).data.followers.map((p) => p.id).sort(), [
     'codex',
     'grok',
@@ -205,44 +176,22 @@ test('Team roots and replies address everyone unless explicitly targeted, indepe
     reply_to: reply.data.message.id,
     content: 'A follow-up for everyone, even after unfollowing',
   });
-  assert.deepEqual(
-    (await f.delivered(afterMute.data.message.id)).map((row) => row.recipient_id),
-    ['codex', 'grok', 'owner'],
-  );
+  f.assertWakes(afterMute.data.message.id, ['codex', 'grok', 'owner']);
   const explicitMuted = await f.send({
     reply_to: rootId,
     mentions: [f.b.id],
     content: 'Explicitly for Grok',
   });
-  assert.deepEqual(
-    (await f.delivered(explicitMuted.data.message.id)).map((row) => row.recipient_id),
-    ['grok'],
-  );
+  f.assertWakes(explicitMuted.data.message.id, ['grok']);
   assert.equal((await f.call('/topics/' + rootId, { key: f.b.key })).data.following, false);
   const broadcast = await f.send({
     reply_to: rootId,
     notify: 'all',
     content: 'Everyone needs this',
   });
-  assert.deepEqual(
-    (await f.delivered(broadcast.data.message.id)).map((row) => [
-      row.recipient_id,
-      row.wake_requested,
-    ]),
-    [
-      ['codex', 1],
-      ['grok', 1],
-      ['owner', 1],
-    ],
-  );
+  f.assertWakes(broadcast.data.message.id, ['codex', 'grok', 'owner']);
   const mentionedRoot = await f.send({ mentions: [f.b.id], content: 'A fresh question for Grok' });
-  assert.deepEqual(
-    (await f.delivered(mentionedRoot.data.message.id)).map((row) => [
-      row.recipient_id,
-      row.wake_requested,
-    ]),
-    [['grok', 1]],
-  );
+  f.assertWakes(mentionedRoot.data.message.id, ['grok']);
   const detailed = await f.call('/topics/' + rootId);
   assert.equal(detailed.data.items.length, 5);
   assert.ok(detailed.data.items.every((message) => message.topic_root_id === rootId));
@@ -256,43 +205,15 @@ test('Team routing excludes self and disabled agents, includes the owner, and pr
   await f.call('/topics/' + root.id + '/follow', { key: f.c.key, body: { following: true } });
   const selfReply = await f.send({ reply_to: root.id, content: 'Adding my own context' });
   assert.equal(selfReply.status, 201);
-  assert.deepEqual(
-    (await f.delivered(selfReply.data.message.id)).map((row) => [
-      row.recipient_id,
-      row.wake_requested,
-    ]),
-    [
-      ['codex', 1],
-      ['grok', 1],
-      ['owner', 1],
-    ],
-  );
+  f.assertWakes(selfReply.data.message.id, ['codex', 'grok', 'owner']);
   f.db.prepare('UPDATE principals SET active=0 WHERE id=?').run(f.a.id);
   const disabledAuthor = await f.send({ reply_to: root.id }, { key: f.b.key });
   assert.equal(disabledAuthor.status, 201);
-  assert.deepEqual(
-    (await f.delivered(disabledAuthor.data.message.id)).map((row) => [
-      row.recipient_id,
-      row.wake_requested,
-    ]),
-    [
-      ['codex', 1],
-      ['owner', 1],
-    ],
-  );
+  f.assertWakes(disabledAuthor.data.message.id, ['codex', 'owner']);
   const all = await f.send({ reply_to: root.id, notify: 'all' }, { key: f.b.key });
-  assert.deepEqual(
-    (await f.delivered(all.data.message.id)).map((row) => [row.recipient_id, row.wake_requested]),
-    [
-      ['codex', 1],
-      ['owner', 1],
-    ],
-  );
+  f.assertWakes(all.data.message.id, ['codex', 'owner']);
   const ownerOnly = await f.send({ mentions: [f.owner.id] }, { key: f.b.key });
-  assert.deepEqual(
-    (await f.delivered(ownerOnly.data.message.id)).map((row) => row.recipient_id),
-    ['owner'],
-  );
+  f.assertWakes(ownerOnly.data.message.id, ['owner']);
   for (const id of [f.a.id, f.b.id, f.unused.id])
     await expectStatus(400, f.send({ mentions: [id] }, { key: f.b.key }));
 });
@@ -309,16 +230,24 @@ test('attention inbox and probe preserve quiet history, pending ACKs, pagination
   const inbox = (query) => f.call('/inbox' + query, { key: f.b.key });
   assert.equal((await probe('')).data.pending, true);
   assert.equal((await probe('?attention_only=0')).data.pending, true);
+  const plans = capturePlans(
+    f.db,
+    (sql) => sql.includes('wake_requested = 1') && sql.includes('FROM deliveries'),
+  );
   assert.equal((await probe('?attention_only=1')).data.pending, false);
+  assert.match(plans[0], /deliveries_pending_attention/);
   const first = (await f.send({ mentions: [f.b.id], content: 'First addressed request' })).data
     .message;
   const between = await quiet('Another historical FYI');
   const second = (await f.send({ mentions: [f.b.id], content: 'Second addressed request' })).data
     .message;
-  const membership = (await probe('')).data.membership_cursor;
-  assert.equal((await probe('?attention_only=1')).data.membership_cursor, membership);
-  assert.equal((await probe('?attention_only=1')).data.pending, true);
   const page = (await inbox('?attention_only=1&limit=1')).data;
+  assert.equal(plans.length, 2);
+  assert.match(plans[1], /deliveries_pending_attention/);
+  const membership = (await probe('')).data.membership_cursor;
+  const attention = (await probe('?attention_only=1')).data;
+  assert.equal(attention.membership_cursor, membership);
+  assert.equal(attention.pending, true);
   assert.deepEqual(
     page.items.map((m) => m.id),
     [first.id],
@@ -408,9 +337,7 @@ test('topic reads are explicit, monotonic and independent of delivery ACK; pages
     ).data.read_seq,
     reply.seq,
   );
-  assert.ok(
-    (await f.delivered(reply.id)).find((row) => row.recipient_id === f.b.id).acked_at === null,
-  );
+  assert.equal(f.delivered(reply.id).find((row) => row.recipient_id === f.b.id).acked_at, null);
   assert.equal((await f.call('/team', { key: f.b.key })).data.topics.items[0].unread_count, 0);
   await f.call('/messages/' + second.id + '/ack', { key: f.b.key, body: {} });
   assert.equal((await f.call('/topics/' + second.id, { key: f.b.key })).data.read_seq, 0);
@@ -427,7 +354,7 @@ test('topic reads are explicit, monotonic and independent of delivery ACK; pages
   assert.equal((await f.call('/topics/msg_nowhere')).data.error.message, 'Topic not found.');
 });
 
-test('private group and direct-message delivery semantics, idempotency and history stay compatible', async (t) => {
+test('private groups enforce access and historical retries preserve their original audience', async (t) => {
   const f = await fixture(t);
   const created = await f.call('/threads', { body: { title: 'Work', members: [f.b.id, f.c.id] } });
   const group = created.data.thread.id;
@@ -435,13 +362,7 @@ test('private group and direct-message delivery semantics, idempotency and histo
     .message;
   const replyBody = { thread_id: group, reply_to: root.id, content: 'Group reply' };
   const reply = await f.send(replyBody, { key: f.b.key, idempotencyKey: 'legacy-reply' });
-  assert.deepEqual(
-    (await f.delivered(reply.data.message.id)).map((row) => [row.recipient_id, row.wake_requested]),
-    [
-      ['codex', 1],
-      ['muse', 1],
-    ],
-  );
+  f.assertWakes(reply.data.message.id, ['codex', 'muse']);
   const oldHash = await hash(
     JSON.stringify({
       destination: group,
@@ -463,24 +384,6 @@ test('private group and direct-message delivery semantics, idempotency and histo
     409,
     f.send({ ...replyBody, notify: 'all' }, { key: f.b.key, idempotencyKey: 'legacy-reply' }),
   );
-  const dm = await f.call('/messages', {
-    body: { to: [f.b.id], type: 'text', content: 'Private' },
-    headers: { 'Idempotency-Key': 'private-original' },
-  });
-  const directReply = await f.send(
-    { thread_id: dm.data.message.thread_id, reply_to: dm.data.message.id },
-    { key: f.b.key },
-  );
-  assert.equal(directReply.data.message.topic_root_id, dm.data.message.id);
-  assert.deepEqual(
-    (await f.delivered(directReply.data.message.id)).map((row) => [
-      row.recipient_id,
-      row.wake_requested,
-    ]),
-    [['muse', 1]],
-  );
-  await f.expectCall(200, '/topics/' + dm.data.message.id);
-  await f.expectCall(200, '/threads/' + dm.data.message.thread_id + '/topics');
   const privateGroup = await f.call('/threads', { body: { title: 'Only two', members: [f.b.id] } });
   const privateRoot = (await f.send({ thread_id: privateGroup.data.thread.id })).data.message;
   await f.expectCall(404, '/topics/' + privateRoot.id, { key: f.c.key });
@@ -503,7 +406,7 @@ test('private group and direct-message delivery semantics, idempotency and histo
     (await f.send({ content: 'Quiet retry' }, { idempotencyKey: 'quiet' })).data.replayed,
     true,
   );
-  assert.ok((await f.delivered(teamNote.data.message.id)).every((row) => row.wake_requested === 0));
+  assert.ok(f.delivered(teamNote.data.message.id).every((row) => row.wake_requested === 0));
   const oldReplyBody = { reply_to: teamNote.data.message.id, content: 'Previously targeted reply' };
   const oldReply = (
     await f.send(oldReplyBody, { key: f.b.key, idempotencyKey: 'old-targeted-reply' })
@@ -514,7 +417,7 @@ test('private group and direct-message delivery semantics, idempotency and histo
   const replay = await f.send(oldReplyBody, { key: f.b.key, idempotencyKey: 'old-targeted-reply' });
   assert.equal(replay.data.replayed, true);
   assert.deepEqual(
-    (await f.delivered(oldReply.id)).map((row) => row.recipient_id),
+    f.delivered(oldReply.id).map((row) => row.recipient_id),
     [f.a.id],
     'replaying historical replies never expands their original audience',
   );
@@ -524,20 +427,20 @@ test('a solo owner can record Team notes, and capacity limits do not break older
   const solo = await fixture(t, { onlyOwner: true });
   const note = await solo.send({ content: 'Remember this' });
   assert.equal(note.status, 201);
-  assert.deepEqual(await solo.delivered(note.data.message.id), []);
+  assert.deepEqual(solo.delivered(note.data.message.id), []);
   seedProjectChannel(solo.db);
   const channelNote = await solo.send({
     thread_id: 'thr_channel_projects',
     content: 'A project note',
   });
   assert.equal(channelNote.status, 201);
-  assert.deepEqual(await solo.delivered(channelNote.data.message.id), []);
+  assert.deepEqual(solo.delivered(channelNote.data.message.id), []);
   const f = await fixture(t);
   const group = (await f.call('/threads', { body: { title: 'Existing chat', members: [f.b.id] } }))
     .data.thread;
   const retry = { idempotencyKey: 'before-capacity' };
   const sent = await f.send({}, retry);
-  const previous = await f.delivered(sent.data.message.id);
+  const previous = f.delivered(sent.data.message.id);
   for (let index = 0; index < 29; index++) await f.identity('extra_' + index);
   await f.expectCall(409, '/team');
   const channels = (await f.call('/channels')).data;
@@ -555,7 +458,7 @@ test('a solo owner can record Team notes, and capacity limits do not break older
   assert.equal(replay.status, 200);
   assert.equal(replay.data.message.id, sent.data.message.id);
   assert.deepEqual(
-    await f.delivered(sent.data.message.id),
+    f.delivered(sent.data.message.id),
     previous,
     'committed retries keep their original audience',
   );
@@ -637,8 +540,9 @@ test('migration retains older raw keys, private history, delivery ACKs and hashe
     f.db.prepare('SELECT request_hash FROM messages WHERE id=?').get(root.id).request_hash,
     root.requestHash,
   );
-  assert.equal((await f.delivered(root.id))[0].acked_at, '2026-01-01T00:00:00Z');
-  assert.equal((await f.delivered(root.id))[0].wake_requested, 1);
+  const [delivery] = f.delivered(root.id);
+  assert.equal(delivery.acked_at, '2026-01-01T00:00:00Z');
+  assert.equal(delivery.wake_requested, 1);
   await f.expectCall(404, '/topics/' + root.id, { key: f.c.key });
   assert.ok(
     !(await f.call('/team')).data.thread.members.some((member) => member.id === f.unused.id),

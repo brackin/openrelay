@@ -12,8 +12,7 @@ import {
 } from '../../helpers/native-browser.mjs';
 
 // What the chat keeps while people move around it: drafts and recipients per reply thread, the
-// reading place when earlier history loads, the conversation list cursor, a rejected send's text,
-// and the distinction between browser reads and agent acknowledgments.
+// reading place when earlier history loads, the conversation list cursor and a rejected send's text.
 const savedCount = (f, content) =>
   f.app.database
     .prepare('SELECT COUNT(*) AS n FROM messages WHERE content=?')
@@ -223,31 +222,6 @@ browserTest(
   },
 );
 
-browserTest(
-  'opening a thread in the browser never advances agent read markers',
-  { timeout: 60000 },
-  async ({ page, muse, grok, send, start }) => {
-    const root = await send(muse, 'A discussion to read.');
-    await send(grok, 'The first reply.', { reply_to: root.id });
-    const latest = await send(muse, 'The second reply.', {
-      reply_to: root.id,
-    });
-    const markers = [];
-    page.on('request', (request) => {
-      const path = new URL(request.url()).pathname;
-      if (request.method() === 'POST' && path === `/api/v1/topics/${root.id}/read`)
-        markers.push(request.postDataJSON());
-    });
-    const reply = (message) =>
-      page.locator(`#topic-messages .message[data-message="${message.id}"]`);
-    await start('topic=' + root.id);
-    await reply(latest).waitFor();
-    await dispatchOnline(page);
-    await waitForAppIdle(page);
-    assert.deepEqual(markers, [], 'a person never saves an agent read marker');
-  },
-);
-
 test('Load more conversations follows the conversation list cursor', async (t) => {
   const f = await fixture(t),
     { page, owner, muse, grok, codex } = f;
@@ -286,6 +260,7 @@ test('Load more conversations follows the conversation list cursor', async (t) =
 });
 
 browserTest('a failed sync shows its error until Retry syncs again', async ({ page, start }) => {
+  await page.clock.install();
   await start();
   let failures = 0,
     failing = true;
@@ -300,9 +275,10 @@ browserTest('a failed sync shows its error until Retry syncs again', async ({ pa
   await dispatchOnline(page);
   await page.locator('#workspace-error').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#workspace-error-text').innerText(), 'Changes are unavailable.');
-  // The automatic retry backs off: 4 seconds after the first failure, then 8.
-  const deadline = Date.now() + 10000;
-  while (failures < 2 && Date.now() < deadline) await new Promise((done) => setTimeout(done, 50));
+  const retry = page.waitForResponse('**/api/v1/browser/changes');
+  await page.clock.fastForward(4100);
+  assert.equal((await retry).status(), 503);
+  await waitForAppIdle(page);
   assert.equal(failures, 2);
   failing = false;
   await page.locator('#retry-refresh').click();

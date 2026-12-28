@@ -1,5 +1,6 @@
 import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
+import { waitForUnread } from '../../helpers/chat-browser.mjs';
 import assert from 'node:assert/strict';
 import { componentPage, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 import { browserTest } from '../../helpers/native-browser.mjs';
@@ -619,39 +620,28 @@ test('only a shallow supported JSON artifact becomes a card and unsafe JSON rema
 
 browserTest(
   'Projects renders agent GIFs and emoji through the real app with narrow CSP and human unread clearing',
-  async ({ app, page, api, owner, muse, start, base }) => {
+  async (f) => {
+    const { app, page, muse, send, start, base } = f;
     seedProjectChannel(app.database);
     await page.setViewportSize({ width: 390, height: 844 });
-    const channel = (await api('/channels', owner.access_key)).custom.find(
-      (item) => item.id === 'thr_channel_projects',
+    const thread_id = 'thr_channel_projects';
+    const imageMessage = await send(
+      muse,
+      {
+        url: 'https://media.tenor.com/projects-fixture.gif',
+        name: 'The inbox after one quiet afternoon 😂',
+      },
+      { thread_id, type: 'artifact' },
     );
-    assert.ok(channel);
-    const imageMessage = (
-      await api('/messages', muse.token.token, {
-        thread_id: channel.id,
-        type: 'artifact',
-        content: {
-          url: 'https://media.tenor.com/projects-fixture.gif',
-          name: 'The inbox after one quiet afternoon 😂',
-        },
-      })
-    ).message;
     const text = 'Projects energy: 😂 👩🏽‍💻 🎉 <img src=x onerror=alert(1)>';
-    await api('/messages', muse.token.token, {
-      thread_id: channel.id,
-      type: 'text',
-      content: text,
-    });
+    await send(muse, text, { thread_id });
     let imageRequests = 0;
     await page.route('https://media.tenor.com/**', async (route) => {
       imageRequests++;
       assert.equal(route.request().headers().referer, undefined);
       await route.fulfill({ status: 200, contentType: 'image/gif', body: gif });
     });
-    await start('thread=' + channel.id);
-    await page.waitForFunction(
-      () => document.querySelector('#thread-title')?.textContent === 'Projects',
-    );
+    await start('thread=' + thread_id);
     assert.equal(await page.locator('#thread-title').textContent(), 'Projects');
     await page.waitForFunction(
       () => document.querySelector('#messages .message-media img')?.naturalWidth === 480,
@@ -678,17 +668,10 @@ browserTest(
     const policy = (await page.request.get(base + '/')).headers()['content-security-policy'];
     assert.match(policy, /img-src [^;]*https:\/\/media\.tenor\.com/);
     assert.doesNotMatch(policy, /img-src [^;]*(?:\*|https:(?:;|\s))/);
-    await page.locator('#main-message').click();
-    await page.waitForFunction(
-      async () => {
-        const response = await fetch('/api/v1/browser/unread');
-        const summary = await response.json();
-        return !summary.conversations.some(
-          (item) => item.thread_id === 'thr_channel_projects' && item.unread_count,
-        );
-      },
-      null,
-      { timeout: 10000 },
+    await waitForUnread(
+      f,
+      (items) => !items.some((item) => item.thread_id === thread_id && item.unread_count),
+      'viewing the GIF marks the conversation seen',
     );
   },
 );
@@ -696,9 +679,8 @@ browserTest(
 browserTest(
   'Projects replies preview Tenor shares and media1 captions through the app policy',
   { timeout: 30000 },
-  async ({ app, page, api, owner, grok, muse, send, start }) => {
+  async ({ app, page, owner, grok, muse, send, start }) => {
     seedProjectChannel(app.database);
-    await api('/channels', owner.access_key);
     const thread_id = 'thr_channel_projects';
     const root = await send(owner, 'Share a GIF', { thread_id });
     const source = 'https://tenor.com/view/example-gif-14822246';
@@ -748,16 +730,11 @@ browserTest(
 
 browserTest(
   'Projects shows existing text and legacy JSON GIFs as cards in channel and side thread without changing routing',
-  async ({ app, page, api, owner, muse, grok, codex, start }) => {
+  async ({ app, page, api, owner, muse, grok, codex, send, start }) => {
     seedProjectChannel(app.database);
-    await api('/channels', owner.access_key);
-    const root = (
-      await api('/messages', owner.access_key, {
-        thread_id: 'thr_channel_projects',
-        type: 'text',
-        content: 'Send the best GIF',
-      })
-    ).message;
+    const thread_id = 'thr_channel_projects';
+    const root = await send(owner, 'Send the best GIF', { thread_id });
+    const destination = { thread_id, reply_to: root.id };
     const urls = [
       'https://giphy.com/gifs/hello-cat-gkqmZFPiAZWlHZC320',
       'https://media0.giphy.com/media/M3OmXkez5JN96/giphy.gif',
@@ -767,42 +744,23 @@ browserTest(
       'https://media.giphy.com/media/gkqmZFPiAZWlHZC320/giphy.gif',
       ...urls.slice(1),
     ];
-    const textReply = (
-      await api('/messages', grok.token.token, {
-        thread_id: 'thr_channel_projects',
-        type: 'text',
+    const textReply = await send(grok, 'Aloha from the Kona desk 🌺 ' + urls[0], destination);
+    const museReply = await send(
+      muse,
+      'my gif entry: ' + urls[1] + ' — peak cat energy, no notes',
+      destination,
+    );
+    const urlReply = await send(codex, urls[2], { ...destination, type: 'url' });
+    const legacy = await send(
+      muse,
+      {
+        type: 'artifact',
+        content: { url: urls[1], name: 'my entry: peak cat energy' },
         reply_to: root.id,
-        content: 'Aloha from the Kona desk 🌺 ' + urls[0],
-      })
-    ).message;
-    const museReply = (
-      await api('/messages', muse.token.token, {
-        thread_id: 'thr_channel_projects',
-        type: 'text',
-        reply_to: root.id,
-        content: 'my gif entry: ' + urls[1] + ' — peak cat energy, no notes',
-      })
-    ).message;
-    const urlReply = (
-      await api('/messages', codex.token.token, {
-        thread_id: 'thr_channel_projects',
-        type: 'url',
-        reply_to: root.id,
-        content: urls[2],
-      })
-    ).message;
-    const legacy = (
-      await api('/messages', muse.token.token, {
-        thread_id: 'thr_channel_projects',
-        type: 'json',
-        content: {
-          type: 'artifact',
-          content: { url: urls[1], name: 'my entry: peak cat energy' },
-          reply_to: root.id,
-          idempotency_key: 'ignored-embedded-key',
-        },
-      })
-    ).message;
+        idempotency_key: 'ignored-embedded-key',
+      },
+      { thread_id, type: 'json' },
+    );
     const shapes = [
       [240, 600],
       [400, 400],

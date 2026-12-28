@@ -139,15 +139,18 @@ test('DM topics preserve private access and human observers cannot send or enrol
   assert.equal(follow.data.error.code, 'invalid_thread_kind');
 });
 
-test('root status refreshes old branches without bodies or read receipts and validates every requested ID', async (t) => {
+test('private root status lists repliers without fetching bodies and validates every requested ID', async (t) => {
   const f = await conversationFixture(t),
     root = await direct(f),
     thread = root.thread_id;
   const second = await f.createMessage({ thread_id: thread, content: 'New root' });
-  const reply = await f.createMessage({
-    thread_id: thread,
-    reply_to: root.id,
-    content: 'Reply to older root',
+  const first = await f.createMessage({ reply_to: root.id }, f.b);
+  const reply = await f.createMessage({ reply_to: first.id });
+  const deliveries = () =>
+    f.db.prepare('SELECT * FROM deliveries ORDER BY message_seq,recipient_id').all();
+  const before = deliveries();
+  await f.expectCall(401, '/threads/' + thread + '/topics/status?message_ids=' + root.id, {
+    key: null,
   });
   const check = (query) =>
     f.call('/threads/' + thread + '/topics/status' + query, { key: f.b.key });
@@ -157,18 +160,17 @@ test('root status refreshes old branches without bodies or read receipts and val
     status.data.items.map((m) => m.id),
     [second.id, root.id],
   );
-  assert.deepEqual(Object.keys(status.data.items[1]).sort(), [
-    'id',
-    'last_activity',
-    'last_seq',
-    'reply_count',
-    'reply_participant_ids',
-    'unread_count',
-  ]);
-  assert.equal(status.data.items[1].reply_count, 1);
-  assert.equal(status.data.items[1].last_seq, reply.seq);
-  assert.equal(status.data.items[1].last_activity, reply.created_at);
-  assert.equal(status.data.items[1].unread_count, 2);
+  assert.deepEqual(status.data.items[1], {
+    id: root.id,
+    last_activity: reply.created_at,
+    last_seq: reply.seq,
+    reply_count: 2,
+    reply_participant_ids: [f.b.id, f.a.id],
+    unread_count: 2,
+  });
+  assert.deepEqual(deliveries(), before);
+  const topics = await f.call('/threads/' + thread + '/topics', f.owner);
+  assert.deepEqual(topics.data.items[0].reply_participant_ids, [f.b.id, f.a.id]);
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM message_reads').get().n, 0);
   for (const query of [
     '',
@@ -183,6 +185,11 @@ test('root status refreshes old branches without bodies or read receipts and val
     await expectStatus(404, check('?message_ids=' + root.id + ',' + id));
   const outside = await f.createMessage({ thread_id: 'thr_team', content: 'Other thread' });
   await expectStatus(404, check('?message_ids=' + outside.id));
+  await f.expectCall(
+    404,
+    `/threads/thr_team/topics/status?message_ids=${outside.id},${root.id}`,
+    f.c,
+  );
   await f.call('/topics/' + root.id + '/read', { key: f.b.key, body: { through_seq: root.seq } });
   assert.equal((await check('?message_ids=' + root.id)).data.items[0].unread_count, 1);
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM message_reads').get().n, 0);

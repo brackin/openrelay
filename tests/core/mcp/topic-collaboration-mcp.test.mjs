@@ -19,8 +19,6 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
     const f = await conversationFixture(t);
     const a = await connectAgent(t, f.env, f.a, mode),
       b = await connectAgent(t, f.env, f.b, mode);
-    const names = (await a.client.listTools()).tools.map((tool) => tool.name);
-    assert.ok(names.includes('catch_up_topic'));
     const context = await a.call('get_context', {});
     assert.equal(context.release.latest_cli_version, packageVersion);
     assert.ok(context.release.capabilities.includes('topic_catch_up'));

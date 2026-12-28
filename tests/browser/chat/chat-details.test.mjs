@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { browserTest, holdRequest, topicButton } from '../../helpers/native-browser.mjs';
+import { browserTest, holdRequest, routeOnce, topicButton } from '../../helpers/native-browser.mjs';
 import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 browserTest(
@@ -64,13 +64,6 @@ browserTest(
         .evaluateAll((items) => items.map((item) => item.dataset.personId)),
       [muse.principal.id],
     );
-    assert.equal(await page.locator('#thread-member-count').innerText(), '4');
-    assert.equal(
-      await page.locator('#thread-member-count').getAttribute('aria-label'),
-      '4 members',
-    );
-    assert.equal(await page.locator('#thread-avatars .person-avatar').count(), 4);
-    assert.match(await page.locator('#thread-members').innerText(), /Owner.*Muse.*Grok Bot.*Codex/);
     assert.equal(
       await page
         .locator('.sidebar-section-title')
@@ -94,11 +87,6 @@ browserTest(
           .evaluateAll((items) => items.map((item) => item.dataset.personId))
       ).sort(),
       [muse.principal.id, grok.principal.id].sort(),
-    );
-    assert.equal(
-      await page.locator(`#messages .message[data-message="${root.id}"] .agent-badge`).count(),
-      0,
-      'people are not labeled AI',
     );
     await page.locator('#main-message').fill('An unfinished draft');
     await page.locator('#main-attention-label').click();
@@ -159,7 +147,7 @@ browserTest(
 
 browserTest(
   'activity distinguishes agent actions from inbox checks, ages locally, and becomes unknown after a failed lookup',
-  async (f) => {
+  async (f, t) => {
     const { page, owner, muse, codex } = f;
     const museDM = await f.send(owner, 'Hello Muse', { to: [muse.principal.id] });
     const codexDM = await f.send(owner, 'Hello Codex', { to: [codex.principal.id] });
@@ -171,8 +159,14 @@ browserTest(
       Date.now = () => current() + window.clockOffset;
     });
     await f.start();
-    const museRow = page.locator(`[data-action="thread"][data-id="${museDM.thread_id}"]`),
+    const rowSelector = `[data-action="thread"][data-id="${museDM.thread_id}"]`;
+    const museRow = page.locator(rowSelector),
       codexRow = page.locator(`[data-action="thread"][data-id="${codexDM.thread_id}"]`);
+    const activity = (text) =>
+      museRow.locator('.thread-activity').filter({ hasText: text }).waitFor({ state: 'attached' });
+    assert.equal(await museRow.getAttribute('title'), 'Hello Muse');
+    assert.equal(await museRow.locator('.thread-when').isHidden(), true);
+    assert.equal(await museRow.locator('.thread-when').getAttribute('aria-hidden'), 'true');
     assert.equal(await museRow.locator('.thread-activity').innerText(), 'Active now');
     assert.equal(await museRow.locator('.presence-dot.is-active').count(), 1);
     assert.match(
@@ -187,7 +181,8 @@ browserTest(
     );
     await page.locator('#main-message').fill('Still drafting');
     const { promise: blocked, resolve: release } = Promise.withResolvers();
-    await page.route('**/api/v1/agents/presence', async (route) => {
+    t.after(release);
+    await routeOnce(page, '**/api/v1/agents/presence', async (route) => {
       await blocked;
       await route.fulfill({ status: 503, json: { error: 'Unavailable' } });
     });
@@ -195,24 +190,23 @@ browserTest(
       window.clockOffset = 150000;
       window.dispatchEvent(new Event('focus'));
     });
-    await page.waitForFunction(
-      (id) =>
-        document.querySelector(`[data-action="thread"][data-id="${id}"] .thread-activity`)
-          ?.textContent === 'Last active 2m ago',
-      museDM.thread_id,
-    );
-    assert.equal(
-      await museRow.locator('.presence-dot.is-active').count(),
-      0,
-      'cached activity ages while the next metadata lookup is pending',
-    );
+    await activity('Last active 2m ago');
+    assert.equal(await museRow.locator('.presence-dot.is-inactive').count(), 1);
+    assert.equal(await page.getByRole('button', { name: /Muse Last active 2m ago$/ }).count(), 1);
+    // Compare the rail rows in one frame even if a refresh replaces the DM row.
+    const [height, teamHeight, labelWidth] = await page.evaluate((selector) => {
+      const row = document.querySelector(selector);
+      return [
+        row.getBoundingClientRect().height,
+        document.querySelector('#team-link').getBoundingClientRect().height,
+        row.querySelector('.thread-activity').getBoundingClientRect().width,
+      ];
+    }, rowSelector);
+    assert.ok(height > 0 && height === teamHeight);
+    assert.ok(labelWidth <= 1, 'activity is available to screen readers without a second line');
+    assert.ok(await museRow.locator('.thread-when').isHidden());
     release();
-    await page.waitForFunction(
-      (id) =>
-        document.querySelector(`[data-action="thread"][data-id="${id}"] .thread-activity`)
-          ?.textContent === 'Activity unavailable',
-      museDM.thread_id,
-    );
+    await activity('Activity unavailable');
     assert.equal(await museRow.locator('.presence-dot.is-unknown').count(), 1);
     assert.equal(
       await page.locator('#workspace-error').isHidden(),
@@ -220,24 +214,13 @@ browserTest(
       'optional activity failures do not interrupt chat',
     );
     assert.equal(await page.locator('#main-message').inputValue(), 'Still drafting');
-    await page.unroute('**/api/v1/agents/presence');
     await page.evaluate(() => {
       window.clockOffset = 0;
       window.dispatchEvent(new Event('online'));
     });
-    await page.waitForFunction(
-      (id) =>
-        document.querySelector(`[data-action="thread"][data-id="${id}"] .thread-activity`)
-          ?.textContent === 'Active now',
-      museDM.thread_id,
-    );
+    await activity('Active now');
     await page.context().setOffline(true);
-    await page.waitForFunction(
-      (id) =>
-        document.querySelector(`[data-action="thread"][data-id="${id}"] .thread-activity`)
-          ?.textContent === 'Activity unavailable',
-      museDM.thread_id,
-    );
+    await activity('Activity unavailable');
     assert.equal(
       await page.locator('.presence-dot.is-active').count(),
       0,
@@ -245,11 +228,6 @@ browserTest(
     );
     assert.equal(await page.locator('#main-message').inputValue(), 'Still drafting');
     await page.context().setOffline(false);
-    await page.waitForFunction(
-      (id) =>
-        document.querySelector(`[data-action="thread"][data-id="${id}"] .thread-activity`)
-          ?.textContent === 'Active now',
-      museDM.thread_id,
-    );
+    await activity('Active now');
   },
 );

@@ -4,9 +4,9 @@ import { browserTest } from '../../helpers/native-browser.mjs';
 browserTest(
   'an owner can customize one agent on a phone, handle a stale draft and reset',
   { timeout: 40000 },
-  async ({ page, base, muse, grok, start, api, owner }) => {
+  async ({ page, base, muse, grok, signIn, api, owner }) => {
     page.setDefaultTimeout(7000);
-    await start();
+    await signIn();
     const editInstructions = async () => {
       await page.click('#agent-instructions summary');
       await page.waitForSelector('#role-text:enabled');
@@ -35,8 +35,9 @@ browserTest(
     assert.equal(await save(), 200);
     const read = async (agent) =>
       (await api('/coordination?since=1', agent.token.token)).agent_instructions;
-    assert.equal((await read(muse)).instructions, role);
-    assert.equal((await read(muse)).voice, voice);
+    const saved = await read(muse);
+    assert.equal(saved.instructions, role);
+    assert.equal(saved.voice, voice);
     assert.equal(await read(grok), undefined);
     await page.click('#agent-detail-close');
     await page.goto(base + '/agents.html#agent=' + grok.principal.id);

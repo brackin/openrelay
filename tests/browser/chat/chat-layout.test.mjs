@@ -73,60 +73,6 @@ browserTest(
 );
 
 browserTest(
-  'a direct message row is one line, its dot alone showing activity, with the full "Last active" text for assistive tech',
-  async ({ page, owner, muse, send, start }, t) => {
-    const direct = await send(owner, 'Hello Muse', { to: [muse.principal.id] });
-    await send(muse, 'Observed activity');
-    await page.addInitScript(() => {
-      const current = Date.now.bind(Date);
-      window.clockOffset = 0;
-      Date.now = () => current() + window.clockOffset;
-    });
-    await start();
-    const rowSelector = `[data-action="thread"][data-id="${direct.thread_id}"]`;
-    const row = page.locator(rowSelector);
-    const dot = row.locator('.presence-dot');
-    await dot.and(page.locator('.is-active')).waitFor();
-    assert.equal(await row.locator('.thread-activity').innerText(), 'Active now');
-    assert.equal(await row.locator('.thread-when').isHidden(), true, 'no "Active" beside the dot');
-    assert.equal(await row.locator('.thread-when').getAttribute('aria-hidden'), 'true');
-    assert.equal(await row.getAttribute('title'), 'Hello Muse', "the preview is the row's tooltip");
-    // The cached activity ages while the next lookup is held.
-    const { promise: held, resolve: release } = Promise.withResolvers();
-    t.after(() => release());
-    await page.route('**/api/v1/agents/presence', async (route) => {
-      await held;
-      await route.abort();
-    });
-    await page.evaluate(() => {
-      window.clockOffset = 150000;
-      window.dispatchEvent(new Event('focus'));
-    });
-    await dot.and(page.locator('.is-inactive')).waitFor();
-    assert.equal(await row.locator('.thread-activity').textContent(), 'Last active 2m ago');
-    assert.equal(await row.locator('.thread-when').isHidden(), true, 'nor a time');
-    assert.equal(
-      await page.getByRole('button', { name: /Muse Last active 2m ago$/ }).count(),
-      1,
-      'the row is named by its name and full activity',
-    );
-    // Focus can replace the row between locator resolution and measurement.
-    // Look it up and read all three boxes in the same browser task.
-    const [height, teamHeight, labelWidth] = await page.evaluate((selector) => {
-      const item = document.querySelector(selector);
-      return [
-        item.getBoundingClientRect().height,
-        document.querySelector('#team-link').getBoundingClientRect().height,
-        item.querySelector('.thread-activity').getBoundingClientRect().width,
-      ];
-    }, rowSelector);
-    assert.ok(height > 0, 'the DM row is visible');
-    assert.equal(height, teamHeight);
-    assert.ok(labelWidth <= 1, 'the full activity text is visually hidden');
-  },
-);
-
-browserTest(
   'the desktop floating action bar is reachable by keyboard, Reply included, and shows while focused',
   async ({ page, muse, send, start }) => {
     const message = await send(muse, 'A message to act on');

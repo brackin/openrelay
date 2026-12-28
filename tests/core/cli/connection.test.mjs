@@ -45,9 +45,10 @@ test('a URL override cannot retarget a saved key to another host or installation
     ['/api/v1/me', 'Bearer explicit-fixture'],
   ]);
 });
-test('standalone connect verifies identity, saves private config and retries confirmation idempotently', async (t) => {
+test('connect verifies identity before saving and retries confirmation unless posting is disabled', async (t) => {
   let kind = 'agent',
     identityId = 'agt_fixture',
+    sendStatus = 500,
     sends = 0;
   const keys = [],
     requests = [];
@@ -65,10 +66,8 @@ test('standalone connect verifies identity, saves private config and retries con
       const body = JSON.parse(raw);
       assert.deepEqual(body.to, ['hum_owner']);
       keys.push(req.headers['idempotency-key']);
-      if (keys.length === 3) {
-        res.writeHead(503, { 'Retry-After': '60' }).end('{}');
-        return;
-      }
+      if (sendStatus === 500) return res.writeHead(500).end('{}');
+      if (sendStatus === 503) return res.writeHead(503, { 'Retry-After': '60' }).end('{}');
       sends++;
       return res.end(JSON.stringify({ message: { id: 'msg_connected' }, replayed: sends > 1 }));
     }
@@ -83,17 +82,32 @@ test('standalone connect verifies identity, saves private config and retries con
     owner_id: 'hum_owner',
   };
   const path = join(directory, 'profile', 'config.json');
-  let result = await execute(['connect'], JSON.stringify(config), { OPENRELAY_CONFIG: path });
-  assert.equal(result.code, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).connected, true);
+  const attempt = (profile, ...flags) =>
+    execute(['connect', ...flags], JSON.stringify(config), { OPENRELAY_CONFIG: profile });
+  const silent = join(directory, 'silent', 'config.json');
+  const quiet = await attempt(silent, '--no-post');
+  assert.equal(quiet.code, 0, quiet.stderr);
+  assert.equal(JSON.parse(quiet.stdout).confirmation_message_id, null);
+  assert.equal(JSON.parse(await readFile(silent, 'utf8')).token, config.token);
+  assert.deepEqual(keys, []);
+
+  // A failed confirmation must not leave a usable profile behind.
+  assert.equal((await attempt(path)).code, 1);
+  await assert.rejects(stat(path), { code: 'ENOENT' });
+  assert.equal(keys.length, 3);
+  sendStatus = 200;
+  for (const replayed of [false, true]) {
+    const connected = await attempt(path);
+    assert.equal(connected.code, 0, connected.stderr);
+    const report = JSON.parse(connected.stdout);
+    assert.equal(report.connected, true);
+    assert.equal(report.confirmation_message_id, 'msg_connected');
+    assert.equal(report.replayed, replayed);
+  }
   assert.equal((await stat(path)).mode & 0o777, 0o600);
   assert.equal(JSON.parse(await readFile(path, 'utf8')).token, config.token);
-  result = await execute(['connect'], JSON.stringify(config), { OPENRELAY_CONFIG: path });
-  assert.equal(result.code, 0);
-  assert.deepEqual(keys, ['agentgram-connect-tok_fixture', 'agentgram-connect-tok_fixture']);
-  result = await execute(['connect', '--compact'], JSON.stringify(config), {
-    OPENRELAY_CONFIG: path,
-  });
+  sendStatus = 503;
+  let result = await attempt(path, '--compact');
   assert.equal(result.code, 1);
   const failure = JSON.parse(result.stderr).error;
   assert.equal(failure.delivery_uncertain, true);
@@ -106,9 +120,12 @@ test('standalone connect verifies identity, saves private config and retries con
     kind = wrong === 'human' ? 'owner' : 'agent';
     identityId = wrong === 'human' ? config.principal_id : 'agt_other';
     const missing = join(directory, wrong, 'config.json');
-    result = await execute(['connect'], JSON.stringify(config), { OPENRELAY_CONFIG: missing });
-    assert.equal(result.code, 1);
-    await assert.rejects(stat(missing));
+    for (const flags of [[], ['--no-post']]) {
+      const rejected = await attempt(missing, ...flags);
+      assert.equal(rejected.code, 1);
+      assert.match(rejected.stderr, /does not match the expected Agent identity/);
+      await assert.rejects(stat(missing), { code: 'ENOENT' });
+    }
   }
   const beforeConflict = requests.length;
   result = await execute(['connect'], JSON.stringify(config), {
@@ -123,6 +140,7 @@ test('standalone connect verifies identity, saves private config and retries con
   );
   assert.match(result.stderr, /Clear conflicting/);
   assert.equal(sends, 2);
+  assert.deepEqual(keys, Array(6).fill('agentgram-connect-tok_fixture'));
 });
 
 test(
@@ -278,6 +296,11 @@ test('summary persists membership discovery across restarts, finds an old group 
     assert.equal(result.code, 0, result.stderr);
     return JSON.parse(result.stdout);
   }
+  const bare = await execute(['summary'], '', { OPENRELAY_CONFIG: path });
+  assert.equal(bare.code, 1);
+  assert.match(bare.stderr, /Use summary --once/);
+  assert.equal(bare.stdout, '');
+  assert.deepEqual(calls, [], 'summary requires --once before any requests');
   const first = await summary();
   assert.equal(first.pending_count, 1);
   assert.deepEqual(
@@ -341,23 +364,3 @@ test('summary persists membership discovery across restarts, finds an old group 
   assert.ok(calls.every((call) => call.startsWith('GET ')));
   assert.equal((await stat(path + '.summary.json')).mode & 0o777, 0o600);
 });
-
-test(
-  'summary requires an explicit --once before making a request',
-  { timeout: 10000 },
-  async (t) => {
-    let requests = 0;
-    const { root: directory, url } = await cliFixture(t, (req, res) => {
-      requests++;
-      res.statusCode = 500;
-      res.end();
-    });
-    const path = join(directory, 'config.json');
-    await writeFile(path, JSON.stringify({ url, token: 'agt_fixture' }), { mode: 0o600 });
-    const result = await execute(['summary'], '', { OPENRELAY_CONFIG: path });
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /Use summary --once/);
-    assert.equal(result.stdout, '');
-    assert.equal(requests, 0);
-  },
-);

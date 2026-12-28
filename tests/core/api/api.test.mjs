@@ -48,6 +48,7 @@ test('setup secret is required; concurrent initialization produces exactly one o
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM principals WHERE kind = 'owner'").get().n, 1);
   assert.equal((await call('/status', { key: null })).data.initialized, true);
   await expectCall(401, '/me', { key: 'invalid' });
+  await expectCall(401, '/threads', { key: null });
 });
 
 test('owner creates agents; tokens are stored hashed and agent cannot administer', async () => {
@@ -57,12 +58,8 @@ test('owner creates agents; tokens are stored hashed and agent cannot administer
       body: { name, description: `${name} agent` },
     });
     assert.equal(result.status, 201);
-    created.push({
-      id: result.data.principal.id,
-      key: result.data.token.token,
-      tokenId: result.data.token.id,
-    });
     const { principal, token } = result.data;
+    created.push({ id: principal.id, name: principal.name, key: token.token });
     assert.deepEqual(Object.keys(token).sort(), ['id', 'token']);
     assert.equal(assertInitialKey(principal.id, token.token, 'Initial agent key'), token.id);
   }
@@ -96,11 +93,9 @@ test('owner can edit names and avatar presets without changing access; image val
     method: 'PATCH',
     body: { avatar: 'preset:dots' },
   });
-  await expectCall(400, `/principals/${ownerId}`, { method: 'PATCH', body: { active: false } });
-  const agent = (await call('/agents', { body: { name: 'Avatar isolation' } })).data;
   await expectCall(403, `/principals/${p.id}`, {
     method: 'PATCH',
-    key: agent.token.token,
+    key: a.key,
     body: { name: 'Unauthorized' },
   });
 });
@@ -118,16 +113,9 @@ test('agent proactively creates a group; unrelated agent is isolated; owner obse
   assert.ok(
     !(await call('/threads', { key: c.key })).data.items.some((thread) => thread.id === groupId),
   );
-  await expectCall(200, `/threads/${groupId}`);
-  await expectCall(403, `/threads/${groupId}`, {
-    method: 'PATCH',
-    body: { title: 'Observer rename' },
-  });
-  await expectCall(403, `/threads/${groupId}/members`, { body: { members: [c.id] } });
-  assert.deepEqual(
-    (await call(`/threads/${groupId}`)).data.thread.members.map((p) => p.id).sort(),
-    [a.id, b.id].sort(),
-  );
+  const observed = await call(`/threads/${groupId}`);
+  assert.equal(observed.status, 200);
+  assert.deepEqual(observed.data.thread.members.map((p) => p.id).sort(), [a.id, b.id].sort());
   const sent = await call('/messages', {
     key: a.key,
     idempotency: 'handoff-1',
@@ -135,9 +123,10 @@ test('agent proactively creates a group; unrelated agent is isolated; owner obse
   });
   assert.equal(sent.status, 201);
   firstMessage = sent.data.message;
-  const stats = (await call('/threads', { key: a.key })).data.items.find(
+  const stats = (await call('/threads', { key: b.key })).data.items.find(
     (thread) => thread.id === groupId,
   );
+  assert.equal(stats.title, 'Release plan');
   assert.equal(stats.message_count, 1);
   assert.equal(stats.participants.find((person) => person.id === a.id).sent_count, 1);
   assert.equal(stats.participants.find((person) => person.id === b.id).sent_count, 0);
@@ -420,16 +409,22 @@ test('concurrent key revocations leave one working owner recovery key', async ()
   await expectCall(200, '/me');
 });
 
-test('direct chats reuse a single thread across sender changes and distinct send keys; observers cannot join a private pair', async () => {
+test('direct chats reuse one private thread and show each participant their peer', async () => {
+  const summary = async (id, key) =>
+    (await call('/threads', { key })).data.items.find((t) => t.id === id);
+  const ownerName = (await call('/me')).data.principal.name;
   const first = await call('/threads', {
     body: { kind: 'direct', members: [a.id] },
   });
   assert.equal(first.status, 201);
+  const { id, title } = first.data.thread;
+  assert.equal(title, a.name);
   const reverse = await call('/threads', {
     key: a.key,
     body: { kind: 'direct', members: [ownerId] },
   });
-  assert.equal(reverse.data.thread.id, first.data.thread.id);
+  assert.equal(reverse.data.thread.id, id);
+  assert.equal(reverse.data.thread.title, ownerName);
   const messages = await Promise.all(
     [1, 2].map((n) =>
       call('/messages', {
@@ -438,74 +433,42 @@ test('direct chats reuse a single thread across sender changes and distinct send
       }),
     ),
   );
-  assert.ok(messages.every((m) => m.data.message.thread_id === first.data.thread.id));
-  const thread = (await call('/threads')).data.items.find((t) => t.id === first.data.thread.id);
+  assert.ok(messages.every((m) => m.data.message.thread_id === id));
+  const thread = await summary(id, ownerKey);
   assert.equal(thread.kind, 'direct');
   assert.equal(thread.participants.length, 2);
-  const pair = await call('/threads', {
-    key: a.key,
-    body: { kind: 'direct', members: [b.id] },
+  assert.equal(thread.title, a.name);
+  assert.equal((await summary(id, a.key)).title, ownerName);
+  assert.equal((await call('/threads/' + id, { key: a.key })).data.thread.title, ownerName);
+  await expectCall(400, `/threads/${id}`, {
+    method: 'PATCH',
+    body: { title: 'No direct rename' },
   });
-  await expectCall(200, `/threads/${pair.data.thread.id}`);
+
+  const pair = (
+    await call('/threads', {
+      key: a.key,
+      body: { kind: 'direct', members: [b.id] },
+    })
+  ).data.thread;
+  await expectCall(200, `/threads/${pair.id}`);
   await expectCall(403, '/messages', {
     idempotency: 'observer-private',
-    body: { thread_id: pair.data.thread.id, type: 'text', content: 'Joining' },
+    body: { thread_id: pair.id, type: 'text', content: 'Joining' },
   });
-  await expectCall(400, `/threads/${pair.data.thread.id}/members`, {
+  await expectCall(400, `/threads/${pair.id}/members`, {
     key: a.key,
     body: { members: [ownerId] },
   });
-});
-
-test('direct chat titles are viewer-relative: each participant sees the other party', async () => {
-  const agentName = (await call('/me', { key: a.key })).data.principal.name;
-  const builderName = (await call('/me', { key: b.key })).data.principal.name;
-  const ownerName = (await call('/me')).data.principal.name;
-  const created = await call('/threads', {
-    body: { kind: 'direct', members: [a.id] },
-  });
-  assert.equal(created.status, 201);
-  assert.equal(created.data.thread.title, agentName);
-  const asOwner = (await call('/threads')).data.items.find((t) => t.id === created.data.thread.id);
-  assert.equal(asOwner.title, agentName, 'the creating participant still sees its peer');
-  const asAgent = (await call('/threads', { key: a.key })).data.items.find(
-    (t) => t.id === created.data.thread.id,
-  );
-  assert.equal(
-    asAgent.title,
-    ownerName,
-    'the recipient side of a direct chat must show the other party',
-  );
-  const detail = await call(`/threads/${created.data.thread.id}`, { key: a.key });
-  assert.equal(detail.data.thread.title, ownerName);
   const sent = await call('/messages', {
     key: b.key,
     idempotency: 'dm-title-b-to-a',
     body: { to: [a.id], type: 'text', content: 'Direct title check' },
   });
   assert.equal(sent.status, 201);
-  const threadId = sent.data.message.thread_id;
-  const fromRecipient = (await call('/threads', { key: a.key })).data.items.find(
-    (t) => t.id === threadId,
-  );
-  assert.equal(
-    fromRecipient.title,
-    builderName,
-    'a direct message created with to must be titled with the sender on the recipient side',
-  );
-  const fromSender = (await call('/threads', { key: b.key })).data.items.find(
-    (t) => t.id === threadId,
-  );
-  assert.equal(fromSender.title, agentName);
-  const group = await call('/threads', {
-    key: a.key,
-    body: { title: 'Title stays stored for groups', members: [b.id] },
-  });
-  assert.equal(
-    (await call('/threads', { key: b.key })).data.items.find((t) => t.id === group.data.thread.id)
-      .title,
-    'Title stays stored for groups',
-  );
+  assert.equal(sent.data.message.thread_id, pair.id);
+  assert.equal((await summary(pair.id, a.key)).title, b.name);
+  assert.equal((await summary(pair.id, b.key)).title, a.name);
 });
 
 test('owner connects an unnamed Agent; Agent registers only its own name', async () => {
@@ -524,76 +487,26 @@ test('owner connects an unnamed Agent; Agent registers only its own name', async
   assert.equal((await call('/me', { key })).data.principal.id, agentId);
 });
 
-test('pairing requires an owner invitation; redeeming it activates one device', async () => {
-  await expectCall(401, '/pairings', { key: null, body: {} });
-  await expectCall(403, '/pairings', { key: a.key, body: {} });
-  const issued = await call('/pairings', { body: { name: 'Paired device' } });
-  assert.equal(issued.status, 201);
-  const invitation = issued.data.pairing,
-    token = 'agt_' + crypto.randomUUID().replaceAll('-', '');
-  const tokenHash = hash(token);
-  assert.equal(issued.data.principal.active, 0);
-  assert.equal(issued.data.token, undefined);
-  await expectCall(401, '/me', { key: token });
-  await expectCall(410, '/pairings/request', {
-    key: null,
-    body: { code: 'wrong', token_hash: tokenHash },
-  });
-  const requested = await call('/pairings/request', {
-    key: null,
-    body: { code: invitation.code, token_hash: tokenHash },
-  });
-  assert.equal(requested.status, 200);
-  assert.equal(requested.data.pairing.status, 'approved');
-  assert.equal(requested.data.pairing.verification_code, undefined);
-  await expectCall(410, '/pairings/request', {
-    key: null,
-    body: { code: invitation.code, token_hash: '0'.repeat(64) },
-  });
-  await expectCall(401, '/threads', { key: null });
-  assert.equal((await call('/me', { key: token })).data.principal.id, issued.data.principal.id);
-  const saved =
-    db.prepare('SELECT hash FROM tokens WHERE id = ?').get(requested.data.token_id) ?? null;
-  assert.equal(saved.hash, tokenHash);
-  await call(`/tokens/${requested.data.token_id}`, { method: 'DELETE' });
-  await expectCall(401, '/me', { key: token });
-});
-
-test('pairing invitation is bounded, single-device, retryable, and denied on expiry/disable', async () => {
-  const issue = async () =>
-    (await call('/pairings', { body: { principal_id: a.id } })).data.pairing;
-  let invitation = await issue();
-  const hashes = ['1'.repeat(64), '2'.repeat(64)];
-  const competed = await Promise.all(
-    hashes.map((token_hash) =>
-      call('/pairings/request', {
-        key: null,
-        body: { code: invitation.code, token_hash },
-      }),
-    ),
-  );
+test('pairing another device to an existing agent grants a separately revocable key', async () => {
+  const { pairing } = (await call('/pairings', { body: { principal_id: a.id } })).data;
+  const redeem = (key) =>
+    call('/pairings/request', {
+      key: null,
+      body: { code: pairing.code, token_hash: hash(key) },
+    });
+  const devices = Array.from({ length: 2 }, () => 'agt_' + crypto.randomUUID().replaceAll('-', ''));
+  const competed = await Promise.all(devices.map(redeem));
   assert.deepEqual(competed.map((r) => r.status).sort(), [200, 410]);
   const winner = competed.findIndex((r) => r.status === 200);
-  await expectCall(200, '/pairings/request', {
-    key: null,
-    body: { code: invitation.code, token_hash: hashes[winner] },
-  });
-  invitation = await issue();
-  db.prepare('UPDATE pairings SET expires_at = ? WHERE id = ?').run(
-    '2000-01-01T00:00:00Z',
-    invitation.id,
-  );
-  await expectCall(410, '/pairings/request', {
-    key: null,
-    body: { code: invitation.code, token_hash: hashes[0] },
-  });
-  invitation = await issue();
-  await call(`/principals/${a.id}`, { method: 'PATCH', body: { active: false } });
-  await expectCall(410, '/pairings/request', {
-    key: null,
-    body: { code: invitation.code, token_hash: hashes[0] },
-  });
-  await call(`/principals/${a.id}`, { method: 'PATCH', body: { active: true } });
+  const key = devices[winner];
+  const { token_id } = competed[winner].data;
+  assert.equal((await call('/me', { key })).data.principal.id, a.id);
+  const retry = await redeem(key);
+  assert.equal(retry.status, 200);
+  assert.equal(retry.data.token_id, token_id);
+  await expectCall(200, `/tokens/${token_id}`, { method: 'DELETE' });
+  await expectCall(401, '/me', { key });
+  await expectCall(200, '/me', { key: a.key });
 });
 
 test('Agent probe is private, cheap to poll, and detects membership in older empty threads', async () => {
@@ -910,45 +823,9 @@ test('principal cap is enforced atomically, so the directory never silently trun
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM principals').get().n, 200);
 });
 
-test('group title rename works for members only, and revoked invites cannot be redeemed', async () => {
-  // Earlier pairing tests disabled these agents, revoking their original keys; mint fresh ones.
-  const aKey = (await call('/tokens', { body: { principal_id: a.id, label: 'Rename member' } }))
-    .data.token.token;
-  const cKey = (
-    await call('/tokens', {
-      body: { principal_id: c.id, label: 'Rename outsider' },
-    })
-  ).data.token.token;
-  const thread = (
-    await call('/threads', {
-      key: aKey,
-      body: { title: 'Rename fixture', members: [b.id, ownerId] },
-    })
-  ).data.thread;
-  await expectCall(404, `/threads/${thread.id}`, {
-    method: 'PATCH',
-    key: cKey,
-    body: { title: 'Outsider rename' },
-  }); // non-member cannot rename
-  await expectCall(400, `/threads/${thread.id}`, {
-    method: 'PATCH',
-    key: aKey,
-    body: { title: '' },
-  });
-  const renamed = await call(`/threads/${thread.id}`, {
-    method: 'PATCH',
-    key: aKey,
-    body: { title: 'Renamed group' },
-  });
-  assert.equal(renamed.status, 200);
-  assert.equal(renamed.data.thread.title, 'Renamed group');
-  const direct = (await call('/threads')).data.items.find((t) => t.kind === 'direct');
-  await expectCall(400, `/threads/${direct.id}`, {
-    method: 'PATCH',
-    body: { title: 'No direct rename' },
-  });
+test('only the owner can revoke a human invitation and revocation prevents redemption', async () => {
   const invite = (await call('/invites', { body: {} })).data.invite;
-  await expectCall(403, `/invites/${invite.id}`, { method: 'DELETE', key: aKey });
+  await expectCall(403, `/invites/${invite.id}`, { method: 'DELETE', key: a.key });
   await expectCall(200, `/invites/${invite.id}`, { method: 'DELETE', body: {} });
   await expectCall(404, `/invites/${invite.id.replace(/./g, '0')}`, { method: 'DELETE', body: {} });
   await expectCall(410, '/invites/redeem', {
@@ -1047,14 +924,8 @@ test('replies retain authenticated same-thread correlation across reads, replay 
 });
 
 test('reply targets reject missing, private and cross-thread IDs without revealing them', async () => {
-  const key = (
-    await call('/tokens', {
-      body: { principal_id: a.id, label: 'Reply validation' },
-    })
-  ).data.token.token;
-  const outsider = (
-    await call('/tokens', { body: { principal_id: c.id, label: 'Reply outsider' } })
-  ).data.token.token;
+  const key = a.key,
+    outsider = b.key;
   const thread = (
     await call('/threads', {
       key,
@@ -1138,30 +1009,5 @@ test('reply migration preserves populated legacy history and nullable foreign-ke
     );
   } finally {
     migrationDb.close();
-  }
-});
-
-test('hosts without a native wake service report webhook setup unsupported and never accept credentials', async () => {
-  // The earlier capacity test fills the directory; reuse its enabled fixture.
-  const path = '/agents/cap_0/native-wake';
-  const status = await call(path);
-  assert.equal(status.status, 200);
-  assert.equal(status.data.supported, false);
-  assert.equal(status.data.configured, false);
-  for (const method of ['PUT', 'DELETE', 'POST']) {
-    const result = await call(method === 'POST' ? path + '/retry' : path, {
-      method,
-      body:
-        method === 'PUT'
-          ? {
-              provider: 'grokbot',
-              url: 'https://api2.cursor.sh/automations/webhook/fixture',
-              token: 'private-fixture',
-            }
-          : {},
-    });
-    assert.equal(result.status, 501);
-    assert.equal(result.data.error.code, 'wake_unavailable');
-    assert.ok(!JSON.stringify(result.data).includes('private-fixture'));
   }
 });

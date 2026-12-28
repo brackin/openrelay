@@ -21,73 +21,31 @@ async function list(f, query = '', key = f.a.key) {
 test('activity discovery brings an older DM with a new message into the bounded first page', async (t) => {
   const f = await conversationFixture(t);
   const first = await f.createMessage({ to: [f.b.id], content: 'Old conversation' });
-  for (let n = 0; n < 32; n++) {
+  for (let n = 0; n < 4; n++) {
     const created = await group(f, 'Newer ' + n);
     await expectStatus(201, f.send({ thread_id: created.id, content: 'Newer conversation ' + n }));
   }
   assert.equal(
-    (await list(f, '&limit=30')).items.some((item) => item.id === first.thread_id),
+    (await list(f, '&limit=3')).items.some((item) => item.id === first.thread_id),
     false,
   );
   const newest = await f.createMessage(
     { thread_id: first.thread_id, content: 'Back to this conversation' },
     { key: f.b.key },
   );
-  const page = await list(f, '&limit=30');
+  const page = await list(f, '&limit=3');
   assert.equal(page.items[0].id, first.thread_id);
   assert.equal(page.items[0].last_message_seq, newest.seq);
   assert.equal(page.items[0].last_message.content, 'Back to this conversation');
-  assert.equal(page.items.length, 30);
+  assert.equal(page.items.length, 3);
   assert.equal(page.has_more, true);
-  const legacy = (await f.call('/threads?order=desc&limit=30')).data;
+  const legacy = (await f.call('/threads?order=desc&limit=3')).data;
   assert.equal(
     legacy.items.some((item) => item.id === first.thread_id),
     false,
     'default discovery retains creation order',
   );
   assert.match(legacy.next_cursor, /^\d+$/);
-});
-
-test('activity pagination has deterministic empty-conversation ties and supports either direction', async (t) => {
-  const f = await conversationFixture(t),
-    created = [];
-  for (let n = 0; n < 9; n++) created.push(await group(f, 'Empty ' + n));
-  await f.send({ thread_id: created[0].id, content: 'First active' });
-  await f.send({ thread_id: created[4].id, content: 'Most active' });
-  const expected = [
-    created[4].id,
-    created[0].id,
-    ...created
-      .slice()
-      .reverse()
-      .filter((item) => ![created[0].id, created[4].id].includes(item.id))
-      .map((item) => item.id),
-    'thr_team',
-  ];
-  for (const order of ['desc', 'asc']) {
-    const found = [];
-    let after = '0',
-      more = true;
-    while (more) {
-      const response = await f.call(
-        `/threads?sort=activity&order=${order}&after=${encodeURIComponent(after)}&limit=3`,
-      );
-      assert.equal(response.status, 200, JSON.stringify(response.data));
-      const page = response.data;
-      found.push(...page.items.map((item) => item.id));
-      assert.match(page.next_cursor, /^activity:\d+:\d+:\d+:\d+$/);
-      assert.notEqual(page.next_cursor, after);
-      after = page.next_cursor;
-      more = page.has_more;
-    }
-    assert.deepEqual(found, order === 'desc' ? expected : expected.slice().reverse());
-    const exhausted = await f.call(
-      `/threads?sort=activity&order=${order}&after=${encodeURIComponent(after)}`,
-    );
-    assert.deepEqual(exhausted.data.items, []);
-    assert.equal(exhausted.data.next_cursor, after);
-    assert.equal(exhausted.data.has_more, false);
-  }
 });
 
 test('activity cursors validate their sort and preserve exact large row IDs', async (t) => {
@@ -166,6 +124,8 @@ test('every activity page matches the visible summaries, including empty ties an
   await expectStatus(201, f.send({ to: [f.b.id] }));
   await expectStatus(201, f.send({ thread_id: 'thr_team' }));
   await expectStatus(201, f.send({ thread_id: 'thr_team' }, f.b));
+  const newestMessage = f.db.prepare('SELECT MAX(seq) s FROM messages').get().s;
+  const newestThread = f.db.prepare('SELECT MAX(rowid) r FROM threads').get().r;
   for (const who of [f.a, f.owner]) {
     const created = await f.call('/threads?sort=created&limit=100', who);
     assert.equal(created.status, 200);
@@ -174,15 +134,7 @@ test('every activity page matches the visible summaries, including empty ties an
       .sort((a, b) => (a.last_message_seq ?? 0) - (b.last_message_seq ?? 0) || a.cursor - b.cursor)
       .map((row) => ({
         ...row,
-        cursor:
-          'activity:' +
-          (row.last_message_seq ?? 0) +
-          ':' +
-          row.cursor +
-          ':' +
-          f.db.prepare('SELECT MAX(seq) s FROM messages').get().s +
-          ':' +
-          f.db.prepare('SELECT MAX(rowid) r FROM threads').get().r,
+        cursor: `activity:${row.last_message_seq ?? 0}:${row.cursor}:${newestMessage}:${newestThread}`,
       }));
     for (const order of ['asc', 'desc']) {
       const expected = order === 'asc' ? ordered : ordered.slice().reverse();

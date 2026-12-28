@@ -1,7 +1,7 @@
 import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile, readFile, mkdir, rename } from 'node:fs/promises';
+import { readFile, mkdir, rename } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { deliveryFixture } from '../../helpers/native-server.mjs';
@@ -10,7 +10,7 @@ import { automation } from '../../../scripts/listener/automation.mjs';
 import { requestJSON } from '../../../scripts/shared/transport.mjs';
 import { readState, writeState } from '../../../scripts/shared/private-state.mjs';
 import { NativeRuntime } from '../../../scripts/listener/native-runtime.mjs';
-import { setupOptions } from '../../../scripts/commands/onboarding.mjs';
+
 async function fixture(t) {
   const { root, app, url, call, owner } = await deliveryFixture(t);
   const a = await call('/agents', owner.access_key, { name: 'Grok Bot' }),
@@ -25,6 +25,24 @@ async function fixture(t) {
     );
   return { root, app, url, call, owner, a, b, identity, send };
 }
+
+async function configureRunner({ root, identity }, recipe, nativeEngine) {
+  const profile = join(root, 'profile.json');
+  const state = profile + '.automation';
+  const runner = join(state, 'runner.json');
+  await writeState(profile, identity);
+  await writeState(runner, { cwd: root, timeout_seconds: 10, ...recipe });
+  await writeState(join(state, 'listener.json'), { runner_file: runner });
+  const env = {
+    OPENRELAY_CONFIG: profile,
+    OPENRELAY_AUTO_UPDATE: '0',
+    HOME: root,
+    PATH: process.env.PATH,
+  };
+  const run = () => automation(['run'], { cli: resolve('cli/openrelay.mjs'), env, nativeEngine });
+  return { state, run };
+}
+
 test('leases serialize two hosts; expiry fences stale replies and ACKs; foreign identities cannot reuse fence', async (t) => {
   const f = await fixture(t);
   const first = await f.call('/receiver/lease', f.b.token.token, { holder: 'holder_first_123456' });
@@ -114,24 +132,15 @@ test('a listener renews working only for the native turn, never during ACK or id
 
 test('independent recipes recover a lost reservation but never restart an unacknowledged tool', async (t) => {
   const f = await fixture(t);
-  const profile = join(f.root, 'profile.json'),
-    state = profile + '.automation';
-  const runner = join(state, 'runner.json');
   const output = join(f.root, 'executions');
-  await writeState(profile, f.identity);
-  await writeState(runner, {
+  const { run, state } = await configureRunner(f, {
     argv: [
       process.execPath,
       '-e',
       "require('node:fs').appendFileSync('executions',process.env.OPENRELAY_TURN+'\\n')",
     ],
-    cwd: f.root,
-    timeout_seconds: 10,
   });
-  await writeState(join(state, 'listener.json'), { runner_file: runner });
   const { message } = await f.send();
-  const run = () =>
-    automation(['run'], { cli: resolve('cli/openrelay.mjs'), env: { OPENRELAY_CONFIG: profile } });
   const realFetch = globalThis.fetch;
   const dropped = t.mock.method(globalThis, 'fetch', async (input, init) => {
     const result = await realFetch(input, init);
@@ -314,53 +323,33 @@ test('an interrupted turn stays pending without holding up later messages', asyn
   await engine.close();
 });
 
-test('burst inputs remain FIFO; a failed model or oversized output never acknowledges work', async (t) => {
+test('a burst runs in order and leaves the failed turn unacknowledged', async (t) => {
   const f = await fixture(t);
   await f.send('one');
   await f.send('two');
+  const failed = (await f.send('three')).message;
   const order = [];
-  await drainNative({
-    identity: f.identity,
-    root: f.root,
-    engine: {
-      run: async ({ message }) => {
-        order.push(message.content);
-        return 'Report ' + message.content;
-      },
-      close: async () => {},
+  const engine = {
+    async run({ message }) {
+      order.push(message.content);
+      if (message.id === failed.id) throw Error('Provider down');
+      return 'Report ' + message.content;
     },
-  });
-  assert.deepEqual(order, ['one', 'two']);
-  await f.send('three');
-  await assert.rejects(
-    drainNative({
-      identity: f.identity,
-      root: f.root,
-      engine: {
-        run: async () => {
-          throw Error('Provider down');
-        },
-        close: async () => {},
-      },
-    }),
-    /Provider down/,
+    async close() {},
+  };
+  await assert.rejects(drainNative({ ...f, engine }), /Provider down/);
+  assert.deepEqual(order, ['one', 'two', 'three']);
+  assert.deepEqual(
+    (await f.call('/inbox', f.b.token.token)).items.map((item) => item.id),
+    [failed.id],
   );
-  assert.equal((await f.call('/inbox', f.b.token.token)).items.length, 1);
 });
+
 test('automatic native checks ignore historical quiet context and ACK completion without another reply', async (t) => {
   const f = await fixture(t),
-    profile = join(f.root, 'profile.json'),
-    state = profile + '.automation',
     requests = [],
     handled = [];
   f.app.server.on('request', (request) => requests.push(request.url));
-  await writeFile(profile, JSON.stringify(f.identity), { mode: 0o600 });
-  await mkdir(state);
-  await writeFile(join(state, 'runner.json'), JSON.stringify({ mode: 'native' }));
-  await writeFile(
-    join(state, 'listener.json'),
-    JSON.stringify({ runner_file: join(state, 'runner.json') }),
-  );
   const role = await f.call(
     '/agents/' + f.identity.principal_id + '/instructions',
     f.owner.access_key,
@@ -383,12 +372,7 @@ test('automatic native checks ignore historical quiet context and ACK completion
     },
     close: async () => {},
   };
-  const run = () =>
-    automation(['run'], {
-      cli: resolve('cli/openrelay.mjs'),
-      env: { OPENRELAY_CONFIG: profile },
-      nativeEngine: engine,
-    });
+  const { run, state } = await configureRunner(f, { mode: 'native' }, engine);
   requests.length = 0;
   const idle = await run();
   assert.equal(idle.model_started, false);
@@ -640,9 +624,6 @@ test('native protocol preserves exact sessions, serializes work, and does not tr
   const ambiguous = task('unknown');
   Object.assign(ambiguous.checkpoint, { phase: 'running', native_id: 'native_one' });
   await assert.rejects(new NativeRuntime(opts).run(ambiguous), /interrupted before its result/);
-});
-test('setup rejects duplicate workspace options', () => {
-  assert.throws(() => setupOptions(['--workspace', '/a', '--workspace', '/b']), /Duplicate/);
 });
 test('Claude streaming reuses a process, resumes the exact session, and retains failures without ACK', async (t) => {
   const root = await tempDirectory(t, 'apc-claude-contract-');
@@ -1027,11 +1008,7 @@ test('a progress message without a completed local result stays pending on resta
 
 test('a preloaded recipe sees the next page and a follow-up check runs only unclaimed work', async (t) => {
   const f = await fixture(t);
-  const profile = join(f.root, 'profile.json');
-  const state = profile + '.automation';
-  const runner = join(state, 'runner.json');
-  await writeState(profile, f.identity);
-  await writeState(runner, {
+  const { run } = await configureRunner(f, {
     preload_start: true,
     argv: [
       process.execPath,
@@ -1044,14 +1021,9 @@ test('a preloaded recipe sees the next page and a follow-up check runs only uncl
       fs.writeFileSync('page.json', JSON.stringify({ more: inbox.has_more, ids: inbox.items.map(m => m.id) }));
     `,
     ],
-    cwd: f.root,
-    timeout_seconds: 10,
   });
-  await writeState(join(state, 'listener.json'), { runner_file: runner });
   const ids = [];
   for (let i = 0; i < 11; i++) ids.push((await f.send()).message.id);
-  const run = () =>
-    automation(['run'], { cli: resolve('cli/openrelay.mjs'), env: { OPENRELAY_CONFIG: profile } });
   const page = async () => JSON.parse(await readFile(join(f.root, 'page.json'), 'utf8'));
   assert.equal((await run()).more_available, true);
   assert.deepEqual(await page(), { more: true, ids: ids.slice(0, 10) });
@@ -1062,14 +1034,8 @@ test('a preloaded recipe sees the next page and a follow-up check runs only uncl
 
 test('an unfinished claim beyond the first 50 receipts is reported on the first run', async (t) => {
   const f = await fixture(t);
-  const profile = join(f.root, 'profile.json'),
-    state = profile + '.automation',
-    runner = join(state, 'runner.json');
-  await writeState(profile, f.identity);
-  await writeState(runner, {
+  const { run } = await configureRunner(f, {
     input_protocol: 'openrelay-wake-v1',
-    cwd: f.root,
-    timeout_seconds: 10,
     argv: [
       process.execPath,
       '-e',
@@ -1081,15 +1047,7 @@ test('an unfinished claim beyond the first 50 receipts is reported on the first 
  body:JSON.stringify({message_ids:ids.slice(0,50)})}).then(r=>{if(!r.ok)process.exitCode=1})`,
     ],
   });
-  await writeState(join(state, 'listener.json'), { runner_file: runner });
   for (let i = 0; i < 51; i++) await f.send('Input ' + i);
-  const env = {
-    OPENRELAY_CONFIG: profile,
-    OPENRELAY_AUTO_UPDATE: '0',
-    HOME: f.root,
-    PATH: process.env.PATH,
-  };
-  const run = () => automation(['run'], { cli: resolve('cli/openrelay.mjs'), env });
   const status = await run();
   assert.equal(status.acknowledged, 50);
   assert.equal(status.pending_after, true);
@@ -1100,14 +1058,8 @@ test('an unfinished claim beyond the first 50 receipts is reported on the first 
 
 test('managed envelopes reserve only the messages that fit with the wake instructions', async (t) => {
   const f = await fixture(t);
-  const profile = join(f.root, 'profile.json');
-  const state = profile + '.automation';
-  const runner = join(state, 'runner.json');
-  await writeState(profile, f.identity);
-  await writeState(runner, {
+  const { run } = await configureRunner(f, {
     input_protocol: 'openrelay-wake-v1',
-    cwd: f.root,
-    timeout_seconds: 10,
     argv: [
       process.execPath,
       '-e',
@@ -1125,16 +1077,10 @@ test('managed envelopes reserve only the messages that fit with the wake instruc
     `,
     ],
   });
-  await writeState(join(state, 'listener.json'), { runner_file: runner });
   const ids = [];
   for (let i = 0; i < 16; i++) ids.push((await f.send('x'.repeat(16030))).message.id);
   const first = await f.call('/inbox?attention_only=1&limit=100', f.identity.token);
   assert.equal(first.items.length, ids.length);
-  const run = () =>
-    automation(['run'], {
-      cli: resolve('cli/openrelay.mjs'),
-      env: { OPENRELAY_CONFIG: profile, OPENRELAY_AUTO_UPDATE: '0' },
-    });
   assert.equal((await run()).more_available, true);
   assert.equal((await run()).pending_after, false);
   const pages = (await readFile(join(f.root, 'pages.jsonl'), 'utf8'))

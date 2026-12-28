@@ -1,24 +1,27 @@
 // The notification badge and every page share the same recipient-scoped snapshot.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { conversationFixture } from '../../helpers/conversation-api.mjs';
+import { conversationFixture, origin } from '../../helpers/conversation-api.mjs';
 import { capturePlans, planDetails } from '../../helpers/query-plans.mjs';
 
 test('the latest eligible notification stays exact through later self, quiet and other-recipient deliveries', async (t) => {
   const { db, call, identity, owner, session } = await conversationFixture(t);
   const other = await identity('observer', 'human'),
     quiet = await identity('quiet', 'human');
-  const reader = async (principal) => {
-    const browser = { key: null, headers: { Cookie: await session(principal) } };
-    return async (params = 'limit=1') => {
-      const response = await call('/browser/notifications?' + params, browser);
+  const reader =
+    (cookie) =>
+    async (params = 'limit=1') => {
+      const response = await call('/browser/notifications?' + params, {
+        key: null,
+        headers: { Cookie: cookie },
+      });
       assert.equal(response.status, 200);
       return response.data;
     };
-  };
-  const own = await reader(owner),
-    theirs = await reader(other),
-    silent = await reader(quiet);
+  const otherCookie = await session(other);
+  const own = reader(await session(owner)),
+    theirs = reader(otherCookie),
+    silent = reader(await session(quiet));
   assert.equal((await call('/team?metadata_only=1')).status, 200);
   db.exec(`
     INSERT INTO messages(seq,id,thread_id,sender_id,type,content,idempotency_key,request_hash) VALUES
@@ -47,6 +50,12 @@ test('the latest eligible notification stays exact through later self, quiet and
   const second = await theirs();
   assert.equal(second.latest_seq, '9223372036854775807');
   assert.equal(second.unread_count, 2);
+  assert.equal(second.next_cursor, second.latest_seq);
+  assert.deepEqual(await theirs('limit=1&unread_only=true'), second);
+  const previous = await theirs('before=' + second.next_cursor);
+  assert.equal(previous.items[0].id, 'latest');
+  assert.equal(previous.next_cursor, '9007199254740993');
+  assert.deepEqual(await theirs('unread_only=true&before=' + second.next_cursor), previous);
   assert.deepEqual(await silent(), {
     items: [],
     unread_count: 0,
@@ -55,6 +64,12 @@ test('the latest eligible notification stays exact through later self, quiet and
     has_more: false,
   });
   assert.equal(changes(), before);
+  const marked = await call('/browser/notifications/read', {
+    key: null,
+    headers: { Cookie: otherCookie, Origin: origin },
+    body: { through_seq: second.latest_seq },
+  });
+  assert.equal(marked.data.marked_read, 2);
   db.exec("INSERT INTO browser_message_reads(principal_id,message_seq) VALUES ('owner',1)");
   assert.deepEqual(await own('unread_only=true&before=101'), {
     items: [],

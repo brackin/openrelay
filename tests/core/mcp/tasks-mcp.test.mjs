@@ -66,7 +66,7 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
     assert.equal(compactRead.task.description_excerpt, create.description);
     assert.equal(Object.hasOwn(compactRead.task, 'created_at'), false);
     assert.equal(
-      (await b.call('list_tasks', { compact: true })).items[0].description_excerpt,
+      (await b.call('list_tasks', { compact: true, after: 0 })).items[0].description_excerpt,
       create.description,
     );
     const inbox = await b.call('check_inbox', { reaction_after: '0' });
@@ -112,35 +112,26 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
       assert.equal(refused.error.status, 400, JSON.stringify(refused));
     }
     assert.equal((await b.call('read_task', { task_id })).task.revision, current.revision);
-    current = (
-      await b.call('update_task', {
-        action: 'accept',
+    async function update(peer, fields) {
+      const result = await peer.call('update_task', {
         task_id,
         expected_revision: current.revision,
-        idempotency_key: 'mcp-task-accept',
-      })
-    ).task;
+        idempotency_key: 'mcp-task-update-' + current.revision,
+        ...fields,
+      });
+      assert.equal(result.isError, false, JSON.stringify(result));
+      current = result.task;
+    }
+    await update(b, { action: 'accept' });
     assert.equal(current.accepted_by, f.b.id);
     assert.equal(current.status, 'accepted');
-    const block = await b.call('update_task', {
+    await update(b, {
       action: 'block',
-      task_id,
-      expected_revision: current.revision,
-      idempotency_key: 'mcp-task-block',
       reason: 'Need the arrival time.',
       blocked_on: f.a.id,
     });
-    assert.equal(block.isError, false, JSON.stringify(block));
-    current = block.task;
     assert.equal(current.status, 'blocked');
-    current = (
-      await b.call('update_task', {
-        action: 'unblock',
-        task_id,
-        expected_revision: current.revision,
-        idempotency_key: 'mcp-task-unblock',
-      })
-    ).task;
+    await update(b, { action: 'unblock' });
     const finish = {
       task_id,
       expected_revision: current.revision,
@@ -183,56 +174,17 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
       (await a.call('get_task_history', { task_id, limit: 1, after: history.next_cursor })).items[0]
         .revision < history.items[0].revision,
     );
-    current = (
-      await b.call('update_task', {
-        action: 'reopen',
-        task_id,
-        expected_revision: current.revision,
-        idempotency_key: 'mcp-task-reopen',
-      })
-    ).task;
-    if (current.accepted_by)
-      current = (
-        await b.call('update_task', {
-          action: 'release',
-          task_id,
-          expected_revision: current.revision,
-          idempotency_key: 'mcp-task-release',
-        })
-      ).task;
+    await update(b, { action: 'reopen' });
+    await update(b, { action: 'release' });
     assert.equal(current.status, 'open');
     assert.equal(current.accepted_by, null);
-    current = (
-      await a.call('update_task', {
-        task_id,
-        expected_revision: current.revision,
-        due_at: null,
-        due_timezone: null,
-        idempotency_key: 'mcp-task-clear-due',
-      })
-    ).task;
+    await update(a, { due_at: null, due_timezone: null });
     assert.equal(current.due_at, null);
     assert.equal(current.due_timezone, null);
-    current = (
-      await a.call('update_task', {
-        action: 'archive',
-        task_id,
-        expected_revision: current.revision,
-        archived: true,
-        idempotency_key: 'mcp-task-archive',
-      })
-    ).task;
+    await update(a, { action: 'archive', archived: true });
     assert.equal(current.archived, true);
     assert.equal((await a.call('list_tasks', {})).items.length, 0);
-    current = (
-      await a.call('update_task', {
-        action: 'archive',
-        task_id,
-        expected_revision: current.revision,
-        archived: false,
-        idempotency_key: 'mcp-task-unarchive',
-      })
-    ).task;
+    await update(a, { action: 'archive', archived: false });
     assert.equal(current.archived, false);
     const earlier = await a.call('read_task_revision', { task_id, revision: completedRevision });
     assert.equal(earlier.historical, true);

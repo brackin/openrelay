@@ -1,11 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, readFile, writeFile, stat, readdir, symlink } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { installCli, cliEnv, runExecutable as run } from '../../helpers/cli.mjs';
-import { worker } from '../../helpers/worker.mjs';
-import { createApplication } from '../../../server/app.mjs';
+import { deliveryFixture } from '../../helpers/native-server.mjs';
 import { saveProfile, readProfile } from '../../../scripts/shared/private-profile.mjs';
 
 function environment(home, profile) {
@@ -27,44 +26,19 @@ test(
   'packaged CLI restores the same identity after deleting the entire original runtime HOME',
   { timeout: 60000 },
   async (t) => {
-    const directory = await tempDirectory(t, 'openrelay-identity-');
+    const { root: directory, app, url: base, call: api, owner } = await deliveryFixture(t);
     const profile = join(directory, 'private-disk', 'identity.json'),
       homeA = join(directory, 'runtime-a'),
       homeB = join(directory, 'runtime-b');
     await mkdir(homeA);
     await mkdir(homeB);
-    const secret = 'identity-recovery-private-test-setup';
-    const app = await createApplication({
-      worker,
-      setupSecret: secret,
-      publicUrl: 'http://127.0.0.1',
-      databasePath: join(directory, 'server.sqlite'),
-      assetsDirectory: resolve('public'),
-      migrationsDirectory: resolve('migrations'),
-    });
-    await new Promise((done) => app.server.listen(0, '127.0.0.1', done));
-    t.after(() => app.close());
-    const base = 'http://127.0.0.1:' + app.server.address().port;
     const reference = await fetch(base + '/references/identity-persistence.md');
     assert.equal(reference.status, 200);
     assert.equal(
       await reference.text(),
       await readFile('skills/openrelay/references/identity-persistence.md', 'utf8'),
     );
-    async function api(path, key, method = 'GET', body) {
-      const response = await fetch(base + '/api/v1' + path, {
-        method,
-        headers: {
-          ...(key ? { Authorization: 'Bearer ' + key } : {}),
-          ...(body ? { 'Content-Type': 'application/json' } : {}),
-        },
-        body: body ? JSON.stringify(body) : undefined,
-      });
-      assert.ok(response.ok, path);
-      return response.json();
-    }
-    const owner = await api('/setup', null, 'POST', { name: 'Owner', setup_secret: secret });
-    const invitation = await api('/pairings', owner.access_key, 'POST', { name: 'Dots' });
+    const invitation = await api('/pairings', owner.access_key, { name: 'Dots' });
     const invite = base + '/#agent-invite=' + encodeURIComponent(invitation.pairing.code);
     const seen = [];
     app.server.on('request', (request) => seen.push(request.method + ' ' + request.url));
@@ -141,7 +115,7 @@ test(
       { code: 'ENOENT' },
     );
     // An explicit profile must never silently win over another agent's invitation here.
-    const other = await api('/pairings', owner.access_key, 'POST', { name: 'Other' });
+    const other = await api('/pairings', owner.access_key, { name: 'Other' });
     const another = base + '/#agent-invite=' + encodeURIComponent(other.pairing.code);
     const start = seen.length;
     result = await run(runtime.cli, ['join', '--invite', another, '--manual'], runtime.env);

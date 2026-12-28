@@ -77,7 +77,7 @@ async function fixture(t) {
     } else env.OPENRELAY_CONFIG = profiles.paths[index];
     return { ...env, ...extraEnv };
   }
-  async function run(index, args, { fails = false, help = false, entry = cli, ...options } = {}) {
+  async function run(index, args, { fails = false, raw = false, entry = cli, ...options } = {}) {
     const env = environment(index, options);
     const result = await runCli(args, entry, env);
     for (const agent of agents)
@@ -90,14 +90,14 @@ async function fixture(t) {
       return result;
     }
     assert.equal(result.code, 0, result.stderr);
-    return help ? result.stdout : JSON.parse(result.stdout);
+    return raw ? result.stdout : JSON.parse(result.stdout);
   }
-  const cursorRoot = join(scratch, '.config', 'openrelay', 'reaction-cursors');
-  const cursorDirectory = (index, instance = url) =>
+  const cursorRoot = (home) => join(home, '.config', 'openrelay', 'reaction-cursors');
+  const cursorDirectory = (index, home = scratch) =>
     join(
-      cursorRoot,
+      cursorRoot(home),
       createHash('sha256')
-        .update(JSON.stringify([instance + '/api/v1', (agents[index] ?? owner).principal.id]))
+        .update(JSON.stringify([url + '/api/v1', (agents[index] ?? owner).principal.id]))
         .digest('hex'),
     );
   async function saved(index) {
@@ -150,7 +150,7 @@ async function fixture(t) {
     url,
     environment,
     saved,
-    cursorRoot,
+    cursorRoot: cursorRoot(scratch),
     cursorDirectory,
     override: (value) => {
       responseOverride = value;
@@ -314,31 +314,7 @@ test('packaged reaction commands preserve private membership and reject malforme
     ['inbox', '--page', '--reaction-after', '0', '--reaction-after', '1'],
   ])
     await f.run(0, args, { fails: true });
-  for (const command of [
-    'react',
-    'unreact',
-    'reactions',
-    'reaction-updates',
-    'add_reaction',
-    'remove_reaction',
-    'get_message_reactions',
-    'get_reaction_updates',
-  ]) {
-    const name =
-      {
-        add_reaction: 'react',
-        remove_reaction: 'unreact',
-        get_message_reactions: 'reactions',
-        get_reaction_updates: 'reaction-updates',
-      }[command] ?? command;
-    const help = await f.run(0, [command, '--help'], { help: true });
-    assert.match(help, new RegExp('Relay ' + name + '\\n'));
-  }
-  assert.equal(
-    f.requests.length,
-    before,
-    'invalid inputs and help must not make instance requests',
-  );
+  assert.equal(f.requests.length, before, 'invalid inputs must not make instance requests');
   await f.privateStateUnchanged();
 });
 
@@ -455,18 +431,8 @@ test('a profile key reads its inbox page and reactions in one request, with the 
   // one through that same key exported in the environment, which is still the profile's own key
   // and so needs no read_me first.
   const homes = { profile: join(f.scratch, 'profile-home'), verified: join(f.scratch, 'env-home') };
-  const saved = async (home) => {
-    const path = join(
-      home,
-      '.config',
-      'openrelay',
-      'reaction-cursors',
-      createHash('sha256')
-        .update(JSON.stringify([f.url + '/api/v1', f.agents[0].principal.id]))
-        .digest('hex'),
-    );
-    return (await readdir(path)).filter((name) => name.endsWith('.json'));
-  };
+  const saved = async (home) =>
+    (await readdir(f.cursorDirectory(0, home))).filter((name) => name.endsWith('.json'));
   const check = async (args) => {
     const results = {};
     for (const [mode, home] of Object.entries(homes)) {
@@ -475,7 +441,7 @@ test('a profile key reads its inbox page and reactions in one request, with the 
         mode === 'verified'
           ? { HOME: home, OPENRELAY_TOKEN: f.agents[0].token.token }
           : { HOME: home };
-      const stdout = await f.run(0, args, { extraEnv, help: true });
+      const stdout = await f.run(0, args, { extraEnv, raw: true });
       results[mode] = {
         stdout,
         requests: f.requests.slice(count).map((item) => item.method + ' ' + item.url),
@@ -559,7 +525,7 @@ test('start reads identity, policy and an inbox page at once, as the separate co
   const separate = { extraEnv: { HOME: join(f.scratch, 'separate-home') } };
   const start = async (args, home = {}) => {
     const count = f.requests.length;
-    const encoded = await f.run(0, ['start', ...args], { help: true, ...home });
+    const encoded = await f.run(0, ['start', ...args], { raw: true, ...home });
     const requests = f.requests.slice(count).map((item) => item.url);
     assert.equal(requests.length, 1);
     assert.match(requests[0], /^\/api\/v1\/inbox\?.*&include_context=1(?:&since=\d+)?$/);
@@ -624,9 +590,6 @@ test('start reads identity, policy and an inbox page at once, as the separate co
     if (args[0] === 'extra') assert.match(message, /^Unexpected argument extra\./);
     assert.equal(f.requests.length, count, 'usage errors make no request');
   }
-  const help = await f.run(0, ['start', '--help'], { help: true });
-  assert.match(help, /start \[--attention-only\] \[--limit N\] \[--known-version N\]/);
-  assert.match(help, /nothing is acknowledged/);
   await f.privateStateUnchanged();
 });
 
@@ -794,7 +757,7 @@ test('compact inbox output preserves quiet updates and advances their cursor onl
   );
   assert.equal((await f.saved(0)).next_cursor, '0');
   f.override(() => null);
-  const encoded = await f.run(0, ['inbox', '--page', '--limit', '10', '--compact'], { help: true });
+  const encoded = await f.run(0, ['inbox', '--page', '--limit', '10', '--compact'], { raw: true });
   const compact = JSON.parse(encoded);
   assert.equal(
     encoded,

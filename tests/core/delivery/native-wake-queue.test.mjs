@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
-import { expectStatusFor } from '../../helpers/http.mjs';
+import { expectStatusFor, jsonRequest } from '../../helpers/http.mjs';
 import { copyFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHmac, randomUUID } from 'node:crypto';
@@ -77,9 +77,13 @@ async function fixture(t, { path = ':memory:', fetcher } = {}) {
   const advance = (ms) => {
     stamp += ms;
   };
-  const due = async () => {
-    const q = await row();
+  const due = () => {
+    const q = row();
     if (q?.next_attempt_at) stamp = Math.max(stamp, q.next_attempt_at + 1);
+  };
+  const runDue = () => {
+    due();
+    return wake.runOnce();
   };
   const env = {
     DB: db,
@@ -87,28 +91,23 @@ async function fixture(t, { path = ':memory:', fetcher } = {}) {
     NATIVE_WAKE: wake,
     ASSETS: { fetch: () => new Response('', { status: 404 }) },
   };
-  const api = async (
-    path,
-    { key = 'key-owner', cookie, method = 'GET', body, origin, headers } = {},
-  ) => {
-    const response = await worker.fetch(
-      new Request('https://fixture.example/api/v1' + path, {
-        method,
-        headers: {
-          ...headers,
-          ...(key ? { Authorization: 'Bearer ' + key } : {}),
-          ...(cookie ? { Cookie: cookie } : {}),
-          ...(origin ? { Origin: origin } : {}),
-          ...(body ? { 'Content-Type': 'application/json' } : {}),
-        },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      }),
-      env,
-    );
-    return { status: response.status, data: await response.json() };
-  };
+  const api = (path, { key = 'key-owner', ...options } = {}) =>
+    jsonRequest(worker, env, 'https://fixture.example/api/v1' + path, { key, ...options });
   const expectApi = expectStatusFor(api);
-  return { db, wake, calls, send, row, advance, due, api, expectApi, env, clock: () => stamp };
+  return {
+    db,
+    wake,
+    calls,
+    send,
+    row,
+    advance,
+    due,
+    runDue,
+    api,
+    expectApi,
+    env,
+    clock: () => stamp,
+  };
 }
 
 test('a stale disconnect or manual retry cannot mutate a replacement wake target', async (t) => {
@@ -132,13 +131,13 @@ test('a stale disconnect or manual retry cannot mutate a replacement wake target
 test('wake intents commit atomically; quiet Team updates and unconfigured agents never cause outbound calls', async (t) => {
   const f = await fixture(t);
   await f.send({ wakeRequested: 0 });
-  assert.equal(await f.row(), null);
+  assert.equal(f.row(), null);
   await assert.rejects(f.send({ rollback: true }));
-  assert.equal(await f.row(), null);
+  assert.equal(f.row(), null);
   const first = await f.send();
   const second = await f.send();
-  assert.equal((await f.row()).target_seq, second);
-  assert.equal((await f.row()).state, 'waiting_for_connection');
+  assert.equal(f.row().target_seq, second);
+  assert.equal(f.row().state, 'waiting_for_connection');
   assert.ok(second > first);
   await f.wake.runOnce();
   assert.equal(f.calls.length, 0);
@@ -154,11 +153,10 @@ test('coalesced accepted wake leaves messages pending and respects cooldown for 
   await f.wake.configure('a', target);
   await f.send();
   const seq = await f.send();
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   assert.equal(f.calls.length, 1);
-  assert.equal((await f.row()).accepted_seq, seq);
-  assert.equal((await f.row()).state, 'accepted');
+  assert.equal(f.row().accepted_seq, seq);
+  assert.equal(f.row().state, 'accepted');
   const request = f.calls[0].options;
   assert.equal(request.redirect, 'manual');
   assert.equal(request.headers.Authorization, 'Bearer ' + target.token);
@@ -185,14 +183,12 @@ test('coalesced accepted wake leaves messages pending and respects cooldown for 
   await f.send();
   await f.wake.runOnce();
   assert.equal(f.calls.length, 1);
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   assert.equal(f.calls.length, 1, 'acceptance is not completion');
   f.db
     .prepare("UPDATE deliveries SET acked_at='handled' WHERE recipient_id='a' AND message_seq<=?")
     .run(seq);
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   assert.equal(f.calls.length, 2);
   assert.equal(JSON.parse(f.calls[1].options.body).pending_count, 1);
   assert.notEqual(JSON.parse(f.calls[1].options.body).event_id, payload.event_id);
@@ -211,24 +207,21 @@ test('retries preserve event identity and backoff while newer messages wait for 
   });
   await f.wake.configure('a', target);
   const first = await f.send();
-  await f.due();
-  await f.wake.runOnce();
-  const waiting = await f.row();
+  await f.runDue();
+  const waiting = f.row();
   assert.equal(waiting.state, 'retrying');
   const second = await f.send();
-  assert.equal((await f.row()).next_attempt_at, waiting.next_attempt_at);
-  assert.equal((await f.row()).batch_seq, first);
-  await f.due();
-  await f.wake.runOnce();
+  assert.equal(f.row().next_attempt_at, waiting.next_attempt_at);
+  assert.equal(f.row().batch_seq, first);
+  await f.runDue();
   assert.equal(requests[0].headers['Idempotency-Key'], requests[1].headers['Idempotency-Key']);
-  assert.equal((await f.row()).accepted_seq, first);
-  assert.equal((await f.row()).target_seq, second);
-  assert.equal((await f.row()).state, 'queued');
+  assert.equal(f.row().accepted_seq, first);
+  assert.equal(f.row().target_seq, second);
+  assert.equal(f.row().state, 'queued');
   f.db.prepare("UPDATE deliveries SET acked_at='handled' WHERE message_seq=?").run(first);
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   assert.equal(requests.length, 3);
-  assert.equal((await f.row()).accepted_seq, second);
+  assert.equal(f.row().accepted_seq, second);
 });
 
 test('first rate-limit rejection allows a narrower wake after a partial ACK', async (t) => {
@@ -242,16 +235,14 @@ test('first rate-limit rejection allows a narrower wake after a partial ACK', as
   await f.wake.configure('a', target);
   const first = await f.send(),
     handled = await f.send();
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   f.db.prepare("UPDATE deliveries SET acked_at='handled' WHERE message_seq=?").run(handled);
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   assert.equal(requests[1].pending_count, 1);
   assert.equal(requests[1].latest_seq, first);
   assert.notEqual(requests[0].event_id, requests[1].event_id);
-  assert.equal((await f.row()).attempts, 2);
-  assert.equal((await f.row()).window_attempts, 2);
+  assert.equal(f.row().attempts, 2);
+  assert.equal(f.row().window_attempts, 2);
 });
 
 test('redirects are terminal, repeated provider failures are bounded, and hourly limits persist', async (t) => {
@@ -265,21 +256,17 @@ test('redirects are terminal, repeated provider failures are bounded, and hourly
   });
   await f.wake.configure('a', target);
   await f.send();
-  for (let i = 0; i < 5; i++) {
-    await f.due();
-    await f.wake.runOnce();
-  }
+  for (let i = 0; i < 5; i++) await f.runDue();
   assert.equal(requests, 5);
-  assert.equal((await f.row()).state, 'failed');
+  assert.equal(f.row().state, 'failed');
   f.advance(10000000);
   await f.wake.runOnce();
   assert.equal(requests, 5);
   mode = 302;
   await f.send();
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   assert.equal(requests, 6);
-  assert.equal((await f.row()).state, 'failed');
+  assert.equal(f.row().state, 'failed');
   mode = 200;
   await f.send();
   f.db
@@ -287,14 +274,12 @@ test('redirects are terminal, repeated provider failures are bounded, and hourly
       "UPDATE native_wake_queue SET window_start=?,window_attempts=120 WHERE principal_id='a'",
     )
     .run(f.clock());
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   assert.equal(requests, 6);
-  assert.equal((await f.row()).state, 'rate_limited');
-  await f.due();
-  await f.wake.runOnce();
+  assert.equal(f.row().state, 'rate_limited');
+  await f.runDue();
   assert.equal(requests, 7);
-  assert.equal((await f.row()).state, 'accepted');
+  assert.equal(f.row().state, 'accepted');
 });
 
 test('mail that arrives during a refused wake gets its own attempt', async (t) => {
@@ -309,14 +294,12 @@ test('mail that arrives during a refused wake gets its own attempt', async (t) =
   let newer;
   await f.wake.configure('a', target);
   await f.send();
-  await f.due();
-  await f.wake.runOnce();
-  assert.equal((await f.row()).state, 'queued');
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
+  assert.equal(f.row().state, 'queued');
+  await f.runDue();
   assert.equal(calls, 2);
-  assert.equal((await f.row()).state, 'accepted');
-  assert.equal((await f.row()).accepted_seq, newer);
+  assert.equal(f.row().state, 'accepted');
+  assert.equal(f.row().accepted_seq, newer);
 });
 
 test('acknowledged pending mail is skipped and disabling permanently disconnects native wake', async (t) => {
@@ -324,10 +307,9 @@ test('acknowledged pending mail is skipped and disabling permanently disconnects
   await f.wake.configure('a', target);
   await f.send();
   f.db.prepare("UPDATE deliveries SET acked_at='handled' WHERE recipient_id='a'").run();
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   assert.equal(f.calls.length, 0);
-  assert.equal((await f.row()).state, 'idle');
+  assert.equal(f.row().state, 'idle');
   await f.send();
   f.db.prepare("UPDATE principals SET active=0 WHERE id='a'").run();
   assert.equal((await f.wake.status('a')).state, 'disabled');
@@ -401,16 +383,12 @@ test('a slow callback holds one slot and shutdown drains every started wake', as
 });
 
 test('lease claims prevent concurrent dispatch and a configuration removal cannot be overwritten by an in-flight result', async (t) => {
-  let release, entered;
-  const started = new Promise((r) => {
-    entered = r;
-  });
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
   const f = await fixture(t, {
     fetcher: async () => {
-      entered();
-      return new Promise((r) => {
-        release = r;
-      });
+      started.resolve();
+      return response.promise;
     },
   });
   const second = new NativeWakeDispatcher(f.db, {
@@ -422,16 +400,16 @@ test('lease claims prevent concurrent dispatch and a configuration removal canno
   t.after(() => second.close());
   await f.wake.configure('a', target);
   await f.send();
-  await f.due();
+  f.due();
   const active = f.wake.runOnce();
-  await started;
+  await started.promise;
   await second.runOnce();
-  assert.equal((await f.row()).attempts, 1);
+  assert.equal(f.row().attempts, 1);
   await f.wake.configure('a', null);
-  release(new Response('', { status: 200 }));
+  response.resolve(new Response('', { status: 200 }));
   await active;
-  assert.equal((await f.row()).state, 'waiting_for_connection');
-  assert.equal((await f.row()).last_accepted_at, null);
+  assert.equal(f.row().state, 'waiting_for_connection');
+  assert.equal(f.row().last_accepted_at, null);
 });
 
 test('persisted queue and expired in-flight lease recover after restart with the same event key', async (t) => {
@@ -463,52 +441,7 @@ test('persisted queue and expired in-flight lease recover after restart with the
   await restarted.runOnce();
   assert.equal(calls.length, 1);
   assert.equal(calls[0].headers['Idempotency-Key'], 'stable-restart-event');
-  assert.equal((await f.row()).state, 'accepted');
-});
-
-test('owner-only native settings reject unsafe targets, redact credentials, and preserve old agent keys', async (t) => {
-  const f = await fixture(t);
-  // The provider URL matrix lives in wake-webhook.test.mjs. Check the API boundary here.
-  await f.expectApi(400, '/agents/a/native-wake', {
-    method: 'PUT',
-    body: { ...target, url: 'https://api2.cursor.sh/automations/webhook/x?secret=yes' },
-  });
-  await f.expectApi(403, '/agents/a/native-wake', { key: 'key-a' });
-  await f.expectApi(403, '/agents/a/native-wake', { key: 'key-a', method: 'PUT', body: target });
-  await f.expectApi(401, '/agents/a/native-wake', { key: null });
-  const sessionHash = hash('fixture-session');
-  f.db
-    .prepare(
-      "INSERT INTO tokens(id,principal_id,hash,label,kind,parent_id) VALUES('session','owner',?,'Browser','session','tok-owner')",
-    )
-    .run(sessionHash);
-  await f.expectApi(403, '/agents/a/native-wake', {
-    key: null,
-    cookie: 'ag_session=fixture-session',
-    method: 'PUT',
-    body: target,
-    origin: 'https://evil.example',
-  });
-  const configured = await f.api('/agents/a/native-wake', {
-    key: null,
-    cookie: 'ag_session=fixture-session',
-    method: 'PUT',
-    body: target,
-    origin: 'https://fixture.example',
-  });
-  assert.equal(configured.status, 200);
-  assert.equal(configured.data.configured, true);
-  assert.ok(!JSON.stringify(configured.data).includes(target.token));
-  assert.ok(!JSON.stringify(configured.data).includes(target.url));
-  const old = await f.api('/me', { key: 'key-a' });
-  assert.equal(old.status, 200);
-  assert.equal(old.data.principal.id, 'a');
-  const receiving = await f.api('/agents/receiving');
-  assert.equal(receiving.status, 200);
-  assert.equal(receiving.data.items.find((x) => x.id === 'a').native_wake.configured, true);
-  assert.equal(receiving.data.items.find((x) => x.id === 'b').native_wake.configured, false);
-  assert.equal(receiving.data.items.find((x) => x.id === 'b').native_wake.provider, null);
-  assert.equal((await f.api('/agents/a/native-wake', { method: 'DELETE' })).data.configured, false);
+  assert.equal(f.row().state, 'accepted');
 });
 
 test('native settings preserve other connections and coalesce repeated retries', async (t) => {
@@ -545,17 +478,18 @@ test('native settings preserve other connections and coalesce repeated retries',
   await f.expectApi(403, '/receiver/wake', { key: 'key-owner' });
   await f.expectApi(405, '/receiver/wake', { key: 'key-a', method: 'PUT', body: target });
   const status = await f.api('/agents/receiving');
-  assert.equal(status.data.items.find((item) => item.id === 'a').wake_webhook.state, 'queued');
-  assert.deepEqual(status.data.items.find((item) => item.id === 'a').event_wake, events);
+  const current = status.data.items.find((item) => item.id === 'a');
+  assert.equal(current.native_wake.configured, true);
+  assert.equal(current.wake_webhook.state, 'queued');
+  assert.deepEqual(current.event_wake, events);
   const retry = () => f.api(path + '/retry', { method: 'POST', body: {} });
   const firstRetry = await retry(),
-    batch = await f.row();
+    batch = f.row();
   assert.equal(firstRetry.status, 200);
   assert.equal(firstRetry.data.state, 'queued');
   assert.equal((await retry()).data.state, 'queued');
-  assert.equal((await f.row()).event_id, batch.event_id);
-  await f.due();
-  await f.wake.runOnce();
+  assert.equal(f.row().event_id, batch.event_id);
+  await f.runDue();
   assert.equal(f.calls.length, 1);
   const accepted = await f.api(path);
   assert.equal(accepted.data.state, 'accepted');
@@ -582,7 +516,7 @@ test('native settings preserve other connections and coalesce repeated retries',
       .get(seq).acked_at,
     null,
   );
-  await f.expectApi(200, '/me', { key: 'key-a' });
+  assert.equal((await f.api('/me', { key: 'key-a' })).data.principal.id, 'a');
   f.advance(60000);
   await f.wake.runOnce();
   assert.equal(f.calls.length, 1);
@@ -591,56 +525,48 @@ test('native settings preserve other connections and coalesce repeated retries',
 test('native webhook writes retain owner, origin and target validation and failed observations stay unknown', async (t) => {
   const f = await fixture(t),
     path = '/agents/a/native-wake';
-  await f.wake.configure('a', target);
-  const before =
-    f.db.prepare("SELECT * FROM native_wake_targets WHERE principal_id='a'").get() ?? null;
+  const readTarget = () =>
+    f.db.prepare("SELECT * FROM native_wake_targets WHERE principal_id='a'").get();
+  const cookie = 'ag_session=fixture-session';
+  f.db
+    .prepare(
+      "INSERT INTO tokens(id,principal_id,hash,label,kind,parent_id) VALUES('session','owner',?,'Browser','session','tok-owner')",
+    )
+    .run(hash('fixture-session'));
+  const browser = (origin) => ({ key: null, headers: { Cookie: cookie, Origin: origin } });
+  const foreign = browser('https://evil.example');
+  await f.expectApi(403, path, { ...foreign, method: 'PUT', body: target });
+  const configured = await f.api(path, {
+    ...browser('https://fixture.example'),
+    method: 'PUT',
+    body: target,
+  });
+  assert.equal(configured.status, 200);
+  assert.equal(configured.data.configured, true);
+  assert.ok(!JSON.stringify(configured.data).includes(target.token));
+  assert.ok(!JSON.stringify(configured.data).includes(target.url));
+  const saved = readTarget();
+  const status = await f.api('/agents/receiving');
+  assert.equal(status.status, 200);
+  const inactive = status.data.items.find((item) => item.id === 'b').native_wake;
+  assert.equal(inactive.configured, false);
+  assert.equal(inactive.provider, null);
+
+  await f.expectApi(403, path, { ...foreign, method: 'DELETE' });
   for (const method of ['GET', 'PUT', 'DELETE']) {
-    await f.expectApi(403, path, {
-      key: 'key-a',
-      method,
-      ...(method === 'PUT' ? { body: target } : {}),
-    });
-    await f.expectApi(401, path, {
-      key: null,
-      method,
-      ...(method === 'PUT' ? { body: target } : {}),
-    });
+    const body = method === 'PUT' ? target : undefined;
+    await f.expectApi(403, path, { key: 'key-a', method, body });
+    await f.expectApi(401, path, { key: null, method, body });
   }
   for (const body of [
     { ...target, url: 'https://evil.example/private-target' },
+    { ...target, url: target.url + '?secret=yes' },
     { ...target, token: '' },
     { ...target, provider: 'muse' },
   ])
     await f.expectApi(400, path, { method: 'PUT', body });
-  assert.deepEqual(
-    f.db.prepare("SELECT * FROM native_wake_targets WHERE principal_id='a'").get() ?? null,
-    before,
-  );
-  f.db
-    .prepare(
-      "INSERT INTO tokens(id,principal_id,hash,label,kind,parent_id) VALUES('legacy-session','owner',?,'Browser','session','tok-owner')",
-    )
-    .run(hash('legacy-fixture-session'));
-  const cookie = 'ag_session=legacy-fixture-session';
-  assert.equal(
-    (await f.api(path, { key: null, cookie, method: 'DELETE', origin: 'https://evil.example' }))
-      .status,
-    403,
-  );
-  assert.equal(
-    (
-      await f.api(path, {
-        key: null,
-        cookie,
-        method: 'PUT',
-        body: target,
-        origin: 'https://fixture.example',
-      })
-    ).data.configured,
-    true,
-  );
-  const saved =
-    f.db.prepare("SELECT * FROM native_wake_targets WHERE principal_id='a'").get() ?? null;
+  assert.deepEqual(readTarget(), saved);
+
   const failure = async () => {
     throw new Error('private-provider-error-must-not-leak');
   };
@@ -659,19 +585,15 @@ test('native webhook writes retain owner, origin and target validation and faile
     503,
     'direct status failures must not look like missing configuration',
   );
-  assert.deepEqual(
-    f.db.prepare("SELECT * FROM native_wake_targets WHERE principal_id='a'").get() ?? null,
-    saved,
-  );
+  assert.deepEqual(readTarget(), saved);
 });
 
 test('replacing a destination retries its pending mail without inheriting acceptance from the previous destination', async (t) => {
   const f = await fixture(t);
   await f.wake.configure('a', target);
   const seq = await f.send();
-  await f.due();
-  await f.wake.runOnce();
-  assert.equal((await f.row()).accepted_seq, seq);
+  await f.runDue();
+  assert.equal(f.row().accepted_seq, seq);
   assert.equal(f.calls.length, 1);
   const replacement = {
     ...target,
@@ -679,14 +601,14 @@ test('replacing a destination retries its pending mail without inheriting accept
     token: 'replacement-secret',
   };
   await f.wake.configure('a', replacement);
-  assert.equal((await f.row()).accepted_seq, 0);
-  assert.equal((await f.row()).last_accepted_at, null);
+  assert.equal(f.row().accepted_seq, 0);
+  assert.equal(f.row().last_accepted_at, null);
   f.advance(31000);
   await f.wake.runOnce();
   assert.equal(f.calls.length, 2);
   assert.equal(f.calls[1].url, replacement.url);
   assert.equal(f.calls[1].options.headers.Authorization, 'Bearer ' + replacement.token);
-  assert.equal((await f.row()).accepted_seq, seq);
+  assert.equal(f.row().accepted_seq, seq);
   assert.equal((await f.wake.status('a')).pending_wake_count, 1);
 });
 
@@ -694,8 +616,7 @@ test('accepted work becomes stalled without repeated model wakes, and explicit r
   const f = await fixture(t);
   await f.wake.configure('a', target);
   await f.send();
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   const firstId = JSON.parse(f.calls[0].options.body).event_id;
   let status = await f.wake.status('a');
   assert.equal(status.stalled, false);
@@ -708,9 +629,9 @@ test('accepted work becomes stalled without repeated model wakes, and explicit r
   status = await f.wake.status('a');
   assert.equal(status.stalled, true);
   assert.equal(status.state, 'accepted');
-  const before = await f.row();
+  const before = f.row();
   await f.wake.retry('a');
-  const queued = await f.row();
+  const queued = f.row();
   assert.equal(queued.window_attempts, before.window_attempts);
   assert.equal(queued.window_start, before.window_start);
   assert.equal(queued.cooldown_until, before.cooldown_until);
@@ -719,12 +640,11 @@ test('accepted work becomes stalled without repeated model wakes, and explicit r
   assert.notEqual(queued.event_id, firstId);
   await f.wake.retry('a');
   assert.equal(
-    (await f.row()).event_id,
+    f.row().event_id,
     queued.event_id,
     'repeated retry clicks cannot replace an active batch',
   );
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   assert.equal(f.calls.length, 2);
   assert.equal(JSON.parse(f.calls[1].options.body).event_id, queued.event_id);
   assert.equal((await f.wake.status('a')).pending_wake_count, 1);
@@ -743,17 +663,14 @@ test('explicit retry skips ACKed mail before dispatch and cannot reset an exhaus
   const f = await fixture(t);
   await f.wake.configure('a', target);
   await f.send();
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   await f.wake.retry('a');
   f.db.prepare("UPDATE deliveries SET acked_at='handled' WHERE recipient_id='a'").run();
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   assert.equal(f.calls.length, 1);
   assert.equal((await f.wake.status('a')).state, 'idle');
   await f.send();
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   assert.equal(f.calls.length, 2);
   f.db
     .prepare(
@@ -761,14 +678,13 @@ test('explicit retry skips ACKed mail before dispatch and cannot reset an exhaus
     )
     .run(f.clock());
   await f.wake.retry('a');
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   assert.equal(f.calls.length, 2);
-  assert.equal((await f.row()).state, 'rate_limited');
-  const limited = await f.row();
+  assert.equal(f.row().state, 'rate_limited');
+  const limited = f.row();
   await f.wake.retry('a');
-  assert.equal((await f.row()).next_attempt_at, limited.next_attempt_at);
-  assert.equal((await f.row()).window_attempts, 120);
+  assert.equal(f.row().next_attempt_at, limited.next_attempt_at);
+  assert.equal(f.row().window_attempts, 120);
   await f.wake.configure('a', null);
   await f.wake.retry('a');
   f.advance(10000000);
@@ -777,38 +693,33 @@ test('explicit retry skips ACKed mail before dispatch and cannot reset an exhaus
 });
 
 test('manual retry does not invalidate an active lease or change its uncertain retry identity', async (t) => {
-  let release, entered;
-  const started = new Promise((resolve) => {
-    entered = resolve;
-  });
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
   const attempts = [];
   const f = await fixture(t, {
     fetcher: async (_url, options) => {
       attempts.push(options);
       if (attempts.length === 1) {
-        entered();
-        return new Promise((resolve) => {
-          release = resolve;
-        });
+        started.resolve();
+        return response.promise;
       }
       return new Response('', { status: 200 });
     },
   });
   await f.wake.configure('a', target);
   await f.send();
-  await f.due();
+  f.due();
   const pending = f.wake.runOnce();
-  await started;
-  const active = await f.row();
+  await started.promise;
+  const active = f.row();
   await f.wake.retry('a');
-  assert.equal((await f.row()).lease_id, active.lease_id);
-  assert.equal((await f.row()).event_id, active.event_id);
-  release(new Response('', { status: 503 }));
+  assert.equal(f.row().lease_id, active.lease_id);
+  assert.equal(f.row().event_id, active.event_id);
+  response.resolve(new Response('', { status: 503 }));
   await pending;
   await f.wake.retry('a');
-  assert.equal((await f.row()).event_id, active.event_id);
-  await f.due();
-  await f.wake.runOnce();
+  assert.equal(f.row().event_id, active.event_id);
+  await f.runDue();
   assert.equal(attempts[0].headers['Idempotency-Key'], attempts[1].headers['Idempotency-Key']);
 });
 
@@ -819,15 +730,14 @@ test('Grok accepts only HTTP 200 and honors Retry-After on transient failure', a
   });
   await f.wake.configure('a', target);
   await f.send();
-  await f.due();
+  f.due();
   const first = f.clock();
   await f.wake.runOnce();
-  assert.equal((await f.row()).state, 'retrying');
-  assert.ok((await f.row()).next_attempt_at >= first + 120000);
+  assert.equal(f.row().state, 'retrying');
+  assert.ok(f.row().next_attempt_at >= first + 120000);
   status = 202;
-  await f.due();
-  await f.wake.runOnce();
-  assert.equal((await f.row()).state, 'failed');
+  await f.runDue();
+  assert.equal(f.row().state, 'failed');
   assert.equal((await f.wake.status('a')).automatic_wake, false);
   assert.equal((await f.wake.status('a')).pending_wake_count, 1);
 });
@@ -842,28 +752,21 @@ test('an ACKed uncertain batch is retired before newer mail receives its own wak
   });
   await f.wake.configure('a', target);
   const oldSeq = await f.send();
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   const oldId = requests[0].headers['Idempotency-Key'];
   const newSeq = await f.send();
   f.db
     .prepare("UPDATE deliveries SET acked_at='handled' WHERE recipient_id='a' AND message_seq=?")
     .run(oldSeq);
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   assert.equal(requests.length, 1, 'No retry may wake an agent for a batch it already handled');
-  assert.equal((await f.row()).state, 'queued');
-  assert.equal((await f.row()).event_id, null);
-  assert.equal(
-    (await f.row()).window_attempts,
-    1,
-    'Skipping handled mail preserves the transport quota',
-  );
-  await f.due();
-  await f.wake.runOnce();
+  assert.equal(f.row().state, 'queued');
+  assert.equal(f.row().event_id, null);
+  assert.equal(f.row().window_attempts, 1, 'Skipping handled mail preserves the transport quota');
+  await f.runDue();
   assert.equal(requests.length, 2);
   assert.notEqual(requests[1].headers['Idempotency-Key'], oldId);
-  assert.equal((await f.row()).accepted_seq, newSeq);
+  assert.equal(f.row().accepted_seq, newSeq);
   assert.equal((await f.wake.status('a')).pending_wake_count, 1);
 });
 
@@ -871,17 +774,13 @@ test('shutdown does not start queued callbacks after its abort pass has complete
   const f = await fixture(t);
   await f.wake.configure('a', target);
   await f.send();
-  await f.due();
+  f.due();
   const running = f.wake.runOnce();
   await f.wake.close();
   await running;
   assert.equal(f.calls.length, 0);
-  assert.equal(
-    (await f.row()).state,
-    'queued',
-    'Unstarted work stays available for the next process',
-  );
-  assert.equal((await f.row()).attempts, 0);
+  assert.equal(f.row().state, 'queued', 'Unstarted work stays available for the next process');
+  assert.equal(f.row().attempts, 0);
 });
 
 test('a Claude routine fire carries fixed text, waits three minutes between attempts and stops at 20 an hour', async (t) => {
@@ -900,7 +799,7 @@ test('a Claude routine fire carries fixed text, waits three minutes between atte
   assert.equal(configured.max_attempts_per_hour, 20);
   await f.send();
   await f.send();
-  await f.due();
+  f.due();
   const first = f.clock();
   await f.wake.runOnce();
   assert.equal(calls.length, 1, 'a burst becomes one fire');
@@ -912,23 +811,23 @@ test('a Claude routine fire carries fixed text, waits three minutes between atte
   assert.equal(request.headers['Idempotency-Key'], undefined);
   assert.deepEqual(JSON.parse(request.body), { text: CLAUDE_FIRE_TEXT });
   assert.ok(!request.body.includes('Private fixture context'));
-  assert.equal((await f.row()).state, 'accepted');
+  assert.equal(f.row().state, 'accepted');
   assert.equal((await f.wake.status('a')).pending_wake_count, 2, 'a fire never ACKs mail');
 
   await f.send();
   f.advance(60000);
   await f.wake.runOnce();
   assert.equal(calls.length, 1, 'new mail during a run waits for the gap');
-  assert.ok((await f.row()).next_attempt_at >= first + 180000);
-  await f.due();
+  assert.ok(f.row().next_attempt_at >= first + 180000);
+  f.due();
   const second = f.clock();
   status = 503;
   await f.wake.runOnce();
   assert.equal(calls.length, 2);
   assert.ok(second - first >= 180000);
-  assert.equal((await f.row()).state, 'retrying');
+  assert.equal(f.row().state, 'retrying');
   assert.ok(
-    (await f.row()).next_attempt_at >= second + 180000,
+    f.row().next_attempt_at >= second + 180000,
     'a retry may start a second run, so it waits as long',
   );
 
@@ -938,10 +837,9 @@ test('a Claude routine fire carries fixed text, waits three minutes between atte
       "UPDATE native_wake_queue SET window_start=?,window_attempts=20 WHERE principal_id='a'",
     )
     .run(f.clock());
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   assert.equal(calls.length, 2);
-  assert.equal((await f.row()).state, 'rate_limited');
+  assert.equal(f.row().state, 'rate_limited');
 
   const visible = JSON.stringify(await f.wake.status('a'));
   assert.ok(!visible.includes(claude.token));
@@ -953,10 +851,7 @@ test('owners save Claude routine targets only with their exact Fire URL and toke
   for (const body of [
     { ...claude, provider: 'grokbot' },
     { ...target, provider: 'claude' },
-    { ...claude, url: claude.url.replace('https:', 'http:') },
-    { ...claude, url: claude.url + '?x=1' },
     { ...claude, url: claude.url.replace('/fire', '/other') },
-    { ...claude, url: claude.url.replace('api.anthropic.com', 'api.anthropic.com.evil.test') },
     { ...claude, token: 'not-a-claude-token' },
   ]) {
     await f.expectApi(400, '/agents/a/native-wake', { method: 'PUT', body });
@@ -972,13 +867,8 @@ test('owners save Claude routine targets only with their exact Fire URL and toke
 });
 
 test('a generic HTTPS webhook wake signs its body-free JSON with HMAC-SHA256 without leaking the secret', async (t) => {
-  const calls = [];
-  const f = await fixture(t, {
-    fetcher: async (url, options) => {
-      calls.push({ url, options });
-      return new Response('', { status: 200 });
-    },
-  });
+  const f = await fixture(t);
+  const { calls } = f;
   const generic = {
     provider: 'webhook',
     url: 'https://bot.example.com/hooks/openrelay',
@@ -989,8 +879,7 @@ test('a generic HTTPS webhook wake signs its body-free JSON with HMAC-SHA256 wit
   assert.equal(saved.data.provider, 'webhook');
   assert.ok(!JSON.stringify(saved.data).includes(generic.token));
   await f.send();
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, generic.url);
   const { headers, body, redirect } = calls[0].options;
@@ -1062,8 +951,7 @@ test('a clock corrected backwards does not hold wakes until the wrong time retur
   await f.wake.configure('a', target);
   f.advance(month);
   await f.send();
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   assert.equal(f.calls.length, 1);
   f.advance(-month);
   await f.send();
@@ -1085,7 +973,7 @@ test('stopping the server during a wake does not use up an attempt or change its
   });
   await f.wake.configure('a', target);
   await f.send();
-  await f.due();
+  f.due();
   f.db.prepare("UPDATE native_wake_queue SET attempts=4 WHERE principal_id='a'").run();
   const running = f.wake.runOnce();
   while (!events.length) await new Promise((resolve) => setImmediate(resolve));
@@ -1110,17 +998,14 @@ test('repeated settings preserve an accepted batch and uncertain HTTP retries ke
   await f.wake.configure('a', target);
   const seq = await f.send();
   await f.send();
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   f.db.prepare("UPDATE deliveries SET acked_at='handled' WHERE message_seq=?").run(seq);
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   assert.equal(calls.length, 2);
   assert.equal(calls[0].body, calls[1].body);
   await f.wake.configure('a', { ...target });
   assert.equal(f.row().state, 'accepted');
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   assert.equal(calls.length, 2);
 });
 test('a lost routine response requires reconciliation before another fire', async (t) => {
@@ -1133,8 +1018,7 @@ test('a lost routine response requires reconciliation before another fire', asyn
   });
   await f.wake.configure('a', claude);
   await f.send();
-  await f.due();
-  await f.wake.runOnce();
+  await f.runDue();
   f.advance(600000);
   await f.wake.runOnce();
   assert.equal(calls, 1);

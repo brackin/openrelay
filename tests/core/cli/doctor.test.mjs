@@ -26,34 +26,48 @@ function options(overrides = {}) {
     ...overrides,
   };
 }
-test('doctor is read-only and distinguishes connection from native/manual receiving', async () => {
-  const calls = [];
-  const settings = options();
-  const report = await doctor({
-    ...settings,
-    request: async (target, { signal, ...rest }) => {
-      assert.deepEqual(rest, {});
-      assert.equal(signal.aborted, false);
-      assert.equal(target.method, 'GET');
-      calls.push(target.path);
-      return settings.request(target);
-    },
-  });
-  assert.deepEqual(calls, ['/me', '/status', '/probe', '/receiver/wake']);
-  assert.equal(report.connected, true);
-  assert.equal(report.pending, true);
-  assert.equal(report.state, 'connected_manual_or_external');
-  assert.equal(report.receiving.verified, false);
-  assert.ok(!JSON.stringify(report).includes('private-fixture'));
-  assert.equal(report.client.version, '0.1.56-chat-polish.1');
-  assert.equal(report.client.executable, 'openrelay-client.mjs');
-  assert.equal(report.client.distribution, 'standalone');
-  assert.ok(!JSON.stringify(report).includes('/private/agent-host'));
-  assert.deepEqual(report.features.mcp_host, {
-    tool_catalog: 'not_inspected',
-    event_subscription: 'not_inspected',
-  });
-});
+test(
+  'doctor runs its four read-only checks together and reports manual receiving in order',
+  { timeout: 3000 },
+  async () => {
+    const calls = [],
+      pending = [];
+    const settings = options();
+    const report = await doctor({
+      ...settings,
+      request(target, { signal, ...rest }) {
+        calls.push({ method: target.method, path: target.path, aborted: signal.aborted, ...rest });
+        const { promise, resolve } = Promise.withResolvers();
+        // Hold all four reads and answer in reverse order. A serial client cannot finish.
+        pending.push(() => resolve(settings.request(target)));
+        if (pending.length === 4) for (const answer of pending.reverse()) answer();
+        return promise;
+      },
+    });
+    assert.deepEqual(
+      calls,
+      ['/me', '/status', '/probe', '/receiver/wake'].map((path) => ({
+        method: 'GET',
+        path,
+        aborted: false,
+      })),
+    );
+    assert.equal(JSON.stringify(report), JSON.stringify(await doctor(settings)));
+    assert.equal(report.connected, true);
+    assert.equal(report.pending, true);
+    assert.equal(report.state, 'connected_manual_or_external');
+    assert.equal(report.receiving.verified, false);
+    assert.ok(!JSON.stringify(report).includes('private-fixture'));
+    assert.equal(report.client.version, '0.1.56-chat-polish.1');
+    assert.equal(report.client.executable, 'openrelay-client.mjs');
+    assert.equal(report.client.distribution, 'standalone');
+    assert.ok(!JSON.stringify(report).includes('/private/agent-host'));
+    assert.deepEqual(report.features.mcp_host, {
+      tool_catalog: 'not_inspected',
+      event_subscription: 'not_inspected',
+    });
+  },
+);
 test('a rejected identity cancels the other doctor reads without starting listener checks', async () => {
   const cancelled = [];
   const result = await doctor(
@@ -72,31 +86,6 @@ test('a rejected identity cancels the other doctor reads without starting listen
   );
   assert.equal(result.connected, false);
   assert.deepEqual(cancelled, ['/status', '/probe', '/receiver/wake']);
-});
-test('doctor sends its four reads together and reports them in the usual order', async () => {
-  const settings = options();
-  const expected = await doctor(settings);
-  const started = [];
-  let allStarted;
-  const together = new Promise((done) => (allStarted = done));
-  const report = await doctor({
-    ...settings,
-    request: async (target) => {
-      started.push(target.path);
-      if (started.length === 4) allStarted();
-      // Each read waits for all four to start, so reads sent one by one would time out.
-      let timer;
-      await Promise.race([
-        together,
-        new Promise((_, fail) => (timer = setTimeout(() => fail(new Error('sent alone')), 2000))),
-      ]).finally(() => clearTimeout(timer));
-      // The last read sent answers first: the report must not depend on which answer arrives first.
-      await new Promise((done) => setTimeout(done, 10 * (4 - started.indexOf(target.path))));
-      return settings.request(target);
-    },
-  });
-  assert.deepEqual(started, ['/me', '/status', '/probe', '/receiver/wake']);
-  assert.equal(JSON.stringify(report), JSON.stringify(expected));
 });
 test('missing credentials, conflicting overrides and mismatched identities do not report connected', async () => {
   for (const overrides of [

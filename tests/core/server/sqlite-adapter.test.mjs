@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { migrate, openDatabase, tx } from '../../../server/sqlite.mjs';
+import { ignoreInternalWrites, migrate, openDatabase, tx } from '../../../server/sqlite.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { importSource } from '../../../scripts/build/source-bundle.mjs';
 
@@ -15,19 +15,12 @@ function database(t) {
 }
 const plain = (rows) => rows.map((row) => ({ ...row }));
 
-test('the connection enforces foreign keys', (t) => {
-  const db = database(t);
-  db.exec(
-    'CREATE TABLE items(id INTEGER PRIMARY KEY); CREATE TABLE history(item_id INTEGER REFERENCES items(id));',
-  );
-  assert.throws(() => db.prepare('INSERT INTO history VALUES(999)').run(), /FOREIGN KEY/);
-});
-
-test('a transaction commits every write, including trigger changes, or none of them', (t) => {
+test('transactions enforce foreign keys and roll back failed writes and triggers', (t) => {
   const db = database(t);
   db.exec(`CREATE TABLE items(id INTEGER PRIMARY KEY, title TEXT UNIQUE);
     CREATE TABLE history(item_id INTEGER REFERENCES items(id), title TEXT);
     CREATE TRIGGER item_created AFTER INSERT ON items BEGIN INSERT INTO history VALUES(new.id,new.title); END;`);
+  assert.throws(() => db.prepare('INSERT INTO history(item_id) VALUES(999)').run(), /FOREIGN KEY/);
   const ids = tx(db, () => [
     db.prepare("INSERT INTO items(title) VALUES ('One') RETURNING id").get().id,
     db.prepare("INSERT INTO items(title) VALUES ('Two') RETURNING id").get().id,
@@ -125,7 +118,7 @@ test('summary reuse stops at scope changes, transactions, local and external wri
     other.close();
     db.close();
   });
-  db.exec('CREATE TABLE counts(n); INSERT INTO counts VALUES(1)');
+  db.exec('CREATE TABLE counts(n); INSERT INTO counts VALUES(1); CREATE TABLE outbox(n)');
   let reads = 0;
   const read = lastSummary((conn, viewer, topic) => {
     reads++;
@@ -133,7 +126,10 @@ test('summary reuse stops at scope changes, transactions, local and external wri
   });
   assert.deepEqual(read(db, 'a'), ['a', undefined, 1]);
   read(db, 'a');
-  assert.equal(reads, 1);
+  const queued = db.prepare('INSERT INTO outbox VALUES(1)').run();
+  ignoreInternalWrites(db, Number(queued.changes));
+  read(db, 'a');
+  assert.equal(reads, 1, 'internal outbox writes keep the summary warm');
   assert.deepEqual(read(db, 'b', 'topic'), ['b', 'topic', 1]);
   assert.deepEqual(read(db, 'b'), ['b', undefined, 1]);
   read(other, 'b');

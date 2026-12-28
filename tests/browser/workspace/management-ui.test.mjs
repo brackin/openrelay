@@ -70,16 +70,16 @@ browserTest(
     );
     await page.locator('.access-keys summary').click();
     await page.locator('#create-key').click();
-    await page.locator('#field-label').fill('Browser regression device');
+    const label = page.getByLabel('Key label');
+    await label.fill('k'.repeat(120));
+    assert.equal(await label.inputValue(), 'k'.repeat(80));
     await page.locator('#modal-submit').click();
     await page.waitForFunction(
       () => document.querySelector('#modal-title').textContent === 'Save your new key',
     );
-    assert.match(await page.locator('#field-secret').inputValue(), /^agt_/);
+    assert.match(await page.getByLabel('Access key', { exact: true }).inputValue(), /^agt_\S+$/);
     await page.locator('#modal-submit').click();
-    await page.waitForFunction(() =>
-      document.querySelector('#token-list').textContent.includes('Browser regression device'),
-    );
+    await page.locator('#token-list', { hasText: 'k'.repeat(80) }).waitFor();
     assert.equal(
       await page.locator('#principal-grid .principal-card').count(),
       0,
@@ -446,7 +446,7 @@ test('two clicks while creating a private invite issue only one link', async (t)
     button.click();
     button.click();
   });
-  await page.locator('#field-secret').waitFor();
+  await page.getByLabel('Invitation link').waitFor();
   await waitForAppIdle(page);
   assert.equal(invites, 1);
 });

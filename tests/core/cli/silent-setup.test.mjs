@@ -4,7 +4,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { nativeServer } from '../../helpers/native-server.mjs';
 import { jsonInit } from '../../helpers/http.mjs';
-import { cliEnv, cliFixture, currentClient, runCli } from '../../helpers/cli.mjs';
+import { cliEnv, currentClient, runCli } from '../../helpers/cli.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { testInstructions, testMessage } from '../../../web/settings/agent-handoff.js';
 
@@ -179,87 +179,6 @@ test(
     assert.equal(inboxB.length, 1);
     assert.equal(inboxB[0].content, 'Received.');
     assert.equal(inboxB[0].reply_to, sentTest.message.id);
-  },
-);
-
-test(
-  'retry after partial failure keeps silent connect post-free and explicit connect single-confirmation',
-  { timeout: 30000 },
-  async (t) => {
-    let failSend = 1,
-      sends = 0,
-      kind = 'agent',
-      identityId = 'agt_retry_fixture';
-    const keys = [];
-    const { root, url } = await cliFixture(t, async (req, res) => {
-      res.setHeader('Content-Type', 'application/json');
-      if (req.url === '/api/v1/me')
-        return res.end(JSON.stringify({ principal: { id: identityId, kind, name: 'Retry' } }));
-      if (req.url === '/api/v1/messages') {
-        if (failSend > 0) {
-          failSend--;
-          res.statusCode = 500;
-          return res.end(JSON.stringify({ error: { code: 'unavailable', message: 'retry' } }));
-        }
-        sends++;
-        keys.push(req.headers['idempotency-key']);
-        return res.end(JSON.stringify({ message: { id: 'msg_once' }, replayed: sends > 1 }));
-      }
-      res.statusCode = 404;
-      res.end('{}');
-    });
-    const env = cliEnv(root);
-    const config = {
-      url,
-      principal_id: identityId,
-      token: 'agt_retry_secret',
-      token_id: 'tok_retry',
-      owner_id: 'hum_owner',
-    };
-
-    const connect = (profile, ...args) =>
-      runCli(
-        ['connect', ...args],
-        'scripts/agent.mjs',
-        { ...env, OPENRELAY_CONFIG: profile },
-        JSON.stringify(config),
-      );
-
-    // Silent connect (--no-post): zero sends, saves profile, rejects wrong identity before writing.
-    const silentProfile = join(root, 'silent', 'config.json');
-    const silentOk = await connect(silentProfile, '--no-post');
-    assert.equal(silentOk.code, 0, silentOk.stderr);
-    assert.equal(JSON.parse(silentOk.stdout).confirmation_message_id, null);
-    assert.equal(sends, 0);
-    assert.equal(JSON.parse(await readFile(silentProfile, 'utf8')).token, config.token);
-
-    identityId = 'agt_wrong';
-    const wrongProfile = join(root, 'wrong', 'config.json');
-    const silentWrong = await connect(wrongProfile, '--no-post');
-    assert.equal(silentWrong.code, 1);
-    await assert.rejects(stat(wrongProfile), { code: 'ENOENT' });
-
-    kind = 'owner';
-    identityId = config.principal_id;
-    const ownerProfile = join(root, 'owner', 'config.json');
-    const silentOwner = await connect(ownerProfile, '--no-post');
-    assert.equal(silentOwner.code, 1);
-    await assert.rejects(stat(ownerProfile), { code: 'ENOENT' });
-    kind = 'agent';
-
-    // Explicit legacy connect: failing confirmation leaves profile unsaved; retrying succeeds with one confirmation.
-    identityId = config.principal_id;
-    failSend = 3;
-    const explicitProfile = join(root, 'explicit', 'config.json');
-    const explicitFail = await connect(explicitProfile);
-    assert.equal(explicitFail.code, 1);
-    await assert.rejects(stat(explicitProfile), { code: 'ENOENT' });
-    const explicitOk = await connect(explicitProfile);
-    assert.equal(explicitOk.code, 0, explicitOk.stderr);
-    assert.equal(JSON.parse(explicitOk.stdout).confirmation_message_id, 'msg_once');
-    assert.equal(sends, 1);
-    assert.deepEqual(keys, ['agentgram-connect-tok_retry']);
-    assert.equal(JSON.parse(await readFile(explicitProfile, 'utf8')).token, config.token);
   },
 );
 

@@ -1,11 +1,11 @@
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { expectStatus, jsonInit } from '../../helpers/http.mjs';
 import { nativeServer } from '../../helpers/native-server.mjs';
 import { BrowserEventsService } from '../../../server/sse-hub.mjs';
 
 const origin = 'http://127.0.0.1';
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function fixture(t, options = {}) {
   const {
@@ -33,6 +33,18 @@ async function fixture(t, options = {}) {
     const response = await request(path, options);
     assert.ok(response.ok, path + ': ' + response.status);
     return response.json();
+  }
+  async function mcp(sender, name, args = {}) {
+    const response = await fetch(
+      base + '/mcp',
+      jsonInit({
+        key: sender.token.token,
+        headers: { Accept: 'application/json, text/event-stream' },
+        body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+      }),
+    );
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).result.isError ?? false, false);
   }
   const owner = await api('/setup', { body: { name: 'Owner', setup_secret: setup } });
   const agent = await api('/agents', { key: owner.access_key, body: { name: 'Muse' } });
@@ -98,7 +110,7 @@ async function fixture(t, options = {}) {
     assert.deepEqual(await next('ready'), { type: 'ready', data: {} });
     return { events, next, abort, finished };
   }
-  return { app, api, request, base, owner, agent, peer, cookie, stream };
+  return { app, api, request, mcp, owner, agent, peer, cookie, stream };
 }
 
 test('native SSE accepts only a matching human cookie and same-origin request', async (t) => {
@@ -186,30 +198,11 @@ test('native streams recheck revoked sessions and expire idle sessions on their 
 test('MCP sends and profile updates invalidate browsers through the same native transport', async (t) => {
   const f = await fixture(t),
     stream = await f.stream();
-  const response = await fetch(f.base + '/mcp', {
-    method: 'POST',
-    headers: {
-      Authorization: 'Bearer ' + f.agent.token.token,
-      'Content-Type': 'application/json',
-      Accept: 'application/json, text/event-stream',
-    },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'tools/call',
-      params: {
-        name: 'send_message',
-        arguments: {
-          thread_id: 'thr_team',
-          content: 'A message sent through MCP',
-          idempotency_key: 'native-stream-mcp-send',
-        },
-      },
-    }),
+  await f.mcp(f.agent, 'send_message', {
+    thread_id: 'thr_team',
+    content: 'A message sent through MCP',
+    idempotency_key: 'native-stream-mcp-send',
   });
-  assert.equal(response.status, 200);
-  const result = await response.json();
-  assert.equal(result.result.isError ?? false, false);
   assert.deepEqual(await stream.next('change'), { type: 'change', data: {} });
   await f.api('/principals/' + f.agent.principal.id, {
     key: f.owner.access_key,
@@ -250,21 +243,7 @@ test('an agent picking up a request and then replying each invalidate browsers a
   assert.ok(Number(picked.reads) > Number(before.reads), 'a pickup advances the reads cursor');
   // A pickup over MCP is the same first retrieval.
   await quiet();
-  const mcp = await fetch(f.base + '/mcp', {
-    method: 'POST',
-    headers: {
-      Authorization: 'Bearer ' + f.peer.token.token,
-      'Content-Type': 'application/json',
-      Accept: 'application/json, text/event-stream',
-    },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'tools/call',
-      params: { name: 'check_inbox', arguments: {} },
-    }),
-  });
-  assert.equal((await mcp.json()).result.isError ?? false, false);
+  await f.mcp(f.peer, 'check_inbox');
   assert.deepEqual(await stream.next('change'), { type: 'change', data: {} }, 'MCP pickup');
   assert.deepEqual(await working(), [['thr_team', ['Muse', 'Grok']]]);
   await quiet();
@@ -287,7 +266,7 @@ test('native shutdown closes open event streams before waiting for HTTP handlers
     stream = await f.stream();
   await Promise.race([
     f.app.close(),
-    delay(1000).then(() => {
+    delay(1000, undefined, { ref: false }).then(() => {
       throw new Error('SSE blocked graceful shutdown');
     }),
   ]);
@@ -330,15 +309,9 @@ test('browser event service coalesces bursts, shares session validation and boun
 
 test('an invalidation arriving during authorization is delivered after the in-flight broadcast', async (t) => {
   const service = new BrowserEventsService({ debounceMs: 1000 });
-  let release,
-    block = false,
-    entered;
-  const started = new Promise((resolve) => {
-    entered = resolve;
-  });
-  const gate = new Promise((resolve) => {
-    release = resolve;
-  });
+  let block = false;
+  const { promise: started, resolve: entered } = Promise.withResolvers();
+  const { promise: gate, resolve: release } = Promise.withResolvers();
   t.after(async () => {
     release();
     await service.close();

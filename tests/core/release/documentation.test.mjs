@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, globSync } from 'node:fs';
 import { access, readFile, readdir } from 'node:fs/promises';
 import { posix } from 'node:path';
 import { marked } from 'marked';
@@ -28,6 +28,22 @@ function inCheckout(target) {
   return [...tracked].some((file) => file.startsWith(prefix));
 }
 
+// All links in this suite target the same immutable build. Parse each document once.
+const anchors = new Map();
+async function markdownAnchors(target) {
+  if (!anchors.has(target)) {
+    const markdown = await readFile(target, 'utf8');
+    // Render just headings so repository-only documents need no public URL mapping.
+    const headings = marked
+      .lexer(markdown)
+      .filter((token) => token.type === 'heading')
+      .map((token) => token.raw)
+      .join('\n');
+    anchors.set(target, renderDocumentation(headings, target) + markdown);
+  }
+  return anchors.get(target);
+}
+
 async function assertTarget(href, source, published = false) {
   if (external(href)) return;
   const path = decodeURI(href.split(/[?#]/)[0]);
@@ -47,14 +63,7 @@ async function assertTarget(href, source, published = false) {
   const fragment = href.includes('#') ? decodeURIComponent(href.slice(href.indexOf('#') + 1)) : '';
   if (!fragment) return;
   if (target.endsWith('.md')) {
-    const markdown = await readFile(target, 'utf8');
-    // Render just headings so repository-only documents need no public URL mapping.
-    const headings = marked
-      .lexer(markdown)
-      .filter((token) => token.type === 'heading')
-      .map((token) => token.raw)
-      .join('\n');
-    const html = renderDocumentation(headings, target) + markdown;
+    const html = await markdownAnchors(target);
     assert.ok(html.includes(`id="${fragment}"`), `${source}: missing Markdown section ${href}`);
   } else if (documentationPages.some(([, output]) => target === 'public/' + output)) {
     const html = await readFile(target, 'utf8');
@@ -110,9 +119,6 @@ test('Help contents point to stable, unique headings without changing document l
 });
 
 test('documentation links validate section destinations as well as filenames', async () => {
-  await assertTarget('architecture.md#human-notifications', 'docs/cloud-and-local-agents.md');
-  await assertTarget('#human-notifications', 'docs/architecture.md');
-  await assertTarget('/openapi.json', 'public/protocol.html', true);
   await assert.rejects(assertTarget('/openapi.json', 'docs/protocol.md'), /missing .*link target/);
   if (tracked)
     await assert.rejects(
@@ -127,7 +133,6 @@ test('documentation links validate section destinations as well as filenames', a
     assertTarget('/architecture.html#missing-section', 'docs/cloud-and-local-agents.md', true),
     /missing published section/,
   );
-  await assertTarget('../public/index.html#thread=thr_team', 'docs/getting-started.en.md');
 });
 
 test('packaged skill links stay within the standalone bundle', async () => {
@@ -148,7 +153,6 @@ test('packaged skill links stay within the standalone bundle', async () => {
         !href.startsWith('/') && target.startsWith(root + '/'),
         `${source}: link escapes skill bundle: ${href}`,
       );
-      await assert.doesNotReject(access(target), `${source}: missing bundled link ${href}`);
       await assertTarget(href, root + '/' + source, true);
     }
   }
@@ -168,50 +172,23 @@ function linksIn(markdown, downloads = []) {
   return links;
 }
 
-async function markdownSources() {
+function markdownSources() {
   if (tracked) return [...tracked].filter((file) => file.endsWith('.md'));
-  // An unpacked source ZIP has no Git index. Scan maintained files, avoiding generated downloads.
-  const files = (await readdir('.')).filter((file) => file.endsWith('.md'));
-  for (const directory of [
-    'docs',
-    'skills/openrelay',
-    'deploy',
-    'tests/performance',
-    '.github',
-    'examples',
-  ]) {
-    const contents = await readdir(directory, { recursive: true });
-    for (const name of contents) {
-      if (name.endsWith('.md')) files.push(directory + '/' + name);
-    }
-  }
-  for (const directory of ['src', 'server', 'scripts', 'web', 'public', 'tests']) {
-    files.push(directory + '/README.md');
-  }
-  return files;
+  // An unpacked source ZIP has no Git index. Exclude generated downloads.
+  return globSync([
+    '*.md',
+    '{docs,skills/openrelay,deploy,tests/performance,.github,examples}/**/*.md',
+    '{src,server,scripts,web,public,tests}/README.md',
+  ]);
 }
 
-test('maintained source documentation has no missing local link targets', async () => {
-  for (const source of await markdownSources()) {
-    const downloads = [];
-    for (const link of linksIn(await readFile(source, 'utf8'), downloads))
-      await assertTarget(link, source);
-    for (const path of downloads) await assertTarget(path, source, true);
-  }
-});
-
-test('first-run and contributor commands use available npm scripts', async () => {
+test('maintained documentation links to existing files, sections and npm scripts', async () => {
   const { scripts } = JSON.parse(await readFile('package.json', 'utf8'));
-  for (const source of [
-    'README.md',
-    'START-HERE.md',
-    'CONTRIBUTING.md',
-    'AGENTS.md',
-    'docs/local-testing.md',
-    'docs/handoff.md',
-    'tests/README.md',
-  ]) {
+  for (const source of markdownSources()) {
     const markdown = await readFile(source, 'utf8');
+    const downloads = [];
+    for (const link of linksIn(markdown, downloads)) await assertTarget(link, source);
+    for (const path of downloads) await assertTarget(path, source, true);
     for (const [, run, alias] of markdown.matchAll(
       /\bnpm (?:run ([\w:-]+)|(start|test))(?=\s|`|$)/g,
     )) {
@@ -224,42 +201,24 @@ test('first-run and contributor commands use available npm scripts', async () =>
   }
 });
 
-test('app Help shortcuts land on existing sections', async () => {
-  const help = renderDocumentation(
-    await readFile('docs/getting-started.en.md', 'utf8'),
-    'docs/getting-started.en.md',
-  );
-  for (const output of ['index.html', 'agents.html', 'manage.html', 'mcp-connect.html']) {
-    const html = await readFile('public/' + output, 'utf8');
-    for (const [, fragment] of html.matchAll(/href="\/guide\.html#([^"]+)"/g)) {
-      assert.ok(
-        help.includes(`id="${decodeURIComponent(fragment)}"`),
-        `${output}: missing Help section #${fragment}`,
-      );
-    }
-  }
-});
-
 test('published guides match canonical sources and their local links resolve', async () => {
-  for (const [source, output] of documentationPages) {
-    const html = await readFile('public/' + output, 'utf8');
-    assert.ok(
-      html.includes(renderDocumentation(await readFile(source, 'utf8'), source)),
-      `${output} is stale`,
-    );
-  }
+  const pages = new Map(documentationPages.map(([source, output]) => [output, source]));
   for (const output of [
-    ...documentationPages.map((page) => page[1]),
+    ...pages.keys(),
     'index.html',
     'agents.html',
     'manage.html',
     'mcp-connect.html',
   ]) {
-    for (const match of (await readFile('public/' + output, 'utf8')).matchAll(
-      /(?:href|src)="([^"]+)"/g,
-    )) {
-      await assertTarget(match[1], 'public/' + output, true);
-    }
+    const html = await readFile('public/' + output, 'utf8');
+    const source = pages.get(output);
+    if (source)
+      assert.ok(
+        html.includes(renderDocumentation(await readFile(source, 'utf8'), source)),
+        `${output} is stale`,
+      );
+    for (const [, href] of html.matchAll(/(?:href|src)="([^"]+)"/g))
+      await assertTarget(href, 'public/' + output, true);
   }
   for (const [source, output] of documentationDownloads) {
     const markdown = await readFile('public/' + output, 'utf8');

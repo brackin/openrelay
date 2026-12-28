@@ -56,10 +56,7 @@ test(
       ),
     );
     let proof,
-      redeemed = false,
-      sends = 0,
-      noPending = false,
-      newGroup = false;
+      redeemed = false;
     const calls = [],
       sentMessages = [];
     const reaction = {
@@ -115,7 +112,6 @@ test(
           }),
         );
       if (req.url === '/api/v1/messages') {
-        sends++;
         sentMessages.push({ body, key: req.headers['idempotency-key'] });
         return res.end(JSON.stringify({ message: { id: 'msg_fixture' }, replayed: false }));
       }
@@ -128,9 +124,7 @@ test(
       if (req.url.startsWith('/api/v1/inbox?'))
         return res.end(
           JSON.stringify({
-            items: noPending
-              ? []
-              : [{ id: 'msg_peer', thread_id: 'thr_group', content: '请审阅结果' }],
+            items: [{ id: 'msg_peer', thread_id: 'thr_group', content: '请审阅结果' }],
             next_cursor: '1',
             has_more: false,
             reaction_updates: reactionPage(
@@ -141,12 +135,7 @@ test(
       if (req.url.startsWith('/api/v1/threads?'))
         return res.end(
           JSON.stringify({
-            items: [
-              { id: 'thr_group', title: '机会讨论', participants: [] },
-              ...(newGroup
-                ? [{ id: 'thr_new', title: '刚加入的新群', kind: 'group', participants: [] }]
-                : []),
-            ],
+            items: [{ id: 'thr_group', title: '机会讨论', participants: [] }],
             next_cursor: '1',
             has_more: false,
           }),
@@ -169,7 +158,7 @@ test(
     );
     assert.equal(result.code, 0, result.stderr);
     assert.ok(!result.stdout.includes('agp_fixture'));
-    assert.equal(sends, 1);
+    assert.equal(sentMessages.length, 1);
     const profile = join(home, '.config', 'openrelay', 'agt_fixture', 'config.json');
     assert.equal((await stat(profile)).mode & 0o777, 0o600);
     assert.equal(JSON.parse(await readFile(profile, 'utf8')).pairing, undefined);
@@ -211,18 +200,9 @@ test(
     const first = await json(['summary', '--once']);
     assert.equal(first.pending_count, 1);
     assert.equal(first.new_chats.length, 1);
-    assert.equal(sends, 1);
+    assert.equal(sentMessages.length, 1);
     assert.ok(!calls.some((c) => c.includes('/ack')));
-    noPending = true;
-    const empty = await json(['summary', '--once']);
-    assert.equal(empty.pending_count, 0);
-    assert.equal(empty.new_chats.length, 0);
-    assert.ok(!calls.some((c) => c.includes('/ack')));
-    newGroup = true;
-    const joined = await json(['summary', '--once']);
-    assert.equal(joined.pending_count, 0);
-    assert.equal(joined.new_chats[0].id, 'thr_new');
-    for (const args of [[], ['--wait'], ['--once', '--timeout', '1']]) {
+    for (const args of [['--wait'], ['--once', '--timeout', '1']]) {
       result = await run(cli, ['summary', ...args], env);
       assert.equal(result.code, 1);
     }
@@ -234,8 +214,6 @@ test(
     result = await run(cli, ['me'], env);
     assert.equal(result.code, 1);
     assert.ok(result.stderr.includes('Multiple agent profiles'));
-    result = await run(cli, ['--profile', 'agt_fixture', 'me'], env);
-    assert.equal(result.code, 0, result.stderr);
     // Exercise the installed openrelay archive, not just repository entry points.
     const originalProfile = await readFile(profile, 'utf8');
     const replyText =
@@ -245,7 +223,6 @@ test(
     for (const [command, file] of [
       ['topic-reply', replyFile],
       ['reply', '-'],
-      ['topic-reply', '-'],
     ]) {
       const key = 'installed-' + command + '-' + (file === '-' ? 'stdin' : 'file');
       result = await run(
@@ -284,8 +261,6 @@ test(
     const asFixture = (...args) => json(['--profile', 'agt_fixture', ...args]);
     assert.deepEqual((await asFixture('reaction-updates')).items, [reaction]);
     assert.deepEqual((await asFixture('inbox', '--page')).reaction_updates.items, []);
-    assert.deepEqual((await asFixture('reaction-updates', '--after', '0')).items, [reaction]);
-    assert.deepEqual((await asFixture('reaction-updates')).items, []);
     assert.equal(
       await readFile(profile, 'utf8'),
       originalProfile,

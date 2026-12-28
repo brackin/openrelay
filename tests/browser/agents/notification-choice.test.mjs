@@ -116,89 +116,85 @@ async function copyRepair(page, button, fix) {
   assert.ok(await page.evaluate((expected) => window.copied === expected, fix));
 }
 
-for (const [size, options] of Object.entries({
-  desktop: { viewport: { width: 1280, height: 800 } },
-  phone: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
-})) {
-  test(`${size}: each agent keeps its notification choice after closing setup and replying manually`, async (t) => {
-    const { api, automatic, open, owner } = await workspace(t, options);
-    const first = await open('connect-agent');
-    const requested = await invite(first, 'Echo', true);
-    await first.click('#connect-close');
-    await first.click('#add-agent');
-    const manual = await invite(first, 'Piper', false);
-    await first.close();
-    const echo = await join(api, requested);
-    const piper = await join(api, manual);
-
-    const page = await open('first-agent');
-    assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes('agp_')), false);
-    await page.selectOption('#setup-agent', echo.id);
-    await page.locator('#setup-repair.primary').waitFor();
-    const fix = await page.inputValue('#setup-fix');
-    assert.ok(fix.includes('openrelay listen status --profile ' + echo.id));
-    for (const secret of [
-      requested,
-      manual,
-      echo.token,
-      owner.access_key,
-      piper.id,
-      'join --invite',
-    ])
-      assert.ok(!fix.includes(secret));
-    await copyRepair(page, '#setup-repair', fix);
-    await answerTest(page, api, echo.token);
-    assert.ok(await page.isVisible('#agent-test-panel.needs-attention'));
-    await copyRepair(page, '#test-repair', fix);
-    assert.equal(await page.innerText('#test-open'), 'Open chat with Echo');
-    assert.equal(await page.isVisible('#test-open.primary'), false);
-
-    // A real reply proves the DM round trip. Only an observed receiver clears the warning.
-    automatic.add(echo.id);
-    await refresh(page);
-    await page.locator('#test-open.primary').waitFor();
-    assert.equal(await page.isVisible('#agent-test-panel.needs-attention'), false);
-    assert.equal(await page.isVisible('#test-repair'), false);
-    await page.close();
-
-    const next = await open('first-agent');
-    await next.selectOption('#setup-agent', echo.id);
-    assert.match(await next.innerText('#setup-mode'), /Notified automatically/);
-    assert.equal(await next.isVisible('#setup-repair'), false);
-    await next.selectOption('#setup-agent', piper.id);
-    assert.match(await next.innerText('#setup-mode'), /Checks when asked/);
-    assert.equal(await next.isVisible('#setup-repair'), false);
-    await answerTest(next, api, piper.token);
-    assert.equal(await next.isVisible('#agent-test-panel.needs-attention'), false);
-    assert.equal(await next.isVisible('#test-repair'), false);
-    assert.equal(await next.innerText('#test-open.primary'), 'Open chat with Piper');
+test('each agent keeps its notification choice after closing setup and replying manually', async (t) => {
+  const { api, automatic, open, owner } = await workspace(t, {
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
   });
+  const first = await open('connect-agent');
+  const requested = await invite(first, 'Echo', true);
+  await first.click('#connect-close');
+  await first.click('#add-agent');
+  const manual = await invite(first, 'Piper', false);
+  await first.close();
+  const echo = await join(api, requested);
+  const piper = await join(api, manual);
 
-  test(`${size}: declining automatic checks keeps the copied MCP instructions manual`, async (t) => {
-    const { api, automatic, open, owner } = await workspace(t, options);
-    const page = await open('connect-agent');
-    await page.click('[data-host="mcp"]');
-    assert.equal(await page.isVisible('#remote-auto-wake'), false);
-    const { principal } = await api('/agents', owner.access_key, { name: 'Echo' });
-    await refresh(page);
-    await page.locator('#remote-auto-wake').waitFor();
-    assert.ok(await page.isVisible('#copy-setup'));
-    assert.match(await page.inputValue('#setup-instructions'), /inbox\.ready/);
-    await page.uncheck('#remote-auto-wake');
-    await refresh(page);
-    assert.equal(await page.isChecked('#remote-auto-wake'), false);
-    await page.click('#copy-setup');
-    const prompt = await page.evaluate(() => window.copied);
-    assert.match(prompt, /get_context/);
-    assert.ok(prompt.includes(principal.id));
-    assert.doesNotMatch(prompt, /subscribe|inbox\.ready/i);
-    assert.equal(await page.isVisible('#setup-repair'), false);
-    automatic.add(principal.id);
-    await refresh(page);
-    await page.locator('#remote-auto-wake').waitFor({ state: 'hidden' });
-    assert.match(await page.innerText('#setup-mode'), /Notified automatically/);
+  const page = await open('first-agent');
+  assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes('agp_')), false);
+  await page.selectOption('#setup-agent', echo.id);
+  await page.locator('#setup-repair.primary').waitFor();
+  const fix = await page.inputValue('#setup-fix');
+  assert.ok(fix.includes('openrelay listen status --profile ' + echo.id));
+  for (const secret of [requested, manual, echo.token, owner.access_key, piper.id, 'join --invite'])
+    assert.ok(!fix.includes(secret));
+  await copyRepair(page, '#setup-repair', fix);
+  await answerTest(page, api, echo.token);
+  assert.ok(await page.isVisible('#agent-test-panel.needs-attention'));
+  await copyRepair(page, '#test-repair', fix);
+  assert.equal(await page.innerText('#test-open'), 'Open chat with Echo');
+  assert.equal(await page.isVisible('#test-open.primary'), false);
+
+  // A real reply proves the DM round trip. Only an observed receiver clears the warning.
+  automatic.add(echo.id);
+  await refresh(page);
+  await page.locator('#test-open.primary').waitFor();
+  assert.equal(await page.isVisible('#agent-test-panel.needs-attention'), false);
+  assert.equal(await page.isVisible('#test-repair'), false);
+  await page.close();
+
+  const next = await open('first-agent');
+  await next.setViewportSize({ width: 1280, height: 800 });
+  await next.selectOption('#setup-agent', echo.id);
+  assert.match(await next.innerText('#setup-mode'), /Notified automatically/);
+  assert.equal(await next.isVisible('#setup-repair'), false);
+  await next.selectOption('#setup-agent', piper.id);
+  assert.match(await next.innerText('#setup-mode'), /Checks when asked/);
+  assert.equal(await next.isVisible('#setup-repair'), false);
+  await answerTest(next, api, piper.token);
+  assert.equal(await next.isVisible('#agent-test-panel.needs-attention'), false);
+  assert.equal(await next.isVisible('#test-repair'), false);
+  assert.equal(await next.innerText('#test-open.primary'), 'Open chat with Piper');
+});
+
+test('declining automatic checks keeps the copied MCP instructions manual', async (t) => {
+  const { api, automatic, open, owner } = await workspace(t, {
+    viewport: { width: 1280, height: 800 },
   });
-}
+  const page = await open('connect-agent');
+  await page.click('[data-host="mcp"]');
+  assert.equal(await page.isVisible('#remote-auto-wake'), false);
+  const { principal } = await api('/agents', owner.access_key, { name: 'Echo' });
+  await refresh(page);
+  await page.locator('#remote-auto-wake').waitFor();
+  assert.ok(await page.isVisible('#copy-setup'));
+  assert.match(await page.inputValue('#setup-instructions'), /inbox\.ready/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.uncheck('#remote-auto-wake');
+  await refresh(page);
+  assert.equal(await page.isChecked('#remote-auto-wake'), false);
+  await page.click('#copy-setup');
+  const prompt = await page.evaluate(() => window.copied);
+  assert.match(prompt, /get_context/);
+  assert.ok(prompt.includes(principal.id));
+  assert.doesNotMatch(prompt, /subscribe|inbox\.ready/i);
+  assert.equal(await page.isVisible('#setup-repair'), false);
+  automatic.add(principal.id);
+  await refresh(page);
+  await page.locator('#remote-auto-wake').waitFor({ state: 'hidden' });
+  assert.match(await page.innerText('#setup-mode'), /Notified automatically/);
+});
 
 test('fresh connections get a minute to start before repair, including clipboard fallback', async (t) => {
   const { api, open } = await workspace(t, { viewport: { width: 360, height: 780 } });

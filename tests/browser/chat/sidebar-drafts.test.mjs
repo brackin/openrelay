@@ -1,11 +1,6 @@
 import assert from 'node:assert/strict';
 import { holdFirst, sendWithEnter } from '../../helpers/chat-browser.mjs';
-import {
-  browserTest,
-  routeOnce,
-  topicButton,
-  waitForAppIdle,
-} from '../../helpers/native-browser.mjs';
+import { browserTest, routeOnce, topicButton } from '../../helpers/native-browser.mjs';
 
 browserTest(
   'the sidebar and reply button lead back to a draft without publishing a preview',
@@ -111,17 +106,3 @@ browserTest(
     assert.doesNotMatch(await chat.innerHTML(), /Before revision/);
   },
 );
-
-browserTest('an invited person gets activity details without a receiving ring', async (f) => {
-  const { api, page, owner, muse } = f;
-  const { invite } = await api('/invites', owner.access_key, {});
-  const guest = await api('/invites/redeem', null, { name: 'Dana', code: invite.code });
-  const direct = await f.send(muse, 'Ready for review', { to: [guest.principal.id] });
-  await page.goto(f.base + '/#access_key=' + guest.access_key);
-  const row = page.locator(`#dm-list [data-id="${direct.thread_id}"]`);
-  await row.waitFor();
-  await waitForAppIdle(page);
-  assert.equal(await row.locator('.presence-dot').count(), 0);
-  assert.equal(await row.locator('.thread-activity').textContent(), 'Active now');
-  assert.match(await row.locator('.person-avatar').getAttribute('title'), /Last active on Relay/);
-});

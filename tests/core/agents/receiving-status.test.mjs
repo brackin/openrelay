@@ -78,9 +78,7 @@ test('diagnostics and the Settings card read one wake status and agree', () => {
   assert.equal(disabled.label, 'Disabled');
   assert.equal(disabled.wake, undefined);
 });
-const { receivingStatus, recordInboxCheck } = await importSource(
-  "export * from './src/delivery/receiving.ts';",
-);
+const { receivingStatus } = await importSource("export * from './src/delivery/receiving.ts';");
 
 function receivingDatabase(t) {
   const db = openDatabase(':memory:');
@@ -183,36 +181,28 @@ test('a failed status page isolates unavailable agents from the remaining observ
   }
 });
 
-test('agent notification status is reported as unsupported, never as a live connection', async (t) => {
-  const db = receivingDatabase(t);
-  db.exec(
-    "INSERT INTO principals(id,name,kind) VALUES ('healthy','Healthy','agent'); INSERT INTO principals(id,name,kind,active) VALUES ('disabled','Disabled','agent',0)",
-  );
-  const result = await receivingStatus({ DB: db });
-  assert.deepEqual(result.items.find((p) => p.id === 'healthy').notification, {
-    state: 'unsupported',
-    connections: null,
-    last_heartbeat_at: null,
-  });
-  assert.equal(result.items.find((p) => p.id === 'disabled').notification.state, 'disabled');
-  // Missing observability storage must not reject successful inbox access.
-  db.exec('DROP TABLE agent_receiving_activity');
-  assert.doesNotThrow(() => recordInboxCheck({ DB: db }, 'healthy'));
-});
-
 test('owner receiving status reports avatars and connection state from keys and owner invitations', async (t) => {
   const db = receivingDatabase(t);
   db.exec(`INSERT INTO principals(id,name,kind) VALUES ('owner','Owner','owner'),('alpha','Alpha','agent'),('no-key','No key','agent'),('issuer','Issuer','agent');
    INSERT INTO principals(id,name,kind,active,avatar) VALUES ('invited','Invited','agent',0,'preset:dots');
    INSERT INTO tokens(id,principal_id,hash,label,kind) VALUES ('tok-alpha','alpha','alpha-hash','Test','access');
    INSERT INTO pairings(id,principal_id,created_by,code_hash,token_id,expires_at,status) VALUES ('pair-new','invited','owner','new-hash','tok-new','2099-01-01T00:00:00Z','invited')`);
-  const state = async (id) =>
-    (await receivingStatus({ DB: db })).items.find((item) => item.id === id);
-  assert.equal((await state('alpha')).connection_state, 'connected');
-  assert.equal((await state('invited')).connection_state, 'invited');
-  assert.equal((await state('invited')).avatar, 'preset:dots');
-  assert.equal((await state('no-key')).connection_state, 'not_connected');
-  assert.equal((await state('no-key')).avatar, null);
+  const read = async () => (await receivingStatus({ DB: db })).items;
+  const items = await read();
+  const alpha = items.find((item) => item.id === 'alpha');
+  const invited = items.find((item) => item.id === 'invited');
+  const unpaired = items.find((item) => item.id === 'no-key');
+  assert.equal(alpha.connection_state, 'connected');
+  assert.deepEqual(alpha.notification, {
+    state: 'unsupported',
+    connections: null,
+    last_heartbeat_at: null,
+  });
+  assert.equal(invited.connection_state, 'invited');
+  assert.equal(invited.avatar, 'preset:dots');
+  assert.equal(unpaired.connection_state, 'not_connected');
+  assert.equal(unpaired.avatar, null);
+  const updated = async () => (await read()).find((item) => item.id === 'alpha');
   // A reconnect invitation shows while the old key is revoked, without restoring access.
   db.exec(`UPDATE tokens SET revoked_at='2026-11-27T00:00:00Z' WHERE principal_id='alpha';
    INSERT INTO pairings(id,principal_id,created_by,code_hash,token_id,expires_at,status) VALUES ('pair-reconnect','alpha','owner','reconnect-hash','tok-replacement','2099-01-01T00:00:00Z','invited')`);
@@ -227,7 +217,7 @@ test('owner receiving status reports avatars and connection state from keys and 
       "UPDATE pairings SET status=?,expires_at=?,created_by=? WHERE id='pair-reconnect'",
     ).run(status, expires, created_by);
     assert.equal(
-      (await state('alpha')).connection_state,
+      (await updated()).connection_state,
       expected,
       [status, expires, created_by].join(' '),
     );
@@ -235,15 +225,17 @@ test('owner receiving status reports avatars and connection state from keys and 
   db.exec(
     "UPDATE pairings SET status='invited',created_by='owner' WHERE id='pair-reconnect'; UPDATE principals SET active=0 WHERE id='alpha'",
   );
+  const disabled = await updated();
+  assert.equal(disabled.notification.state, 'disabled');
   assert.equal(
-    (await state('alpha')).connection_state,
+    disabled.connection_state,
     'disabled',
     'an unresolved invitation must not hide a disabled existing identity',
   );
   db.exec(
     "UPDATE principals SET active=1 WHERE id='alpha'; INSERT INTO tokens(id,principal_id,hash,label,kind) VALUES ('tok-replacement','alpha','replacement-hash','Replacement','access')",
   );
-  assert.equal((await state('alpha')).connection_state, 'connected');
+  assert.equal((await updated()).connection_state, 'connected');
 });
 
 test('native and MCP Events diagnostics agree with saved configuration and never infer absence from failed observation', () => {

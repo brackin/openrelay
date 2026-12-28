@@ -3,9 +3,8 @@ import assert from 'node:assert/strict';
 import { signOut, nativeBrowserFixture } from '../../helpers/native-browser.mjs';
 
 test('saved links preserve onboarding, route conversations to main chat, and clear identity drafts on sign-out', async (t) => {
-  const { page, base, api, setupSecret } = await nativeBrowserFixture(t, {
+  const { page, base, api, setupSecret, send } = await nativeBrowserFixture(t, {
     initialize: false,
-    pageOptions: {},
   });
   const owner = await api('/setup', null, {
     name: 'Fixture owner',
@@ -13,21 +12,11 @@ test('saved links preserve onboarding, route conversations to main chat, and cle
   });
   const invite = await api('/pairings', owner.access_key, { name: 'Fixture pending agent' });
   const agent = await api('/agents', owner.access_key, { name: 'Fixture trusted agent' });
-  const direct = (
-    await api('/messages', agent.token.token, {
-      to: [owner.principal.id],
-      type: 'text',
-      content: 'Existing direct conversation.',
-    })
-  ).message;
-  const reply = (
-    await api('/messages', owner.access_key, {
-      thread_id: direct.thread_id,
-      reply_to: direct.id,
-      type: 'text',
-      content: 'An existing reply.',
-    })
-  ).message;
+  const direct = await send(agent, 'Existing direct conversation.', { to: [owner.principal.id] });
+  const reply = await send(owner, 'An existing reply.', {
+    thread_id: direct.thread_id,
+    reply_to: direct.id,
+  });
   await page.goto(base + '/#agent-invite=' + encodeURIComponent(invite.pairing.code));
   await page.locator('#copy-invite-command').waitFor({ state: 'visible' });
   assert.equal(new URL(page.url()).pathname, '/manage.html');

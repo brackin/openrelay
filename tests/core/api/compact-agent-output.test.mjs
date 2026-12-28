@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { StatementSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import { expectCompactMessages } from '../../helpers/http.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
@@ -7,12 +8,10 @@ const returnedMessages = (value) =>
   Array.isArray(value)
     ? value
     : [...(value.items ?? []), ...(value.topics?.items ?? []), ...(value.root ? [value.root] : [])];
-const rows = async (f, table) => f.db.prepare('SELECT * FROM ' + table).all();
+const rows = (f, table) => f.db.prepare('SELECT * FROM ' + table).all();
 const handling = (f) =>
-  Promise.all(
-    ['deliveries', 'topic_read_state', 'topic_followers', 'browser_message_reads'].map((table) =>
-      rows(f, table),
-    ),
+  ['deliveries', 'topic_read_state', 'topic_followers', 'browser_message_reads'].map((table) =>
+    rows(f, table),
   );
 const okay = (result) => {
   assert.ok(result.status >= 200 && result.status < 300, JSON.stringify(result.data));
@@ -21,29 +20,21 @@ const okay = (result) => {
 
 async function seeded(t) {
   const f = await conversationFixture(t);
-  const root = okay(
-    await f.send({
-      thread_id: 'thr_team',
-      content: '@grok, preserve this complete body.\n' + '界'.repeat(1200),
-      mentions: [f.b.id],
-    }),
-  ).message;
-  const reply = okay(
-    await f.send(
-      { thread_id: 'thr_team', reply_to: root.id, content: 'Which approach?' },
-      { key: f.c.key },
-    ),
-  ).message;
-  const answer = okay(
-    await f.send({
-      thread_id: 'thr_team',
-      reply_to: reply.id,
-      content: 'Full answer with the original reply target.',
-    }),
-  ).message;
-  const other = okay(
-    await f.send({ thread_id: 'thr_team', content: 'A second discussion.' }),
-  ).message;
+  const root = await f.createMessage({
+    thread_id: 'thr_team',
+    content: '@grok, preserve this complete body.\n' + '界'.repeat(1200),
+    mentions: [f.b.id],
+  });
+  const reply = await f.createMessage(
+    { thread_id: 'thr_team', reply_to: root.id, content: 'Which approach?' },
+    f.c,
+  );
+  await f.createMessage({
+    thread_id: 'thr_team',
+    reply_to: reply.id,
+    content: 'Full answer with the original reply target.',
+  });
+  await f.createMessage({ thread_id: 'thr_team', content: 'A second discussion.' });
   okay(
     await f.call(`/messages/${root.id}/reactions`, {
       key: f.c.key,
@@ -62,32 +53,20 @@ async function seeded(t) {
       },
     }),
   ).task;
-  return { ...f, root, reply, answer, other, task };
+  return { ...f, root, task };
 }
 
-function captureQueries(f) {
-  const original = f.db.prepare.bind(f.db),
-    queries = [];
-  f.db.prepare = (sql) => {
-    const query = { sql, values: [] };
-    queries.push(query);
-    const statement = original(sql);
-    for (const method of ['get', 'all', 'run']) {
-      const execute = statement[method].bind(statement);
-      statement[method] = (...values) => {
-        query.values = values;
-        return execute(...values);
-      };
-    }
-    return statement;
-  };
-  return {
-    queries,
-    restore() {
-      f.db.prepare = original;
-    },
-  };
+// Record executions so cached statements and their bound values are included.
+function captureQueries(t) {
+  const methods = ['get', 'all', 'run'].map((name) => t.mock.method(StatementSync.prototype, name));
+  return () =>
+    methods.flatMap(({ mock }) =>
+      mock.calls.map((call) => ({ sql: call.this.sourceSQL, values: call.arguments })),
+    );
 }
+
+const looksUpSenders = ({ sql }) =>
+  /\bFROM\s+principals\b/i.test(sql) && /\bjson_each\s*\(/i.test(sql);
 
 const routes = [
   ['inbox', () => '/inbox?limit=2&reaction_after=0'],
@@ -112,23 +91,19 @@ for (const [label, route] of routes)
       returnedMessages(normal).some((message) => Object.hasOwn(message, 'idempotency_key')),
     );
     f.db.prepare('DELETE FROM message_reads').run();
-    const before = await handling(f),
-      capture = captureQueries(f);
-    let compact;
-    try {
-      compact = okay(await f.call(append(path, 'compact=1'), { key: f.b.key }));
-    } finally {
-      capture.restore();
-    }
+    const before = handling(f);
+    const queries = captureQueries(t);
+    const compact = okay(await f.call(append(path, 'compact=1'), { key: f.b.key }));
+    const names = queries().filter(looksUpSenders);
     const messages = returnedMessages(compact),
       originals = returnedMessages(normal);
     expectCompactMessages(compact, normal, (id) => id, label);
     assert.deepEqual(
-      await handling(f),
+      handling(f),
       before,
       'retrieval does not ACK, follow, mark a topic read, or mark human seen state',
     );
-    const receiptSeqs = (await rows(f, 'message_reads'))
+    const receiptSeqs = rows(f, 'message_reads')
       .filter((row) => row.principal_id === f.b.id)
       .map((row) => row.message_seq)
       .sort((a, b) => a - b);
@@ -145,10 +120,6 @@ for (const [label, route] of routes)
       'compact response reduces actual serialized output',
     );
 
-    const names = capture.queries.filter(
-      ({ sql }) => /\bFROM\s+principals\b/i.test(sql) && /\bjson_each\s*\(/i.test(sql),
-    );
-    assert.ok(names.length <= 1, 'sender-name resolution uses at most one bounded query');
     assert.equal(
       names.length,
       originals.some((message) => typeof message.sender_name !== 'string') ? 1 : 0,
@@ -177,8 +148,8 @@ for (const [label, route] of routes)
 
 test('invalid or duplicate compact flags fail before recording any content retrieval', async (t) => {
   const f = await seeded(t),
-    before = await handling(f);
-  assert.deepEqual(await rows(f, 'message_reads'), []);
+    before = handling(f);
+  assert.deepEqual(rows(f, 'message_reads'), []);
   for (const [, route] of routes)
     for (const query of [
       'compact=',
@@ -189,43 +160,35 @@ test('invalid or duplicate compact flags fail before recording any content retri
     ]) {
       const result = await f.call(append(route(f), query), { key: f.b.key });
       assert.equal(result.status, 400, route(f) + '&' + query);
-      assert.deepEqual(await rows(f, 'message_reads'), []);
-      assert.deepEqual(await handling(f), before);
+      assert.deepEqual(rows(f, 'message_reads'), []);
+      assert.deepEqual(handling(f), before);
     }
 });
 
 test('compact reads never expose unrelated private messages or resolve their senders', async (t) => {
   const f = await seeded(t),
     outsider = await f.identity('private_sender_marker');
-  const secret = okay(
-    await f.send({ to: [f.a.id], content: 'private_body_marker' }, { key: outsider.key }),
-  ).message;
-  const before = await handling(f),
-    capture = captureQueries(f);
-  try {
-    for (const [, route] of routes) {
-      const result = okay(await f.call(append(route(f), 'compact=1'), { key: f.b.key }));
-      const encoded = JSON.stringify(result);
-      for (const hidden of [outsider.id, secret.id, secret.thread_id, 'private_body_marker'])
-        assert.equal(encoded.includes(hidden), false);
-    }
-    for (const path of [
-      `/threads/${secret.thread_id}`,
-      `/threads/${secret.thread_id}/topics`,
-      `/topics/${secret.id}`,
-      `/topics/${secret.id}/catch-up`,
-    ])
-      await f.expectCall(404, path + '?compact=1', { key: f.b.key });
-  } finally {
-    capture.restore();
+  const secret = await f.createMessage({ to: [f.a.id], content: 'private_body_marker' }, outsider);
+  const before = handling(f);
+  const queries = captureQueries(t);
+  for (const [, route] of routes) {
+    const result = okay(await f.call(append(route(f), 'compact=1'), { key: f.b.key }));
+    const encoded = JSON.stringify(result);
+    for (const hidden of [outsider.id, secret.id, secret.thread_id, 'private_body_marker'])
+      assert.equal(encoded.includes(hidden), false);
   }
-  for (const { sql, values } of capture.queries.filter(
-    ({ sql }) => /\bFROM\s+principals\b/i.test(sql) && /\bjson_each\s*\(/i.test(sql),
-  ))
+  for (const path of [
+    `/threads/${secret.thread_id}`,
+    `/threads/${secret.thread_id}/topics`,
+    `/topics/${secret.id}`,
+    `/topics/${secret.id}/catch-up`,
+  ])
+    await f.expectCall(404, path + '?compact=1', { key: f.b.key });
+  for (const { sql, values } of queries().filter(looksUpSenders))
     assert.equal(JSON.stringify(values).includes(outsider.id), false, sql);
-  assert.deepEqual(await handling(f), before);
+  assert.deepEqual(handling(f), before);
   assert.equal(
-    (await rows(f, 'message_reads')).some(
+    rows(f, 'message_reads').some(
       (row) => row.message_seq === secret.seq && row.principal_id === f.b.id,
     ),
     false,
@@ -233,51 +196,41 @@ test('compact reads never expose unrelated private messages or resolve their sen
 });
 
 test('empty compact pages preserve continuation and hints without resolving the contact directory', async (t) => {
-  const f = await conversationFixture(t),
-    capture = captureQueries(f);
-  try {
-    for (const path of [
-      '/inbox?compact=1&after=0',
-      '/threads/thr_team?compact=1&after=0',
-      '/team?compact=1&after=0',
-      '/threads/thr_team/topics?compact=1&after=0',
-    ]) {
-      const value = okay(await f.call(path, { key: f.b.key })),
-        page = value.topics ?? value;
-      assert.deepEqual(page.items, []);
-      assert.equal(page.next_cursor, '0');
-      assert.equal(page.has_more, false);
-      if (path.startsWith('/inbox')) {
-        assert.deepEqual(value.task_updates.items, []);
-        assert.ok(value.reaction_updates.next_cursor !== undefined);
-      }
+  const f = await conversationFixture(t);
+  const queries = captureQueries(t);
+  for (const path of [
+    '/inbox?compact=1&after=0',
+    '/threads/thr_team?compact=1&after=0',
+    '/team?compact=1&after=0',
+    '/threads/thr_team/topics?compact=1&after=0',
+  ]) {
+    const value = okay(await f.call(path, { key: f.b.key })),
+      page = value.topics ?? value;
+    assert.deepEqual(page.items, []);
+    assert.equal(page.next_cursor, '0');
+    assert.equal(page.has_more, false);
+    if (path.startsWith('/inbox')) {
+      assert.deepEqual(value.task_updates.items, []);
+      assert.ok(value.reaction_updates.next_cursor !== undefined);
     }
-  } finally {
-    capture.restore();
   }
-  assert.equal(
-    capture.queries.some(
-      ({ sql }) => /\bFROM\s+principals\b/i.test(sql) && /\bjson_each\s*\(/i.test(sql),
-    ),
-    false,
-  );
-  assert.deepEqual(await rows(f, 'message_reads'), []);
+  assert.equal(queries().some(looksUpSenders), false);
+  assert.deepEqual(rows(f, 'message_reads'), []);
 });
 
 test('compact direct conversations keep viewer-relative titles and metadata-only reads do not retrieve bodies', async (t) => {
   const f = await conversationFixture(t);
-  const message = okay(
-    await f.send({
-      to: [f.b.id],
-      content: 'A private message whose body metadata-only reads must not retrieve.',
-    }),
-  ).message;
+  const message = await f.createMessage({
+    to: [f.b.id],
+    content: 'A private message whose body metadata-only reads must not retrieve.',
+  });
   const path = '/threads/' + message.thread_id,
-    before = await handling(f);
-  for (const [viewer, peer] of [
+    before = handling(f);
+  const viewers = [
     [f.a, f.b],
     [f.b, f.a],
-  ]) {
+  ];
+  for (const [viewer, peer] of viewers) {
     const metadata = okay(await f.call(path + '?compact=1&metadata_only=1', { key: viewer.key }));
     assert.deepEqual(metadata, {
       thread: { id: message.thread_id, title: peer.id, kind: 'direct' },
@@ -289,30 +242,27 @@ test('compact direct conversations keep viewer-relative titles and metadata-only
     for (const flags of ['compact=invalid', 'compact=1&compact=0'])
       await f.expectCall(400, route + '?metadata_only=1&' + flags, { key: f.b.key });
   assert.deepEqual(
-    await rows(f, 'message_reads'),
+    rows(f, 'message_reads'),
     [],
     'metadata and rejected options create no retrieval receipts',
   );
-  assert.deepEqual(await handling(f), before);
+  assert.deepEqual(handling(f), before);
 
-  for (const [viewer, peer] of [
-    [f.a, f.b],
-    [f.b, f.a],
-  ]) {
+  for (const [viewer, peer] of viewers) {
     const page = okay(await f.call(path + '?compact=1', { key: viewer.key }));
     assert.deepEqual(page.thread, { id: message.thread_id, title: peer.id, kind: 'direct' });
     assert.equal(page.items[0].content, message.content);
     assert.equal(page.items[0].sender_name, f.a.id);
   }
   assert.deepEqual(
-    (await rows(f, 'message_reads')).map((row) => ({
+    rows(f, 'message_reads').map((row) => ({
       message_seq: row.message_seq,
       principal_id: row.principal_id,
     })),
     [{ message_seq: message.seq, principal_id: f.b.id }],
   );
   assert.deepEqual(
-    await handling(f),
+    handling(f),
     before,
     'retrieval remains separate from handling in direct conversations',
   );
@@ -322,20 +272,15 @@ test('inbox include_updates=0 omits only quiet hints and avoids their queries wh
   const f = await seeded(t);
   const path = '/inbox?limit=1&reaction_after=0&reaction_limit=1&compact=1';
   const normal = okay(await f.call(path, { key: f.b.key }));
-  const seen = await handling(f);
-  const capture = captureQueries(f);
-  let quiet;
-  try {
-    quiet = okay(await f.call(path + '&include_updates=0', { key: f.b.key }));
-  } finally {
-    capture.restore();
-  }
+  const seen = handling(f);
+  const queries = captureQueries(t);
+  const quiet = okay(await f.call(path + '&include_updates=0', { key: f.b.key }));
   const { task_updates, ...expected } = normal;
   assert.ok(task_updates.items.length);
   assert.deepEqual(quiet, expected);
-  assert.deepEqual(await handling(f), seen);
+  assert.deepEqual(handling(f), seen);
   assert.equal(
-    capture.queries.some(({ sql }) => /\bworkspace_tasks\b/i.test(sql)),
+    queries().some(({ sql }) => /\bworkspace_tasks\b/i.test(sql)),
     false,
     'suppressed hints do no extra lookup',
   );
@@ -348,7 +293,7 @@ test('inbox include_updates=0 omits only quiet hints and avoids their queries wh
     f.db.prepare('DELETE FROM message_reads').run();
     await f.expectCall(400, '/inbox?' + query, { key: f.b.key });
     assert.deepEqual(
-      await rows(f, 'message_reads'),
+      rows(f, 'message_reads'),
       [],
       'bad hint controls fail before content retrieval',
     );

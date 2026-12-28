@@ -44,14 +44,9 @@ test('browser entry hashes include dependencies, keep rebuilds stable and remove
   assert.doesNotMatch(css, /@import/);
   assert.match(html, /src="\/assets\/app\.[a-f0-9]{12}\.js"/);
   assert.match(html, /data-source="\/app.js"/);
-  assert.match(
-    await readFile(join(directory, 'public', 'guide.html'), 'utf8'),
-    /type="module".*src="\/assets\/app\./,
-  );
-  assert.match(
-    await readFile(join(directory, 'public', 'guide.html'), 'utf8'),
-    /href="\/assets\/design-system\.[a-f0-9]{12}\.css"/,
-  );
+  const guide = await readFile(join(directory, 'public', 'guide.html'), 'utf8');
+  assert.match(guide, /type="module".*src="\/assets\/app\./);
+  assert.match(guide, /href="\/assets\/design-system\.[a-f0-9]{12}\.css"/);
   const entry = asset('.js'),
     bundle = await readFile(entry, 'utf8');
   assert.doesNotMatch(bundle, /\bimport\s+(?:["'{*]|\()/);
@@ -82,4 +77,23 @@ test('browser entry hashes include dependencies, keep rebuilds stable and remove
     true,
     'editable source remains intact',
   );
+});
+
+test('every app surface defines the design tokens its styles require', async () => {
+  for (const page of ['index', 'agents', 'manage', 'mcp-connect', 'guide']) {
+    const html = await readFile(`public/${page}.html`, 'utf8');
+    const styles = [...html.matchAll(/href="(\/assets\/[^"]+\.css)"/g)];
+    assert.ok(styles.length, page + ' must link its built stylesheets');
+    assert.equal(styles.length, [...html.matchAll(/data-source="\/[^"]+\.css"/g)].length, page);
+    const css = (
+      await Promise.all(styles.map(([, href]) => readFile('public' + href, 'utf8')))
+    ).join('\n');
+    const defined = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map((match) => match[1]));
+    const required = new Set([...css.matchAll(/var\((--[\w-]+)\s*\)/g)].map((match) => match[1]));
+    assert.deepEqual(
+      [...required].filter((name) => !defined.has(name)),
+      [],
+      page + ' has unresolved design tokens',
+    );
+  }
 });
