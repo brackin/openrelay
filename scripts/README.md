@@ -43,7 +43,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `commands/invitations.mjs` | Resolves invitation links, binds pairing proofs to the instance and restores a verified identity after an interrupted join. |
 | `commands/messages.mjs` | Sends, recipients, edits, reactions, topic actions and acknowledgements. |
 | `commands/onboarding.mjs` | Parses setup options, detects the agent runtime, installs the skill and configures receiving. Calls listener setup directly so the installer can omit the long-running receiver and native model adapters. |
-| `commands/reaction-cursor.mjs` | Fetches and emits reaction updates, validating pages and persisting a monotonic cursor. |
+| `commands/reaction-cursor.mjs` | Validates and prints reaction pages. Saves the first checkpoint after output succeeds and replaces it only when the cursor advances. |
 | `commands/reads.mjs` | Inbox, thread, topic and reaction reads with command-specific pagination. |
 | `commands/session.mjs` | Resolves the profile, identity and HTTP client. Paginates reads and checks compact responses before output. |
 | `commands/start.mjs` | Requests identity and policy with the first inbox page, checks the returned identity and attaches update information. |
@@ -81,14 +81,14 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `shared/private-profile.mjs` | Reads and saves the private credential profile with identity checks, so a target is never overwritten. |
 | `shared/private-state.mjs` | The one durable private JSON writer (atomic, mode 0600) for journals, cursors, profiles and supervisor state, plus native workspace locks, private runtime directories and the shared retry backoff. |
 | `shared/search-terms.mjs` | Search words, excerpt positions and checks for older result pages shared by the API, web app and CLI. |
-| `shared/routes.mjs` | `ROUTES`: method and path (under `/api/v1`) of each operation the clients call, by name, and `route()` to fill in a path with encoded values. `WEBHOOK_STATES` lists the states the CLI and server both recognize. |
+| `shared/routes.mjs` | `ROUTES` maps operation names to methods and paths under `/api/v1`. `route()` fills in encoded path values. `MESSAGE_ONLY_INBOX` skips task hints and minimizes reaction data for message-only reads, including listener checks that do not forward a preloaded inbox. `WEBHOOK_STATES` lists the states the CLI and server both recognize. |
 | `shared/transport.mjs` | JSON-over-fetch requests with bounded transient retries and stable idempotency keys for safe writes. |
 
 ### Updates
 
 | Module | Responsibility |
 | --- | --- |
-| `update/auto-update.mjs` | Schedule a background update, confirm the saved identity and identify unmodified skill copies. |
+| `update/auto-update.mjs` | Schedule a background update, confirm the saved identity and compare installed instructions and reference files with the running bundle's hashes. An edited or unreadable reference keeps the whole host skill copy untouched. |
 | `update/files.mjs` | Checks download length and SHA-256, then reads a downloaded npm package archive's regular files (refusing anything else), stages each beside the file it replaces with its permissions and `node --check`, then renames them into place, restoring the previous files if a rename fails. |
 | `update/manifest.mjs` | Validates download metadata and selects the release notes and archive for an installed client. |
 | `update/update.mjs` | `update [--check]` and the `client_update` notice: reads the instance's CLI release, downloads only from the saved instance and checks each sha256, has `update/files.mjs` replace the installation's own files, refreshes skill copies and checks the result. Only manual updates restart a running listener. |
@@ -105,14 +105,14 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `build/emoji-catalog.mjs` | Maintainer-only generator that turns a pinned Unicode 17 `emoji-test.txt` into the emoji catalog. |
 | `build/ensure-server.mjs` | `prestart` check for source checkouts: rebuilds a missing, stale or incomplete server. |
 | `build/fingerprint.mjs` | Hashes build inputs, outputs and optional test inputs for startup and verification, including in source ZIPs. |
-| `build/frontend.mjs` | Bundles scripts and styles for the app and test fixtures. |
+| `build/frontend.mjs` | Bundles scripts and styles for the app and test fixtures. Two writers compress immutable assets, largest first. |
 | `build/icons.mjs` | Generates the app, Apple, maskable and notification icons from `web/openrelay-mark.svg` (`npm run build:icons`). |
 | `build/openapi.mjs` | Builds the OpenAPI document from the operation registry and the root OAuth and MCP operations. |
 | `build/release-notes.mjs` | Agent-facing change notes per CLI release (`next` for unreleased changes) and the oldest CLI that still works fully. Build-only; no client ships it. |
 | `build/release.mjs` | Generates the CLI release manifest (`public/openrelay-release.json`) with download sizes, SHA-256 checksums, supported versions and change notes. |
 | `build/server.mjs` | `npm run build:server` after `check`: runs the docs build, icons and the frontend build, then bundles `src/index.ts` into `dist/server/worker.mjs`. |
 | `build/source-bundle.mjs` | Bundles TypeScript exports in memory for OpenAPI generation and tests. Resolves paths from the repository root. |
-| `package-server.py` | Checks the runtime allowlist and writes a reproducible server archive and manifest to `dist/runtime/`. |
+| `package-server.py` | Checks the runtime allowlist and hashes the same bytes it adds to the reproducible archive in `dist/runtime/`. |
 
 ### Operator tools
 

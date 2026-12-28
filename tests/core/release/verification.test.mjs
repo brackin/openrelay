@@ -100,10 +100,14 @@ test('release-only inputs invalidate verification without forcing a server rebui
     );
     return stdout.trim().split(' ');
   };
+  const [emptyBuild, emptyVerification] = await hashes();
+  await writeFile(join(root, 'README.md'), 'Updated source package instructions');
   let [build, verified] = await hashes();
+  assert.notEqual(build, emptyBuild, 'npm pack includes README.md in the served source archive');
+  assert.notEqual(verified, emptyVerification);
   for (const file of [
     'examples/shared/relay-agent.mjs',
-    'README.md',
+    'CONTRIBUTING.md',
     'THIRD_PARTY_NOTICES.txt',
     '.nvmrc',
     '.oxlintrc.json',

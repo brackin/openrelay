@@ -7,6 +7,7 @@ import io
 import json
 import re
 import tarfile
+from tempfile import TemporaryDirectory
 
 repo = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser(description=__doc__)
@@ -33,6 +34,12 @@ runtime_paths = (
 def check_path(path):
     if path.is_symlink() or path.resolve() != path:
         raise SystemExit(f'Refusing symlink in runtime: {path.relative_to(repo)}')
+
+
+def add_file(tar, name, data):
+    info = tarfile.TarInfo(name)
+    info.size, info.mode, info.mtime = len(data), 0o644, 0
+    tar.addfile(info, io.BytesIO(data))
 
 
 files = []
@@ -65,30 +72,27 @@ version = json.loads((repo / 'package.json').read_text())['version']
 metadata = {'format': 1, 'version': version}
 manifest = hashlib.sha256(b'openrelay-runtime-release\0' + json.dumps(metadata, sort_keys=True, separators=(',', ':')).encode() + b'\0')
 entries = []
-for path in files:
-    relative = path.relative_to(repo).as_posix()
-    digest = hashlib.sha256(path.read_bytes()).digest()
-    entries.append({'path': relative, 'sha256': digest.hex()})
-    manifest.update(relative.encode() + b'\0' + digest)
-
-release = {
-    'format': 1,
-    'revision': manifest.hexdigest(),
-    'version': version,
-    'files': entries,
-}
 args.output.mkdir(parents=True, exist_ok=True)
 archive = args.output / 'openrelay-server.tar.gz'
-with archive.open('wb') as raw, gzip.GzipFile(filename='', fileobj=raw, mode='wb', mtime=0) as gz, tarfile.open(fileobj=gz, mode='w|') as tar:
-    for path in files:
-        data = path.read_bytes()
-        info = tarfile.TarInfo(path.relative_to(repo).as_posix())
-        info.size, info.mode, info.mtime = len(data), 0o644, 0
-        tar.addfile(info, io.BytesIO(data))
-    data = (json.dumps(release, indent=2) + '\n').encode()
-    info = tarfile.TarInfo('release-manifest.json')
-    info.size, info.mode, info.mtime = len(data), 0o644, 0
-    tar.addfile(info, io.BytesIO(data))
+# Hash exactly the bytes going into the archive. Keep the last complete archive on read errors.
+with TemporaryDirectory(dir=args.output) as directory:
+    pending = Path(directory) / archive.name
+    with pending.open('wb') as raw, gzip.GzipFile(filename='', fileobj=raw, mode='wb', mtime=0) as gz, tarfile.open(fileobj=gz, mode='w|') as tar:
+        for path in files:
+            relative = path.relative_to(repo).as_posix()
+            data = path.read_bytes()
+            digest = hashlib.sha256(data).digest()
+            entries.append({'path': relative, 'sha256': digest.hex()})
+            manifest.update(relative.encode() + b'\0' + digest)
+            add_file(tar, relative, data)
+        release = {
+            'format': 1,
+            'revision': manifest.hexdigest(),
+            'version': version,
+            'files': entries,
+        }
+        add_file(tar, 'release-manifest.json', (json.dumps(release, indent=2) + '\n').encode())
+    pending.replace(archive)
 
 result = {
     'revision': manifest.hexdigest(),
