@@ -2,38 +2,29 @@
 import { seedProjectChannel } from '../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../helpers/conversation-api.mjs';
+import { measure as sample } from './timing.mjs';
 
 const warmup = 3,
   samples = 11,
   limit = 20;
-const median = (values) =>
-  +values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)].toFixed(3);
 
 async function measure(read, prepare, unread) {
   const expected = unread.slice(0, limit);
-  const wall = [],
-    cpu = [];
-  for (let i = -warmup; i < samples; i++) {
-    await prepare();
-    const start = process.threadCpuUsage(),
-      at = performance.now();
-    const { status, data } = await read('limit=' + limit + '&unread_only=true');
-    const elapsed = performance.now() - at;
-    const { user, system } = process.threadCpuUsage(start);
-    assert.equal(status, 200);
-    assert.equal(data.unread_count, unread.length);
-    assert.equal(data.has_more, unread.length > limit);
-    assert.deepEqual(
-      data.items.map((item) => item.seq),
-      expected,
-    );
-    assert.equal(data.next_cursor, expected.at(-1) ?? '0');
-    if (i >= 0) {
-      wall.push(elapsed);
-      cpu.push((user + system) / 1000);
-    }
-  }
-  return { wall_ms: median(wall), cpu_ms: median(cpu) };
+  const { median } = await sample(
+    () => read('limit=' + limit + '&unread_only=true'),
+    ({ status, data }) => {
+      assert.equal(status, 200);
+      assert.equal(data.unread_count, unread.length);
+      assert.equal(data.has_more, unread.length > limit);
+      assert.deepEqual(
+        data.items.map((item) => item.seq),
+        expected,
+      );
+      assert.equal(data.next_cursor, expected.at(-1) ?? '0');
+    },
+    { warmup, samples, prepare },
+  );
+  return median;
 }
 
 for (const [index, messages] of [1000, 100000].entries()) {

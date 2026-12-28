@@ -355,7 +355,10 @@ test('opt-in runner input preserves complete pending messages without leaking pr
           },
         }),
       );
-    if (req.url === '/api/v1/inbox?after=0&limit=100&attention_only=1')
+    if (
+      req.url ===
+      '/api/v1/inbox?after=0&limit=100&attention_only=1&include_updates=0&reaction_limit=1'
+    )
       return res.end(
         JSON.stringify({
           items,
@@ -444,7 +447,7 @@ test('opt-in runner input preserves complete pending messages without leaking pr
   assert.equal(routed.pending_after, true);
   assert.deepEqual(calls.slice(before, before + 2), [
     '/api/v1/probe?attention_only=1',
-    '/api/v1/inbox?after=0&limit=100&attention_only=1',
+    '/api/v1/inbox?after=0&limit=100&attention_only=1&include_updates=0&reaction_limit=1',
   ]);
   assert.deepEqual(calls.slice(before + 2, -1), [
     '/api/v1/threads/thr_pair/receipts?message_ids=msg_short,msg_card',

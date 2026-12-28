@@ -1,6 +1,16 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFile, spawn } from 'node:child_process';
@@ -350,12 +360,20 @@ test('default reaction checks persist across processes and inbox pages, while ma
   );
   assert.equal(recent.items[0].seq, '6');
   assert.equal((await f.saved(0)).next_cursor, recent.next_cursor);
+  const checkpoint = join(f.cursorDirectory(0), recent.next_cursor + '.json');
+  // An old, exact timestamp catches an atomic replacement even on a coarse filesystem.
+  await utimes(checkpoint, 1_600_000_000, 1_600_000_000);
   assert.deepEqual(await f.run(0, ['get_reaction_updates']), {
     items: [],
     next_cursor: recent.next_cursor,
     has_more: false,
   });
   assert.equal(f.requests.at(-1).url, '/api/v1/reactions/updates?after=25');
+  assert.equal(
+    (await stat(checkpoint)).mtimeMs,
+    1_600_000_000_000,
+    'idle check keeps the checkpoint',
+  );
   await f.run(1, ['react', message.id, '🔥']);
   const requestCount = f.requests.length;
   const replay = await f.run(0, ['reaction-updates', '--after', '0', '--limit', '1']);

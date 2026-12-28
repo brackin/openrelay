@@ -2,6 +2,7 @@
 import { seedProjectChannel } from '../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../helpers/conversation-api.mjs';
+import { measure as sample } from './timing.mjs';
 
 async function seed(messages) {
   const { db, call, session, b } = await conversationFixture({ after() {} });
@@ -27,35 +28,18 @@ async function seed(messages) {
 }
 
 async function measure({ messages, read }, label, params = 'limit=1') {
-  const wall = [],
-    cpu = [];
-  let reference, first;
-  for (let i = -2; i < 9; i++) {
-    const start = process.threadCpuUsage(),
-      at = performance.now();
-    const { status, data } = await read(params);
-    const elapsed = performance.now() - at;
-    first ??= elapsed;
-    const { user, system } = process.threadCpuUsage(start);
-    assert.equal(status, 200);
-    assert.equal(data.latest_seq, label === 'all quiet' ? '0' : String(messages - 2));
-    reference ??= data;
-    assert.deepEqual(data, reference);
-    if (i >= 0) {
-      wall.push(elapsed);
-      cpu.push((user + system) / 1000);
-    }
-  }
-  const median = (values) => +values.sort((a, b) => a - b)[4].toFixed(3);
-  console.log(
-    JSON.stringify({
-      messages,
-      label,
-      first_ms: +first.toFixed(3),
-      wall_ms: median(wall),
-      cpu_ms: median(cpu),
-    }),
+  let reference;
+  const { first, median } = await sample(
+    () => read(params),
+    ({ status, data }) => {
+      assert.equal(status, 200);
+      assert.equal(data.latest_seq, label === 'all quiet' ? '0' : String(messages - 2));
+      reference ??= data;
+      assert.deepEqual(data, reference);
+    },
+    { warmup: 2, samples: 9 },
   );
+  console.log(JSON.stringify({ messages, label, first_ms: first.wall_ms, ...median }));
 }
 
 for (const [index, messages] of [1000, 10000, 50000].entries()) {

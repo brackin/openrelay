@@ -1,6 +1,7 @@
 // Time the actual first sidebar page against small and large in-memory conversation lists.
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../helpers/conversation-api.mjs';
+import { measure as sample } from './timing.mjs';
 
 const route = '/threads?sort=activity&order=desc&limit=30';
 async function seed(count, shuffled) {
@@ -35,34 +36,26 @@ async function measure(f, who) {
     ORDER BY COALESCE(last_message_seq,0) DESC,rowid DESC LIMIT 31
   `)
     .all(who.id, who.id);
-  const wall = [],
-    cpu = [];
-  for (let i = -3; i < 7; i++) {
-    const thread = process.threadCpuUsage();
-    const start = performance.now();
-    const { status, data } = await f.call(route, who);
-    const elapsed = performance.now() - start;
-    const { user, system } = process.threadCpuUsage(thread);
-    if (i >= 0) {
-      wall.push(elapsed);
-      cpu.push((user + system) / 1000);
-    }
-    assert.equal(status, 200);
-    assert.equal(data.has_more, expected.length > 30);
-    assert.deepEqual(
-      data.items.map((row) => row.id),
-      expected.slice(0, 30).map((row) => row.id),
-    );
-    for (const row of data.items) {
-      assert.equal(row.message_count, row.last_message ? 1 : 0);
-      assert.equal(
-        row.participants.reduce((n, p) => n + p.sent_count, 0),
-        row.message_count,
+  const { median } = await sample(
+    () => f.call(route, who),
+    ({ status, data }) => {
+      assert.equal(status, 200);
+      assert.equal(data.has_more, expected.length > 30);
+      assert.deepEqual(
+        data.items.map((row) => row.id),
+        expected.slice(0, 30).map((row) => row.id),
       );
-    }
-  }
-  const median = (times) => +times.sort((a, b) => a - b)[3].toFixed(3);
-  return { wall_ms: median(wall), cpu_ms: median(cpu) };
+      for (const row of data.items) {
+        assert.equal(row.message_count, row.last_message ? 1 : 0);
+        assert.equal(
+          row.participants.reduce((n, p) => n + p.sent_count, 0),
+          row.message_count,
+        );
+      }
+    },
+    { samples: 7 },
+  );
+  return median;
 }
 
 for (const [index, groups] of [15, 200, 1500].entries()) {

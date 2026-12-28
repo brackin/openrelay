@@ -181,23 +181,39 @@ export function requireTask(env: Env, principal: Principal, task: string) {
   if (!value) fail(404, 'not_found', 'Task not found.');
   return value;
 }
-/** The caller's rights. Accepting a conversation task also takes current membership, unless the caller is the owner. */
-function rights(env: Env, principal: Principal, task: Task) {
-  const granted = permissions(task, principal);
-  if (!granted.accept || principal.kind === 'owner' || task.thread_id === null) return granted;
-  return { ...granted, accept: isMember(env, task.thread_id, principal.id) };
+type Viewer = Pick<SignedIn, 'env' | 'p'> & {
+  threads?: Map<string, ReturnType<typeof findThread>>;
+  memberships?: Map<string, boolean>;
+};
+// Reuse source checks only while projecting one synchronous page for one viewer.
+export function listViewer({ env, p }: Viewer): Viewer {
+  return { env, p, threads: new Map(), memberships: new Map() };
+}
+/** Accepting a conversation task requires current membership, unless the caller is the owner. */
+function rights({ env, p, memberships }: Viewer, task: Task) {
+  const granted = permissions(task, p);
+  if (!granted.accept || p.kind === 'owner' || task.thread_id === null) return granted;
+  const accept = memberships?.get(task.thread_id) ?? isMember(env, task.thread_id, p.id);
+  memberships?.set(task.thread_id, accept);
+  return { ...granted, accept };
 }
 const overdue = (task: Task) =>
   !task.archived &&
   task.status !== 'done' &&
   task.due_at !== null &&
   task.due_at < new Date().toISOString();
-/** Who is looking at a task. */
-type Viewer = Pick<SignedIn, 'env' | 'p'>;
+function taskSource({ env, p, threads }: Viewer, id: string | null) {
+  if (id === null) return null;
+  const saved = threads?.get(id);
+  if (saved !== undefined) return saved;
+  const source = findThread(env, id, p);
+  threads?.set(id, source);
+  return source;
+}
 // Link metadata follows the referenced object's permission boundary, never the
 // task's audience. Cards carry IDs only and always resolve through this projection.
-function project({ env, p }: Viewer, task: Task, current: Task) {
-  const source = task.thread_id === null ? null : findThread(env, task.thread_id, p);
+function project(viewer: Viewer, task: Task, current: Task) {
+  const source = taskSource(viewer, task.thread_id);
   const conversation = source && { id: source.id, title: source.title, kind: source.kind };
   return {
     ...task,
@@ -207,11 +223,13 @@ function project({ env, p }: Viewer, task: Task, current: Task) {
     source_message_id: conversation ? task.source_message_id : null,
     conversation,
     context_unavailable: { conversation: task.thread_id !== null && conversation === null },
-    permissions: rights(env, p, current),
+    permissions: rights(viewer, current),
     overdue: overdue(task),
   };
 }
-const excerpt = (value: string) => Array.from(value).slice(0, 240).join('');
+// Match only the first 240 Unicode code points, including line breaks.
+const excerpt = (value: string) =>
+  value.length <= 240 ? value : (/^.{0,240}/su.exec(value)?.[0] ?? '');
 /** Presentation follows access filtering. A list item swaps text for excerpts; compact reads keep only nonempty
  * excerpts and drop repeated metadata, with a full read for execution; a compact receipt omits already-known text. */
 export function present(

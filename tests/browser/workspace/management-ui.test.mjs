@@ -203,6 +203,43 @@ browserTest(
 );
 
 browserTest(
+  'mailbox selection and older pages keep existing rows, while a refresh updates delivery status',
+  async ({ page, base, owner, muse, send, signIn, api }) => {
+    const id = muse.principal.id;
+    for (let i = 0; i < 31; i++) await send(owner, 'Delivery ' + i, { to: [id] });
+    await signIn();
+    await page.goto(base + '/agents.html#receiving');
+    await page.locator(`[data-mailbox-agent="${id}"]`).click();
+    const rows = page.locator('.mailbox-message');
+    await rows.nth(29).waitFor();
+    const original = await page
+      .locator('.mailbox-messages')
+      .evaluateHandle((list) => [...list.children]);
+    await rows.first().click();
+    const body = page.locator('.mailbox-body');
+    assert.equal(await body.innerText(), 'Delivery 30');
+    assert.equal(await rows.first().getAttribute('aria-pressed'), 'true');
+    const reading = await body.elementHandle();
+    await page.locator('.mailbox-more').click();
+    assert.match(await rows.nth(30).innerText(), /Delivery 0/);
+    assert.ok(await reading.evaluate((node) => node.isConnected));
+    await rows.nth(1).click();
+    assert.equal(await rows.first().getAttribute('aria-pressed'), 'false');
+    assert.equal(await body.innerText(), 'Delivery 29');
+    await page.locator('.mailbox-reader-back').click();
+    assert.ok(await original.evaluate((nodes) => nodes.every((row) => row.isConnected)));
+    assert.ok(await rows.nth(1).evaluate((row) => row === document.activeElement));
+    await rows.first().click();
+    const message = await rows.first().getAttribute('data-mailbox-message');
+    await api('/messages/' + message + '/ack', muse.token.token, {});
+    await page.locator('#mailbox-refresh').click();
+    await body.waitFor({ state: 'detached' });
+    assert.equal(await rows.count(), 30);
+    assert.match(await rows.first().innerText(), /Delivery 29/);
+  },
+);
+
+browserTest(
   'diagnostics revalidate the displayed snapshot and recover with a full list after a dropped refresh',
   { timeout: 30000 },
   async ({ page, base, owner, muse, send, signIn }) => {

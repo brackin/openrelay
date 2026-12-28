@@ -8,7 +8,7 @@ import { validateRuntimeResult } from './recipes.mjs';
 import { NativeRuntime } from './native-runtime.mjs';
 import { drainNative } from './native-mailbox.mjs';
 import { writeState } from '../shared/private-state.mjs';
-import { route } from '../shared/routes.mjs';
+import { MESSAGE_ONLY_INBOX, route } from '../shared/routes.mjs';
 import { processRun, connectionEnv, probeMailbox, identityState } from './context.mjs';
 /** @import {ListenerContext, RunnerRecipe, NativeRecipe, IndependentRecipe} from './context.mjs' */
 /** @import {CompletedCheck} from './check.mjs' */
@@ -259,7 +259,7 @@ async function pendingPage(ctx, runner) {
     headers: { 'X-OpenRelay-Managed': '1' },
     query: preload
       ? '?after=0&limit=10&attention_only=1&compact=1&include_context=1&reaction_limit=5'
-      : '?after=0&limit=100&attention_only=1',
+      : '?after=0&limit=100&attention_only=1' + MESSAGE_ONLY_INBOX,
   });
   validatePage(page);
   return { page, preload };

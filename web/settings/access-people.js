@@ -102,7 +102,12 @@ function principalCard(p, actions) {
   }
   if (isOwner()) footer.append(manageControls(p, actions));
   return tree(
-    el('article', { class: 'principal-card', 'data-person': p.id }),
+    // The Manage controls capture this revision even when a rename was undone.
+    el('article', {
+      class: 'principal-card',
+      'data-person': p.id,
+      'data-revision': String(p.revision),
+    }),
     tree(
       el('div', 'principal-top'),
       personAvatar(p),

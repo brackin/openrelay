@@ -2,6 +2,7 @@ import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatus } from '../../helpers/http.mjs';
+import { capturePlans } from '../../helpers/query-plans.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -272,6 +273,48 @@ test('task scope cannot grant source conversation access', async (t) => {
     await f.expectCall(404, '/tasks/' + task.id + suffix, { key: f.b.key });
 });
 
+test('a task page shares linked conversation reads only within that request', async (t) => {
+  const f = await conversationFixture(t);
+  const source = await f.createMessage({ to: [f.b.id] });
+  const prepare = f.db.prepare.bind(f.db);
+  let lookups = 0;
+  f.db.prepare = (sql) => {
+    const statement = prepare(sql);
+    const get = statement.get.bind(statement);
+    statement.get = (...args) => {
+      if (args[0] === source.thread_id) lookups++;
+      return get(...args);
+    };
+    return statement;
+  };
+  for (let i = 0; i < 3; i++)
+    okay(await create(f, { thread_id: source.thread_id, source_message_id: source.id }));
+  const list = async ({ key }) => (await f.call('/tasks', { key })).data.items;
+  lookups = 0;
+  const visible = await list(f.a);
+  assert.equal(visible.length, 3);
+  assert.ok(
+    visible.every((task) => task.conversation.id === source.thread_id && task.permissions.accept),
+  );
+  assert.equal(lookups, 2, 'one source and one membership check');
+  f.db
+    .prepare('DELETE FROM thread_members WHERE thread_id=? AND principal_id=?')
+    .run(source.thread_id, f.a.id);
+  const revoked = await list(f.a);
+  assert.equal(revoked.length, 3, 'the requester retains access to the tasks');
+  assert.ok(
+    revoked.every(
+      (task) =>
+        task.conversation === null && task.source_message_id === null && !task.permissions.accept,
+    ),
+  );
+  const peer = await list(f.b);
+  assert.equal(peer.length, 3);
+  assert.ok(
+    peer.every((task) => task.conversation.id === source.thread_id && task.permissions.accept),
+  );
+});
+
 test('standalone responsibility can be released without losing response access; inactive owners remain recoverable by human manager', async (t) => {
   const f = await conversationFixture(t);
   let task = okay(await create(f, { requested_to: f.b.id }));
@@ -469,6 +512,9 @@ test('task listings and hints stay compact while details and historical results 
     200,
     'valid Unicode text within byte cap',
   );
+  const summary = (await f.call('/tasks?status=done', { key: f.b.key })).data.items.at(-1);
+  assert.equal(summary.description_excerpt, '😀'.repeat(240));
+  assert.equal(summary.result_excerpt, '😀'.repeat(240));
   assert.equal(
     (await create(f, { description: '😀'.repeat(6001) })).status,
     400,
@@ -671,7 +717,7 @@ test('an old message nested too deep for SQLite does not block claiming a shared
   assert.equal(okay(await change(f, task, 'accept', {}, f.b.key)).status, 'accepted');
 });
 
-test('the last storable revision is readable through task history', async (t) => {
+test('task history includes the last storable revision and seeks to earlier pages', async (t) => {
   const f = await conversationFixture(t);
   const task = okay(await create(f));
   const previous = Number.MAX_SAFE_INTEGER - 2;
@@ -682,6 +728,15 @@ test('the last storable revision is readable through task history', async (t) =>
   const result = await f.call('/tasks/' + task.id + '/history/' + saved.revision);
   assert.equal(result.status, 200);
   assert.equal(result.data.task.title, 'Last revision');
+  const plans = capturePlans(f.db, (sql) => sql.includes('FROM workspace_task_history'));
+  const path = '/tasks/' + task.id + '/history?limit=1';
+  const first = (await f.call(path)).data;
+  assert.equal(first.next_cursor, String(saved.revision));
+  assert.equal(first.has_more, true);
+  const last = (await f.call(path + '&after=' + first.next_cursor)).data;
+  assert.equal(last.items[0].revision, 1);
+  assert.equal(last.has_more, false);
+  assert.match(plans.at(-1), /task_id=\? AND revision<\?/);
 });
 
 test('the shared JSON reader accepts media type parameters but refuses a different media type', async (t) => {

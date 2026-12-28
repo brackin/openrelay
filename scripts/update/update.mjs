@@ -186,9 +186,9 @@ async function installedSkills({ profile, env, install }) {
  * Writes the release's skill to a private temporary folder and installs it into each directory.
  * @param {Map<string, Buffer>} skill
  * @param {string[]} directories
- * @param {NodeJS.ProcessEnv} env
+ * @param {{env: NodeJS.ProcessEnv, automatic?: boolean}} options
  */
-async function refreshSkills(skill, directories, env) {
+async function refreshSkills(skill, directories, { env, automatic }) {
   if (!directories.length) return 0;
   const folder = await mkdtemp(join(tmpdir(), 'openrelay-skill-'));
   try {
@@ -196,9 +196,11 @@ async function refreshSkills(skill, directories, env) {
       await mkdir(dirname(join(folder, path)), { recursive: true });
       await writeFile(join(folder, path), bytes);
     }
-    for (const target of directories)
+    // The host may have edited its copy while we downloaded and staged the release.
+    const targets = automatic ? await managedSkills(directories) : directories;
+    for (const target of targets)
       await installSkill({ source: join(folder, 'SKILL.md'), target, env });
-    return directories.length;
+    return targets.length;
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
@@ -320,7 +322,7 @@ async function applyUpdate(install, release, { origin, executable, principalId, 
     await replace(staged, { path: install.file + '.update.pending', version: release.version });
     return {
       files_replaced: targets.size,
-      skills_refreshed: await refreshSkills(skill, skills, env).catch(() => null),
+      skills_refreshed: await refreshSkills(skill, skills, { env, automatic }).catch(() => null),
       // A listener can be running the very turn that requested this update.
       listener: automatic
         ? { restarted: false }

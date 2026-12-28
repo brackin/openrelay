@@ -1,6 +1,7 @@
 // Read compact topics and thread history through the worker as an agent, using only in-memory data.
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../helpers/conversation-api.mjs';
+import { measure as sample } from './timing.mjs';
 
 async function seed(messages, deep) {
   const f = await conversationFixture({ after() {} });
@@ -32,49 +33,31 @@ async function seed(messages, deep) {
 // Look for a viewer with no replies. Without a sender/topic lookup this scans the entire topic.
 async function catchUp(f, messages, viewer, after) {
   const path = '/topics/m1/catch-up?after=' + after + '&limit=10&compact=1';
-  const times = [];
-  for (let i = 0; i < 14; i++) {
-    const at = performance.now();
-    const { status, data } = await f.call(path, { key: viewer.key });
-    times.push(performance.now() - at);
-    assert.equal(status, 200);
-    assert.equal(data.my_last_reply_seq, null);
-    assert.equal(data.snapshot_seq, messages);
-    assert.equal(data.items.length, 10);
-    assert.equal(data.items[0].seq, after + 1);
-  }
-  return {
-    first_ms: +times[0].toFixed(3),
-    wall_ms: +times
-      .slice(3)
-      .sort((a, b) => a - b)[5]
-      .toFixed(3),
-  };
+  const { first, median } = await sample(
+    () => f.call(path, { key: viewer.key }),
+    ({ status, data }) => {
+      assert.equal(status, 200);
+      assert.equal(data.my_last_reply_seq, null);
+      assert.equal(data.snapshot_seq, messages);
+      assert.equal(data.items.length, 10);
+      assert.equal(data.items[0].seq, after + 1);
+    },
+  );
+  return { first_ms: first.wall_ms, wall_ms: median.wall_ms };
 }
+
 async function measure(f, path) {
-  const wall = [],
-    cpu = [];
-  let expected, first;
-  for (let i = -3; i < 11; i++) {
-    const cpuBefore = process.threadCpuUsage();
-    const before = performance.now();
-    const { status, data } = await f.call(path + '?order=desc&limit=10&compact=1', {
-      key: f.c.key,
-    });
-    const elapsed = performance.now() - before;
-    first ??= elapsed;
-    const { user, system } = process.threadCpuUsage(cpuBefore);
-    assert.equal(status, 200);
-    assert.equal(data.peer_reads.length, 5);
-    expected ??= data.peer_reads;
-    assert.deepEqual(data.peer_reads, expected);
-    if (i >= 0) {
-      wall.push(elapsed);
-      cpu.push((user + system) / 1000);
-    }
-  }
-  const median = (values) => +values.sort((a, b) => a - b)[5].toFixed(3);
-  return { first_ms: +first.toFixed(3), wall_ms: median(wall), cpu_ms: median(cpu) };
+  let expected;
+  const { first, median } = await sample(
+    () => f.call(path + '?order=desc&limit=10&compact=1', { key: f.c.key }),
+    ({ status, data }) => {
+      assert.equal(status, 200);
+      assert.equal(data.peer_reads.length, 5);
+      expected ??= data.peer_reads;
+      assert.deepEqual(data.peer_reads, expected);
+    },
+  );
+  return { first_ms: first.wall_ms, ...median };
 }
 
 for (const [index, messages] of [1000, 10000, 50000].entries()) {

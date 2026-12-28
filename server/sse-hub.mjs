@@ -7,7 +7,7 @@ const encoder = new TextEncoder();
 const frame = (event) => encoder.encode(`event: ${event}\ndata: {}\n\n`);
 
 /**
- * @typedef {{ principal: string, token: string, controller: any, closed: boolean }} SseClient
+ * @typedef {{ principal: string, token: string, authorize: () => boolean | Promise<boolean>, controller: any, closed: boolean }} SseClient
  * @typedef {{ unauthorized: string, limit: string, unavailable: string }} SseMessages
  * @typedef {{ heartbeatMs?: number, debounceMs?: number, firstChangeMs?: number,
  *   maxConnections?: number, maxPerPrincipal?: number, queueSize?: number }} SseHubOptions
@@ -38,8 +38,6 @@ export class SseHub {
     this.messages = messages;
     /** @type {Set<SseClient>} */ this.clients = new Set();
     /** @type {Map<string, Set<SseClient>>} */ this.byPrincipal = new Map();
-    /** @type {Map<string, { authorize: () => boolean | Promise<boolean>, clients: Set<SseClient> }>} */
-    this.groups = new Map();
     /** @type {Set<string>} */ this.dirty = new Set();
     /** @type {Map<string, number>} */ this.lastNotify = new Map();
     this.dirtyAll = false;
@@ -63,15 +61,12 @@ export class SseHub {
       this.connectionCount(principal) >= this.options.maxPerPrincipal
     );
   }
-  /** @param {SseClient} client @param {() => boolean | Promise<boolean>} authorize */
-  register(client, authorize) {
+  /** @param {SseClient} client */
+  register(client) {
     this.clients.add(client);
     const peers = this.byPrincipal.get(client.principal) ?? new Set();
     peers.add(client);
     this.byPrincipal.set(client.principal, peers);
-    const group = this.groups.get(client.token) ?? { authorize, clients: new Set() };
-    group.clients.add(client);
-    this.groups.set(client.token, group);
     this.write(client, 'ready');
     if (this.heartbeat) return;
     this.heartbeat = setInterval(() => {
@@ -95,7 +90,7 @@ export class SseHub {
         { status: 429, headers: { 'Retry-After': '30' } },
       );
     /** @type {SseClient} */
-    const client = { principal, token, controller: null, closed: false };
+    const client = { principal, token, authorize, controller: null, closed: false };
     const stream = new ReadableStream(
       {
         start: (controller) => {
@@ -105,7 +100,7 @@ export class SseHub {
       },
       { highWaterMark: this.options.queueSize },
     );
-    this.register(client, authorize);
+    this.register(client);
     return new Response(stream, {
       headers: {
         'Content-Type': 'text/event-stream; charset=utf-8',
@@ -142,9 +137,6 @@ export class SseHub {
       this.dirty.delete(client.principal);
       this.lastNotify.delete(client.principal);
     }
-    const group = this.groups.get(client.token);
-    group?.clients.delete(client);
-    if (group && !group.clients.size) this.groups.delete(client.token);
   }
   /** @param {SseClient} client @param {string} [finalEvent] */
   remove(client, finalEvent) {
@@ -214,15 +206,13 @@ export class SseHub {
   }
 
   /**
-   * @param {{ authorize: () => boolean | Promise<boolean>, clients: Set<SseClient> }} group
-   * @param {{ all: boolean, dirty: Set<string>, heartbeat: boolean }} batch
+   * @param {SseClient[]} targets
+   * @param {{ all: boolean, dirty: Set<string> }} batch
    */
-  async deliverGroup(group, { all, dirty, heartbeat }) {
-    const targets = [...group.clients].filter((c) => all || heartbeat || dirty.has(c.principal));
-    if (!targets.length) return;
+  async deliverGroup(targets, { all, dirty }) {
     let authorized;
     try {
-      authorized = await group.authorize();
+      authorized = await targets[0].authorize();
     } catch {
       for (const client of targets) this.remove(client);
       return;
@@ -243,14 +233,19 @@ export class SseHub {
       do {
         const batch = {
           all: this.dirtyAll,
-          dirty: new Set(this.dirty),
+          dirty: this.dirty,
           heartbeat: this.heartbeatDue,
         };
-        this.dirty.clear();
+        this.dirty = new Set();
         this.dirtyAll = this.heartbeatDue = false;
-        await Promise.all(
-          [...this.groups.values()].map((group) => this.deliverGroup(group, batch)),
-        );
+        // Only broadcasts and heartbeats need every connection. Snapshot the
+        // selected streams before awaiting one authorization per token.
+        const targets =
+          batch.all || batch.heartbeat
+            ? this.clients
+            : [...batch.dirty].flatMap((id) => [...(this.byPrincipal.get(id) ?? [])]);
+        const groups = Map.groupBy(targets, (client) => client.token);
+        await Promise.all(Array.from(groups.values(), (group) => this.deliverGroup(group, batch)));
       } while (!this.closed && this.hasPending());
     })();
     this.pending = run;
@@ -265,10 +260,7 @@ export class SseHub {
 
   async close() {
     this.closed = true;
-    clearTimeout(/** @type {NodeJS.Timeout} */ (this.timer));
-    this.timer = null;
-    clearInterval(/** @type {NodeJS.Timeout} */ (this.heartbeat));
-    this.heartbeat = null;
+    this.stopIdleTimers();
     for (const client of this.clients) this.remove(client);
     await this.pending;
   }

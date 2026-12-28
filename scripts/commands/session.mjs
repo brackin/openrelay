@@ -5,7 +5,7 @@ import { requestJSON, instanceAddress } from '../shared/transport.mjs';
 import { connectionInput, readProfile } from '../shared/private-profile.mjs';
 import { pagedReads } from './help.mjs';
 import { jsonObject } from './input.mjs';
-import { route } from '../shared/routes.mjs';
+import { MESSAGE_ONLY_INBOX, route } from '../shared/routes.mjs';
 /**
  * @import { Target } from '../shared/routes.mjs'
  * @typedef {{ query?: string, body?: unknown, send?: boolean, key?: string, signal?: AbortSignal }} Options
@@ -225,7 +225,7 @@ export async function directory({ request }, invalid) {
 // page, without moving the independent reaction checkpoint or changing the message cursor.
 /** @param {Session} session */
 export function inboxMessages(session, query = '') {
-  return pages(session, route('check_inbox'), query + '&include_updates=0&reaction_limit=1');
+  return pages(session, route('check_inbox'), query + MESSAGE_ONLY_INBOX);
 }
 /**
  * Every page of a cursor listing.

@@ -1,11 +1,11 @@
 // Time the quiet feed and the full wake read through the built worker and in-memory SQLite.
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../helpers/conversation-api.mjs';
+import { measure as sample } from './timing.mjs';
 
 const messages = 50_000;
 const feed = '/reactions/updates';
 const inbox = '/inbox?limit=10&compact=1&attention_only=1&include_context=1';
-const median = (values) => +values.toSorted((a, b) => a - b)[5].toFixed(3);
 
 async function seed(f, density) {
   assert.equal((await f.call('/channels')).status, 200);
@@ -39,27 +39,19 @@ async function run(density, f) {
   const pending = await seed(f, density);
   const last = f.db.prepare('SELECT COALESCE(MAX(seq),0) AS seq FROM reaction_events').get().seq;
   async function measure(label, path, expected, viewer = f.a) {
-    const wall = [],
-      cpu = [];
-    for (let i = -3; i < 11; i++) {
-      const usage = process.threadCpuUsage();
-      const start = performance.now();
-      const { status, data } = await f.call(path, viewer);
-      const elapsed = performance.now() - start;
-      const { user, system } = process.threadCpuUsage(usage);
-      assert.equal(status, 200);
-      if (path.startsWith('/inbox'))
-        assert.deepEqual(
-          data.items.map((m) => m.id),
-          pending,
-        );
-      assert.equal((data.reaction_updates ?? data).items.length, expected);
-      if (i >= 0) {
-        wall.push(elapsed);
-        cpu.push((user + system) / 1000);
-      }
-    }
-    console.log(JSON.stringify({ density, label, wall_ms: median(wall), cpu_ms: median(cpu) }));
+    const { median } = await sample(
+      () => f.call(path, viewer),
+      ({ status, data }) => {
+        assert.equal(status, 200);
+        if (path.startsWith('/inbox'))
+          assert.deepEqual(
+            data.items.map((m) => m.id),
+            pending,
+          );
+        assert.equal((data.reaction_updates ?? data).items.length, expected);
+      },
+    );
+    console.log(JSON.stringify({ density, label, ...median }));
   }
   console.log({ density, messages, events: last, pending: pending.length });
   await measure('feed recent', feed, last ? 20 : 0);

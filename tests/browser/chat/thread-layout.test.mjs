@@ -1,7 +1,46 @@
 import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { browserTest, waitForAppIdle, topicButton } from '../../helpers/native-browser.mjs';
-import { settleLayout } from '../../helpers/browser.mjs';
+import { componentPage, settleLayout } from '../../helpers/browser.mjs';
+
+test('a pinned channel follows new content without measuring its history for a scroll anchor', async (t) => {
+  const page = await componentPage(
+    t,
+    '<div id="message-scroll" style="height:100px;overflow:auto"></div>',
+  );
+  const result = await page.evaluate(async () => {
+    const { captureFeedPosition, keepPlace } = await import('/chat/chat-scroll.js');
+    const pane = document.querySelector('#message-scroll');
+    let measured = 0;
+    for (let i = 0; i < 120; i++) {
+      const row = document.createElement('div');
+      row.className = 'topic-entry';
+      row.dataset.message = String(i);
+      row.style.height = '20px';
+      row.getBoundingClientRect = () => {
+        measured++;
+        return Element.prototype.getBoundingClientRect.call(row);
+      };
+      pane.append(row);
+    }
+    pane.scrollTop = pane.scrollHeight;
+    const pinned = captureFeedPosition({}, '119').pinned;
+    keepPlace(pane, '.topic-entry', () => pane.append('Working'));
+    const gap = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+    const pinnedReads = measured;
+    pane.scrollTop = 2010;
+    const selected = captureFeedPosition({}, '102').anchor;
+    return { pinned, gap, pinnedReads, selected, selectedReads: measured - pinnedReads };
+  });
+  assert.deepEqual(result, {
+    pinned: true,
+    gap: 0,
+    pinnedReads: 0,
+    selected: { id: '102', offset: 30, scroll: 2010 },
+    selectedReads: 1,
+  });
+});
 
 async function assertAccessibleComposer(page, prefix, viewport) {
   for (const suffix of ['message', 'send']) {

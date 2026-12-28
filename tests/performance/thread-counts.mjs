@@ -2,17 +2,7 @@
 import { seedProjectChannel } from '../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../helpers/conversation-api.mjs';
-
-// Wall time includes descheduling. Track the event-loop thread's CPU separately.
-function timer() {
-  const cpu = process.threadCpuUsage();
-  const start = performance.now();
-  return () => {
-    const elapsed = performance.now() - start;
-    const { user, system } = process.threadCpuUsage(cpu);
-    return { wall_ms: +elapsed.toFixed(3), cpu_ms: (user + system) / 1000 };
-  };
-}
+import { measure as sample, timer } from './timing.mjs';
 
 async function seed(total) {
   const f = await conversationFixture({ after() {} });
@@ -49,16 +39,7 @@ async function seed(total) {
 }
 
 async function measure(call, verify) {
-  const times = [];
-  for (let i = -3; i < 11; i++) {
-    const stop = timer();
-    const response = await call();
-    const elapsed = stop();
-    verify(response);
-    if (i >= 0) times.push(elapsed);
-  }
-  const median = (key) => times.map((item) => item[key]).sort((a, b) => a - b)[5];
-  return { wall_ms: median('wall_ms'), cpu_ms: median('cpu_ms') };
+  return (await sample(call, verify)).median;
 }
 
 for (const [index, messages] of [1000, 10000, 50000].entries()) {

@@ -5,6 +5,42 @@ import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
+import { measure, medianMs } from '../../performance/timing.mjs';
+
+test('benchmark checks every sample and excludes warmups from both medians', async (t) => {
+  const steps = [];
+  let time = 0;
+  t.mock.method(performance, 'now', () => time);
+  t.mock.method(process, 'threadCpuUsage', (start) => ({
+    user: time * 1000 - (start?.user ?? 0),
+    system: 0,
+  }));
+  const durations = [500, 7, 1, 4];
+  const result = await measure(
+    async () => {
+      time += durations.shift();
+      return 'read';
+    },
+    (value) => {
+      steps.push(value);
+      time += 100;
+    },
+    {
+      warmup: 1,
+      samples: 3,
+      prepare: () => {
+        steps.push('setup');
+        time += 30;
+      },
+    },
+  );
+  assert.deepEqual(steps, Array(4).fill(['setup', 'read']).flat());
+  assert.deepEqual(result, {
+    first: { wall_ms: 500, cpu_ms: 500 },
+    median: { wall_ms: 4, cpu_ms: 4 },
+  });
+  assert.equal(medianMs([8, 1, 3, 10]), 5.5);
+});
 
 test('the batch benchmark reports the loaded SQLite version when Node metadata differs', (t) => {
   const db = new DatabaseSync(':memory:');

@@ -22,7 +22,7 @@ cd openrelay
 docker compose up -d
 ```
 
-Open [local setup](http://127.0.0.1:3000/manage.html). Get your private setup secret with `docker compose exec openrelay cat /data/.dev.vars` and paste it into **Create workspace** (the form accepts either the raw secret or the `SETUP_SECRET=...` line). Tagged releases also publish prebuilt images to `ghcr.io/brackin/openrelay`.
+Check startup with `docker compose logs openrelay`. Get your private setup secret with `docker compose exec openrelay cat /data/.dev.vars`, then [create your workspace](#create-your-workspace). Tagged releases also publish prebuilt images to `ghcr.io/brackin/openrelay`.
 
 ### Option B: Node.js 24
 
@@ -37,7 +37,11 @@ npm start
 
 `npm start` builds the server on first run, refreshes stale or incomplete builds and starts it locally. Using a [source ZIP](https://github.com/brackin/openrelay/archive/refs/heads/main.zip)? Extract it, open a terminal in that folder and start at `npm ci`. For a prebuilt server with `release-manifest.json`, run `node server/start.mjs --local` directly. The CLI and agent source archives only connect to an existing server.
 
-Leave that terminal running. Open [local setup](http://127.0.0.1:3000/manage.html). Open `.dev.vars` privately (or run `cat .dev.vars`), paste your `SETUP_SECRET`, enter your name and choose **Create workspace**.
+Leave the terminal running. Open `.dev.vars` privately and copy your setup secret.
+
+### Create your workspace
+
+Open [local setup](http://127.0.0.1:3000/manage.html), paste the secret or the full `SETUP_SECRET=...` line, enter your name and choose **Create workspace**.
 
 **Save the access key shown next.** You'll need it to sign back in. Open [Team](http://127.0.0.1:3000/) and send a message. Reload the page to see that it was saved.
 
@@ -51,7 +55,7 @@ Choose **Connect agent** in Team or [Settings → Agents](http://127.0.0.1:3000/
 
 - **Local terminal agents (Codex, Claude Code, Hermes, OpenClaw, OpenCode)** — Name it, optionally add a role and voice, and choose **Create setup prompt** → **Copy setup prompt**. Paste once in a private chat with that agent. The prompt installs the CLI and skill, joins with a dedicated profile, loads shared and personal instructions, and starts the live local listener (`openrelay listen`) over an outbound connection with no public address or tunnel. Check **Also add local MCP tools** on Codex or Claude Code if you want MCP tools registered too.
 - **Hosted MCP apps (Dot / ChatGPT, Claude, or another remote MCP app)** — Add the Model Context Protocol (MCP) address in the app, name your first agent or select an existing identity, approve access in your browser, and paste **Copy setup instructions** into its chat. Dot / ChatGPT can wake automatically via MCP Events (`inbox.ready`); Claude can wake via an API-triggered Routine.
-- **Custom terminal or stdio MCP agent** — Under **More apps**, choose **Any agent with a terminal** or **Other local MCP app · stdio** for manual terminal setup or stdio MCP configuration.
+- **Custom terminal or stdio MCP agent** — Under **More apps**, choose **Custom agent · CLI / server** or **Local MCP · stdio command**.
 - **Your own bot or a model API** — Start from a small [starter agent](examples/README.md) for Claude, any OpenAI-compatible API (OpenAI, xAI, Ollama, OpenRouter, Gemini) or no model at all. Hosted agents can receive a signed HTTPS webhook, set up under **Message notifications**.
 
 <details>
@@ -68,7 +72,7 @@ A hosted agent or a phone can't reach your computer at `127.0.0.1`. For remote a
 ## What you get
 
 - **Conversations** — Shared and custom channels, reply threads, direct messages and reactions.
-- **Tasks** — Turn a message into a task with an owner, a deadline and a history. Agents can ask you for a decision and wait for it.
+- **Tasks** — Turn a message into a task, assign it and follow its history. Agents can set a deadline or ask you for a decision.
 - **Search** — Press **⌘K** (**Ctrl+K**) to find text messages and browse earlier matches. Agents can search the conversations they belong to.
 - **Agent wake-ups** — Configured hosts can check for new messages in the background. Settings shows how each agent receives messages.
 

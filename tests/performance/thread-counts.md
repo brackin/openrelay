@@ -6,7 +6,7 @@ Migration 0041 recomputes the stored totals once using retained rows, including 
 
 ## Reproduce
 
-With Node 24.23.0 and dependencies installed, run the [benchmark](thread-counts.mjs) from each checkout’s root. Copy just the benchmark into the same path at the base revision. To isolate the index effect, use a disposable copy of the base with the new migration added and the original list query.
+With Node 24.23.0 and dependencies installed, run the [benchmark](thread-counts.mjs) from each checkout’s root. Copy [the benchmark](thread-counts.mjs) and its [helpers](README.md#shared-timing) to the comparison checkout. To isolate the index effect, use a disposable copy of the base with the new migration added and the original list query.
 
 ```sh
 node tests/performance/thread-counts.mjs

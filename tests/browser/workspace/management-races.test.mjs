@@ -41,6 +41,29 @@ test('a directory refresh started before a profile save cannot restore the old a
   assert.equal(await page.innerText('#settings-name'), 'New name');
 });
 
+test('a contact restored to the same name still uses its latest profile revision', async (t) => {
+  const { page, app } = await contactPage(t);
+  const card = page.locator('#principal-grid [data-person]');
+  await card.waitFor();
+  await waitForAppIdle(page);
+  const id = await card.getAttribute('data-person');
+  const rename = app.database.prepare('UPDATE principals SET name=? WHERE id=?');
+  rename.run('Temporary name', id);
+  rename.run('Contact fixture', id);
+  await dispatchOnline(page);
+  await waitForAppIdle(page);
+  await card.locator('summary').click();
+  await card.getByRole('button', { name: 'Edit profile' }).click();
+  await page.fill('#field-name', 'Saved name');
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/principals/' + id) && response.request().method() === 'PATCH',
+  );
+  await page.click('#modal-submit');
+  assert.equal((await saved).status(), 200);
+  await card.getByText('Saved name', { exact: true }).waitFor();
+});
+
 test('contact messaging reports failures, suppresses duplicate attempts and can retry successfully', async (t) => {
   const { page } = await contactPage(t);
   const button = page.locator('[data-start-thread]');

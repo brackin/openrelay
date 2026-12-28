@@ -345,7 +345,34 @@ test('Workspace can page through scoped keys and invitations and revoke an older
   await page.click('#agent-keys');
   const keys = page.locator('#token-list'),
     invites = page.locator('#invite-list');
-  await keys.getByRole('button', { name: 'Show more' }).click();
+  const more = keys.getByRole('button', { name: 'Show more' });
+  await more.waitFor();
+  await waitForAppIdle(page);
+  // Paging from an older list must neither cancel a refresh nor overwrite its
+  // replacement rows when the older page arrives last.
+  app.database.prepare("UPDATE tokens SET label='Renamed' WHERE id='tok_history_1'").run();
+  const first = await holdRequest(
+    page,
+    (url) => url.pathname === '/api/v1/tokens' && !url.searchParams.has('cursor'),
+  );
+  await dispatchOnline(page);
+  await first.requested;
+  const append = await holdRequest(
+    page,
+    (url) => url.pathname === '/api/v1/tokens' && url.searchParams.has('cursor'),
+  );
+  await more.click();
+  await append.requested;
+  first.release();
+  await keys.getByText('Renamed', { exact: true }).waitFor();
+  append.release();
+  await waitForAppIdle(page);
+  assert.equal(await keys.getByText('Renamed', { exact: true }).count(), 1);
+  await more.waitFor();
+  // An unchanged first page keeps the existing buttons, including their click handlers.
+  await dispatchOnline(page);
+  await waitForAppIdle(page);
+  await more.click();
   const old = keys.getByRole('row').filter({ hasText: 'Device 0' });
   await old.waitFor();
   assert.equal(await keys.getByRole('row').count(), 201);

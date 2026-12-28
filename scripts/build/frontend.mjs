@@ -2,7 +2,8 @@
 // Frontend build: esbuild bundles for index, manage, agents and mcp-connect pages and the help pages.
 // Emits self-contained entries with content-hashed stylesheets so stale browser caches never mix.
 import { build } from 'esbuild';
-import { brotliCompressSync, gzipSync } from 'node:zlib';
+import { brotliCompress, gzipSync } from 'node:zlib';
+import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -11,6 +12,7 @@ import { documentationPages } from './documentation.mjs';
 
 /** @typedef {{filename: string, contents: Uint8Array, url: string}} Asset */
 const pages = ['index.html', 'manage.html', 'agents.html', 'mcp-connect.html'];
+const brotli = promisify(brotliCompress);
 /** @param {Uint8Array} contents */
 const digest = (contents) => createHash('sha256').update(contents).digest('hex').slice(0, 12);
 // Disposable browser fixtures copy the entry sources. npm dependencies stay in the repo.
@@ -76,14 +78,20 @@ async function writeAssets(generated, outputs) {
     )
       await rm(join(generated, file));
   }
-  // Only immutable public files have compressed variants. Never compress a response containing session data.
-  for (const { filename, contents } of outputs) {
-    const path = join(generated, filename);
-    await writeFile(path, contents);
-    // Compress once at build time. Smaller deflate blocks help the mixed JS and emoji catalog.
-    await writeFile(path + '.gz', gzipSync(contents, { level: 9, memLevel: 6 }));
-    await writeFile(path + '.br', brotliCompressSync(contents));
+  // Start the largest immutable bundles first. Two writers bound Brotli memory even on large pools.
+  const pending = outputs.sort((a, b) => b.contents.length - a.contents.length).values();
+  async function writeBundles() {
+    for (const { filename, contents } of pending) {
+      const path = join(generated, filename);
+      await writeFile(path, contents);
+      // Smaller deflate blocks help the mixed JS and emoji catalog.
+      await writeFile(path + '.gz', gzipSync(contents, { level: 9, memLevel: 6 }));
+      await writeFile(path + '.br', await brotli(contents));
+    }
   }
+  // A retry must never race a write from a failed build.
+  const results = await Promise.allSettled([writeBundles(), writeBundles()]);
+  for (const result of results) if (result.status === 'rejected') throw result.reason;
 }
 
 /** @param {string} html @param {(source:string)=>Promise<string>} asset */

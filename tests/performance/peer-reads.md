@@ -6,7 +6,7 @@ The highest sequence retrieved and the latest retrieval time are independent max
 
 ## Reproduce
 
-Install dependencies with Node 24.23.0 and run the [benchmark](peer-reads.mjs) from each revision’s root. Copy just the benchmark to the same path in a checkout of the base.
+Install dependencies with Node 24.23.0 and run the [benchmark](peer-reads.mjs) from each revision’s root. Copy [the benchmark](peer-reads.mjs) and its [helpers](README.md#shared-timing) to the comparison checkout.
 
 ```sh
 node tests/performance/peer-reads.mjs

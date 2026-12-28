@@ -12,6 +12,7 @@ export function fingerprint(verification = false) {
     'config/*.json',
     'LICENSE',
     'NOTICE',
+    'README.md', // npm pack automatically includes it in the source client download.
     '{web,src,server,cli,scripts,skills,docs,migrations}/**/*.{ts,js,mjs,css,sql,md,svg,py}',
     'deploy/google/README.md',
     'public/**/*.{html,js,css,md,png,svg,mjs,json,tgz,br,gz,woff2,webmanifest,txt}',

@@ -19,12 +19,12 @@ Before switching, finish or stop any build in this checkout. Two builds can rewr
 ```sh
 git status --short --branch
 git log -1 --oneline
-git diff --stat
-git diff --cached --stat
+git diff
+git diff --cached
 node --version
 ```
 
-Read the relevant diff, including new files. If a handoff mentions a different revision, check what changed before reusing its test results. Keep private files such as `.dev.vars` and `data/` out of reviews. Use Node.js 24. Run `npm ci` on a fresh checkout or after a lockfile change, then `npm run build:server`. Review changes to tracked HTML alongside their sources. The build regenerates both CLI release manifests locally.
+Read the relevant diff, including new files. If a handoff mentions a different revision, check what changed before reusing its test results. Keep private files such as `.dev.vars` and `data/` out of reviews. If Node.js fails to start or reports another major version, [select Node.js 24 in this shell](local-testing.md#checks). Run `npm ci` on a fresh checkout or after a lockfile change, then `npm run build:server`. Review changes to tracked HTML alongside their sources. The build regenerates both CLI release manifests locally.
 
 ## Trace one change
 

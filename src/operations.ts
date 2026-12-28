@@ -37,7 +37,7 @@ export function signedIn(c: Context, identity: Identity): SignedIn {
   return { ...c, identity, p: identity.principal, teamAvailable: undefined };
 }
 
-/** Enroll once for the parallel reads of one MCP context call. Never mutate the
+/** Enroll once for the reads of one MCP context call. Never mutate the
  * caller, which may also serve other requests in a legacy JSON-RPC batch. */
 export function contextReader(caller: SignedIn): SignedIn {
   return { ...caller, teamAvailable: ensureTeam(caller.env) };

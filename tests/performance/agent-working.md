@@ -6,7 +6,7 @@ The query now materializes `beat`, which holds at most one conversation per fres
 
 ## Reproduce
 
-Use Node 24 and separate checkouts of `d7639ac` and the candidate, both with migration 0065. Copy [agent-working.mjs](agent-working.mjs) to the same path under `tests/performance/` in the base checkout. Run from each repository root.
+Use Node 24 and separate checkouts of `d7639ac` and the candidate, both with migration 0065. Copy [the benchmark](agent-working.mjs) and its [helpers](README.md#shared-timing) to the comparison checkout. Run from each repository root.
 
 ```sh
 npm ci

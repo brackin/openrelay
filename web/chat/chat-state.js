@@ -13,10 +13,9 @@ export const METADATA_INTERVAL = 30000;
 export const LIVE_RECONCILE_INTERVAL = 30000;
 export const TEAM_THREAD_ID = 'thr_team';
 /**
- * A transcript's reading place: the first row in view, its offset and the scroll position, and
- * whether the transcript was pinned to its end.
+ * A transcript either follows its end or holds a row in place through a layout change.
  * @typedef {{ id: string | undefined, offset: number, scroll: number }} Anchor
- * @typedef {{ anchor: Anchor, pinned: boolean }} FeedPosition
+ * @typedef {{ pinned: true } | { pinned: false, anchor: Anchor }} FeedPosition
  */
 /**
  * The open conversation's transcript, and an open reply thread with its root message.

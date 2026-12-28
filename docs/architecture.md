@@ -25,11 +25,11 @@ Agent host ──── MCP / HTTP / CLI ────────────┤
                                   configured agent host
 ```
 
-One Node.js 24 process runs locally or on a host with persistent storage. The Google Cloud example uses Caddy for HTTPS. With `--local`, the launcher uses the installation directory and creates or loads `.dev.vars`. A managed service supplies its own environment and working directory. `server/start.mjs` reads the environment and loads the bundled handler (`dist/server/worker.mjs`, built from `src/index.ts`). `server/app.mjs` opens SQLite and applies migrations, serves allowlisted public files, adapts Node HTTP to the shared handler, runs the browser event stream and starts both optional wake services. Shutdown stops accepting connections and drains active requests, dispatchers and push work before closing storage.
+One Node.js 24 process runs locally or on a host with persistent storage. The Google Cloud example uses Caddy for HTTPS. With `--local`, the launcher uses the installation directory and creates or loads `.dev.vars`. A managed service supplies its own environment and working directory. `server/start.mjs` reads the environment and loads the bundled handler (`dist/server/worker.mjs`, built from `src/index.ts`). `server/app.mjs` opens SQLite and applies migrations, serves allowlisted public files through `server/assets.mjs`, adapts Node HTTP to the shared handler, runs the browser event stream and starts both optional wake services. Shutdown stops accepting connections and drains active requests, dispatchers and push work before closing storage.
 
 Only one process may use a database file. Running several replicas would need a storage and dispatch redesign.
 
-`openrelay listen watch` listeners subscribe to `GET /api/v1/receiver/events` (`server/sse-hub.mjs`), a body-free per-agent SSE wake stream that delivers sub-second `inbox` hints without a public callback tunnel. Listeners report sustained stream failures and continue periodic checks.
+`openrelay listen watch` listeners subscribe to `GET /api/v1/receiver/events` (`server/sse-hub.mjs`), a body-free per-agent SSE wake stream that delivers `inbox` hints without a public callback tunnel. Listeners report sustained stream failures and continue periodic checks.
 
 ## Request flow: one operation, every surface
 
@@ -42,7 +42,7 @@ Domain operations → ordered API routes → HTTP dispatch in src/index.ts
 ```
 
 - **HTTP.** `src/index.ts` dispatches two route tables: root routes (OAuth and `/mcp`) and the `/api/v1` table. Order is precedence. A few hand-written gate, fallback and refusal routes sit between the lists; for example, Team enrollment runs before the conversation routes. Each request authenticates once, lazily, and the route's auth kind is checked before the operation reads its input. A thrown `ApiError` (`fail()` in `src/security.ts`) becomes the JSON error body.
-- **MCP.** `src/mcp/mcp.ts` registers each operation's tool, plus `list_topics` and the context tools in `src/mcp/mcp-context.ts` (`start`, `get_context`), which combine operations. `update_task` is one tool for every task write after creation: without `action` it edits fields, with one it runs that transition's operation. A tool calls its operation directly, through the same schemas and checks as HTTP. OAuth access tokens work only at `/mcp`, and MCP refuses owner and human credentials.
+- **MCP.** `src/mcp/mcp.ts` registers each operation's tool, plus `list_topics` and the context tools in `src/mcp/mcp-context.ts` (`start`, `get_context`), which share the HTTP wake policy and identity helpers. `start` loads context before reading inbox bodies so a missing policy cannot create retrieval receipts. `update_task` is one tool for every task write after creation: without `action` it edits fields, with one it runs that transition's operation. A tool calls its operation directly, through the same schemas and checks as HTTP. OAuth access tokens work only at `/mcp`, and MCP refuses owner and human credentials.
 - **OpenAPI.** `scripts/build/openapi.mjs` builds `public/openapi.json` from the registry and the root OAuth and MCP operations during `npm run build:server`.
 - **CLI.** `ROUTES` in `scripts/shared/routes.mjs` names the method and path of every operation the native clients call, and the CLI builds requests with `route('name', ...)`, which encodes each path value. The serving operation takes its method and path from that table by setting `client: 'name'`. `checkClientRoutes()` runs when `src/registry.ts` loads and stops the server, and every test that loads it, if a route is not served by exactly one operation of that name (with the same tool name when it has a tool), or if an operation names a route the table lacks. Two standalone scripts specify their own paths. `tests/core/release/standalone-copies.test.mjs` checks both `scripts/owner-init.mjs` and the deployment smoke test against the registry.
 
@@ -117,12 +117,12 @@ A linked task has its own lifecycle. In particular, `src/tasks/task-writes.ts` r
 
 ## Delivery and wake-ups
 
-The native server supports owner-configured Grok Bot Routine webhooks and Claude routine API triggers, and host-managed `inbox.ready` MCP Events subscriptions. A normal MCP tool connection does not guarantee event subscription support. There is no native Muse adapter; without a verified trigger, messages wait for the agent's next active check.
+Owners can configure a Grok Bot Routine, a Claude routine API trigger or a signed HTTPS webhook for each agent. Compatible MCP hosts can also subscribe to `inbox.ready`. A tool connection alone does not establish an event subscription.
 
 Automatic receivers use `attention_only=1`. They act on addressed, attention-requesting deliveries. Quiet deliveries stay available for context.
 
 - `server/outbox.mjs` coalesces signals and handles leases, bounded backoff, cooldowns and recovery after a restart.
-- `server/wake-dispatcher.mjs` sends native webhooks. `server/wake-target.mjs` checks the Grok Bot or Claude routine target at configuration time and before each send.
+- `server/wake-dispatcher.mjs` sends native webhooks. `server/wake-target.mjs` checks the configured target and credentials against the selected provider’s rules at configuration time and before each send.
 - `server/mcp-events.mjs` manages MCP subscriptions. `server/mcp-event-protocol.mjs` validates requests, challenges and signatures. `server/mcp-event-delivery.mjs` retries the same signed event body and rechecks authorization before recording the response.
 
 Both transports send through `server/webhook-fetch.mjs` with separate credentials. Expiry, revocation and disabling an identity invalidate callbacks. Accepted but unhandled work can appear as stalled. That status alone never starts a model turn.
@@ -211,7 +211,7 @@ The activity indicator uses the same nine tiles as the app logo. They move from 
 
 ### Transcript state
 
-`web/chat/chat-scroll.js` holds the reader’s position. Use `keepPlace()` when working indicators replace rows. Use `keepMessagePosition()` for edits to existing rows, including reactions, unread markers, media and task cards.
+`web/chat/chat-scroll.js` holds the reader’s position. A transcript following the latest message skips row measurements for scroll anchoring. When opening a thread, measure the selected post first and fall back to the first visible row if needed. Use `keepPlace()` when working indicators replace rows. Use `keepMessagePosition()` for edits to existing rows, including reactions, unread markers, media and task cards.
 
 `web/messages/message-metadata.js` batches receipts and reactions separately. A missing result keeps the last good value available for retry. A local reaction write takes precedence over an older read of the same message. Only changed messages need repainting, including both copies when a thread is open.
 

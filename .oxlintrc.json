@@ -194,7 +194,7 @@
       },
       "globals": {
         "__OPENRELAY_CLIENT_VERSION__": "readonly",
-        "__OPENRELAY_SKILL_HASH__": "readonly"
+        "__OPENRELAY_SKILL_HASHES__": "readonly"
       }
     },
     {

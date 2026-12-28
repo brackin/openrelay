@@ -2,9 +2,12 @@
 import { seedProjectChannel } from '../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../helpers/conversation-api.mjs';
+import { medianMs } from './timing.mjs';
 
 const f = await conversationFixture({ after() {} });
 const { db, call, send } = f;
+const { sqlite } = db.prepare('SELECT sqlite_version() AS sqlite').get();
+console.log(JSON.stringify({ node: process.version, sqlite, warmup: 3, samples: 11 }));
 const browser = { key: null, headers: { Cookie: await f.session() } };
 assert.equal((await call('/channels', browser)).status, 200);
 seedProjectChannel(db);
@@ -89,11 +92,10 @@ async function measure(oldGap) {
     assert.equal(dense.items.length, 20);
     assert.equal(dense.has_more, true);
   }
-  const median = (values) => Number(values.toSorted((a, b) => a - b)[5].toFixed(3));
   console.log(
     JSON.stringify({
       oldGap,
-      ms: Object.fromEntries([...samples].map(([k, v]) => [k, median(v)])),
+      ms: Object.fromEntries([...samples].map(([k, v]) => [k, medianMs(v)])),
     }),
   );
 }

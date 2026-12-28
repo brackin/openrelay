@@ -81,6 +81,30 @@ test('release packaging is deterministic, excludes private paths and binds the c
   await assert.rejects(f.pack(), /Refusing symlink/);
 });
 
+test('release packaging reads each payload once and preserves the previous archive on a read error', async (t) => {
+  const f = await fixture(t);
+  const inspect = `import runpy, sys
+from pathlib import Path
+mode = sys.argv.pop()
+target = str(Path('server/start.mjs').resolve())
+opened = 0
+def observe(event, args):
+    global opened
+    # Count the file object, ignoring the separate low-level descriptor event.
+    if event == 'open' and args[0] == target and args[1]:
+        opened += 1
+        if mode == 'fail':
+            raise OSError('fixture read error')
+sys.addaudithook(observe)
+runpy.run_path('scripts/package-server.py', run_name='__main__')
+assert opened == 1, opened
+`;
+  const run = (mode) => exec('python3', ['-c', inspect, mode], { cwd: f.root });
+  assert.deepEqual(JSON.parse((await run('check')).stdout), f.manifest);
+  await assert.rejects(run('fail'), /fixture read error/);
+  await f.verify();
+});
+
 test('installer verifier refuses changed, unlisted, traversing, linked and duplicate archive members', async (t) => {
   const f = await fixture(t);
   const rewrite = `import io,json,sys,tarfile

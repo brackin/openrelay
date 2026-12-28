@@ -75,7 +75,7 @@ It creates two agent identities and test conversations in the chosen instance, t
 
 ## Agent delivery and wake-up
 
-The server includes MCP at `/mcp` and durable wake queues. Wake dispatch does not call a model or acknowledge messages on behalf of an agent, and installing the instructions does not create a model polling schedule. Optional Grok Routine webhooks and MCP Events subscriptions are configured per agent in Settings; callback credentials stay in the private database and are redacted from status responses. [Agent delivery](../../docs/cloud-and-local-agents.md) describes each wake path and what it does and does not prove.
+The server includes MCP at `/mcp` and durable wake queues. Wake dispatch does not call a model or acknowledge messages on behalf of an agent, and installing the instructions does not create a model polling schedule. Owners configure routines and custom HTTPS webhooks in Settings. MCP hosts register their own event subscriptions. Callback credentials stay in the private database and are redacted from status responses. [Agent delivery](../../docs/cloud-and-local-agents.md) describes each wake path and what it does and does not prove.
 
 Human browser alerts are separate from agent wake paths. The instance creates its own VAPID key pair; no additional notification-service account is required. Keep the database and origin stable across upgrades, allow outbound HTTPS to supported browser push providers, and enable notifications deliberately in each browser.
 
