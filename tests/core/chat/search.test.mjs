@@ -1,5 +1,6 @@
 import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
+import { StatementSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import { conversationFixture, mcpCall } from '../../helpers/conversation-api.mjs';
 
@@ -109,6 +110,41 @@ test('DM search shows current peer names to members and the stored title to an o
   assert.equal(await title(f.owner), 'Original title');
   assert.equal(await title(f.a), 'New name');
   assert.equal(await title(f.b), f.a.id);
+});
+
+test('search batches DM rosters for only the visible page and skips them for channels', async (t) => {
+  const f = await conversationFixture(t);
+  const send = (peer) => f.createMessage({ to: [peer.id], content: 'Solstice' });
+  await send(f.c);
+  const first = await send(f.b);
+  await send(f.owner);
+  await send(f.b);
+  await f.createMessage({ thread_id: 'thr_team', content: 'Equinox' });
+  f.db.prepare('UPDATE principals SET avatar=? WHERE id=?').run('x'.repeat(60000), f.b.id);
+  // An invalid profile on the older page must not affect this one.
+  f.db.prepare("UPDATE principals SET avatar=x'00' WHERE id=?").run(f.c.id);
+  const all = t.mock.method(StatementSync.prototype, 'all');
+  const rosterReads = () =>
+    all.mock.calls.filter(({ this: stmt }) =>
+      stmt.sourceSQL.includes('FROM thread_members tm JOIN principals'),
+    );
+  await f.expectCall(200, '/search?q=Equinox');
+  assert.equal(rosterReads().length, 0);
+  const page = await f.call('/search?q=Solstice&limit=3');
+  assert.equal(page.status, 200);
+  assert.deepEqual(
+    page.data.items.map((item) => item.thread_title),
+    [f.b.id, f.owner.id, f.b.id],
+  );
+  const reads = rosterReads();
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].result.length, 4, 'each pair loaded once');
+  assert.ok(
+    reads[0].result.every((member) => !member.avatar),
+    'omit avatar payloads',
+  );
+  await f.expectCall(503, '/search?q=Solstice&before=' + first.seq, f.owner);
+  await f.expectCall(200, '/search?q=Solstice', f.b);
 });
 
 test('DM search validates the stored title and members even when showing just a peer name', async (t) => {

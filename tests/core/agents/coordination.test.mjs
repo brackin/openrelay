@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { StatementSync } from 'node:sqlite';
 import { expectStatus } from '../../helpers/http.mjs';
 import { readFileSync } from 'node:fs';
 import { hash } from '../../helpers/worker.mjs';
@@ -126,6 +127,24 @@ test('authenticated reads are compact and conditional', async (t) => {
     key: a.key,
     body: { instructions: 'Unauthorized', expected_version: 1 },
   });
+});
+
+test('version checks read the latest policy once without loading its text', async (t) => {
+  const { expectCall, a } = await fixture(t);
+  const reads = t.mock.method(StatementSync.prototype, 'get');
+  for (const path of [
+    '/coordination/version',
+    '/coordination?since=1',
+    '/inbox?include_context=1&since=1',
+  ]) {
+    reads.mock.resetCalls();
+    await expectCall(200, path, { key: a.key });
+    const policy = reads.mock.calls.filter((call) =>
+      call.this.sourceSQL.includes('coordination_revisions'),
+    );
+    assert.equal(policy.length, 1, path);
+    assert.equal(policy[0].result.instructions?.length ?? 0, 0, path);
+  }
 });
 
 test('publishing creates an immutable revision without sending messages', async (t) => {
