@@ -119,6 +119,8 @@ A linked task has its own lifecycle. In particular, `src/tasks/task-writes.ts` r
 
 Owners can configure a Grok Bot Routine, a Claude routine API trigger or a signed HTTPS webhook for each agent. Compatible MCP hosts can also subscribe to `inbox.ready`. A tool connection alone does not establish an event subscription.
 
+With one pending `inbox.ready` message, a hosted worker can [claim and fetch that exact input](protocol.md#single-message-mcp-wake) with `wake_for`. It reuses the native pickup’s authorized message, roster and policy inside the claim transaction. It creates no listener lease. An old hint never advances to a different delivery.
+
 A hosted worker can use `managed:true` on MCP `start` and `check_inbox` to skip reserved deliveries. A turn ACK can signal newer, unclaimed attention with `new_attention:true`. Finish the page, then check once more from zero with the same filters. Always reserve fresh work separately. Recovery needs an unfiltered view of earlier claims. Modern clients can privately cache the MCP tool catalog for one minute. Tool results have no such hint.
 
 A hosted receiver that already knows the destination can omit the peer directory on `start` with `include_peers:false`. A final `send_message` can explicitly acknowledge its claimed input in the send transaction. The input must match `reply_to`, the current claim and its revision. The send digest includes this choice, so retrying a progress message cannot turn it into a final answer. A successful response names the acknowledged input. The [wire contract](protocol.md) describes retries and recovery.

@@ -530,3 +530,39 @@ browserTest('busy pickup reads share one request per cursor and retry after fail
   await page.locator('#main-working .working-line').waitFor({ timeout: 5000 });
   assert.equal(count, 3, 'failure of the newest read leaves its cursor eligible');
 });
+
+browserTest(
+  'a successful directory refresh from the previous DM does not force another one',
+  async (f) => {
+    const { page, owner, muse, grok, send } = f;
+    const first = await send(muse, 'Only in the first DM', { to: [owner.principal.id] });
+    const next = await send(grok, 'Only in the second DM', { to: [owner.principal.id] });
+    const metadata = (request, thread) => {
+      const url = new URL(request.url());
+      return url.pathname === '/api/v1/threads/' + thread && url.searchParams.has('metadata_only');
+    };
+    await startChat(f, 'thread=' + first.thread_id);
+    await page.locator('#messages .message[data-message="' + first.id + '"]').waitFor();
+    const late = await holdFirst(page, (request) => metadata(request, first.thread_id));
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    const held = await late.reached;
+    await page.locator('[data-action="thread"][data-id="' + next.thread_id + '"]').click();
+    await page.locator('#messages .message[data-message="' + next.id + '"]').waitFor();
+    await waitForAppIdle(page, held);
+    let rereads = 0;
+    page.on('request', (request) => {
+      if (metadata(request, next.thread_id)) rereads++;
+    });
+    // Queue a seen-mark signal while the previous directory refresh is in flight.
+    const snapshot = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/v1/browser/changes',
+    );
+    await hint(page);
+    await snapshot;
+    await waitForAppIdle(page, held);
+    await late.release();
+    await waitForAppIdle(page);
+    assert.equal(rereads, 0);
+    assert.equal(await page.locator('#thread-title').innerText(), 'Grok Bot');
+  },
+);

@@ -6,6 +6,8 @@ Receiving runs on the agent's own host. The maintained native Google server supp
 
 ## Reserve automatic work
 
+For a single `inbox.ready` with `pending_count:1`, if `claim_delivery` supports `wake_for`, pass your saved verified agent ID in that field, a fresh saved attempt UUID, and `messages:[{message_id:latest_message_id, revision:0}]`. Only a `claimed` result with matching `wake.agent.id` and `wake.message.id` lets you use `wake.message` directly. Apply `wake.coordination` first. Do not claim it again. You own the reply and ACK. Stop on identity mismatch. Reconcile a lost or incomplete claim response before continuing. On `changed`, batches or a missing hint, use the normal inbox path.
+
 For fresh automatic work use `start(attention_only:true, managed:true)` and keep both filters on `check_inbox` pages. This skips existing claims. Older hosts may lack `managed`. Omit it on those hosts and when reconciling interrupted work. Always check the claim result before acting.
 
 When you own delivery, you can acknowledge a completed answer with the reply. Pass `acknowledge_input` equal to `reply_to` on `send_message` with the claim attempt. Keep the exact payload and key on retry. Only a matching `acknowledged_input` confirms handling. For older hosts use a separate ACK. Skip this option on progress updates and when a listener manages delivery for you.

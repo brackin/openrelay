@@ -14,6 +14,7 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'On one inbox.ready event, pass your verified agent ID as wake_for on claim_delivery or use openrelay claim MESSAGE_ID ATTEMPT_UUID --wake-for AGENT_ID to get the input and instructions with your reservation.',
       'Skip the peer directory with include_peers:false on MCP start, include_peers=0 on an inbox context read or openrelay start --no-peers.',
       'To acknowledge a completed managed answer in the same send, pass acknowledge_input equal to reply_to or use openrelay reply --ack-input and check acknowledged_input.',
       'Use X-OpenRelay-Omit-Avatar: 1 on GET /principals to resolve names without downloading avatars.',

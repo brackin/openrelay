@@ -4,22 +4,21 @@ import * as z from 'zod/v4';
 import { exists, many, maybe, num, one, run, shape, text, type Db } from '../db';
 import { fail, hash } from '../security';
 import { checkVersion } from '../write-receipts';
-import {
-  receiverChanged,
-  receiverWrite,
-  identifier,
-  operation,
-  reply,
-  type SignedIn,
-} from '../operations';
+import { receiverChanged, identifier, type SignedIn } from '../operations';
 
-const input = z.object({ message_id: identifier, revision: z.int().nonnegative() });
-const fields = {
-  attempt: z.uuid(),
-  messages: z.array(input).min(1).max(100),
-  action: z.enum(['claim', 'resume', 'release', 'quiet', 'confirm']).default('claim'),
-};
-const result = z.enum(['claimed', 'handled', 'busy', 'limited', 'changed', 'replied', 'released']);
+export const turnInput = z.object({ message_id: identifier, revision: z.int().nonnegative() });
+export const turnAction = z
+  .enum(['claim', 'resume', 'release', 'quiet', 'confirm'])
+  .default('claim');
+export const turnResult = z.enum([
+  'claimed',
+  'handled',
+  'busy',
+  'limited',
+  'changed',
+  'replied',
+  'released',
+]);
 const version = 'COALESCE((SELECT MAX(id) FROM message_edits WHERE message_id=m.id),0)';
 const changed = () =>
   fail(
@@ -171,12 +170,12 @@ function acknowledgeTurn(db: Db, recipient: string, seq: number) {
 }
 
 type Claim = {
-  item: z.output<typeof input>;
+  item: z.output<typeof turnInput>;
   attempt: string;
-  action: z.output<typeof fields.action>;
+  action: z.output<typeof turnAction>;
 };
 type Delivery = NonNullable<ReturnType<typeof claimInput>>;
-type ClaimState = z.output<typeof result>;
+type ClaimState = z.output<typeof turnResult>;
 
 // A release is the one way to reconcile a stale reservation after reading an
 // edit. A linked reply still needs confirmation and must never be discarded.
@@ -296,37 +295,6 @@ function reserveTurn(
   );
   return 'claimed';
 }
-export const claimDelivery = operation({
-  client: 'claim_delivery',
-  auth: 'signed-in',
-  roles: ['agent'],
-  fence: true,
-  body: z.object(fields),
-  summary: 'Reserve pending agent deliveries before automatic work',
-  description:
-    'Use a new attempt UUID per worker. Only claimed inputs may start. Reconcile uncertain work before releasing it. A confirmed reply needs only ACK.',
-  responses: z.object({ items: z.array(z.object({ message_id: identifier, state: result })) }),
-  run(c, { body }) {
-    if (c.p.kind !== 'agent') fail(403, 'agent_required', 'Only agents claim deliveries.');
-    const attempt = hash(body.attempt);
-    if (new Set(body.messages.map((item) => item.message_id)).size !== body.messages.length)
-      fail(400, 'duplicate_message', 'Provide each message only once per claim.');
-    const items = receiverWrite(c, () =>
-      body.messages.map((item) => ({
-        message_id: item.message_id,
-        state: claim(c, { item, attempt, action: body.action }),
-      })),
-    );
-    return reply({ items });
-  },
-  mcp: {
-    readOnly: false,
-    description:
-      'Before automatic work reserve pending inputs using a fresh attempt UUID and each inbox message_id and revision (0 if unedited). Only claimed inputs may start. Review replied inputs before confirming that the answer is complete. Never repeat tools on recovery. Do not resume or release uncertain work without reconciliation.',
-    args: fields,
-    request: (body) => ({ body }),
-  },
-});
 
 // A pre-0070 database has no outstanding turns to guard. Cache only the
 // upgraded state so an in-place migration takes effect on the same connection.

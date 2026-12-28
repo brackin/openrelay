@@ -33,7 +33,8 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | --- | --- | --- |
 | `index.ts` | Entry point | Root routes, HTTP dispatch, lazy authentication, error and security responses. |
 | `write-receipts.ts` | Library | Actor-scoped operation receipts and conditional writes. |
-| `delivery/turns.ts` | HTTP routes | Automatic turn claims, input revisions and reply budgets. |
+| `delivery/claim-delivery.ts` | HTTP route | Managed reservations and single-message MCP pickup. |
+| `delivery/turns.ts` | Delivery rules | Automatic turn claims, input revisions and reply budgets. |
 | `validation.ts` | Library | Schema rules, query readers and mapping validation failures to public API errors. |
 | `operations.ts` | Library | Defines an operation once. HTTP and MCP share validation and execution. |
 | `operation-mcp.ts` | Library | MCP tool registration, strict schema conversion caching and loopback request construction. Import these through `operations.ts`. |
@@ -86,6 +87,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `mcp/mcp-oauth-params.ts` | Library | The OAuth scope, lifetimes, public-endpoint headers and per-parameter checks. |
 | `mcp/mcp-events.ts` | HTTP routes | MCP Events subscription methods and the owner's event-wake settings. |
 | `delivery/native-wake.ts` | HTTP routes | Owner wake settings and retries, plus each agent’s own read-only `/receiver/wake` status. |
+| `delivery/wake-envelope.ts` | Shared context | Message, roster and current policy returned with a successful native or hosted pickup. |
 | `delivery/receiver-next.ts` | HTTP route | Native listener pickup, waiting, lease handoff and recovery by saved attempt. |
 | `delivery/receiver.ts` | HTTP routes | Compatibility receiver leases and the live agent wake SSE stream (`GET /receiver/events`). |
 | `agents/avatar.ts` | Library | Validates presets and uploaded images. New agents default to a preset from `web/shared/agent-icons.js` only when the caller omits the avatar. |

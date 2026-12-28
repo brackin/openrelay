@@ -179,11 +179,14 @@ export function sendKey(value, maximum = 128) {
 /** @param {string} value */
 export const looksLikeOption = (value) => /^(?:--|-[A-Za-z])/.test(value) && !/\s/.test(value);
 
+/** @param {string} value */
+export const attemptId = (value) => /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value);
+
 // Check the attempt before waiting on stdin or resolving names. The server
 // verifies the actual claim, its current revision and the reply's recipients.
 export function requireReplyTurn() {
   const attempt = process.env.OPENRELAY_TURN ?? '';
-  if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(attempt))
+  if (!attemptId(attempt))
     throw new Error('To acknowledge a final reply, set OPENRELAY_TURN to the claim attempt UUID.');
 }
 

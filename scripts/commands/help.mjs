@@ -28,6 +28,7 @@ function valueOptionsFor(command) {
   if (pagedCommands.includes(command))
     return ['--after', '--limit', '--order', '--sort', '--reaction-after', '--reaction-limit'];
   if (command === 'start') return ['--limit', '--known-version'];
+  if (command === 'claim') return ['--wake-for'];
   if (command === 'coordination') return ['--known-version'];
   if (['receipts', 'working', 'set_working_status'].includes(command)) return ['--thread'];
   if (['search', 'search_messages'].includes(command)) return ['--thread', '--before', '--limit'];
@@ -101,6 +102,7 @@ const commands = `  start [--attention-only] [--limit N] [--known-version N] [--
   summary --once            Read current summary and exit
   chats [--page [--after CURSOR] [--limit N] [--sort created|activity] [--order asc|desc]] [--brief] [--compact] List accessible conversations
   claim MESSAGE_ID ATTEMPT_UUID [REVISION [ACTION]]  Reserve a pending delivery before automatic work
+  claim MESSAGE_ID ATTEMPT_UUID --wake-for AGENT_ID  Reserve and read one hinted delivery
   probe [--attention-only]  Cheap pending/membership check (does not acknowledge)
   inbox [--page [--after N] [--limit N]] [--attention-only] [--compact] [--managed] List pending messages
   inbox --page [--reaction-after N] [--reaction-limit N] Include quiet reaction updates
@@ -261,6 +263,12 @@ const commandNotes = [
     ['start', 'inbox'],
     [
       'Use --managed on every page to skip claimed deliveries. Omit it for reconciliation. OPENRELAY_TURN restricts reads to that attempt.',
+    ],
+  ],
+  [
+    ['claim'],
+    [
+      'Use --wake-for with your verified agent ID only for one inbox.ready hint (pending_count 1). Pass latest_message_id and a fresh saved attempt UUID. Start work only on claimed with matching wake.agent.id and wake.message.id. Apply wake.coordination first. On changed or a batch, use start --attention-only --managed. Reconcile a lost or incomplete response before continuing.',
     ],
   ],
   [

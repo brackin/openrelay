@@ -245,32 +245,30 @@ async function drainDetails(chat, lane, read) {
       // still missing, plus changes since this lane's last successful read.
       if (lane.retry) request[lane.retry] = true;
       const changes = detailChanges(state, lane, request);
-      const done = await updateDetail(chat, () => read(changes, request.snapshot));
+      lane.retry = await updateDetail(chat, request.force, () => read(changes, request.snapshot));
       if (epoch !== state.epoch) return;
       ++state.detailsRevision;
-      if (done) lane.changes = request.snapshot;
-      finishDetail(chat, lane, done ? undefined : request);
+      if (!lane.retry) lane.changes = request.snapshot;
+      if (lane.retry && !state.syncing) scheduleLive(chat, nextSyncDelay(chat, true));
     }
   } finally {
     lane.running = false;
   }
 }
-/** @param {Chat} chat @param {DetailLane} lane @param {DetailRequest} [failed] */
-function finishDetail(chat, lane, failed) {
-  lane.retry = failed && (failed.force ? 'force' : 'visible');
-  if (failed && !chat.state.syncing) scheduleLive(chat, nextSyncDelay(chat, true));
-}
-/** @param {Chat} chat @param {() => unknown} read */
-async function updateDetail(chat, read) {
+// A successful read for a previous chat must not repeat its forced
+// directory refresh on the newly selected chat. Recheck visible rows.
+/** @param {Chat} chat @param {boolean} force @param {() => unknown} read
+ * @returns {Promise<DetailLane['retry']>} */
+async function updateDetail(chat, force, read) {
   const { state } = chat;
   const epoch = state.epoch,
     current = stillOpen(state, { thread: true });
   try {
-    return (await read()) !== false && current();
+    if ((await read()) !== false) return current() ? undefined : 'visible';
   } catch (error) {
     if (epoch === state.epoch) chat.actions.handleError(error);
-    return false;
   }
+  return force ? 'force' : 'visible';
 }
 // The opening snapshot starts before /me. Only the sign-in that consumes it can report a failure.
 /** @param {Chat} chat @param {Sync} [sync] */

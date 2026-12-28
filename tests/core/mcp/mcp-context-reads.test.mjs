@@ -283,6 +283,8 @@ test('get_context and start include readable custom channels and peer descriptio
   );
   assert.equal(init.status, 200);
   const text = (await init.json()).result.instructions;
+  assert.match(text, /wake_for/);
+  assert.match(text, /latest_message_id/);
   assert.match(text, /include_peers:false/);
   assert.match(text, /acknowledge_input/);
   assert.match(text, /acknowledged_input/);

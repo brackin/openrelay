@@ -6,7 +6,7 @@ import { browserEvents } from './delivery/realtime';
 import { ownerPairingOperations, pairingOperations } from './agents/pairing';
 import { fail } from './security';
 import { nextDelivery } from './delivery/receiver-next';
-import { claimDelivery } from './delivery/turns';
+import { claimDelivery } from './delivery/claim-delivery';
 import { receiverFallback, receiverOperations } from './delivery/receiver';
 import { coordinationOperations } from './agents/coordination';
 import { clientReleaseOperations } from './client-release';
