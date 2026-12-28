@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { routeOnce, nativeBrowserFixture, waitForAppIdle } from '../../helpers/native-browser.mjs';
 import { assertNoHorizontalOverflow, componentPage } from '../../helpers/browser.mjs';
 
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
@@ -1004,10 +1004,8 @@ test('activity and historical revisions load on demand and a successful retry re
   const revision = page.locator('.task-history-record > summary').first();
   await revision.waitFor();
   assert.deepEqual(calls, [path]);
-  await page.route(
-    '**' + path + '/*',
-    (route) => route.fulfill({ status: 503, json: { error: { message: 'Unavailable' } } }),
-    { times: 1 },
+  await routeOnce(page, '**' + path + '/*', (route) =>
+    route.fulfill({ status: 503, json: { error: { message: 'Unavailable' } } }),
   );
   await revision.click();
   await page.locator('.task-history-error').waitFor({ timeout: 5000 });
@@ -1038,14 +1036,10 @@ test('Activity loads older revisions in place and preserves the page on an inter
   const more = button(activity, 'Show older activity');
   assert.equal(await more.count(), 1);
   const first = await records.first().elementHandle();
-  await page.route(
-    '**/api/v1/tasks/' + task.id + '/history?*',
-    async (route) => {
-      assert.equal(new URL(route.request().url()).searchParams.get('after'), '3');
-      await route.fulfill({ status: 503, json: { error: { message: 'Offline for a moment' } } });
-    },
-    { times: 1 },
-  );
+  await routeOnce(page, '**/api/v1/tasks/' + task.id + '/history?*', async (route) => {
+    assert.equal(new URL(route.request().url()).searchParams.get('after'), '3');
+    await route.fulfill({ status: 503, json: { error: { message: 'Offline for a moment' } } });
+  });
   await more.click();
   await activity.locator('.task-history-error').waitFor();
   assert.equal(await records.count(), 30);
@@ -1067,10 +1061,8 @@ test('wrong task and revision responses cannot silently replace a task or its hi
   const { task: other } = await f.api('/tasks', owner.access_key, { title: 'Another task' });
   await f.start();
   await tasks(page);
-  await page.route(
-    '**/api/v1/tasks/' + task.id,
-    (route) => route.fulfill({ json: { task: other } }),
-    { times: 1 },
+  await routeOnce(page, '**/api/v1/tasks/' + task.id, (route) =>
+    route.fulfill({ json: { task: other } }),
   );
   await page.locator('[data-task-row="' + task.id + '"]').click();
   await waitForAppIdle(page);
@@ -1081,13 +1073,10 @@ test('wrong task and revision responses cannot silently replace a task or its hi
   await page.locator('.task-detail h2', { hasText: task.title }).waitFor();
   assert.equal(await page.locator('.tasks-status.is-error').isVisible(), false);
   await page.locator('.task-history > summary').click();
-  await page.route(
-    '**/api/v1/tasks/' + task.id + '/history/1',
-    (route) =>
-      route.fulfill({
-        json: { task: { ...task, revision: 2 }, historical: true, current_revision: 2 },
-      }),
-    { times: 1 },
+  await routeOnce(page, '**/api/v1/tasks/' + task.id + '/history/1', (route) =>
+    route.fulfill({
+      json: { task: { ...task, revision: 2 }, historical: true, current_revision: 2 },
+    }),
   );
   const first = page.locator('.task-history-record').first();
   await first.locator('summary').click();
@@ -1300,9 +1289,9 @@ test('a failed filter change clears rows and pagination from the previous filter
 
 test('a Tasks response with no items field reports a load error', async (t) => {
   const { page } = await fixture(t);
-  await page.route('**/api/v1/tasks?*', (route) => route.fulfill({ json: { has_more: false } }), {
-    times: 1,
-  });
+  await routeOnce(page, '**/api/v1/tasks?*', (route) =>
+    route.fulfill({ json: { has_more: false } }),
+  );
   await tasks(page);
   assert.equal(await page.locator('.tasks-status.is-error').isVisible(), true);
   await button(page, 'Retry loading tasks').click();

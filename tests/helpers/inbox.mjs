@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { holdRequest } from './native-browser.mjs';
 
 export const row = (page, message) =>
   page.locator(`.inbox-item[data-inbox-message="${message.id}"]`);
@@ -36,16 +37,6 @@ export async function untilFeed(f, predicate) {
 
 // Let another message arrive between clicking Mark all read and the server applying it.
 export async function holdMarkRead(page) {
-  const sent = Promise.withResolvers(),
-    held = Promise.withResolvers();
-  await page.route(
-    '**/api/v1/browser/notifications/read',
-    async (route) => {
-      sent.resolve(route.request().postDataJSON());
-      await held.promise;
-      await route.continue();
-    },
-    { times: 1 },
-  );
-  return { sent: sent.promise, release: held.resolve };
+  const { requested, release } = await holdRequest(page, '**/api/v1/browser/notifications/read');
+  return { sent: requested.then((request) => request.postDataJSON()), release };
 }

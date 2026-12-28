@@ -2,7 +2,12 @@ import { row, open, feed, refresh, untilFeed, holdMarkRead } from '../../helpers
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { projectChannelFixture as fixture } from '../../helpers/chat-browser.mjs';
-import { signOut, waitForAppIdle, dispatchOnline } from '../../helpers/native-browser.mjs';
+import {
+  routeOnce,
+  signOut,
+  waitForAppIdle,
+  dispatchOnline,
+} from '../../helpers/native-browser.mjs';
 import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
 test(
@@ -123,14 +128,11 @@ test(
     await refresh(page, 1);
     await open(page);
     await row(page, first).waitFor();
-    await page.route(
-      '**/api/v1/browser/notifications/read',
-      (route) =>
-        route.fulfill({
-          status: 503,
-          json: { error: { message: 'The read update is unavailable.' } },
-        }),
-      { times: 1 },
+    await routeOnce(page, '**/api/v1/browser/notifications/read', (route) =>
+      route.fulfill({
+        status: 503,
+        json: { error: { message: 'The read update is unavailable.' } },
+      }),
     );
     await page.locator('.inbox-mark').click();
     await page.locator('.inbox-retry').waitFor({ state: 'visible' });

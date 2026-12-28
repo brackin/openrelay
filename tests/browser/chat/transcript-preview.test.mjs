@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { browserTest, holdRequest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import {
+  routeOnce,
+  browserTest,
+  holdRequest,
+  waitForAppIdle,
+} from '../../helpers/native-browser.mjs';
 
 browserTest(
   'a slow DM reopen previews the newest page with its own days and sender runs',
@@ -30,7 +35,7 @@ browserTest(
     assert.equal(await entries.nth(8).locator('.is-continuation.is-same-minute').count(), 1);
 
     // Today's unconfirmed send has its own divider. Neither belongs to the saved page.
-    await page.route('**/api/v1/messages', (route) => route.abort('failed'), { times: 1 });
+    await routeOnce(page, '**/api/v1/messages', (route) => route.abort('failed'));
     await page.locator('#main-message').fill('Keep this attempt');
     await page.locator('#main-message').press('Enter');
     const attempt = page.locator('#messages [data-send-key].is-failed');
@@ -87,10 +92,10 @@ browserTest(
       0,
       'the hidden chat releases its rows',
     );
-    await page.route(
+    await routeOnce(
+      page,
       (url) => url.pathname === '/api/v1/team',
       (route) => route.fulfill({ status: 503, json: { error: { message: 'Try again later' } } }),
-      { times: 1 },
     );
     const preview = await page.locator('#team-link').evaluate((link) => {
       link.click();

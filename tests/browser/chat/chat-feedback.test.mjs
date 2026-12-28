@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 import {
+  routeOnce,
   browserTest,
   holdRequest,
   waitForAppIdle,
@@ -533,18 +534,14 @@ browserTest(
     await page.locator('#main-attention-label').click();
     const held = Promise.withResolvers(),
       requested = Promise.withResolvers();
-    await page.route(
-      '**/api/v1/messages',
-      async (route) => {
-        requested.resolve();
-        await held.promise;
-        await route.fulfill({
-          status: 503,
-          json: { error: { message: 'Temporarily unavailable' } },
-        });
-      },
-      { times: 1 },
-    );
+    await routeOnce(page, '**/api/v1/messages', async (route) => {
+      requested.resolve();
+      await held.promise;
+      await route.fulfill({
+        status: 503,
+        json: { error: { message: 'Temporarily unavailable' } },
+      });
+    });
     try {
       await page.locator('#main-message').fill('Keep this useful thought.');
       await page.locator('#main-message').press('Enter');

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { signOut, nativeBrowserFixture } from '../../helpers/native-browser.mjs';
+import { routeOnce, signOut, nativeBrowserFixture } from '../../helpers/native-browser.mjs';
 
 async function fixture(t, signedIn = true) {
   const f = await nativeBrowserFixture(t);
@@ -226,7 +226,7 @@ test('a failed sign-in after owner creation retries with the saved access key', 
   await page.fill('#auth-key', setupSecret);
   await page.click('#auth-submit');
   const key = await page.inputValue('#field-secret');
-  await page.route('**/api/v1/session', (route) => route.fulfill({ status: 503 }), { times: 1 });
+  await routeOnce(page, '**/api/v1/session', (route) => route.fulfill({ status: 503 }));
   await page.click('#modal-submit');
   await page.locator('#onboarding[data-mode="login"] #auth-error').waitFor();
   assert.equal(await page.inputValue('#auth-key'), '');

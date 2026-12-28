@@ -4,6 +4,7 @@ import { captureProof, assertNoHorizontalOverflow } from '../../helpers/browser.
 import {
   browserTest,
   holdRequest,
+  routeOnce,
   waitForAppIdle,
   topicButton,
 } from '../../helpers/native-browser.mjs';
@@ -368,39 +369,32 @@ for (const reducedMotion of ['no-preference', 'reduce'])
     },
   );
 
-browserTest(
-  'opening restores navigation when authentication or the service needs attention',
-  async ({ page, base }) => {
-    for (const entry of workspaceEntryPoints) {
-      for (const status of [401, 503]) {
-        await page.route(
-          '**/api/v1/me',
-          (route) =>
-            route.fulfill({
-              status,
-              contentType: 'application/json',
-              body: JSON.stringify({
-                error: status === 401 ? 'Unauthorized' : 'Temporarily unavailable',
-              }),
-            }),
-          { times: 1 },
-        );
-        await page.goto(base + entry.path, { waitUntil: 'domcontentloaded' });
-        // A signed-out person always lands on the one sign-in page; an outage stays on the page with Retry.
-        if (status === 401) await page.waitForURL(/\/manage\.html/);
-        await page
-          .locator(status === 401 ? '#onboarding' : entry.auth)
-          .waitFor({ state: 'visible' });
-        if (status === 401) assert.equal(new URL(page.url()).pathname, '/manage.html', entry.name);
-        assert.equal(await page.locator(entry.loader).isHidden(), true, entry.name);
-        assert.equal(await page.locator(entry.content).isHidden(), true, entry.name);
-        assert.equal(
-          await page.locator('.topbar').isVisible(),
-          true,
-          entry.name + ' restores the normal sign-in navigation',
-        );
-        await page.unrouteAll({ behavior: 'ignoreErrors' });
-      }
-    }
-  },
-);
+for (const entry of workspaceEntryPoints) {
+  browserTest(
+    `opening ${entry.name} distinguishes a signed-out session from a temporary outage`,
+    async ({ page, base, signIn }) => {
+      // Use the server's real 401. Interception must not change during the sign-in redirect.
+      await page.goto(base + entry.path, { waitUntil: 'domcontentloaded' });
+      await page.locator('#onboarding[data-mode="login"] #auth-form').waitFor();
+      assert.equal(new URL(page.url()).pathname, '/manage.html');
+      assert.ok(await page.locator('#boot-state').isHidden());
+      assert.ok(await page.locator('.topbar').isVisible());
+
+      await signIn();
+      await routeOnce(page, '**/api/v1/me', (route) =>
+        route.fulfill({ status: 503, json: { error: { message: 'Temporarily unavailable' } } }),
+      );
+      await page.goto(base + entry.path, { waitUntil: 'domcontentloaded' });
+      const retry = page.locator(entry.auth).getByRole('button', { name: 'Try again' });
+      await retry.waitFor();
+      assert.equal(new URL(page.url()).pathname, entry.path);
+      assert.ok(await page.locator(entry.loader).isHidden());
+      assert.ok(await page.locator(entry.content).isHidden());
+      assert.ok(await page.locator('.topbar').isVisible());
+
+      await retry.click();
+      await page.locator(entry.content).waitFor();
+      assert.ok(await retry.isHidden());
+    },
+  );
+}
