@@ -458,12 +458,12 @@ browserTest(
     });
     await start();
     await row(page, teamMessage).waitFor();
-    const pill = () =>
-      page
-        .locator('#messages .message-day-divider > span')
-        .first()
-        .evaluate((node) => getComputedStyle(node, '::after').content);
-    assert.match(await pill(), /New/);
+    const dot = () =>
+      row(page, teamMessage)
+        .locator('.message-meta > strong')
+        .evaluate((sender) => getComputedStyle(sender, '::after').content);
+    await row(page, teamMessage).locator('.new-message-label').waitFor({ state: 'attached' });
+    assert.notEqual(await dot(), 'none');
     await page.locator(`[data-action="thread"][data-id="${direct.thread_id}"]`).click();
     await row(page, direct).waitFor();
     await waitForAppIdle(page);
@@ -472,7 +472,7 @@ browserTest(
     await loading.requested;
     try {
       assert.equal(await row(page, teamMessage).isVisible(), true, 'the kept rows show at once');
-      assert.doesNotMatch(await pill(), /New/, 'the cached day label dropped the old unread mark');
+      assert.equal(await dot(), 'none', 'the cached sender dropped the old unread dot');
       assert.equal(await page.locator('#messages').evaluate((element) => element.inert), true);
       assert.equal(await page.locator('.history-skeleton').isHidden(), true, 'no placeholders');
       assert.equal(await page.locator('#history-status').innerText(), 'Loading messages…');
